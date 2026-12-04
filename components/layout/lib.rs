@@ -30,6 +30,7 @@ mod lists;
 mod positioned;
 mod query;
 mod quotes;
+mod relative_selectors;
 mod replaced;
 mod selection;
 mod sizing;
