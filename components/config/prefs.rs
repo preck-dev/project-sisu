@@ -91,6 +91,10 @@ pub fn set(preferences: Preferences) {
         preferences.mathml_core_enabled
     );
     stylo_static_prefs::set_pref!(
+        "layout.css.has-selector.enabled",
+        preferences.layout_css_has_selector_enabled
+    );
+    stylo_static_prefs::set_pref!(
         "layout.css.webkit-text-fill-color.enabled",
         preferences.layout_css_webkit_text_fill_color_enabled
     );
@@ -418,6 +422,8 @@ pub struct Preferences {
     pub layout_css_ellipse_corners_enabled: bool,
     // feature: Variable fonts | #38800 | Web/CSS/Guides/Fonts/Variable_fonts
     pub layout_css_font_variations_enabled: bool,
+    // feature: CSS :has() selector | #25133 | Web/CSS/Reference/Selectors/:has
+    pub layout_css_has_selector_enabled: bool,
     /// Enable the `mask-image` property and the properties that go with it.
     pub layout_css_masking_enabled: bool,
     /// Enable the `scroll-behavior` property.
@@ -711,6 +717,7 @@ impl Preferences {
             layout_css_container_queries_enabled: true,
             layout_css_ellipse_corners_enabled: false,
             layout_css_font_variations_enabled: true,
+            layout_css_has_selector_enabled: false,
             layout_css_masking_enabled: true,
             layout_css_scroll_behavior_enabled: true,
             layout_css_webkit_text_fill_color_enabled: false,
