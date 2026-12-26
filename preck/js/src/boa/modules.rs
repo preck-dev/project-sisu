@@ -64,9 +64,10 @@ fn has_unsupported_attribute(request: &ModuleRequest) -> bool {
     request.attributes().iter().any(|a| *a.key() != "type")
 }
 
-/// The place of each `SyntaxError` that [`compile_module`] made of a text that was not parsed: a `WeakMap` of the
-/// context's, from the error object to its [`ParsePlace`]. A `SyntaxError` of Boa's parser does not carry it, and
-/// the error of a module is reported long after it was parsed, also for the module that imports it.
+/// The place of each `SyntaxError` that [`compile_module`] made of a text that was not parsed, and of each that
+/// [`link`] made of an import: a `WeakMap` of the context's, from the error object to its [`ParsePlace`]. A
+/// `SyntaxError` of Boa's does not carry it, and the error of a module is reported long after it was parsed or
+/// linked, also for the module that imports it.
 struct ParsePlaces(JsWeakMap);
 
 #[derive(Finalize, Trace, JsData)]
@@ -105,8 +106,8 @@ fn keep_parse_place(ctx: &mut Context, error: JsError, info: ErrorInfo) -> JsErr
     JsError::from_opaque(value)
 }
 
-/// The file, the line and the column of the text that was not parsed, if `value` is the `SyntaxError` that
-/// [`compile_module`] made of it.
+/// The file, the line and the column of the fault, if `value` is a `SyntaxError` that [`compile_module`] or
+/// [`link`] made.
 pub(super) fn parse_place(ctx: &mut Context, value: &JsValue) -> Option<(String, u32, u32)> {
     let object = value.as_object()?;
     let places = ctx.get_data::<ParsePlaces>()?.0.clone();
@@ -217,6 +218,39 @@ impl CompiledModule {
     }
 }
 
+/// The `SyntaxError` of an import that is not found, or is ambiguous, ends in Boa with " at line L, col C of
+/// `path`". The place is taken out of the message, which the page reads, and kept beside the error. It is that
+/// of the module with the import, which may be a dependency of the one that is linked. Any other error is left
+/// as it is.
+fn keep_link_place(ctx: &mut Context, error: JsError) -> JsError {
+    let Some(native) = error.as_native() else {
+        return error;
+    };
+    if !native.is_syntax() {
+        return error;
+    }
+    let Some((message, info)) = split_link_place(native.message()) else {
+        return error;
+    };
+    let placed = native.clone().with_message(message);
+    keep_parse_place(ctx, placed.into(), info)
+}
+
+/// `text` without the place at its end, and the place.
+fn split_link_place(text: &str) -> Option<(String, ErrorInfo)> {
+    let (message, place) = text.rsplit_once(" at line ")?;
+    let (line, place) = place.split_once(", col ")?;
+    let (col, path) = place.split_once(" of `")?;
+    let info = ErrorInfo {
+        message: message.to_owned(),
+        filename: path.strip_suffix('`')?.to_owned(),
+        line: line.parse().ok()?,
+        col: col.parse().ok()?,
+        muted_errors: false,
+    };
+    Some((message.to_owned(), info))
+}
+
 /// `record.Link()`. Every request of the graph must have its record.
 ///
 /// # Errors
@@ -224,7 +258,10 @@ impl CompiledModule {
 #[allow(clippy::result_unit_err)]
 pub fn link(cx: &mut JSContext, module: &CompiledModule) -> Result<(), ()> {
     let result = module.0.link(&mut cx.state().ctx);
-    result.map_err(|error| cx.set_pending(error))
+    result.map_err(|error| {
+        let error = keep_link_place(&mut cx.state().ctx, error);
+        cx.set_pending(error);
+    })
 }
 
 /// How [`evaluate`] ended.
@@ -392,4 +429,56 @@ pub(super) fn fill_import_meta(
     // The object is new and has no prototype: neither definition can fail.
     let _ = import_meta.create_data_property(js_string!("url"), url, context);
     let _ = import_meta.create_data_property(js_string!("resolve"), resolve, context);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The message that the page reads after `error` went through [`keep_link_place`], and the kept place.
+    fn placed(error: JsNativeError) -> (String, Option<(String, u32, u32)>) {
+        let ctx = &mut Context::default();
+        let value = keep_link_place(ctx, error.into())
+            .into_opaque(ctx)
+            .expect("an error that a script can catch");
+        let object = value.as_object().expect("an error object");
+        let message = object
+            .get(js_string!("message"), ctx)
+            .expect("the message is read")
+            .to_string(ctx)
+            .expect("the message is a string")
+            .to_std_string_escaped();
+        (message, parse_place(ctx, &value))
+    }
+
+    #[test]
+    fn the_place_of_a_link_error_is_kept_beside_the_message() {
+        let error = JsNativeError::syntax().with_message(
+            "could not find export `x` in module `./c.js` at line 3, col 10 of `https://a.test/b.js`",
+        );
+        assert_eq!(
+            placed(error),
+            (
+                String::from("could not find export `x` in module `./c.js`"),
+                Some((String::from("https://a.test/b.js"), 3, 10))
+            )
+        );
+    }
+
+    #[test]
+    fn an_error_without_a_whole_place_is_left_as_it_is() {
+        for text in [
+            "could not find export `x` in module `./c.js`",
+            "not found at line 3, col 10",
+            "not found at line 3, col x of `a.js`",
+            "not found at line 3, col 10 of `a.js",
+        ] {
+            let error = JsNativeError::syntax().with_message(text);
+            assert_eq!(placed(error), (text.to_owned(), None));
+        }
+        // Only a `SyntaxError` is one of the linker's with a place.
+        let text = "too deep at line 3, col 10 of `a.js`";
+        let error = JsNativeError::range().with_message(text);
+        assert_eq!(placed(error), (text.to_owned(), None));
+    }
 }
