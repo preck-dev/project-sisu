@@ -22,6 +22,7 @@ use std::{io, thread};
 use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
 use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 use log::warn;
+use preck_broker::media::MEDIA_START_TIMEOUT;
 use preck_broker::{LifelineTimes, ProcessRecord, wait_within_thread_limit};
 use preck_media::{FromMedia, MediaProcessRequest, ToMedia, TypeTable};
 use preck_process::{ChildKind, Confinement, EndWatch, Launcher, Lockdown};
@@ -238,6 +239,7 @@ fn run(
     let spawned = Launcher::new()
         .program(opts::get().content_process_program.clone())
         .lockdown(lockdown)
+        .start_timeout(MEDIA_START_TIMEOUT)
         .spawn(
             ChildKind::Media,
             Confinement::LockedDown,
