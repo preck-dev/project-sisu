@@ -2806,6 +2806,11 @@ where
                     );
                 }
             },
+            ScriptToConstellationMessage::SetDocumentTreeChildren(children) => {
+                if let Some(pipeline) = self.pipelines.get_mut(&source_pipeline_id) {
+                    pipeline.set_document_tree_children(children);
+                }
+            },
             ScriptToConstellationMessage::GetChildBrowsingContextCount(
                 browsing_context_id,
                 response_sender,
@@ -2815,7 +2820,7 @@ where
                     .get(&browsing_context_id)
                     .filter(|target| self.tabs_share_group(webview_id, target.webview_id))
                     .and_then(|browsing_context| self.pipelines.get(&browsing_context.pipeline_id))
-                    .map(|pipeline| pipeline.children.len())
+                    .map(|pipeline| pipeline.document_tree_children.len())
                     .unwrap_or_default();
                 if let Err(error) = response_sender.send(count) {
                     warn!("Sending reply to get child browsing context count failed ({error:?}).",);
@@ -2832,7 +2837,7 @@ where
                     .get(&browsing_context_id)
                     .filter(|target| self.tabs_share_group(webview_id, target.webview_id))
                     .and_then(|bc| self.pipelines.get(&bc.pipeline_id))
-                    .and_then(|pipeline| pipeline.children.get(index))
+                    .and_then(|pipeline| pipeline.document_tree_children.get(index))
                     .copied();
                 if let Err(error) = response_sender.send(result) {
                     warn!("Sending reply to get child browsing context ID failed ({error:?}).",);

@@ -15,12 +15,14 @@
 
 use std::ptr::NonNull;
 
-use boa_engine::Context;
 use boa_engine::object::JsObject;
+use boa_engine::{Context, JsValue};
 
 use super::context::JSContext;
 use super::jsapi::JSObject;
+use super::jsval::JSVal;
 use super::object::{object_from_raw, object_to_raw};
+use super::value::{from_jsval, to_jsval};
 
 /// The pointer for `object`.
 ///
@@ -59,4 +61,18 @@ pub unsafe fn pointer_to_object(pointer: NonNull<JSObject>) -> JsObject {
 /// `js::dom` do. It borrows the `JSContext`, so nothing else can use it meanwhile.
 pub fn context(cx: &mut JSContext) -> &mut Context {
     &mut cx.state().ctx
+}
+
+/// The `JSVal` of a value. It keeps nothing alive: the caller keeps `value`.
+pub fn value_to_jsval(cx: &mut JSContext, value: &JsValue) -> JSVal {
+    to_jsval(cx, value).expect("every value has a `JSVal`")
+}
+
+/// The value of a `JSVal`.
+///
+/// # Safety
+/// What `value` points at must be alive.
+pub unsafe fn jsval_to_value(value: JSVal) -> JsValue {
+    // SAFETY: as for the caller.
+    unsafe { from_jsval(value) }
 }

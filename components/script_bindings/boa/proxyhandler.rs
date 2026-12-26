@@ -11,14 +11,14 @@
 //!
 //! SpiderMonkey's file is 1,166 lines of the engine's own machinery for DOM proxies; 60 of its 75 names were not
 //! on Boa. Most of it has no counterpart because Boa has none of what it is for, and what remains is two small
-//! things: the traps, which are the library's (`js::dom::proxy`: the algorithm of WebIDL's legacy platform
+//! things: the internal methods, which are the library's (`js::dom::proxy`: the algorithm of WebIDL's legacy platform
 //! objects, once, over the interface's operations), and the functions that the generated operations are written
 //! around (the five below), which are to a trap's operation what `generic_getter` and `generic_method` of
 //! `utils.rs` are to a getter and a method of the prototype object.
 //!
 //! | `proxyhandler.rs` (SpiderMonkey) | Here |
 //! | --- | --- |
-//! | `DOMProxyHandler`, `JSProxyHandlerOwnPropertyKeys`, `JSProxyHandlerGetOwnEnumerablePropertyKeys`, `define_property`, `delete`, `get_prototype_if_ordinary`, `is_extensible`, `prevent_extensions` | `js::dom::proxy::{get, set, has, get_own_property_descriptor, define_property, delete_property, own_keys, prevent_extensions}`, called by the eight traps that the generator writes for each interface |
+//! | `DOMProxyHandler`, `JSProxyHandlerOwnPropertyKeys`, `JSProxyHandlerGetOwnEnumerablePropertyKeys`, `define_property`, `delete`, `get_prototype_if_ordinary`, `is_extensible`, `prevent_extensions` | the internal methods of the object in `js::dom::proxy`, over the table that the generator writes for each interface |
 //! | `ensure_expando_object`, `get_expando_object`, `set_expando` (the object that holds what script puts on the proxy) | none: the proxy's target is the wrapper, and what script sets is on it (`js::dom::proxy`, "What script sees") |
 //! | `UnwrapProxy`, `GetProxyReservedSlot` (the DOM object in a reserved slot of the proxy) | `js::dom::unwrap_dom`, which sees through the proxy to the wrapper that holds the DOM object |
 //! | `has_property_on_prototype`, `get_property_on_prototype`, `get_array_index_from_id`, `jsid_to_string` | `js::dom::proxy::named_property_visible` and the key (`PropertyKey::Index`, `PropertyKey::String`) that Boa gives a trap |

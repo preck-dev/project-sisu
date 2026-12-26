@@ -101,7 +101,8 @@ impl Run {
 /// all of it is stored.
 fn storing_page(word: &str) -> String {
     format!(
-        r#"<!doctype html><title>{word}</title><p>{word}</p><script>
+        r#"<!doctype html><title>{word}</title><p>{word}</p>
+<script src="/{word}-missing.js"></script><script>
 const word = '{word}';
 const done = (request) => new Promise((yes, no) => {{
   request.onsuccess = () => yes(request.result);
