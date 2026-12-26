@@ -963,10 +963,9 @@ The kernels, 30 runs of each build in turns, milliseconds on the clock, median (
 | `json(2e4 x5)` | 417 (408 to 430) | 417 (407 to 427) |
 | All | 1,908 (1,899 to 1,990) | 1,907 (1,889 to 2,005) |
 
-**Not merged: every site gains less than 1 %.** So Test262, the fork's tests, the limit of depth and the stopping of a script were not run on the branch; `preck-0.22` and the pin are as they were. Position 012 makes about 331,000 script calls and position 021 about 365,000. For 1 %, each of those calls would have to be 56 and 64 instructions cheaper than the mended build makes it. That is a sixth to a fifth of what is left of the frame of a plain call. It is not shown to be impossible; my judgement is that it needs another layout of the frame, not more mends of this kind. The estimate of 2 to 4 % does not hold for these mends.
+**Not merged: every site gains less than 1 %.** So Test262, the fork's tests, the limit of depth and the stopping of a script were not run on the branch; `preck-0.22` and the pin are as they were. Position 012 makes about 331,000 calls of script functions and 649,000 of functions of the engine, position 021 about 368,000 and 316,000. For 1 %, another 18.5 and 23.5 million instructions would have to go: 19 and 34 for each call of either kind, or 56 and 64 if only the script calls got cheaper. That is not shown to be impossible. Position 023 makes too few calls to gain 1 % this way. The estimate of 2 to 4 % does not hold for these mends.
 
 Before the branch could be merged: a function of the engine that enters another realm and does not leave it is no longer put back, if its own realm is the caller's. And the inlining may make each nested call take more of the machine's stack, which the limit of depth would have to be measured against.
-
 
 ## 6. The plan
 
