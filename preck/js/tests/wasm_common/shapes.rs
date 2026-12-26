@@ -113,6 +113,51 @@ fn many(count: usize, locals: usize, body: &[u8]) -> Vec<u8> {
     many.build()
 }
 
+/// A function of an `i32` in a module with a memory: the parameter, `piece` over and over,
+/// `drop`.
+fn chain(count: usize, piece: &[u8]) -> Vec<u8> {
+    let body = [local(GET, 0), piece.repeat(count), vec![DROP]].concat();
+    Builder::default()
+        .memory(1)
+        .function("f", &[I32], &[], &body)
+        .build()
+}
+
+/// A function that pushes 1,000 values, has `piece` over and over, and drops them. Type 0, that
+/// of the import that `call 0` calls, takes 1,000 values and gives 1,000.
+fn thousand(count: usize, piece: &[u8]) -> Vec<u8> {
+    let body = [
+        local(GET, 0).repeat(1_000),
+        piece.repeat(count),
+        vec![DROP; 1_000],
+    ]
+    .concat();
+    Builder::default()
+        .import("g", &[I32; 1_000], &[I32; 1_000])
+        .function("f", &[I32], &[], &body)
+        .build()
+}
+
+/// As many functions with a `br_table` of 34 targets across 34 locals as a module may have
+/// bytes: each is small, all together are not.
+fn small_tables() -> Vec<u8> {
+    let body = branch_table(34, 34);
+    many(wasm::MODULE_BYTES / (body.len() + 64), 34, &body)
+}
+
+const CALL: [u8; 2] = [0x10, 0x00];
+/// `block` and `loop` of type 0, each with its `end`.
+const BLOCK_OF_TYPE: [u8; 3] = [0x02, 0x00, END];
+const LOOP_OF_TYPE: [u8; 3] = [0x03, 0x00, END];
+/// `i32.eqz`.
+const EQZ: [u8; 1] = [0x45];
+/// `i32.load`.
+const LOAD: [u8; 3] = [0x28, 0x02, 0x00];
+/// `f64.convert_i32_s`, `i32.trunc_f64_s`.
+const CONVERT: [u8; 2] = [0xb7, 0xaa];
+/// `local.get 0` three times, `memory.copy` of memory 0.
+const COPY: [u8; 10] = [0x20, 0x00, 0x20, 0x00, 0x20, 0x00, 0xfc, 0x0a, 0x00, 0x00];
+
 /// What compiling makes of a shape.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Expected {
@@ -127,7 +172,7 @@ pub enum Expected {
 pub use Expected::{AtTheLimit, Quick, Refused};
 
 /// The shapes, and what becomes of each.
-pub const SHAPES: [(&str, Expected); 15] = [
+pub const SHAPES: [(&str, Expected); 32] = [
     ("one long body", Quick),
     ("49,999 locals live at once", Quick),
     ("100,000 nested blocks", Quick),
@@ -143,6 +188,23 @@ pub const SHAPES: [(&str, Expected); 15] = [
     ("4,000 nested loops across 1,000 locals", Refused),
     ("a br_table of 50,000 targets in a later function", Refused),
     ("six functions near the limit", Refused),
+    ("200 calls of 1,000 values", AtTheLimit),
+    ("3,000 calls of 1,000 values", Refused),
+    ("300 blocks of 1,000 values", AtTheLimit),
+    ("1,000 blocks of 1,000 values", Refused),
+    ("100 loops of 1,000 values", AtTheLimit),
+    ("300 loops of 1,000 values", Refused),
+    ("150,000 loads", AtTheLimit),
+    ("500,000 loads", Refused),
+    ("900,000 tests for zero", AtTheLimit),
+    ("7,000,000 tests for zero", Refused),
+    ("40,000 conversions", AtTheLimit),
+    ("3,500,000 conversions", Refused),
+    ("3,000 copies of memory", AtTheLimit),
+    ("500 functions of 50,000 locals", AtTheLimit),
+    ("10,000 functions of 50,000 locals", Refused),
+    ("50,001 empty functions", Refused),
+    ("small br_tables up to the cap", Refused),
 ];
 
 /// The module of this name. The limit of the JavaScript interface on one body is 7,654,321
@@ -173,6 +235,23 @@ pub fn shape(what: &str) -> Vec<u8> {
             .function_with_locals("b", &[I32], &[], 100, &branch_table(50_000, 100))
             .build(),
         "six functions near the limit" => many(6, 700, &branch_table(700, 700)),
+        "200 calls of 1,000 values" => thousand(200, &CALL),
+        "3,000 calls of 1,000 values" => thousand(3_000, &CALL),
+        "300 blocks of 1,000 values" => thousand(300, &BLOCK_OF_TYPE),
+        "1,000 blocks of 1,000 values" => thousand(1_000, &BLOCK_OF_TYPE),
+        "100 loops of 1,000 values" => thousand(100, &LOOP_OF_TYPE),
+        "300 loops of 1,000 values" => thousand(300, &LOOP_OF_TYPE),
+        "150,000 loads" => chain(150_000, &LOAD),
+        "500,000 loads" => chain(500_000, &LOAD),
+        "900,000 tests for zero" => chain(900_000, &EQZ),
+        "7,000,000 tests for zero" => chain(7_000_000, &EQZ),
+        "40,000 conversions" => chain(40_000, &CONVERT),
+        "3,500,000 conversions" => chain(3_500_000, &CONVERT),
+        "3,000 copies of memory" => chain(3_000, &COPY),
+        "500 functions of 50,000 locals" => many(500, 49_999, &[]),
+        "10,000 functions of 50,000 locals" => many(10_000, 49_999, &[]),
+        "50,001 empty functions" => many(50_001, 0, &[]),
+        "small br_tables up to the cap" => small_tables(),
         _ => panic!("no module {what}"),
     }
 }

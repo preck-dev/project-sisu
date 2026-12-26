@@ -10,13 +10,14 @@
 //! the script's thread only waits: for `new WebAssembly.Module` where it stands, until the
 //! result or an interrupt, and for the forms with a promise not at all. A compile that nobody
 //! waits for any more is not started; one that has started runs to its end, which
-//! [`cost`](super::cost) bounds.
+//! [`cost`](super::cost) bounds. The script threads whose compiles wait are served in turn.
 
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
-use std::thread;
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use boa_engine::error::RuntimeLimitError;
@@ -32,6 +33,10 @@ pub(super) const THREADS: usize = 2;
 /// The bytes of all modules that wait for a thread or are being compiled. Each is a copy of the
 /// page's bytes.
 const WAITING_BYTES: usize = 8 * MODULE_BYTES;
+
+/// The most of [`WAITING_BYTES`] that one script thread may have, so that one page cannot have
+/// the modules of the others refused.
+const OWNER_BYTES: usize = WAITING_BYTES / 2;
 
 /// Cranelift is given what a script's thread has.
 const STACK_BYTES: usize = 8 * 1024 * 1024;
@@ -50,60 +55,98 @@ pub enum Refusal {
 
 type Job = Box<dyn FnOnce() + Send>;
 
-static WAITING: AtomicUsize = AtomicUsize::new(0);
+/// Who asked for a compile: the thread of a script, with its pages.
+type Owner = ThreadId;
 
-/// Where the threads take their jobs from. `None` if not one of them could be started.
-static QUEUE: LazyLock<Option<mpsc::Sender<Job>>> = LazyLock::new(|| {
-    let (sender, receiver) = mpsc::channel::<Job>();
-    let receiver = Arc::new(Mutex::new(receiver));
+/// What waits for a thread.
+#[derive(Default)]
+struct Queue {
+    /// The jobs of each owner, the owner whose turn is next first. None is without a job.
+    owners: VecDeque<(Owner, VecDeque<Job>)>,
+    /// The bytes of each owner's modules that wait or are being compiled.
+    bytes: HashMap<Owner, usize>,
+}
+
+impl Queue {
+    fn push(&mut self, owner: Owner, job: Job) {
+        match self.owners.iter_mut().find(|(of, _)| *of == owner) {
+            Some((_, jobs)) => jobs.push_back(job),
+            None => self.owners.push_back((owner, VecDeque::from([job]))),
+        }
+    }
+
+    /// The oldest job of the owner whose turn it is. Its next turn comes after all others'.
+    fn pop(&mut self) -> Option<Job> {
+        let (owner, mut jobs) = self.owners.pop_front()?;
+        let job = jobs.pop_front();
+        if !jobs.is_empty() {
+            self.owners.push_back((owner, jobs));
+        }
+        job
+    }
+}
+
+static QUEUE: LazyLock<Mutex<Queue>> = LazyLock::new(Mutex::default);
+static SOMETHING_WAITS: Condvar = Condvar::new();
+
+fn queue() -> MutexGuard<'static, Queue> {
+    QUEUE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether there is a thread to compile on. The threads are started once.
+static STARTED: LazyLock<bool> = LazyLock::new(|| {
     let started = (0..THREADS)
         .filter(|_| {
-            let receiver = receiver.clone();
             thread::Builder::new()
                 .name("WasmCompile".to_owned())
                 .stack_size(STACK_BYTES)
-                .spawn(move || {
+                .spawn(|| {
                     loop {
+                        let mut waiting = queue();
+                        let job = loop {
+                            if let Some(job) = waiting.pop() {
+                                break job;
+                            }
+                            waiting = SOMETHING_WAITS
+                                .wait(waiting)
+                                .unwrap_or_else(PoisonError::into_inner);
+                        };
                         // The lock is let go before the job runs.
-                        let job = receiver
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .recv();
-                        match job {
-                            Ok(job) => job(),
-                            Err(_) => return,
-                        }
+                        drop(waiting);
+                        job();
                     }
                 })
                 .is_ok()
         })
         .count();
-    (started > 0).then_some(sender)
+    started > 0
 });
 
 /// The share of [`WAITING_BYTES`] of one job, given back when the job goes.
-struct Waiting(usize);
+struct Waiting(Owner, usize);
 
 impl Waiting {
-    #[expect(
-        clippy::incompatible_msrv,
-        reason = "`fetch_update` is deprecated on the pinned toolchain"
-    )]
-    fn take(bytes: usize) -> Option<Waiting> {
-        WAITING
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |waiting| {
-                waiting
-                    .checked_add(bytes)
-                    .filter(|sum| *sum <= WAITING_BYTES)
-            })
-            .ok()
-            .map(|_| Waiting(bytes))
+    fn take(owner: Owner, bytes: usize) -> Option<Waiting> {
+        let mut queue = queue();
+        let all: usize = queue.bytes.values().sum();
+        let own = queue.bytes.get(&owner).copied().unwrap_or(0);
+        if all + bytes > WAITING_BYTES || own + bytes > OWNER_BYTES {
+            return None;
+        }
+        queue.bytes.insert(owner, own + bytes);
+        Some(Waiting(owner, bytes))
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        WAITING.fetch_sub(self.0, Ordering::Relaxed);
+        let mut queue = queue();
+        if let Some(bytes) = queue.bytes.get_mut(&self.0) {
+            *bytes -= self.1;
+            if *bytes == 0 {
+                queue.bytes.remove(&self.0);
+            }
+        }
     }
 }
 
@@ -120,12 +163,13 @@ pub fn compile_off_thread(
             "the module is too large to be compiled",
         )));
     }
-    let Some(waiting) = Waiting::take(bytes.len()) else {
+    let owner = thread::current().id();
+    let Some(waiting) = Waiting::take(owner, bytes.len()) else {
         return done(Err(Refusal::Limit("too much is waiting to be compiled")));
     };
-    let Some(queue) = QUEUE.as_ref() else {
+    if !*STARTED {
         return done(Err(Refusal::Limit("there is no thread to compile on")));
-    };
+    }
     let job = move || {
         let _waiting = waiting;
         if !wanted() {
@@ -136,9 +180,8 @@ pub fn compile_off_thread(
             .unwrap_or_else(|_| Err(Refusal::Invalid("the compiler failed".to_owned())));
         done(result);
     };
-    queue
-        .send(Box::new(job))
-        .expect("the threads never drop the receiver while there is a sender");
+    queue().push(owner, Box::new(job));
+    SOMETHING_WAITS.notify_one();
 }
 
 /// Leaves the exception for `refusal` pending.
@@ -200,7 +243,6 @@ pub fn compile(cx: &mut JSContext, bytes: &[u8]) -> Result<Module, ()> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::MutexGuard;
     use std::time::Instant;
 
     use boa_engine::Context;
@@ -317,7 +359,7 @@ mod tests {
         let release = hold_every_thread();
         let (sender, receiver) = mpsc::channel();
         let large = vec![0; MODULE_BYTES];
-        for _ in 0..=WAITING_BYTES / MODULE_BYTES {
+        for _ in 0..=OWNER_BYTES / MODULE_BYTES {
             let sender = sender.clone();
             compile_off_thread(
                 large.clone(),
@@ -348,5 +390,45 @@ mod tests {
             receiver.recv_timeout(Duration::from_secs(60)).unwrap(),
             Err(Refusal::Invalid(_))
         ));
+    }
+
+    /// One thread cannot take all that may wait, and its jobs do not all go before another's.
+    #[test]
+    fn owners_are_served_in_turn() {
+        let _alone = alone();
+        let release = hold_every_thread();
+        let (order, ordered) = mpsc::channel();
+        let (refusals, refused) = mpsc::channel();
+        let ask = |name: &'static str| {
+            let (order, refusals) = (order.clone(), refusals.clone());
+            compile_off_thread(
+                vec![0; OWNER_BYTES / 8],
+                move || {
+                    order.send(name).unwrap();
+                    // So that two threads say the order of the queue.
+                    thread::sleep(Duration::from_millis(100));
+                    false
+                },
+                move |_| refusals.send(name).unwrap(),
+            );
+        };
+        // This thread queues until it is refused.
+        let mut queued = 0;
+        while refused.try_recv().is_err() {
+            ask("first");
+            queued += 1;
+        }
+        queued -= 1;
+        // Another thread is still taken, and comes before the rest of the first one's.
+        thread::scope(|scope| {
+            scope.spawn(|| ask("second"));
+        });
+        assert!(refused.try_recv().is_err());
+        drop(release);
+        let served: Vec<_> = (0..=queued)
+            .map(|_| ordered.recv_timeout(Duration::from_secs(10)).unwrap())
+            .collect();
+        let place = served.iter().position(|name| *name == "second");
+        assert!(place < Some(3), "served in the order {served:?}");
     }
 }
