@@ -116,6 +116,18 @@ mod measure {
     }
 
     impl<T> ValueDom<T> {
+        /// Takes back the count that this handle owns.
+        fn give_back(&self) {
+            let mut counted = self.counted();
+            // SAFETY: two handles are dropped here: a copy, for the count that `counted` added,
+            // and the one in `counted`, for the count of `self`. The caller uses neither `self`
+            // nor its count again.
+            unsafe {
+                drop(std::ptr::read(&*counted));
+                ManuallyDrop::drop(&mut counted);
+            }
+        }
+
         /// One more counted handle to the allocation, which the caller has to account for.
         fn counted(&self) -> ManuallyDrop<Gc<()>> {
             // SAFETY: `value` is the value of a live allocation of the collector, whose
@@ -137,12 +149,10 @@ mod measure {
 
     impl<T> Drop for ValueDom<T> {
         fn drop(&mut self) {
-            // As `Gc::drop`: while the collector frees objects, the target may be gone already.
+            // While the collector drops values no handle can be made (`Gc::from_ref` asserts
+            // it), so `run_finalizer` gave this one back before.
             if finalizer_safe() {
-                let counted = self.counted();
-                // One for the handle that was just made, one for this one.
-                Finalize::finalize(&*counted);
-                Finalize::finalize(&*counted);
+                self.give_back();
             }
         }
     }
@@ -162,23 +172,27 @@ mod measure {
     // call and whose count is taken back after it.
     unsafe impl<T> Trace for ValueDom<T> {
         unsafe fn trace(&self, tracer: &mut Tracer) {
-            let counted = self.counted();
-            // SAFETY: as for the caller, which is the collector.
-            unsafe { Trace::trace(&*counted, tracer) };
-            Finalize::finalize(&*counted);
+            let mut counted = self.counted();
+            // SAFETY: as for the caller, which is the collector. The handle was made above and
+            // is dropped once.
+            unsafe {
+                Trace::trace(&*counted, tracer);
+                ManuallyDrop::drop(&mut counted);
+            }
         }
 
         unsafe fn trace_non_roots(&self) {
-            let counted = self.counted();
+            let mut counted = self.counted();
             // SAFETY: as above.
-            unsafe { Trace::trace_non_roots(&*counted) };
-            Finalize::finalize(&*counted);
+            unsafe {
+                Trace::trace_non_roots(&*counted);
+                ManuallyDrop::drop(&mut counted);
+            }
         }
 
         fn run_finalizer(&self) {
-            let counted = self.counted();
-            Finalize::finalize(&*counted);
-            Finalize::finalize(&*counted);
+            // Called for a value that is about to be swept, before any value is dropped.
+            self.give_back();
         }
     }
 
