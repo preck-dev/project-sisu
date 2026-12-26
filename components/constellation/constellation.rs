@@ -1922,7 +1922,7 @@ where
                 self.pipelines
                     .values()
                     .filter(|pipeline| {
-                        pipeline.url().origin() == origin &&
+                        pipeline.origin() == origin &&
                             pipeline.event_loop.is_private() == is_private &&
                             !pipeline
                                 .event_loop
@@ -1973,7 +1973,7 @@ where
                 self.pipelines
                     .values()
                     .filter(|pipeline| {
-                        pipeline.url().origin() == origin &&
+                        pipeline.origin() == origin &&
                             pipeline.event_loop.is_private() == is_private &&
                             !pipeline
                                 .event_loop
@@ -3067,10 +3067,7 @@ where
         origin: &ImmutableOrigin,
     ) -> Result<bool, ()> {
         let (pipeline_origin, is_private) = match self.pipelines.get(pipeline_id) {
-            Some(pipeline) => (
-                pipeline.load_data.url.origin(),
-                pipeline.event_loop.is_private(),
-            ),
+            Some(pipeline) => (pipeline.origin(), pipeline.event_loop.is_private()),
             None => {
                 warn!("Received message from closed or unknown pipeline.");
                 return Err(());
@@ -4299,7 +4296,7 @@ where
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return;
         };
-        let current = (pipeline.url().origin(), pipeline.event_loop.is_private());
+        let current = (pipeline.origin(), pipeline.event_loop.is_private());
         if let Some(manager) =
             self.service_workers_pending_update
                 .done(&current, worker_id, pipeline_id)
@@ -4478,17 +4475,17 @@ where
         old_value: Option<String>,
         new_value: Option<String>,
     ) {
-        let origin = url.origin();
         let Some(source_pipeline) = self.pipelines.get(&pipeline_id) else {
             warn!("Received storage event broadcast request from closed pipeline.");
             return;
         };
 
-        if source_pipeline.url().origin() != origin {
+        // The event tells the other pages the address, so it must be one that the page can have.
+        let Some(origin) = source_pipeline.origin_if_at(&url) else {
             return warn!(
                 "Attempt to broadcast storage event from an origin not matching the source pipeline origin."
             );
-        }
+        };
 
         let interested = match self
             .pipeline_interests
@@ -4501,7 +4498,13 @@ where
         .filter_map(|interested_id| self.pipelines.get(interested_id));
 
         for pipeline in interested {
-            if pipeline.id == pipeline_id || pipeline.url().origin() != origin {
+            if pipeline.id == pipeline_id || pipeline.origin() != origin {
+                continue;
+            }
+
+            // A blank page has the origin of the page that started its load, and can be in a
+            // process that does not hold the site of that origin.
+            if !pipeline.event_loop.may_read_storage_of(&origin) {
                 continue;
             }
 

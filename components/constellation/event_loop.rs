@@ -745,6 +745,18 @@ impl EventLoop {
         let _ = webview;
     }
 
+    /// Whether the pages of this event loop may be told what the storage of `origin` holds: its
+    /// process could read it itself (docs/design/process-broker.md, check 2).
+    pub(crate) fn may_read_storage_of(&self, origin: &ImmutableOrigin) -> bool {
+        #[cfg(feature = "multiprocess")]
+        if let Some(record) = &self.process_record {
+            return record.holds_site_of_origin(origin);
+        }
+        #[cfg(not(feature = "multiprocess"))]
+        let _ = origin;
+        true
+    }
+
     /// The record of the process of this event loop, if it runs in a process of its own.
     #[cfg(feature = "multiprocess")]
     pub(crate) fn process_record(&self) -> Option<&Arc<preck_broker::ProcessRecord>> {
@@ -1094,6 +1106,20 @@ pub(crate) mod tests {
         // At the top of a tab.
         place_page(&event_loops, None, framed);
         assert!(!records[1].holds_frame(page(2), framed));
+    }
+
+    /// A `storage` event carries the key and the values, so it goes only to a process that could
+    /// ask the storage for them.
+    #[test]
+    fn check_2_a_process_is_told_of_the_storage_of_the_sites_that_it_holds_only() {
+        let own = ServoUrl::parse("http://127.0.0.1/").expect("an address");
+        let other = ServoUrl::parse("http://127.0.0.2/").expect("an address");
+        let record = ProcessRecord::quiet("one");
+        let (event_loop, _script, _hang) = event_loop_of(record.clone());
+        assert!(!event_loop.may_read_storage_of(&own.origin()));
+        record.hold_url(&own);
+        assert!(event_loop.may_read_storage_of(&own.origin()));
+        assert!(!event_loop.may_read_storage_of(&other.origin()));
     }
 
     /// What the constellation does to a process that has stopped reading both of its ports: 100
