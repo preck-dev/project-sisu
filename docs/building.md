@@ -306,7 +306,6 @@ The automated checks build it so on Linux and Windows, find no `mozjs` crate in 
 - **Much of script is still a stub,** marked with the milestone of the plan that ports it. A stub that script can reach throws a `NotSupportedError` that names the milestone, and the page goes on ([#631](https://github.com/Preckster/project-sisu/issues/631)). `docs/design/boa-swap/pictures/build-check-stubs.html` tries each. These throw it and start no thread (7):
   - `CSS.paintWorklet`
   - `new SharedWorker()` of type `module`
-  - `serviceWorker.register()`
 
   A page has no `SharedArrayBuffer` and no `Atomics`, as in the SpiderMonkey build, until workers are ported. The callbacks of a `FinalizationRegistry` run, each registry's in a task of its page after a collection ([#705](https://github.com/preck-dev/project-sisu/issues/705)); in the SpiderMonkey build they never do, which the language allows. Any other stub panics with its file and line (`js::boa_stub!`). `python3 docs/design/boa-swap/measure/stub_count.py --scripting` counts both kinds: 1 when this was written, not for milestone 5: it is for workers (7).
 - **No debugger.** The developer tools lose the debugger panel, evaluating in the console, the parameter names of a function in a console preview and the stack of `console.trace()`; they keep the inspector, the style sheets, the console's messages and the timeline (decision D7 of the milestone's document).
