@@ -79,7 +79,26 @@ impl MemoryMethods<crate::DomTypeHolder> for Memory {
     }
 
     /// <https://webassembly.github.io/spec/js-api/#dom-memory-tofixedlengthbuffer>
-    fn ToFixedLengthBuffer(&self, cx: &mut JSContext, rval: MutableHandleObject) -> Fallible<()> {
-        self.GetBuffer(cx, rval)
+    fn ToFixedLengthBuffer(
+        &self,
+        cx: &mut JSContext,
+        mut rval: MutableHandleObject,
+    ) -> Fallible<()> {
+        rval.set(
+            wasm::memory_fixed_buffer(cx, self.handle.get()).map_err(|()| Error::JSFailed)?,
+        );
+        Ok(())
+    }
+
+    /// <https://webassembly.github.io/spec/js-api/#dom-memory-toresizablebuffer>
+    fn ToResizableBuffer(
+        &self,
+        cx: &mut JSContext,
+        mut rval: MutableHandleObject,
+    ) -> Fallible<()> {
+        rval.set(
+            wasm::memory_resizable_buffer(cx, self.handle.get()).map_err(|()| Error::JSFailed)?,
+        );
+        Ok(())
     }
 }

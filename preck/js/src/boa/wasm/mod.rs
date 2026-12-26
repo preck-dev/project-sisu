@@ -27,7 +27,8 @@ use boa_engine::{
 };
 use boa_gc::{Finalize, Trace};
 pub use bridge::{
-    ValueKind, Wrap, bind, global_get, global_new, global_set, memory_buffer, memory_grow,
+    ValueKind, Wrap, bind, global_get, global_new, global_set, memory_buffer, memory_fixed_buffer, memory_grow,
+    memory_resizable_buffer,
     memory_new, memory_size, set_wrapper, table_get, table_grow, table_length, table_new,
     table_set,
 };
