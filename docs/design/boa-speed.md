@@ -846,8 +846,48 @@ Measured on 24 December 2026: all 99 sites and the hot loops, three runs, the th
 - **In instructions, which the load of the machine does not change:** 1,805,451 million for the baseline, 578,735 million after steps 1 to 3 and 364,096 million now, on a first visit to all 99 sites, one counted run each. That is 3.1 and 5.0 times fewer.
 - The files are `distance-20261224.tsv` and, for the instructions, `distance-20261224-counted.tsv`: `before`, `late` and `now` are the three builds.
 
+### Real pages in the browser, 26 December 2026
+
+The benchmark runs scripts without a page. This looks at the page: where does the processor time of the script threads go on target sites, while they load and while somebody uses them?
+
+**How.** `servoshell`, release build of `dev` at `9874f6cf38`, once with each engine, without a window, content processes on. 16 sites: ten that worked (1, 7, 10, 13, 17, 31, 41, 42, 43, 50), and the seven where Boa was usable more than a second later than SpiderMonkey in the second run of [the 50 sites](../measurements/boa-sites.md) (12, 13, 21, 23, 26, 40, 44). Each is loaded and then used for about a minute: scrolling, a menu, typing into the search field. `pages/pages.py` drives it, `pages/sampler.py` takes a sample of the stack 199 times for each second of processor time, `pages/report.py` adds up. **One visit with each engine**, on a machine that did other work, and the pages differ from visit to visit: read the large differences only. Positions 17 and 41 show little more than a notice. Position 26 stopped answering on Boa during the use, so its use is cut short.
+
+Seconds of processor time of the script threads, all 16 sites:
+
+| Kind of work | Load, Boa | Load, SpiderMonkey | Use, Boa | Use, SpiderMonkey |
+| --- | ---: | ---: | ---: | ---: |
+| JavaScript, with parsing, collector and bindings | 50.5 | 20.1 | 155.6 | 25.7 |
+| Layout and style | 12.8 | 11.7 | 113.5 | 109.3 |
+| DOM, messages, HTML parser | 4.7 | 5.7 | 25.7 | 32.9 |
+| **All** | **68.0** | **37.5** | **295.3** | **167.8** |
+
+The parts of JavaScript on Boa, in seconds: in load the interpreter 29.7, collector 6.5, parser 5.7, scopes 3.1, the rest 5.5; in use the interpreter 117.7, collector 20.6, the rest 17.3. On SpiderMonkey the samples that fell in the engine without a name that says so are counted as JavaScript. The table by site is `pages-20261226.tsv`.
+
+The three largest things, with what mending each gives:
+
+1. **The search for a text in a text: 40 s, all on position 50.** The page makes about 515,000 calls of `indexOf`, and Boa compared the whole text searched for at every place. The page stood still for a minute. Mended in the fork (`text-search`, fork pull request 141): the recorded calls take 1.7 to 1.8 s, 42.4 to 43.1 s before.
+2. **Layout and painting lists, on both engines alike: 113 s of the use.** On most sites this is the largest part of the use. It has nothing to do with Boa, and is issue [#1925](https://github.com/preck-dev/project-sisu/issues/1925).
+3. **The interpreter and the collector on the sites where Boa is late: 12, 13, 23, 26, 40.** In the load of the seven sites JavaScript takes 40.0 s on Boa and 16.9 s on SpiderMonkey. No single function stands out: the loop of the machine is the largest, at 15 % of the load on position 12. The collector takes 9 % of the load of all 16 sites and up to 15 % of the use (position 12), and it always goes over the whole heap. A collector that looks at new objects first is the next thing to weigh.
+
+#### Loops over pixels
+
+The slow WebGL conformance tests of issue #1893 stand in the interpreter, in loops over the bytes of a picture. [`pixels.js`](../measurements/boa-speed/pixels.js) has four such loops, beside the six kernels and apart from their total. In the browser, 512 x 512, three rounds in turn, milliseconds, lowest and highest:
+
+| Loop | Boa before | Boa with `typed-elements` | SpiderMonkey without compilers |
+| --- | ---: | ---: | ---: |
+| `check`: compare with a colour | 342 to 366 | 244 to 276 | 167 to 196 |
+| `grey` | 649 to 1,013 | 171 to 192 | 255 to 315 |
+| `blur` | 197 to 305 | 48 to 67 | 83 to 137 |
+| `histogram` | 1,435 to 1,532 | 218 to 275 | 285 to 457 |
+| all four | 2,623 to 3,187 | 699 to 800 | 841 to 1,076 |
+
+- **About 4 times as fast**, and the four together now take less than in SpiderMonkey's interpreter. The change is fork pull request 148, in review: elements are read and written within the loop of the machine, with the bounds checked at each access.
+- **SpiderMonkey with its compilers takes 12 to 17 ms.** No interpreter comes near that.
+- **The WebGL tests gain little.** Their loop is `check`: it calls `Math.abs` for each byte, and the call is most of it. `multisample-corruption` will still not end within its time.
+
 ### Tried and not merged
 
+- **`further-prototypes`: does not show on real pages.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. On positions 12, 13 and 23, three rounds with the old and the new build in turn, reads that no cache answers took 5.1 s of 71.6 s of the load before and 4.5 s after. That is less than 1 %, and single visits differ by more. The estimate was a few percent. The new build had `typed-elements` and a first form of `text-search` too. The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
 - **`object-literal-walk`: 0.3% fewer instructions.** The check for `({ a = 1 })` goes through every function once more for each function around it. Stopping it at function bodies is right and small, and does not show on the three sites that were counted. The branch `topic/object-literal-walk` of the fork keeps it, for a page with deeper nesting.
 - **`simple-opcodes-2`: 0.3% fewer instructions.** `this`, texts of the source and elements of arrays, read within the loop of the machine like the other simple opcodes. They are among the most frequent opcodes that still go to a handler (68, 48 and 36 million on the nine sites), and the estimate was 5%. It was wrong: the handlers of these opcodes cost little, and the loop took over what they did (949 million instructions more in the loop, about 1,200 million fewer elsewhere). Position 173 gained 3.0%, position 175 lost 1.2%. The branch `topic/simple-opcodes-2` of the fork keeps it.
 - **The check on another thread (step 6): the load is about 5% shorter, the first paint is not.** The script came from the network, another thread checked its syntax, and the page's thread then parsed and ran it. Measured on 24 December 2026 on the clock, with 23 pages made from the recorded scripts with their `async` and `defer`, seven runs in turns. Each run's sum over the pages against the same run without it, median (smallest to largest):
