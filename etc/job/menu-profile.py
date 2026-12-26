@@ -29,7 +29,7 @@ BUILDS = {
     "sm": (17929268997, "0c2f75d5a6e2dd21dd6e21abebb927934d13e068d7ec28c84dca2d57063a5341"),
     "boa": (17931012509, "31a7df4025766ad04c462e8a6a9665ca9b2f58004e01a69eda5621e67d720ab8"),
 }
-VISITS = 10
+VISITS = 4
 PROFILED = {"boa": 3, "sm": 1}
 POSITION = 43
 HERTZ = 499
@@ -108,7 +108,15 @@ def samples(data: Path) -> list[Sample]:
                     found.append((float(head[3]), []))
             elif wanted and line.strip():
                 found[-1][1].append(line.strip().split(" ", 1)[-1][:200])
-    return found
+    return demangled(found)
+
+
+def demangled(found: list[Sample]) -> list[Sample]:
+    """The runner's perf leaves Rust's names as they are in the program; c++filt reads them."""
+    names = sorted({frame for _, stack in found for frame in stack})
+    done = subprocess.run(["c++filt"], input="\n".join(names) + "\n", capture_output=True, text=True, check=True)
+    plain = {name: re.sub(r"\[[0-9a-f]+\]", "", out) for name, out in zip(names, done.stdout.split("\n"))}
+    return [(at, [plain[frame] for frame in stack]) for at, stack in found]
 
 
 def has(stack: list[str], name: str) -> bool:
@@ -190,6 +198,10 @@ def main() -> None:
             runs = evaluations(found)
             presses = runs[-10:]
             say(f"\n### Profiled, {engine}, visit {number}: {ended}, menu {menu}, collections {collections}")
+            inside = sum(has(stack, COLLECT) for _, stack in found)
+            say(f"\nThe script threads in all: {len(found)} samples, {100 * inside / max(len(found), 1):.0f} % in Boa's "
+                f"collector, {len(runs)} evaluations found.")  # fmt: skip
+            tables("The whole visit", [stack for _, stack in found])
             if not presses:
                 continue
             say("\nThe last ten evaluations, ms: "
