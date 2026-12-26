@@ -244,8 +244,9 @@ fn a_module_that_is_not_parsed_tells_the_place() {
         rooted!(&in(cx) let mut value = UndefinedValue());
         let info = error_info_from_exception_stack(cx, value.handle_mut()).expect("an error");
         assert_eq!((info.filename.as_str(), info.line), ("test:broken", 3));
+        // The message of an error object is its `message`, without the name.
         assert!(
-            info.message.starts_with("SyntaxError: "),
+            info.message.starts_with("unexpected token"),
             "{}",
             info.message
         );
