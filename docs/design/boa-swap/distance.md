@@ -21,7 +21,7 @@
 | What helps the most? | **Workers (7) and the window of another origin (6e).** Structured cloning, which held up most at `fbfedb3397`, is in. |
 | And over all directories? | **53 of 96 meet the gate, 43 do not** ([the whole run](whole-run.md)). Of the 53, 47 have 95 % and 6 pass by the floor for small directories. Those 43 wait for the same missing parts; none needs an issue of its own. |
 | Does Boa's build crash more? | Not in total: 37 tests end as `CRASH` on it and 44 on SpiderMonkey's. But **5 do so on Boa only**, and the gate allows none. |
-| And speed? | **The kernels meet the gate:** 1.8 times SpiderMonkey without compilers, where 3 are allowed (section 3). Pages were not measured in the browser; the benchmark of scripts gives about 1.4 times, where 1.5 are allowed. |
+| And speed? | **The kernels meet the gate:** 1.8 times SpiderMonkey without compilers, where 3 are allowed (section 3). In the window on 14 real sites, a page has loaded after 1.1 times SpiderMonkey's time in one process and 1.3 times with content processes. **The collector stops Boa 2 to 2.9 times as long**, and single sites are above 1.5 times ([section 6](#6-the-window-on-real-sites)). |
 
 ## 1. The gate, line by line
 
@@ -29,7 +29,7 @@
 | --- | --- | --- | --- |
 | In every directory at least 95 % of the subtests that SpiderMonkey's build passes | **47 of 96 directories, and 6 more by the floor** for those with fewer than 100 subtests; their 17 missing subtests are named in [the whole run](whole-run.md), section 2 (at `de77a2ec`). 43 are below | **No** | Milestones 6 to 8, then the whole run again |
 | No test crashes that does not crash on the baseline | **5 tests.** One is a panic ([#1866](https://github.com/preck-dev/project-sisu/issues/1866)); in 4 the browser no longer answers ([the whole run](whole-run.md), section 3) | **No** | #1866, and [#1893](https://github.com/preck-dev/project-sisu/issues/1893) for the 4 |
-| Real pages load, scroll and navigate; a first slice of the target sites on both builds | No target site was ever loaded on Boa's build, and the browser window cannot be built on it | **Not measured** | 10-1 ([#1829](https://github.com/preck-dev/project-sisu/issues/1829)) and 10-2 ([#1830](https://github.com/preck-dev/project-sisu/issues/1830)) |
+| Real pages load, scroll and navigate; a first slice of the target sites on both builds | 14 target sites load and scroll in the window on both builds, on Linux and Windows ([section 6](#6-the-window-on-real-sites)). Navigation was not measured there | **In part** | 10-2 ([#1830](https://github.com/preck-dev/project-sisu/issues/1830)) |
 | The kernels take no more than 3 times SpiderMonkey without compilers | 1.8 times: 2,662 against 1,468 ms (section 3) | **Yes** | Nothing. It is measured again at the gate |
 | A first visit to the heavy sites takes no more than 1.5 times SpiderMonkey without compilers | About 1.4 times, **put together from two runs**: Boa's first baseline of 306.4 s, made 5.2 times faster since, against 42.3 s ([`boa-speed.md`](../boa-speed.md), section 2 and "The distance to 100 times"). That is the scripts alone, with an allocator that the published browser does not have | **Probably, on the benchmark** | One run of both engines side by side, then 10-5 in the browser |
 | The content process loads pages under the ban on new machine code | On Linux the build-check page does, in CI. On Windows the build-check pages and the window's page tests do too, in CI, and each content process that is started there under the lockdown has been refused new machine code before it loads anything ([#1870](https://github.com/preck-dev/project-sisu/issues/1870)). A page test that does not run on Boa yet is not among them | **Yes** | Nothing |
@@ -128,7 +128,7 @@ The raw lines are in [`distance-kernels.txt`](distance-kernels.txt).
 ## 4. What this does not say
 
 1. **Section 2 has the directories of milestones 5 to 8 only.** All the others are in [the whole run](whole-run.md).
-2. **Nothing about pages.** A share of a test directory does not say whether a site works. Issue 10-2 looks at the sites.
+2. **A share of a test directory does not say whether a site works.** Issue 10-2 looks at the sites; section 6 measures only sites that show the same on both builds.
 3. **Linux only.** What CI runs on Windows is in [milestone 5's check](milestone-5-check.md), section 6.
 4. **One run of each build.** How much two runs of the same build differ was not measured. Tests that time out can differ from run to run.
 5. **The baseline is SpiderMonkey's default build,** not the one with its compilers off that the plan names, because the latter runs no WebAssembly ([milestones 6 to 10](milestone-6.md), section 7, point 2). In the plan's own measurement the two differ almost only in `wasm/`.
@@ -160,3 +160,78 @@ python3 docs/design/boa-swap/measure/stub_count.py $out --files
 The empty `css-properties.json` stands for the one that a build of Stylo writes. It only adds the attributes of the CSS properties; the generator's own tests leave them out in the same way.
 
 The figures of sections 2 and 3 come from three jobs, because the owners of 6a and 6b had begun theirs: [6a](https://github.com/preck-dev/project-sisu/actions/runs/51887682499), [6b](https://github.com/preck-dev/project-sisu/actions/runs/51887690096), and [the rest](https://github.com/preck-dev/project-sisu/actions/runs/51888124697), whose script had the directories of 6c to 8 only. `distance.sh` as it is here, with 6a and 6b in it, was not run in one piece. All are debug builds with four test processes, except the kernels, which are release builds.
+
+## 6. The window on real sites
+
+[#1871](https://github.com/preck-dev/project-sisu/issues/1871), 26 December 2026. Both builds of one commit (`dev` at `8806d6bd2` with the measuring steps of this issue; Boa at `3ff1a02e`), release with a profile (Boa's recorded with Boa), on GitHub's machines. The sites are the 14 that show the same on Boa ([`boa-sites.md`](../../measurements/boa-sites.md)), named by position. Each figure: the median of three rounds for each site, then the median over the sites that have it in both builds. The longest pause is the greatest of the three rounds. `one` is one process, `split` is with content processes. On SpiderMonkey a pause is one slice of a collection, on Boa it is a whole collection.
+
+### Linux
+
+On a virtual screen, the pages drawn in software.
+
+| Figure | Processes | Sites | SpiderMonkey | Boa | Boa / SM | Sites over 1.5 |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| the page had loaded, ms | one | 14 | 2,560.1 | 2,874.7 | 1.12 | 13, 19, 41, 50 |
+| the page had loaded, ms | split | 14 | 2,377.7 | 3,105.8 | 1.31 | 1, 13, 19, 41, 50 |
+| a step of the wheel to its picture, ms | one | 14 | 85.6 | 84.6 | 0.99 | none |
+| a step of the wheel to its picture, ms | split | 14 | 86.2 | 84.6 | 0.98 | none |
+| opening or closing a tab, ms | one | 14 | 41.8 | 42.9 | 1.03 | none |
+| opening or closing a tab, ms | split | 14 | 70.7 | 61.9 | 0.88 | 43 |
+| opening or closing the window's menu, ms | one | 14 | 46.0 | 45.8 | 0.99 | none |
+| opening or closing the window's menu, ms | split | 14 | 46.2 | 45.4 | 0.98 | none |
+| a letter typed into the page, ms | one | 1 | 29.5 | 28.6 | 0.97 | none |
+| a letter typed into the page, ms | split | 1 | 31.2 | 21.7 | 0.70 | none |
+| the page's menu button, ms | one | 4 | 34.5 | 34.1 | 0.99 | 31, 43 |
+| the page's menu button, ms | split | 4 | 34.0 | 34.2 | 1.01 | 31, 43 |
+| the longest pause of the collector, ms | one | 14 | 27.5 | 78.6 | **2.86** | 1, 9, 10, 11, 13, 17, 19, 30, 31, 41, 50 |
+| the longest pause of the collector, ms | split | 14 | 41.0 | 83.7 | **2.04** | 1, 9, 10, 11, 13, 17, 19, 30, 31, 41, 50 |
+| memory, one tab, MiB | one |  | 388.8 | 432.9 | 1.11 |  |
+| memory, one tab, MiB | split |  | 404.4 | 457.9 | 1.13 |  |
+| memory, ten tabs, MiB | one |  | 1,532.9 | 2,062.2 | 1.35 |  |
+| memory, ten tabs, MiB | split |  | 2,020.0 | 2,632.1 | 1.30 |  |
+
+All 168 runs ended with their report and none panicked. Typing was measured on 1 site, the page's menu on 4. At position 31 the menu takes 2 to 22 ms in either build, so its ratio says little.
+
+### Windows
+
+| Figure | Processes | Sites | SpiderMonkey | Boa | Boa / SM | Sites over 1.5 |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| the page had loaded, ms | one | 14 | 2,466.1 | 2,716.1 | 1.10 | 7, 41, 50 |
+| the page had loaded, ms | split | 14 | 2,667.0 | 3,473.6 | 1.30 | 19, 50 |
+| a step of the wheel to its picture, ms | one | 13 | 71.7 | 58.9 | 0.82 | 43 |
+| a step of the wheel to its picture, ms | split | 13 | 52.2 | 52.2 | 1.00 | 43 |
+| opening or closing a tab, ms | one | 14 | 68.5 | 69.7 | 1.02 | none |
+| opening or closing a tab, ms | split | 14 | 69.2 | 64.5 | 0.93 | none |
+| opening or closing the window's menu, ms | one | 14 | 22.6 | 22.0 | 0.97 | 43 |
+| opening or closing the window's menu, ms | split | 14 | 21.3 | 22.9 | 1.07 | 17 |
+| a letter typed into the page, ms | one | 2 | 11.6 | 12.6 | 1.08 | none |
+| a letter typed into the page, ms | split | 2 | 16.2 | 14.7 | 0.90 | none |
+| the page's menu button, ms | one | 5 | 44.5 | 41.8 | 0.94 | 43 |
+| the page's menu button, ms | split | 5 | 42.5 | 41.8 | 0.98 | 43 |
+| the longest pause of the collector, ms | one | 14 | 47.0 | 126.7 | **2.70** | all but 42 |
+| the longest pause of the collector, ms | split | 14 | 56.5 | 128.4 | **2.27** | 1, 9, 10, 11, 17, 19, 30, 31, 41, 50 |
+| memory, one tab, MiB | one | | 223.1 | 286.4 | 1.28 | |
+| memory, one tab, MiB | split | | 239.9 | 304.0 | 1.27 | |
+| memory, ten tabs, MiB | one | | 1,194.9 | 1,614.6 | 1.35 | |
+| memory, ten tabs, MiB | split | | 1,660.3 | 2,221.8 | 1.34 | |
+
+All 168 runs ended with their report and none panicked. Typing was measured on the 2 sites that have a text field the check could type into, the page's menu on 5.
+
+### Above 1.5 times
+
+| What | Where | Cause |
+| --- | --- | --- |
+| The longest pause of the collector | both systems, most sites | **Boa marks and sweeps the whole heap in one stop;** SpiderMonkey collects in slices and looks at new objects first. [#1942](https://github.com/preck-dev/project-sisu/issues/1942) makes most collections small, but not the whole one |
+| Loading | positions 13, 19, 41, 50; with content processes also 1 (Linux); 7 (Windows, one process, two of three rounds) | Positions 13 and 50 spend their scripts' time in the interpreter, the collector and the parser ([`boa-speed.md`](../boa-speed.md), "Real pages in the browser"); the search in a text that held up position 50 is mended in a newer Boa than was measured. For 1, 7, 19 and 41 **the cause is not known** |
+| The page's menu button, the wheel, a tab | position 43 (menu 6 to 10 times as long) | **Not known.** A later visit from another machine did not show it: the menu took 18 to 40 ms in both builds, two visits each |
+| The window's own menu | Windows: positions 43 (40 against 25 ms, one process) and 17 (23 against 14 ms, with content processes) | **Not known.** Both are a frame or two |
+
+### How to repeat it
+
+On a desktop, from the root of the checkout, on Linux or Windows:
+
+```sh
+bash docs/measurements/boa-window/run.sh /tmp/boa-window
+```
+
+It builds both as released and measures. The figures above are from builds and measurements that ran as separate jobs, each in two parts with half of the sites.
