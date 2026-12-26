@@ -12,7 +12,7 @@
 - **Sites:** positions 1 to 50 of [`compatibility-target-sites.csv`](compatibility-target-sites.csv). Sites are named by their position.
 - **Scripts:** [`boa-sites/`](boa-sites/)
 
-**In short, third run** (commit `e994666f54`, [section 6](#6-the-third-run)). Of the first 50 sites, **43** now show on Boa what they show on SpiderMonkey (14, then 22), **1** shows the page with something missing (14, 12), **1** shows nothing of it (12, 7) and **none** ends in a crash page on arrival (4, 4). Of positions 51 to 100, measured for the first time, **37** look the same, 8 show the same block, error or human-check page in both, and 5 are held up or have no picture. On one of the 37, following a link crashes the page.
+**In short, third run** (commit `e994666f54`, [section 6](#6-the-third-run)). Of the first 50 sites, **43** now show on Boa what they show on SpiderMonkey (14, then 22), **1** shows the page with something missing (14, 12), **1** shows nothing of it (12, 7) and **none** ends in a crash page on arrival (4, 4). Of positions 51 to 100, measured for the first time, **36** look the same, 8 show the same block, error or human-check page in both, and 6 are held up or have no picture. On one of the 36, following a link crashes the page.
 
 **In short, second run** (commit `9874f6cf381`, [section 5](#5-the-second-run)). On Boa, **22** of the 50 sites now show what they show on SpiderMonkey (14 before), **12** show the page with something missing (14), **7** show nothing of it (12) and **4** still end in a crash page. Structured cloning is no longer named anywhere; module scripts and windows of another origin now hold up the most sites.
 
@@ -187,26 +187,26 @@ The measured commit does not have the mend. #1888 reports that with it none of 1
 
 **This run is older than the pin `21beefed`** ([#1945](https://github.com/preck-dev/project-sisu/pull/1945): memory, text search, dates). Nothing of that is measured here.
 
-The verdict is about the front page, as before. The consent dialogue, menu, search field and link were pressed, but their pictures were not compared site by site; what is noted about a page behind a link is what was seen while looking into something else.
+The verdict is about the front page, as before. The consent dialogue, menu, search field and link were pressed, but their pictures were not compared site by site; what is noted about a page behind a link is what was seen while looking into something else. Where a dialogue covers the page, the verdict also rests on text and element counts.
 
 | | Run 1, 1-50 | Run 2, 1-50 | Run 3, 1-50 | Run 3, 51-100 |
 | --- | ---: | ---: | ---: | ---: |
-| The same as on SpiderMonkey | 14 | 22 | **43** | **37** |
+| The same as on SpiderMonkey | 14 | 22 | **43** | **36** |
 | The same block page, error page or human check in both | 4 | 4 | 4 | 8 |
-| Something missing | 14 | 12 | 1 | 1 |
+| Something missing | 14 | 12 | 1 | 2 |
 | Nothing of it | 12 | 7 | 1 | 2 |
 | Crash page on arrival | 4 | 4 | 0 | 0 |
 | No picture to judge | 2 | 1 | 1 | 2 |
 
-- **Time until usable**, on the sites that look the same: positions 1-50 (43 sites), median 5.5 s on SpiderMonkey and 5.9 s on Boa; Boa more than a second later on 21 and sooner on 1. Positions 51-100 (37 sites, one visit), 5.0 s and 7.3 s; later on 23, sooner on 2. The machine was busy with other work.
+- **Time until usable**, on the sites that look the same: positions 1-50 (43 sites), median 5.5 s on SpiderMonkey and 5.9 s on Boa; Boa more than a second later on 21 and sooner on 1. Positions 51-100 (36 sites, one visit), 5.05 s and 6.75 s; later on 22, sooner on 2. The machine was busy with other work.
 - **Much slower on Boa** although the page looks the same, for example 36 (8 s and 28 s), 88 (4 s and 19 s), 95 (16 s and 37 s) and 100 (10 s and 31 s). Where the time goes was not looked into here.
-- **Never usable within 60 s:** on SpiderMonkey 20, 46, 51, 62, 71, 76, 86, 91; on Boa 14, 20, 28, 46, 51, 61, 62, 71, 82, 86, 91.
+- **Never usable within 60 s:** on SpiderMonkey 20, 46, 51, 62, 71, 76, 86, 91; on Boa 14, 20, 28, 46, 51, 61, 62, 71, 82, 86, 91. Of these, 61 on Boa and 76 on SpiderMonkey were usable (after 13.7 s and 5.2 s); they are listed only because the visit crashed later.
 - **Gone:** no page crashes on arrival, and no console names structured cloning, workers, unwritten module scripts, `Maximum call stack size exceeded`, `cannot redefine property` or the class error.
 - **SpiderMonkey crashed** in the one visit of 76; Boa did not.
 
 ### Causes that are left
 
-Nine sites of the 100 are held up: 22, 35, 38, 56, 57, 61, 64, 82, 90 (61 for its link). A cause is what was seen, not proof that nothing else is in the way.
+Ten sites of the 100 are held up: 22, 35, 38, 56, 57, 61, 64, 82, 90, 92 (61 for its link). A cause is what was seen, not proof that nothing else is in the way.
 
 | Cause | Where it stands | Sites |
 | --- | --- | --- |
@@ -216,9 +216,10 @@ Nine sites of the 100 are held up: 22, 35, 38, 56, 57, 61, 64, 82, 90 (61 for it
 | The human check's box is broken | [#1920](https://github.com/preck-dev/project-sisu/issues/1920) or a new one, not looked into | 35 |
 | The site's own error page; the console has `not a callable function` and a React error | no issue yet, not reduced | 56 |
 | Rows of offers are missing, in two visits of two; the console does not say why | no issue yet, not looked into | 90 |
+| The posts behind the consent dialogue are missing, in two visits of two; the console names `formatted date cannot be NaN` | [#1919](https://github.com/preck-dev/project-sisu/issues/1919) was mended after the measured commit; not measured again, and the date is not proven to be the cause | 92 |
 
 - **The crash**, smallest script: `with ({}) { new Function("var g = () => 1; return g()")() }`. SpiderMonkey returns 1. On Boa the page dies with `with binding cannot be local`. A `Function` made while a `with` is running is compiled as if its body were inside the `with` (`builtins/function/mod.rs`, `in_with`), and a call of one of its own variables then reaches that `unreachable!`. The same was tried with `eval` and did not fail.
-- **Dates:** 22 and 92 print `formatted date cannot be NaN`. [#1919](https://github.com/preck-dev/project-sisu/issues/1919) is mended after the measured commit; whether it helps these two was not measured.
+- **Dates:** 22 and 92, both held up, print `formatted date cannot be NaN`. [#1919](https://github.com/preck-dev/project-sisu/issues/1919) is mended after the measured commit; whether it helps these two was not measured.
 - **WebAssembly** is named by 24 and 29, which look right.
 - **`SecurityError` on a window of another origin** is still named by 4, 40, 44, 76, 84 and 87. All of them look right.
 - **One widget on 1, 66 to 70, 73 and 74** (one company's front pages) stops with an error on Boa only; inside it are `This window is of another origin` and `cannot set non-writable property: message`. The pages look right. Read as part of [#1821](https://github.com/preck-dev/project-sisu/issues/1821), not reduced.
@@ -226,7 +227,7 @@ Nine sites of the 100 are held up: 22, 35, 38, 56, 57, 61, 64, 82, 90 (61 for it
 
 ### Positions 51 to 100
 
-One visit each. Times in seconds, `-` is never; errors are distinct console errors, SM / Boa.
+One visit each. Times in seconds, `-` is never (for 61 on Boa and 76 on SpiderMonkey: the visit crashed later, after the page had been usable); errors are distinct console errors, SM / Boa.
 
 | Site | Shows on Boa | SM s | Boa s | Errors |
 | ---: | --- | ---: | ---: | --- |
@@ -271,12 +272,12 @@ One visit each. Times in seconds, `-` is never; errors are distinct console erro
 | 89 | as SM: a human check in both | 5.4 | 12.0 | 1 / 1 |
 | 90 | part: the rows of offers are missing | 4.3 | 4.5 | 4 / 1 |
 | 91 | as SM: an error page in both | - | - | 0 / 0 |
-| 92 | yes | 4.6 | 7.5 | 1 / 2 |
+| 92 | part: the posts behind the consent dialogue are missing | 4.6 | 7.5 | 1 / 2 |
 | 93 | yes | 3.8 | 4.1 | 0 / 0 |
 | 94 | yes | 13.9 | 14.3 | 0 / 0 |
 | 95 | yes | 15.5 | 36.5 | 0 / 0 |
 | 96 | yes | 4.3 | 5.6 | 1 / 1 |
-| 97 | yes | 5.0 | 10.5 | 6 / 4 |
+| 97 | yes (no SM picture; judged by text and element counts) | 5.0 | 10.5 | 6 / 4 |
 | 98 | yes | 3.6 | 4.8 | 2 / 0 |
 | 99 | yes | 10.3 | 18.0 | 6 / 6 |
 | 100 | yes (the first visit lacked the consent dialogue, the repeat had it) | 10.0 | 30.7 | 6 / 5 |
