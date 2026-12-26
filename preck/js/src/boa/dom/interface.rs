@@ -63,12 +63,13 @@ use super::world::{
     ContextAccess, set_world_interface_object, set_world_prototype, set_world_unforgeable_holder,
 };
 use super::wrap::wrap_object;
-use crate::boa::context::{JSContext, in_native_function};
+use crate::boa::context::{JSContext, in_native_function, native_functions_running};
 use crate::boa::gc::{Handle, HandleObject, HandleValue, Heap};
 use crate::boa::interop::{object_to_pointer, pointer_to_object};
 use crate::boa::jsapi::JSObject;
 use crate::boa::jsval::{JSVal, UndefinedValue};
 use crate::boa::panic::{panic_is_pending, pending_panic_message, wrap_panic};
+use crate::boa::script::runtime::limits::NATIVE_DEPTH_LIMIT;
 use crate::boa::value::{from_jsval, set_pending, set_pending_type_error, to_jsval};
 
 /// A native function of Boa: what the generator writes for each getter, setter and operation.
@@ -956,11 +957,17 @@ pub fn create_namespace_object(
 /// panic does.
 ///
 /// # Errors
-/// The exception that `body` left pending, or `PanicError` if it panicked.
+/// The exception that `body` left pending, or `PanicError` if it panicked; a `RangeError`, without running
+/// `body`, if [`NATIVE_DEPTH_LIMIT`] native functions run inside each other already.
 pub fn native_call<R>(
     context: &mut Context,
     body: impl FnOnce(&mut JSContext) -> R,
 ) -> JsResult<R> {
+    if native_functions_running() >= NATIVE_DEPTH_LIMIT {
+        return Err(JsNativeError::range()
+            .with_message("Maximum call stack size exceeded")
+            .into());
+    }
     let mut body = Some(body);
     let mut out = None;
     let thrown = in_native_function(context, |cx| {

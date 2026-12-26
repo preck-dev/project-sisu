@@ -488,6 +488,10 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.regress]
 opt-level = 3
+# The layer between Boa and the browser: every call from script into the DOM goes through it (issue #1955). A build
+# with SpiderMonkey has this crate too, as a thin layer over `mozjs`.
+[profile.dev.package.preck-js]
+opt-level = 3
 
 # Force tikv-jemalloc-sys to build with at least -O1.
 # This can help with build environments that force _FORTIFY_SOURCE, such as Nix.
