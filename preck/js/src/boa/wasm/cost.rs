@@ -681,6 +681,112 @@ mod tests {
         .all()
     }
 
+    fn number(mut value: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        while value >= 0x80 {
+            bytes.push((value & 0x7f) as u8 | 0x80);
+            value >>= 7;
+        }
+        bytes.push(value as u8);
+        bytes
+    }
+
+    /// A section with `count` items.
+    fn section(id: u8, count: usize, items: &[u8]) -> Vec<u8> {
+        let body = [number(count), items.to_vec()].concat();
+        [vec![id], number(body.len()), body].concat()
+    }
+
+    /// A module of one function without parameters. Type 0 takes `values` `i32`s, type 1 is
+    /// the function's. `tables` and `elements` are whole sections, or empty.
+    fn module(values: usize, tables: &[u8], elements: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut types = vec![0x60];
+        types.extend(number(values));
+        types.extend(vec![0x7f; values]);
+        types.extend([0, 0x60, 0, 0]);
+        let function = [body, &[0x0b]].concat();
+        let function = [number(function.len()), function].concat();
+        [
+            b"\0asm\x01\0\0\0".to_vec(),
+            section(1, 2, &types),
+            section(3, 1, &[1]),
+            tables.to_vec(),
+            elements.to_vec(),
+            section(10, 1, &function),
+        ]
+        .concat()
+    }
+
+    fn refused(module: &[u8]) -> bool {
+        match check(module) {
+            Ok(()) => false,
+            Err(Refusal::Limit(_)) => true,
+            Err(Refusal::Invalid(error)) => panic!("not a module: {error}"),
+        }
+    }
+
+    #[test]
+    fn a_call_through_a_reference_counts_as_a_call() {
+        // No locals, then `unreachable`, so that the calls need no arguments.
+        let body = [vec![0x00, 0x00], [0x14, 0x00].repeat(3_000)].concat();
+        assert!(refused(&module(1_000, &[], &[], &body)));
+    }
+
+    /// A function with 1,000 locals that are written, and then `rest`.
+    fn with_locals(rest: &[u8]) -> Vec<u8> {
+        // One run of 1,000 locals of `i32`.
+        let mut body = vec![0x01];
+        body.extend(number(1_000));
+        body.push(0x7f);
+        for local in 0..1_000 {
+            body.extend([0x41, 0x00, 0x21]);
+            body.extend(number(local));
+        }
+        body.extend(rest);
+        module(0, &[], &[], &body)
+    }
+
+    #[test]
+    fn a_branch_on_a_reference_counts_as_a_branch() {
+        // `ref.null func`, `br_on_null 0`, `drop`.
+        let on_null = [0xd0, 0x70, 0xd5, 0x00, 0x1a].repeat(1_000);
+        assert!(refused(&with_locals(&on_null)));
+        // In a block of `(ref func)`: `ref.null func`, `br_on_non_null 0`.
+        let on_non_null = [
+            vec![0x02, 0x64, 0x70],
+            [0xd0, 0x70, 0xd6, 0x00].repeat(1_000),
+            vec![0x00, 0x0b, 0x1a],
+        ]
+        .concat();
+        assert!(refused(&with_locals(&on_non_null)));
+    }
+
+    #[test]
+    fn a_table_with_an_initial_value_gets_no_image() {
+        let elements = [
+            vec![0x00, 0x41, 0x00, 0x0b],
+            number(55_000),
+            vec![0x00; 55_000],
+        ]
+        .concat();
+        let elements = section(9, 1, &elements);
+        // A table of `funcref` of 60,000 elements, without an initial value and with
+        // `ref.null func` as one.
+        let plain = section(4, 1, &[vec![0x70, 0x00], number(60_000)].concat());
+        let filled = section(
+            4,
+            1,
+            &[
+                vec![0x40, 0x00, 0x70, 0x00],
+                number(60_000),
+                vec![0xd0, 0x70, 0x0b],
+            ]
+            .concat(),
+        );
+        assert!(!refused(&module(0, &plain, &elements, &[0x00])));
+        assert!(refused(&module(0, &filled, &elements, &[0x00])));
+    }
+
     /// The shapes that were measured, with what was counted in each.
     #[test]
     fn the_measured_shapes() {
