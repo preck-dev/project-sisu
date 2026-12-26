@@ -59,7 +59,7 @@ use js::rust::wrappers2::{
 #[cfg(feature = "spidermonkey")]
 use js::rust::wrappers2::{CallOriginalPromiseReject, JS_GetPendingException};
 use js::rust::wrappers2::{
-    JS_ClearPendingException, JS_FreezeObject, JS_HasOwnProperty, JS_HasProperty, JS_SetProperty,
+    JS_ClearPendingException, JS_FreezeObject, JS_HasOwnProperty, JS_SetProperty,
 };
 // SpiderMonkey's: its proxy machinery (the property of an object by `jsid`); Boa's is `js::dom::proxy` (issue 20).
 #[cfg(feature = "spidermonkey")]
@@ -310,9 +310,10 @@ pub(crate) fn find_enum_value<'a, T>(
     }
 }
 
-/// Get the property with name `property` from `object`.
+/// Read the member `property` of a dictionary from `object`, with `[[Get]]` alone, as WebIDL says: a page sees
+/// every other question through a proxy (issue #1975). A member that is missing is `undefined`.
 /// Returns `Err(())` on JSAPI failure (there is a pending exception), and
-/// `Ok(false)` if there was no property with the given name.
+/// `Ok(false)` if there is no object to read.
 pub(crate) fn get_dictionary_property(
     cx: &mut JSContext,
     object: HandleObject,
@@ -320,15 +321,6 @@ pub(crate) fn get_dictionary_property(
     rval: MutableHandleValue,
 ) -> Result<bool, ()> {
     if object.get().is_null() {
-        return Ok(false);
-    }
-
-    let mut found = false;
-    if unsafe { !JS_HasProperty(cx, object, property.as_ptr(), &mut found) } {
-        return Err(());
-    }
-
-    if !found {
         return Ok(false);
     }
 

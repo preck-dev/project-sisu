@@ -7351,13 +7351,16 @@ where
             target_snapshot_params,
             asked_by,
         };
+        // A newer request takes the place of one that the embedder has not answered yet, by the
+        // same rule as for a page that is on its way (issue #1944). The answer to the older one
+        // is then not taken.
         match self.pending_approval_navigations.entry(source_id) {
-            Entry::Occupied(mut entry) if asked_by == LoadAskedBy::Person => {
+            Entry::Occupied(mut entry) if asked_by.may_replace(entry.get().asked_by) => {
                 entry.insert(navigation);
             },
             Entry::Occupied(_) => {
                 return warn!(
-                    "{}: Tried to schedule a navigation while one is already pending",
+                    "{}: Tried to schedule a navigation while another's is pending",
                     source_id
                 );
             },

@@ -1959,6 +1959,8 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
             FetchThread::exit();
         },
         UnprivilegedContent::ServiceWorker(content) => {
+            // As for shared workers below.
+            let _ = env_logger::try_init();
             // Without the join, this process would end as soon as the manager's thread started.
             content
                 .start::<ServiceWorkerManager>(Arc::new(ImageCacheFactoryImpl::new(
