@@ -461,7 +461,7 @@ fn the_ephemeron_is_freed_with_the_object_that_holds_the_reference() {
 }
 
 /// A clone shares the ephemeron of the reference it was made from. When the object that holds
-/// one of the two is swept, it gives its count back (`run_finalizer`); if it did not, the
+/// one of the two is swept, the sweep drops it and it gives its count back; if it did not, the
 /// ephemeron would stay for good after the other one was dropped.
 #[test]
 fn an_object_that_is_swept_gives_back_its_count_of_a_shared_ephemeron() {

@@ -176,8 +176,8 @@ impl<T: WeakReferenceable> Finalize for WeakRef<T> {}
 
 // SAFETY: a `WeakRef` holds one `WeakGc` (and an address, which is not a handle), and each
 // method hands the call on to it. The `WeakGc` marks its ephemeron and not its target, which
-// is the point; `run_finalizer` is what gives the ephemeron's count back when the object that
-// holds the reference is swept.
+// is the point. The ephemeron's count is given back when the `WeakGc` is dropped, also in a
+// sweep.
 unsafe impl<T: WeakReferenceable> Trace for WeakRef<T> {
     unsafe fn trace(&self, tracer: &mut Tracer) {
         // SAFETY: as for the caller, which is the collector.
