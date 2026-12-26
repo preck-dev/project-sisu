@@ -29,6 +29,11 @@ namespace WebAssembly {
       BufferSource bytes, optional object importObject);
   [NewObject, Throws] Promise<Instance> instantiate(
       Module moduleObject, optional object importObject);
+
+  // <https://webassembly.github.io/spec/web-api/>
+  [NewObject] Promise<Module> compileStreaming(Promise<Response> source);
+  [NewObject, Throws] Promise<WebAssemblyInstantiatedSource> instantiateStreaming(
+      Promise<Response> source, optional object importObject);
 };
 
 enum ImportExportKind {
