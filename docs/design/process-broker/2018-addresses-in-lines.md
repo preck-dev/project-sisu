@@ -6,7 +6,7 @@
 
 # Addresses in the first process's lines (#2018)
 
-What the first process writes to standard error is kept by terminals, logs and bug reports. So no line that it writes by default holds an address, a host or an origin of a page, from any window.
+What the first process writes to standard error is kept by terminals, logs and bug reports. So no line that the broker or the constellation writes there by default holds an address, a host or an origin of a page, from any window. This note covers those two only: lines from elsewhere in the browser can still name an address (#2018 stays open for them).
 
 - A worker's manager is labelled with its kind: `SharedWorkerManager`, `ServiceWorkerManager` (`preck_broker::worker_manager_label`).
 - A refusal is written with its process, channel and message, and without its reason. A reason quotes what the process asked for, so none is written, also one that quotes nothing today.
