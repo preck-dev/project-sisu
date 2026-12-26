@@ -5109,11 +5109,16 @@ impl ScriptThread {
         if let Some(idx) = idx {
             let (_, context) = self.incomplete_parser_contexts.0.borrow_mut().remove(idx);
 
-            // we need to register an iframe entry to the performance timeline if present
+            // we need to register an iframe entry to the performance timeline if present.
+            // The page around a frame is told only of loads it started: not of one that a
+            // document of another origin in the frame began.
             if let Some(window_proxy) = context
                 .get_document()
                 .and_then(|document| document.browsing_context()) &&
-                let Some(frame_element) = window_proxy.frame_element()
+                let Some(frame_element) = window_proxy.frame_element() &&
+                context.source_origin().is_some_and(|source_origin| {
+                    source_origin.same_origin(&*frame_element.owner_document().origin())
+                })
             {
                 let iframe_ctx = IframeContext::new(
                     frame_element

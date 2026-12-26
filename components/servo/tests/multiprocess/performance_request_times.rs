@@ -6,7 +6,7 @@
 
 //! `performance.timing` has the times of the document's request, as the
 //! `PerformanceNavigationTiming` entry has them, and the page around a frame of another origin
-//! is told no more than before (#2008).
+//! is told no more than before, and nothing of a load that the frame started itself (#2008).
 
 use std::rc::Rc;
 
@@ -34,18 +34,25 @@ const PAGE: &str = r#"<!doctype html><title>starting</title><script>
         document.body.append(frame);
     };
     onmessage = event => {
+        if (event.data == "again") {
+            setTimeout(() => document.title = "ready", 100);
+            return;
+        }
         frameTimes.push(event.data);
         if (frameTimes.length == 1) {
             addFrame();
         } else {
-            setTimeout(() => document.title = "ready", 100);
+            // The first frame follows a link to its own origin.
+            frames[0].postMessage("follow", "*");
         }
     };
     onload = () => setTimeout(addFrame, 0);
     </script><body>PADDING"#;
 
-const FRAME: &str = r#"<!doctype html><script>
-    onload = () => setTimeout(() => parent.postMessage(performance.timing.toJSON(), "*"), 0);
+const FRAME: &str = r#"<!doctype html><a href="?again">again</a><script>
+    onload = () => setTimeout(() => parent.postMessage(
+        location.search ? "again" : performance.timing.toJSON(), "*"), 0);
+    onmessage = () => document.querySelector("a").click();
     </script>"#;
 
 /// Problems with the times, one string for each; empty when all is well.
@@ -85,8 +92,9 @@ const CHECK: &str = r#"(() => {
 
     const frames = performance.getEntriesByType("resource")
         .filter(entry => entry.initiatorType == "iframe");
-    if (frames.length == 0) {
-        problems.push("no entry for a frame");
+    // One for each frame the page made, none for the link that the first one followed.
+    if (frames.length != 2) {
+        problems.push(`entries for frames: ${frames.map(frame => frame.name)}`);
     }
     for (const frame of frames) {
         for (const name of [

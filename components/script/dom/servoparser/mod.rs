@@ -1041,6 +1041,11 @@ impl ParserContext {
         }
     }
 
+    /// The origin of whoever started this navigation.
+    pub(crate) fn source_origin(&self) -> Option<&MutableOrigin> {
+        self.source_origin.as_ref()
+    }
+
     pub(crate) fn set_policy_container(&mut self, policy_container: Option<Arc<PolicyContainer>>) {
         let Some(policy_container) = policy_container else {
             return;

@@ -1510,6 +1510,18 @@ fn tao_check(request: &Request, response: &Response) -> Result<(), ()> {
     };
 
     // Step 2. If request’s timing allow failed flag is set, then return failure.
+    // TODO: There is no such flag yet. A navigation, whose times the page around a frame is
+    // given, fails after a redirect across origins, whatever the last answer allows.
+    if request.mode == RequestMode::Navigate &&
+        request
+            .url_list
+            .iter()
+            .rev()
+            .skip(1)
+            .any(|url| url.url().origin() != *request_origin)
+    {
+        return Err(());
+    }
 
     // Step 3. Let values be the result of getting, decoding, and splitting `Timing-Allow-Origin`
     // from response’s header list.
@@ -2849,6 +2861,13 @@ async fn http_network_fetch(
                 response_stream.extensions().get::<ConnectionTimingInfo>()
             {
                 timing_info.connection_start_time = connection_timing_info.connection_start_time;
+                // Another load may have begun the connection before this request was made.
+                timing_info.domain_lookup_start_time =
+                    timing_info.domain_lookup_start_time.map(|start| {
+                        connection_timing_info
+                            .connection_start_time
+                            .map_or(start, |connection_start| start.min(connection_start))
+                    });
                 timing_info.connection_end_time = connection_timing_info.connection_end_time;
                 // TODO: The connector does not tell when the TLS handshake began.
                 timing_info.secure_connection_start_time = timing_info
