@@ -16,7 +16,7 @@
 - **Now: 5.2 times on a first visit, 5.1 on a later one and 2.7 on hot loops, all measured on 24 December 2026.** So 19, 20 and 38 times are missing. That is the fork with everything that was finished that day, built with the settings of the release. **The browser has all of it since that evening:** its pinned Boa parses functions at their first call and has `lean-calls` (pull request 1228), `plain-get` and `plain-add` (pull request 1299). Each of the last two saves about 1% of the instructions of nine of the 99 sites. The browser itself was not measured. **The figures are with the allocator jemalloc, which the published browser does not have** (section 1, "The allocator").
 - **Step 3, a function is checked and parsed only when it is called, brought 1.85 times** on top of the first two (section 8). The check of all scripts of the recording takes a tenth of the time that the parser needs for them.
 - **Parsing a script, with its check, is 27% of a first visit in that build**, and was 56% in the baseline of the same run. The rest is compiling and running, with what is parsed at a first call in it. So the next steps were the build settings and the interpreter (steps 4 and 5 of the plan). Both are begun: section 5 has what the build settings, the collector and cheaper calls gave, and a newer profile in which running is a little over half.
-- **The graphics card does not help** (section 9): at most 2.7% of the work of the scripts would suit it, and the way there and back takes about as long as such a loop does as compiled code on the processor.
+- **The graphics card does not help** (section 9): about 4% of the work of the scripts, by our count, could be made to suit it, and the way there and back takes about as long as such a loop does as compiled code on the processor.
 - **No known way reaches 100 times on a first visit, nor do all of them together** (section 4). Even with parsing and compiling at zero, the running part alone (29% of what was left after step 1, about 50 s on the first recording) is 15 times too slow for the goal. Section 7 holds what goes round these limits, with the experiments that proved or killed each.
 
 ## 1. The benchmark
@@ -1101,9 +1101,9 @@ Issue [#1981](https://github.com/preck-dev/project-sisu/issues/1981), the owner'
 
 Three figures carry this:
 
-- Loops of 1,000 rounds or more are **6.4%** of the work of the scripts on our heavy sites, and at most 2.7% has rounds that do not need each other. If the card did that part in no time at all, the scripts would be 1.03 times as fast.
-- One trip to the card and back takes **0.05 to 0.16 ms** at best and about **2.5 ms** in Chrome on Windows. The mean call of an array function on those sites has 4 elements.
-- The four loops over pixels of section 5 take 699 to 800 ms in Boa. As compiled code they take **0.7 ms on one core**. What is missing there is compiled code, not a card.
+- Loops of 1,000 rounds or more are **6.4%** of the work of the scripts on our heavy sites, and about 4%, by this count, has rounds that do not need each other or could be rewritten so. If the card did that part in no time at all, the scripts would be 1.04 times as fast; with all 6.4% it would be 1.07 times.
+- One trip to the card and back takes **0.05 to 0.16 ms** at best. In Chrome on Windows it is about **2.5 ms**, nearly all of it because Chrome notices late that the card is done. The mean call of an array function on those sites has 4 elements.
+- The four loops over pixels of section 5 take 699 to 800 ms in Boa, with making the picture. As compiled code, without making it, they take **0.7 ms on one core** with the vector instructions AVX2 and 1.7 ms without. What is missing there is compiled code, not a card.
 
 ### What others found
 
@@ -1132,7 +1132,13 @@ The scripts of the 99 heavy sites ran in V8 (Node 22) with the stand-in for the 
 | **1,000 rounds** | **6.4%** | **6.4%** | **0.2%** |
 | 10,000 rounds | 4.9% | 4.7% | 0.0% |
 
-The largest loops of at least 1,000 rounds, 87% of that work, were read one by one. Most unpack something (base64, compressed data, hidden texts), and there each step needs the one before. Only 9% of the work of these loops is independent as it is written: small tables of 32,768 entries that unpacking needs. Loops that could be rewritten bring it to just under 30%, and with everything that was not read it is at most 41%: 2.7% of all work.
+The largest loops of at least 1,000 rounds, 87% of that work, were read one by one. Most unpack something. In compressed data and most of the hidden texts each step needs the one before. Shares of the work of all these loops:
+
+- **9% is independent as it is written:** small tables of 32,768 entries that unpacking needs.
+- **About 20% more could be rewritten easily:** bytes put together to words, and a loop that only passes time.
+- **Another 20% is base64.** As written, each step needs the one before, but every 4 characters give 3 bytes on their own, and [it has been done with vector instructions](https://dl.acm.org/doi/10.1145/3132709).
+
+Together that is about 48%. With everything that was not read counted as suitable too, it is about 61%, which is **about 4% of all work**.
 
 What the built-in functions were given, on all 99 sites:
 
@@ -1144,7 +1150,7 @@ What the built-in functions were given, on all 99 sites:
 | Regular expressions | 169,359 | 224 characters | 6,166 |
 | `JSON.parse` | 1,754 | 9,589 characters | 164 |
 
-**Limits of this count:** a function that a loop calls is not charged to the loop; the number of rounds is a mean; and it shows the start of a page, not its use. A page that edits pictures or runs a model is not among the sites.
+**Limits of this count:** a function that a loop calls is not charged to the loop, so the 4% is a count and not an upper limit; the number of rounds is a mean; and it shows the start of a page, not its use. A page that edits pictures or runs a model is not among the sites.
 
 ### What the way to the card costs
 
@@ -1153,10 +1159,12 @@ Nothing of this was measured by us: no machine that we may use for it has a card
 | One small job, sent and its result read back | Time |
 | --- | ---: |
 | [Dawn, Chrome's library, outside the browser](https://issuetracker.google.com/issues/582387826), two cards | 0.05 to 0.08 ms; 0.14 to 0.16 ms for 1 MB; 0.55 to 0.89 ms for 6 MB |
-| The same library in Chrome on Windows, same report | about 2.5 ms |
+| The same library in Chrome on Windows, same report | about 2.5 ms; 0.1 ms if the result is asked for when the card is already done |
 | [Another machine](https://github.com/LostBeard/webgpu-wait-latency-test) | 0.1 to 0.16 ms outside the browser, 2.9 ms in Chrome |
 
-In our browser a content process has no access to the card. Each job would go to the first process and back as messages, so we would be nearer to the second row than to the first. And the script has to stand still meanwhile, because the next line of JavaScript may read the result.
+In our browser a content process has no access to the card. Each job would go to the first process and back as messages.
+
+**The 2.5 ms are not the price of those messages.** By the report, Chrome's graphics process looks only every few milliseconds whether the card is done. Ours has a thread that waits for the card (`components/webgpu/poll_thread.rs`). So we would expect the first row plus the messages between the processes; that sum is not measured. And the script has to stand still meanwhile, because the next line of JavaScript may read the result.
 
 There is a second obstacle: **JavaScript calculates with 64-bit numbers, and the language of WebGPU has none** ([open request](https://github.com/gpuweb/gpuweb/issues/2805)). Results could differ in the last digits, which a browser may not allow itself, unless Boa proves for each loop that 32 bits are enough.
 
@@ -1182,10 +1190,10 @@ The four loops of [`pixels.js`](../measurements/boa-speed/pixels.js) in Rust, wi
 | `histogram` | 0.30 | 0.31 | 0.22 | 4.79 | 5.05 | 2.37 |
 | **all four** | **1.70** | **0.71** | **0.68** | **27.6** | **12.2** | **5.9** |
 
-- **At 512 x 512 the processor is done when the card has only just answered.** Four trips with 1 MB cost at least 0.6 ms outside a browser and 10 ms in Chrome, without the way there and without the work itself.
+- **At 512 x 512 the processor is done when the card has only just answered.** Four trips with 1 MB cost about 0.6 ms outside a browser, without the way there and without the work itself. For us the messages between the processes come on top. (In Chrome on Windows it would be 10 ms, for the late look described above.)
 - **At 2048 x 2048 (16 MB) the card comes into reach.** At the 11 GB a second of the report above, 16 MB take about 1.5 ms in each direction. That is an estimate. `grey` and `histogram` could gain a little against one core; against four threads hardly anything is left.
 - **The card side was not tried.** The rule of the issue was a trial if a part looks worth it, and with these figures none does.
-- **Against Boa of today the card would win clearly**, some 10 ms in place of 700 to 800. But the loop would first have to be translated into a program for the card, with a proof that its rounds are independent. That is a compiler, and a harder one than the one in [boa-machine-code.md](boa-machine-code.md), which would help all other loops too.
+- **Against Boa of today the card would win clearly**, some milliseconds in place of 700 to 800 (with making the picture). But the loop would first have to be translated into a program for the card, with a proof that its rounds are independent. That is a compiler, and a harder one than the one in [boa-machine-code.md](boa-machine-code.md), which would help all other loops too.
 
 ### Memory safety, and what a page could learn
 
