@@ -51,8 +51,6 @@
 //! - **`AddPromiseReactions`** is `then` on Boa, which makes a derived promise that a reaction that throws
 //!   rejects; the host's reaction functions do not throw, and one that does is reported as an unhandled rejection
 //!   of the derived promise, where SpiderMonkey reports the exception from the job.
-//! - **`ResolvePromise` and `RejectPromise`** settle only the promises that `NewPromiseObject` made (`rust.rs`);
-//!   `script` settles only promises that it made.
 
 use boa_engine::object::JsObject;
 use boa_engine::object::builtins::JsWeakMap;
@@ -71,7 +69,7 @@ fn promise_flags(ctx: &mut Context) -> JsWeakMap {
     if let Some(flags) = ctx.get_data::<PromiseFlags>() {
         return flags.0.clone();
     }
-    let flags = JsWeakMap::new(ctx);
+    let flags = crate::boa::jobs::weak_map(ctx);
     ctx.insert_data(PromiseFlags(flags.clone()));
     flags
 }
@@ -126,7 +124,7 @@ mod reserved {
         if let Some(map) = ctx.get_data::<ReservedOfFunction>() {
             return map.0.clone();
         }
-        let map = JsWeakMap::new(ctx);
+        let map = crate::boa::jobs::weak_map(ctx);
         ctx.insert_data(ReservedOfFunction(map.clone()));
         map
     }

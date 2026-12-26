@@ -6,7 +6,7 @@
 
 # Linux build and test
 
-**What it does.** In this order, on `ubuntu-24.04` (4 processor cores, 16 GB of memory), split into five parts that run at the same time ([above](parts.md#the-parts-of-the-two-build-workflows)); the steps below are in the order of one run, and each part runs the ones that [its row above](parts.md#the-parts-of-the-two-build-workflows) names:
+**What it does.** In this order, on `ubuntu-24.04` (4 processor cores, 16 GB of memory), split into five parts that run at the same time ([above](parts.md#the-parts-of-the-two-build-workflows)); the steps below are in the order of one run, and each part runs the ones that [its list above](parts.md#the-parts-of-the-two-build-workflows) names:
 
 1. **Prepare.** `uv`, `cargo-nextest` and `cargo-binstall` are downloaded at pinned versions and checked against SHA-256 sums. Then `./mach bootstrap --yes --skip-lints --skip-nextest` installs the system packages and the Rust toolchain, which is step 6 of [building.md](../../building.md) less the lint tools (the `Style` job has those) and `nextest` (which the job installs itself, so that its version and sum are ours). `crown` is installed with `cargo install --path support/crown --locked`.
 2. **Build.** `./mach build --use-crown --locked`, with `RUSTFLAGS=-D warnings`. This is the debug build of building.md, step 7, with three additions, all things Servo's own workflows do for their builds: `--locked` (the build fails if `Cargo.lock` would change), `--use-crown` (Servo's own lints for its Rust code, which catch rules about DOM objects and garbage collection that the compiler does not) and `-D warnings` (a compiler warning in our crates is an error; warnings in dependencies from crates.io are not).

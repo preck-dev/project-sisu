@@ -205,6 +205,7 @@ use webgpu_traits::{WebGPU, WebGPURequest};
 
 use super::embedder::ConstellationToEmbedderMsg;
 use crate::ancestors::{OriginDetails, details_to_tell, list_fits, pages_above};
+use crate::animation_providers::AnimationProviders;
 use crate::broadcastchannel::BroadcastChannels;
 use crate::browsingcontext::{
     BrowsingContext, FullyActiveBrowsingContextsIterator, NewBrowsingContextInfo,
@@ -223,8 +224,8 @@ use crate::media_processes::{MediaProcessSetup, MediaProcesses, web_view_of_page
 #[cfg(feature = "multiprocess")]
 use crate::orphaned_ports::OrphanedPorts;
 use crate::pipeline::{Pipeline, TabPage};
-use crate::port_backlog::{MOST_SHARED_IN_ONE_MESSAGE, PortSender, what_goes_after};
-use crate::port_transfer::{MessagePortInfo, TransferState};
+use crate::port_backlog::{MOST_SHARED_IN_ONE_MESSAGE, PortBacklog, PortSender, what_goes_after};
+use crate::port_transfer::{Asker, MessagePortInfo, TransferState, may_disentangle};
 use crate::private_session::{NewPrivateSessionThreads, PrivateSessionThreads};
 #[cfg(feature = "multiprocess")]
 use crate::redirect::{Redirected, follow_redirect, redirected_load};
@@ -270,6 +271,23 @@ struct AskedFrameLoad {
     /// place of, and the redirect.
     #[cfg(feature = "multiprocess")]
     redirected: Option<(PipelineId, PendingRedirect)>,
+}
+
+/// The process of `record` is about to be sent a message that carries `port`: it holds the port
+/// from now on, and may post to its other end (check 65).
+#[cfg(feature = "multiprocess")]
+fn hand_port_to(
+    message_ports: &FxHashMap<MessagePortId, MessagePortInfo>,
+    record: &preck_broker::ProcessRecord,
+    port: MessagePortId,
+) {
+    record.hand_port(port);
+    if let Some(other) = message_ports
+        .get(&port)
+        .and_then(|info| info.entangled_with)
+    {
+        record.hand_other_end(port, other);
+    }
 }
 
 /// Send the messages that did not go with the transfer of `port_id`, as ones that came after it,
@@ -357,7 +375,6 @@ impl Drop for BrowsingContextGroup {
 
 struct WorkerAnimationFrameProvider {
     webview_id: WebViewId,
-    pipeline_id: PipelineId,
     sender: GenericSender<WorkerAnimationFrameTick>,
     tick_pending: bool,
 }
@@ -619,6 +636,10 @@ pub struct Constellation<STF, SWF> {
     /// A map of router-id to ipc-sender, to route messages to ports.
     message_port_routers: FxHashMap<MessagePortRouterId, GenericCallback<MessagePortMsg>>,
 
+    /// The event loop of each message-port router, to know which globals end with a process.
+    #[cfg(feature = "multiprocess")]
+    message_port_router_loops: FxHashMap<MessagePortRouterId, ScriptEventLoopId>,
+
     /// The ports on their way that no living process answers for, and when they are given up.
     #[cfg(feature = "multiprocess")]
     orphaned_ports: OrphanedPorts,
@@ -633,7 +654,7 @@ pub struct Constellation<STF, SWF> {
     /// for more details.)
     pipelines: FxHashMap<PipelineId, Pipeline>,
 
-    worker_animation_frame_providers: FxHashMap<WorkerId, WorkerAnimationFrameProvider>,
+    worker_animation_frame_providers: AnimationProviders<WorkerAnimationFrameProvider>,
 
     /// The set of all the browsing contexts in the browser.
     browsing_contexts: FxHashMap<BrowsingContextId, BrowsingContext>,
@@ -1009,6 +1030,8 @@ where
                     #[cfg(feature = "multiprocess")]
                     orphaned_ports: Default::default(),
                     message_port_routers: Default::default(),
+                    #[cfg(feature = "multiprocess")]
+                    message_port_router_loops: Default::default(),
                     broadcast_channels: Default::default(),
                     pipeline_interests: Default::default(),
                     pipelines: Default::default(),
@@ -2052,6 +2075,7 @@ where
             },
             // Close a top level browsing context.
             EmbedderToConstellationMessage::CloseWebView(webview_id) => {
+                info!(target: "preck::window", "{webview_id}: the embedder closes it");
                 self.stop_event_loops_of_closing_webview(webview_id);
                 self.tell_event_loops_of_closed_tab(webview_id);
                 self.fire_beforeunload_in_closed_page(webview_id);
@@ -2416,18 +2440,14 @@ where
                 self.connect_shared_worker(webview_id, source_pipeline_id, request);
             },
             ScriptToConstellationMessage::CompleteMessagePortTransfer(router_id, ports) => {
-                self.handle_complete_message_port_transfer(router_id, ports);
+                self.handle_complete_message_port_transfer(router_id, ports, source_pipeline_id);
             },
             ScriptToConstellationMessage::MessagePortTransferResult(
                 router_id,
                 succeeded,
                 failed,
             ) => {
-                self.handle_message_port_transfer_completed(
-                    router_id,
-                    succeeded,
-                    source_pipeline_id,
-                );
+                self.handle_message_port_transfer_completed(router_id, succeeded);
                 self.handle_message_port_transfer_failed(router_id, failed, source_pipeline_id);
             },
             ScriptToConstellationMessage::RerouteMessagePort(port_id, task) => {
@@ -2437,7 +2457,7 @@ where
                 self.handle_messageport_shipped(port_id, source_pipeline_id);
             },
             ScriptToConstellationMessage::NewMessagePortRouter(router_id, callback) => {
-                self.handle_new_messageport_router(router_id, callback);
+                self.handle_new_messageport_router(router_id, callback, source_pipeline_id);
             },
             ScriptToConstellationMessage::RemoveMessagePortRouter(router_id) => {
                 self.handle_remove_messageport_router(router_id);
@@ -2548,6 +2568,7 @@ where
             },
             ScriptToConstellationMessage::DiscardTopLevelBrowsingContext => {
                 // The page closes itself: it has fired `beforeunload` before it asked.
+                info!(target: "preck::window", "{webview_id}: the page closes itself");
                 self.handle_close_top_level_browsing_context(webview_id);
             },
             ScriptToConstellationMessage::FireBeforeUnloadInFrames => {
@@ -2593,9 +2614,8 @@ where
                 worker_id,
                 sender,
             ),
-            ScriptToConstellationMessage::UnregisterWorkerAnimationFrameProvider(worker_id) => {
-                self.handle_unregister_worker_animation_frame_provider(worker_id)
-            },
+            ScriptToConstellationMessage::UnregisterWorkerAnimationFrameProvider(worker_id) => self
+                .handle_unregister_worker_animation_frame_provider(source_pipeline_id, worker_id),
             ScriptToConstellationMessage::ChangeWorkerAnimationFrameProviderState(
                 worker_id,
                 active,
@@ -3232,9 +3252,9 @@ where
         // The manager's process holds the port that the page gives the worker (check 65).
         #[cfg(feature = "multiprocess")]
         if let Some(channels) = self.shared_worker_channels.get(&key) {
-            request
-                .port
-                .for_each_port(&mut |port| channels.admitted.record.hand_port(port));
+            request.port.for_each_port(&mut |port| {
+                hand_port_to(&self.message_ports, &channels.admitted.record, port)
+            });
         }
         let failure_reply = request.reply.clone();
         let port_id = *request.port.message_port_id();
@@ -3631,18 +3651,34 @@ where
     }
 
     /// Say that an answer about a transfer is not taken: its router was not sent the port's
-    /// messages, as far as the port's record says.
-    fn refuse_port_transfer_result(&self, source_pipeline_id: PipelineId, port_id: MessagePortId) {
+    /// messages. It counts against the process that was given the router's namespace, which
+    /// for a shared worker is not that of the page the message names.
+    fn refuse_port_transfer_result(&self, router_id: MessagePortRouterId, port_id: MessagePortId) {
         #[cfg(feature = "multiprocess")]
-        if let Some(event_loop) = self.event_loop_of_sender(source_pipeline_id) &&
-            let Some(record) = event_loop.process_record()
+        if let Some(record) = self
+            .process_records()
+            .find(|record| record.was_given_namespace(router_id.namespace_id))
         {
-            return crate::port_transfer::refuse_answer(record, port_id);
+            return crate::port_transfer::refuse_answer(&record, port_id);
         }
         warn!(
-            "MessagePortTransferResult from {source_pipeline_id:?} not taken for {port_id:?}, \
-             which it was not sent"
+            "MessagePortTransferResult of {router_id:?} not taken for {port_id:?}, which it was \
+             not sent"
         );
+    }
+
+    /// The records of the processes of pages and of shared workers.
+    #[cfg(feature = "multiprocess")]
+    fn process_records(&self) -> impl Iterator<Item = Arc<preck_broker::ProcessRecord>> {
+        let pages = self
+            .event_loops()
+            .into_iter()
+            .filter_map(|event_loop| event_loop.process_record().cloned());
+        let managers = self
+            .shared_worker_channels
+            .values()
+            .map(|channels| channels.admitted.record.clone());
+        pages.chain(managers)
     }
 
     #[servo_tracing::instrument(skip_all)]
@@ -3650,13 +3686,12 @@ where
         &mut self,
         router_id: MessagePortRouterId,
         ports: Vec<MessagePortId>,
-        source_pipeline_id: PipelineId,
     ) {
         for port_id in ports.into_iter() {
             if let Some(info) = self.message_ports.get(&port_id) &&
                 !info.state.may_answer(router_id)
             {
-                self.refuse_port_transfer_result(source_pipeline_id, port_id);
+                self.refuse_port_transfer_result(router_id, port_id);
                 continue;
             }
             let mut entry = match self.message_ports.entry(port_id) {
@@ -3668,20 +3703,23 @@ where
                 },
                 Entry::Occupied(entry) => entry,
             };
-            match entry.get().state {
-                TransferState::CompletionInProgress(_) => {
-                    // Here, the transfer was normally completed.
-
-                    // Update the state to managed.
-                    let new_info = MessagePortInfo {
-                        state: TransferState::Managed(router_id),
-                        entangled_with: entry.get().entangled_with,
-                        sent_off_by: None,
-                        keeper: None,
-                    };
-                    entry.insert(new_info);
-                },
-                _ => warn!("Constellation received unexpected port transfer completed message"),
+            let info = entry.get_mut();
+            let TransferState::CompletionInProgress(_, buffer) = &mut info.state else {
+                warn!("Constellation received unexpected port transfer completed message");
+                continue;
+            };
+            // The transfer was normally completed: what came meanwhile follows.
+            let tasks = std::mem::take(buffer).into_tasks();
+            info.state = TransferState::Managed(router_id);
+            info.sent_off_by = None;
+            info.keeper = None;
+            let disentangled = info.entangled_with.is_none();
+            if tasks.is_empty() {
+                continue;
+            }
+            self.hand_ports(router_id, &tasks);
+            if let Some(router) = self.message_port_routers.get(&router_id) {
+                send_what_goes_after(router, port_id, tasks, disentangled);
             }
         }
     }
@@ -3701,7 +3739,7 @@ where
             if let Some(info) = self.message_ports.get(&port_id) &&
                 !info.state.may_answer(router_id)
             {
-                self.refuse_port_transfer_result(source_pipeline_id, port_id);
+                self.refuse_port_transfer_result(router_id, port_id);
                 continue;
             }
             let Some(entry) = self.message_ports.remove(&port_id) else {
@@ -3728,7 +3766,7 @@ where
                         keeper: entry.keeper,
                     }
                 },
-                TransferState::CompletionRequested(target_router_id, _, mut current_buffer) => {
+                TransferState::CompletionRequested(asker, _, mut current_buffer) => {
                     // Here, before the global who failed the last transfer could return us the buffer,
                     // another global already sent us a request to complete a new transfer.
                     // So we use the returned buffer to update
@@ -3739,37 +3777,9 @@ where
                     // Tasks in the previous buffer are older,
                     // hence need to be added to the front of the current one.
                     current_buffer.put_back(transfer_info.port_message_queue, &sender);
-                    // Forward the buffered message-queue to complete the current transfer.
-                    let mut tasks = current_buffer.into_tasks();
-                    let mut room = MOST_SHARED_IN_ONE_MESSAGE;
-                    let after = what_goes_after(&mut tasks, &mut room);
                     let disentangled = entry.entangled_with.is_none();
-                    self.hand_ports(target_router_id, tasks.iter().chain(&after));
-                    if let Some(ipc_sender) = self.message_port_routers.get(&target_router_id) {
-                        if ipc_sender
-                            .send(MessagePortMsg::CompletePendingTransfer(
-                                port_id,
-                                PortTransferInfo {
-                                    port_message_queue: tasks,
-                                    disentangled: disentangled && after.is_empty(),
-                                },
-                            ))
-                            .is_err()
-                        {
-                            warn!("Constellation failed to send complete port transfer response.");
-                        }
-                        send_what_goes_after(ipc_sender, port_id, after, disentangled);
-                    } else {
-                        warn!("No message-port sender for {:?}", target_router_id);
-                    }
-
-                    // Update the state to completion-in-progress.
-                    MessagePortInfo {
-                        state: TransferState::CompletionInProgress(target_router_id),
-                        entangled_with: entry.entangled_with,
-                        sent_off_by: entry.sent_off_by,
-                        keeper: None,
-                    }
+                    self.hand_over_port(port_id, &asker, current_buffer, disentangled);
+                    MessagePortInfo::handed_over(asker, entry.entangled_with)
                 },
                 _ => {
                     warn!("Unexpected port transfer failed message received");
@@ -3778,6 +3788,39 @@ where
             };
             self.message_ports.insert(port_id, new_info);
         }
+    }
+
+    /// Send `asker`, which waited for another's answer, what is kept for `port_id`: from here
+    /// on it is the one that keeps the port on its way.
+    fn hand_over_port(
+        &mut self,
+        port_id: MessagePortId,
+        asker: &Asker,
+        buffer: PortBacklog,
+        disentangled: bool,
+    ) {
+        let mut tasks = buffer.into_tasks();
+        let mut room = MOST_SHARED_IN_ONE_MESSAGE;
+        let after = what_goes_after(&mut tasks, &mut room);
+        self.hand_ports(asker.router, tasks.iter().chain(&after));
+        if let Some(ipc_sender) = self.message_port_routers.get(&asker.router) {
+            if ipc_sender
+                .send(MessagePortMsg::CompletePendingTransfer(
+                    port_id,
+                    PortTransferInfo {
+                        port_message_queue: tasks,
+                        disentangled: disentangled && after.is_empty(),
+                    },
+                ))
+                .is_err()
+            {
+                warn!("Constellation failed to send complete port transfer response.");
+            }
+            send_what_goes_after(ipc_sender, port_id, after, disentangled);
+        } else {
+            warn!("No message-port sender for {:?}", asker.router);
+        }
+        self.orphan_if_never_taken(port_id, asker.event_loop);
     }
 
     /// The process of `router` is about to be sent `tasks`: it holds the ports that they carry
@@ -3796,17 +3839,11 @@ where
             if ports.is_empty() {
                 return;
             }
-            let pages = self
-                .event_loops()
-                .into_iter()
-                .filter_map(|event_loop| event_loop.process_record().cloned());
-            let managers = self
-                .shared_worker_channels
-                .values()
-                .map(|channels| channels.admitted.record.clone());
-            for record in pages.chain(managers) {
+            for record in self.process_records() {
                 if record.may_name_as_its_own(router.namespace_id) {
-                    ports.iter().for_each(|port| record.hand_port(*port));
+                    ports
+                        .iter()
+                        .for_each(|port| hand_port_to(&self.message_ports, &record, *port));
                 }
             }
         }
@@ -3819,7 +3856,11 @@ where
         &mut self,
         router_id: MessagePortRouterId,
         ports: Vec<MessagePortId>,
+        source_pipeline_id: PipelineId,
     ) {
+        // Whoever is sent what waited keeps the port on its way from then on: what comes until
+        // it has answered counts against it, and the port is given up if it ends before that.
+        let (asked_by, keeper) = self.sending_of(source_pipeline_id);
         let mut response = FxHashMap::default();
         let mut room = MOST_SHARED_IN_ONE_MESSAGE;
         let mut after_response = Vec::new();
@@ -3830,10 +3871,14 @@ where
                 );
                 continue;
             };
-            let Some(buffer) = info.state.asked(router_id) else {
+            let asker = Asker {
+                router: router_id,
+                event_loop: asked_by,
+                keeper: keeper.clone(),
+            };
+            let Some(buffer) = info.asked(asker) else {
                 continue;
             };
-            info.keeper = None;
             let mut tasks = buffer.into_tasks();
             let after = what_goes_after(&mut tasks, &mut room);
             let disentangled = info.entangled_with.is_none();
@@ -3847,6 +3892,7 @@ where
             if !after.is_empty() {
                 after_response.push((port_id, after, disentangled));
             }
+            self.orphan_if_never_taken(port_id, asked_by);
         }
 
         if !response.is_empty() {
@@ -3884,8 +3930,7 @@ where
         let keeper = self.port_keeper(port_id);
         let sender = self.port_sender(source_pipeline_id).counted_against(keeper);
         if let Some(info) = self.message_ports.get(&port_id) &&
-            let TransferState::Managed(router_id) |
-            TransferState::CompletionInProgress(router_id) = info.state
+            let TransferState::Managed(router_id) = info.state
         {
             self.hand_ports(router_id, [&task]);
         }
@@ -3896,9 +3941,9 @@ where
             );
         };
         match &mut info.state {
-            TransferState::Managed(router_id) | TransferState::CompletionInProgress(router_id) => {
-                // In both the managed and completion of a transfer case, we forward the message.
-                // Note that in both cases, if the port is transferred before the message is handled,
+            TransferState::Managed(router_id) => {
+                // We forward the message.
+                // Note that if the port is transferred before the message is handled,
                 // it will be sent back here and buffered while the transfer is ongoing.
                 if let Some(ipc_sender) = self.message_port_routers.get(router_id) {
                     let _ = ipc_sender.send(MessagePortMsg::NewTask(port_id, task));
@@ -3907,6 +3952,7 @@ where
                 }
             },
             TransferState::TransferInProgress(queue) |
+            TransferState::CompletionInProgress(_, queue) |
             TransferState::CompletionFailed(_, queue) |
             TransferState::CompletionRequested(_, _, queue) => queue.push(task, &sender),
         }
@@ -3926,11 +3972,28 @@ where
         }
         let (sent_off_by, keeper) = self.sending_of(source_pipeline_id);
         for port_id in ports {
-            if let Some(info) = self.message_ports.get_mut(&port_id) &&
-                info.carried(sent_off_by, &keeper)
-            {
+            let Some(info) = self.message_ports.get_mut(&port_id) else {
+                continue;
+            };
+            let (starts_to_wait, dropped) = info.carried(sent_off_by, &keeper);
+            if starts_to_wait {
                 self.orphan_if_never_taken(port_id, sent_off_by);
             }
+            if let Some(router_id) = dropped {
+                self.drop_completion(router_id, port_id);
+            }
+        }
+    }
+
+    /// Tell the global of `router_id` that its request to take `port_id` gets no completion
+    /// (#1760).
+    fn drop_completion(&self, router_id: MessagePortRouterId, port_id: MessagePortId) {
+        if let Some(router) = self.message_port_routers.get(&router_id) &&
+            router
+                .send(MessagePortMsg::CompletionDropped(port_id))
+                .is_err()
+        {
+            warn!("Constellation failed to say that a port transfer is dropped.");
         }
     }
 
@@ -3975,10 +4038,13 @@ where
     ) {
         let (sent_off_by, keeper) = self.sending_of(source_pipeline_id);
         if let Some(info) = self.message_ports.get_mut(&port_id) {
-            info.state.shipped();
+            let dropped = info.state.shipped();
             info.sent_off_by = sent_off_by;
             info.keeper = keeper;
             self.orphan_if_never_taken(port_id, sent_off_by);
+            if let Some(router_id) = dropped {
+                self.drop_completion(router_id, port_id);
+            }
         } else {
             warn!(
                 "Constellation asked to mark unknown messageport as shipped {:?}",
@@ -4032,6 +4098,20 @@ where
     /// given up after [`WAIT_FOR_AN_ORPHANED_PORT`](crate::orphaned_ports).
     #[cfg(feature = "multiprocess")]
     fn orphan_ports_of(&mut self, event_loop_id: ScriptEventLoopId) {
+        // Its globals answer no more: what they had already sent on does not wait for them.
+        let mut gone = Vec::new();
+        self.message_port_router_loops.retain(|router, event_loop| {
+            let ended = *event_loop == event_loop_id;
+            if ended {
+                gone.push(*router);
+            }
+            !ended
+        });
+        for router in &gone {
+            self.message_port_routers.remove(router);
+        }
+        self.end_waiting_for(|info| info.answerer_gone(|router| gone.contains(&router)));
+
         let ports = self
             .message_ports
             .iter()
@@ -4062,13 +4142,49 @@ where
         &mut self,
         router_id: MessagePortRouterId,
         message_port_callbacks: GenericCallback<MessagePortMsg>,
+        source_pipeline_id: PipelineId,
     ) {
+        // A shared or service worker's messages name the page that started it, but it runs in
+        // another process and lives on when that one ends: its router is filed under no event loop.
+        #[cfg(feature = "multiprocess")]
+        if let Some(event_loop) = self.event_loop_of_sender(source_pipeline_id) &&
+            event_loop
+                .process_record()
+                .is_some_and(|record| record.was_given_namespace(router_id.namespace_id))
+        {
+            self.message_port_router_loops
+                .insert(router_id, event_loop.id());
+        }
+        #[cfg(not(feature = "multiprocess"))]
+        let _ = source_pipeline_id;
         self.message_port_routers
             .insert(router_id, message_port_callbacks);
     }
 
     fn handle_remove_messageport_router(&mut self, router_id: MessagePortRouterId) {
         self.message_port_routers.remove(&router_id);
+        #[cfg(feature = "multiprocess")]
+        self.message_port_router_loops.remove(&router_id);
+        self.end_waiting_for(|info| info.router_removed(router_id));
+    }
+
+    /// Apply `gone` to every port, for globals that answer no more, and send what waits to who
+    /// asks for a port that no longer waits for one of them.
+    fn end_waiting_for(
+        &mut self,
+        mut gone: impl FnMut(&mut MessagePortInfo) -> Option<(Asker, PortBacklog)>,
+    ) {
+        let handed: Vec<_> = self
+            .message_ports
+            .iter_mut()
+            .filter_map(|(port_id, info)| {
+                let (asker, buffer) = gone(info)?;
+                Some((*port_id, asker, buffer, info.entangled_with.is_none()))
+            })
+            .collect();
+        for (port_id, asker, buffer, disentangled) in handed {
+            self.hand_over_port(port_id, &asker, buffer, disentangled);
+        }
     }
 
     fn handle_new_messageport(&mut self, router_id: MessagePortRouterId, port_id: MessagePortId) {
@@ -4122,7 +4238,7 @@ where
         // Note: If `port2` is some, then this is the first message
         // and `port1` is the initiatorPort, `port2` is the otherPort.
         // We can immediately remove the initiator.
-        let _ = self.message_ports.remove(&port1);
+        let initiator = self.message_ports.remove(&port1);
 
         // Note: the none case is when otherPort sent this message
         // in response to completing its own local disentanglement.
@@ -4130,12 +4246,17 @@ where
             return;
         };
 
+        // The sender holds `port1` (check 65) and may name any port as the other one: only
+        // the port that is entangled with `port1` is its to disentangle.
+        if !may_disentangle(initiator.as_ref(), port2) {
+            return warn!("Constellation asked to disentangle {port2:?} from a port not its own");
+        }
+
         // Start disentanglement of the other port.
         if let Some(info) = self.message_ports.get_mut(&port2) {
             info.entangled_with = None;
             match &mut info.state {
-                TransferState::Managed(router_id) |
-                TransferState::CompletionInProgress(router_id) => {
+                TransferState::Managed(router_id) => {
                     // We try to disentangle the other port now,
                     // and if it has been transfered out by the time the message is received,
                     // it will be ignored,
@@ -4146,8 +4267,14 @@ where
                         warn!("No message-port sender for {:?}", router_id);
                     }
                 },
+                TransferState::CompletionInProgress(router_id, buffer) if buffer.is_empty() => {
+                    if let Some(ipc_sender) = self.message_port_routers.get(router_id) {
+                        let _ = ipc_sender.send(MessagePortMsg::CompleteDisentanglement(port2));
+                    }
+                },
                 _ => {
-                    // Note: the port is in transfer, disentanglement will complete along with it.
+                    // Note: the port is in transfer, disentanglement will complete along with it,
+                    // or after what is kept for it has been sent.
                 },
             }
         } else {
@@ -6971,47 +7098,48 @@ where
         debug!(
             "Registering worker animation frame provider: worker={worker_id:?}, pipeline={pipeline_id:?}---->",
         );
-        self.worker_animation_frame_providers.insert(
-            worker_id,
-            WorkerAnimationFrameProvider {
-                webview_id,
-                pipeline_id,
-                sender,
-                tick_pending: false,
-            },
-        );
+        let provider = WorkerAnimationFrameProvider {
+            webview_id,
+            sender,
+            tick_pending: false,
+        };
+        if !self
+            .worker_animation_frame_providers
+            .register(worker_id, pipeline_id, provider)
+        {
+            warn!("{pipeline_id:?} registered a worker of another page: {worker_id:?}");
+        }
     }
 
-    fn handle_unregister_worker_animation_frame_provider(&mut self, worker_id: WorkerId) {
-        let Some(provider) = self.worker_animation_frame_providers.remove(&worker_id) else {
+    fn handle_unregister_worker_animation_frame_provider(
+        &mut self,
+        pipeline_id: PipelineId,
+        worker_id: WorkerId,
+    ) {
+        if self
+            .worker_animation_frame_providers
+            .unregister(worker_id, pipeline_id)
+            .is_none()
+        {
             return;
-        };
+        }
 
         debug!(
-            "Unregistering worker animation frame provider: worker={worker_id:?}, pipeline={:?}",
-            provider.pipeline_id,
+            "Unregistering worker animation frame provider: worker={worker_id:?}, pipeline={pipeline_id:?}",
         );
-        if let Some(pipeline) = self.pipelines.get_mut(&provider.pipeline_id) {
+        if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
             pipeline.worker_callbacks_active.remove(&worker_id);
         }
-        self.send_animation_frame_callbacks_state_if_changed(provider.pipeline_id);
+        self.send_animation_frame_callbacks_state_if_changed(pipeline_id);
     }
 
     fn remove_worker_animation_frame_providers_for_pipeline(&mut self, pipeline_id: PipelineId) {
         let worker_ids = self
             .worker_animation_frame_providers
-            .iter()
-            .filter_map(|(worker_id, provider)| {
-                (provider.pipeline_id == pipeline_id).then_some(*worker_id)
-            })
-            .collect::<Vec<_>>();
+            .remove_page(pipeline_id);
 
         if worker_ids.is_empty() {
             return;
-        }
-
-        for worker_id in &worker_ids {
-            self.worker_animation_frame_providers.remove(worker_id);
         }
 
         if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
@@ -7031,22 +7159,26 @@ where
         worker_id: WorkerId,
         active: bool,
     ) {
-        let Some(provider) = self.worker_animation_frame_providers.get_mut(&worker_id) else {
-            return;
-        };
-        let provider_pipeline_id = provider.pipeline_id;
-        let provider_webview_id = provider.webview_id;
-        if provider_pipeline_id != pipeline_id {
+        if self
+            .worker_animation_frame_providers
+            .page_of(worker_id)
+            .is_some_and(|registered_by| registered_by != pipeline_id)
+        {
             warn!("Worker animation frame state arrived for an unexpected pipeline --->");
             return;
         }
+        let Some(provider) = self.worker_animation_frame_providers.get_mut(worker_id) else {
+            return;
+        };
+        let provider_webview_id = provider.webview_id;
         let tick_was_pending = std::mem::take(&mut provider.tick_pending);
 
         if !self.pipelines.contains_key(&pipeline_id) {
             debug!(
                 "Removing worker animation frame provider for closed pipeline: worker={worker_id:?}, pipeline={pipeline_id:?}",
             );
-            self.worker_animation_frame_providers.remove(&worker_id);
+            self.worker_animation_frame_providers
+                .unregister(worker_id, pipeline_id);
             return;
         }
 
@@ -7077,7 +7209,7 @@ where
     fn deliver_rendering_opportunity_to_worker(&mut self, worker_id: WorkerId) {
         let mut send_failed = false;
         {
-            let Some(provider) = self.worker_animation_frame_providers.get_mut(&worker_id) else {
+            let Some(provider) = self.worker_animation_frame_providers.get_mut(worker_id) else {
                 return;
             };
             if provider.tick_pending {
@@ -7092,8 +7224,10 @@ where
             }
         }
 
-        if send_failed {
-            self.handle_unregister_worker_animation_frame_provider(worker_id);
+        if send_failed &&
+            let Some(pipeline_id) = self.worker_animation_frame_providers.page_of(worker_id)
+        {
+            self.handle_unregister_worker_animation_frame_provider(pipeline_id, worker_id);
         }
     }
 
@@ -7128,7 +7262,7 @@ where
         // Step 6.1.2 runs on the worker event loop; constellation only sends
         // tick messages for workers active on this refresh tick.
         for worker_id in animating_workers {
-            let Some(provider) = self.worker_animation_frame_providers.get(&worker_id) else {
+            let Some(provider) = self.worker_animation_frame_providers.get(worker_id) else {
                 error!(
                     "No animation frame provider found for active worker: worker={worker_id:?}, webviews={webview_ids:?}",
                 );
@@ -7217,13 +7351,16 @@ where
             target_snapshot_params,
             asked_by,
         };
+        // A newer request takes the place of one that the embedder has not answered yet, by the
+        // same rule as for a page that is on its way (issue #1944). The answer to the older one
+        // is then not taken.
         match self.pending_approval_navigations.entry(source_id) {
-            Entry::Occupied(mut entry) if asked_by == LoadAskedBy::Person => {
+            Entry::Occupied(mut entry) if asked_by.may_replace(entry.get().asked_by) => {
                 entry.insert(navigation);
             },
             Entry::Occupied(_) => {
                 return warn!(
-                    "{}: Tried to schedule a navigation while one is already pending",
+                    "{}: Tried to schedule a navigation while another's is pending",
                     source_id
                 );
             },
@@ -9755,7 +9892,7 @@ where
             let Some(pipeline) = self.pipelines.get(&pipeline_id) &&
             let Some(record) = pipeline.event_loop.process_record()
         {
-            data.for_each_port(&mut |port| record.hand_port(port));
+            data.for_each_port(&mut |port| hand_port_to(&self.message_ports, record, port));
         }
         self.send_message_to_pipeline(pipeline_id, msg, "PostMessage to closed pipeline");
     }

@@ -234,6 +234,9 @@ pub mod rust {
         /// Asks for the script that runs on the thread to be interrupted. May be called from any thread.
         pub fn request_interrupt_callback(&self) {
             self.interrupt.store(true, Ordering::Release);
+            // Running Wasm does not read the flag until the engine's epoch moves.
+            #[cfg(target_pointer_width = "64")]
+            crate::boa::wasm::interrupt();
         }
 
         /// Whether an interrupt was asked for and has not been taken.
@@ -301,9 +304,30 @@ pub mod limits {
     pub const STACK_SIZE_LIMIT: usize = 6 * 1024 * 1024 / 16;
 
     /// How deep calls may nest before Boa throws a `RangeError` ("Maximum call stack size exceeded", which script
-    /// can catch, as it can SpiderMonkey's): Boa's own default, which the test of this module shows holds for a
-    /// thread of 2 MiB (less than the 8 MiB of the threads that run scripts) with native functions in the chain.
-    pub const RECURSION_LIMIT: usize = 512;
+    /// can catch, as it can SpiderMonkey's). A getter, `apply` or a callback of a built-in counts twice. Boa's own
+    /// default, 512, stops scripts of real pages that end (issue #1872). SpiderMonkey has no count, it stops at its
+    /// quota of native stack: a plain function gets about 7,700 deep in a release build, `apply` about 6,100. This
+    /// is enough for those, also where a level counts twice.
+    ///
+    /// The count does not protect a thread's stack. Calls from script to script do not use it. For calls through
+    /// native code Boa takes more stack from the heap when it runs low (`stack-depth` in the fork), up to a budget,
+    /// and then throws a `RangeError` too, but it looks only at what it needs itself: the browser's own work that
+    /// a script asks for deep in such a recursion, as layout, needs far more. What keeps room for it is the size
+    /// of the threads that run scripts (`SCRIPT_STACK_SIZE` of `script`), which has to grow with this number.
+    pub const RECURSION_LIMIT: usize = 16_000;
+
+    /// How many native functions of the DOM may run inside each other before the next one throws the same
+    /// `RangeError`: an event listener that dispatches its event again, or a custom element whose callback makes
+    /// the next one. [`RECURSION_LIMIT`] is meant for plain calls. A level through the DOM costs far more, and
+    /// what it costs can grow with the depth (a walk up the ancestors, a style computed again), so an endless
+    /// recursion that SpiderMonkey ends in a second kept the browser from answering for over a minute (issue
+    /// #1955).
+    ///
+    /// SpiderMonkey has no count here either. Its quota of native stack ends such a recursion after 218 levels
+    /// (an event), 227 (`attributeChangedCallback`) and 250 (`connectedCallback`) in a release build. This is
+    /// just below, and low enough for a debug build: at 400 `custom-elements/many-slots-crash.html` gave no
+    /// answer in its 22 s, at 200 it took 7.7 s.
+    pub const NATIVE_DEPTH_LIMIT: u32 = 200;
 
     /// Applies the limits to the runtime of `cx`. Called by `Runtime::new` of `script`.
     pub fn apply(cx: &mut JSContext) {
@@ -776,10 +800,9 @@ mod tests {
         );
     }
 
-    /// The limits are what keep a script from using up the stack of a thread: recursion in script and recursion
-    /// through native functions both end in a `RangeError`, which script can catch, and the runtime goes on. The
-    /// thread of a test has 2 MiB, and the threads that run scripts have 8 MiB, so a run that passes here passes
-    /// there.
+    /// Endless recursion, in script and through native functions, ends in a `RangeError`, which script can catch,
+    /// and the runtime goes on. The thread of a test has 2 MiB, and the threads that run scripts have more, so a
+    /// run that passes here passes there.
     #[test]
     fn deep_recursion_stops_the_script_and_is_not_a_crash() {
         with_runtime(|cx| {
@@ -826,6 +849,25 @@ mod tests {
             );
             // The runtime is usable afterwards.
             check(cx, global.handle(), "1 + 1 === 2");
+        });
+    }
+
+    /// Scripts that end, but nest their calls deeply, run: issue #1872. The depths are near to what
+    /// SpiderMonkey reaches in a release build.
+    #[test]
+    fn deep_recursion_that_ends_is_not_stopped() {
+        with_runtime(|cx| {
+            rooted!(in(raw(cx)) let global = new_global(cx));
+            let mut realm = AutoRealm::new_from_handle(cx, global.handle());
+            let cx = &mut *realm;
+            for code in [
+                "function f(n) { return n ? f(n - 1) : true; } f(7600)",
+                "function g(n) { return n ? [n - 1].map(g)[0] : true; } g(1900)",
+                "var o = { n: 5400, get x() { return --this.n ? this.x : true; } }; o.x",
+                "function h(n) { return n ? h.apply(null, [n - 1]) : true; } h(6100)",
+            ] {
+                check(cx, global.handle(), code);
+            }
         });
     }
 

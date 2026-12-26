@@ -13,6 +13,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Command as Process;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::*;
@@ -202,6 +203,50 @@ fn a_private_window_has_no_part_in_the_tabs_of_last_time() {
     assert_eq!(written(), [["https://example.net/next"]]);
 }
 
+/// What a private window chose for blocking still judges what its pages send as the last
+/// private window goes and after it, and a new private window starts without it (rule PV4).
+#[test]
+fn the_choices_for_blocking_stay_for_late_requests_until_a_new_private_window() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let options = Options {
+        profile: Some(folder.path().to_owned()),
+        ..Options::default()
+    };
+    let (mut ordinary, _) = App::without_engine(options, system());
+    ordinary.site.set_blocker(SwitchBlocker::On);
+    let private_window = |ordinary: &App| {
+        App::window_as(
+            ordinary.program.clone(),
+            Options::default(),
+            system(),
+            WindowKind::Private,
+        )
+    };
+    // What the blocker of private pages asks.
+    let asked = ordinary.site.shared();
+
+    // Off in ordinary windows, and turned on again in a private one.
+    let _ = ordinary.site.turn(PAGE);
+    let mut private = private_window(&ordinary);
+    assert!(asked.is_off_for_private(PAGE));
+    let _ = private.site.turn(PAGE);
+    assert!(!asked.is_off_for_private(PAGE));
+
+    // A second private window joins the session; it does not start one.
+    let second = private_window(&ordinary);
+    assert!(!asked.is_off_for_private(PAGE));
+    drop(private);
+    drop(second);
+    assert!(!asked.is_off_for_private(PAGE), "for late requests");
+    assert!(asked.is_off_for(PAGE));
+
+    let _next = private_window(&ordinary);
+    assert!(
+        asked.is_off_for_private(PAGE),
+        "a new session has no choices"
+    );
+}
+
 // ---------- with the engine ----------
 
 const TEST: &str = "app::private_tests::what_a_page_finds_of_a_private_window_stays_apart";
@@ -254,6 +299,9 @@ async function read() {
 }
 "#;
 
+/// Set when the server is to answer the requests for `/held`.
+static RELEASED: AtomicBool = AtomicBool::new(false);
+
 fn page(path: &str) -> String {
     let (path, query) = path.split_once('?').unwrap_or((path, ""));
     let body = if path.ends_with("/sign-in") {
@@ -269,6 +317,9 @@ fn page(path: &str) -> String {
         "<script>write('private')</script>"
     } else if path.ends_with("/read") {
         "<script>read()</script>"
+    } else if path.ends_with("/leave") {
+        // Sends a request that goes on when its tab is closed (`keepalive`).
+        "<script>fetch('held',{keepalive:true}).catch(()=>{});document.title='sent'</script>"
     } else if path.ends_with("/copy") {
         // A page copies only after a click on it.
         "<style>body{height:100vh}</style><script>onclick=()=>navigator.clipboard\
@@ -334,6 +385,18 @@ fn answer(mut stream: TcpStream, asked: &Asked) {
         let _ = stream.write_all(&[7; 1000]);
         let _ = stream.flush();
         std::thread::sleep(Duration::from_secs(300));
+        return;
+    }
+    if path.ends_with("/held") {
+        // Held until the test says so, and then sent on to what the list stops.
+        while !RELEASED.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = write!(
+            stream,
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: tracker.js?late\r\n\
+             Content-Length: 0\r\nConnection: close\r\n\r\n"
+        );
         return;
     }
     if path.ends_with("/auth") && !signed_in {
@@ -603,6 +666,23 @@ fn one_run() {
         requests.iter().all(|(cookie, _)| cookie == "c=private"),
         "{requests:?}"
     );
+
+    // A request that arrives after its private tab is closed is judged with what private windows
+    // chose: blocking is off for the site there, and on in ordinary windows.
+    open(&mut app, WindowKind::Private, &private("leave"), "sent");
+    wait_for(&mut app, "the request to hold", |_| {
+        !times(&asked, "/held").is_empty()
+    });
+    let leaving = app
+        .tabs
+        .iter()
+        .position(|tab| tab.page.title.as_deref() == Some("sent"))
+        .expect("the tab");
+    let _ = app.close_tab(leaving);
+    RELEASED.store(true, Ordering::SeqCst);
+    wait_for(&mut app, "the late request", |_| {
+        !times(&asked, "/tracker.js?late").is_empty()
+    });
 
     // Sign-ins to a site: what one kind signed in with is not the other's, both ways. A page
     // that names nobody is refused.

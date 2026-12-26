@@ -498,29 +498,36 @@ struct Delegate(Rc<Shared>, Option<Hook>);
 /// beacon, a report or a request of a shared worker on the way. The blocker is asked about them
 /// too (issue #787). There is no page on screen for which a stop would be counted. The page of
 /// the closed tab is remembered for them (`crate::closed_tabs`): a frame of another site does
-/// not know it.
-struct NoTab(
-    Option<Hook>,
-    Rc<RefCell<ClosedTabs<WebViewId>>>,
+/// not know it. Those of a private tab are asked about with what was chosen in private windows.
+struct NoTab {
+    blocker: Option<Hook>,
+    private_blocker: Option<Hook>,
+    closed: Rc<RefCell<ClosedTabs<WebViewId>>>,
     /// Set when the engine says that it draws no more.
-    Rc<Cell<bool>>,
+    drawing_stopped: Rc<Cell<bool>>,
     /// Set when the engine says that the processor draws the pages from now on.
-    Rc<Cell<bool>>,
-);
+    pages_on_processor: Rc<Cell<bool>>,
+}
 
 impl ServoDelegate for NoTab {
     fn notify_error(&self, error: ServoError) {
         match error {
-            ServoError::DrawingStopped => self.2.set(true),
-            ServoError::PagesDrawnByProcessor => self.3.set(true),
+            ServoError::DrawingStopped => self.drawing_stopped.set(true),
+            ServoError::PagesDrawnByProcessor => self.pages_on_processor.set(true),
             _ => {},
         }
     }
 
     fn load_web_resource(&self, load: WebResourceLoad) {
-        if let Some(hook) = &self.0 {
-            let tab = load.request().webview_id.and_then(|id| {
-                self.1
+        let id = load.request().webview_id;
+        let hook = if id.is_some_and(|id| self.closed.borrow().was_private(&id)) {
+            &self.private_blocker
+        } else {
+            &self.blocker
+        };
+        if let Some(hook) = hook {
+            let tab = id.and_then(|id| {
+                self.closed
                     .borrow_mut()
                     .page_of(&id, Instant::now())
                     .map(str::to_owned)
@@ -1644,12 +1651,13 @@ impl Engine {
         let closed: Rc<RefCell<ClosedTabs<WebViewId>>> = Rc::default();
         let drawing_stopped: Rc<Cell<bool>> = Rc::default();
         let pages_on_processor: Rc<Cell<bool>> = Rc::default();
-        servo.set_delegate(Rc::new(NoTab(
-            blocker.clone(),
-            closed.clone(),
-            drawing_stopped.clone(),
-            pages_on_processor.clone(),
-        )));
+        servo.set_delegate(Rc::new(NoTab {
+            blocker: blocker.clone(),
+            private_blocker: private_blocker.clone(),
+            closed: closed.clone(),
+            drawing_stopped: drawing_stopped.clone(),
+            pages_on_processor: pages_on_processor.clone(),
+        }));
         // The engine hands the window no request for a permission unless these are on (issue
         // #322): the window takes each request (`PermissionAsk`) and asks the person.
         for name in [
@@ -1897,6 +1905,9 @@ impl Engine {
     /// Keeps what the blocker needs of a page that is going: what it sent may still be on the
     /// way.
     fn remember_closed(&self, view: &View) {
+        if view.private {
+            self.closed.borrow_mut().closed_private(view.webview.id());
+        }
         if let Some(url) = view.webview.url() {
             self.closed.borrow_mut().remember(
                 view.webview.id(),

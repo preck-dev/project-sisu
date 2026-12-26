@@ -16,11 +16,11 @@ use itertools::Either;
 use js::JSCLASS_IS_GLOBAL;
 use js::context::JSContext;
 #[cfg(not(feature = "spidermonkey"))]
-use js::dom::interface::{Context, JsObject, JsResult, native_call};
+use js::dom::interface::{Context, JsObject, JsResult, JsString, native_call};
 #[cfg(not(feature = "spidermonkey"))]
 use js::dom::{
-    MaybeUnreflectedDom, new_window_proxy_object, set_window_child_hook, set_window_proxy_target,
-    window_proxy_object,
+    MaybeUnreflectedDom, new_window_proxy_object, set_window_child_hook,
+    set_window_named_child_hook, set_window_proxy_target, window_proxy_object,
 };
 #[cfg(feature = "spidermonkey")]
 use js::gc::{HandleId, HandleObject, HandleValue, MutableHandleObject};
@@ -62,7 +62,6 @@ use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::DissimilarOriginWindowBinding::{
     self, DissimilarOriginWindowMethods,
 };
-#[cfg(feature = "spidermonkey")]
 use script_bindings::codegen::GenericBindings::HTMLIFrameElementBinding::HTMLIFrameElementMethods;
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 #[cfg(feature = "spidermonkey")]
@@ -149,6 +148,42 @@ fn child_window_at_index(
         let document = window.Document();
         let id = document.iframes().at_insertion_index(index as usize)?;
         let child = ScriptThread::window_proxies().find_window_proxy(id)?;
+        Some(child.reflector().get_jsobject().get())
+    })
+}
+
+/// The child frame of the window `global` that a window of another origin finds by `name`: the first one with
+/// that target name, if its document is of `global`'s own origin (HTML's "document-tree child navigable target name
+/// property set"). A frame of another script thread is of another site, and is never found.
+#[cfg(not(feature = "spidermonkey"))]
+fn child_window_by_name(
+    context: &mut Context,
+    global: &JsObject,
+    name: &JsString,
+) -> JsResult<Option<*mut js::jsapi::JSObject>> {
+    native_call(context, |cx| {
+        rooted!(&in(cx) let global = js::interop::object_to_pointer(cx, global));
+        let window = root_from_handleobject::<Window>(cx, global.handle()).ok()?;
+        let name = DOMString::from(name.to_std_string().ok()?);
+        if name.is_empty() {
+            return None;
+        }
+        let document = window.Document();
+        // A document-tree child only: the collection has the frames of shadow trees too, whose names a
+        // window of another origin is not to learn.
+        let child = document
+            .iframes()
+            .iter()
+            .filter(|iframe| {
+                !iframe
+                    .upcast::<crate::dom::node::Node>()
+                    .is_in_a_shadow_tree()
+            })
+            .filter_map(|iframe| iframe.GetContentWindow())
+            .find(|child| child.get_name() == name)?;
+        if !child.document()?.origin().same_origin(&document.origin()) {
+            return None;
+        }
         Some(child.reflector().get_jsobject().get())
     })
 }
@@ -406,6 +441,7 @@ impl WindowProxy {
         );
 
         set_window_child_hook(child_window_at_index);
+        set_window_named_child_hook(child_window_by_name);
 
         let mut realm = AutoRealm::new_from_handle(cx, window_jsobject);
         let cx = &mut realm;
@@ -506,9 +542,9 @@ impl WindowProxy {
     }
 
     /// A `WindowProxy` for a browsing context of another script thread: the window of the browsing context is a
-    /// `DissimilarOriginWindow`, and the object is an empty one that points at its global, so that nothing can be
-    /// read from it (decision D5 of `docs/design/boa-swap/milestone-5.md`). What a page of another origin may read
-    /// of it is milestone 6e's.
+    /// `DissimilarOriginWindow`, and the object is a window proxy that points at its global and that no realm
+    /// reaches, so that nothing can be read from it (decision D5 of `docs/design/boa-swap/milestone-5.md`). What a
+    /// page of another origin may read of it is milestone 6e's.
     #[cfg(not(feature = "spidermonkey"))]
     #[expect(unsafe_code)]
     pub(crate) fn new_dissimilar_origin(

@@ -1312,6 +1312,15 @@ mod tests {
                 "var m = new Map([[1, { get x() { m.set(2, 2); m.delete(3); return 0 } }], [3, 3]]); m",
                 "c.size === 2 && c.get(3) === 3",
             );
+            copies(
+                "var s = new Set([{ get x() { s.add(2); s.delete(3); return 0 } }, 3]); s",
+                "c.size === 2 && c.has(3) && !c.has(2)",
+            );
+            // The length of an array is the one of the start too.
+            copies(
+                "var a = [0, 1]; Object.defineProperty(a, 0, { enumerable: true, get() { a.push(2); return 0 } }); a",
+                "c.length === 2 && !(2 in c)",
+            );
             // Objects that getters make and drop do not share a number.
             copies(
                 "var o = {}; for (let i = 0; i < 200; i++) Object.defineProperty(o, 'k' + i, \

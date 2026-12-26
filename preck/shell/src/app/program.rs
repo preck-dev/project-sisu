@@ -45,6 +45,8 @@ pub(super) struct Program {
     /// How many windows there are, and how many of them are private.
     windows: Rc<Cell<usize>>,
     private_windows: Rc<Cell<usize>>,
+    /// How many private sessions there have been: the running or last one's number.
+    private_sessions: Rc<Cell<u64>>,
     /// How many there have been: the last one's number.
     opened: Rc<Cell<u64>>,
     /// The tabs that each of them holds, for the files of the tabs.
@@ -103,6 +105,7 @@ impl Program {
             blocker_failed,
             windows: Rc::default(),
             private_windows: Rc::default(),
+            private_sessions: Rc::default(),
             opened: Rc::default(),
             open_tabs: Rc::default(),
         };
@@ -113,6 +116,12 @@ impl Program {
     pub(super) fn open_window(&self, kind: WindowKind) -> u64 {
         self.windows.set(self.windows.get() + 1);
         if kind.is_private() {
+            // A new session. It starts with no choices for blocking, also when those of the
+            // session before it are still kept for late requests (rule PV4).
+            if self.private_windows.get() == 0 {
+                self.private_sessions.set(self.private_sessions.get() + 1);
+                self.site.forget_private();
+            }
             self.private_windows.set(self.private_windows.get() + 1);
         }
         self.opened.set(self.opened.get() + 1);
@@ -121,6 +130,19 @@ impl Program {
 
     pub(super) fn private_windows(&self) -> usize {
         self.private_windows.get()
+    }
+
+    /// The number of the private session that runs, or ran last.
+    pub(super) fn private_session(&self) -> u64 {
+        self.private_sessions.get()
+    }
+
+    /// The time for the late requests of the private session `session` is over: its choices for
+    /// blocking are forgotten (rule PV4). A timer of an earlier session does nothing.
+    pub(super) fn private_time_is_up(&self, session: u64) {
+        if session == self.private_sessions.get() {
+            self.site.forget_private();
+        }
     }
 
     pub(super) fn ordinary_windows(&self) -> usize {

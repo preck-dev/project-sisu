@@ -29,6 +29,7 @@ mod admit;
 mod budget;
 mod gate;
 mod gpu;
+mod handed_ports;
 mod ids;
 mod images;
 mod lifeline;
@@ -79,9 +80,11 @@ pub use crate::gpu::{
     MOST_CANVAS_AREA, MOST_CANVAS_PIXELS, MOST_CANVAS_SIDE, MOST_CANVASES, MOST_IMAGE_KEYS,
     MOST_PENDING_REPLIES, MOST_WEBGL_AREA, MOST_WEBGL_CONTEXTS, MOST_WEBGL_PIXELS,
 };
+pub use crate::handed_ports::MOST_PASSED_ON_PORTS;
 pub use crate::lifeline::{
-    CHANNEL as LIFELINE_CHANNEL, LifelineRead, LifelineTimes, wait_within_thread_limit,
-    watch as watch_lifeline, watch_reading as watch_lifeline_reading, what_was_read,
+    CHANNEL as LIFELINE_CHANNEL, LifelineRead, LifelineTimes, read_lifeline,
+    wait_within_thread_limit, watch as watch_lifeline, watch_reading as watch_lifeline_reading,
+    what_was_read,
 };
 pub use crate::media::admit as admit_media_process;
 pub use crate::page::PageAddress;

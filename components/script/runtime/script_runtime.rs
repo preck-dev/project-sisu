@@ -25,6 +25,10 @@ use std::ptr::NonNull;
 #[cfg(feature = "spidermonkey")]
 use std::rc::{Rc, Weak};
 #[cfg(feature = "spidermonkey")]
+use std::sync::Arc;
+#[cfg(feature = "spidermonkey")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "spidermonkey")]
 use std::thread;
 #[cfg(feature = "spidermonkey")]
 use std::time::Instant;
@@ -106,7 +110,7 @@ use crate::ScriptThread;
 // the file lists one by one with what replaces each.
 #[cfg(not(feature = "spidermonkey"))]
 pub(crate) use crate::boa::runtime::script_runtime::{
-    PerGlobalInterfaceSizes, Runtime, StreamConsumer, compute_size, get_reports,
+    ParentOfWorker, PerGlobalInterfaceSizes, Runtime, StreamConsumer, compute_size, get_reports,
 };
 #[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::codegen::Bindings::ResponseBinding::Response_Binding::ResponseMethods;
@@ -165,7 +169,17 @@ use crate::tasks::task_source::TaskSourceName;
 /// The stack of every thread that runs scripts: 8 MiB, to be consistent with other browsers. Boa checks
 /// the stack that is left before it parses a text, and with less than 2 MiB it maps a new piece each time,
 /// so the 2 MiB that a thread has by default make each `eval` and each first call of a function slower.
+#[cfg(feature = "spidermonkey")]
 pub(crate) const SCRIPT_STACK_SIZE: usize = 8 * 1024 * 1024;
+
+/// The same on Boa: 64 MiB of address space, of which only what is used takes memory. Boa stops a script by
+/// the number of nested calls (`limits::RECURSION_LIMIT` in `preck-js`), not by the stack that is left, so the
+/// stack has to hold the deepest recursion through native code that the number allows and, below that, the
+/// browser's own work that the script asks for, as layout. Event listeners inside each other took about 28 MiB in
+/// a release build before `limits::NATIVE_DEPTH_LIMIT` ended them earlier; getters still go as deep as the number
+/// allows. `tests/boa/stack` fails with too little.
+#[cfg(not(feature = "spidermonkey"))]
+pub(crate) const SCRIPT_STACK_SIZE: usize = 64 * 1024 * 1024;
 
 #[cfg(feature = "spidermonkey")]
 static SECURITY_CALLBACKS: JSSecurityCallbacks = JSSecurityCallbacks {
@@ -622,6 +636,32 @@ struct RuntimeCallbackData {
     script_thread: Option<Weak<ScriptThread>>,
 }
 
+/// What a runtime shares with the runtimes of its workers, and theirs. A runtime that a worker
+/// was started from cannot be destroyed while that worker's runtime is there (mozjs asserts it),
+/// so when a worker's is left, all above it are left too (issue #1883).
+#[cfg(feature = "spidermonkey")]
+#[derive(Default)]
+struct Lineage {
+    /// The runtime that this worker's was started from.
+    parent: Option<Arc<Lineage>>,
+    /// Set by a worker below this runtime whose own was left.
+    left_child: AtomicBool,
+}
+
+#[cfg(feature = "spidermonkey")]
+impl Lineage {
+    fn ancestors(&self) -> impl Iterator<Item = &Lineage> {
+        std::iter::successors(self.parent.as_deref(), |lineage| lineage.parent.as_deref())
+    }
+}
+
+/// What a worker's runtime is made from.
+#[cfg(feature = "spidermonkey")]
+pub(crate) struct ParentOfWorker {
+    runtime: ParentRuntime,
+    lineage: Arc<Lineage>,
+}
+
 /// What the `JSContext` holds pointers to: the job queue, and the data of the callbacks, one of
 /// which helper threads call to hand a task to the event loop. Freed only after the context is
 /// destroyed, and left with it otherwise.
@@ -648,8 +688,10 @@ pub(crate) struct Runtime {
     /// `None` only while the `Runtime` is dropped.
     #[ignore_malloc_size_of = "Type from mozjs"]
     rt: Option<RustRuntime>,
-    /// Whether this is the runtime of a worker that a page's script started.
-    has_parent: bool,
+    /// Where this runtime stands among those of a page and its workers.
+    #[no_trace]
+    #[ignore_malloc_size_of = "A few bytes"]
+    lineage: Arc<Lineage>,
     /// `None` only while the `Runtime` is dropped.
     held: Option<HeldByContext>,
     /// The last field: the count goes down when everything above is gone or left.
@@ -682,7 +724,15 @@ impl Runtime {
         unsafe { JSContext::from_ptr(RustRuntime::get().unwrap()) }
     }
 
-    /// Create a new runtime, optionally with the given [`ParentRuntime`] and [`SendableTaskSource`]
+    /// What the runtime of a worker that this one's script starts is made from.
+    pub(crate) fn prepare_for_new_child(&self) -> ParentOfWorker {
+        ParentOfWorker {
+            runtime: self.deref().prepare_for_new_child(),
+            lineage: self.lineage.clone(),
+        }
+    }
+
+    /// Create a new runtime, optionally with the given [`ParentOfWorker`] and [`SendableTaskSource`]
     /// for networking.
     ///
     /// # Safety
@@ -691,19 +741,20 @@ impl Runtime {
     /// executing after the thread with the parent runtime panics, but they will be in an
     /// invalid and undefined state.
     ///
-    /// The `parent` pointer in the [`ParentRuntime`] argument must point to a valid object in memory.
+    /// The `parent` pointer in the [`ParentOfWorker`] argument must point to a valid object in memory.
     ///
     /// This, like many calls to the SpiderMoney API, is unsafe.
     #[expect(unsafe_code)]
     pub(crate) unsafe fn new_with_parent(
-        parent: Option<ParentRuntime>,
+        parent: Option<ParentOfWorker>,
         script_event_loop_sender: Option<ScriptEventLoopSender>,
     ) -> Runtime {
         // First: the engine is not shut down while this thread makes its runtime.
         let counted = CountedRuntime::count();
-        let has_parent = parent.is_some();
+        let mut lineage = Lineage::default();
         let mut runtime = if let Some(parent) = parent {
-            unsafe { RustRuntime::create_with_parent(parent) }
+            lineage.parent = Some(parent.lineage);
+            unsafe { RustRuntime::create_with_parent(parent.runtime) }
         } else {
             RustRuntime::new(counted.engine_handle())
         };
@@ -964,7 +1015,7 @@ impl Runtime {
         }
         Runtime {
             rt: Some(runtime),
-            has_parent,
+            lineage: Arc::new(lineage),
             held: Some(HeldByContext {
                 job_queue,
                 callback_data: unsafe { Box::from_raw(runtime_callback_data) },
@@ -1002,12 +1053,21 @@ impl Drop for Runtime {
         // Destroying the `JSContext` would finalize every object, that one too, and end the
         // process (issue #1816). So the context, all that is in it and all that it points to
         // are left as they are, a limited number of times in a process.
-        // Not a runtime with a parent: SpiderMonkey does not let the parent be destroyed while
-        // the child is there.
-        if thread::panicking() &&
-            !self.has_parent &&
-            leave_runtime(pref!(js_panicked_runtimes_left_max))
-        {
+        // A runtime above a left one is left too, panic or not (see `Lineage`). So a worker's
+        // is left only if there is room for all above it.
+        let leave = self.lineage.left_child.load(Ordering::SeqCst) ||
+            (thread::panicking() && {
+                let above = self
+                    .lineage
+                    .ancestors()
+                    .filter(|lineage| !lineage.left_child.load(Ordering::SeqCst))
+                    .count();
+                leave_runtime(1 + above as u64, pref!(js_panicked_runtimes_left_max))
+            });
+        if leave {
+            for lineage in self.lineage.ancestors() {
+                lineage.left_child.store(true, Ordering::SeqCst);
+            }
             std::mem::forget(self.rt.take());
             if let Some(mut held) = self.held.take() {
                 held.left = true;

@@ -17,6 +17,7 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `step1-ten-sites.tsv`, `step1-ten-sites-counted.tsv` | Step 1, topic by topic, on ten sites: the runs in turns, and one run with the instructions counted on three of the ten. `before` is `a15823b0`; `scope`, `copies`, `lexer`, `binary` and `walk` are one topic each, `all` is the five together |
 | `steps-108-sites.tsv` | All 108 sites and the hot loops, in turns: `before`, `four` (step 1 as it was merged) and `next` (steps 1 and 2) |
 | `step2-loops.tsv` | Step 2, topic by topic, on the hot loops (and one site): `four` is step 1, `json`, `regexp` and `index` are `four` with one topic, `next` has all three |
+| `calls-1961.tsv` | Calls and returns (issue 1961), before and after: instructions of the call kernels (a million turns each, whole process), of the six kernels and of three sites, the calls made on those sites, the instructions of each step of a call, and 30 timed runs of the six kernels |
 | `step3-all-sites.tsv`, `step3-counted.tsv` | Step 3 on the second recording, in turns: all 99 sites and the hot loops, and one run with the instructions counted on three sites. `before` is `a15823b0`, `off` has steps 1 and 2, `late` has step 3 as well |
 | `step4-all-sites.tsv`, `step4-spidermonkey.tsv` | Step 4, the build settings, in turns on all 99 sites and the hot loops: Boa and SpiderMonkey, each built with every setting. `pgo` is with a profile from recorded sites outside the benchmark, `public` with one from public libraries |
 | `step4-late-functions.tsv` | Step 4 again with step 3 (late functions) switched on: Boa without and with the settings, and with a profile from recorded sites |
@@ -54,6 +55,9 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `path.js`, `path.py` | Whether a start-up runs the same instructions with another clock and other random numbers. Needs a Boa from the fork's branch `probe/path-hash`, which is for measuring only |
 | `visit.js`, `visits.py`, `visits.tsv` | The same for the next visit: with what the visit before stored, another size of the window, and all together. In the table 1 stands for the same path with that change. Measured with the branch `probe/path-hash-2`, the same probe on a newer Boa |
 | `next_day.py` | How much of the time comes before the first script whose text changed between the two recordings, from the two frozen lists and `visits.tsv` |
+| `pixels.js` | Four loops over the pixels of a picture, printed like the six kernels of `../../design/boa-swap/probe/bench/kernels.js` and apart from their total |
+| `pages/` | Where the script threads' time goes on a real page in the browser (Linux, x86-64, needs root for the kernel's perf events). `pages.py` loads sites and uses them for a minute, `sampler.py` takes the samples, `report.py` adds them up by kind of work and by function |
+| `pages-20261226.tsv` | What they gave on 26 December 2026: milliseconds of processor time by engine, site, phase and kind of work, one visit each. On SpiderMonkey the kind `bindings` holds the whole engine |
 
 A site is named by its position in [`compatibility-target-sites.csv`](../compatibility-target-sites.csv).
 

@@ -53,13 +53,15 @@ impl Drop for CountedRuntime {
     }
 }
 
-/// For a runtime whose thread panics: whether it is to be left, not destroyed. At most `max` are
-/// left in a process, for what a left runtime holds is not given back before the process ends.
+/// For a runtime whose thread panics: whether it is to be left, not destroyed. `needed` is how
+/// many runtimes that leaves: this one, and those that must then be left with it. At most `max`
+/// are left in a process, for what a left runtime holds is not given back before the process ends.
 #[cfg(feature = "spidermonkey")]
-pub fn leave_runtime(max: u64) -> bool {
+pub fn leave_runtime(needed: u64, max: u64) -> bool {
     let mut count = RUNTIMES_LEFT.load(Ordering::SeqCst);
-    while (count as u64) < max {
-        match RUNTIMES_LEFT.compare_exchange(count, count + 1, Ordering::SeqCst, Ordering::SeqCst) {
+    while count as u64 + needed <= max {
+        let more = count + needed as usize;
+        match RUNTIMES_LEFT.compare_exchange(count, more, Ordering::SeqCst, Ordering::SeqCst) {
             Ok(_) => return true,
             Err(now) => count = now,
         }

@@ -66,7 +66,7 @@ use boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
 use boa_engine::realm::Realm;
 use boa_engine::{Context, JsResult, JsSymbol, JsValue, js_string};
 
-use super::window_proxy::{WindowProxyData, is_window_checked, mark_window_checked};
+use super::window_proxy::{HostWindow, host_window, window_checked_object};
 use super::world::{ContextAccess, WorldData, set_world_proxy_handler};
 
 /// `getter` with an unsigned long: the value at an index, or `None` if the index is not supported.
@@ -129,14 +129,15 @@ fn target_key() -> PropertyKey {
     TARGET.with(|symbol| PropertyKey::from(symbol.clone()))
 }
 
-/// The target of `object`, if it is the proxy of a wrapper that [`make_proxy`] made, or the global object that it
-/// forwards to, if it is a window proxy (`super::window_proxy`). No trap runs.
+/// The target of `object`, if it is the proxy of a wrapper that [`make_proxy`] made, the wrapper behind it if it
+/// is a `Location`, or the global object that it forwards to if it is a window proxy (`super::window_proxy`). No
+/// trap runs.
 pub fn proxy_target(object: &JsObject) -> Option<JsObject> {
-    let held = proxy_data(object)?;
-    if let Some(window) = held.downcast_ref::<WindowProxyData>() {
-        return window.target.borrow().clone();
+    match host_window(object) {
+        Some(HostWindow::Proxy(target)) => target,
+        Some(HostWindow::Location(wrapper)) => Some(wrapper),
+        None => proxy_data(object),
     }
-    Some(held)
 }
 
 /// What [`set_proxy_data`] put on the proxy `object`. No trap runs.
@@ -146,7 +147,7 @@ pub(super) fn proxy_data(object: &JsObject) -> Option<JsObject> {
 }
 
 /// Puts `held` on `proxy` itself, under a key that no script has.
-pub(super) fn set_proxy_data(proxy: &JsObject, held: &JsObject) {
+fn set_proxy_data(proxy: &JsObject, held: &JsObject) {
     proxy.insert_property(
         target_key(),
         PropertyDescriptor::builder()
@@ -160,6 +161,10 @@ pub(super) fn set_proxy_data(proxy: &JsObject, held: &JsObject) {
 
 /// A proxy for `target` with the interface's handler, with the one property that finds the target again.
 pub(super) fn make_proxy(context: &mut Context, target: &JsObject, handler: &JsObject) -> JsObject {
+    // An interface that is checked like a window (`Location`) has no `Proxy`.
+    if let Some(object) = window_checked_object(context, handler, target) {
+        return object;
+    }
     let constructor = context.intrinsics().constructors().proxy().constructor();
     let proxy = constructor
         .construct(
@@ -169,9 +174,6 @@ pub(super) fn make_proxy(context: &mut Context, target: &JsObject, handler: &JsO
         )
         .expect("a proxy of an ordinary object with an ordinary handler");
     set_proxy_data(&proxy, target);
-    if is_window_checked(handler) {
-        mark_window_checked(&proxy);
-    }
     proxy
 }
 

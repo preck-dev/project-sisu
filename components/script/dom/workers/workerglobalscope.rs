@@ -27,7 +27,7 @@ use js::conversions::ToJSValConvertible;
 use js::jsapi::JSContext as RawJSContext;
 use js::jsapi::{Heap, Value};
 use js::realm::CurrentRealm;
-use js::rust::{HandleValue, MutableHandleValue, ParentRuntime};
+use js::rust::{HandleValue, MutableHandleValue};
 use mime::Mime;
 use net_traits::policy_container::PolicyContainer;
 use net_traits::request::{
@@ -75,6 +75,8 @@ use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::refcounted::Trusted;
 use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
+#[cfg(not(feature = "spidermonkey"))]
+use crate::dom::bindings::settings_stack;
 use crate::dom::bindings::str::{DOMString, USVString};
 use crate::dom::bindings::trace::HashMapTracedValues;
 use crate::dom::bindings::utils::define_all_exposed_interfaces;
@@ -112,7 +114,7 @@ use crate::fetch::network_listener::{
 use crate::messaging::{CommonScriptMsg, ScriptEventLoopReceiver, ScriptEventLoopSender};
 use crate::realms::enter_auto_realm;
 use crate::runtime::job_queue::{MicrotaskRunnable, UserMicrotask, job_queue_microtask_checkpoint};
-use crate::runtime::script_runtime::{IntroductionType, Runtime, get_reports};
+use crate::runtime::script_runtime::{IntroductionType, ParentOfWorker, Runtime, get_reports};
 use crate::scripting::fetching_options::ScriptFetchOptions;
 use crate::scripting::script_execution::{RethrowErrors, ScriptOptions};
 use crate::scripting::script_module::{ModuleRequest, ModuleStatus};
@@ -324,6 +326,84 @@ impl ResourceTimingListener for ScriptFetchContext {
     }
 }
 
+/// Tears the worker's global down and drops its runtime when the thread is done with it, also
+/// while it unwinds from a panic: nothing else drops the runtime, and the end of the process
+/// waits for it (issue #1883).
+pub(crate) struct ClearJsRuntimeOnDrop<'a>(pub(crate) &'a WorkerGlobalScope);
+
+impl Drop for ClearJsRuntimeOnDrop<'_> {
+    fn drop(&mut self) {
+        // First, so that the runtime is dropped also if the rest of the teardown panics.
+        let _drop_runtime = DropRuntimeOnDrop(self.0);
+        // Drop worker rAF state before destroying the JS runtime.
+        if let Some(dedicated) = self.0.downcast::<DedicatedWorkerGlobalScope>() {
+            dedicated.clear_animation_frame_callbacks_and_unregister();
+        }
+        if self.0.panics_at_the_end.get() {
+            panic!("explicit panic while a worker ends");
+        }
+        self.0.upcast::<GlobalScope>().tear_down();
+        self.0.clear_before_runtime_drop();
+    }
+}
+
+/// The end of [`ClearJsRuntimeOnDrop`]. The workers of the worker are ended first: a runtime
+/// cannot be destroyed while one of theirs, which came from it, is there. Before all of that the
+/// control of a shared worker lets go of the engine, so that nobody can reach one that has gone.
+struct DropRuntimeOnDrop<'a>(&'a WorkerGlobalScope);
+
+impl Drop for DropRuntimeOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.shared_worker_control.borrow_mut().take();
+        self.0.upcast::<GlobalScope>().end_dedicated_workers();
+        let runtime = self.0.runtime.borrow_mut().take();
+        drop(runtime);
+    }
+}
+
+/// Boa: frees the heap of a worker's thread in order, and says how many DOM objects a collection
+/// could not free (`run.py` of `tests/boa/worker`, `shared-worker` and `service-worker` reads the line).
+///
+/// # Safety
+///
+/// The thread is at its end: its runtime and the roots of its global are dropped, and nothing that
+/// stays on the thread holds a handle to its heap.
+#[cfg(not(feature = "spidermonkey"))]
+#[expect(unsafe_code)]
+pub(crate) unsafe fn shut_down_worker_heap() {
+    // A panic in script leaves its entry, a handle to the global, on the stack.
+    settings_stack::clear();
+    // SAFETY: the caller's.
+    let report = unsafe { js::dom::shut_down_thread(None) };
+    log::debug!(target: "worker_teardown", "{report}");
+}
+
+/// Boa: calls [`shut_down_worker_heap`] when the body of a worker's thread is left, also while it unwinds from a
+/// panic.
+#[cfg(not(feature = "spidermonkey"))]
+pub(crate) struct ShutDownWorkerHeapOnDrop(());
+
+#[cfg(not(feature = "spidermonkey"))]
+#[expect(unsafe_code)]
+impl ShutDownWorkerHeapOnDrop {
+    /// # Safety
+    ///
+    /// The guard is a local of the thread's body, declared before every local that holds a handle to the thread's
+    /// heap, so that it is dropped after them; nothing that stays on the thread after the body holds one.
+    pub(crate) unsafe fn new() -> Self {
+        Self(())
+    }
+}
+
+#[cfg(not(feature = "spidermonkey"))]
+#[expect(unsafe_code)]
+impl Drop for ShutDownWorkerHeapOnDrop {
+    fn drop(&mut self) {
+        // SAFETY: what `new` asked for.
+        unsafe { shut_down_worker_heap() };
+    }
+}
+
 /// <https://html.spec.whatwg.org/multipage/#the-workerglobalscope-common-interface>
 #[dom_struct]
 pub(crate) struct WorkerGlobalScope {
@@ -355,6 +435,8 @@ pub(crate) struct WorkerGlobalScope {
     #[conditional_malloc_size_of]
     told_to_end: Arc<AtomicBool>,
     execution_ready: AtomicBool,
+    /// Set by `ServoTestUtils` only.
+    panics_at_the_end: Cell<bool>,
     #[ignore_malloc_size_of = "Defined in js"]
     runtime: DomRefCell<Option<Runtime>>,
     location: MutNullableDom<WorkerLocation>,
@@ -505,6 +587,7 @@ impl WorkerGlobalScope {
             closing: closing.clone(),
             told_to_end,
             execution_ready: AtomicBool::new(false),
+            panics_at_the_end: Cell::new(false),
             runtime: DomRefCell::new(Some(runtime)),
             location: Default::default(),
             navigator: Default::default(),
@@ -594,15 +677,16 @@ impl WorkerGlobalScope {
         self.insecure_requests_policy
     }
 
-    /// Clear various items when the worker event-loop shuts-down.
-    pub(crate) fn clear_js_runtime(&self) {
+    /// Clear various items when the worker event-loop shuts-down, before its runtime is dropped.
+    fn clear_before_runtime_drop(&self) {
         self.shared_worker_control.borrow_mut().take();
         self.upcast::<GlobalScope>()
             .remove_web_messaging_and_dedicated_workers_infra();
+    }
 
-        // Drop the runtime.
-        let runtime = self.runtime.borrow_mut().take();
-        drop(runtime);
+    /// For `ServoTestUtils`: the teardown of this worker is to panic.
+    pub(crate) fn panic_at_the_end(&self) {
+        self.panics_at_the_end.set(true);
     }
 
     pub(crate) fn set_shared_worker_control(&self, control: Arc<SharedWorkerThreadControl>) {
@@ -642,7 +726,7 @@ impl WorkerGlobalScope {
         true
     }
 
-    pub(crate) fn runtime_handle(&self) -> ParentRuntime {
+    pub(crate) fn runtime_handle(&self) -> ParentOfWorker {
         self.runtime
             .borrow()
             .as_ref()
@@ -1463,14 +1547,14 @@ fn add_interrupt_callback(cx: &mut JSContext) {
 /// Boa has no callback, for service workers too: the request itself ends the script, and every script after it,
 /// because nothing takes it back (`js::rust::ThreadSafeJSContext`). So a worker is asked only when it is to end for
 /// good, and not when a shared worker is suspended (`SharedWorkerControl::set_suspended`).
-/// Of the workers only classic dedicated ones start on Boa (issue #1827).
+/// Dedicated, shared and service workers start on Boa (issues #1827, #1887, #1951 and #1957).
 #[cfg(not(feature = "spidermonkey"))]
 pub(crate) fn add_interrupt_callback(_cx: &mut JSContext) {}
 
-/// What asks on Boa before it makes a thread for a worker that is not written yet: a module worker (issue #1827),
-/// `new SharedWorker()`, `ServiceWorkerContainer.register()` and `CSS.paintWorklet` (whose worklet has threads with a
-/// global of their own, like a worker). **A stub marked `7`,** which is always an error (decisions D6 and D8 of
-/// `docs/design/boa-swap/milestone-5.md`). A dedicated classic worker starts and does not ask.
+/// What asks on Boa before it makes a thread for a worker that is not written yet: `CSS.paintWorklet` (whose worklet
+/// has threads with a global of their own, like a worker). **A stub marked `7`,** which is always an error (decisions
+/// D6 and D8 of `docs/design/boa-swap/milestone-5.md`). Dedicated workers, shared workers (classic or module) and
+/// service workers start and do not ask.
 #[cfg(not(feature = "spidermonkey"))]
 pub(crate) fn check_that_workers_start() -> ErrorResult {
     Err(Error::NotSupported(Some(

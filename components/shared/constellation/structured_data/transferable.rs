@@ -64,6 +64,10 @@ pub struct MessagePortImpl {
     /// <https://html.spec.whatwg.org/multipage/#port-message-queue>
     message_buffer: Option<VecDeque<PortMessageTask>>,
 
+    /// How many of the buffered messages the port had when it was last sent off by a global
+    /// that had it in full. What waited for it meanwhile came after these (#1760).
+    carried: usize,
+
     /// The UUID of this port.
     message_port_id: MessagePortId,
 }
@@ -75,6 +79,7 @@ impl MessagePortImpl {
             state: MessagePortState::Disabled(false),
             entangled_port: None,
             message_buffer: None,
+            carried: 0,
             message_port_id: port_id,
         }
     }
@@ -120,7 +125,23 @@ impl MessagePortImpl {
 
     /// Mark this port as having been shipped.
     /// <https://html.spec.whatwg.org/multipage/#has-been-shipped>
-    pub fn set_has_been_shipped(&mut self) {
+    ///
+    /// Returns what a global that still waits for the transfer to be completed has taken in
+    /// meanwhile. That is newer than what waits for the port elsewhere, which the next global
+    /// is sent only on arrival, so it cannot travel in the port: the caller sends it there too.
+    #[must_use]
+    pub fn set_has_been_shipped(&mut self) -> VecDeque<PortMessageTask> {
+        let mut taken_in = VecDeque::new();
+        if matches!(
+            self.state,
+            MessagePortState::Enabled(true) | MessagePortState::Disabled(true)
+        ) {
+            if let Some(buffer) = self.message_buffer.as_mut() {
+                taken_in = buffer.split_off(self.carried.min(buffer.len()));
+            }
+        } else {
+            self.carried = self.message_buffer.as_ref().map_or(0, VecDeque::len);
+        }
         match self.state {
             MessagePortState::Detached => {
                 panic!("Messageport set_has_been_shipped called in detached state")
@@ -128,11 +149,12 @@ impl MessagePortImpl {
             MessagePortState::Enabled(_) => self.state = MessagePortState::Enabled(true),
             MessagePortState::Disabled(_) => self.state = MessagePortState::Disabled(true),
         }
+        taken_in
     }
 
     /// Handle the completion of the transfer,
     /// this is data received from the constellation.
-    pub fn complete_transfer(&mut self, mut tasks: VecDeque<PortMessageTask>) {
+    pub fn complete_transfer(&mut self, tasks: VecDeque<PortMessageTask>) {
         match self.state {
             MessagePortState::Detached => return,
             MessagePortState::Enabled(_) => self.state = MessagePortState::Enabled(false),
@@ -140,17 +162,19 @@ impl MessagePortImpl {
         }
 
         // Note: these are the tasks that were buffered while the transfer was ongoing,
-        // hence they need to execute first.
+        // hence they need to execute after those that the port was sent off with, and before
+        // those that have reached this global since.
         // The global will call `start` if we are enabled,
         // which will add tasks on the event-loop to dispatch incoming messages.
         match self.message_buffer {
             Some(ref mut incoming_buffer) => {
-                while let Some(task) = tasks.pop_back() {
-                    incoming_buffer.push_front(task);
-                }
+                let newer = incoming_buffer.split_off(self.carried.min(incoming_buffer.len()));
+                incoming_buffer.extend(tasks);
+                incoming_buffer.extend(newer);
             },
             None => self.message_buffer = Some(tasks),
         }
+        self.carried = 0;
     }
 
     /// A message was received from our entangled port,
@@ -209,4 +233,63 @@ impl MessagePortImpl {
 pub struct TransferableOffscreenCanvas {
     pub width: u64,
     pub height: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use servo_base::id::{PipelineNamespace, PipelineNamespaceId};
+    use servo_url::ServoUrl;
+
+    use super::*;
+    use crate::StructuredSerializedData;
+
+    /// A message that is told from others by its origin.
+    fn message(host: &str) -> PortMessageTask {
+        PortMessageTask {
+            origin: ServoUrl::parse(&format!("https://{host}/"))
+                .unwrap()
+                .origin(),
+            data: StructuredSerializedData::default(),
+        }
+    }
+
+    #[test]
+    fn what_waited_goes_between_what_the_port_was_sent_off_with_and_what_came_since() {
+        PipelineNamespace::install(PipelineNamespaceId(1));
+        let mut port = MessagePortImpl::new(MessagePortId::new());
+
+        assert!(port.handle_incoming(message("first")).is_none());
+        assert!(port.set_has_been_shipped().is_empty());
+        assert!(port.handle_incoming(message("newer")).is_none());
+        port.complete_transfer(VecDeque::from([message("waited")]));
+
+        let got: Vec<_> = port
+            .start()
+            .into_iter()
+            .flatten()
+            .map(|task| task.origin)
+            .collect();
+        let expected = ["first", "waited", "newer"].map(|host| message(host).origin);
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn what_a_global_took_in_while_it_waited_does_not_travel_in_the_port() {
+        PipelineNamespace::install(PipelineNamespaceId(2));
+        let mut port = MessagePortImpl::new(MessagePortId::new());
+        let origins = |tasks: VecDeque<PortMessageTask>| -> Vec<_> {
+            tasks.into_iter().map(|task| task.origin).collect()
+        };
+
+        assert!(port.handle_incoming(message("first")).is_none());
+        assert!(port.set_has_been_shipped().is_empty());
+        // The next global, which waits for its completion, takes one in and sends the port on.
+        assert!(port.handle_incoming(message("local")).is_none());
+        let taken_in = port.set_has_been_shipped();
+        assert_eq!(origins(taken_in), [message("local").origin]);
+
+        port.complete_transfer(VecDeque::from([message("waited")]));
+        let got = origins(port.start().unwrap_or_default());
+        assert_eq!(got, ["first", "waited"].map(|host| message(host).origin));
+    }
 }

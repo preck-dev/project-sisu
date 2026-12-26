@@ -841,6 +841,7 @@ fn parse_arguments_helper(args_without_binary: Args) -> ArgumentParsingResult {
         unminify_js: cmd_args.unminify_js,
         unminify_css: cmd_args.unminify_css,
         unminification_output_directory: unminification_output_directory(),
+        time_zone: None,
         local_script_source_override: cmd_args
             .local_script_source
             .map(|p| p.to_string_lossy().into_owned()),

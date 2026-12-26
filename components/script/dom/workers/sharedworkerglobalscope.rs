@@ -59,7 +59,7 @@ use crate::dom::types::DebuggerGlobalScope;
 #[cfg(feature = "webgpu")]
 use crate::dom::webgpu::identityhub::IdentityHub;
 use crate::dom::workerglobalscope::{
-    WorkerDebuggerGlobalScope, WorkerDevtoolsControlMsg, WorkerGlobalScope,
+    ClearJsRuntimeOnDrop, WorkerDebuggerGlobalScope, WorkerDevtoolsControlMsg, WorkerGlobalScope,
 };
 use crate::messaging::{CommonScriptMsg, ScriptEventLoopReceiver, ScriptEventLoopSender};
 use crate::runtime::script_runtime::{IntroductionType, Runtime};
@@ -362,17 +362,8 @@ impl SharedWorkerGlobalScope {
             cx,
         );
 
-        struct ClearJsRuntime<'a> {
-            scope: &'a WorkerGlobalScope,
-        }
-        impl Drop for ClearJsRuntime<'_> {
-            fn drop(&mut self) {
-                self.scope.upcast::<GlobalScope>().tear_down();
-                self.scope.clear_js_runtime();
-            }
-        }
         let scope = global.upcast::<WorkerGlobalScope>();
-        let _clear_js_runtime = ClearJsRuntime { scope };
+        let _clear_js_runtime = ClearJsRuntimeOnDrop(scope);
         scope.set_shared_worker_control(control);
         let global_scope = global.upcast::<GlobalScope>();
         #[cfg(feature = "devtools")]

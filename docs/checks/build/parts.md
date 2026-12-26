@@ -12,20 +12,131 @@
 2. **No job that adds the parts up.** The rulesets require each part and the first job by name, so GitHub works out the result itself ([The required checks](../branch-protection.md#the-required-checks)). A part that was wanted must have succeeded and every other is skipped.
 3. **On a push to `dev` only, a job that deletes older stores** (`Linux stores, older ones deleted`, `Windows ...`; [below](../../checks.md#the-build-cache)).
 
-| Linux part | Runs |
-| --- | --- |
-| `Linux part (build, smoke tests, window)` | `crown`; `./mach build --use-crown`; Servo's smoke test; the page of named access on `window` and `document` on the SpiderMonkey build (`python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html open.html`, issues #1012 and #1243, and with it the page of scripts whose results come before or after the document waits for them, issue #1866; it also reads members of `document` often enough for them to be cached and then gives an element their name, issue #1147); the check that GStreamer fetches nothing by itself; the leak test of the proxy; `preck-headless` and its three smoke runs; the browser window (`-p preck-shell`) and every check that runs the window (self-check, start pages, tabs, downloads, place) and the `strace` checks, typing in the address field (issue #551) among them; a tab with an endless script is closed (`python3 tests/boa/tab-close/run.py target/debug/servoshell`, issue #855), and before it a tab whose last handlers never end (issue #1391), which also fails unless a tab that opened and then lost a second tab on its own thread still runs script, or if the tab that opened a second one with an endless handler loses its mutation observer's notifications (issue #1243). |
-| `Linux part (unit tests)` | `./mach test-scripts`; `./mach test-unit`; the `cargo test` of preck-blocker, preck-broker, preck-fonts-check, preck-headless (also with the feature `engine-makes-no-machine-code`), preck-media, preck-process, preck-shaping-check and preck-shell |
-| `Linux part (engine tests)` | The tests of the JavaScript engines with Boa (also collecting at every allocation) and with SpiderMonkey, the trial's checks, the check that no new machine code is mapped, and the tests of generated glue with each engine |
-| `Linux part (page tests)` | The `cargo test` of preck-shell's unit tests with the window; the 14 `cargo test -p preck-shell --test …` page tests that start a server on the loopback address and load pages in the engine; the tests of the search field of Settings and of the check box, which need neither |
-| `Linux part (servoshell on Boa)` | The tests of the glue of the real interfaces on Boa (issue #447); `./mach build --features boa` and the build-check page on that build (issue #443, #444); the pages of two origins and a navigation on it (`python3 tests/boa/window-proxy/run.py target/debug/servoshell`, issue #625, and `Location` on them, issue #626), a page of named access on `window` and `document` (issues #632 and #1012), a page of scripts whose results come before or after the document waits for them (`scripts.html`, issue #1866), a page on the prototypes of the window (issue #1011), one on names read through them after a `delete` (issue #1040), one on blobs whose slices are still in use (issue #1392), a page of `window.open` and the other members that give a window (`open.html`, issue #1243) and a page of the incumbent and entry settings objects (`settings.html`, issue #854, with the preference `dom_testbinding_enabled`), and three pages on panics that ended a content process (issue #1449): script that runs with an empty settings stack (`incumbent.html`, with that preference), a rejected promise (`rejections.html`) and a page that is left while it holds canvases and WebGL objects (`leaving.html`, with `--multiprocess --exit`), and a page that lets go of many WebGL objects (`freed.html`, issue #1671, with one process and with several; `run.py` counts in the log of the WebGL thread what it is told to delete), which fail unless every line they log says PASS; the [web platform tests on Boa](../../checks.md#web-platform-tests-on-boa) against the list of what fails (issue #627). The build part renders the same page with the SpiderMonkey build; both parts hand their PNGs on as one-day artefacts (`build-check-spidermonkey`, `build-check-boa`), and whichever of the two parts is later compares the bytes. A tab with an endless script is opened and closed through WebDriver, with one process and with several (`python3 tests/boa/tab-close/run.py target/debug/servoshell`, issue #855, and the same with `--multiprocess`, issue #1822), which fails unless the script ran and the program then stopped using the processor, and unless the same checks of two tabs on one script thread pass as in the build part. Dedicated workers (`python3 tests/boa/worker/run.py target/debug/servoshell`, issue #1827): a worker runs what `importScripts` brings; a worker in an endless loop is gone within a second of `terminate()` and of its page being closed; after 1,000 workers no thread of theirs is left; the same with `--multiprocess`. The browser window is built on Boa too, with no `mozjs` crate in it, and runs its self-check and the checks of tabs and downloads ([Building with Boa](../../building.md#building-with-boa-the-experimental-engine), issue #1829). It has a [store of compiled crates of its own](../../checks.md#the-parts-own-stores-issue-592) |
+Each part's steps are a list under its name: **one line for each step, sorted by the name before the colon** (capitals, backticks and dots ignored). The order of the lines says nothing about the order in which the steps run. A new step is a new line in its place; do not join it to another line or count the lines anywhere, so that two pull requests that each add one merge without a conflict.
 
-| Windows part | Runs |
-| --- | --- |
-| `Windows part (build, smoke tests, crates)` | `crown`; `.\mach build --use-crown`; the `OpenProcess` check; Servo's smoke test; `preck-headless` and its four smoke runs; the media probe; the `cargo test` of preck-blocker, preck-broker, preck-process and preck-shaping-check. For a push to `dev`: also the window build, and the collection and trial run of the download, which it hands on to the job `Windows download` ([The Windows download](../../checks.md#the-windows-download)) |
-| `Windows part (browser window, UI Automation)` | The browser window (`-p preck-shell`), its self-check, pictures, page checks and the pictures kept as artefacts, `uia-dump`, and the `cargo test` of preck-shell and preck-uia-check |
-| `Windows part (unit tests)` | `.\mach test-unit`; the tests of the ipc-channel fork. The only part that installs GStreamer (the unit tests build the engine's GStreamer back end; the programs are built without it) |
-| `Windows part (servoshell on Boa)` | `.\mach build --media-stack dummy --features boa` and the build-check pages on that build (issue #633); its pictures are kept for 14 days as the artefact `build-check-boa-windows-<sha>`. Then the browser window on Boa (issue #1829): no `mozjs` crate, the licence page of its own build, the build, its self-check and the checks of tabs and downloads, and a run from the collected folder; then the window's page tests on Boa, in content processes under the ban on new machine code (issue #1870); for a push to `dev` that folder is kept for 14 days as `windows-try-build-boa-<sha>`. |
+## `Linux part (build, smoke tests, window)`
+
+- Build: `./mach build --use-crown`
+- `crown`: installed here, and the build runs with it
+- GStreamer: the check that it fetches nothing by itself
+- Headless: `preck-headless` and its three smoke runs
+- Named access: the page of named access on `window` and `document` on the SpiderMonkey build (`python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html open.html`, issues #1012 and #1243, and with it the page of scripts whose results come before or after the document waits for them, issue #1866; it also reads members of `document` often enough for them to be cached and then gives an element their name, issue #1147)
+- Proxy: the leak test of the proxy
+- Smoke test: Servo's smoke test
+- Tab close: a tab with an endless script is closed (`python3 tests/boa/tab-close/run.py target/debug/servoshell`, issue #855), and before that, in the same run, a tab whose last handlers never end (issue #1391), which also fails unless a tab that opened and then lost a second tab on its own thread still runs script, or if the tab that opened a second one with an endless handler loses its mutation observer's notifications (issue #1243)
+- Time zone: the page of `Date` and `Intl` in the system's time zone on the SpiderMonkey build (`python3 tests/boa/time-zone/run.py target/debug/servoshell`, issue #1932)
+- Window: the browser window (`-p preck-shell`) and every check that runs it
+- Window check, downloads: the check of downloads
+- Window check, place: the check of the place
+- Window check, self-check: the window's self-check
+- Window check, start pages: the check of the start pages
+- Window check, `strace`: the `strace` checks, typing in the address field (issue #551) among them
+- Window check, tabs: the check of tabs
+
+## `Linux part (unit tests)`
+
+- preck-blocker: its `cargo test`
+- preck-broker: its `cargo test`
+- preck-fonts-check: its `cargo test`
+- preck-headless: its `cargo test`, also with the feature `engine-makes-no-machine-code`
+- preck-media: its `cargo test`
+- preck-process: its `cargo test`
+- preck-shaping-check: its `cargo test`
+- preck-shell: its `cargo test`
+- Script tests: `./mach test-scripts`
+- Unit tests: `./mach test-unit`
+
+## `Linux part (engine tests)`
+
+- Boa: the tests of the JavaScript engines with Boa
+- Boa, collecting: the same, collecting at every allocation
+- Glue: the tests of generated glue with each engine
+- Machine code: the check that no new machine code is mapped
+- SpiderMonkey: the tests of the JavaScript engines with SpiderMonkey
+- Trial: the trial's checks
+
+## `Linux part (page tests)`
+
+- Page tests: the `cargo test -p preck-shell --test …` page tests that start a server on the loopback address and load pages in the engine
+- preck-shell with the window: the `cargo test` of its unit tests with the window
+- Search field and check box: the tests of the search field of Settings and of the check box, which need neither a server nor pages in the engine
+
+## `Linux part (servoshell on Boa)`
+
+- Blobs: a page on blobs whose slices are still in use (issue #1392)
+- Build: `./mach build --features boa`, and the build-check page on that build (issue #443, #444). The build part renders the same page with the SpiderMonkey build; both parts hand their PNGs on as one-day artefacts (`build-check-spidermonkey`, `build-check-boa`), and whichever of the two parts is later compares the bytes
+- Glue: the tests of the glue of the real interfaces on Boa (issue #447)
+- Layout deep in a recursion: layout at the bottom of getter and event recursions, with content processes (`python3 tests/boa/stack/run.py target/debug/servoshell --multiprocess`, issue #1872)
+- Named access: a page of named access on `window` and `document` (issues #632 and #1012)
+- Names after `delete`: a page on names read through the window's prototypes after a `delete` (issue #1040)
+- Pages of `window-proxy`: each page that `tests/boa/window-proxy/run.py` loads fails unless every line it logs says PASS
+- Panics, empty settings stack: script that runs with an empty settings stack (`incumbent.html`, with the preference `dom_testbinding_enabled`), one of three pages on panics that ended a content process (issue #1449); it fails unless every line it logs says PASS
+- Panics, leaving: a page that is left while it holds canvases and WebGL objects (`leaving.html`, with `--multiprocess --exit`), one of the three pages of issue #1449; it fails unless every line it logs says PASS
+- Panics, rejected promise: a rejected promise (`rejections.html`), one of the three pages of issue #1449; it fails unless every line it logs says PASS
+- Prototypes: a page on the prototypes of the window (issue #1011)
+- Scripts and the document: a page of scripts whose results come before or after the document waits for them (`scripts.html`, issue #1866)
+- Settings objects: a page of the incumbent and entry settings objects (`settings.html`, issue #854, with the preference `dom_testbinding_enabled`)
+- Shared workers (`python3 tests/boa/shared-worker/run.py target/debug/servoshell`, issue #1887): two pages share the worker of one name, each through a port of its own; it stays while one of them is open and is gone when the last is closed, also one in an endless loop; after 100 shared workers no thread and no DOM object of theirs is left; a shared worker whose thread panics leaves neither, and the next one starts; a module worker is shared and ends the same way, with its imports (issue #1951), a connection of the other type and a script or import that fails get an `error` event, and one whose import is on its way or loops is gone with its page; the same with `--multiprocess`
+- Service workers (`python3 tests/boa/service-worker/run.py target/debug/servoshell`, issue #1957), with their preference on: one is registered, starts and answers a message; unregistered ones, also one in an endless loop and one whose thread panicked, leave no thread and no DOM object; the same with `--multiprocess`
+- Store: the part has a [store of compiled crates of its own](../../checks.md#the-parts-own-stores-issue-592)
+- Tab close: a tab with an endless script is opened and closed through WebDriver, with one process and with several (`python3 tests/boa/tab-close/run.py target/debug/servoshell`, issue #855, and the same with `--multiprocess`, issue #1822), which fails unless the script ran and the program then stopped using the processor, and unless the same checks of two tabs on one script thread pass as in the build part
+- Time zone: `Date` and `Intl` show the system's time zone, by `TZ` without the zone files, by a `TZ` that names no zone and then by the system's setting (`tests/boa/time-zone`, issue #1932)
+- Two origins: the pages of two origins and a navigation on the Boa build (`python3 tests/boa/window-proxy/run.py target/debug/servoshell`, issue #625, and `Location` on them, issue #626)
+- Web platform tests: the [web platform tests on Boa](../../checks.md#web-platform-tests-on-boa) against the list of what fails (issue #627)
+- WebAssembly: a page compiles a module that takes long (`python3 tests/boa/wasm-compile/run.py target/debug/servoshell`, issue #1890), which fails unless its timer fires meanwhile and each way of compiling ends as it should, or if the program panics when a frame is removed or a tab closed while it compiles
+- WebGL objects: a page that lets go of many WebGL objects (`freed.html`, issue #1671, with one process and with several; `run.py` counts in the log of the WebGL thread what it is told to delete), which fails unless every line it logs says PASS
+- Window on Boa: the browser window is built on Boa too, with no `mozjs` crate in it ([Building with Boa](../../building.md#building-with-boa-the-experimental-engine), issue #1829)
+- Window on Boa check, downloads: the check of downloads
+- Window on Boa check, private window: the two checks of a private window (issue #1874)
+- Window on Boa check, self-check: the window's self-check
+- Window on Boa check, tabs: the check of tabs
+- `window.open`: a page of `window.open` and the other members that give a window (`open.html`, issue #1243)
+- Workers: dedicated workers (`python3 tests/boa/worker/run.py target/debug/servoshell`, issue #1827): a worker runs what `importScripts` brings; a worker in an endless loop is gone within a second of `terminate()` and of its page being closed; after 1,000 workers no thread of theirs is left, and no worker ends with a DOM object alive; a worker that panics takes down its page and not the program; a module worker runs what it imports, and one in an endless loop is gone within a second of `terminate()`; the same with `--multiprocess`
+
+## `Windows part (build, smoke tests, crates)`
+
+- Build: `.\mach build --use-crown`
+- `crown`: installed here, and the build runs with it
+- Download, for a push to `dev`: the window build, and the collection and trial run of the download, which is handed on to the job `Windows download` ([The Windows download](../../checks.md#the-windows-download))
+- Headless: `preck-headless` and its four smoke runs
+- Media probe: the media probe
+- `OpenProcess`: the `OpenProcess` check
+- preck-blocker: its `cargo test`
+- preck-broker: its `cargo test`
+- preck-process: its `cargo test`
+- preck-shaping-check: its `cargo test`
+- Smoke test: Servo's smoke test
+
+## `Windows part (browser window, UI Automation)`
+
+- preck-shell: its `cargo test`
+- preck-uia-check: its `cargo test`
+- UI Automation: `uia-dump`
+- Window: the browser window (`-p preck-shell`)
+- Window check, pages: the page checks
+- Window check, pictures: the pictures, and the pictures kept as artefacts
+- Window check, self-check: the window's self-check
+
+## `Windows part (unit tests)`
+
+- GStreamer: this is the only part that installs it (the unit tests build the engine's GStreamer back end; the programs are built without it)
+- ipc-channel: the tests of the ipc-channel fork
+- Unit tests: `.\mach test-unit`
+
+## `Windows part (servoshell on Boa)`
+
+- Build: `.\mach build --media-stack dummy --features boa`
+- Build-check pages: the build-check pages on that build (issue #633); their pictures are kept for 14 days as the artefact `build-check-boa-windows-<sha>`
+- Page tests on Boa: the window's page tests on Boa, in content processes under the ban on new machine code (issue #1870)
+- Time zone: `Date` and `Intl` show the system's time zone, by `TZ`, by a `TZ` that names no zone and then by the system's setting (`tests/boa/time-zone`, issue #1932)
+- Try build, for a push to `dev`: the collected folder of the window on Boa is kept for 14 days as `windows-try-build-boa-<sha>`
+- Window on Boa: the browser window on Boa (issue #1829): no `mozjs` crate, the licence page of its own build, the build, and a run from the collected folder
+- Window on Boa check, downloads: the check of downloads
+- Window on Boa check, private window: the checks of a private window
+- Window on Boa check, self-check: the window's self-check
+- Window on Boa check, tabs: the check of tabs
+
+## What holds for all parts
 
 **What each part pays again, and what it saves.** Each part checks the code out, downloads the tools, fetches its store of compiled crates and installs the system packages (Linux) or fetches the crates (Windows), as the one job did once. That is 3 to 5 minutes more runner time for each extra part and no more wait: the parts run beside one another. Three things were shortened so that this costs less:
 
@@ -37,7 +148,7 @@
 
 **When the Windows download is offered.** It is offered only when every step of the workflow passed, the unit tests and the window checks (`uia-dump` among them) included. The window checks do not run on the offered file itself: the window part builds a `preck-shell.exe` of its own, from the same commit with the same command. The offered one, built by the build part, is only run with `--check`, beside servoshell's page load and the media probe. The unit tests and the window checks are other parts now, so the work is split in two: the build part collects the programs, runs them from the collected copy and runs the media probe, as before, and hands the collected folder on as an internal artefact that lives one day (`windows-programs-staged`, which nothing points to); a job of its own, `Windows download` (it needs all the parts, `if: success()`, a push to `dev` only), then uploads it as `windows-test-build-<commit>` and says where it is. When any part fails, that job does not run and nothing is offered ([The Windows download](../../checks.md#the-windows-download), "When").
 
-**Adding a test step.** Write it in the place its command takes in the alphabetical order, with `if: ${{ !cancelled() && github.job == '<part>' }}` where `<part>` is `build`, `unit`, `engines`, `pages` or `boa` on Linux and `build`, `window` or `unit` on Windows; put it in the part whose time it adds the least to, and add its row to the crate's page ([Tests of each crate](../../checks.md#tests-of-each-crate)). A step that needs the build of its part (the checks after `./mach build`) keeps `steps.<id>.conclusion == 'success'` in its condition, as before. A new part is a row of `PARTS` in `etc/ci/builds_needed.py`, a job like the others, its id in the `needs` of the job that deletes older stores (on Windows also of `Windows download`), its name in [The required checks](../branch-protection.md#the-required-checks) (`etc/ci/check_checks_doc.py` fails until all of that is done) and, by the owner or the orchestrator, in the two rulesets.
+**Adding a test step.** Write it in the place its command takes in the alphabetical order, with `if: ${{ !cancelled() && github.job == '<part>' }}` where `<part>` is `build`, `unit`, `engines`, `pages` or `boa` on Linux and `build`, `window` or `unit` on Windows; put it in the part whose time it adds the least to, add its row to the crate's page ([Tests of each crate](../../checks.md#tests-of-each-crate)), and add a line for it to the list of its part above. A step that needs the build of its part (the checks after `./mach build`) keeps `steps.<id>.conclusion == 'success'` in its condition, as before. A new part is a row of `PARTS` in `etc/ci/builds_needed.py`, a job like the others, its id in the `needs` of the job that deletes older stores (on Windows also of `Windows download`), its name in [The required checks](../branch-protection.md#the-required-checks) (`etc/ci/check_checks_doc.py` fails until all of that is done) and, by the owner or the orchestrator, in the two rulesets.
 
 **Times.** Before and after on three runs each: [Before and after issue #477](../history/times.md#before-and-after-issue-477).
 

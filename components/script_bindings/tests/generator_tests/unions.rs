@@ -343,8 +343,7 @@ fn a_view_is_the_view_a_buffer_is_the_buffer_and_every_other_value_is_the_string
             "new Uint8Array(new SharedArrayBuffer(2))",
                 ArrayBufferViewOrArrayBufferOrString::String(text) => text == "0,0";
         }
-        // A buffer that was detached is a buffer, with no bytes (Boa has no `ArrayBuffer.prototype.transfer` yet,
-        // so Rust detaches it).
+        // A buffer that was detached is a buffer, with no bytes (Rust detaches it here, as the DOM does).
         page.with_value("globalThis.gone = new ArrayBuffer(5); gone", |cx, value| {
             rooted!(&in(cx) let buffer = value.to_object());
             assert!(HeapBufferSource::<ArrayBufferU8>::new(buffer.handle()).detach_buffer(cx));

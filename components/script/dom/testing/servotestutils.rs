@@ -19,11 +19,12 @@ use time::Duration;
 use webrender_api::ExternalScrollId;
 
 use crate::dom::bindings::codegen::Bindings::ServoTestUtilsBinding::ServoTestUtilsMethods;
+use crate::dom::bindings::inheritance::Castable;
 use crate::dom::dompoint::DOMPoint;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::layoutresult::LayoutResult;
 use crate::dom::node::Node;
-use crate::dom::types::AccessibilityUpdateResult;
+use crate::dom::types::{AccessibilityUpdateResult, WorkerGlobalScope};
 use crate::navigation::state_no_sandboxing_flags;
 
 pub(crate) struct ServoTestUtils;
@@ -104,6 +105,12 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         point.reflector().rootable().set(std::ptr::null_mut());
         drop(point);
         panic!("explicit panic with an unfinished object")
+    }
+
+    fn PanicWhenTheWorkerEnds(global: &GlobalScope) {
+        if let Some(worker) = global.downcast::<WorkerGlobalScope>() {
+            worker.panic_at_the_end();
+        }
     }
 
     fn PanickedRuntimes(_: &GlobalScope) -> DOMString {

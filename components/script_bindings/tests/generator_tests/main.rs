@@ -123,7 +123,7 @@ mod json_and_code_units;
 // of a realm are in its host data.
 #[cfg(not(feature = "spidermonkey"))]
 mod page_world;
-// The `WindowProxy` of a window (issue 6 of milestone 4): the plain object that is the `this` of the window's realm,
+// The `WindowProxy` of a window (issue 6 of milestone 4): the object that is the `this` of the window's realm,
 // the window it points at, a second window's own, and the realms that have none.
 #[cfg(not(feature = "spidermonkey"))]
 mod window_proxy;

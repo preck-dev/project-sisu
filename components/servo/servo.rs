@@ -100,12 +100,12 @@ use crate::proxies::{ConstellationProxy, ProxyPreferences};
 use crate::responders::{AutomaticResponder, ServoErrorChannel};
 use crate::servo_delegate::{DefaultServoDelegate, ServoDelegate, ServoError};
 use crate::site_data_manager::{CookieOperationResponse, SiteDataManager};
-use crate::unbuilt_gates;
 use crate::webview::{MINIMUM_WEBVIEW_SIZE, WebView, WebViewInner};
 use crate::webview_delegate::{
     AllowOrDenyRequest, AuthenticationRequest, BluetoothDeviceSelectionRequest, EmbedderControl,
     FilePicker, NavigationRequest, PermissionRequest, ProtocolHandlerRegistration, WebResourceLoad,
 };
+use crate::{time_zone, unbuilt_gates};
 
 #[cfg(all(
     feature = "media-gstreamer",
@@ -1192,7 +1192,9 @@ impl Servo {
     #[servo_tracing::instrument(name = "Servo::new", skip(builder))]
     fn new(builder: ServoBuilder) -> Self {
         // Global configuration options, parsed from the command line.
-        let opts = builder.opts.map(|opts| *opts).unwrap_or_default();
+        let mut opts = builder.opts.map(|opts| *opts).unwrap_or_default();
+        // Found out here, before any content process: one that is locked down cannot (issue #1932).
+        opts.time_zone = time_zone::checked(opts.time_zone.or_else(time_zone::of_the_system));
         opts::initialize_options(opts);
         let opts = opts::get();
 
@@ -1959,6 +1961,8 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
             FetchThread::exit();
         },
         UnprivilegedContent::ServiceWorker(content) => {
+            // As for shared workers below.
+            let _ = env_logger::try_init();
             // Without the join, this process would end as soon as the manager's thread started.
             content
                 .start::<ServiceWorkerManager>(Arc::new(ImageCacheFactoryImpl::new(
@@ -1970,6 +1974,9 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
             FetchThread::exit();
         },
         UnprivilegedContent::SharedWorker(content) => {
+            // What the workers log goes to the error output of this process. No page's script
+            // thread is here, through which it could go to the first process.
+            let _ = env_logger::try_init();
             // A shared worker manager is given no media process.
             init_media_in_content_process(None);
             content

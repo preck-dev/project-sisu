@@ -27,9 +27,9 @@ use crate::principals::realm_principals;
 
 /// `Ok` if the current realm may reach the window whose global object is `target`, and otherwise the
 /// `SecurityError` of the current realm.
-pub fn check<D: DomTypes>(context: &mut Context, target: &JsObject) -> JsResult<()> {
+pub fn check<D: DomTypes>(context: &mut Context, target: Option<&JsObject>) -> JsResult<()> {
     native_call(context, |cx| {
-        if !same_origin_domain(cx, target) {
+        if !target.is_some_and(|target| same_origin_domain(cx, target)) {
             // A realm without principals is no page's: it may have no global that could make a `DOMException`.
             if realm_principals(cx).is_none() {
                 throw_type_error(cx, c"this window may not be reached from here");

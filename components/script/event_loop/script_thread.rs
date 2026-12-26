@@ -64,7 +64,6 @@ use js::jsapi::GCReason;
 #[cfg(feature = "spidermonkey")]
 use js::jsapi::JSContext as UnsafeJSContext;
 use js::jsval::UndefinedValue;
-use js::rust::ParentRuntime;
 use js::rust::wrappers2::JS_GC;
 #[cfg(feature = "spidermonkey")]
 use js::rust::wrappers2::{JS_AddInterruptCallback, SetWindowProxyClass};
@@ -190,8 +189,8 @@ use crate::navigation::{InProgressLoad, NavigationListener, set_up_redirected_re
 use crate::realms::enter_auto_realm;
 use crate::runtime::job_queue::{MicrotaskRunnable, job_queue_microtask_checkpoint};
 use crate::runtime::script_runtime::{
-    IntroductionType, Runtime, SCRIPT_STACK_SIZE, ScriptThreadEventCategory, ThreadSafeJSContext,
-    get_reports,
+    IntroductionType, ParentOfWorker, Runtime, SCRIPT_STACK_SIZE, ScriptThreadEventCategory,
+    ThreadSafeJSContext, get_reports,
 };
 use crate::scripting::fetching_options::ScriptFetchOptions;
 use crate::scripting::script_execution::{RethrowErrors, ScriptOptions};
@@ -670,7 +669,7 @@ impl ScriptThread {
         shared_state
     }
 
-    pub(crate) fn runtime_handle() -> ParentRuntime {
+    pub(crate) fn runtime_handle() -> ParentOfWorker {
         with_optional_script_thread(|script_thread| {
             script_thread.unwrap().js_runtime.prepare_for_new_child()
         })

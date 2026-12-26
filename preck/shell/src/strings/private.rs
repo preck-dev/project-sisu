@@ -20,7 +20,8 @@ pub const PAGE: [(&str, &str); 3] = [
     ),
     (
         "Kept:",
-        "files you download, bookmarks you add, and changes to settings.",
+        "files you download, bookmarks you add, and changes to settings. A downloaded file that \
+         you open may appear in the system's list of recent files.",
     ),
     (
         "Not hidden:",

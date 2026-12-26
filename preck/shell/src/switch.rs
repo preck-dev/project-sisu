@@ -42,9 +42,10 @@ pub struct Settings {
     /// The sites for which the person turned blocking off. They are kept in the profile (rule
     /// SW6).
     pub off_sites: BTreeSet<String>,
-    /// Choices made in private windows, forgotten with the last private window: sites for which
-    /// blocking was turned off there, and sites for which it was turned on there although the
-    /// list says off.
+    /// Choices made in private windows: sites for which blocking was turned off there, and
+    /// sites for which it was turned on there although the list says off. They are forgotten
+    /// some minutes after the last private window has closed, or when the next one opens,
+    /// whichever is first (rule PV4).
     pub private_off: BTreeSet<String>,
     pub private_on: BTreeSet<String>,
 }
@@ -59,7 +60,8 @@ impl Settings {
         }
     }
 
-    /// The last private window was closed: what was chosen in private windows is forgotten.
+    /// The private session is over, and the time for its late requests too: what was chosen in
+    /// private windows is forgotten.
     pub fn forget_private(&mut self) {
         self.private_off.clear();
         self.private_on.clear();

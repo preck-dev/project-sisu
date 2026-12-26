@@ -312,12 +312,12 @@ impl WebXRContexts<WebXRSurfman> for WebGLThread {
     }
 
     fn context(&mut self, context_id: WebXRContextId) -> Option<&mut Context> {
-        let data = self.make_current_if_needed_mut(context_id.into())?;
+        let data = self.make_current_if_needed_mut(context_id.into()).ok()?;
         Some(&mut data.ctx)
     }
 
     fn bindings(&mut self, context_id: WebXRContextId) -> Option<&glow::Context> {
-        let data = self.make_current_if_needed(context_id.into())?;
+        let data = self.make_current_if_needed(context_id.into()).ok()?;
         Some(&data.gl)
     }
 }
@@ -386,6 +386,7 @@ mod tests {
             CrossProcessPaintApi::dummy(),
             Default::default(),
             Default::default(),
+            |_| {},
         );
         let thread = &comm.webgl_threads.0;
 

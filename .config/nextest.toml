@@ -54,9 +54,9 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 filter = 'package(servo) & binary(=multiprocess) & test(=test_a_process_cannot_state_fewer_sandboxing_flags)'
 slow-timeout = { period = "20s", terminate-after = 4 }
 
-# Runs itself twice too, and each run waits up to 60 s for sixteen new windows (issue #1863).
+# Run themselves twice too, and each run waits up to 60 s for its new windows (issue #1863).
 [[profile.default.overrides]]
-filter = 'package(servo) & binary(=multiprocess) & test(=test_a_window_leaves_the_sandbox_only_if_the_frame_allows_it)'
+filter = 'package(servo) & binary(=multiprocess) & (test(=test_a_window_leaves_the_sandbox_only_if_the_frame_allows_it) | test(=test_a_window_of_a_nested_frame_leaves_the_sandbox_only_if_every_frame_allows_it))'
 slow-timeout = { period = "40s", terminate-after = 4 }
 
 # Runs itself twice, each time with Servo, and one time waits out five seconds (#1610).
@@ -130,7 +130,7 @@ slow-timeout = { period = "20s", terminate-after = 4 }
 
 [[profile.ci.overrides]]
 platform = 'cfg(windows)'
-filter = 'package(servo) & binary(=multiprocess) & test(=test_a_window_leaves_the_sandbox_only_if_the_frame_allows_it)'
+filter = 'package(servo) & binary(=multiprocess) & (test(=test_a_window_leaves_the_sandbox_only_if_the_frame_allows_it) | test(=test_a_window_of_a_nested_frame_leaves_the_sandbox_only_if_every_frame_allows_it))'
 slow-timeout = { period = "40s", terminate-after = 4 }
 
 [[profile.ci.overrides]]

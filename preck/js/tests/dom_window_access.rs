@@ -16,18 +16,20 @@ use std::ptr::NonNull;
 
 use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::prelude::{Finalize, Trace};
-use boa_engine::{Context, JsResult, JsValue, Source};
+use boa_engine::{Context, JsNativeError, JsResult, JsValue, Source};
 use js::context::JSContext;
 use js::dom::proxy::{self, ProxyTraps};
 use js::dom::{
     Dom, DomObject, DomRoot, DomStruct, HasPrototype, MaybeUnreflectedDom, PrototypeInitializer,
     Reflector, check_window_access, create_window_checked_handler, new_window_proxy_object,
-    set_world_prototype, testing, world_proxy_handler, wrap_object,
+    set_window_access_check, set_world_prototype, testing, world_proxy_handler, wrap_object,
 };
+use js::jsval::ObjectValue;
 use js::realm::AutoRealm;
 use js::rooted;
 use js::rust::wrappers2::{JS_ClearPendingException, JS_IsExceptionPending};
 use js::rust::{JSEngine, Runtime};
+use js::structured_clone::{self, CloneError, NoHost};
 
 const WINDOW_ID: u16 = 1;
 const LOCATION_ID: u16 = 2;
@@ -115,6 +117,13 @@ fn may_reach(cx: &mut JSContext, object: &JsObject) -> bool {
     allowed
 }
 
+fn yes_to_a_window_that_is_there(_: &mut Context, window: Option<&JsObject>) -> JsResult<()> {
+    match window {
+        Some(_) => Ok(()),
+        None => Err(JsNativeError::typ().into()),
+    }
+}
+
 #[test]
 fn another_realm_is_refused_a_window_and_a_location_and_nothing_else() {
     let report = testing::on_a_thread_of_its_own(|| {
@@ -131,7 +140,7 @@ fn another_realm_is_refused_a_window_and_a_location_and_nothing_else() {
             set_world_prototype(context, LOCATION_ID, &location_prototype);
             let list_prototype = ObjectInitializer::new(context).build();
             set_world_prototype(context, LIST_ID, &list_prototype);
-            create_window_checked_handler(context, LOCATION_ID);
+            create_window_checked_handler(context, LOCATION_ID, &[]);
             proxy::create_proxy_handler(
                 context,
                 LIST_ID,
@@ -188,6 +197,34 @@ fn another_realm_is_refused_a_window_and_a_location_and_nothing_else() {
             }
             for (name, object) in &open {
                 assert!(may_reach(cx, object), "refused: {name}");
+            }
+        });
+        // A window proxy's object that points at what is no window of this thread is reached from no realm, not
+        // even from the realm that it points at.
+        set_window_access_check(yes_to_a_window_that_is_there);
+        in_realm(cx, &asked, |cx| {
+            let plain = eval(cx, "({})");
+            rooted!(&in(cx) let target = js::interop::object_to_pointer(cx, &plain));
+            let pointer = new_window_proxy_object(target.handle());
+            // SAFETY: nothing has allocated since the object was made.
+            let remote = unsafe {
+                js::interop::pointer_to_object(NonNull::new(pointer).expect("a window proxy"))
+            };
+            assert!(
+                !may_reach(cx, &remote),
+                "not refused: a window of another thread"
+            );
+        });
+        // Structured cloning refuses every object that stands in front of a window.
+        in_realm(cx, &asked, |cx| {
+            for (name, object) in &guarded[1..] {
+                let pointer = js::interop::object_to_pointer(cx, object);
+                rooted!(&in(cx) let value = ObjectValue(pointer));
+                let written = structured_clone::write(cx, value.handle(), &mut NoHost);
+                assert!(
+                    matches!(written, Err(CloneError::DataClone(_))),
+                    "cloned: {name}"
+                );
             }
         });
         drop((guarded, open, asked, asking));

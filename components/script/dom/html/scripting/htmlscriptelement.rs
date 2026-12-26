@@ -417,7 +417,13 @@ impl FetchResponseListener for ClassicContext {
         // Step 5.5. Let sourceText be the result of decoding bodyBytes to Unicode, using encoding as the fallback encoding.
         let (mut source_text, _, _) = encoding.decode(&self.data);
 
-        let global = elem.global();
+        // The settings object is that of the document in which the script was prepared. `elem.global()` stays the
+        // one that the element was created in when another document adopts it.
+        let global = elem
+            .preparation_time_document
+            .get()
+            .expect("a script is prepared before it is fetched")
+            .global();
 
         if let Some(window) = global.downcast::<Window>() &&
             let Some(script_source) = window.local_script_source()
@@ -556,7 +562,9 @@ fn fetch_a_classic_script(
 ) {
     // Step 1, 2.
     let doc = script.owner_document();
-    let global = script.global();
+    // The settings object is that of the element's document, for the referrer, the client and its policies. Not
+    // `script.global()`: an adopted element keeps the global that it was created in.
+    let global = doc.global();
     let referrer = global.get_referrer();
     let request = script_fetch_request(
         doc.webview_id(),
@@ -936,7 +944,8 @@ impl HTMLScriptElement {
                 ScriptType::Classic => {
                     // Step 32.2.1 Let script be the result of creating a classic script
                     // using source text, settings object, base URL, and options.
-                    let script = self.global().create_a_classic_script(
+                    // Not `self.global()`: an adopted element keeps the global that it was created in.
+                    let script = global.create_a_classic_script(
                         cx,
                         text,
                         base_url,

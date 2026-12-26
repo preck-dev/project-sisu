@@ -70,8 +70,10 @@ use crate::dom::types::DebuggerGlobalScope;
 #[cfg(feature = "webgpu")]
 use crate::dom::webgpu::identityhub::IdentityHub;
 use crate::dom::worker::{TrustedWorkerAddress, Worker};
+#[cfg(not(feature = "spidermonkey"))]
+use crate::dom::workerglobalscope::ShutDownWorkerHeapOnDrop;
 use crate::dom::workerglobalscope::{
-    ScriptFetchContext, WorkerDevtoolsControlMsg, WorkerGlobalScope,
+    ClearJsRuntimeOnDrop, ScriptFetchContext, WorkerDevtoolsControlMsg, WorkerGlobalScope,
 };
 use crate::messaging::{CommonScriptMsg, ScriptEventLoopReceiver, ScriptEventLoopSender};
 use crate::realms::enter_auto_realm;
@@ -505,6 +507,14 @@ impl DedicatedWorkerGlobalScope {
                     main_thread_worker: worker.clone(),
                 };
 
+                // On Boa the heap is freed when this body is left, also by a panic. Locals are
+                // dropped from the last to the first, so this one comes before all that hold a
+                // handle to the heap.
+                // SAFETY: it is declared before them, and nothing the closure holds besides its
+                // locals is a handle to this heap.
+                #[cfg(not(feature = "spidermonkey"))]
+                let _shut_down_heap = unsafe { ShutDownWorkerHeapOnDrop::new() };
+
                 let runtime = unsafe {
                     Runtime::new_with_parent(Some(parent), Some(event_loop_sender.clone()))
                 };
@@ -595,6 +605,9 @@ impl DedicatedWorkerGlobalScope {
                     cx,
                     image_codec,
                 );
+                let worker_global_scope =
+                    dedicated_worker_global_scope.upcast::<WorkerGlobalScope>();
+                let _clear_js_runtime = ClearJsRuntimeOnDrop(worker_global_scope);
 
                 #[cfg(feature = "devtools")]
                 if devtools_enabled && let Some(debugger_global) = &debugger_global {
@@ -605,8 +618,6 @@ impl DedicatedWorkerGlobalScope {
                         Some(worker_id),
                     );
                 }
-                let worker_global_scope =
-                    dedicated_worker_global_scope.upcast::<WorkerGlobalScope>();
                 if let Some(control) = shared_worker_control {
                     // <https://html.spec.whatwg.org/multipage/#active-needed-worker>
                     // Step 2.2. If owner is a WorkerGlobalScope that is actively needed, then return true.
@@ -670,11 +681,6 @@ impl DedicatedWorkerGlobalScope {
                         CommonScriptMsg::CollectReports,
                     );
                 }
-
-                // Drop worker rAF state before destroying the JS runtime.
-                dedicated_worker_global_scope.clear_animation_frame_callbacks_and_unregister();
-                global_scope.tear_down();
-                worker_global_scope.clear_js_runtime();
             })
             .expect("Thread spawning failed")
     }

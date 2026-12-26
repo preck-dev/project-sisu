@@ -109,8 +109,24 @@ pub fn watch<T, R, F>(
     R: FnOnce() + Send + 'static,
     F: FnOnce() + Send + 'static,
 {
-    let read = move || what_was_read(lifeline.try_recv_timeout(times.tick));
+    let read = move || read_lifeline(&lifeline, times.tick);
     watch_reading(process, read, record, times, release, ended);
+}
+
+/// One reading of `lifeline`: it returns after a `tick` without a message, unless a message has
+/// begun. Then it says nothing until the message is whole or the channel fails, so that the
+/// silence is noticed. (On Windows a wait ends at its time also with part of a message there.)
+#[doc(hidden)]
+pub fn read_lifeline<T>(lifeline: &GenericReceiver<T>, tick: Duration) -> LifelineRead
+where
+    T: Serialize + for<'de> Deserialize<'de>,
+{
+    loop {
+        let read = what_was_read(lifeline.try_recv_timeout(tick));
+        if read != LifelineRead::Waiting || !lifeline.has_begun_message() {
+            return read;
+        }
+    }
 }
 
 /// [`watch`], with the reading of the lifeline given by the caller, for the tests.

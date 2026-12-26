@@ -226,6 +226,18 @@ impl Paint {
 
         let webrender_external_image_id_manager = WebRenderExternalImageIdManager::default();
         let painter_surfman_details_map = PainterSurfmanDetailsMap::default();
+        // A context that the WebGL thread gives up by itself: a call of the driver failed, or
+        // the context has met a reset.
+        #[cfg(feature = "webgl")]
+        let constellation = state.embedder_to_constellation_sender.clone();
+        #[cfg(feature = "webgl")]
+        let tell_of_lost = move |lost| {
+            if let Err(error) =
+                constellation.send(EmbedderToConstellationMessage::WebGLContextsLost(lost))
+            {
+                warn!("Could not tell of lost WebGL contexts: {error:?}");
+            }
+        };
         #[cfg(feature = "webgl")]
         let WebGLComm {
             webgl_threads,
@@ -239,6 +251,7 @@ impl Paint {
             state.paint_proxy.cross_process_paint_api.clone(),
             webrender_external_image_id_manager.clone(),
             painter_surfman_details_map.clone(),
+            tell_of_lost,
         );
 
         // Create the WebXR main thread.

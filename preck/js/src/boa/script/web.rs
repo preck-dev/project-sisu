@@ -31,8 +31,8 @@
 //!   (`Math`, `JSON`).
 //! - **`IsArgumentsObject`** (and `ESClass::Arguments`) asks Boa's `Object.prototype.toString` for the built-in
 //!   tag, which is the one place where Boa tells an arguments object from another. So an arguments object that
-//!   has, or inherits, a `Symbol.toStringTag`, or has a proxy among its prototypes, is not recognised: reading
-//!   the tag would run script, which this function must not.
+//!   has, or inherits, a `Symbol.toStringTag`, or has a proxy, a window proxy or a `Location` among its
+//!   prototypes, is not recognised: reading the tag would run script, which this function must not.
 //! - **`JS_GetFunctionId` and `JS_GetFunctionDisplayId`** both give the function's own `name` property, which
 //!   holds the name that the standard infers (`var f = function () {}` is named `f`); SpiderMonkey's first
 //!   function gives only a name that was written in the function itself. **`JS_GetFunctionArity`** is the
@@ -114,6 +114,11 @@ fn is_arguments(ctx: &mut Context, object: &JsObject) -> bool {
     let mut link = Some(object.clone());
     while let Some(current) = link {
         if current.is::<Proxy>() || current.borrow().properties().get(&tag).is_some() {
+            return false;
+        }
+        // A window proxy and a `Location` answer for their tag themselves, and a getter of the page can be there.
+        #[cfg(target_pointer_width = "64")]
+        if crate::boa::dom::is_window_guarded(&current) {
             return false;
         }
         link = current.prototype();

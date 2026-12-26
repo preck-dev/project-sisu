@@ -135,6 +135,7 @@ fn an_index_is_a_child_frame_and_an_unforgeable_is_not_configurable() {
         let engine = JSEngine::init().expect("the engine starts once in a process");
         let mut runtime = Runtime::new(engine.handle());
         let cx = runtime.cx();
+        a_navigation_while_a_window_proxy_forwards(cx);
         set_window_child_hook(child_hook);
         let window = new_window(cx);
         let other = new_window(cx);
@@ -214,4 +215,57 @@ fn an_index_is_a_child_frame_and_an_unforgeable_is_not_configurable() {
         CHILD.set(None);
     });
     assert_eq!(report.live_objects, Some(0), "{:?}", report.live_types);
+}
+
+/// What script runs while a window proxy forwards can move the proxy to another window and use it again. No borrow
+/// of the object is held there, so nothing panics, and the next operation is checked anew. (Part of the test
+/// above: the engine starts once in a process.)
+fn a_navigation_while_a_window_proxy_forwards(cx: &mut JSContext) {
+    for operation in [
+        "me.go",
+        "me.go = 1",
+        "Reflect.get(me, 'go')",
+        "try { Reflect.defineProperty(me, 'made', { get value() { me.go; return 1; } }); \
+             refused = false; } catch (e) {}",
+    ] {
+        let window = new_window(cx);
+        let next = new_window(cx);
+        let proxy = eval(cx, &window, "this").as_object().expect("a proxy");
+        let proxy = js::interop::object_to_pointer(cx, &proxy);
+        let target = js::interop::object_to_pointer(cx, &next);
+        // The addresses only: the window holds its `this`, and `next` is held until the loop's end.
+        let (proxy, target) = (proxy as usize, target as usize);
+        let context = js::interop::context(cx);
+        let navigate = FunctionObjectBuilder::new(
+            context.realm(),
+            NativeFunction::from_copy_closure(move |_, _, context| {
+                js::dom::interface::native_call(context, |cx| {
+                    rooted!(&in(cx) let proxy = proxy as *mut js::jsapi::JSObject);
+                    rooted!(&in(cx) let target = target as *mut js::jsapi::JSObject);
+                    set_window_proxy_target(proxy.handle(), target.handle());
+                })?;
+                Ok(JsValue::undefined())
+            }),
+        )
+        .build();
+        window.insert_property(
+            js_string!("navigate"),
+            PropertyDescriptor::builder()
+                .value(navigate)
+                .writable(true)
+                .enumerable(false)
+                .configurable(true)
+                .build(),
+        );
+        check(
+            cx,
+            &window,
+            &[&format!(
+                "const me = this; let refused = false;
+                 const again = () => {{ navigate(); try {{ me.navigate; }} catch (e) {{ refused = true; }} }};
+                 Object.defineProperty(this, 'go', {{ get: again, set: again, configurable: true }});
+                 {operation}; refused"
+            )],
+        );
+    }
 }

@@ -9,8 +9,8 @@
 //! `terminate()`, and the request is cancelled.
 //!
 //! And the network goes while a worker waits for a script: the worker must take that as a failed load
-//! and end. A worker's thread that panics there keeps its script runtime, and the engine then waits
-//! for that runtime for ever when it shuts down.
+//! and end. A worker's thread that panics gives up its script runtime (issue #1883): the engine
+//! waits for every runtime that is still there when it shuts down.
 
 mod common;
 
@@ -19,13 +19,13 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use servo::{
-    CreateNewWebViewRequest, JSValue, LoadStatus, RenderingContext, WebView, WebViewBuilder,
+    CreateNewWebViewRequest, JSValue, LoadStatus, Opts, RenderingContext, WebView, WebViewBuilder,
     WebViewDelegate,
 };
 use url::Url;
@@ -222,18 +222,35 @@ struct Browser {
     url: Url,
     asked_for_never: Receiver<()>,
     gave_up: Receiver<()>,
-    panicked: Arc<AtomicBool>,
+    panics: Arc<AtomicUsize>,
 }
 
 impl Browser {
     /// An engine with one page, of a server that serves `files`.
     fn new(files: Files, history_length: i64) -> Browser {
-        let panicked = Arc::new(AtomicBool::new(false));
-        let record = panicked.clone();
+        Browser::with(files, history_length, None)
+    }
+
+    /// With `left_max`, the engine goes on after a panic, the workers have `ServoTestUtils`, and
+    /// so many runtimes of panicked threads are left.
+    fn with(files: Files, history_length: i64, left_max: Option<u64>) -> Browser {
+        let panics = Arc::new(AtomicUsize::new(0));
+        let record = panics.clone();
         let report = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            record.store(true, Ordering::SeqCst);
-            report(info);
+            record.fetch_add(1, Ordering::SeqCst);
+            // A worker's runtime is given up only after this report. The panics that the tests
+            // ask for (`ServoTestUtils`) get no backtrace: on Windows, reading the symbols of a
+            // debug build takes seconds (issue #1883).
+            if info
+                .payload()
+                .downcast_ref::<&str>()
+                .is_some_and(|message| message.starts_with("explicit panic"))
+            {
+                eprintln!("{info}");
+            } else {
+                report(info);
+            }
         }));
 
         let servo_test = ServoTest::new_with_builder(|builder| {
@@ -243,7 +260,13 @@ impl Browser {
             // Without it there is no storage key, and `register` rejects before a worker starts.
             preferences.dom_indexeddb_enabled = true;
             preferences.session_history_max_length = history_length;
-            builder.preferences(preferences)
+            let mut opts = Opts::default();
+            if let Some(left_max) = left_max {
+                opts.hard_fail = false;
+                preferences.dom_servo_helpers_enabled = true;
+                preferences.js_panicked_runtimes_left_max = left_max;
+            }
+            builder.preferences(preferences).opts(opts)
         });
         let (asked, asked_for_never) = channel();
         let (giving_up, gave_up) = channel();
@@ -265,7 +288,7 @@ impl Browser {
             url,
             asked_for_never,
             gave_up,
-            panicked,
+            panics,
         }
     }
 
@@ -310,19 +333,35 @@ impl Browser {
     }
 
     fn shut_down(self) {
+        self.shut_down_after_panics(0);
+    }
+
+    /// Shuts the engine down, which takes less than ten seconds. `expected` threads have panicked
+    /// since the engine began, and no more.
+    fn shut_down_after_panics(self, expected: usize) {
         let Browser {
             servo_test,
             delegate,
             webview,
-            panicked,
+            panics,
             ..
         } = self;
+        let begun = Instant::now();
         let watchdog = Watchdog::new("the engine did not shut down");
         drop(delegate);
         drop(webview);
         drop(servo_test);
         drop(watchdog);
-        assert!(!panicked.load(Ordering::SeqCst), "a thread panicked");
+        assert!(
+            begun.elapsed() < Duration::from_secs(10),
+            "the engine shut down late: {:?}",
+            begun.elapsed()
+        );
+        assert_eq!(
+            panics.load(Ordering::SeqCst),
+            expected,
+            "threads that panicked"
+        );
     }
 }
 
@@ -920,4 +959,119 @@ fn test_timeout_of_a_synchronous_request_in_a_worker() {
         }
     }
     browser.shut_down();
+}
+
+/// Workers whose threads end by a panic. The first leaves an object that must not be finalized
+/// (issue #1816).
+const PANICS: Files = &[
+    (
+        "/unfinished.js",
+        "ServoTestUtils.panicWithAnUnfinishedObject()",
+    ),
+    ("/panics.js", "ServoTestUtils.panic()"),
+    ("/nested-panics.js", "new Worker('/unfinished.js')"),
+    ("/idle.js", "onmessage = () => {}"),
+    // Panics while its own worker runs.
+    (
+        "/parent-panics.js",
+        "new Worker('/idle.js');\
+         setTimeout(() => ServoTestUtils.panicWithAnUnfinishedObject(), 200)",
+    ),
+    // Ends without a panic of its script, and panics in the teardown, its worker still there.
+    (
+        "/teardown-panics.js",
+        "new Worker('/idle.js'); ServoTestUtils.panicWhenTheWorkerEnds(); close()",
+    ),
+];
+
+/// Runs `start` in a page, in which one worker then panics, and waits until `runtimes` says what
+/// became of the runtimes: how many were left, and how many destroyed. On Boa no runtime is
+/// counted, so the panic itself is waited for. The page goes on, its thread ends with the engine,
+/// and nothing else panics there.
+fn a_worker_panics(left_max: u64, start: &str, runtimes: &str) {
+    let browser = Browser::with(PANICS, 20, Some(left_max));
+    browser.run(&browser.webview, start);
+    let expected = JSValue::String(runtimes.into());
+    browser.spin_until("the worker's runtime was not given up", || {
+        if cfg!(feature = "spidermonkey") {
+            browser.run(&browser.webview, "ServoTestUtils.panickedRuntimes()") == expected
+        } else {
+            browser.panics.load(Ordering::SeqCst) == 1
+        }
+    });
+    assert_eq!(browser.run(&browser.webview, "1 + 1"), JSValue::Number(2.));
+    browser.shut_down_after_panics(1);
+}
+
+/// The page's runtime cannot be destroyed while the worker's is there, so it is left too.
+#[test]
+fn test_shutdown_after_a_worker_panicked() {
+    a_worker_panics(8, &start("/unfinished.js"), "2,0");
+}
+
+#[test]
+fn test_shutdown_after_a_nested_worker_panicked() {
+    a_worker_panics(8, &start("/nested-panics.js"), "3,0");
+}
+
+/// With no room to leave the page's too, the worker's runtime is destroyed.
+#[cfg(feature = "spidermonkey")]
+#[test]
+fn test_shutdown_after_a_worker_panicked_past_the_limit() {
+    a_worker_panics(1, &start("/panics.js"), "0,1");
+}
+
+#[cfg(feature = "spidermonkey")]
+#[test]
+fn test_shutdown_after_a_shared_worker_panicked() {
+    a_worker_panics(8, "new SharedWorker('/unfinished.js'); 'started'", "1,0");
+}
+
+#[cfg(feature = "spidermonkey")]
+#[test]
+fn test_shutdown_after_a_service_worker_panicked() {
+    a_worker_panics(
+        8,
+        "navigator.serviceWorker.register('/unfinished.js'); 'started'",
+        "1,0",
+    );
+}
+
+#[cfg(feature = "spidermonkey")]
+#[test]
+fn test_shutdown_after_a_worker_with_a_worker_panicked() {
+    a_worker_panics(8, &start("/parent-panics.js"), "2,0");
+}
+
+#[cfg(feature = "spidermonkey")]
+#[test]
+fn test_shutdown_after_the_teardown_of_a_worker_panicked() {
+    a_worker_panics(8, &start("/teardown-panics.js"), "2,0");
+}
+
+/// No place to leave the runtime in, so it is destroyed, which its worker's must be gone for.
+#[cfg(feature = "spidermonkey")]
+#[test]
+fn test_shutdown_after_a_teardown_panicked_past_the_limit() {
+    a_worker_panics(1, &start("/teardown-panics.js"), "0,1");
+}
+
+/// The page's runtime is left with the first worker's, and is not counted again for the next.
+#[cfg(feature = "spidermonkey")]
+#[test]
+fn test_shutdown_after_workers_of_one_page_panicked() {
+    let browser = Browser::with(PANICS, 20, Some(3));
+    for (worker, runtimes) in [
+        ("/unfinished.js", "2,0"),
+        ("/unfinished.js", "3,0"),
+        ("/panics.js", "3,1"),
+    ] {
+        browser.run(&browser.webview, &start(worker));
+        let expected = JSValue::String(runtimes.into());
+        browser.spin_until("the worker's runtime was not given up", || {
+            browser.run(&browser.webview, "ServoTestUtils.panickedRuntimes()") == expected
+        });
+    }
+    assert_eq!(browser.run(&browser.webview, "1 + 1"), JSValue::Number(2.));
+    browser.shut_down_after_panics(3);
 }

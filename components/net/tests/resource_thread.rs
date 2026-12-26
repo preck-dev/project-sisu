@@ -22,7 +22,7 @@ use net::connector::CACertificates;
 use net::protocols::ProtocolRegistry;
 use net::resource_thread::new_core_resource_thread;
 use net::test::parse_hostsfile;
-use net::test_util::{Server, make_body, make_frame_body, make_server};
+use net::test_util::{Server, make_body, make_frame_body, make_server, make_ssl_server};
 use net_traits::CoreResourceMsg::{self, Fetch};
 use net_traits::blob_url_store::{BlobBuf, BlobResolver, UrlWithBlobClaim};
 use net_traits::filemanager_thread::{FileManagerThreadMsg, GetTokenForFileReply, RelativePos};
@@ -340,8 +340,18 @@ fn test_backpressure_end_to_end() {
 
 type NetworkThreads = (CoreResourceThread, CoreResourceThread, TempDir);
 
+/// The (public, private) network threads for a server with a certificate of its own.
+fn network_threads_that_trust_anyone() -> (CoreResourceThread, CoreResourceThread) {
+    let (public, private, _directory) = network_threads_with(true);
+    (public, private)
+}
+
 /// The (public, private) network threads, and the directory that they write to.
 fn network_threads() -> NetworkThreads {
+    network_threads_with(false)
+}
+
+fn network_threads_with(ignore_certificate_errors: bool) -> NetworkThreads {
     let (tx, _rx) = generic_channel::channel().unwrap();
     let (mtx, _mrx) = generic_channel::channel().unwrap();
     let directory = TempDir::new().unwrap();
@@ -353,7 +363,7 @@ fn network_threads() -> NetworkThreads {
         directory.path().to_owned(),
         directory.path().to_owned(),
         CACertificates::Default,
-        false, /* ignore_certificate_errors */
+        ignore_certificate_errors,
         std::sync::Arc::new(ProtocolRegistry::default()),
     );
     (public, private, directory)
@@ -499,6 +509,53 @@ fn test_end_of_private_session_drops_the_private_state() {
     set_cookie(&public);
     assert_eq!(cookies(&public), 1);
     exit(&public);
+}
+
+/// The thread of private pages keeps its own list of the hosts that asked for encrypted
+/// connections, and so does the public one (PV2).
+#[test]
+fn test_hosts_that_asked_for_https_are_kept_apart() {
+    for private_learns in [true, false] {
+        let (public, private) = network_threads_that_trust_anyone();
+        let (learns, other) = if private_learns {
+            (&private, &public)
+        } else {
+            (&public, &private)
+        };
+        let (server, url) = make_ssl_server(
+            |_: HyperRequest<Incoming>,
+             response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+                response.headers_mut().insert(
+                    header::STRICT_TRANSPORT_SECURITY,
+                    header::HeaderValue::from_static("max-age=31536000"),
+                );
+                // The server has one connection at a time: the other kind's request would
+                // wait behind one that is kept open.
+                response.headers_mut().insert(
+                    header::CONNECTION,
+                    header::HeaderValue::from_static("close"),
+                );
+                *response.body_mut() = make_body(b"page".to_vec());
+            },
+        );
+        // The address is an `http` one, and the server speaks TLS alone: a request for it
+        // gets an answer only if the list has the host, and it goes as `https`.
+        let plain = url.url();
+        let mut encrypted = plain.clone();
+        encrypted.as_mut_url().set_scheme("https").unwrap();
+
+        assert!(!answered(learns, &plain), "before the server asked");
+        assert!(answered(learns, &encrypted));
+        assert!(answered(learns, &plain), "the host is listed");
+        assert!(
+            !answered(other, &plain),
+            "the other kind must not have the list"
+        );
+
+        let _ = server.close();
+        retire(&private);
+        exit(&public);
+    }
 }
 
 /// A token of a blob that went with its session is asked for again: the one who asks gets a

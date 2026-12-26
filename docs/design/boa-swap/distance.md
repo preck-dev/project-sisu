@@ -8,17 +8,17 @@
 
 - **Issue:** [#1817](https://github.com/preck-dev/project-sisu/issues/1817)
 - **Belongs to:** [milestones 6 to 10 as issues](milestone-6.md); the gate is in [the plan](../boa-swap.md), section 5, milestone 10
-- **Date:** 26 December 2026. Unless a row says otherwise, both builds of `dev` at `fbfedb3397`, on Linux, on GitHub's machines
+- **Date:** 26 December 2026. Unless a row says otherwise, both builds of `dev` at `fbfedb3397`, on Linux, on GitHub's machines. The rows of 6b and 6d and what is said of structured cloning are newer (section 2, "After structured cloning")
 
 ## In brief
 
 | Question | Answer |
 | --- | --- |
-| Could Boa be switched on today? | **No.** Modules, structured cloning, workers and WebAssembly are missing, and pages use them. |
-| Which parts are nearly there? | **6a and 6b:** their five directories pass 91 to 100 % of what SpiderMonkey's build passes, above the 90 % that the plan asks of the milestone. |
-| Which are far away? | 6c (modules) passes 0.6 to 6.5 %, 6d (structured cloning) 0 to 46 %, 7 (`workers/`) 4 %, 8 (`wasm/`) 0.3 and 2.5 %. 6e (windows across origins) is between, at 18 to 73 %. |
-| Is it many faults or few? | **Few.** Of the 5,384 missing subtests, 4,663 (86 %) name one of five missing parts: WebAssembly, structured cloning, workers, modules, the window of another origin. |
-| What helps the most? | **Structured cloning (6d-1):** 1,465 subtests name it, about 255 of 6e's wait for it too, and no test in a worker can report without it. |
+| Could Boa be switched on today? | **No.** Modules, workers and WebAssembly are missing, and pages use them. |
+| Which parts are nearly there? | **6a, 6b and 6d:** 6a's and 6b's five directories pass 94 to 100 % of what SpiderMonkey's build passes, above the 90 % that the plan asks of the milestone. 6d's four pass 85 to 100 %; most of what is left waits for 6e. |
+| Which are far away? | 6c (modules) passes 0.6 to 6.5 %, 7 (`workers/`) 4 %, 8 (`wasm/`) 0.3 and 2.5 %. 6e (windows across origins) is between, at 18 to 73 %. |
+| Is it many faults or few? | **Few.** At `fbfedb3397`, of the 5,384 missing subtests, 4,663 (86 %) name one of five missing parts: WebAssembly, structured cloning, workers, modules, the window of another origin. |
+| What helps the most? | **Workers (7) and the window of another origin (6e).** Structured cloning, which held up most at `fbfedb3397`, is in. |
 | And over all directories? | **53 of 96 meet the gate, 43 do not** ([the whole run](whole-run.md)). Of the 53, 47 have 95 % and 6 pass by the floor for small directories. Those 43 wait for the same missing parts; none needs an issue of its own. |
 | Does Boa's build crash more? | Not in total: 37 tests end as `CRASH` on it and 44 on SpiderMonkey's. But **5 do so on Boa only**, and the gate allows none. |
 | And speed? | **The kernels meet the gate:** 1.8 times SpiderMonkey without compilers, where 3 are allowed (section 3). Pages were not measured in the browser; the benchmark of scripts gives about 1.4 times, where 1.5 are allowed. |
@@ -47,16 +47,16 @@ Subtests that pass on SpiderMonkey's build, and how many of those pass on Boa's,
 | 6a | `encoding/` | 1,272 | 1,139,733 | 1,139,721 | **99.99 %** |
 | 6a | `FileAPI/` | 74 | 894 | 841 | **94.07 %** |
 | 6a | `fetch/api/body/` | 3 | 37 | 37 | **100 %** |
-| 6b | `streams/` | 103 | 1,439 | 1,320 | **91.73 %** |
-| 6b | `fetch/api/response/` | 33 | 286 | 271 | **94.75 %** |
+| 6b | `streams/` | 103 | 1,439 | 1,404 | **97.56 %** |
+| 6b | `fetch/api/response/` | 33 | 286 | 286 | **100 %** |
 | 6c | `the-script-element/module/` | 116 | 356 | 23 | 6.46 % |
 | 6c | `the-script-element/json-module/` | 18 | 165 | 1 | 0.60 % |
 | 6c | `the-script-element/css-module/` | 18 | 60 | 1 | 1.66 % |
 | 6c | `import-maps/` | 59 | 394 | 13 | 3.29 % |
-| 6d | `html/infrastructure/safe-passing-of-structured-data/` | 33 | 404 | 9 | 2.22 % |
-| 6d | `html/webappapis/structured-clone/` | 3 | 155 | 0 | 0 % |
-| 6d | `webmessaging/` | 144 | 221 | 34 | 15.38 % |
-| 6d | `IndexedDB/` | 240 | 1,224 | 567 | 46.32 % |
+| 6d | `html/infrastructure/safe-passing-of-structured-data/` | 33 | 404 | 379 | **93.81 %** |
+| 6d | `html/webappapis/structured-clone/` | 3 | 155 | 155 | **100 %** |
+| 6d | `webmessaging/` | 144 | 221 | 188 | 85.06 % |
+| 6d | `IndexedDB/` | 240 | 1,224 | 1,191 | **97.30 %** |
 | 6e | `html/browsers/the-window-object/` | 104 | 576 | 304 | 52.77 % |
 | 6e | `html/browsers/origin/cross-origin-objects/` | 19 | 131 | 23 | 17.55 % |
 | 6e | `html/browsers/windows/` | 55 | 88 | 64 | 72.72 % |
@@ -64,13 +64,26 @@ Subtests that pass on SpiderMonkey's build, and how many of those pass on Boa's,
 | 8 | `wasm/jsapi/` | 170 | 1,230 | 4 | 0.32 % |
 | 8 | `wasm/webapi/` | 42 | 283 | 7 | 2.47 % |
 
-**Worker variants are not in the table.** They are the same tests run again in a worker, and no worker starts on Boa, so none of them passes. In the directories of 6a to 8, SpiderMonkey's build passes 24,209 subtests in them. They count from milestone 7 on.
+**Worker variants are not in the table.** They are the same tests run again in a worker, and no worker started on Boa at that commit, so none of them passed. In the directories of 6a to 8, SpiderMonkey's build passes 24,209 subtests in them. They count from milestone 7 on.
 
 **Crashes:** none on Boa's build in these directories. Four tests crash on SpiderMonkey's build and not on Boa's.
 
+### After structured cloning
+
+26 December 2026, after [#916](https://github.com/preck-dev/project-sisu/issues/916). The rows of 6b, and those of 6d but `IndexedDB/`, are from [run 51926086267](https://github.com/preck-dev/project-sisu/actions/runs/51926086267): both builds of `dev` at `2c7ad5b46f` with tests of our own added. `IndexedDB/` is from [run 51921372315](https://github.com/preck-dev/project-sisu/actions/runs/51921372315), with its preference on.
+
+| Directory | Missing | The causes |
+| --- | ---: | --- |
+| `safe-passing-of-structured-data/` | 25 | 19 a copied error does not keep the original's `stack` ([#1905](https://github.com/preck-dev/project-sisu/issues/1905)), 4 another origin's window (`6e`), 2 are not reported because the run ends early at an error that both builds have (`SharedArrayBuffer is not defined`) |
+| `webmessaging/` | 33 | 31 another origin's window (`6e`; for those that only time out, read from the tests' sources), 2 workers (`7`) |
+| `IndexedDB/` | 33 | 11 pass under another name (a `Date` was written without the time zone's name; since [#1919](https://github.com/preck-dev/project-sisu/issues/1919) it has it on a machine in UTC, not measured again), 22 wait for `6e` and `7` |
+| `streams/` | 35 | not sorted again |
+
+`structured-clone/` and `fetch/api/response/` miss nothing. No test crashes on Boa's build only in these five directories and `IndexedDB/`; two in `webmessaging/` crash on both. In the worker variants `safe-passing-of-structured-data/` has 33 %, `webmessaging/` 96 %, `structured-clone/` 100 %, `streams/` 33 % and `fetch/api/response/` 35 %.
+
 ### What is missing, by cause
 
-Subtests that pass on SpiderMonkey's build only, without worker variants. A part that is missing on Boa is one cause, however a test shows it.
+Subtests that pass on SpiderMonkey's build only, without worker variants, at `fbfedb3397`: before structured cloning. A part that is missing on Boa is one cause, however a test shows it.
 
 | Part | Missing | The causes |
 | --- | ---: | --- |

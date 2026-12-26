@@ -87,10 +87,11 @@ impl App {
     }
 
     /// The last private window is closed: what private windows kept is forgotten (rule PV4). The
-    /// engine ends its private session when the last private page goes.
+    /// engine ends its private session when the last private page goes. The choices for blocking
+    /// are not forgotten here: the pages are still to go, and what they send is judged by them
+    /// (see `Program::private_time_is_up` and `Program::open_window`).
     pub(super) fn forget_private_session(&mut self) {
         self.downloads.borrow_mut().end_private();
-        self.site.forget_private();
         self.program.zoom.forget_private();
         self.program.answers.forget_private();
         if let Some(engine) = &self.engine {

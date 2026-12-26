@@ -311,6 +311,9 @@ pub struct Preferences {
     pub dom_transient_activation_duration_ms: i64,
     // feature: Web Animations | #36950 | Web/API/Web_Animations_API
     pub dom_web_animations_enabled: bool,
+    /// `WebAssembly` on a build that runs script on Boa. Off until `Memory`, `Table` and `Global`
+    /// are there. SpiderMonkey's `WebAssembly` is `js_wasm_enabled`.
+    pub dom_webassembly_boa_enabled: bool,
     /// Enable WebGL2 APIs.
     // feature: WebGL2 | #41394 | Web/API/WebGL2RenderingContext
     pub dom_webgl2_enabled: bool,
@@ -388,8 +391,10 @@ pub struct Preferences {
     pub js_mem_gc_zeal_level: u64,
     pub js_mem_max: i64,
     pub js_native_regex_enabled: bool,
-    /// How many script threads of a process that end by a panic leave their `JSContext` and all
-    /// that is in it, instead of destroying it (SpiderMonkey only). Later ones destroy it.
+    /// How many runtimes of a process are left, with their `JSContext` and all that is in it,
+    /// when a thread ends by a panic, instead of destroyed (SpiderMonkey only). Later ones are
+    /// destroyed. A dedicated worker that panics takes a place for itself and one for each
+    /// runtime above it (its page's, and the workers' between) that is not left already.
     pub js_panicked_runtimes_left_max: u64,
     pub js_offthread_compilation_enabled: bool,
     pub js_timers_minimum_duration: u64,
@@ -624,6 +629,7 @@ impl Preferences {
                 cfg!(target_env = "ohos"),
             dom_transient_activation_duration_ms: 5000,
             dom_web_animations_enabled: false,
+            dom_webassembly_boa_enabled: false,
             dom_webgl2_enabled: false,
             dom_webgpu_enabled: false,
             dom_webgpu_wgpu_backend: String::new(),

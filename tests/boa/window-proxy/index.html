@@ -121,9 +121,9 @@ async function frames_() {
   refused("another origin: write a variable", () => { o.theirs = 1; });
   refused("another origin: document", () => o.document);
   refused("another origin: a function", () => o.theirFunction());
-  refused("another origin: the global", () => o.window);
-  refused("another origin: keys", () => Object.keys(o));
-  refused("another origin: prototype", () => Object.getPrototypeOf(o));
+  tried("another origin: the global", () => o.window === o);
+  tried("another origin: keys", () => Object.keys(o).length === 0 && Reflect.ownKeys(o).includes("postMessage"));
+  say("another origin: the prototype is null", Object.getPrototypeOf(o) === null);
   refused("another origin: define", () => Object.defineProperty(o, "planted", { value: 1 }));
   refused("another origin: delete", () => { delete o.theirs; });
   refused("another origin: a member called on it", () => Object.getOwnPropertyDescriptor(window, "document").get.call(o));
@@ -158,12 +158,12 @@ async function frames_() {
   other.src = otherAddress + "?again";
   await loaded(other);
   told("another origin: a listener object that the browser calls", refusals() === 3 && reports.length === 3);
-  await location_(o);
+  await location_(o, other);
   console.log("W625 DONE");
 }
 
 // `Location` (issue #626).
-async function location_(o) {
+async function location_(o, other) {
   const address = new URL(document.URL);
   tried("location: one object", () => location === window.location && location === document.location);
   tried("location: the parts of the address", () => location.href === document.URL &&
@@ -237,7 +237,10 @@ async function location_(o) {
   tried("location: reload", () => w.location.search === "?query" && w.written === undefined);
 
   refused("another origin: location", () => o.location.href);
-  refused("another origin: write location", () => { o.location = "child.html"; });
+  const written = loaded(other);
+  o.location = "child.html?written";
+  await written;
+  tried("another origin: write location", () => o.childName === "?written");
 
   // A `Location` that was taken while its window could be reached, and whose window then cannot be.
   const kept = w.location;
@@ -247,20 +250,35 @@ async function location_(o) {
   kept.handleEvent = () => { heard += 1; };
   w.document.domain = "127.0.0.1";
   refused("document.domain: read href", () => kept.href);
-  refused("document.domain: write href", () => { kept.href = "child.html?no"; });
-  refused("document.domain: replace", () => kept.replace("child.html?no"));
   refused("document.domain: read a property", () => kept.handleEvent);
-  refused("document.domain: keys", () => Object.keys(kept));
-  refused("document.domain: prototype", () => Object.getPrototypeOf(kept));
+  tried("document.domain: keys", () => Object.keys(kept).length === 0 && Reflect.ownKeys(kept).includes("replace"));
+  say("document.domain: the prototype is null", Object.getPrototypeOf(kept) === null);
   refused("document.domain: define", () => Object.defineProperty(kept, "planted", { value: 1 }));
   refused("document.domain: a getter of this window called on it", () => getter.call(kept));
-  refused("document.domain: a setter of this window called on it", () => setter.call(kept, "child.html?no"));
   const before = reports.length;
   window.addEventListener("ping4", kept);
   window.dispatchEvent(new Event("ping4"));
   window.removeEventListener("ping4", kept);
   say("document.domain: a Location as a listener object", heard === 0 && reports.length === before + 1 &&
     reports[before] === "SecurityError");
+
+  // What HTML lets another origin do with a `Location`: navigate it. The new page has no `document.domain` set.
+  for (const [name, navigate] of [
+    ["write href", there => { there.href = "child.html?cross-href"; }],
+    ["replace", there => there.replace("child.html?cross-replace")],
+    ["a setter of this window called on it", there => setter.call(there, "child.html?cross-setter")],
+  ]) {
+    const there = w.location;
+    // The first page has it set already, and its document can no longer be reached to set it again.
+    if (name !== "write href") w.document.domain = "127.0.0.1";
+    refused("document.domain: before " + name, () => there.href);
+    const done = loaded(element);
+    navigate(there);
+    await done;
+    const expected = { "write href": "?cross-href", "replace": "?cross-replace",
+      "a setter of this window called on it": "?cross-setter" }[name];
+    tried("document.domain: " + name, () => w.childName === expected);
+  }
 
   // A `Location` whose frame has gone on to a page of another origin.
   const second = frame("child.html?leaves");

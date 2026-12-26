@@ -14,6 +14,7 @@ use iced_runtime::{Action, task};
 
 use super::events::subscription;
 use super::*;
+use crate::closed_tabs::KEPT_FOR;
 
 mod check;
 mod private_check;
@@ -28,6 +29,8 @@ pub(super) enum Routed {
     Every(Message),
     /// The window with this id has been closed.
     Closed(window::Id),
+    /// `KEPT_FOR` has passed since the private session with this number ended.
+    PrivateTimeUp(u64),
     /// The page test of a second window looks again.
     Check,
     /// A picture that the page test asked for.
@@ -192,7 +195,13 @@ impl Windows {
         match routed {
             Routed::One(id, message) => self.one(id, message),
             Routed::Every(message) => self.every(&message),
-            Routed::Closed(id) => self.closed(id),
+            Routed::Closed(id) => self.closed(id, address::after),
+            Routed::PrivateTimeUp(session) => {
+                if let Some((_, app)) = self.open.first() {
+                    app.program.private_time_is_up(session);
+                }
+                Task::none()
+            },
             Routed::Check if self.tabs_check.is_some() => self.tabs_check_step(),
             Routed::Check if self.private_check.is_some() => self.private_check_step(),
             Routed::Check => self.check_step(),
@@ -277,7 +286,11 @@ impl Windows {
     }
 
     /// A window has been closed, with its tabs (rule WN7). The program ends with the last.
-    fn closed(&mut self, id: window::Id) -> Task<Routed> {
+    /// `after` is the timer ([`address::after`]; a test has one that does not wait).
+    fn closed<F>(&mut self, id: window::Id, after: impl FnOnce(Duration) -> F) -> Task<Routed>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
         let Some(at) = self.at(id) else {
             return Task::none();
         };
@@ -287,6 +300,7 @@ impl Windows {
         }
         let (_, mut gone) = self.open.remove(at);
         gone.put_tabs_away();
+        let was_private = gone.kind.is_private();
         drop(gone);
         bridge::remove(id);
         frame::remove(id);
@@ -295,7 +309,16 @@ impl Windows {
         {
             self.front = *last;
         }
-        self.follow(None)
+        // The choices for blocking of the session that ended stay for late requests, but not
+        // for ever (rule PV4).
+        let program = &self.open[0].1.program;
+        let timer = if was_private && program.private_windows() == 0 {
+            let session = program.private_session();
+            Task::perform(after(KEPT_FOR), move |()| Routed::PrivateTimeUp(session))
+        } else {
+            Task::none()
+        };
+        Task::batch([self.follow(None), timer])
     }
 }
 
@@ -429,9 +452,11 @@ mod tests {
     use iced::advanced::widget::Tree;
     use iced::advanced::widget::operation::focusable;
     use iced::advanced::{Layout, layout};
+    use iced::futures::FutureExt;
     use iced::widget::{column, text_input};
 
     use super::*;
+    use crate::switch::Blocker as SwitchBlocker;
 
     type FieldState =
         text_input::State<<iced::Renderer as iced::advanced::text::Renderer>::Paragraph>;
@@ -473,6 +498,103 @@ mod tests {
         let options = Options::default();
         assert!(settings(&options, WindowKind::Ordinary).exit_on_close_request);
         assert!(!settings(&options, WindowKind::Private).exit_on_close_request);
+    }
+
+    /// What private windows chose for blocking is kept for `KEPT_FOR` after the last one has
+    /// closed, for late requests, and no longer (rule PV4). The timer of an earlier session
+    /// does nothing to a later one.
+    #[test]
+    fn the_private_choices_for_blocking_are_forgotten_after_a_time() {
+        const PAGE: &str = "https://example.org/a";
+        let folder = tempfile::tempdir().expect("a folder");
+        let options = Options {
+            profile: Some(folder.path().to_owned()),
+            ..Options::default()
+        };
+        let system = look::System {
+            dark: false,
+            contrast: None,
+        };
+        let (mut ordinary, _) = App::without_engine(options, system);
+        ordinary.site.set_blocker(SwitchBlocker::On);
+        let program = ordinary.program.clone();
+        // What the blocker of private pages asks.
+        let asked = ordinary.site.shared();
+        let mut windows = Windows {
+            open: vec![(window::Id::unique(), ordinary)],
+            front: window::Id::unique(),
+            ended: false,
+            check: None,
+            tabs_check: None,
+            private_check: None,
+        };
+        // A private window in which blocking is turned off for the site.
+        let open = |windows: &mut Windows| {
+            let mut app = App::window_as(
+                program.clone(),
+                Options::default(),
+                system,
+                WindowKind::Private,
+            );
+            if !asked.is_off_for_private(PAGE) {
+                let _ = app.site.turn(PAGE);
+            }
+            let id = window::Id::unique();
+            windows.open.push((id, app));
+            id
+        };
+        // Closes a window: how long the timers that were started are for, and their messages.
+        let close = |windows: &mut Windows, id| {
+            let mut waits = Vec::new();
+            let task = windows.closed(id, |delay| {
+                waits.push(delay);
+                std::future::ready(())
+            });
+            let mut due = Vec::new();
+            if let Some(mut stream) = task::into_stream(task) {
+                // A task of Iced's gives way once before its first message, so it is asked
+                // more than once. What the other windows do may never end: hence the limit.
+                for _ in 0..1000 {
+                    match stream.next().now_or_never() {
+                        Some(Some(Action::Output(message @ Routed::PrivateTimeUp(_)))) => {
+                            due.push(message);
+                        },
+                        Some(None) => break,
+                        _ => {},
+                    }
+                }
+            }
+            (waits, due)
+        };
+
+        let first = open(&mut windows);
+        let second = open(&mut windows);
+        let (waits, _) = close(&mut windows, first);
+        assert!(waits.is_empty(), "a private window is still open");
+        let (waits, mut due) = close(&mut windows, second);
+        assert_eq!(waits, [KEPT_FOR]);
+        assert!(asked.is_off_for_private(PAGE), "kept before the limit");
+        let _ = windows.update(due.remove(0));
+        assert!(!asked.is_off_for_private(PAGE), "gone after the limit");
+
+        let third = open(&mut windows);
+        let (_, mut old) = close(&mut windows, third);
+        let fourth = open(&mut windows);
+        let _ = windows.update(old.remove(0));
+        assert!(asked.is_off_for_private(PAGE), "the session that runs");
+        // Also once that session has ended, its own time counts.
+        let third = open(&mut windows);
+        let _ = close(&mut windows, fourth);
+        let (_, mut due) = close(&mut windows, third);
+        let next = open(&mut windows);
+        let (_, mut later) = close(&mut windows, next);
+        let _ = windows.update(due.remove(0));
+        assert!(
+            asked.is_off_for_private(PAGE),
+            "a timer of an earlier session"
+        );
+        let _ = windows.update(later.remove(0));
+        assert!(!asked.is_off_for_private(PAGE));
     }
 
     /// The window whose tabs were written last is closed: those of the window that is left are
@@ -521,7 +643,7 @@ mod tests {
         };
         assert!(written().contains("closed.example"), "{}", written());
 
-        let _ = windows.closed(ids[1]);
+        let _ = windows.closed(ids[1], address::after);
         assert!(written().contains("left.example"), "{}", written());
         assert!(!written().contains("closed.example"), "{}", written());
     }

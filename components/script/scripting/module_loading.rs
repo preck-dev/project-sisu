@@ -15,12 +15,12 @@ use js::context::JSContext;
 use js::context::RawJSContext;
 #[cfg(feature = "spidermonkey")]
 use js::error::throw_type_error;
-use js::jsapi::JSObject;
 #[cfg(feature = "spidermonkey")]
 use js::jsapi::{
     CallArgs, GetFunctionNativeReserved, Heap, JS_GetFunctionObject, JS_GetGlobalFromScript,
-    JSScript, ModuleType, SetFunctionNativeReserved,
+    JSScript, SetFunctionNativeReserved,
 };
+use js::jsapi::{JSObject, ModuleType};
 #[cfg(feature = "spidermonkey")]
 use js::jsval::{JSVal, PrivateValue, UndefinedValue};
 use js::realm::CurrentRealm;
@@ -38,7 +38,6 @@ use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::Referrer;
 use net_traits::request::{Destination, RequestClient};
 use script_bindings::cell::DomRefCell;
-#[cfg(feature = "spidermonkey")]
 use script_bindings::inheritance::Castable;
 #[cfg(feature = "spidermonkey")]
 use script_bindings::js::{check_finished_module_load, settle_with_module_namespace};
@@ -53,7 +52,6 @@ use crate::dom::bindings::error::throw_dom_exception;
 use crate::dom::bindings::root::DomRoot;
 #[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::trace::RootedTraceableBox;
-#[cfg(feature = "spidermonkey")]
 use crate::dom::globalscope::GlobalScope;
 #[cfg(feature = "spidermonkey")]
 use crate::dom::promise::promisenativehandler::{Callback, PromiseNativeHandler};
@@ -61,7 +59,6 @@ use crate::dom::promise::promisenativehandler::{Callback, PromiseNativeHandler};
 use crate::dom::promise::{Promise, RootedPromise, TracedPromise};
 #[cfg(feature = "spidermonkey")]
 use crate::dom::serviceworkerglobalscope::ServiceWorkerGlobalScope;
-#[cfg(feature = "spidermonkey")]
 use crate::dom::window::Window;
 #[cfg(feature = "spidermonkey")]
 use crate::dom::workletglobalscope::WorkletGlobalScope;
@@ -234,17 +231,6 @@ fn load_state_from_handle_value<'a>(reference_private: Handle<'a, JSVal>) -> Opt
         return None;
     }
     unsafe { (reference_private.get().to_private() as *const LoadState).as_ref() }
-}
-
-/// On Boa, loading the modules that a module requests is a stub: module loading is milestone 6c's. No script reaches
-/// it, because no module script has a record before then (`ModuleTree::not_supported`).
-#[cfg(not(feature = "spidermonkey"))]
-pub(crate) fn load_requested_modules(
-    _cx: &mut CurrentRealm,
-    _module: Handle<*mut JSObject>,
-    _load_state: Rc<LoadState>,
-) {
-    js::boa_stub!("loading the modules that a module requests", "6c")
 }
 
 #[cfg(feature = "spidermonkey")]
@@ -665,8 +651,7 @@ pub(crate) fn host_load_imported_module(
 }
 
 /// <https://html.spec.whatwg.org/multipage/#module-type-allowed>
-#[cfg(feature = "spidermonkey")]
-fn module_type_allowed(global: &GlobalScope, module_type: ModuleType) -> bool {
+pub(crate) fn module_type_allowed(global: &GlobalScope, module_type: ModuleType) -> bool {
     match module_type {
         // Step 1. If moduleType is not "javascript-or-wasm", "css", "json", or "text", then return
         // false.

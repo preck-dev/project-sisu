@@ -6,14 +6,12 @@ use std::collections::{HashMap, VecDeque};
 
 use bytes::Bytes;
 use net_traits::filemanager_thread::{FileManagerResult, ReadFileProgress, RelativePos};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::FxBuildHasher;
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::refcounted::Trusted;
 use script_bindings::root::Dom;
 use servo_base::id::{BroadcastChannelRouterId, MessagePortId, MessagePortRouterId};
-use servo_constellation_traits::{
-    BlobImpl, BroadcastChannelMsg, MessagePortImpl, MessagePortMsg, ScriptToConstellationMessage,
-};
+use servo_constellation_traits::{BlobImpl, BroadcastChannelMsg, MessagePortImpl, MessagePortMsg};
 use uuid::Uuid;
 
 use crate::dom::GlobalScope;
@@ -182,46 +180,24 @@ impl MessageListener {
             MessagePortMsg::CompleteTransfer(ports) => {
                 let context = self.context.clone();
                 let router_id = self.router_id;
-                self.task_source.queue(
-                    task!(process_complete_transfer: move |cx| {
-                        let global = context.root();
-
-                        // If not managing any ports, no transfer can succeed,
-                        // so just send back everything.
-                        if global.port_router_id().is_none() {
-                            let _ = global.script_to_constellation_chan().send(
-                                ScriptToConstellationMessage::MessagePortTransferResult(router_id, vec![], ports),
-                            );
-                            return;
-                        }
-
-                        let mut succeeded = vec![];
-                        let mut failed = FxHashMap::default();
-
-                        for (id, info) in ports.into_iter() {
-                            if global.is_managing_port(&id) {
-                                succeeded.push(id);
-                                global.complete_port_transfer(
-                                    cx,
-                                    id,
-                                    info.port_message_queue,
-                                    info.disentangled,
-                                );
-                            } else {
-                                failed.insert(id, info);
-                            }
-                        }
-                        let _ = global.script_to_constellation_chan().send(
-                            ScriptToConstellationMessage::MessagePortTransferResult(router_id, succeeded, failed),
-                        );
-                    })
-                );
+                self.task_source
+                    .queue(task!(process_complete_transfer: move |cx| {
+                        context.root().complete_port_transfers(cx, router_id, ports);
+                    }));
             },
             MessagePortMsg::CompletePendingTransfer(port_id, info) => {
                 let context = self.context.clone();
+                let router_id = self.router_id;
                 self.task_source.queue(task!(complete_pending: move |cx| {
-                    let global = context.root();
-                    global.complete_port_transfer(cx, port_id, info.port_message_queue, info.disentangled);
+                    let ports = std::iter::once((port_id, info)).collect();
+                    context.root().complete_port_transfers(cx, router_id, ports);
+                }));
+            },
+            MessagePortMsg::CompletionDropped(port_id) => {
+                let context = self.context.clone();
+                let router_id = self.router_id;
+                self.task_source.queue(task!(completion_dropped: move || {
+                    context.root().port_completion_dropped(router_id, port_id);
                 }));
             },
             MessagePortMsg::CompleteDisentanglement(port_id) => {

@@ -596,7 +596,7 @@ fn a_globals_members_are_its_own_properties_and_not_its_prototypes() {
             page.check(
                 "const answer = Object.getOwnPropertyDescriptor(globalThis, 'ANSWER');
                  return answer.value === 42 && answer.writable === false && answer.enumerable === true
-                     && answer.configurable === true && Window.ANSWER === 42 && Window.prototype.ANSWER === 42;",
+                     && answer.configurable === false && Window.ANSWER === 42 && Window.prototype.ANSWER === 42;",
             );
             page.check(
                 "return !Window.prototype.hasOwnProperty('name') && !Window.prototype.hasOwnProperty('note')

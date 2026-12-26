@@ -423,6 +423,118 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    const MARK_TEST: &str =
+        "private_clipboard::tests::a_private_copy_carries_the_mark_for_clipboard_managers";
+    #[cfg(target_os = "linux")]
+    const MARK_RUN: &str = "PRECK_CLIPBOARD_MARK_RUN";
+
+    /// The formats that whoever holds `selection` offers, by name, as a clipboard manager
+    /// asks for them.
+    #[cfg(target_os = "linux")]
+    fn targets(selection: &str) -> Vec<String> {
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::Event as X11Event;
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, WindowClass};
+
+        let (connection, screen) = x11rb::connect(None).expect("the display");
+        let window = connection.generate_id().expect("a number");
+        connection
+            .create_window(
+                0,
+                window,
+                connection.setup().roots[screen].root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_ONLY,
+                0,
+                &CreateWindowAux::new(),
+            )
+            .expect("a window");
+        let atom = |name: &str| {
+            connection
+                .intern_atom(false, name.as_bytes())
+                .expect("asked")
+                .reply()
+                .expect("an atom")
+                .atom
+        };
+        let property = atom("ANSWER");
+        connection
+            .convert_selection(
+                window,
+                atom(selection),
+                atom("TARGETS"),
+                property,
+                x11rb::CURRENT_TIME,
+            )
+            .expect("asked");
+        connection.flush().expect("sent");
+        let start = std::time::Instant::now();
+        loop {
+            match connection.poll_for_event().expect("the display") {
+                Some(X11Event::SelectionNotify(answer)) => {
+                    assert_eq!(answer.property, property, "nothing holds {selection}");
+                    break;
+                },
+                _ => {
+                    assert!(start.elapsed().as_secs() < 30, "no answer for {selection}");
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                },
+            }
+        }
+        let offered = connection
+            .get_property(false, window, property, AtomEnum::ATOM, 0, 256)
+            .expect("asked")
+            .reply()
+            .expect("the answer");
+        offered
+            .value32()
+            .expect("atoms")
+            .map(|atom| {
+                let name = connection
+                    .get_atom_name(atom)
+                    .expect("asked")
+                    .reply()
+                    .expect("a name")
+                    .name;
+                String::from_utf8_lossy(&name).into_owned()
+            })
+            .collect()
+    }
+
+    /// A private copy says to a clipboard manager that it is not to be kept, and an ordinary
+    /// copy does not (rule PV2). It needs a display of its own, so this test program is run
+    /// again under `xvfb-run`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_private_copy_carries_the_mark_for_clipboard_managers() {
+        const MARK: &str = "x-kde-passwordManagerHint";
+        if std::env::var_os(MARK_RUN).is_none() {
+            let status = std::process::Command::new("xvfb-run")
+                .arg("-a")
+                .arg(std::env::current_exe().expect("this program"))
+                .args(["--exact", MARK_TEST, "--nocapture"])
+                .env(MARK_RUN, "1")
+                .env_remove("WAYLAND_DISPLAY")
+                .status()
+                .expect("xvfb-run, which this test needs, started");
+            assert!(status.success(), "the run failed");
+            return;
+        }
+        let marked = |selection| targets(selection).iter().any(|name| name == MARK);
+        let mut ordinary = arboard::Clipboard::new().expect("the clipboard");
+        ordinary.set_text("ordinary").expect("copied");
+        assert!(!marked("CLIPBOARD"), "an ordinary copy is marked");
+        for (kind, selection) in [(Kind::Standard, "CLIPBOARD"), (Kind::Primary, "PRIMARY")] {
+            write(kind, "private".to_owned());
+            assert!(marked(selection), "{selection}");
+        }
+    }
+
     /// A field of the window, and one in a menu over it, copy the marked way and paste from the
     /// system as before (rule PV2).
     #[test]

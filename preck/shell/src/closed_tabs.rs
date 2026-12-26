@@ -39,12 +39,17 @@ struct Closed<Tab> {
 pub struct ClosedTabs<Tab> {
     /// In the order in which they were closed.
     closed: VecDeque<Closed<Tab>>,
+    /// Every private tab that was closed in this run: the engine's number for it and no
+    /// address. It outlasts what is above, so that a late request is never taken for one of an
+    /// ordinary window.
+    private: Vec<Tab>,
 }
 
 impl<Tab> Default for ClosedTabs<Tab> {
     fn default() -> Self {
         ClosedTabs {
             closed: VecDeque::new(),
+            private: Vec::new(),
         }
     }
 }
@@ -62,6 +67,16 @@ impl<Tab: PartialEq> ClosedTabs<Tab> {
             window,
             at: now,
         });
+    }
+
+    /// A private tab has been closed, whether or not it showed a page.
+    pub fn closed_private(&mut self, tab: Tab) {
+        self.private.push(tab);
+    }
+
+    /// Whether `tab` is a private tab that has been closed.
+    pub fn was_private(&self, tab: &Tab) -> bool {
+        self.private.contains(tab)
     }
 
     /// The page that a closed tab showed last, if it is still remembered at `now`.
@@ -176,6 +191,23 @@ mod tests {
         assert_eq!(closed.page_of(&1, now), None);
         assert_eq!(closed.page_of(&2, now), None);
         assert!(closed.closed.is_empty());
+    }
+
+    #[test]
+    fn a_closed_private_tab_stays_known_as_private() {
+        let start = Instant::now();
+        let mut closed = ClosedTabs::default();
+        closed.closed_private(1);
+        close(&mut closed, 1, WindowKind::Private, start);
+        close(&mut closed, 2, WindowKind::Ordinary, start);
+        assert!(closed.was_private(&1));
+        assert!(!closed.was_private(&2));
+        // Its address goes after its time, with the history and with the private session;
+        // that it was private does not.
+        assert_eq!(closed.page_of(&1, start + KEPT_FOR), None);
+        closed.clear();
+        closed.forget_private();
+        assert!(closed.was_private(&1));
     }
 
     #[test]

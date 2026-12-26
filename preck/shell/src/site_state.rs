@@ -161,8 +161,8 @@ impl SiteState {
         self.window = window;
     }
 
-    /// The last private window was closed: what was chosen in private windows is forgotten.
-    pub fn forget_private(&mut self) {
+    /// What was chosen in private windows that are all closed is forgotten.
+    pub fn forget_private(&self) {
         let mut settings = self.settings.borrow_mut();
         settings.forget_private();
         self.shared

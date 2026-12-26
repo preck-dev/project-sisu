@@ -162,6 +162,43 @@ fn jit_forbidden() -> bool {
     false
 }
 
+/// The name of a time zone as the engine's data knows it, which the first process asks for before it gives a
+/// name to other processes (issue #1932). `None` if the data does not know it.
+#[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+pub fn known_time_zone(name: &str) -> Option<String> {
+    let known = js::intl::known_time_zone(name);
+    if known.is_none() {
+        // Not `warn!`: the embedder sets up logging only after the first process has started.
+        let start: String = name.chars().take(64).collect();
+        eprintln!("Date and Intl stay in UTC, the time zone {start:?} is not known");
+    }
+    known.map(str::to_owned)
+}
+
+/// SpiderMonkey reads the system's zone itself, so no name is given to other processes.
+#[cfg(not(all(feature = "boa", not(feature = "spidermonkey"))))]
+pub fn known_time_zone(_name: &str) -> Option<String> {
+    None
+}
+
+/// Tells the engine what `Intl` and `Date` show where a script names none (issue #1932): the locale of
+/// `navigator.language` and the system's time zone, which the options hold. SpiderMonkey reads both
+/// from the system itself.
+#[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+fn set_intl_defaults() {
+    // Without a usable zone it is UTC, and the locale is set all the same.
+    let time_zone = servo_config::opts::get()
+        .time_zone
+        .clone()
+        .unwrap_or_else(|| js::intl::DEFAULT_TIME_ZONE.to_owned());
+    let locale = &net_traits::get_current_locale().0;
+    if let Err(error) = js::intl::set_intl_defaults(locale, &time_zone)
+        .or_else(|_| js::intl::set_intl_defaults(js::intl::DEFAULT_LOCALE, &time_zone))
+    {
+        warn!("Intl stays in UTC, the time zone {time_zone:?} is not taken: {error}");
+    }
+}
+
 #[cfg_attr(feature = "spidermonkey", expect(unsafe_code))]
 #[servo_tracing::instrument(name = "script::init")]
 pub fn init() -> JSEngineSetup {
@@ -199,6 +236,9 @@ pub fn init() -> JSEngineSetup {
     }
 
     raise_file_handle_limit();
+
+    #[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+    set_intl_defaults();
 
     JSEngineSetup::default()
 }

@@ -1,0 +1,54 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>A script element that another document adopted runs in the realm of that document</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+  "use strict";
+  async function newFrame(t) {
+    const frame = document.createElement("iframe");
+    frame.srcdoc = "<!doctype html><body></body>";
+    const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame);
+    t.add_cleanup(() => frame.remove());
+    await loaded;
+    return frame.contentWindow;
+  }
+
+  function checkRealm(frame, name) {
+    assert_equals(frame.realmOfScript, frame.Object, "the script's Object is that of the frame");
+    assert_false("realmOfScript" in window, "nothing is written to the window that made the element");
+    assert_equals(frame.eval(`typeof ${name}`), "number", "the frame has the script's let");
+    assert_equals((0, eval)(`typeof ${name}`), "undefined", "the window that made the element does not");
+  }
+
+  // Twice: in one realm the second `let` of the same name would be refused.
+  for (const time of ["first", "second"]) {
+    promise_test(async t => {
+      const frame = await newFrame(t);
+      const script = document.createElement("script");
+      script.textContent = "let inlineLet = 1; globalThis.realmOfScript = Object;";
+      frame.document.body.append(script);
+      checkRealm(frame, "inlineLet");
+    }, `An inline script, ${time} frame`);
+
+    promise_test(async t => {
+      const frame = await newFrame(t);
+      const script = document.createElement("script");
+      script.src = new URL("script-adopted-realm.js", location.href).href;
+      const ended = new Promise((resolve, reject) => {
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("the script did not load"));
+      });
+      frame.document.body.append(script);
+      await ended;
+      checkRealm(frame, "fileLet");
+    }, `A script from a file, ${time} frame`);
+  }
+</script>

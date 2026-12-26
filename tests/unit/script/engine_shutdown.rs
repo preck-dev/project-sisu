@@ -20,8 +20,9 @@ fn the_engine_is_not_shut_down_under_a_runtime_that_is_being_made() {
     // The runtime of a thread that panicked: its handle is never given back.
     let left = CountedRuntime::count();
     std::mem::forget(left.engine_handle());
-    assert!(leave_runtime(1));
-    assert!(!leave_runtime(1), "no more than the limit are left");
+    assert!(!leave_runtime(2, 1), "both or none");
+    assert!(leave_runtime(1, 1));
+    assert!(!leave_runtime(1, 1), "no more than the limit are left");
     drop(left);
 
     // One that another thread is making.

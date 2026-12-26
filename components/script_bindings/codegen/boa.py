@@ -33,7 +33,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import groupby
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from backend import Backend
 from codegen import (
@@ -246,7 +246,10 @@ def glue_not_written(descriptor: Descriptor) -> list[tuple[str, str]]:
         waits = unforgeable_issue(descriptor)
         if waits is not None:
             pieces.append(("unforgeable members", issue_name(waits)))
-    if descriptor.isMaybeCrossOriginObject() and descriptor.name not in SAME_ORIGIN_WRITTEN:
+    if descriptor.isMaybeCrossOriginObject() and descriptor.name not in (
+        *SAME_ORIGIN_WRITTEN,
+        *CROSS_ORIGIN_PROPERTIES,
+    ):
         pieces.append(("members that other origins reach", "6e"))
     if descriptor.proxy and descriptor.isMaybeCrossOriginObject() and descriptor.name != "Location":
         pieces.append(("proxy handler", "6e"))
@@ -628,10 +631,93 @@ def member_trivial_condition(descriptor: Descriptor, member: IDLInterfaceMember)
     return exposed is None or exposed == descriptor.interface.exposureSet
 
 
+# HTML's `CrossOriginProperties`, in the order that `[[OwnPropertyKeys]]` gives them.
+CROSS_ORIGIN_WINDOW = (
+    "window",
+    "self",
+    "location",
+    "close",
+    "closed",
+    "focus",
+    "blur",
+    "frames",
+    "length",
+    "top",
+    "opener",
+    "parent",
+    "postMessage",
+)
+CROSS_ORIGIN_PROPERTIES = {
+    "Window": CROSS_ORIGIN_WINDOW,
+    "DissimilarOriginWindow": CROSS_ORIGIN_WINDOW,
+    "Location": ("href", "replace"),
+}
+
+
+def is_cross_origin_written(descriptor: Descriptor, member: IDLInterfaceMember) -> bool:
+    """Whether a realm of another origin reaches a member of a window or a `Location`: it is in the interface's
+    `CROSS_ORIGIN_PROPERTIES`, and the entry points that such a realm is given do not ask whether `this` may be
+    reached. The list of names and the IDL's attributes must both say so."""
+    if member.identifier.name not in CROSS_ORIGIN_PROPERTIES.get(descriptor.name, ()):
+        return False
+    if member.isMethod():
+        return member.getExtendedAttribute("CrossOriginCallable") is not None
+    return member.isAttr() and (cross_origin_get(member) or cross_origin_set(member))
+
+
+def cross_origin_get(attr: IDLInterfaceMember) -> bool:
+    return attr.getExtendedAttribute("CrossOriginReadable") is not None
+
+
+def cross_origin_set(attr: IDLInterfaceMember) -> bool:
+    return attr.getExtendedAttribute("CrossOriginWritable") is not None
+
+
+def cross_origin_members(descriptor: Descriptor) -> list[IDLInterfaceMember]:
+    prototype, unforgeable = prototype_members(descriptor), unforgeable_members(descriptor)
+    members = [*prototype[0], *prototype[1], *unforgeable[0], *unforgeable[1]]
+    order = CROSS_ORIGIN_PROPERTIES.get(descriptor.name, ())
+    found = {}
+    for member in members:
+        if is_cross_origin_written(descriptor, member):
+            found.setdefault(member.identifier.name, member)
+    return [found[name] for name in order if name in found]
+
+
+def cross_origin_row(descriptor: Descriptor, member: IDLInterfaceMember) -> str:
+    """The row of `CROSS_ORIGIN_PROPERTIES` for a member."""
+    if member.isMethod():
+        method = cast("IDLMethod", member)
+        name = property_name(method)
+        kind = (
+            "js::dom::CrossOriginKind::Operation {\n"
+            f"                length: {methodLength(method)},\n"
+            f"                function: {entry_name(method)}::<D>,\n"
+            "            }"
+        )
+    else:
+        name = member.identifier.name
+        internal = descriptor.internalNameFor(name)
+        get = f"Some(get_{internal}::<D>)" if cross_origin_get(member) else "None"
+        put = f"Some(set_{internal}::<D>)" if cross_origin_set(member) else "None"
+        kind = (
+            "js::dom::CrossOriginKind::Attribute {\n"
+            f"                get: {get},\n"
+            f"                set: {put},\n"
+            "            }"
+        )
+    return (
+        "        js::dom::CrossOriginProperty {\n"
+        f'            name: "{name}",\n'
+        f"            kind: {kind},\n"
+        "        },\n"
+    )
+
+
 def same_origin_member_is_written(descriptor: Descriptor, member: IDLInterfaceMember) -> bool:
     """Whether a member that another origin may reach is written, for script of the same origin only: those of
     `Window` and `Location` (milestone 5, decision D3). The window proxy and the handler of a `Location` refuse
-    every other origin (`js::dom::check_window_access`). What another origin is allowed to do waits for 6e."""
+    every other origin (`js::dom::check_window_access`), apart from what `CROSS_ORIGIN_PROPERTIES` names."""
     return descriptor.name in SAME_ORIGIN_WRITTEN
 
 
@@ -646,7 +732,11 @@ def attribute_issue(descriptor: Descriptor, attr: IDLAttribute) -> int | None:
     if MemberIsLegacyUnforgeable(attr, descriptor):
         issues.append(unforgeable_issue(descriptor))
     cross_origin = attr.getExtendedAttribute("CrossOriginReadable") or attr.getExtendedAttribute("CrossOriginWritable")
-    if cross_origin and not same_origin_member_is_written(descriptor, attr):
+    if (
+        cross_origin
+        and not same_origin_member_is_written(descriptor, attr)
+        and not is_cross_origin_written(descriptor, attr)
+    ):
         issues.append(LATER_THAN_ALL)
     found = [issue for issue in issues if issue is not None]
     return max(found) if found else None
@@ -662,7 +752,11 @@ def method_issue(descriptor: Descriptor, method: IDLMethod) -> int | None:
         issues.append(default_to_json_issue(descriptor))
     if MemberIsLegacyUnforgeable(method, descriptor):
         issues.append(unforgeable_issue(descriptor))
-    if method.getExtendedAttribute("CrossOriginCallable") and not same_origin_member_is_written(descriptor, method):
+    if (
+        method.getExtendedAttribute("CrossOriginCallable")
+        and not same_origin_member_is_written(descriptor, method)
+        and not is_cross_origin_written(descriptor, method)
+    ):
         issues.append(LATER_THAN_ALL)
     # `[Throws]`, optional, default and variadic arguments, and overloads are written since issue 12.
     for result, arguments in method.signatures():
@@ -1256,6 +1350,8 @@ class CGBoaGetter(CGThing):
             generic = "generic_promise_getter"
         elif attr.legacyLenientThis:
             generic = "generic_lenient_getter"
+        elif is_cross_origin_written(descriptor, attr) and cross_origin_get(attr):
+            generic = "generic_cross_origin_getter"
         else:
             generic = "generic_getter"
         return (
@@ -1327,6 +1423,8 @@ class CGBoaSetter(CGThing):
             )
         body = self.special_body() or BoaSetterCall(descriptor, attr, native).define()
         generic = "generic_lenient_setter" if attr.legacyLenientThis else "generic_setter"
+        if is_cross_origin_written(descriptor, attr) and cross_origin_set(attr):
+            generic = "generic_cross_origin_setter"
         return (
             f"fn {name}<D: DomTypes>{ENTRY_SIGNATURE} {{\n"
             f"    {generic}::<{descriptor.concreteType}>(this, args, context, |cx, this, args| {{\n"
@@ -1403,6 +1501,9 @@ class CGBoaMethod(CGThing):
         body = f"let argc = args.argc();\n{call}"
         used = arguments_used(method)
         generic = "generic_promise_method" if method.returnsPromise() else "generic_method"
+        if is_cross_origin_written(descriptor, method):
+            assert not method.returnsPromise(), "a cross-origin operation that returns a promise"
+            generic = "generic_cross_origin_method"
         return (
             f"fn {entry_name(method)}<D: DomTypes>{ENTRY_SIGNATURE} {{\n"
             f"    {generic}::<{descriptor.concreteType}>(this, args, context, {used}, |cx, this, args, rval| {{\n"
@@ -2252,6 +2353,16 @@ class CGBoaMembers(CGThing):
                 f"{''.join(factories)}"
                 "    ];\n"
             )
+        crossorigin = cross_origin_members(descriptor) if has_entry_points(descriptor) else []
+        # A `Location`'s handler takes the table, also when the test set's has nothing in it.
+        if crossorigin or (descriptor.name == "Location" and has_entry_points(descriptor)):
+            rows_text = "".join(cross_origin_row(descriptor, member) for member in crossorigin)
+            items.append(
+                "    /// What a realm of another origin reaches of an object (HTML's `CrossOriginProperties`).\n"
+                "    pub const CROSS_ORIGIN_PROPERTIES: &'static [js::dom::CrossOriginProperty] = &[\n"
+                f"{rows_text}"
+                "    ];\n"
+            )
         if conditions.lists:
             items.append(conditions.constants())
         if proxy is not None:
@@ -2294,6 +2405,11 @@ class CGBoaCreateInterfaceObjects(CGThing):
         if interface.isNamespace():
             # The members of a namespace are all static: its table is `STATIC_MEMBERS` (issue 22).
             members = "BindingTables::<D>::STATIC_MEMBERS" if has_static_members(descriptor) else "&[]"
+            on_create = (
+                f"    {descriptor.onCreate}(cx, PrototypeList::Constructor::{MakeNativeName(name)} as u16);\n"
+                if descriptor.onCreate
+                else ""
+            )
             return (
                 f"{head}"
                 "    create_namespace_interface_objects(\n"
@@ -2306,6 +2422,7 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "        },\n"
                 "        global,\n"
                 "    );\n"
+                f"{on_create}"
                 "}\n"
             )
         if interface.isCallback():
@@ -2377,7 +2494,13 @@ class CGBoaCreateInterfaceObjects(CGThing):
         holder = ""
         if name == "Location":
             # A `Location` is a proxy that refuses a realm of another origin (milestone 5, issue 3).
-            holder += f"    create_window_checked_handler(\n        cx,\n        PrototypeList::ID::{name},\n    );\n"
+            holder += (
+                "    create_window_checked_handler(\n"
+                "        cx,\n"
+                f"        PrototypeList::ID::{name},\n"
+                "        BindingTables::<D>::CROSS_ORIGIN_PROPERTIES,\n"
+                "    );\n"
+            )
         if has_proxy_glue(descriptor):
             # The handler of the interface's proxies in this realm: `wrap` makes a proxy around the wrapper of an
             # object of the interface when the world has one (issue 20).
@@ -2418,6 +2541,21 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "    }\n"
             )
         static_table = "BindingTables::<D>::STATIC_MEMBERS" if has_static_members(descriptor) else "&[]"
+        if descriptor.legacyNamespace:
+            namespace_name = descriptor.legacyNamespace
+            namespace_path = descriptor.getDescriptor(namespace_name).bindingPath
+            after += (
+                "    rooted!(&in(cx) let mut namespace = ptr::null_mut::<JSObject>());\n"
+                f"    {namespace_path}::GetConstructorObject::<D>(cx, global, namespace.handle_mut());\n"
+                "    js::wasm::define_in_namespace(\n"
+                "        cx,\n"
+                "        global.get(),\n"
+                "        namespace.get(),\n"
+                f'        "{namespace_name}",\n'
+                "        &objects,\n"
+                f'        "{name}",\n'
+                "    );\n"
+            )
         return (
             f"{head}"
             f"{body}"
@@ -2527,6 +2665,17 @@ class CGBoaWrapGlobal(CGThing):
             if descriptor.name == "Window"
             else ""
         )
+        # In the new realm: what it keeps the functions in has that realm's prototypes, not the creator's, which
+        # would keep the creator alive as long as the window.
+        cross_origin = (
+            "    js::dom::set_cross_origin_properties(\n"
+            "        cx,\n"
+            "        obj.handle(),\n"
+            "        BindingTables::<D>::CROSS_ORIGIN_PROPERTIES,\n"
+            "    );\n"
+            if cross_origin_members(descriptor)
+            else ""
+        )
         return (
             "#[allow(clippy::boxed_local)]\n"
             "#[cfg_attr(crown, allow(crown::unrooted_must_root))]\n"
@@ -2542,6 +2691,7 @@ class CGBoaWrapGlobal(CGThing):
             "\n"
             "    let mut cx = AutoRealm::new_from_handle(cx, obj.handle());\n"
             "    let cx = &mut cx;\n"
+            f"{cross_origin}"
             "\n"
             "    define_all_exposed_interfaces::<D>(cx, obj.handle());\n"
             "\n"

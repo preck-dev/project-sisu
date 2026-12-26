@@ -544,6 +544,8 @@ impl RealWindow<'_> {
             None,
             |_, _| {},
         );
+        // The graph is linked in a microtask.
+        global.perform_a_microtask_checkpoint(self.cx);
         global.run_a_module_script(self.cx, module, false);
     }
 
@@ -760,12 +762,6 @@ pub fn with_a_script_thread(
     if let Some(panic) = failure.lock().expect("the lock").take() {
         std::panic::resume_unwind(panic);
     }
-}
-
-/// Lets the calling test's thread end with objects alive, which is otherwise a failure. For a test with a pipe that
-/// never ends: on Boa an open pipe keeps its page, with or without a transfer.
-pub fn let_an_open_pipe_keep_the_page() {
-    js::dom::set_test_mode(false);
 }
 
 /// Turns `OffscreenCanvas` on, which is behind a preference. It is the process's: every window made later has it.

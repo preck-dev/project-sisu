@@ -21,7 +21,7 @@ import unittest
 from unittest import mock
 
 from engine_independent import shared_half
-from harness import CODEGEN, SCRIPT_BINDINGS, generate_real_set, generate_small_set
+from harness import CODEGEN, SCRIPT_BINDINGS, generate_real_set, generate_shared_set, generate_small_set
 
 for path in (
     CODEGEN,
@@ -671,12 +671,10 @@ class UnforgeableTests(unittest.TestCase):
             with self.subTest(file=path):
                 names = self.unforgeable_table(self.real[path])
                 self.assertTrue(names)
-        # What other origins can reach has no holder, and says so (`Location` for the same origin has one, issue
-        # 626); a global has its own `Wrap`; a proxy's go to its expando object.
+        # A global has its own `Wrap` and no holder; a proxy's go to its expando object.
         for name in ("Window", "DissimilarOriginWindow"):
             with self.subTest(interface=name):
                 self.assertNotIn("create_unforgeable_holder(", self.real[f"Bindings/{name}Binding.rs"])
-        self.assertIn("(6e)", self.real["Bindings/DissimilarOriginWindowBinding.rs"])
         # `Document` and its two descendants have the holder, now that the forwarding setter of `location` is
         # written (issue 13); its `open` that gives a window is written (issue 1243).
         for name in ("Document", "HTMLDocument", "XMLDocument"):
@@ -1302,7 +1300,11 @@ class GlobalTests(unittest.TestCase):
         ):
             with self.subTest(member=name):
                 self.assertIn(f'name: "{name}",', table)
-        self.assertIn("create_window_checked_handler(\n        cx,\n        PrototypeList::ID::Location,\n    );", text)
+        self.assertIn(
+            "create_window_checked_handler(\n        cx,\n        PrototypeList::ID::Location,\n"
+            "        BindingTables::<D>::CROSS_ORIGIN_PROPERTIES,\n    );",
+            text,
+        )
         self.assertLess(text.index("    create_interface("), text.index("    create_window_checked_handler("))
 
     def test_only_location_has_the_handler_that_checks_origins(self) -> None:
@@ -1316,9 +1318,51 @@ class GlobalTests(unittest.TestCase):
                 self.assertIn('name: "location",', text)
                 self.assertIn('js::dom::interface::forward_put(cx, this, "location", "href", args.get(0))', text)
 
-    def test_only_the_cross_origin_window_still_waits_for_6e(self) -> None:
-        self.assertIn("6e", self.real["Bindings/DissimilarOriginWindowBinding.rs"])
-        self.assertNotIn("6e", self.real["Bindings/WindowBinding.rs"])
+    def test_no_window_waits_for_6e(self) -> None:
+        for name in ("Window", "DissimilarOriginWindow", "Location"):
+            with self.subTest(interface=name):
+                self.assertNotIn("6e", self.real[f"Bindings/{name}Binding.rs"])
+
+    def test_another_origin_is_given_htmls_cross_origin_properties_and_no_other(self) -> None:
+        """HTML's `CrossOriginProperties`: what each table names, and that exactly the entry points of the tables
+        leave out the question whether `this` may be reached."""
+        operation = ("operation", False)
+        get = ("get", False)
+        window = {
+            "window": get,
+            "self": get,
+            "location": ("get", True),
+            "close": operation,
+            "closed": get,
+            "focus": operation,
+            "blur": operation,
+            "frames": get,
+            "length": get,
+            "top": get,
+            "opener": get,
+            "parent": get,
+            "postMessage": operation,
+        }
+        location = {"href": (None, True), "replace": operation}
+        for name, expected in (("Window", window), ("DissimilarOriginWindow", window), ("Location", location)):
+            with self.subTest(interface=name):
+                text = self.real[f"Bindings/{name}Binding.rs"]
+                table = text.split("pub const CROSS_ORIGIN_PROPERTIES")[1].split("\n    ];")[0]
+                found = {}
+                entry_points = set()
+                for row in table.split("js::dom::CrossOriginProperty {")[1:]:
+                    member = re.search(r'name: "(\w+)"', row).group(1)
+                    if "CrossOriginKind::Operation" in row:
+                        found[member] = operation
+                    else:
+                        found[member] = ("get" if "get: Some(" in row else None, "set: Some(" in row)
+                    entry_points.update(re.findall(r"(\w+)::<D>", row))
+                self.assertEqual(expected, found)
+                self.assertEqual(list(expected), list(found), "in HTML's order")
+                unchecked = re.findall(
+                    r"fn (\w+)<D: DomTypes>\([^{]*\{\s*generic_cross_origin_(?:method|getter|setter)::", text
+                )
+                self.assertEqual(entry_points, set(unchecked))
 
     def test_the_window_has_its_named_properties_object_under_its_prototype_object(self) -> None:
         # `Window` is the one real interface with a named properties object (the names of its frames and of the
@@ -1349,8 +1393,8 @@ class RealSetTests(unittest.TestCase):
     engine is the same as SpiderMonkey's."""
 
     def test_all_the_files_generate_and_the_shared_halves_are_equal(self) -> None:
-        spidermonkey = generate_real_set("spidermonkey")
-        boa = generate_real_set("boa")
+        spidermonkey = generate_shared_set("spidermonkey")
+        boa = generate_shared_set("boa")
         self.assertEqual(sorted(spidermonkey), sorted(boa))
         bindings = [path for path in boa if path.startswith("Bindings/") and path.endswith("Binding.rs")]
         self.assertGreaterEqual(len(bindings), 570)
@@ -1366,8 +1410,8 @@ class RealSetTests(unittest.TestCase):
         self.assertEqual([], different[:10], f"{len(different)} items differ")
 
     def test_the_whole_crate_files_that_are_not_the_engines_are_the_same(self) -> None:
-        spidermonkey = generate_real_set("spidermonkey")
-        boa = generate_real_set("boa")
+        spidermonkey = generate_shared_set("spidermonkey")
+        boa = generate_shared_set("boa")
         for path in (
             "InheritTypes.rs",
             "Globals.rs",
@@ -1391,6 +1435,19 @@ class RealSetTests(unittest.TestCase):
         # `PrototypeList.rs` is SpiderMonkey's, with the table of ancestors after it (issue 8).
         self.assertTrue(boa["PrototypeList.rs"].startswith(spidermonkey["PrototypeList.rs"]))
 
+    def test_webassembly_is_written_for_boa_only_and_on_its_namespace(self) -> None:
+        # With every Cargo feature on, as `generate_real_set` has it: `ENGINE_BOA` comes from `--engine`, so that
+        # SpiderMonkey, which has a `WebAssembly` of its own, gets no second one.
+        self.assertNotIn("Bindings/WebAssemblyBinding.rs", generate_real_set("spidermonkey"))
+        glue = generate_real_set("boa")["Bindings/WebAssemblyBinding.rs"]
+        for name in ("Module", "Instance"):
+            moved = rf'js::wasm::define_in_namespace\([^;]*"WebAssembly",\s*&objects,\s*"{name}",'
+            self.assertRegex(glue, moved)
+        self.assertEqual(glue.count("js::wasm::define_in_namespace("), 2)
+        self.assertIn("js::wasm::define_namespace_errors(cx, PrototypeList::Constructor::WebAssembly as u16);", glue)
+        # The namespace and both interfaces are behind the preference, which is off by default.
+        self.assertEqual(glue.count("pref!(dom_webassembly_boa_enabled)"), 3)
+
     def test_every_file_of_the_boa_output_has_paired_brackets(self) -> None:
         # The first compile of the output (issue 5) found `} // mod NodeFilterConstants} // mod NodeFilter_Binding`:
         # the one callback interface that has constants. A parse error stops the compiler before any other
@@ -1404,7 +1461,7 @@ class RealSetTests(unittest.TestCase):
         # The conversions of a `WindowProxy` were the last stubs: what is left are members that are not written.
         printed = run_stub_count(generate_real_set("boa"))
         self.assertRegex(printed, r"stubs \(js::boa_stub!\): 0\n")
-        self.assertRegex(printed, r"glue not yet written \(// boa: not yet written\): [1-9]\d*\n")
+        self.assertRegex(printed, r"glue not yet written \(// boa: not yet written\): 0\n")
 
     def test_the_milestone_ends_with_the_markers_of_later_milestones_only(self) -> None:
         """Milestone 3's check (issue 23): the stub count is zero except the markers `6a` and `6e`. The stubs and the
@@ -1412,13 +1469,10 @@ class RealSetTests(unittest.TestCase):
         printed = run_stub_count(generate_real_set("boa"), SCRIPT_BINDINGS)
         # The lines under each heading of the printout are `<count>  <issue or marker>`.
         waiting_for = set(re.findall(r"^ +\d+  (\S.*)$", printed, re.MULTILINE))
-        self.assertTrue(waiting_for, printed)
         self.assertEqual(set(), waiting_for - {"6a", "6e"}, printed)
-        total = re.search(r"^total: (\d+)$", printed, re.MULTILINE)
-        assert total is not None, printed
-        self.assertGreater(int(total.group(1)), 0)
+        self.assertRegex(printed, r"(?m)^total: \d+$")
 
-    def test_the_stand_in_has_one_stub_and_it_waits_for_milestone_6a(self) -> None:
+    def test_the_stand_in_has_no_stub(self) -> None:
         """`stub_count.py` reads the crate and the generator's output, not `preck/js`; the stand-in has its own stubs,
         and the milestone's check lists them (`milestone-3-check.md`, section 3)."""
         source = os.path.join(SCRIPT_BINDINGS, "..", "..", "preck", "js", "src")
@@ -1430,8 +1484,7 @@ class RealSetTests(unittest.TestCase):
                         for number, line in enumerate(file, 1):
                             if "boa_stub!(" in line and not line.lstrip().startswith("//"):
                                 stubs.append((os.path.relpath(os.path.join(directory, name), source), number, line))
-        self.assertEqual(["boa/buffers.rs"], [path for path, _, _ in stubs], stubs)
-        self.assertIn('"6a")', stubs[0][2])
+        self.assertEqual([], stubs)
 
 
 def interface_ranges(files: dict[str, str], directory: str) -> dict[str, tuple[int, int]]:
@@ -1470,8 +1523,8 @@ class IdentityTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.spidermonkey = generate_real_set("spidermonkey")
-        cls.boa = generate_real_set("boa")
+        cls.spidermonkey = generate_shared_set("spidermonkey")
+        cls.boa = generate_shared_set("boa")
         cls.inherit_types = cls.boa["ConcreteInheritTypes.rs"]
 
     def test_the_identity_moves_from_the_bindings_to_the_inherit_types_and_is_the_same_set(self) -> None:

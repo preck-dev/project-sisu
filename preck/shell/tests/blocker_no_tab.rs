@@ -236,10 +236,6 @@ fn work(engine: &Engine, seen: &mut Vec<Seen>, limit: Duration, done: impl Fn() 
 }
 
 #[test]
-#[cfg_attr(
-    feature = "boa",
-    ignore = "Boa starts no shared worker yet (milestone 7)"
-)]
 fn requests_that_are_easy_to_miss_go_through_the_blocker() {
     // A failed check ends the process at once: stopping the engine after a panic with work on
     // the way may not come back. The message goes straight to standard error, which the test

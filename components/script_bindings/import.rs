@@ -237,9 +237,10 @@ pub(crate) mod module {
     };
     pub(crate) use crate::root::{DomSlice, MaybeUnreflectedDom, Root};
     pub(crate) use crate::utils::{
-        generic_constructor, generic_getter, generic_lenient_getter, generic_lenient_setter,
-        generic_method, generic_promise_getter, generic_promise_method, generic_setter,
-        generic_static_getter, generic_static_method, generic_static_promise_method,
-        generic_static_setter, json_attribute_exposed,
+        generic_constructor, generic_cross_origin_getter, generic_cross_origin_method,
+        generic_cross_origin_setter, generic_getter, generic_lenient_getter,
+        generic_lenient_setter, generic_method, generic_promise_getter, generic_promise_method,
+        generic_setter, generic_static_getter, generic_static_method,
+        generic_static_promise_method, generic_static_setter, json_attribute_exposed,
     };
 }

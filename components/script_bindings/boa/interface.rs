@@ -333,8 +333,12 @@ pub fn create_proxy_handler(cx: &mut JSContext, id: PrototypeList::ID, traps: &'
 
 /// Makes the handler of the interface `id` in the current realm, whose objects refuse a realm that may not reach
 /// the window that they are of (`Location`): every object of the interface that is made after it is a proxy.
-pub fn create_window_checked_handler(cx: &mut JSContext, id: PrototypeList::ID) {
-    create_window_checked_handler_object(cx, id as u16);
+pub fn create_window_checked_handler(
+    cx: &mut JSContext,
+    id: PrototypeList::ID,
+    properties: &'static [js::dom::CrossOriginProperty],
+) {
+    create_window_checked_handler_object(cx, id as u16, properties);
 }
 
 /// Makes the global object of a global interface: SpiderMonkey's `create_global_object` and what the generated `Wrap`
@@ -360,8 +364,8 @@ pub fn create_global_object<T>(
 where
     T: DomObject + HasPrototype + PrototypeInitializer,
 {
-    // The global of a `Window` has a plain object for its `this`, which its `WindowProxy` is made from (issue 6 of
-    // milestone 4); every other global is its own `this`.
+    // The global of a `Window` has a window proxy's object for its `this`, which its `WindowProxy` is made from
+    // (issue 6 of milestone 4); every other global is its own `this`.
     let object = MaybeUnreflectedDom::from_box(object);
     let (root, global_object) = if exposure.contains(Globals::WINDOW) {
         object.reflect_as_window_global(cx, u32::from(exposure.bits()))

@@ -22,6 +22,8 @@ namespace ServoTestUtils {
   undefined panic();
   // A panic that leaves a DOM object half made (issue #1816).
   undefined panicWithAnUnfinishedObject();
+  // In a worker: its thread panics while it ends it, after its script has run (issue #1883).
+  undefined panicWhenTheWorkerEnds();
   // "left,destroyed": what became of the runtimes of the threads that ended by a panic.
   DOMString panickedRuntimes();
 
