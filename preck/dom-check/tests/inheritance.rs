@@ -32,7 +32,7 @@
 use std::mem::{align_of, size_of};
 use std::ptr;
 
-use boa_engine::gc::{control, force_collect};
+use boa_engine::gc::force_collect;
 use js::dom::{Dom, DomRoot, DomStruct, live_objects, testing};
 use preck_dom_check::model::{Document, Element, EventTarget, Node, was_dropped};
 use preck_dom_check::script_bindings::codegen::PrototypeList::ID;
@@ -43,14 +43,6 @@ fn live() -> usize {
     live_objects().expect(
         "this build does not count live DOM objects: test a debug build, or add --features dom-live-count",
     )
-}
-
-/// Ends the heap of this thread, which frees what is left in it.
-#[expect(unsafe_code)]
-fn shut_the_heap_down() {
-    // SAFETY: no handle of this thread is alive outside its heap when this is called: the ones
-    // that the test made are dropped.
-    unsafe { control::shutdown() };
 }
 
 /// Runs `test` on a thread of its own, and then shuts the thread down and checks that nothing it
