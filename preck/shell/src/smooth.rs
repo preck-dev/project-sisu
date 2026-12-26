@@ -56,6 +56,28 @@ impl Part {
     }
 }
 
+/// How many letters are typed into a page, and how often its menu button is pressed.
+const LETTERS: usize = 29;
+const PRESSES: usize = 10;
+/// The longest that the page's answer to one of those is waited for.
+const PAGE_LIMIT: Duration = Duration::from_secs(5);
+
+/// What is done in a person's page, when the run is asked to use it (issue #1871).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Use {
+    Typing,
+    Menu,
+}
+
+impl Use {
+    fn times(self) -> usize {
+        match self {
+            Use::Typing => LETTERS,
+            Use::Menu => PRESSES,
+        }
+    }
+}
+
 /// What the window is to do now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Do {
@@ -67,6 +89,11 @@ pub enum Do {
     CloseTab,
     OpenMenu,
     CloseMenu,
+    /// Look in the page for what [`Use`] needs, and answer whether it is there.
+    Find(Use),
+    /// Type one letter into the page, or press its menu button, and answer when the page's
+    /// script has done with it.
+    Use(Use),
     /// Print the report and end.
     Finish,
 }
@@ -91,6 +118,11 @@ enum Stage {
         done: u32,
         asked: Duration,
     },
+    /// In a person's page: `done` inputs given; `None` before it was looked for.
+    Page {
+        what: Use,
+        done: Option<usize>,
+    },
     Over,
 }
 
@@ -98,23 +130,34 @@ enum Stage {
 #[derive(Debug)]
 pub struct Script {
     stage: Stage,
+    /// Also use the page itself, after the window.
+    uses_page: bool,
 }
 
 impl Default for Script {
     fn default() -> Self {
         Script {
             stage: Stage::Loading,
+            uses_page: false,
         }
     }
 }
 
 impl Script {
+    pub fn using_the_page() -> Script {
+        Script {
+            uses_page: true,
+            ..Script::default()
+        }
+    }
+
     /// What to do at `now`. `loaded` says that the page has loaded and been drawn. `record` is
     /// told when a part begins and ends, and of each input.
     pub fn tick(&mut self, now: Duration, loaded: bool, record: &mut Recorder) -> Option<Do> {
         match self.stage {
             Stage::Loading => {
                 if loaded || now >= LOAD_LIMIT {
+                    record.loaded = loaded.then_some(now);
                     self.stage = Stage::Rest {
                         before: Part::Scroll,
                         since: now,
@@ -183,6 +226,11 @@ impl Script {
                             before: Part::Menu,
                             since: now,
                         }
+                    } else if self.uses_page {
+                        Stage::Page {
+                            what: Use::Typing,
+                            done: None,
+                        }
                     } else {
                         Stage::Over
                     };
@@ -201,6 +249,37 @@ impl Script {
                     (_, true) => Do::OpenMenu,
                     (_, false) => Do::CloseMenu,
                 })
+            },
+            Stage::Page { what, done } => {
+                if let Some(asked) = record.asked {
+                    if now.saturating_sub(asked) < PAGE_LIMIT {
+                        return None;
+                    }
+                    // Not answered in time: it counts as that long.
+                    record.answered(now, done.is_some_and(|done| done > 0));
+                }
+                let used = &record.used[what as usize];
+                let next = match done {
+                    None => Some(Do::Find(what)),
+                    Some(done) if used.found && done < what.times() => Some(Do::Use(what)),
+                    Some(_) => None,
+                };
+                if let Some(action) = next {
+                    record.ask(what, done.is_none(), now);
+                    self.stage = Stage::Page {
+                        what,
+                        done: Some(done.map_or(0, |done| done + 1)),
+                    };
+                    return Some(action);
+                }
+                self.stage = match what {
+                    Use::Typing => Stage::Page {
+                        what: Use::Menu,
+                        done: None,
+                    },
+                    Use::Menu => Stage::Over,
+                };
+                None
             },
             Stage::Over => Some(Do::Finish),
         }
@@ -232,6 +311,20 @@ struct Seen {
 pub struct Recorder {
     parts: [Seen; 3],
     now_in: Option<Part>,
+    /// When the page had loaded, if it did in time.
+    loaded: Option<Duration>,
+    used: [Used; 2],
+    /// Since when the page is asked for an answer.
+    asked: Option<Duration>,
+    /// About what, and whether it is the look for the thing to use.
+    about: (usize, bool),
+}
+
+/// What became of the use of a page: whether it had the thing, and how long each answer took.
+#[derive(Debug, Default)]
+struct Used {
+    found: bool,
+    answers: Vec<Duration>,
 }
 
 impl Recorder {
@@ -244,6 +337,24 @@ impl Recorder {
         self.now_in = Some(part);
         if let Some(seen) = self.seen() {
             seen.began = now;
+        }
+    }
+
+    fn ask(&mut self, what: Use, look: bool, now: Duration) {
+        self.asked = Some(now);
+        self.about = (what as usize, look);
+    }
+
+    /// The page answered at `at`: `yes` is whether it found, or did, what was asked.
+    pub fn answered(&mut self, at: Duration, yes: bool) {
+        let Some(asked) = self.asked.take() else {
+            return;
+        };
+        let (what, look) = self.about;
+        if look {
+            self.used[what].found = yes;
+        } else if yes {
+            self.used[what].answers.push(at.saturating_sub(asked));
         }
     }
 
@@ -366,6 +477,8 @@ pub struct Facts {
     pub adapters: Option<String>,
     /// How the page's picture reaches the window.
     pub picture: Option<String>,
+    /// The run used the page too.
+    pub uses_page: bool,
 }
 
 /// The report, which a person can send as it is.
@@ -528,6 +641,37 @@ pub fn report(facts: &Facts, record: &Recorder) -> String {
             "the page stood still at its end for a while: the pictures a second are too low, \
              and the times between two pictures too long"
         );
+    }
+    if facts.uses_page {
+        match record.loaded {
+            Some(after) => {
+                let _ = writeln!(
+                    out,
+                    "the page had loaded after {}",
+                    milliseconds(Some(after))
+                );
+            },
+            None => {
+                let _ = writeln!(out, "the page did not load in time");
+            },
+        }
+        for (used, name) in record
+            .used
+            .iter()
+            .zip(["typing in the page", "the page's menu"])
+        {
+            if used.found {
+                let _ = writeln!(
+                    out,
+                    "{name}: {} answers, median {}, longest {}",
+                    used.answers.len(),
+                    milliseconds(percentile(&used.answers, 50)),
+                    milliseconds(percentile(&used.answers, 100))
+                );
+            } else {
+                let _ = writeln!(out, "{name}: nothing to use was found");
+            }
+        }
     }
     let _ = writeln!(out, "=== to here ===");
     out
@@ -781,6 +925,68 @@ mod tests {
             assert_eq!(record.parts[0].answers.iter().max(), Some(&ms(1)));
             assert!(!report(&Facts::default(), &record).contains("stood still"));
         }
+    }
+
+    /// The page is used after the window, one input at a time: each waits for the answer.
+    #[test]
+    fn a_page_that_is_used_is_typed_into_and_its_menu_is_looked_for() {
+        let mut script = Script::using_the_page();
+        let mut record = Recorder::default();
+        let mut done = Vec::new();
+        for step in 0..10_000u64 {
+            let now = ms(step * 10);
+            match script.tick(now, true, &mut record) {
+                Some(Do::Finish) => break,
+                // No menu button on this page.
+                Some(Do::Find(what)) => record.answered(now + ms(1), what == Use::Typing),
+                Some(action @ Do::Use(_)) => {
+                    done.push(action);
+                    // Nothing more is asked for until this is answered.
+                    assert_eq!(script.tick(now + ms(1), true, &mut record), None);
+                    record.answered(now + ms(3), true);
+                },
+                Some(_) => {
+                    record.page(ms(1), ms(1));
+                    record.picture(now + ms(1));
+                },
+                None => {},
+            }
+        }
+        assert_eq!(done, [Do::Use(Use::Typing); LETTERS]);
+        let facts = Facts {
+            uses_page: true,
+            ..Facts::default()
+        };
+        let text = report(&facts, &record);
+        assert!(text.contains("the page had loaded after 0.0 ms"), "{text}");
+        assert!(
+            text.contains("typing in the page: 29 answers, median 3.0 ms, longest 3.0 ms"),
+            "{text}"
+        );
+        assert!(
+            text.contains("the page's menu: nothing to use was found"),
+            "{text}"
+        );
+        assert!(!report(&Facts::default(), &record).contains("typing in the page"));
+    }
+
+    #[test]
+    fn a_page_that_does_not_answer_is_not_waited_for_without_end() {
+        let mut script = Script::using_the_page();
+        let mut record = Recorder::default();
+        let mut finished = false;
+        for step in 0..100_000u64 {
+            match script.tick(ms(step * 10), true, &mut record) {
+                Some(Do::Finish) => {
+                    finished = true;
+                    break;
+                },
+                Some(Do::Find(_)) => record.answered(ms(step * 10), true),
+                _ => {},
+            }
+        }
+        assert!(finished);
+        assert_eq!(record.used[0].answers, [PAGE_LIMIT; LETTERS]);
     }
 
     #[test]

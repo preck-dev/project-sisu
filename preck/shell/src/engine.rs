@@ -2481,6 +2481,16 @@ impl Engine {
             .notify_input_event(InputEvent::Keyboard(event));
     }
 
+    /// Runs `script` in the shown page and hands `done` whether it answered `true`, once the
+    /// page's script has come to it (`--check-smooth`).
+    pub fn ask(&self, script: &str, done: impl FnOnce(bool) + 'static) {
+        self.view()
+            .webview
+            .evaluate_javascript(script, move |result| {
+                done(matches!(result, Ok(JSValue::Boolean(true))))
+            });
+    }
+
     /// The system's input method composed or committed some text for the field of the page that
     /// has the keyboard.
     pub fn ime(&self, event: ImeEvent) {
