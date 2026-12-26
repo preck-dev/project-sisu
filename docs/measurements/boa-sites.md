@@ -225,6 +225,28 @@ Ten sites of the 100 are held up: 22, 35, 38, 56, 57, 61, 64, 82, 90, 92 (61 for
 - **One widget on 1, 66 to 70, 73 and 74** (one company's front pages) stops with an error on Boa only; inside it are `This window is of another origin` and `cannot set non-writable property: message`. The pages look right. Read as part of [#1821](https://github.com/preck-dev/project-sisu/issues/1821), not reduced.
 - **The page behind a link:** on 14 it says something went wrong on Boa. The console has a component that failed to load and `IDBIndex is not defined`; not reduced. No Boa visit but the one of 61 panicked.
 
+### The sites of issue 1988, looked at again
+
+26 December 2026, commit `ca2ccadaac` of `dev` (Boa pin `2eae9432`), two visits with each engine, the same scripts, another machine ([#1988](https://github.com/preck-dev/project-sisu/issues/1988)). The tables in this section are as the third run left them.
+
+| Position | Result |
+| ---: | --- |
+| 14 | Not a difference of Boa: SpiderMonkey's console has the same `IDBIndex is not defined`, and the page behind the link shows the same error page. |
+| 35 | Still there: the box of the human check has no styles on Boa. Not reduced; [#2035](https://github.com/preck-dev/project-sisu/issues/2035). |
+| 56 | Still there with that pin. The cause and the mend are below. |
+| 90 | Gone: the rows of offers are there. In one visit the page behind the link logged `cannot convert 'null' or 'undefined' to object`; SpiderMonkey's visit had pressed another link, so the two were not compared. |
+| 92 | No difference seen: the same number of elements on both and nearly the same length of text. The script did not close the consent dialogue, so no picture shows the posts themselves. |
+
+**56.** Boa read `notation: "scientific"` and `"engineering"` of `Intl.NumberFormat` and then ignored them. The smallest script:
+
+```js
+new Intl.NumberFormat("en", {
+    style: "unit", unit: "bit", unitDisplay: "long", notation: "scientific",
+}).format(1e4)  // "1E4 bits"; Boa gave "10,000 bits"
+```
+
+The site checks this. When the answer differs, it loads a replacement for `Intl.NumberFormat`, the replacement throws `not a callable function`, and the site shows its error page. Mended in the Boa fork ([Preckster/boa#163](https://github.com/Preckster/boa/pull/163)); **it reaches `dev` with the move of the pin that takes that change.** A build of `ca2ccadaac` with the mend showed the front page in two visits of two, with no such error.
+
 ### Positions 51 to 100
 
 One visit each. Times in seconds, `-` is never (for 61 on Boa and 76 on SpiderMonkey: the visit crashed later, after the page had been usable); errors are distinct console errors, SM / Boa.
