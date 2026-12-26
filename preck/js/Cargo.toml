@@ -27,7 +27,13 @@ spidermonkey = ["dep:mozjs"]
 
 # Boa and Wasmtime, built next to SpiderMonkey and used by nothing yet. Off by default.
 # See docs/decisions/0003-boa-and-wasmtime.md.
-boa = ["dep:boa_engine", "dep:boa_gc", "dep:jstraceable_derive", "dep:wasmtime"]
+boa = [
+    "dep:boa_engine",
+    "dep:boa_gc",
+    "dep:jstraceable_derive",
+    "dep:timezone_provider",
+    "dep:wasmtime",
+]
 
 # Counts the DOM objects that are alive in Boa's collector (`js::dom::live_objects`) in a release
 # build too. A debug build always counts. The feature is there so that the cost of counting can
@@ -54,6 +60,7 @@ profilemozjs = ["mozjs?/profilemozjs"]
 [dependencies]
 boa_engine = { workspace = true, optional = true }
 boa_gc = { workspace = true, optional = true }
+timezone_provider = { workspace = true, features = ["experimental_tzif"], optional = true }
 jstraceable_derive = { workspace = true, optional = true }
 mozjs = { workspace = true, optional = true }
 wasmtime = { workspace = true, optional = true }

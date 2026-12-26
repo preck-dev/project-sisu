@@ -166,6 +166,34 @@ fn intl_tells_a_page_what_the_host_chose_and_nothing_of_the_system() {
         ),
     ]);
 
+    // `Date` takes its offset from the same zone, whatever the system's is (issue #1932).
+    js::intl::set_intl_defaults("en-US", "Europe/Stockholm").expect("both are valid");
+    all_true(&[
+        (
+            "the offset of Date in January and in July",
+            "new Date(Date.UTC(2026, 0, 15)).getTimezoneOffset() === -60 && \
+             new Date(Date.UTC(2026, 6, 15)).getTimezoneOffset() === -120",
+        ),
+        (
+            "the text of a Date",
+            "new Date(Date.UTC(2026, 6, 15, 12)).toString() === \
+             'Wed Jul 15 2026 14:00:00 GMT+0200 (Central European Summer Time)'",
+        ),
+        (
+            "a local time that the clock skipped",
+            "new Date(2026, 2, 29, 2, 30).getTime() === Date.UTC(2026, 2, 29, 1, 30)",
+        ),
+        (
+            "a local time that the clock showed twice",
+            "new Date(2026, 9, 25, 2, 30).getTime() === Date.UTC(2026, 9, 25, 0, 30)",
+        ),
+        (
+            "a local time just before the change",
+            "new Date(2026, 2, 29, 1, 30).getTime() === Date.UTC(2026, 2, 29, 0, 30)",
+        ),
+    ]);
+    js::intl::set_intl_defaults("sv-SE", "Europe/Stockholm").expect("both are valid");
+
     // 3. A choice that is not valid is refused, and the one before stays.
     assert!(js::intl::set_intl_defaults("not a locale!", "UTC").is_err());
     assert!(js::intl::set_intl_defaults("en-US", "Mars/Olympus").is_err());

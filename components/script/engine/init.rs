@@ -162,6 +162,23 @@ fn jit_forbidden() -> bool {
     false
 }
 
+/// Tells the engine what `Intl` and `Date` show where a script names none (issue #1932): the locale of
+/// `navigator.language` and the system's time zone, which the options hold. SpiderMonkey reads both
+/// from the system itself.
+#[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+fn set_intl_defaults() {
+    let Some(time_zone) = servo_config::opts::get().time_zone.clone() else {
+        return;
+    };
+    let locale = &net_traits::get_current_locale().0;
+    if let Err(error) = js::intl::set_intl_defaults(locale, &time_zone)
+        .or_else(|_| js::intl::set_intl_defaults(js::intl::DEFAULT_LOCALE, &time_zone))
+    {
+        // A `TZ` that is not an IANA name, such as a rule of POSIX.
+        warn!("Intl stays in UTC, the time zone {time_zone:?} is not known: {error}");
+    }
+}
+
 #[cfg_attr(feature = "spidermonkey", expect(unsafe_code))]
 #[servo_tracing::instrument(name = "script::init")]
 pub fn init() -> JSEngineSetup {
@@ -199,6 +216,9 @@ pub fn init() -> JSEngineSetup {
     }
 
     raise_file_handle_limit();
+
+    #[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+    set_intl_defaults();
 
     JSEngineSetup::default()
 }

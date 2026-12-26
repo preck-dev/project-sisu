@@ -277,6 +277,12 @@ jobs:
         timeout-minutes: 10
         run: python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html open.html
 
+      # The page that the Boa part runs, on SpiderMonkey: both engines show the same (issue #1932).
+      - name: The time zone (tests/boa/time-zone)
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
+        timeout-minutes: 10
+        run: python3 tests/boa/time-zone/run.py target/debug/servoshell
+
       # The build-check page of docs/building.md, rendered to a PNG by this build, for the part "boa" to
       # compare the Boa build's with (issue 15 of milestone 4, docs/design/boa-swap/milestone-4.md, and issue #614).
       # The Boa build is made by another part, on another runner. The page of classic scripts is rendered here too,
@@ -1388,6 +1394,17 @@ jobs:
         if: ${{ !cancelled() && github.job == 'boa' }}
         timeout-minutes: 10
         run: python3 tests/boa/window-proxy/run.py target/debug/servoshell
+
+      # `Date` and `Intl` show the system's time zone (issue #1932), by `TZ` without the zone files and then by the
+      # system's setting, in one process, in content processes and in locked-down ones. A few seconds.
+      - name: The time zone on the Boa build (tests/boa/time-zone)
+        if: ${{ !cancelled() && github.job == 'boa' }}
+        timeout-minutes: 10
+        run: |
+          python3 tests/boa/time-zone/run.py target/debug/servoshell --no-zone-files
+          sudo ln -sfn /usr/share/zoneinfo/Europe/Berlin /etc/localtime
+          python3 tests/boa/time-zone/run.py target/debug/servoshell --system-zone Europe/Berlin
+          sudo ln -sfn /usr/share/zoneinfo/Etc/UTC /etc/localtime
 
       # Closing a tab ends its endless script (issue #855). It takes a few seconds.
       - name: A tab with an endless script is closed on the Boa build (tests/boa/tab-close)

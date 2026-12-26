@@ -13,22 +13,25 @@
 //! therefore gets what the host set here, and **until the host sets something, `en-US` and `UTC`**: the
 //! two that tell nothing.
 //!
-//! The script thread of the browser is to call [`set_intl_defaults`] once, before the first runtime, with the
-//! locale that `navigator.language` gives (`net_traits::get_current_locale`) and the time zone that the
-//! page's `Date` shows. That call is part of milestone 5, when the first page runs on Boa; the test in
-//! `preck/js/tests/intl.rs` shows what each choice does.
+//! The browser calls [`set_intl_defaults`] once, in `script::init`, before the first runtime, with the
+//! locale that `navigator.language` gives (`net_traits::get_current_locale`) and the system's time zone,
+//! which the first process found out and put into the options (issue #1932). From then on `Date` takes
+//! its offset from the same zone and the same data, so that no process reads the zone's files or keys for
+//! it. The test in `preck/js/tests/intl_defaults.rs` shows what each choice does.
 //!
 //! What the browser tells a page today, which `Intl` must not exceed:
 //!
 //! - **Locale:** `navigator.language` and `navigator.languages` are the one locale of
 //!   `net_traits::get_current_locale` (the preference `intl_locale_override` if set, otherwise the system's,
 //!   `en-US` if it has none), and `Accept-Language` is the same single value, "to reduce fingerprinting".
-//! - **Time zone:** `Date` shows the local time of the system, so a page can read the offset. A time zone's
-//!   name is more than the offset, so this crate gives `Intl` a name only if the host passes one.
+//! - **Time zone:** `Date` shows the local time of the system and `Intl` says the system's IANA name, as on
+//!   SpiderMonkey. The browser has no setting that hides the zone.
 
 use std::sync::Mutex;
 
 use boa_engine::Context;
+use timezone_provider::experimental_tzif::ZeroCompiledTzdbProvider;
+use timezone_provider::provider::{TimeZoneId, TimeZoneProvider};
 
 /// The locale that `Intl` has until the host sets another.
 pub const DEFAULT_LOCALE: &str = "en-US";
@@ -65,4 +68,31 @@ pub fn intl_defaults() -> (String, String) {
         .expect("the lock is not poisoned")
         .clone()
         .unwrap_or_else(|| (DEFAULT_LOCALE.to_owned(), DEFAULT_TIME_ZONE.to_owned()))
+}
+
+/// The time zone that the host chose, for the offsets of `Date`: Boa's own would be the system's, read
+/// from its files, and need not be the one that `Intl` uses.
+pub(crate) struct HostZone {
+    provider: ZeroCompiledTzdbProvider<'static>,
+    id: TimeZoneId,
+}
+
+impl HostZone {
+    /// The zone that [`set_intl_defaults`] was given, if it was called.
+    pub(crate) fn chosen() -> Option<Self> {
+        let (_, name) = DEFAULTS.lock().expect("the lock is not poisoned").clone()?;
+        let provider = ZeroCompiledTzdbProvider::default();
+        let id = provider.get(name.as_bytes()).ok()?;
+        Some(Self { provider, id })
+    }
+
+    /// What the zone's clock is ahead of UTC at this moment, in seconds.
+    pub(crate) fn offset_seconds(&self, unix_time_seconds: i64) -> i32 {
+        self.provider
+            .transition_nanoseconds_for_utc_epoch_nanoseconds(
+                self.id,
+                i128::from(unix_time_seconds) * 1_000_000_000,
+            )
+            .map_or(0, |offset| offset.0 as i32)
+    }
 }
