@@ -340,16 +340,16 @@ pub(super) fn start_on_line(source: &str, first_line: u32) -> Cow<'_, str> {
     Cow::Owned(padded)
 }
 
-/// The `SyntaxError` of [`parse_error`] alone, for a module (`js::modules`).
+/// The `SyntaxError` of [`parse_error`] and what it says of the place, for a module (`js::modules`).
 pub(super) fn syntax_error(
     error: JsError,
     padded: &str,
     filename: &str,
     first_line: u32,
-) -> JsError {
-    parse_error(error, padded, filename, first_line)
-        .error
-        .clone()
+) -> (JsError, ErrorInfo) {
+    let parsed = parse_error(error, padded, filename, first_line);
+    // Both are cloned: `ParseError` is traced, so nothing can be moved out of it.
+    (parsed.error.clone(), parsed.info.clone())
 }
 
 /// The error to keep for a text that Boa could not parse: the `SyntaxError` without the place in its message, and

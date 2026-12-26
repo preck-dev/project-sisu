@@ -29,7 +29,8 @@ use js::realm::AutoRealm;
 use js::rooted;
 use js::rust::wrappers2::JS_NewGlobalObject;
 use js::rust::{
-    JSEngine, RealmOptions, Runtime, SIMPLE_GLOBAL_CLASS, compile_script, execute_script,
+    JSEngine, RealmOptions, Runtime, SIMPLE_GLOBAL_CLASS, compile_script,
+    error_info_from_error_object, error_info_from_exception_stack, execute_script,
 };
 
 /// Runs `test` in the realm of a new global.
@@ -233,5 +234,24 @@ fn the_active_script_is_the_one_whose_code_runs() {
             cx,
             "own === 'module' && direct === 'script' && through === 'module'"
         ));
+    });
+}
+
+#[test]
+fn a_module_that_is_not_parsed_tells_the_place() {
+    in_a_realm(|cx| {
+        assert!(compile_module(cx, "export let a = 1;\n\n)", "test:broken", 1).is_err());
+        rooted!(&in(cx) let mut value = UndefinedValue());
+        let info = error_info_from_exception_stack(cx, value.handle_mut()).expect("an error");
+        assert_eq!((info.filename.as_str(), info.line), ("test:broken", 3));
+        assert!(
+            info.message.starts_with("SyntaxError: "),
+            "{}",
+            info.message
+        );
+        // The error keeps its place for whoever reports the same object later.
+        rooted!(&in(cx) let object = value.to_object());
+        let info = error_info_from_error_object(cx, object.handle()).expect("an error object");
+        assert_eq!((info.filename.as_str(), info.line), ("test:broken", 3));
     });
 }
