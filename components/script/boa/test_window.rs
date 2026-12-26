@@ -18,8 +18,10 @@
 //! - **The layout and the image cache are given** (`LayoutFactoryImpl` of `servo-layout` and `ImageCacheFactoryImpl`
 //!   of `servo-net`, which `script` does not depend on).
 //! - **Every channel to another thread of the browser is a channel whose other end is kept here**, and nothing
-//!   reads it: the constellation, the embedder, the resource, storage and font services, the profilers. A page for
-//!   `about:blank` asks none of them for anything it waits for.
+//!   reads it: the embedder, the resource, storage and font services, the profilers. A page for `about:blank` asks
+//!   none of them for anything it waits for.
+//! - **The constellation's channel is read** by a thread that answers what script waits for when it asks for the
+//!   frames of a window of another script thread: there are none. It drops every other message.
 //! - **The engine** starts once in the process (`init`), on the thread that asks first, and stays.
 //!
 //! [`with_a_window`] runs the test on a thread of its own (`js::dom::testing::on_a_thread_of_its_own`: a heap, a
@@ -157,7 +159,6 @@ impl EventLoopWaker for NoWaker {
 /// does not fail on a channel nobody holds.
 #[allow(dead_code)]
 struct Others {
-    constellation: GenericReceiver<(WebViewId, PipelineId, ScriptToConstellationMessage)>,
     embedder: crossbeam_channel::Receiver<EmbedderMsg>,
     namespaces: GenericReceiver<PipelineNamespaceRequest>,
     resources: GenericReceiver<CoreResourceMsg>,
@@ -175,6 +176,25 @@ where
     T: for<'de> serde::Deserialize<'de> + serde::Serialize,
 {
     generic_channel::channel().expect("a channel")
+}
+
+/// Answers the questions about frames that script waits for (no frames), until the last sender is dropped.
+fn answer_as_the_constellation(
+    receiver: GenericReceiver<(WebViewId, PipelineId, ScriptToConstellationMessage)>,
+) {
+    std::thread::spawn(move || {
+        while let Ok((_, _, message)) = receiver.recv() {
+            match message {
+                ScriptToConstellationMessage::GetChildBrowsingContextId(_, _, reply) => {
+                    let _ = reply.send(None);
+                },
+                ScriptToConstellationMessage::GetChildBrowsingContextCount(_, reply) => {
+                    let _ = reply.send(0);
+                },
+                _ => {},
+            }
+        }
+    });
 }
 
 /// The state that a `ScriptThread` is made from, and the other ends of its channels.
@@ -228,8 +248,8 @@ fn initial_script_state() -> (InitialScriptState, Others) {
         online: true,
         is_private: false,
     };
+    answer_as_the_constellation(constellation);
     let others = Others {
-        constellation,
         embedder,
         namespaces,
         resources,
