@@ -1038,9 +1038,9 @@ fn platform_objects_are_copied() {
 }
 
 /// A stub that script can reach throws a `NotSupportedError` that names the milestone, and the page goes on (issue
-/// #631, decision D6 of `docs/design/boa-swap/milestone-5.md`): the start of a module worker, dedicated or shared.
-/// Classic workers start (issues #1827 and #1887): `tests/boa/worker/run.py` and `tests/boa/shared-worker/run.py`,
-/// the test window has no event loop for one.
+/// #631, decision D6 of `docs/design/boa-swap/milestone-5.md`): the start of a module shared worker. Dedicated
+/// workers and classic shared workers start (issues #1827 and #1887): `tests/boa/worker/run.py` and
+/// `tests/boa/shared-worker/run.py`, the test window has no event loop for one.
 #[test]
 fn a_stub_that_script_can_reach_throws() {
     in_a_window(|page| {
@@ -1058,9 +1058,6 @@ fn a_stub_that_script_can_reach_throws() {
         );
         page.check(
             "return stops('7', () => new SharedWorker('https://example.org/worker.js', { type: 'module' }));",
-        );
-        page.check(
-            "return stops('7', () => new Worker('https://example.org/worker.js', { type: 'module' }));",
         );
         // What is checked before the worker would start is still checked.
         page.check(

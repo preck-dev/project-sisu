@@ -126,6 +126,12 @@ impl MessagePortInfo {
     }
 }
 
+/// Whether whoever held `initiator` may disentangle `other` with it: the two are entangled. A
+/// sender is held to the first port (check 65) and may name any as the second.
+pub(crate) fn may_disentangle(initiator: Option<&MessagePortInfo>, other: MessagePortId) -> bool {
+    initiator.is_some_and(|info| info.entangled_with == Some(other))
+}
+
 /// A global that asks to take a port, and what is noted of it once it is sent what waited.
 #[derive(Clone, Debug)]
 pub(crate) struct Asker {
@@ -162,13 +168,12 @@ pub(crate) enum TransferState {
     CompletionRequested(Asker, MessagePortRouterId, PortBacklog),
 }
 
-/// Refuse an answer about `port_id` that [`TransferState::may_answer`] does not take. It is
-/// counted, but it is not one of the refusals that end a process (check 50): messages that nothing
-/// holds to their sender yet (#1600) can change a port's record, so that an honest process's
-/// answer is refused through nothing that it did.
+/// Refuse an answer about `port_id` that [`TransferState::may_answer`] does not take. It is one
+/// of the refusals that end a process (check 50): every message that changes a port's record is
+/// held to its sender (check 65), so no other process can make an honest one's answer be refused.
 #[cfg(feature = "multiprocess")]
 pub(crate) fn refuse_answer(record: &ProcessRecord, port_id: MessagePortId) {
-    record.refuse_asked(
+    record.refuse(
         preck_broker::constellation::CHANNEL,
         "MessagePortTransferResult",
         format!("it answered for {port_id:?}, which it was not sent"),
@@ -579,24 +584,33 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn only_the_other_end_of_a_port_is_disentangled_with_it() {
+        PipelineNamespace::install(PipelineNamespaceId(9));
+        let (peer, stranger) = (MessagePortId::new(), MessagePortId::new());
+        let info = |entangled_with| MessagePortInfo {
+            state: TransferState::Managed(MessagePortRouterId::new()),
+            entangled_with,
+            sent_off_by: None,
+            keeper: None,
+        };
+        assert!(may_disentangle(Some(&info(Some(peer))), peer));
+        assert!(!may_disentangle(Some(&info(Some(peer))), stranger));
+        assert!(!may_disentangle(Some(&info(None)), stranger));
+        assert!(!may_disentangle(None, stranger));
+    }
+
     #[cfg(feature = "multiprocess")]
     #[test]
-    fn an_answer_for_a_record_that_others_changed_does_not_end_the_process() {
+    fn answers_for_ports_that_a_process_was_not_sent_end_it() {
         PipelineNamespace::install(PipelineNamespaceId(2));
-        let (asked, other) = (MessagePortRouterId::new(), MessagePortRouterId::new());
         let port = MessagePortId::new();
-        let record = ProcessRecord::new("the one that was asked");
+        let record = ProcessRecord::new("answers for others");
 
-        // `asked` was sent the messages, and the record has since come to name `other`,
-        // through no message of `asked`'s process.
-        let state = TransferState::CompletionInProgress(other, PortBacklog::default());
-        assert!(!state.may_answer(asked));
-
-        // As many refusals as would end a process if they counted towards it.
         for _ in 0..preck_broker::MOST_REFUSALS_IN_WINDOW {
             refuse_answer(&record, port);
         }
         assert_eq!(record.refused(), preck_broker::MOST_REFUSALS_IN_WINDOW);
-        assert_eq!(record.why_to_end(std::time::Duration::ZERO), None);
+        assert!(record.why_to_end(std::time::Duration::ZERO).is_some());
     }
 }
