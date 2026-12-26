@@ -26,7 +26,7 @@ use boa_engine::{
     Context, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue, NativeFunction,
 };
 use boa_gc::{Finalize, Trace};
-pub use compile::{Refusal, compile, compile_off_thread, throw_refusal};
+pub use compile::{Owner, Refusal, compile, compile_for, compile_off_thread, throw_refusal};
 pub use limits::{MODULE_BYTES, in_use};
 use wasmparser::{Operator, Parser, Payload, Validator};
 use wasmtime::{Config, Engine, ExternType, OptLevel, WasmFeatures};

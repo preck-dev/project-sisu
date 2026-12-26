@@ -11,12 +11,19 @@
 //! ends the process. So each function is read once, and what was measured to be large is added
 //! up: its bytes and declared locals, what each operator takes (a load, a conversion or a call
 //! is many instructions), the values that calls pass, the values that blocks pass on and the
-//! values that meet at branches. The factors are fitted to figures measured with shapes that
-//! are slow to compile. It is an estimate: a shape that nobody has found may pass it.
+//! values that meet at branches.
+//!
+//! Wasmtime compiles more than the code section holds, so the other sections are read too:
+//! trampolines for each function type and each function that can be reached from outside, one
+//! function that starts an instance, and images of memories and tables.
+//!
+//! The factors are fitted to figures measured with shapes that are slow to compile. It is an
+//! estimate: a shape that nobody has found may pass it.
 
 use wasmparser::{
-    BlockType, FuncValidator, FuncValidatorAllocations, Operator, Parser, ValidPayload, Validator,
-    WasmModuleResources,
+    BinaryReaderError, BlockType, ConstExpr, DataKind, ElementItems, ElementKind, ExternalKind,
+    FuncValidator, FuncValidatorAllocations, Operator, Parser, Payload, TypeRef, ValidPayload,
+    Validator, WasmModuleResources,
 };
 
 use super::{FEATURES_ON, Refusal};
@@ -40,6 +47,28 @@ const ORDINARY: u64 = 128 << 10;
 /// The most functions of a module. Each leaves something behind when it is compiled, however
 /// small it is.
 const FUNCTIONS: u32 = 50_000;
+
+/// The most that may be estimated to stay until the whole module is compiled: the trampolines,
+/// and the images of memories and tables.
+const KEPT: u64 = 256 << 20;
+
+/// What a trampoline is estimated to leave behind: by itself, and for each of its values.
+const TRAMPOLINE: u64 = 6_000;
+const TRAMPOLINE_VALUE: u64 = 200;
+
+/// What the function that starts an instance is estimated to take for each element of an
+/// element segment that it applies or fills, and for each data segment that it copies.
+const ACTIVE_ELEMENT: u64 = 10_500;
+const PASSIVE_ELEMENT: u64 = 5_000;
+const DATA_SEGMENT: u64 = 36_000;
+
+/// As Wasmtime has them: a memory's image up to this size is always made, and no table with
+/// more elements than this gets one.
+const MEMORY_IMAGE: u64 = 16 << 20;
+const TABLE_IMAGE_ELEMENTS: u64 = 1 << 20;
+
+/// What an element of a table's image is estimated to take, in the compiler and in the module.
+const TABLE_IMAGE_ELEMENT: u64 = 16;
 
 /// What one function has of what is counted.
 #[derive(Clone, Copy, Default)]
@@ -289,21 +318,308 @@ fn count<R: WasmModuleResources>(
     Ok(counted)
 }
 
+/// A table, as far as Wasmtime's image of it goes.
+struct Table {
+    /// Its length when the module is instantiated; `None` if it gets no image.
+    length: Option<u64>,
+    /// The elements of the image.
+    image: u64,
+}
+
+/// A memory that the module defines: its bytes at the start, and what its data segments span.
+struct Memory {
+    bytes: u64,
+    first: u64,
+    end: u64,
+}
+
+/// What is read of the sections around the code.
+#[derive(Default)]
+struct Outside {
+    /// The values that a function of each type takes and gives, together.
+    types: Vec<u64>,
+    /// The type of each function, the imported ones first.
+    functions: Vec<u32>,
+    imported: usize,
+    /// The functions that can be reached from outside the module: each has a trampoline.
+    escaped: Vec<bool>,
+    tables: Vec<Table>,
+    /// `None` for an imported memory.
+    memories: Vec<Option<Memory>>,
+    /// Set from the first element segment that Wasmtime applies in code: so are all after it.
+    elements_in_code: bool,
+    /// The estimate for the function that starts an instance.
+    startup: u64,
+    /// The estimate for what stays of the trampolines and the memories' images.
+    kept: u64,
+}
+
+/// The value of an expression that is one `i32.const`.
+fn constant(expression: &ConstExpr) -> Option<u64> {
+    let mut operators = expression.get_operators_reader();
+    match (operators.read(), operators.read()) {
+        (Ok(Operator::I32Const { value }), Ok(Operator::End)) => {
+            Some(u64::from(value.cast_unsigned()))
+        },
+        _ => None,
+    }
+}
+
+impl Outside {
+    fn escape(&mut self, function: u32) {
+        let index = function as usize;
+        if index < self.imported || self.escaped.get(index) == Some(&true) {
+            return;
+        }
+        if index >= self.escaped.len() {
+            self.escaped.resize(index + 1, false);
+        }
+        self.escaped[index] = true;
+        let values = self
+            .functions
+            .get(index)
+            .and_then(|ty| self.types.get(*ty as usize))
+            .map_or(0, |values| *values);
+        self.trampoline(values);
+    }
+
+    fn trampoline(&mut self, values: u64) {
+        self.kept = self
+            .kept
+            .saturating_add(TRAMPOLINE + TRAMPOLINE_VALUE * values);
+    }
+
+    fn starts(&mut self, takes: u64) {
+        self.startup = self.startup.saturating_add(takes);
+    }
+
+    /// What the operators of a constant expression take in code. The functions that it names
+    /// can be reached from outside.
+    fn expression(&mut self, expression: &ConstExpr) -> Result<u64, BinaryReaderError> {
+        let mut takes = 0_u64;
+        let mut operators = expression.get_operators_reader();
+        while !operators.eof() {
+            let operator = operators.read()?;
+            match operator {
+                Operator::End => continue,
+                Operator::RefFunc { function_index } => self.escape(function_index),
+                _ => {},
+            }
+            takes = takes.saturating_add(weight(&operator).max(200));
+        }
+        Ok(takes)
+    }
+
+    fn read(&mut self, payload: &Payload) -> Result<(), BinaryReaderError> {
+        match payload {
+            Payload::TypeSection(types) => {
+                for ty in types.clone().into_iter_err_on_gc_types() {
+                    let ty = ty?;
+                    let values = (ty.params().len() + ty.results().len()) as u64;
+                    self.types.push(values);
+                    self.trampoline(values);
+                }
+            },
+            Payload::ImportSection(imports) => {
+                for import in imports.clone().into_imports() {
+                    match import?.ty {
+                        TypeRef::Func(ty) | TypeRef::FuncExact(ty) => {
+                            self.functions.push(ty);
+                            self.imported += 1;
+                        },
+                        TypeRef::Table(_) => self.tables.push(Table {
+                            length: None,
+                            image: 0,
+                        }),
+                        TypeRef::Memory(_) => self.memories.push(None),
+                        TypeRef::Global(_) | TypeRef::Tag(_) => {},
+                    }
+                }
+            },
+            Payload::FunctionSection(functions) => {
+                for ty in functions.clone() {
+                    self.functions.push(ty?);
+                }
+            },
+            Payload::TableSection(tables) => {
+                // None has an initial value: that needs function references, which are off.
+                for table in tables.clone() {
+                    let ty = table?.ty;
+                    self.tables.push(Table {
+                        length: ty.element_type.is_func_ref().then_some(ty.initial),
+                        image: 0,
+                    });
+                }
+            },
+            Payload::MemorySection(memories) => {
+                for memory in memories.clone() {
+                    self.memories.push(Some(Memory {
+                        bytes: memory?.initial.saturating_mul(1 << 16),
+                        first: u64::MAX,
+                        end: 0,
+                    }));
+                }
+            },
+            Payload::GlobalSection(globals) => {
+                for global in globals.clone() {
+                    let takes = self.expression(&global?.init_expr)?;
+                    self.starts(
+                        takes.saturating_add(weight(&Operator::GlobalSet { global_index: 0 })),
+                    );
+                }
+            },
+            Payload::ExportSection(exports) => {
+                for export in exports.clone() {
+                    let export = export?;
+                    if matches!(export.kind, ExternalKind::Func | ExternalKind::FuncExact) {
+                        self.escape(export.index);
+                    }
+                }
+            },
+            Payload::ElementSection(elements) => {
+                for element in elements.clone() {
+                    self.element(element?)?;
+                }
+            },
+            Payload::DataSection(data) => self.data(data.clone())?,
+            _ => {},
+        }
+        Ok(())
+    }
+
+    fn element(&mut self, element: wasmparser::Element) -> Result<(), BinaryReaderError> {
+        let (mut count, mut expressions) = (0_u64, None);
+        match element.items {
+            ElementItems::Functions(functions) => {
+                for function in functions {
+                    self.escape(function?);
+                    count += 1;
+                }
+            },
+            ElementItems::Expressions(_, items) => {
+                let mut takes = 0_u64;
+                for item in items {
+                    takes = takes.saturating_add(self.expression(&item?)?);
+                    count += 1;
+                }
+                expressions = Some(takes);
+            },
+        }
+        match element.kind {
+            ElementKind::Declared => {},
+            ElementKind::Passive => self.starts(
+                count
+                    .saturating_mul(PASSIVE_ELEMENT)
+                    .saturating_add(expressions.unwrap_or(0)),
+            ),
+            ElementKind::Active {
+                table_index,
+                offset_expr,
+            } => {
+                // As `try_func_table_init` of `wasmtime-environ` decides.
+                if !self.elements_in_code &&
+                    expressions.is_none() &&
+                    let Some(offset) = constant(&offset_expr) &&
+                    let Some(table) = self.tables.get_mut(table_index.unwrap_or(0) as usize) &&
+                    let Some(length) = table.length &&
+                    offset + count <= length.min(TABLE_IMAGE_ELEMENTS)
+                {
+                    table.image = table.image.max(offset + count);
+                } else {
+                    self.elements_in_code = true;
+                    let offset = self.expression(&offset_expr)?;
+                    self.starts(
+                        count
+                            .saturating_mul(ACTIVE_ELEMENT)
+                            .saturating_add(expressions.unwrap_or(0))
+                            .saturating_add(offset),
+                    );
+                }
+            },
+        }
+        Ok(())
+    }
+
+    /// Wasmtime makes an image of each memory, or has the start-up function copy every
+    /// segment.
+    fn data(&mut self, data: wasmparser::DataSectionReader) -> Result<(), BinaryReaderError> {
+        let (mut image, mut segments, mut offsets) = (true, 0_u64, 0_u64);
+        for segment in data {
+            let segment = segment?;
+            let DataKind::Active {
+                memory_index,
+                offset_expr,
+            } = segment.kind
+            else {
+                continue;
+            };
+            segments += 1;
+            offsets = offsets.saturating_add(self.expression(&offset_expr)?);
+            let length = segment.data.len() as u64;
+            match (
+                self.memories.get_mut(memory_index as usize),
+                constant(&offset_expr),
+            ) {
+                (Some(Some(memory)), Some(offset)) if offset + length <= memory.bytes => {
+                    if length > 0 {
+                        memory.first = memory.first.min(offset);
+                        memory.end = memory.end.max(offset + length);
+                    }
+                },
+                _ => image = false,
+            }
+        }
+        let mut spanned = 0_u64;
+        for memory in self.memories.iter().flatten() {
+            let span = memory.end.saturating_sub(memory.first);
+            image &= span <= MEMORY_IMAGE;
+            spanned = spanned.saturating_add(span);
+        }
+        if image {
+            // Made, and then copied into the module.
+            self.kept = self.kept.saturating_add(spanned.saturating_mul(2));
+        } else {
+            self.starts(
+                segments
+                    .saturating_mul(DATA_SEGMENT)
+                    .saturating_add(offsets),
+            );
+        }
+        Ok(())
+    }
+
+    /// The estimate for all that stays until the module is compiled.
+    fn all_kept(&self) -> u64 {
+        self.tables
+            .iter()
+            .map(|table| table.image.saturating_mul(TABLE_IMAGE_ELEMENT))
+            .fold(self.kept, u64::saturating_add)
+    }
+}
+
 const TOO_COMPLEX: Refusal = Refusal::Limit("the module is too complex to be compiled");
 
 /// Refuses a module that is estimated to take too much to compile.
 ///
-/// The functions are validated here too: Wasmtime validates each as it comes to it, so a fault
-/// in a later one must not leave an earlier one unlooked at.
+/// The module is validated here too: Wasmtime validates each function as it comes to it, so a
+/// fault in a later one must not leave an earlier one unlooked at.
 pub(super) fn check(bytes: &[u8]) -> Result<(), Refusal> {
     let invalid = |error: wasmparser::BinaryReaderError| Refusal::Invalid(error.to_string());
     let mut validator = Validator::new_with_features(FEATURES_ON);
     let mut allocations = FuncValidatorAllocations::default();
     let (mut functions, mut module, mut branches) = (0_u32, 0_u64, 0_u64);
+    let mut outside = Outside::default();
     for payload in Parser::new(0).parse_all(bytes) {
         let payload = payload.map_err(invalid)?;
         let ValidPayload::Func(function, body) = validator.payload(&payload).map_err(invalid)?
         else {
+            outside.read(&payload).map_err(invalid)?;
+            if outside.startup > FUNCTION ||
+                module.saturating_add(outside.startup) > MODULE ||
+                outside.all_kept() > KEPT
+            {
+                return Err(TOO_COMPLEX);
+            }
             continue;
         };
         let ty = function.ty;
@@ -315,7 +631,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<(), Refusal> {
         branches = branches.saturating_add(counted.meeting().saturating_sub(ORDINARY));
         if functions > FUNCTIONS ||
             counted.all() > FUNCTION ||
-            module > MODULE ||
+            module.saturating_add(outside.startup) > MODULE ||
             branches > BRANCHES
         {
             return Err(TOO_COMPLEX);

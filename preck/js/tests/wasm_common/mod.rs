@@ -88,6 +88,10 @@ impl Builder {
         ty.extend_from_slice(params);
         ty.extend(number(results.len()));
         ty.extend_from_slice(results);
+        // Each type once, as a toolchain writes it.
+        if let Some(index) = self.types.iter().position(|other| *other == ty) {
+            return index;
+        }
         self.types.push(ty);
         self.types.len() - 1
     }
