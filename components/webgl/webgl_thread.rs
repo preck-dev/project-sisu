@@ -6178,8 +6178,9 @@ mod tests {
         thread.remove_webgl_context(other);
     }
 
-    /// ANGLE refuses a surface with an error, where surfman asserted: a window that is none,
-    /// and a surface larger than any device makes.
+    /// ANGLE refuses a surface larger than any device makes with an error, where surfman
+    /// asserted. A window surface is not tried here: ANGLE reads through a window pointer that
+    /// it is given, so a made-up one is not refused.
     #[cfg(windows)]
     #[test]
     fn a_surface_that_angle_refuses_is_an_error() {
@@ -6206,15 +6207,6 @@ mod tests {
             SurfaceType::Generic { size },
         );
         assert!(surface.is_err(), "a surface of {size:?}");
-        let native_widget = unsafe {
-            connection.create_native_widget_from_ptr(std::ptr::dangling_mut(), Size2D::new(4, 4))
-        };
-        let surface = device.create_surface(
-            &context,
-            SurfaceAccess::GPUOnly,
-            SurfaceType::Widget { native_widget },
-        );
-        assert!(surface.is_err(), "a surface of no window");
         device.destroy_context(&mut context).expect("destroyed");
     }
 
