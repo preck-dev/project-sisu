@@ -88,7 +88,7 @@ async function look(shadowed) {
 })();
 </script>"##;
 
-/// A frame. `parent[name]` of a page of another origin throws where there is no such frame.
+/// A frame. It answers what it finds in its parent, and its own name when it is asked for.
 const FRAME: &str = "<!DOCTYPE html><script>
 addEventListener('message', event => {
   const data = event.data;
@@ -99,7 +99,9 @@ addEventListener('message', event => {
   const length = parent.length;
   let missing = 0;
   for (let index = 0; index <= length; index++) {
-    const found = parent[index];
+    // A page of another origin throws where there is no such frame.
+    let found;
+    try { found = parent[index]; } catch {}
     if (found) found.postMessage({index}, '*');
     else if (index < length) missing++;
   }
