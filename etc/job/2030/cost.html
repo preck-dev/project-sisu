@@ -1,0 +1,23 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!doctype html><meta charset="utf-8"><body><script>
+"use strict";
+const root = document.createElement("div");
+for (let i = 0; i < 100; i++) { const e = document.createElement("span"); e.className = "foo"; root.append(e); }
+document.body.append(root);
+const list = root.querySelectorAll(".foo");
+const array = Array.from(list);
+const N = 1000000;
+function time(name, f) { f(1000); const t = performance.now(); f(N); console.log("COST " + name + ": " + ((performance.now() - t) * 1e6 / N).toFixed(0) + " ns"); }
+function loop(body, object) { const g = new Function("n", "o", "for (var i = 0; i < n; i++) { " + body + " }"); return (n) => g(n, object); }
+time("empty loop", loop("", null));
+time("array[7]", loop("o[7];", array));
+time("list[7]", loop("o[7];", list));
+time("list.length", loop("o.length;", list));
+time("div.nodeType", loop("o.nodeType;", root));
+time("a turn of the test", loop("if (i < o.length) {} if (o[i & 63] === null) break;", list));
+time("indexOf, each element", (n) => { const { indexOf } = Array.prototype; const last = list[99]; for (let i = 0; i < n / 100; i++) indexOf.call(list, last); });
+</script></body>

@@ -1,0 +1,15 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!doctype html><meta charset="utf-8"><body><script>
+"use strict";
+const root = document.createElement("div");
+for (let i = 0; i < 100; i++) root.append(document.createElement("span"));
+document.body.append(root);
+const list = root.querySelectorAll("span");
+const f = new Function("o", "const el = o[50]; let index = -1; for (var i = 0; i < 200000; i++) for (var j = 0; j < o.length; j++) if (o[j] === el) { index = j; break; } return index;");
+const t = performance.now(); f(list);
+console.log("COST turn of the test: " + ((performance.now() - t) * 1e6 / (200000 * 51)).toFixed(0) + " ns");
+</script></body>

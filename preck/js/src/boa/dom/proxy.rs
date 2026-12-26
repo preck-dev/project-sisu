@@ -54,7 +54,7 @@ use boa_engine::object::host::{self, Exotic, HostExotic};
 use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
 use boa_engine::realm::Realm;
-use boa_engine::{Context, JsError, JsResult, JsSymbol, JsValue, js_string};
+use boa_engine::{Context, JsError, JsResult, JsValue, js_string};
 use boa_gc::{Finalize, Trace};
 
 use super::window_proxy::{HostWindow, host_window, window_checked_object};
@@ -116,20 +116,9 @@ pub(crate) fn is_legacy_platform_object(object: &JsObject) -> bool {
     object.is::<Exotic<LegacyPlatformObject>>()
 }
 
-thread_local! {
-    /// The key of the one property that a `Proxy` of [`make_proxy`] has itself. A symbol that no script has: it is
-    /// made here, listed by no trap, and never passed to one.
-    static TARGET: JsSymbol = JsSymbol::new(Some(js_string!("preck proxy target")))
-        .expect("a symbol can be made");
-}
-
-fn target_key() -> PropertyKey {
-    TARGET.with(|symbol| PropertyKey::from(symbol.clone()))
-}
-
 /// The target of `object`, if it is an object with indexed or named properties, the wrapper behind it if it is a
-/// `Location`, the global object that it forwards to if it is a window proxy (`super::window_proxy`), or what is
-/// behind it if [`make_proxy`] made it. No script runs.
+/// `Location`, or the global object that it forwards to if it is a window proxy (`super::window_proxy`). No script
+/// runs.
 pub fn proxy_target(object: &JsObject) -> Option<JsObject> {
     if let Some(data) = object.downcast_ref::<Exotic<LegacyPlatformObject>>() {
         return Some(data.host().target.clone());
@@ -137,27 +126,8 @@ pub fn proxy_target(object: &JsObject) -> Option<JsObject> {
     match host_window(object) {
         Some(HostWindow::Proxy(target)) => target,
         Some(HostWindow::Location(wrapper)) => Some(wrapper),
-        None => proxy_data(object),
+        None => None,
     }
-}
-
-/// What [`set_proxy_data`] put on the proxy `object`. No trap runs.
-pub(super) fn proxy_data(object: &JsObject) -> Option<JsObject> {
-    let descriptor = object.borrow().properties().get(&target_key())?;
-    descriptor.value()?.as_object()
-}
-
-/// Puts `held` on `proxy` itself, under a key that no script has.
-fn set_proxy_data(proxy: &JsObject, held: &JsObject) {
-    proxy.insert_property(
-        target_key(),
-        PropertyDescriptor::builder()
-            .value(held.clone())
-            .writable(false)
-            .enumerable(false)
-            .configurable(false)
-            .build(),
-    );
 }
 
 /// The object that script sees for the ordinary wrapper `target`, whose interface has `handler` in the current world.
@@ -183,20 +153,6 @@ pub(super) fn object_in_front(
             operations,
         },
     )
-}
-
-/// A `Proxy` for `target` with the traps of `handler`, with the one property that finds the target again.
-pub(super) fn make_proxy(context: &mut Context, target: &JsObject, handler: &JsObject) -> JsObject {
-    let constructor = context.intrinsics().constructors().proxy().constructor();
-    let proxy = constructor
-        .construct(
-            &[target.clone().into(), handler.clone().into()],
-            None,
-            context,
-        )
-        .expect("a proxy of an ordinary object with an ordinary handler");
-    set_proxy_data(&proxy, target);
-    proxy
 }
 
 /// The functions of `Reflect` that the traps of an observable array hand ordinary work to, taken
@@ -378,11 +334,23 @@ fn with_object<R>(
         let other_realm = (*context.realm() != data.realm).then(|| data.realm.clone());
         (data.target.clone(), data.operations, other_realm)
     };
-    let Some(realm) = other_realm else {
-        return method(context, &target, operations);
+    in_realm(context, other_realm, |context| {
+        method(context, &target, operations)
+    })
+}
+
+/// Runs `method` in the realm `other`, or in the current one if there is no other. An error is of the realm that it
+/// was thrown in.
+pub(super) fn in_realm<R>(
+    context: &mut Context,
+    other: Option<Realm>,
+    method: impl FnOnce(&mut Context) -> JsResult<R>,
+) -> JsResult<R> {
+    let Some(realm) = other else {
+        return method(context);
     };
     let asking = context.enter_realm(realm);
-    let result = method(context, &target, operations).map_err(|error| {
+    let result = method(context).map_err(|error| {
         // An error of the engine becomes an object where it is caught, of the realm there. This one is of the realm
         // that it was thrown in.
         if error.as_native().is_none() {
@@ -437,11 +405,22 @@ impl HostExotic for LegacyPlatformObject {
         })
     }
 
+    /// The target's, which is always an ordinary object.
+    fn prototype_if_ordinary(object: &JsObject) -> Option<Option<JsObject>> {
+        let data = object.downcast_ref::<Exotic<LegacyPlatformObject>>()?;
+        Some(data.host().target.prototype())
+    }
+
+    /// The target's, which looks for itself on the new chain and not for the object that script sees: so that one is
+    /// looked for here. Without this, `Object.setPrototypeOf(list, list)` made a circle (issue #2030).
     fn set_prototype_of(
         object: &JsObject,
         prototype: Option<JsObject>,
         context: &mut Context,
     ) -> JsResult<bool> {
+        if host::would_make_a_circle(object, &prototype) {
+            return Ok(false);
+        }
         with_object(object, context, |context, target, _| {
             host::set_prototype_of(target, prototype, context)
         })
