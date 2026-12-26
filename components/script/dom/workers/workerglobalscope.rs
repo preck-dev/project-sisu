@@ -1547,15 +1547,14 @@ fn add_interrupt_callback(cx: &mut JSContext) {
 /// Boa has no callback, for service workers too: the request itself ends the script, and every script after it,
 /// because nothing takes it back (`js::rust::ThreadSafeJSContext`). So a worker is asked only when it is to end for
 /// good, and not when a shared worker is suspended (`SharedWorkerControl::set_suspended`).
-/// Of the workers only dedicated ones start on Boa (issue #1827).
+/// Dedicated and shared workers start on Boa (issues #1827, #1887 and #1951).
 #[cfg(not(feature = "spidermonkey"))]
 pub(crate) fn add_interrupt_callback(_cx: &mut JSContext) {}
 
-/// What asks on Boa before it makes a thread for a worker that is not written yet: `new SharedWorker()`
-/// (issue #1887), `ServiceWorkerContainer.register()` and `CSS.paintWorklet` (whose worklet has threads with a
-/// global of their own, like a worker). **A stub marked `7`,** which is always an error (decisions D6 and D8 of
-/// `docs/design/boa-swap/milestone-5.md`). A dedicated worker, classic or module, and a classic shared worker start
-/// and do not ask.
+/// What asks on Boa before it makes a thread for a worker that is not written yet:
+/// `ServiceWorkerContainer.register()` and `CSS.paintWorklet` (whose worklet has threads with a global of their own,
+/// like a worker). **A stub marked `7`,** which is always an error (decisions D6 and D8 of
+/// `docs/design/boa-swap/milestone-5.md`). Dedicated and shared workers, classic or module, start and do not ask.
 #[cfg(not(feature = "spidermonkey"))]
 pub(crate) fn check_that_workers_start() -> ErrorResult {
     Err(Error::NotSupported(Some(

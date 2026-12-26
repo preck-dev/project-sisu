@@ -187,9 +187,22 @@ impl<Device: DeviceAPI> SwapChainData<Device> {
             device.surface_info(&new_back_buffer).id,
             self.context_id
         );
-        let new_front_buffer = self.back_buffer.take_surface(device, context)?;
-        self.back_buffer
-            .replace_surface(device, context, new_back_buffer)?;
+        // A surface that is dropped without being destroyed panics: at a failure they stay in
+        // the chain, which destroys them.
+        let new_front_buffer = match self.back_buffer.take_surface(device, context) {
+            Ok(surface) => surface,
+            Err(error) => {
+                self.recycled_surfaces.push(new_back_buffer);
+                return Err(error);
+            }
+        };
+        if let Err(error) = self
+            .back_buffer
+            .replace_surface(device, context, new_back_buffer)
+        {
+            self.recycled_surfaces.push(new_front_buffer);
+            return Err(error);
+        }
 
         if let PreserveBuffer::Yes(gl) = preserve_buffer {
             let front_info = device.surface_info(&new_front_buffer);
