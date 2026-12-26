@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>A frame whose page formatted a date is freed when it is replaced (issue #1997)</title>
+<!-- Needs the preference dom_testutils_enabled. -->
+<body>
+<script>
+const COUNT = 100;
+// The page that is open, and up to two that the browser may still hold; SpiderMonkey keeps two or three (issue #1889).
+const MAY_STAY = 3;
+
+const inside = `<script>
+const format = new Intl.DateTimeFormat("en-US", { timeZone: "UTC" });
+window.text = format.format(new Date(0)) + " " + format.resolvedOptions().timeZone;
+<\/script>`;
+
+function report(name, passed) {
+    console.log(`W1997 ${passed ? "PASS" : "FAIL"} ${name}`);
+}
+
+const frame = document.createElement("iframe");
+
+function load(i) {
+    return new Promise(resolve => {
+        frame.onload = resolve;
+        frame.srcdoc = `<p>${i}</p>${inside}`;
+        if (!frame.isConnected) {
+            document.body.append(frame);
+        }
+    });
+}
+
+async function run() {
+    // `Intl` of each page: its global object holds it, and nothing else does.
+    const pages = [];
+    let formatted = 0;
+    for (let i = 0; i < COUNT; i++) {
+        await load(i);
+        formatted += frame.contentWindow.text === "1/1/1970 UTC";
+        pages.push(new WeakRef(frame.contentWindow.Intl));
+    }
+    report(`${formatted} of ${COUNT} pages formatted the date`, formatted === COUNT);
+    report("the pages are different ones", pages.at(-1).deref() !== pages.at(-2).deref());
+
+    let alive = COUNT;
+    for (let i = 0; i < 50 && alive > MAY_STAY; i++) {
+        // A turn of its own: what `deref` gave is kept until the end of the turn.
+        await new Promise(resolve => setTimeout(resolve, 100));
+        await TestUtils.gc();
+        alive = pages.filter(page => page.deref() !== undefined).length;
+    }
+    report(`${alive} of ${COUNT} pages are alive, at most ${MAY_STAY} may be`, alive <= MAY_STAY);
+}
+
+run().catch(error => report(String(error), false)).then(() => console.log("W1997 DONE"));
+</script>

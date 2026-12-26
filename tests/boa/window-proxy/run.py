@@ -5,7 +5,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 """Loads the pages of this folder from two origins in a servoshell (issues #625, #626, #632, #854, #1011, #1012,
-#1040, #1243, #1392, #1449, #1671, #1820, #1866, #1867 and #1975). The Boa build loads all of them; the SpiderMonkey build loads
+#1040, #1243, #1392, #1449, #1671, #1820, #1866, #1867, #1975 and #1997). The Boa build loads all of them; the SpiderMonkey build loads
 named.html, scripts.html and dictionaries.html, which are about code that both engines share, and open.html, whose lines say what the Boa
 build is to do as SpiderMonkey does.
 blobs.html runs on SpiderMonkey too, in components/servo/tests/multiprocess/blob_slices_collected.rs.
@@ -41,6 +41,7 @@ PAGES = [
     ("rejections.html", "W1449", 1, []),
     ("leaving.html", "W1449", 1, ["--multiprocess", "--exit"]),
     ("console.html", "W1867", 3, []),
+    ("formatted-date.html", "W1997", 3, ["--pref=dom_testutils_enabled"]),
     ("messages.html", "W1821", 16, []),
     ("cross-origin.html", "W1821", 29, []),
     ("navigation.html", "W1821", 28, []),

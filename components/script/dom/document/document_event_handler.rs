@@ -13,8 +13,8 @@ use embedder_traits::{
     Cursor, CursorMetadata, EditingAction, EmbedderMsg, ImeEvent, InputEvent, InputEventId,
     InputEventOutcome, InputEventResult, KeyboardEvent as EmbedderKeyboardEvent, LinkLoad,
     MouseButton, MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent,
-    TouchEvent as EmbedderTouchEvent, TouchEventType, TouchId, TouchPointerType,
-    WheelEvent as EmbedderWheelEvent,
+    ScriptToEmbedderChan, TouchEvent as EmbedderTouchEvent, TouchEventType, TouchId,
+    TouchPointerType, WheelEvent as EmbedderWheelEvent,
 };
 #[cfg(feature = "gamepad")]
 use embedder_traits::{
@@ -49,7 +49,7 @@ use script_bindings::root::{Dom, DomRoot, DomSlice};
 use script_bindings::str::DOMString;
 use script_traits::{ConstellationInputEvent, MouseButtons};
 use servo_base::generic_channel::GenericSharedMemory;
-use servo_base::id::CursorId;
+use servo_base::id::{CursorId, WebViewId};
 use servo_config::pref;
 use servo_constellation_traits::{
     KeyboardScroll, LoadData, LoadOrigin, NavigationHistoryBehavior, ScriptToConstellationMessage,
@@ -238,6 +238,23 @@ enum CustomCursorFetchResult {
     Fail,
     Pending,
     Loaded(CursorId),
+}
+
+/// Tells the embedder what became of input events when it is dropped.
+struct EventsHandledNotice {
+    sender: ScriptToEmbedderChan,
+    webview_id: WebViewId,
+    outcomes: Vec<InputEventOutcome>,
+}
+
+impl Drop for EventsHandledNotice {
+    fn drop(&mut self) {
+        // It fails only when the embedder is gone, and then nothing waits.
+        let _ = self.sender.send(EmbedderMsg::InputEventsHandled(
+            self.webview_id,
+            mem::take(&mut self.outcomes),
+        ));
+    }
 }
 
 /// The [`DocumentEventHandler`] is a structure responsible for handling input events for
@@ -543,16 +560,23 @@ impl DocumentEventHandler {
         input_event_outcomes: Vec<InputEventOutcome>,
     ) {
         // Wait to to notify the embedder that the event was handled until all pending DOM
-        // event processing is finished.
-        let trusted_window = Trusted::new(&*self.window);
+        // event processing is finished. A handler may have removed its own frame, and the task
+        // of such a page is dropped without being run, so the notice is sent when it is dropped.
+        let notice = EventsHandledNotice {
+            sender: self
+                .window
+                .as_global_scope()
+                .script_to_embedder_chan()
+                .clone(),
+            webview_id: self.window.webview_id(),
+            outcomes: input_event_outcomes,
+        };
         self.window
             .as_global_scope()
             .task_manager()
             .dom_manipulation_task_source()
             .queue_unconditionally(task!(notify_webdriver_input_event_completed: move || {
-                let window = trusted_window.root();
-                window.send_to_embedder(
-                    EmbedderMsg::InputEventsHandled(window.webview_id(), input_event_outcomes));
+                drop(notice);
             }));
     }
 

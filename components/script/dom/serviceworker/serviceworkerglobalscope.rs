@@ -393,7 +393,8 @@ impl ServiceWorkerGlobalScope {
         let serialized_worker_url = script_url.to_string();
         let origin = scope_url.origin();
         thread::Builder::new()
-            .name(format!("SW:{}", script_url.debug_compact()))
+            // The name goes into the message of a panic and to the system: no address of a page.
+            .name("SW:service".to_owned())
             .stack_size(SCRIPT_STACK_SIZE)
             .spawn(move || {
                 // First, before the thread has a heap (issue #1449).
