@@ -215,6 +215,9 @@ impl LinkProcessingOptions {
         )
         .policy_container(self.policy_container)
         .client(self.request_client)
+        // Without it the first process cannot tell which page asks, and may judge the request
+        // by the page that the tab showed before (check 45).
+        .pipeline_id(Some(global.pipeline_id()))
         .initiator(Initiator::Link)
         .origin(self.origin)
         .integrity_metadata(self.integrity)
@@ -308,9 +311,7 @@ impl LinkProcessingOptions {
         };
         let preload_id = PreloadId::default();
         // The network forgets the answer when this page goes.
-        let request = request
-            .preload_id(preload_id.clone())
-            .pipeline_id(Some(document.window().pipeline_id()));
+        let request = request.preload_id(preload_id.clone());
         // Step 5. Let unsafeEndTime be 0.
         // TODO
         // Step 6. Let entry be a new preload entry whose integrity metadata is options's integrity.

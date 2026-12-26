@@ -1440,6 +1440,26 @@ jobs:
           done
           echo "The page loads on Boa took $((SECONDS - started)) s"
 
+      # As on Linux (issue #1932): the zone by `TZ`, and then by the system's setting, which Windows keeps in the
+      # registry under its own names.
+      - name: The time zone on the Boa build (tests/boa/time-zone)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tests/boa/time-zone/run.py target/debug/servoshell.exe
+          if ($LASTEXITCODE -ne 0) { throw 'the time zone of TZ is not shown' }
+          python tests/boa/time-zone/run.py target/debug/servoshell.exe --rule
+          if ($LASTEXITCODE -ne 0) { throw 'a TZ that names no zone does not show UTC' }
+          $before = tzutil /g
+          tzutil /s 'W. Europe Standard Time'
+          try {
+            python tests/boa/time-zone/run.py target/debug/servoshell.exe --system-zone Europe/Berlin
+            if ($LASTEXITCODE -ne 0) { throw "the system's time zone is not shown" }
+          } finally {
+            tzutil /s $before
+          }
+
       # The browser window on Boa (issue #1829), as on Linux, and a build of it that a person can try:
       # it holds the licence page of its own build (etc/ci/licence_pages.py boa), which is written over
       # the checked-in one before the program is built. servoshell.exe

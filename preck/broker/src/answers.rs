@@ -355,6 +355,11 @@ impl Outbox {
             let spawned = thread::Builder::new()
                 .name(format!("Gate:{}:{}", self.what, self.label))
                 .spawn(move || {
+                    // On Windows a `send` of the first process to a child otherwise returns
+                    // before the message is written. This thread serves one child only, and
+                    // ends its stream when a write fails, so it waits for each write.
+                    #[cfg(windows)]
+                    ipc_channel::platform::broker::let_sends_of_this_thread_wait();
                     // Ends when the queue has no sender any more: the process is gone and the
                     // first process has dropped every sender that it answers into.
                     while let Ok(job) = receiver.recv() {

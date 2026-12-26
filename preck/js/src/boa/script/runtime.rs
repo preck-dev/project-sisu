@@ -316,6 +316,19 @@ pub mod limits {
     /// of the threads that run scripts (`SCRIPT_STACK_SIZE` of `script`), which has to grow with this number.
     pub const RECURSION_LIMIT: usize = 16_000;
 
+    /// How many native functions of the DOM may run inside each other before the next one throws the same
+    /// `RangeError`: an event listener that dispatches its event again, or a custom element whose callback makes
+    /// the next one. [`RECURSION_LIMIT`] is meant for plain calls. A level through the DOM costs far more, and
+    /// what it costs can grow with the depth (a walk up the ancestors, a style computed again), so an endless
+    /// recursion that SpiderMonkey ends in a second kept the browser from answering for over a minute (issue
+    /// #1955).
+    ///
+    /// SpiderMonkey has no count here either. Its quota of native stack ends such a recursion after 218 levels
+    /// (an event), 227 (`attributeChangedCallback`) and 250 (`connectedCallback`) in a release build. This is
+    /// just below, and low enough for a debug build: at 400 `custom-elements/many-slots-crash.html` gave no
+    /// answer in its 22 s, at 200 it took 7.7 s.
+    pub const NATIVE_DEPTH_LIMIT: u32 = 200;
+
     /// Applies the limits to the runtime of `cx`. Called by `Runtime::new` of `script`.
     pub fn apply(cx: &mut JSContext) {
         let limits = cx.state().ctx.runtime_limits_mut();

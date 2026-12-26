@@ -256,3 +256,24 @@ fn a_module_that_is_not_parsed_tells_the_place() {
         assert_eq!((info.filename.as_str(), info.line), ("test:broken", 3));
     });
 }
+
+/// A link error names the module and the place of the `import` that found no export, also when that is a
+/// dependency of the module that is linked.
+#[test]
+fn a_link_error_tells_the_place_of_the_import_in_a_dependency() {
+    in_a_realm(|cx| {
+        let main = compile_module(cx, "import './dep.js';", "test:main", 1).unwrap();
+        let dep = compile_module(cx, "\nimport { x } from './c.js';", "test:dep", 1).unwrap();
+        let c = compile_module(cx, "export let y = 1;", "test:c", 1).unwrap();
+        main.set_imported(&main.requests()[0], &dep);
+        dep.set_imported(&dep.requests()[0], &c);
+        assert!(link(cx, &main).is_err());
+        rooted!(&in(cx) let mut value = UndefinedValue());
+        let info = error_info_from_exception_stack(cx, value.handle_mut()).expect("an error");
+        assert_eq!(
+            (info.filename.as_str(), info.line, info.col),
+            ("test:dep", 2, 10)
+        );
+        assert!(!info.message.contains(" at line "), "{}", info.message);
+    });
+}

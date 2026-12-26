@@ -13,6 +13,19 @@ pub(crate) fn create_and_bind_framebuffer(
 ) -> NativeFramebuffer {
     unsafe {
         let framebuffer_object = gl.create_framebuffer().unwrap();
+        bind_framebuffer_with_texture(gl, framebuffer_object, texture_target, texture_object);
+        framebuffer_object
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn bind_framebuffer_with_texture(
+    gl: &Gl,
+    framebuffer_object: NativeFramebuffer,
+    texture_target: u32,
+    texture_object: Option<glow::NativeTexture>,
+) {
+    unsafe {
         gl.bind_framebuffer(gl::FRAMEBUFFER, Some(framebuffer_object));
         gl.framebuffer_texture_2d(
             gl::FRAMEBUFFER,
@@ -21,7 +34,6 @@ pub(crate) fn create_and_bind_framebuffer(
             texture_object,
             0,
         );
-        framebuffer_object
     }
 }
 
