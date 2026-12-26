@@ -4,50 +4,41 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Indexed and named properties: the proxy that script sees for an object of an interface that declares
+//! Indexed and named properties: the object that script sees for an object of an interface that declares
 //! `getter`, `setter` or `deleter` operations (milestone 3, issue 20 of `docs/design/boa-swap/milestone-3.md`,
 //! decision D6). 36 interfaces of the 589 files have them (`NodeList`, `HTMLCollection`, `DOMTokenList`,
 //! `Storage`, `Document`, and so on). The design and the cost are in `docs/design/boa-swap/proxies.md`.
 //!
 //! # What script sees
 //!
-//! The wrapper of such an object ([`wrap`](super::wrap)) is a `Proxy`:
+//! The object that script sees ([`wrap`](super::wrap)) is one whose internal methods are written here (our fork's
+//! topic `host-objects`, `Exotic`), WebIDL's algorithms for legacy platform objects
+//! (<https://webidl.spec.whatwg.org/#legacy-platform-object>):
 //!
-//! - **The target is the ordinary wrapper** that every other interface has, with the DOM object in its data and,
-//!   as its own properties, the `[LegacyUnforgeable]` members that the interface has (issue 16) and whatever
-//!   script puts on the object (the *expando* of SpiderMonkey's proxies). Nothing here is a second object that
-//!   holds them: `list.foo = 1` makes `foo` on the target.
-//! - **The handler is made once for each interface in each world** ([`create_proxy_handler`]), with one native
-//!   function for each trap, so that a proxy costs the proxy object itself and a property of its own, not the
-//!   handler and the eight function objects that `JsProxyBuilder::build` makes for each (see
-//!   `docs/design/boa-swap/proxies.md`, section 2).
-//! - **A trap is generated glue's.** The traps are written by the binding generator for each interface, a few
-//!   lines each, and call the functions of this module with the interface's [`ProxyOperations`] (the indexed
-//!   and named getters, setters and deleters as function pointers, the length and the supported names, and the
-//!   two extended attributes that decide how names behave). What a trap does is WebIDL's algorithm for legacy
-//!   platform objects (<https://webidl.spec.whatwg.org/#legacy-platform-object>), once, here.
+//! - **Behind it is the ordinary wrapper** that every other interface has, its *target*, with the DOM object in its
+//!   data and, as its own properties, the `[LegacyUnforgeable]` members that the interface has (issue 16) and
+//!   whatever script puts on the object (the *expando* of SpiderMonkey's proxies). `list.foo = 1` makes `foo` on the
+//!   target.
+//! - **What the interface says is a table** that the binding generator writes, [`ProxyOperations`]: the indexed and
+//!   named getters, setters and deleters as function pointers, the length and the supported names, and the two
+//!   extended attributes that decide how names behave. The world keeps it for each interface
+//!   ([`create_proxy_handler`]).
 //!
-//! # `unwrap_dom` sees through the proxy
+//! It was a `Proxy` of ECMAScript until issue #1998. Every read then made a list of arguments, called a trap as a
+//! function and checked the invariants of a proxy, and what the interface does not answer itself (`list.length`)
+//! went through `Reflect.get` as well. A loop over a list took ten times as long as on SpiderMonkey.
 //!
-//! A method that script calls on the proxy (`list.item(0)`) has the proxy as its `this`. The proxy has no native
-//! data of its own, so [`wrap`](super::wrap) puts one own property on it that no script can read or name, a
-//! property keyed by a private symbol that holds the target, and [`proxy_target`] reads it without the proxy's
-//! traps (the proxy object is an ordinary object under its proxy data, and `JsObject::borrow` reads the
-//! properties that the object has itself). So `unwrap_dom`, `wrapper_world` and `wrapper_realm` find the wrapper
-//! behind the proxy without a context and without a trap call.
+//! # The realm
 //!
-//! # The proxy's invariants
+//! The internal methods of such an object run with the realm of the code that asks. What the interface's operations
+//! make (the wrapper of a node that no script has seen yet) belongs to the realm of the object, so each method enters
+//! that realm first ([`with_object`]).
 //!
-//! Boa checks the invariants of ECMAScript for every trap (a trap that reports a property that the target does
-//! not have as not configurable, or an own key twice, is a `TypeError`). The properties that WebIDL gives these
-//! objects are all configurable, and the target is extensible, so a trap may report them without the target
-//! having them. The two places where an invariant bites are said where they are:
+//! # `unwrap_dom` sees through it
 //!
-//! - `Object.defineProperty(list, 0, { value: x, configurable: false })` on an object with an indexed setter
-//!   calls the setter in WebIDL; here Boa refuses it, as it refuses any trap that returns `true` for a
-//!   descriptor that makes a property that the target does not have not configurable. A descriptor that does
-//!   not say `configurable: false` is fine.
-//! - `Object.preventExtensions(list)` returns `false` (WebIDL's `[[PreventExtensions]]`), so it throws.
+//! A method that script calls on the object (`list.item(0)`) has it as its `this`. [`proxy_target`] gives the target
+//! without a context and without running any of the methods, and `unwrap_dom`, `wrapper_world` and `wrapper_realm`
+//! use it.
 //!
 //! # `DOMProxyShadowsResult`
 //!
@@ -59,12 +50,12 @@
 use std::collections::HashSet;
 
 pub use boa_engine::JsString;
-use boa_engine::native_function::{NativeFunction, NativeFunctionPointer};
-use boa_engine::object::builtins::JsArray;
-use boa_engine::object::{FunctionObjectBuilder, JsObject, ObjectInitializer};
+use boa_engine::object::host::{self, Exotic, HostExotic};
+use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
 use boa_engine::realm::Realm;
-use boa_engine::{Context, JsResult, JsSymbol, JsValue, js_string};
+use boa_engine::{Context, JsError, JsResult, JsSymbol, JsValue, js_string};
+use boa_gc::{Finalize, Trace};
 
 use super::window_proxy::{HostWindow, host_window, window_checked_object};
 use super::world::{ContextAccess, WorldData, set_world_proxy_handler};
@@ -85,8 +76,8 @@ pub type Length = fn(&mut Context, &JsObject) -> JsResult<u32>;
 pub type SupportedNames = fn(&mut Context, &JsObject) -> JsResult<Vec<JsString>>;
 
 /// What an interface says about its indexed and named properties, as the function pointers that the binding
-/// generator writes (`BindingTables::<D>::PROXY`) and the two extended attributes that change what the traps do.
-/// Each function gets the target of the proxy, the ordinary wrapper that has the DOM object.
+/// generator writes (`BindingTables::<D>::PROXY`) and the two extended attributes that change what the methods do.
+/// Each function gets the target, the ordinary wrapper that has the DOM object.
 #[derive(Clone, Copy)]
 pub struct ProxyOperations {
     pub indexed_getter: Option<IndexedGetter>,
@@ -103,23 +94,30 @@ pub struct ProxyOperations {
     pub override_builtins: bool,
 }
 
-/// The eight traps of an interface, as native functions of the generated glue.
-#[derive(Clone, Copy)]
-pub struct ProxyTraps {
-    pub get: NativeFunctionPointer,
-    pub set: NativeFunctionPointer,
-    pub has: NativeFunctionPointer,
-    pub get_own_property_descriptor: NativeFunctionPointer,
-    pub define_property: NativeFunctionPointer,
-    pub delete_property: NativeFunctionPointer,
-    pub own_keys: NativeFunctionPointer,
-    pub prevent_extensions: NativeFunctionPointer,
+// --- The object and its target -----------------------------------------------------------------
+
+/// The data of an object with indexed or named properties.
+#[derive(Trace, Finalize)]
+struct LegacyPlatformObject {
+    /// The ordinary wrapper, with the DOM object and the object's own properties.
+    target: JsObject,
+    /// The realm that the object was made in.
+    realm: Realm,
+    #[unsafe_ignore_trace]
+    operations: &'static ProxyOperations,
 }
 
-// --- The proxy and its target ------------------------------------------------------------------
+/// What a world keeps as the "handler" of an interface with indexed or named properties.
+#[derive(Trace, Finalize, boa_engine::JsData)]
+struct InterfaceOperations(#[unsafe_ignore_trace] &'static ProxyOperations);
+
+/// Whether `object` is one of an interface with indexed or named properties. No script runs.
+pub(crate) fn is_legacy_platform_object(object: &JsObject) -> bool {
+    object.is::<Exotic<LegacyPlatformObject>>()
+}
 
 thread_local! {
-    /// The key of the one property that a proxy of a wrapper has itself. A symbol that no script has: it is
+    /// The key of the one property that a `Proxy` of [`make_proxy`] has itself. A symbol that no script has: it is
     /// made here, listed by no trap, and never passed to one.
     static TARGET: JsSymbol = JsSymbol::new(Some(js_string!("preck proxy target")))
         .expect("a symbol can be made");
@@ -129,10 +127,13 @@ fn target_key() -> PropertyKey {
     TARGET.with(|symbol| PropertyKey::from(symbol.clone()))
 }
 
-/// The target of `object`, if it is the proxy of a wrapper that [`make_proxy`] made, the wrapper behind it if it
-/// is a `Location`, or the global object that it forwards to if it is a window proxy (`super::window_proxy`). No
-/// trap runs.
+/// The target of `object`, if it is an object with indexed or named properties, the wrapper behind it if it is a
+/// `Location`, the global object that it forwards to if it is a window proxy (`super::window_proxy`), or what is
+/// behind it if [`make_proxy`] made it. No script runs.
 pub fn proxy_target(object: &JsObject) -> Option<JsObject> {
+    if let Some(data) = object.downcast_ref::<Exotic<LegacyPlatformObject>>() {
+        return Some(data.host().target.clone());
+    }
     match host_window(object) {
         Some(HostWindow::Proxy(target)) => target,
         Some(HostWindow::Location(wrapper)) => Some(wrapper),
@@ -159,12 +160,33 @@ fn set_proxy_data(proxy: &JsObject, held: &JsObject) {
     );
 }
 
-/// A proxy for `target` with the interface's handler, with the one property that finds the target again.
-pub(super) fn make_proxy(context: &mut Context, target: &JsObject, handler: &JsObject) -> JsObject {
-    // An interface that is checked like a window (`Location`) has no `Proxy`.
+/// The object that script sees for the ordinary wrapper `target`, whose interface has `handler` in the current world.
+/// The current realm is the wrapper's.
+pub(super) fn object_in_front(
+    context: &mut Context,
+    target: &JsObject,
+    handler: &JsObject,
+) -> JsObject {
+    // An interface that is checked like a window (`Location`) has another kind of handler.
     if let Some(object) = window_checked_object(context, handler, target) {
         return object;
     }
+    let operations = handler
+        .downcast_ref::<InterfaceOperations>()
+        .expect("`create_proxy_handler` made the handler")
+        .0;
+    Exotic::object(
+        None,
+        LegacyPlatformObject {
+            target: target.clone(),
+            realm: context.realm().clone(),
+            operations,
+        },
+    )
+}
+
+/// A `Proxy` for `target` with the traps of `handler`, with the one property that finds the target again.
+pub(super) fn make_proxy(context: &mut Context, target: &JsObject, handler: &JsObject) -> JsObject {
     let constructor = context.intrinsics().constructors().proxy().constructor();
     let proxy = constructor
         .construct(
@@ -177,7 +199,7 @@ pub(super) fn make_proxy(context: &mut Context, target: &JsObject, handler: &JsO
     proxy
 }
 
-/// The functions of `Reflect` that the traps hand a property to when it is not one of the interface's, taken
+/// The functions of `Reflect` that the traps of an observable array hand ordinary work to, taken
 /// when the world is made (`install_world`, before script runs in the realm, so that script cannot change them).
 #[derive(Clone, boa_gc::Trace, boa_gc::Finalize)]
 pub(super) struct Reflect {
@@ -206,63 +228,24 @@ impl Reflect {
     }
 }
 
-/// Makes the handler of an interface in the current world (the realm of `global`, which must be a world): an
-/// ordinary object with the eight traps as functions of the realm, kept by the world under the interface's
-/// prototype id, and what [`wrap`](super::wrap) gives each new object of the interface as the handler of its
-/// proxy. Call it with the interface's other objects (`create_interface`), before an object of the interface can
-/// be wrapped.
+/// Says that the objects of the interface `prototype_id` in the current world (the realm that is current, which must
+/// be one) have the indexed and named properties of `operations`: each that [`wrap`](super::wrap) makes after this
+/// is such an object. Call it with the interface's other objects (`create_interface`), before an object of the
+/// interface can be wrapped.
 ///
 /// # Panics
 /// If the realm is not a world.
 pub fn create_proxy_handler(
     cx: &mut impl ContextAccess,
     prototype_id: u16,
-    traps: &ProxyTraps,
-) -> JsObject {
-    let context = cx.boa_context();
-    let realm: Realm = context.realm().clone();
-    let handler = JsObject::with_null_proto();
-    let rows: [(JsString, usize, NativeFunctionPointer); 8] = [
-        (js_string!("get"), 3, traps.get),
-        (js_string!("set"), 4, traps.set),
-        (js_string!("has"), 2, traps.has),
-        (
-            js_string!("getOwnPropertyDescriptor"),
-            2,
-            traps.get_own_property_descriptor,
-        ),
-        (js_string!("defineProperty"), 3, traps.define_property),
-        (js_string!("deleteProperty"), 2, traps.delete_property),
-        (js_string!("ownKeys"), 1, traps.own_keys),
-        (js_string!("preventExtensions"), 1, traps.prevent_extensions),
-    ];
-    for (name, length, function) in rows {
-        let function = FunctionObjectBuilder::new(&realm, NativeFunction::from_fn_ptr(function))
-            .length(length)
-            .build();
-        handler
-            .create_data_property_or_throw(name, function, context)
-            .expect("a new object takes properties");
-    }
-    set_world_proxy_handler(context, prototype_id, &handler);
-    handler
+    operations: &'static ProxyOperations,
+) {
+    let handler =
+        JsObject::from_proto_and_data(None::<JsObject>, InterfaceOperations(operations)).upcast();
+    set_world_proxy_handler(cx, prototype_id, &handler);
 }
 
 // --- Keys and the properties that the interface has -------------------------------------------
-
-/// The key of a trap's argument.
-fn key_of(args: &[JsValue], context: &mut Context) -> JsResult<PropertyKey> {
-    args.get(1)
-        .cloned()
-        .unwrap_or_default()
-        .to_property_key(context)
-}
-
-fn target_of(args: &[JsValue]) -> JsObject {
-    args.first()
-        .and_then(JsValue::as_object)
-        .expect("the target of a trap is an object")
-}
 
 /// The key as the value that `Reflect` takes (an index is its decimal string, as a key of ECMAScript is).
 pub(super) fn key_value(key: &PropertyKey) -> JsValue {
@@ -374,286 +357,293 @@ pub(super) fn reflect_of(context: &mut Context) -> Reflect {
     let host = context.realm().host_defined();
     let world = host
         .get::<WorldData>()
-        .expect("a proxy trap runs in a world's realm");
+        .expect("a trap of an observable array runs in a world's realm");
     world.reflect()
 }
 
-// --- The traps ---------------------------------------------------------------------------------
+// --- The internal methods ----------------------------------------------------------------------
 
-/// `[[Get]]` of a legacy platform object: the interface's property for an index or a name, and otherwise what
-/// the ordinary object does (the target's own properties, then the prototype chain, with the proxy as the
-/// receiver of a getter).
-///
-/// # Errors
-/// What a getter of the interface throws.
-pub fn get(args: &[JsValue], context: &mut Context, ops: &ProxyOperations) -> JsResult<JsValue> {
-    let target = target_of(args);
-    let key = key_of(args, context)?;
-    if let Some((value, _)) = interface_property(context, &target, &key, ops)? {
-        return Ok(value);
-    }
-    let receiver = args.get(2).cloned().unwrap_or_default();
-    let reflect = reflect_of(context);
-    reflect.get.call(
-        &JsValue::undefined(),
-        &[target.into(), key_value(&key), receiver],
-        context,
-    )
-}
-
-/// `[[GetOwnProperty]]`: a data property for the interface's index or name (configurable; enumerable, except
-/// that a name of an interface with `[LegacyUnenumerableNamedProperties]` is not; writable if there is a
-/// setter), and otherwise the target's own property.
-///
-/// # Errors
-/// What a getter of the interface throws.
-pub fn get_own_property_descriptor(
-    args: &[JsValue],
+/// Runs `method` with the target of `object` and the operations of its interface, in the realm of `object`. No borrow
+/// of the object is held meanwhile: the operations can run script.
+fn with_object<R>(
+    object: &JsObject,
     context: &mut Context,
-    ops: &ProxyOperations,
-) -> JsResult<JsValue> {
-    let target = target_of(args);
-    let key = key_of(args, context)?;
-    if let Some((value, kind)) = interface_property(context, &target, &key, ops)? {
-        let descriptor = PropertyDescriptor::builder()
-            .value(value)
-            .writable(writable(kind, ops))
-            .enumerable(kind == Kind::Indexed || !ops.unenumerable_named_properties)
-            .configurable(true)
-            .build();
-        return Ok(descriptor_object(context, &descriptor).into());
-    }
-    let own = target.borrow().properties().get(&key);
-    Ok(match own {
-        Some(descriptor) => descriptor_object(context, &descriptor).into(),
-        None => JsValue::undefined(),
-    })
+    method: impl FnOnce(&mut Context, &JsObject, &ProxyOperations) -> JsResult<R>,
+) -> JsResult<R> {
+    let (target, operations, other_realm) = {
+        let data = object
+            .downcast_ref::<Exotic<LegacyPlatformObject>>()
+            .expect("the methods are those of an object with this data");
+        let data = data.host();
+        let other_realm = (*context.realm() != data.realm).then(|| data.realm.clone());
+        (data.target.clone(), data.operations, other_realm)
+    };
+    let Some(realm) = other_realm else {
+        return method(context, &target, operations);
+    };
+    let asking = context.enter_realm(realm);
+    let result = method(context, &target, operations).map_err(|error| {
+        // An error of the engine becomes an object where it is caught, of the realm there. This one is of the realm
+        // that it was thrown in.
+        if error.as_native().is_none() {
+            return error;
+        }
+        match error.into_opaque(context) {
+            Ok(value) => JsError::from_opaque(value),
+            Err(error) => error,
+        }
+    });
+    context.enter_realm(asking);
+    result
 }
 
 /// `[[HasProperty]]`: the object's own and inherited properties, and the interface's index or name.
-///
-/// # Errors
-/// What a getter of the interface throws.
-pub fn has(args: &[JsValue], context: &mut Context, ops: &ProxyOperations) -> JsResult<JsValue> {
-    let target = target_of(args);
-    let key = key_of(args, context)?;
-    if let (PropertyKey::Index(index), Some(getter)) = (&key, ops.indexed_getter) {
-        if getter(context, &target, index.get())?.is_some() {
-            return Ok(true.into());
-        }
-        // An index that the getter does not support can still be on the prototype chain, but is not a name.
-        return Ok(target.has_property(key, context)?.into());
-    }
-    if target.has_property(key.clone(), context)? {
-        return Ok(true.into());
-    }
-    if let (Some(getter), Some(name)) = (ops.named_getter, name_of(&key, ops)) {
-        // Not on the object and not on its chain, so only the visibility of the override is left to ask.
-        if ops.override_builtins || named_property_visible(context, &target, &key, ops)? {
-            return Ok(getter(context, &target, &name)?.is_some().into());
-        }
-    }
-    Ok(false.into())
-}
-
-/// `[[Set]]`: the setters of the interface when the receiver is the object itself, and otherwise the ordinary
-/// algorithm. A property that the interface gives and that cannot be set (no setter) is refused.
-///
-/// # Errors
-/// What a setter of the interface throws.
-pub fn set(args: &[JsValue], context: &mut Context, ops: &ProxyOperations) -> JsResult<JsValue> {
-    let target = target_of(args);
-    let key = key_of(args, context)?;
-    let value = args.get(2).cloned().unwrap_or_default();
-    let receiver = args.get(3).cloned().unwrap_or_default();
-    let same_object = receiver
-        .as_object()
-        .and_then(|receiver| proxy_target(&receiver))
-        .is_some_and(|found| JsObject::equals(&found, &target));
-    if same_object {
-        if let (PropertyKey::Index(index), Some(setter)) = (&key, ops.indexed_setter) {
-            setter(context, &target, index.get(), &value)?;
-            return Ok(true.into());
-        }
-        if let (Some(setter), Some(name)) = (ops.named_setter, name_of(&key, ops)) {
-            setter(context, &target, &name, &value)?;
-            return Ok(true.into());
-        }
-    }
-    if let Some((_, kind)) = interface_property(context, &target, &key, ops)? {
-        // An own data property: not writable without a setter. With one, and a receiver that is another object,
-        // the ordinary algorithm creates the property on the receiver.
-        if !writable(kind, ops) {
-            return Ok(false.into());
-        }
-        return Ok(match receiver.as_object() {
-            Some(receiver) => receiver.create_data_property(key, value, context)?,
-            None => false,
-        }
-        .into());
-    }
-    let reflect = reflect_of(context);
-    reflect.set.call(
-        &JsValue::undefined(),
-        &[target.into(), key_value(&key), value, receiver],
-        context,
-    )
-}
-
-/// `[[DefineOwnProperty]]`: for an index that the interface has a getter for, the indexed setter is called with
-/// the value of a data descriptor, and a descriptor of another kind, or no setter, refuses; for a name, the
-/// named setter, or a refusal if the name is supported and there is none; anything else is defined on the target.
-///
-/// # Errors
-/// What a setter of the interface throws.
-pub fn define_property(
-    args: &[JsValue],
-    context: &mut Context,
-    ops: &ProxyOperations,
-) -> JsResult<JsValue> {
-    let target = target_of(args);
-    let key = key_of(args, context)?;
-    let descriptor = args.get(2).cloned().unwrap_or_default();
-    let descriptor_object = descriptor.as_object();
-    let is_data = |context: &mut Context| -> JsResult<bool> {
-        match &descriptor_object {
-            Some(object) => Ok(!(object.has_property(js_string!("get"), context)? ||
-                object.has_property(js_string!("set"), context)?)),
-            None => Ok(true),
-        }
-    };
-    let value_of = |context: &mut Context| -> JsResult<JsValue> {
-        match &descriptor_object {
-            Some(object) => object.get(js_string!("value"), context),
-            None => Ok(JsValue::undefined()),
-        }
-    };
-    if let (PropertyKey::Index(index), Some(_)) = (&key, ops.indexed_getter) {
-        let Some(setter) = ops.indexed_setter else {
-            return Ok(false.into());
-        };
-        if !is_data(context)? {
-            return Ok(false.into());
-        }
-        let value = value_of(context)?;
-        setter(context, &target, index.get(), &value)?;
-        return Ok(true.into());
-    }
-    if let (Some(getter), Some(name)) = (ops.named_getter, name_of(&key, ops)) {
-        // The object's own properties keep their names unless the interface overrides built-ins.
-        if ops.override_builtins || !target.has_own_property(key.clone(), context)? {
-            let supported = getter(context, &target, &name)?.is_some();
-            let Some(setter) = ops.named_setter else {
-                if supported {
-                    return Ok(false.into());
-                }
-                return forward_define(args, context, &target, &key, descriptor);
-            };
-            if !is_data(context)? {
-                return Ok(false.into());
-            }
-            let value = value_of(context)?;
-            setter(context, &target, &name, &value)?;
-            return Ok(true.into());
-        }
-    }
-    forward_define(args, context, &target, &key, descriptor)
-}
-
-fn forward_define(
-    _args: &[JsValue],
+fn has(
     context: &mut Context,
     target: &JsObject,
     key: &PropertyKey,
-    descriptor: JsValue,
-) -> JsResult<JsValue> {
-    let reflect = reflect_of(context);
-    reflect.define_property.call(
-        &JsValue::undefined(),
-        &[target.clone().into(), key_value(key), descriptor],
-        context,
-    )
-}
-
-/// `[[Delete]]`: a supported index (no indexed deleter: refused), a visible name (the named deleter, or refused
-/// without one), and otherwise the target's own property, if it is configurable.
-///
-/// # Errors
-/// What a deleter of the interface throws.
-pub fn delete_property(
-    args: &[JsValue],
-    context: &mut Context,
     ops: &ProxyOperations,
-) -> JsResult<JsValue> {
-    let target = target_of(args);
-    let key = key_of(args, context)?;
-    if let (PropertyKey::Index(index), Some(getter)) = (&key, ops.indexed_getter) {
-        return Ok(getter(context, &target, index.get())?.is_none().into());
+) -> JsResult<bool> {
+    if let (PropertyKey::Index(index), Some(getter)) = (key, ops.indexed_getter) {
+        // An index that the getter does not support can still be on the prototype chain, but is not a name.
+        return Ok(getter(context, target, index.get())?.is_some() ||
+            host::has_property(target, key, context)?);
     }
-    if let (Some(getter), Some(name)) = (ops.named_getter, name_of(&key, ops)) &&
-        named_property_visible(context, &target, &key, ops)? &&
-        getter(context, &target, &name)?.is_some()
-    {
-        let Some(deleter) = ops.named_deleter else {
-            return Ok(false.into());
-        };
-        deleter(context, &target, &name)?;
-        return Ok(true.into());
+    if host::has_property(target, key, context)? {
+        return Ok(true);
     }
-    let reflect = reflect_of(context);
-    reflect.delete_property.call(
-        &JsValue::undefined(),
-        &[target.into(), key_value(&key)],
-        context,
-    )
-}
-
-/// `[[OwnPropertyKeys]]`: the indices, ascending, then the visible supported names, then the target's own keys
-/// (the unforgeable members and what script put on the object).
-///
-/// # Errors
-/// What `length` or the supported names throw.
-pub fn own_keys(
-    args: &[JsValue],
-    context: &mut Context,
-    ops: &ProxyOperations,
-) -> JsResult<JsValue> {
-    let target = target_of(args);
-    let mut keys: Vec<JsValue> = Vec::new();
-    if let (Some(_), Some(length)) = (ops.indexed_getter, ops.length) {
-        for index in 0..length(context, &target)? {
-            keys.push(JsString::from(index.to_string()).into());
+    if let (Some(getter), Some(name)) = (ops.named_getter, name_of(key, ops)) {
+        // Not on the object and not on its chain, so only the visibility of the override is left to ask.
+        if ops.override_builtins || named_property_visible(context, target, key, ops)? {
+            return Ok(getter(context, target, &name)?.is_some());
         }
     }
-    let mut seen: HashSet<JsString> = HashSet::new();
-    if let (Some(_), Some(names)) = (ops.named_getter, ops.supported_names) {
-        for name in names(context, &target)? {
-            let key = PropertyKey::from(name.clone());
-            // An index is not a name of an interface that has an indexed getter, and a name is listed once.
-            if (matches!(key, PropertyKey::Index(_)) && ops.indexed_getter.is_some()) ||
-                !seen.insert(name.clone()) ||
-                !named_property_visible(context, &target, &key, ops)?
-            {
-                continue;
+    Ok(false)
+}
+
+/// The value that a descriptor gives a property with a setter of the interface, or `None` for an accessor, which
+/// such a property cannot be.
+fn data_value(descriptor: &PropertyDescriptor) -> Option<JsValue> {
+    if descriptor.get().is_some() || descriptor.set().is_some() {
+        return None;
+    }
+    Some(descriptor.value().cloned().unwrap_or_default())
+}
+
+impl HostExotic for LegacyPlatformObject {
+    fn get_prototype_of(object: &JsObject, context: &mut Context) -> JsResult<Option<JsObject>> {
+        with_object(object, context, |context, target, _| {
+            host::get_prototype_of(target, context)
+        })
+    }
+
+    fn set_prototype_of(
+        object: &JsObject,
+        prototype: Option<JsObject>,
+        context: &mut Context,
+    ) -> JsResult<bool> {
+        with_object(object, context, |context, target, _| {
+            host::set_prototype_of(target, prototype, context)
+        })
+    }
+
+    fn is_extensible(object: &JsObject, context: &mut Context) -> JsResult<bool> {
+        with_object(object, context, |context, target, _| {
+            host::is_extensible(target, context)
+        })
+    }
+
+    /// Always `false`, so that `Object.preventExtensions`, `Object.seal` and `Object.freeze` throw a `TypeError`, as
+    /// WebIDL says.
+    fn prevent_extensions(_: &JsObject, _: &mut Context) -> JsResult<bool> {
+        Ok(false)
+    }
+
+    /// A data property for the interface's index or name (configurable; enumerable, except that a name of an
+    /// interface with `[LegacyUnenumerableNamedProperties]` is not; writable if there is a setter), and otherwise the
+    /// target's own property.
+    fn get_own_property(
+        object: &JsObject,
+        key: &PropertyKey,
+        context: &mut Context,
+    ) -> JsResult<Option<PropertyDescriptor>> {
+        with_object(object, context, |context, target, ops| {
+            if let Some((value, kind)) = interface_property(context, target, key, ops)? {
+                let descriptor = PropertyDescriptor::builder()
+                    .value(value)
+                    .writable(writable(kind, ops))
+                    .enumerable(kind == Kind::Indexed || !ops.unenumerable_named_properties)
+                    .configurable(true)
+                    .build();
+                return Ok(Some(descriptor));
             }
-            keys.push(name.into());
-        }
+            host::get_own_property(target, key, context)
+        })
     }
-    for key in target.own_property_keys(context)? {
-        keys.push(key_value(&key));
-    }
-    Ok(JsArray::from_iter(keys, context).into())
-}
 
-/// `[[PreventExtensions]]`: always `false`, so that `Object.preventExtensions`, `Object.seal` and
-/// `Object.freeze` throw `TypeError` on one of these objects, as WebIDL says.
-///
-/// # Errors
-/// None.
-pub fn prevent_extensions(
-    _args: &[JsValue],
-    _context: &mut Context,
-    _ops: &ProxyOperations,
-) -> JsResult<JsValue> {
-    Ok(false.into())
+    /// For an index that the interface has a getter for, the indexed setter is called with the value of a data
+    /// descriptor, and a descriptor of another kind, or no setter, refuses; for a name, the named setter, or a
+    /// refusal if the name is supported and there is none; anything else is defined on the target.
+    fn define_own_property(
+        object: &JsObject,
+        key: &PropertyKey,
+        descriptor: PropertyDescriptor,
+        context: &mut Context,
+    ) -> JsResult<bool> {
+        with_object(object, context, |context, target, ops| {
+            if let (PropertyKey::Index(index), Some(_)) = (key, ops.indexed_getter) {
+                let (Some(setter), Some(value)) = (ops.indexed_setter, data_value(&descriptor))
+                else {
+                    return Ok(false);
+                };
+                setter(context, target, index.get(), &value)?;
+                return Ok(true);
+            }
+            if let (Some(getter), Some(name)) = (ops.named_getter, name_of(key, ops)) &&
+                // The object's own properties keep their names unless the interface overrides built-ins.
+                (ops.override_builtins || !target.has_own_property(key.clone(), context)?)
+            {
+                let supported = getter(context, target, &name)?.is_some();
+                if let Some(setter) = ops.named_setter {
+                    let Some(value) = data_value(&descriptor) else {
+                        return Ok(false);
+                    };
+                    setter(context, target, &name, &value)?;
+                    return Ok(true);
+                }
+                if supported {
+                    return Ok(false);
+                }
+            }
+            host::define_own_property(target, key, descriptor, context)
+        })
+    }
+
+    fn has_property(object: &JsObject, key: &PropertyKey, context: &mut Context) -> JsResult<bool> {
+        with_object(object, context, |context, target, ops| {
+            has(context, target, key, ops)
+        })
+    }
+
+    /// The interface's property for an index or a name, and otherwise what the ordinary object does (the target's own
+    /// properties, then the prototype chain, with `receiver` as the `this` of a getter).
+    fn get(
+        object: &JsObject,
+        key: &PropertyKey,
+        receiver: JsValue,
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
+        with_object(
+            object,
+            context,
+            |context, target, ops| match interface_property(context, target, key, ops)? {
+                Some((value, _)) => Ok(value),
+                None => host::get(target, key, receiver, context),
+            },
+        )
+    }
+
+    /// `has_property` and `get` in one, which asks the interface's getter once for what it supports.
+    fn try_get(
+        object: &JsObject,
+        key: &PropertyKey,
+        receiver: JsValue,
+        context: &mut Context,
+    ) -> JsResult<Option<JsValue>> {
+        with_object(object, context, |context, target, ops| {
+            if let Some((value, _)) = interface_property(context, target, key, ops)? {
+                return Ok(Some(value));
+            }
+            if !host::has_property(target, key, context)? {
+                return Ok(None);
+            }
+            host::get(target, key, receiver, context).map(Some)
+        })
+    }
+
+    /// The setters of the interface when the receiver is the object itself, and otherwise the ordinary algorithm. A
+    /// property that the interface gives and that cannot be set (no setter) is refused.
+    fn set(
+        object: &JsObject,
+        key: PropertyKey,
+        value: JsValue,
+        receiver: JsValue,
+        context: &mut Context,
+    ) -> JsResult<bool> {
+        let same_object = receiver
+            .as_object()
+            .is_some_and(|receiver| JsObject::equals(&receiver, object));
+        with_object(object, context, |context, target, ops| {
+            if same_object {
+                if let (PropertyKey::Index(index), Some(setter)) = (&key, ops.indexed_setter) {
+                    setter(context, target, index.get(), &value)?;
+                    return Ok(true);
+                }
+                if let (Some(setter), Some(name)) = (ops.named_setter, name_of(&key, ops)) {
+                    setter(context, target, &name, &value)?;
+                    return Ok(true);
+                }
+            }
+            if let Some((_, kind)) = interface_property(context, target, &key, ops)? {
+                // An own data property: not writable without a setter. With one, and a receiver that is another
+                // object, the ordinary algorithm creates the property on the receiver.
+                if !writable(kind, ops) {
+                    return Ok(false);
+                }
+                return match receiver.as_object() {
+                    Some(receiver) => receiver.create_data_property(key, value, context),
+                    None => Ok(false),
+                };
+            }
+            host::set(target, key, value, receiver, context)
+        })
+    }
+
+    /// A supported index (no indexed deleter: refused), a visible name (the named deleter, or refused without one),
+    /// and otherwise the target's own property, if it is configurable.
+    fn delete(object: &JsObject, key: &PropertyKey, context: &mut Context) -> JsResult<bool> {
+        with_object(object, context, |context, target, ops| {
+            if let (PropertyKey::Index(index), Some(getter)) = (key, ops.indexed_getter) {
+                return Ok(getter(context, target, index.get())?.is_none());
+            }
+            if let (Some(getter), Some(name)) = (ops.named_getter, name_of(key, ops)) &&
+                named_property_visible(context, target, key, ops)? &&
+                getter(context, target, &name)?.is_some()
+            {
+                let Some(deleter) = ops.named_deleter else {
+                    return Ok(false);
+                };
+                deleter(context, target, &name)?;
+                return Ok(true);
+            }
+            host::delete(target, key, context)
+        })
+    }
+
+    /// The indices, ascending, then the visible supported names, then the target's own keys (the unforgeable members
+    /// and what script put on the object).
+    fn own_property_keys(object: &JsObject, context: &mut Context) -> JsResult<Vec<PropertyKey>> {
+        with_object(object, context, |context, target, ops| {
+            let mut keys: Vec<PropertyKey> = Vec::new();
+            if let (Some(_), Some(length)) = (ops.indexed_getter, ops.length) {
+                keys.extend((0..length(context, target)?).map(PropertyKey::from));
+            }
+            let mut seen: HashSet<JsString> = HashSet::new();
+            if let (Some(_), Some(names)) = (ops.named_getter, ops.supported_names) {
+                for name in names(context, target)? {
+                    let key = PropertyKey::from(name.clone());
+                    // An index is not a name of an interface that has an indexed getter, and a name is listed once.
+                    if (matches!(key, PropertyKey::Index(_)) && ops.indexed_getter.is_some()) ||
+                        !seen.insert(name) ||
+                        !named_property_visible(context, target, &key, ops)?
+                    {
+                        continue;
+                    }
+                    keys.push(key);
+                }
+            }
+            keys.extend(host::own_property_keys(target, context)?);
+            Ok(keys)
+        })
+    }
 }

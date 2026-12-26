@@ -1781,17 +1781,6 @@ def has_proxy_glue(descriptor: Descriptor) -> bool:
     return bool(descriptor.proxy) and not descriptor.isMaybeCrossOriginObject()
 
 
-TRAP_NAMES = (
-    "get",
-    "set",
-    "has",
-    "get_own_property_descriptor",
-    "define_property",
-    "delete_property",
-    "own_keys",
-    "prevent_extensions",
-)
-
 CONTEXT = "js::dom::interface::Context"
 JS_OBJECT = "js::dom::interface::JsObject"
 JS_VALUE = "js::dom::interface::JsValue"
@@ -1803,11 +1792,10 @@ class BoaProxy:
     """The indexed and named properties of an interface (issue 20, decision D6): for each of the getter, setter and
     deleter that the interface declares, a function over the interface's own operation (the call and the
     conversions are `CGProxySpecialOperation`'s text, which SpiderMonkey's traps use, less what is the engine's:
-    the unwrapping of the proxy and the name read from the `jsid`), `BindingTables::<D>::PROXY`, the table of them
-    that `js::dom::proxy` reads, and the eight traps, each a call of the library's function of the same name with
-    that table (`BindingTables::<D>::PROXY_TRAPS`, which `CreateInterfaceObjects` makes the handler from).
+    the unwrapping of the proxy and the name read from the `jsid`), and `BindingTables::<D>::PROXY`, the table of
+    them that `js::dom::proxy` reads, which `CreateInterfaceObjects` gives to the realm.
 
-    What the traps do (the order of keys, `[LegacyOverrideBuiltIns]`, `[LegacyUnenumerableNamedProperties]`, the
+    What the object does with them (the order of keys, `[LegacyOverrideBuiltIns]`, `[LegacyUnenumerableNamedProperties]`, the
     expando object) is the library's, written once (`preck/js/src/boa/dom/proxy.rs`)."""
 
     def __init__(self, descriptor: Descriptor) -> None:
@@ -1948,20 +1936,10 @@ class BoaProxy:
                 f"    }})\n"
                 f"}}\n"
             )
-        for trap in TRAP_NAMES:
-            functions.append(
-                f"fn proxy_{trap}<D: DomTypes>(\n"
-                f"    _this: &{JS_VALUE},\n"
-                f"    args: &[{JS_VALUE}],\n"
-                f"    context: &mut {CONTEXT},\n"
-                f") -> {JS_RESULT}<{JS_VALUE}> {{\n"
-                f"    js::dom::proxy::{trap}(args, context, BindingTables::<D>::PROXY)\n"
-                f"}}\n"
-            )
         return functions
 
     def tables(self) -> list[str]:
-        """The two associated constants of `BindingTables`: the operations, and the traps."""
+        """The associated constant of `BindingTables` that holds the operations."""
         descriptor = self.descriptor
         operations = descriptor.operations
         interface = descriptor.interface
@@ -1982,17 +1960,12 @@ class BoaProxy:
             + "            override_builtins: "
             + f"{'true' if descriptor.overridesBuiltins() else 'false'},\n"
         )
-        traps_text = "".join(f"            {trap}: proxy_{trap}::<D>,\n" for trap in TRAP_NAMES)
         return [
             "    /// The indexed and named properties of the interface, as `js::dom::proxy` reads them (issue 20): the\n"
             "    /// operations, the length, the supported names, and the two extended attributes that change what the\n"
-            "    /// traps do.\n"
+            "    /// object's internal methods do.\n"
             "    pub const PROXY: &'static js::dom::proxy::ProxyOperations = &js::dom::proxy::ProxyOperations {\n"
             f"{operations_text}"
-            "    };\n",
-            "    /// The traps of the proxy (`create_proxy_handler` makes the interface's handler from them in each realm).\n"
-            "    pub const PROXY_TRAPS: &'static js::dom::proxy::ProxyTraps = &js::dom::proxy::ProxyTraps {\n"
-            f"{traps_text}"
             "    };\n",
         ]
 
@@ -2502,13 +2475,13 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "    );\n"
             )
         if has_proxy_glue(descriptor):
-            # The handler of the interface's proxies in this realm: `wrap` makes a proxy around the wrapper of an
-            # object of the interface when the world has one (issue 20).
+            # What the interface's objects are made with in this realm: `wrap` puts an object with indexed and named
+            # properties in front of the wrapper when the world has one (issue 20).
             holder += (
                 "    create_proxy_handler(\n"
                 "        cx,\n"
                 f"        PrototypeList::ID::{name},\n"
-                "        BindingTables::<D>::PROXY_TRAPS,\n"
+                "        BindingTables::<D>::PROXY,\n"
                 "    );\n"
             )
         if has_entry_points(descriptor) and not descriptor.isGlobal() and any(written_unforgeable_members(descriptor)):

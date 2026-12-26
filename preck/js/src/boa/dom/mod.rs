@@ -153,6 +153,7 @@ pub use self::inherit::{DomStruct, Inherits};
 pub use self::live::{live_objects, live_wrappers};
 pub use self::mutable::{DomOnceCell, MutDom, MutNullableDom, UnrootedDom};
 pub use self::named_properties::{WindowNamedGetter, new_named_properties_object};
+pub(crate) use self::proxy::is_legacy_platform_object;
 pub use self::reflector::{
     AssociatedMemory, AssociatedMemorySize, DomObject, HasPrototype, PAGE_WORLD,
     PrototypeInitializer, Reflector, ReflectorBase, rooted_heap_handle,
