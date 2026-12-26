@@ -1450,10 +1450,17 @@ pub fn lock_down_content_processes() {
 
 /// The engine's options.
 fn options() -> Opts {
+    // No line of the engine's log unless it is asked for: the log is for developers, and
+    // private windows need this above all (issue #2023).
+    let quiet_log = std::env::var_os("RUST_LOG").is_none();
     let Some(program) = CONTENT_PROCESSES.get() else {
-        return Opts::default();
+        return Opts {
+            quiet_log,
+            ..Opts::default()
+        };
     };
     Opts {
+        quiet_log,
         multiprocess: true,
         content_process_program: program.clone(),
         // The default ends the whole program when the process of a page is lost. Without it the

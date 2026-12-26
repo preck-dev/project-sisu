@@ -1463,8 +1463,7 @@ impl Servo {
 
     pub fn setup_logging(&self) {
         let constellation_chan = self.0.constellation_proxy.sender();
-        let env = env_logger::Env::default();
-        let env_logger = EnvLoggerBuilder::from_env(env).build();
+        let env_logger = env_logger();
         let con_logger = FromEmbedderLogger::new(constellation_chan);
 
         let filter = max(env_logger.filter(), con_logger.filter());
@@ -1703,6 +1702,26 @@ fn create_constellation(
     );
 }
 
+/// The logger that writes to the error output, as `RUST_LOG` says. With `Opts::quiet_log` it
+/// writes nothing.
+fn env_logger() -> env_logger::Logger {
+    let mut builder = EnvLoggerBuilder::from_env(env_logger::Env::default());
+    if opts::get().quiet_log {
+        builder.filter_level(log::LevelFilter::Off);
+    }
+    builder.build()
+}
+
+/// Makes `env_logger()` the logger of a process that has none yet.
+#[cfg(feature = "multiprocess")]
+fn init_env_logger() {
+    let logger = env_logger();
+    let filter = logger.filter();
+    if log::set_boxed_logger(Box::new(logger)).is_ok() {
+        log::set_max_level(filter);
+    }
+}
+
 // A logger that logs to two downstream loggers.
 // This should probably be in the log crate.
 struct BothLogger<Log1, Log2>(Log1, Log2);
@@ -1730,8 +1749,7 @@ where
 #[cfg(feature = "multiprocess")]
 fn set_logger(script_to_constellation_sender: ScriptToConstellationSender) {
     let con_logger = FromScriptLogger::new(script_to_constellation_sender);
-    let env = env_logger::Env::default();
-    let env_logger = EnvLoggerBuilder::from_env(env).build();
+    let env_logger = env_logger();
 
     let filter = max(env_logger.filter(), con_logger.filter());
     let logger = BothLogger(env_logger, con_logger);
@@ -1858,7 +1876,7 @@ impl Lockdown for LoadThenLock {
 /// Serve the players of one content process until it closes the channel.
 #[cfg(feature = "multiprocess")]
 fn run_media_process(content: MediaProcessContent) {
-    let _ = env_logger::try_init();
+    init_env_logger();
     #[cfg(all(
         feature = "media-gstreamer",
         target_os = "linux",
@@ -1962,7 +1980,7 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
         },
         UnprivilegedContent::ServiceWorker(content) => {
             // As for shared workers below.
-            let _ = env_logger::try_init();
+            init_env_logger();
             // Without the join, this process would end as soon as the manager's thread started.
             content
                 .start::<ServiceWorkerManager>(Arc::new(ImageCacheFactoryImpl::new(
@@ -1976,7 +1994,7 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
         UnprivilegedContent::SharedWorker(content) => {
             // What the workers log goes to the error output of this process. No page's script
             // thread is here, through which it could go to the first process.
-            let _ = env_logger::try_init();
+            init_env_logger();
             // A shared worker manager is given no media process.
             init_media_in_content_process(None);
             content
