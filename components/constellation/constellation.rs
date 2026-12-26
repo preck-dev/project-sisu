@@ -1922,7 +1922,7 @@ where
                 self.pipelines
                     .values()
                     .filter(|pipeline| {
-                        pipeline.url().origin() == origin &&
+                        pipeline.origin() == origin &&
                             pipeline.event_loop.is_private() == is_private &&
                             !pipeline
                                 .event_loop
@@ -1973,7 +1973,7 @@ where
                 self.pipelines
                     .values()
                     .filter(|pipeline| {
-                        pipeline.url().origin() == origin &&
+                        pipeline.origin() == origin &&
                             pipeline.event_loop.is_private() == is_private &&
                             !pipeline
                                 .event_loop
@@ -3067,10 +3067,7 @@ where
         origin: &ImmutableOrigin,
     ) -> Result<bool, ()> {
         let (pipeline_origin, is_private) = match self.pipelines.get(pipeline_id) {
-            Some(pipeline) => (
-                pipeline.load_data.url.origin(),
-                pipeline.event_loop.is_private(),
-            ),
+            Some(pipeline) => (pipeline.origin(), pipeline.event_loop.is_private()),
             None => {
                 warn!("Received message from closed or unknown pipeline.");
                 return Err(());
@@ -4299,7 +4296,7 @@ where
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return;
         };
-        let current = (pipeline.url().origin(), pipeline.event_loop.is_private());
+        let current = (pipeline.origin(), pipeline.event_loop.is_private());
         if let Some(manager) =
             self.service_workers_pending_update
                 .done(&current, worker_id, pipeline_id)
