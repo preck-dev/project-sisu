@@ -81,8 +81,23 @@ case $JOB_PART in
     tree after "$young"
     t262 after
     change checked checked
+    git clone -q "$top/checked" "$top/always"
+    git -C "$top/always" checkout -q -B t262
     change checked random 19421227
     t262 checked
+    # A checked collection at every allocation is slow, so only what is about weak things, for ten minutes each.
+    change always always
+    (
+        cd "$top/always" || exit 1
+        CARGO_TARGET_DIR="$top/target-always" cargo build --release -p boa_tester --no-default-features \
+            --features annex-b,boa_engine/xsum,boa_engine/intl_bundled > "$JOB_RESULTS/build-always.log" 2>&1 || { tail -30 "$JOB_RESULTS/build-always.log"; exit 1; }
+        cd "$top/t262-checked/boa" || exit 1
+        for suite in WeakRef FinalizationRegistry; do
+            timeout 600 "$top/target-always/release/boa_tester" run -v -s "test/built-ins/$suite" > "$JOB_RESULTS/always-$suite.log" 2>&1
+            echo "every allocation, checked, $suite: exit $?"
+            grep -a -E '^(Passed|Failed)|panicked at|would free|made a handle|would keep|count left' "$JOB_RESULTS/always-$suite.log" | sort | uniq -c | head
+        done
+    )
     ;;
 3)
     export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
