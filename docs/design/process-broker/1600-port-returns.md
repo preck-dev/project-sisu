@@ -12,16 +12,16 @@ has gone on meanwhile.
 
 The first process now keeps, for as long as the answer is out, which router it sent them to. An
 answer from any other router, or about a port for which no answer is out, is refused and leaves the
-port as it is. The refusal is counted, but it is not one of those that end a process (check 50):
-the messages that are not held yet (below) can change a port's record, so that an honest process's
-answer is refused through nothing that it did. It is to count towards that once they are held. An answer about a port that no longer exists is ignored, not counted.
+port as it is. The refusal is one of those that end a process (check 50): every message that
+changes a port's record is held to its sender ([check 65](1600-port-holders.md)). It counts
+against the process that was given the router's namespace. An answer about a port that no longer exists is ignored, not counted.
 A global always names the router that the messages came to, also when it manages no port any more.
 
-**Not covered here:** who may ask to take a port ([check 65](1600-port-holders.md)), and the other
-messages that name a port.
+**Not covered here:** who may ask to take a port, and the other messages that name a port: see
+[check 65](1600-port-holders.md).
 
 Code: `components/constellation/port_transfer.rs`. Tests: its unit tests (the rule, and that a
-refusal does not end the process), and
+refusal counts towards ending the process), and
 `components/servo/tests/multiprocess/port_returns.rs` (honest pages that send a port on before the
 messages for it have arrived).
 

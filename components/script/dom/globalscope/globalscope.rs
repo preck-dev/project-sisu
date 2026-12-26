@@ -873,6 +873,20 @@ impl GlobalScope {
         // Fire an event named close at otherPort.
         dom_port.upcast().fire_event(cx, atom!("close"));
 
+        self.finish_disentanglement(port_id);
+    }
+
+    /// Tell the constellation that the disentanglement of `port_id` is done, unless the
+    /// `close` handler has sent the port on: then it is no longer this global's to name.
+    fn finish_disentanglement(&self, port_id: MessagePortId) {
+        let is_still_here = matches!(
+            &*self.message_port_state.borrow(),
+            MessagePortState::Managed(_, message_ports)
+                if message_ports.get(&port_id).is_some_and(|port| !port.pending)
+        );
+        if !is_still_here {
+            return;
+        }
         let res = self.script_to_constellation_chan().send(
             ScriptToConstellationMessage::DisentanglePorts(port_id, None),
         );
@@ -1001,6 +1015,11 @@ impl GlobalScope {
             // because the streams spec seems to disentangle ports that are disentangled already.
             return;
         };
+
+        // The port has been sent on: its entanglement went with it, and is not this global's to end.
+        if !self.is_managing_port(initiator_port) {
+            return;
+        }
 
         // Disentangle initiatorPort and otherPort, so that they are no longer entangled or associated with each other.
         // Note: this is done in part here, and in part at the constellation(if otherPort is in another global).
@@ -1138,12 +1157,7 @@ impl GlobalScope {
                 // Fire an event named close at otherPort.
                 dom_port.upcast().fire_event(cx, atom!("close"));
 
-                let res = self.script_to_constellation_chan().send(
-                    ScriptToConstellationMessage::DisentanglePorts(*port_id, None),
-                );
-                if res.is_err() {
-                    warn!("Sending DisentanglePorts failed");
-                }
+                self.finish_disentanglement(*port_id);
             }
         }
     }
