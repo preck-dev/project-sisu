@@ -104,6 +104,39 @@ pub fn compile_module(
     Ok(CompiledModule(module))
 }
 
+/// `ParseJSONModule(source)`: a record whose default export is what `source` parses to, with the intrinsics of
+/// the current realm and none of the page's code.
+///
+/// # Errors
+///
+/// The `SyntaxError` is the pending exception.
+// The error is the pending exception of the context, as with `compile_module`.
+#[allow(clippy::result_unit_err)]
+pub fn compile_json_module(cx: &mut JSContext, source: &str) -> Result<CompiledModule, ()> {
+    match Module::parse_json(JsString::from(source), &mut cx.state().ctx) {
+        Ok(module) => Ok(CompiledModule(module)),
+        Err(error) => {
+            // A request to interrupt the thread stops the parser with an error that no script can catch, and
+            // that cannot be a pending exception: the caller is given an ordinary one.
+            let error = match error.into_opaque(&mut cx.state().ctx) {
+                Ok(value) => JsError::from_opaque(value),
+                Err(_) => JsNativeError::error()
+                    .with_message("the script was stopped")
+                    .into(),
+            };
+            cx.set_pending(error);
+            Err(())
+        },
+    }
+}
+
+/// `CreateDefaultExportSyntheticModule(value)`, for the current realm: what a CSS and a text module are.
+pub fn create_default_export_module(cx: &mut JSContext, value: HandleValue) -> CompiledModule {
+    // SAFETY: what a handle points at is rooted.
+    let value = unsafe { super::value::from_jsval(value.get()) };
+    CompiledModule(Module::from_value_as_default(value, &mut cx.state().ctx))
+}
+
 impl CompiledModule {
     /// The record's `[[RequestedModules]]`, in the order of the source.
     #[must_use]
