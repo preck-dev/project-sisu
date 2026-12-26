@@ -30,6 +30,10 @@ pub const MOST_MEDIA_PROCESSES: usize = 4;
 /// How many media processes a content process may have started in [`MEDIA_START_WINDOW`].
 pub const MOST_MEDIA_STARTS: usize = 6;
 pub const MEDIA_START_WINDOW: Duration = Duration::from_secs(60);
+/// How long each step of a media process's start may take, which is less than the launcher's
+/// default: the three steps together must end within [`MEDIA_START_WINDOW`], so that a start
+/// that is still pending never outlives the window that counts it.
+pub const MEDIA_START_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The process's own channel for what it says about its media process.
 pub fn admit(
@@ -74,5 +78,17 @@ pub fn rule(
                 None
             },
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A media process is always locked down, so its start has three steps. The second on top
+    /// is for ending a child that was given up.
+    #[test]
+    fn a_pending_start_does_not_outlive_the_window_that_counts_it() {
+        assert!(3 * MEDIA_START_TIMEOUT + Duration::from_secs(1) < MEDIA_START_WINDOW);
     }
 }

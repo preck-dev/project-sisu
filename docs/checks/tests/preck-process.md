@@ -26,7 +26,7 @@ The `cargo test` steps of this crate in the two build workflows, one row for eac
   that `--sandbox` on a system with no lockdown is an error and starts nothing;
   that the program the embedder names is the one that runs;
   and, from issue #89, that a child that cannot be run, ends without connecting, or ends before it has started is an error and not a wait for ever;
-  and, from issue #1910, on Linux, that a start during which the launcher and its child were stopped for longer than the time for a step still succeeds (two unit tests in `src/launcher.rs` have the counting itself, on every system).
+  and, from issue #1910, on Linux, that a start during which the launcher and its child were stopped for longer than the time for a step still succeeds (two unit tests in `src/launcher.rs` have the counting itself, on every system); and, on Linux, that the launcher as a program gets it does not give up a child that connects only after 17 seconds.
 - `tests/linux_lockdown.rs`: On Linux it also runs the test lockdown of issue #92 ([`design/process-lockdown-linux.md`](../../design/process-lockdown-linux.md)) in a real child: a file that opens elsewhere fails with `PermissionDenied`, in any thread, and the log names the path (a path with a line break stays on one line);
   a socket of any family and a started program fail and the log names the family and the program (the program started four ways: Rust's `Command`, `fork` and `exec`, `posix_spawn` and `execv`, and none is ended by a signal);
   a call that sets the action for `SIGSYS` does not remove the handler;
