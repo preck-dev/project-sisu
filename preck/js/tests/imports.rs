@@ -259,7 +259,6 @@ fn a_module_that_is_not_parsed_tells_the_place() {
 
 /// A link error names the module and the place of the `import` that found no export, also when that is a
 /// dependency of the module that is linked.
-
 #[test]
 fn a_link_error_tells_the_place_of_the_import_in_a_dependency() {
     in_a_realm(|cx| {

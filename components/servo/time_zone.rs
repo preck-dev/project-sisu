@@ -13,23 +13,25 @@
 /// if the system does not tell.
 pub(crate) fn of_the_system() -> Option<String> {
     let name = match std::env::var("TZ") {
-        Ok(variable) => from_variable(&variable),
+        Ok(variable) => from_variable(&variable)?,
         Err(_) => iana_time_zone::get_timezone().ok()?,
     };
     Some(plain(name))
 }
 
 /// The zone of a value of `TZ`: `Europe/Stockholm`, `:Europe/Stockholm` or the path of its file. An
-/// empty value is UTC.
-fn from_variable(value: &str) -> String {
+/// empty value is UTC. Another absolute path, such as `/etc/localtime`, names no zone: it stands for
+/// the system's setting, so the system is asked.
+fn from_variable(value: &str) -> Option<String> {
     let value = value.strip_prefix(':').unwrap_or(value);
-    let value = value
-        .split_once("zoneinfo/")
-        .map_or(value, |(_, name)| name);
-    if value.is_empty() {
-        "UTC".to_owned()
+    if let Some((_, name)) = value.split_once("zoneinfo/") {
+        Some(name.to_owned())
+    } else if value.starts_with('/') {
+        iana_time_zone::get_timezone().ok()
+    } else if value.is_empty() {
+        Some("UTC".to_owned())
     } else {
-        value.to_owned()
+        Some(value.to_owned())
     }
 }
 
@@ -53,9 +55,20 @@ mod tests {
             "/usr/share/zoneinfo/Europe/Stockholm",
             ":/usr/share/zoneinfo/Europe/Stockholm",
         ] {
-            assert_eq!(from_variable(value), "Europe/Stockholm", "{value}");
+            assert_eq!(
+                from_variable(value).as_deref(),
+                Some("Europe/Stockholm"),
+                "{value}"
+            );
         }
-        assert_eq!(from_variable(""), "UTC");
+        for value in ["/etc/localtime", ":/etc/localtime"] {
+            assert_eq!(
+                from_variable(value),
+                iana_time_zone::get_timezone().ok(),
+                "{value}"
+            );
+        }
+        assert_eq!(from_variable("").as_deref(), Some("UTC"));
         assert_eq!(plain("Etc/UTC".to_owned()), "UTC");
         assert_eq!(plain("Asia/Kathmandu".to_owned()), "Asia/Kathmandu");
     }

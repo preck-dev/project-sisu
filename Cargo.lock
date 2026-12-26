@@ -8377,8 +8377,8 @@ dependencies = [
  "libc",
  "mozjs",
  "servo-jstraceable-derive",
- "timezone_provider",
  "stacker",
+ "timezone_provider",
  "wasmparser 0.254.2",
  "wasmtime",
 ]
