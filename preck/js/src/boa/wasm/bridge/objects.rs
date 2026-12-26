@@ -4,7 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Memories, tables and globals (`docs/design/boa-swap/milestone-8.md`, sections 3 and 6).
+//! Memories, tables, globals and the handles of tags (`docs/design/boa-swap/milestone-8.md`, sections 3 and 6).
 //!
 //! Script reaches each through a **handle**, an object of the engine that names the state of a
 //! realm and a place in its list. `script` keeps the handle in its DOM object and tells the
@@ -28,7 +28,7 @@ use boa_engine::{Context, JsData, JsError, JsNativeError, JsObject, JsResult, Js
 use boa_gc::{Finalize, Gc, Trace};
 use wasmtime::{
     Extern, ExternType, Func, Global, GlobalType, Memory, MemoryType, Mutability, Ref, RefType,
-    RootScope, StoreContext, Table, TableType, Val, ValType,
+    RootScope, StoreContext, Table, TableType, Tag, Val, ValType,
 };
 
 use super::values::{Crossing, no_room, to_crossing};
@@ -52,9 +52,17 @@ pub type Wrap = fn(&mut JSContext, Kind, *mut JSObject) -> *mut JSObject;
 
 static WRAP: OnceLock<Wrap> = OnceLock::new();
 
-/// Sets how `script` makes its objects. Without it, an export is the handle itself.
-pub fn set_wrapper(wrap: Wrap) {
+/// Makes the `Exception` object of a handle, binds it with
+/// [`exception_bind`](super::exception_bind), and gives it.
+pub type WrapException = fn(&mut JSContext, *mut JSObject) -> *mut JSObject;
+
+pub(super) static EXCEPTION_WRAP: OnceLock<WrapException> = OnceLock::new();
+
+/// Sets how `script` makes its objects. Without it, an export or an exception is the handle
+/// itself.
+pub fn set_wrapper(wrap: Wrap, exception: WrapException) {
     let _ = WRAP.set(wrap);
+    let _ = EXCEPTION_WRAP.set(exception);
 }
 
 /// The type of a global or of a table's elements, as the JavaScript interface names it.
@@ -82,6 +90,7 @@ pub(super) enum Item {
     Memory(Memory),
     Table(Table),
     Global(Global),
+    Tag(Tag),
 }
 
 impl Item {
@@ -90,6 +99,7 @@ impl Item {
             Item::Memory(_) => Kind::Memory,
             Item::Table(_) => Kind::Table,
             Item::Global(_) => Kind::Global,
+            Item::Tag(_) => Kind::Tag,
         }
     }
 }
@@ -125,18 +135,18 @@ pub(super) fn range_error(message: &str) -> JsError {
 }
 
 /// Leaves the error of `result` pending.
-fn pend<T>(cx: &mut JSContext, result: JsResult<T>) -> Result<T, ()> {
+pub(super) fn pend<T>(cx: &mut JSContext, result: JsResult<T>) -> Result<T, ()> {
     result.map_err(|error| cx.set_pending(error))
 }
 
 /// The object that `pointer`, which the caller holds rooted, points at.
-fn object_at(pointer: *mut JSObject) -> JsResult<JsObject> {
+pub(super) fn object_at(pointer: *mut JSObject) -> JsResult<JsObject> {
     let pointer = NonNull::new(pointer).ok_or_else(|| type_error("not an object"))?;
     // SAFETY: the caller of the public function holds the object rooted.
     Ok(unsafe { object_from_raw(pointer) })
 }
 
-fn resolve(handle: *mut JSObject) -> JsResult<(Gc<State>, usize, JsObject)> {
+pub(super) fn resolve(handle: *mut JSObject) -> JsResult<(Gc<State>, usize, JsObject)> {
     let object = object_at(handle)?;
     let (state, index) = {
         let handle = object
@@ -179,6 +189,11 @@ fn global_of(handle: *mut JSObject) -> JsResult<(Gc<State>, Global)> {
 pub(super) fn add(state: &Gc<State>, item: Item) -> JsObject {
     let index = state.items.borrow().len();
     state.items.borrow_mut().push(item);
+    handle_of(state, index)
+}
+
+/// A new handle for the item at `index`.
+pub(super) fn handle_of(state: &Gc<State>, index: usize) -> JsObject {
     let handle = JsObject::from_proto_and_data(
         None,
         Handle {
@@ -219,7 +234,7 @@ pub fn bind(handle: *mut JSObject, wrapper: *mut JSObject) {
     }
 }
 
-/// What `value` is, if it is a memory, table or global of `state`.
+/// What `value` is, if it is a memory, table, global or tag of `state`.
 pub(super) fn item_for(state: &State, value: &JsValue) -> Option<(Item, JsObject)> {
     let object = value.as_object()?;
     let index = *state
@@ -292,7 +307,7 @@ fn val_type(kind: ValueKind) -> JsResult<ValType> {
 }
 
 /// Creates in the store what `make` makes, after its share of the limits is taken.
-fn create<T>(
+pub(super) fn create<T>(
     state: &Gc<State>,
     (memories, tables, globals): (usize, usize, usize),
     make: impl FnOnce(&mut wasmtime::StoreContextMut<'_, super::Limits>) -> wasmtime::Result<T>,
@@ -345,7 +360,7 @@ fn element_of(
     to_crossing(state, &value, &ty, context)
 }
 
-fn give(cx: &mut JSContext, value: JsResult<JsValue>) -> Result<JSVal, ()> {
+pub(super) fn give(cx: &mut JSContext, value: JsResult<JsValue>) -> Result<JSVal, ()> {
     let value = pend(cx, value)?;
     Ok(to_jsval(cx, &value).expect("every value has a `JSVal`"))
 }
@@ -749,6 +764,10 @@ pub(super) fn matches<T: 'static>(
             let has = global.ty(&store);
             has.mutability() == wanted.mutability() && ValType::eq(has.content(), wanted.content())
         },
+        (Item::Tag(tag), ExternType::Tag(wanted)) => {
+            let has = tag.ty(&store);
+            super::same_signature(has.ty(), wanted.ty())
+        },
         _ => false,
     }
 }
@@ -759,6 +778,7 @@ impl From<Item> for Extern {
             Item::Memory(memory) => memory.into(),
             Item::Table(table) => table.into(),
             Item::Global(global) => global.into(),
+            Item::Tag(tag) => tag.into(),
         }
     }
 }

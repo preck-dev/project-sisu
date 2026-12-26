@@ -223,6 +223,7 @@ fn features_on() -> Vec<(&'static str, Vec<u8>)> {
             of_sections(&[(6, &[1, I32, 0, 0x41, 1, 0x41, 2, 0x6a, 0x0b])]),
         ),
         ("SIMD", of_code(&[&v128[..], &[0x1a]].concat())),
+        ("try_table", of_code(&[0x1f, 0x40, 0x00, 0x0b])),
         (
             "relaxed SIMD",
             of_code(&[&v128[..], &v128, &[0xfd, 0x80, 0x02, 0x1a]].concat()),
@@ -240,7 +241,6 @@ fn features_off() -> Vec<(&'static str, Vec<u8>)> {
             "a shared global",
             of_sections(&[(6, &[1, I32, 2, 0x41, 0, 0x0b])]),
         ),
-        ("try_table", of_code(&[0x1f, 0x40, 0x00, 0x0b])),
         ("legacy exceptions", of_code(&[0x06, 0x40, 0x19, 0x0b])),
         ("a struct type", of_sections(&[(1, &[1, 0x5f, 0])])),
         ("an i31 reference", of_code(&[0x41, 0, 0xfb, 0x1c, 0x1a])),

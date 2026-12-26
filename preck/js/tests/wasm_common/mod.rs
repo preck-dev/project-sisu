@@ -43,6 +43,9 @@ pub struct Builder {
     imports: Vec<Vec<u8>>,
     /// Type, number of `i32` locals, body.
     functions: Vec<(usize, u32, Vec<u8>)>,
+    /// The type of each tag that the module defines, and how many it imports.
+    tags: Vec<usize>,
+    imported_tags: usize,
     exports: Vec<Vec<u8>>,
     table: Option<u32>,
     memory: Option<u32>,
@@ -108,6 +111,33 @@ impl Builder {
         self
     }
 
+    /// Imports the tag `env.name` with `params`. Before the module's own tags.
+    pub fn import_tag(mut self, tag: &str, params: &[u8]) -> Self {
+        let ty = self.signature(params, &[]);
+        let mut import = name("env");
+        import.extend(name(tag));
+        import.extend([0x04, 0x00]);
+        import.extend(number(ty));
+        self.imports.push(import);
+        self.imported_tags += 1;
+        self
+    }
+
+    /// A tag of the module's own with `params`.
+    pub fn tag(mut self, params: &[u8]) -> Self {
+        let ty = self.signature(params, &[]);
+        self.tags.push(ty);
+        self
+    }
+
+    /// Exports the tag `index` as `export`.
+    pub fn export_tag(mut self, export: &str, index: u8) -> Self {
+        let mut entry = name(export);
+        entry.extend([0x04, index]);
+        self.exports.push(entry);
+        self
+    }
+
     /// A function with no locals, exported as `export`.
     pub fn function(self, export: &str, params: &[u8], results: &[u8], body: &[u8]) -> Self {
         self.function_with_locals(export, params, results, 0, body)
@@ -122,7 +152,7 @@ impl Builder {
         body: &[u8],
     ) -> Self {
         let ty = self.signature(params, results);
-        let index = self.imports.len() + self.functions.len();
+        let index = self.imports.len() - self.imported_tags + self.functions.len();
         self.functions.push((ty, locals, body.to_vec()));
         let mut entry = name(export);
         entry.push(0x00);
@@ -181,6 +211,14 @@ impl Builder {
             let mut memory = vec![0x01, 0x00];
             memory.extend(number(pages as usize));
             section(&mut module, 5, &memory);
+        }
+        if !self.tags.is_empty() {
+            let tags: Vec<Vec<u8>> = self
+                .tags
+                .iter()
+                .map(|ty| [vec![0x00], number(*ty)].concat())
+                .collect();
+            section(&mut module, 13, &vector(&tags));
         }
         section(&mut module, 7, &vector(&self.exports));
         if let Some(index) = self.start {

@@ -26,10 +26,11 @@
 //! [`export_object`] reads two words of a function's `VMFuncRef`, and `objects` makes buffers over
 //! a memory; each says why that is sound.
 
+mod exceptions;
 mod objects;
 mod values;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr;
@@ -38,16 +39,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use boa_engine::error::RuntimeLimitError;
 use boa_engine::object::FunctionObjectBuilder;
+use boa_engine::object::builtins::JsWeakMap;
 use boa_engine::vm::RuntimeLimits;
 use boa_engine::{
     Context, JsBigInt, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue,
     NativeFunction, Source,
 };
 use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc};
+pub use exceptions::{
+    exception_bind, exception_get_arg, exception_is, exception_new, js_tag, tag_new,
+};
 pub use objects::*;
 use wasmtime::{
     AsContext, AsContextMut, Caller, Extern, ExternType, Func, FuncType, GlobalType, HeapType,
-    Instance, Mutability, RootScope, Store, StoreContextMut, Trap, UpdateDeadline, Val, ValType,
+    Instance, Mutability, RootScope, Store, StoreContextMut, ThrownException, Trap, UpdateDeadline,
+    Val, ValType,
 };
 
 use self::objects::{Buffer, Item, type_error};
@@ -126,6 +132,12 @@ pub(super) struct State {
     buffers: GcRefCell<Vec<Buffer>>,
     /// The values that Wasm holds references to.
     externals: Externals,
+    /// From the object of each exception that script has to its handle.
+    exceptions: JsWeakMap,
+    /// The place of `JSTag` in `items`, once it is made.
+    #[unsafe_ignore_trace]
+    js_tag: Cell<Option<usize>>,
+    js_tag_object: GcRefCell<Option<JsObject>>,
     errors: Vec<JsObject>,
     to_list: JsObject,
     freeze: JsObject,
@@ -189,8 +201,10 @@ struct Frame {
     state: Gc<State>,
     /// The `Caller` of the host function that is running script for this entry, or null.
     caller: *mut c_void,
-    /// The exception of an imported function, on its way through Wasm.
+    /// What an imported function threw that no Wasm may catch, on its way through Wasm.
     thrown: Option<JsError>,
+    /// What imported functions threw that Wasm may catch.
+    carried: Vec<exceptions::Carried>,
 }
 
 thread_local! {
@@ -214,6 +228,7 @@ impl Entry {
                 state,
                 caller: ptr::null_mut(),
                 thrown: None,
+                carried: Vec::new(),
             });
             Ok(Entry)
         })
@@ -329,6 +344,7 @@ impl State {
         };
         let errors = vec![item(0), item(1), item(2)];
         let (to_list, freeze) = (item(3), item(4));
+        let exceptions = JsWeakMap::new(context);
 
         let interrupt = context.interrupt_flag();
         let mut store = Store::new(engine(), Limits::default());
@@ -353,6 +369,9 @@ impl State {
             by_wrapper: RefCell::default(),
             buffers: GcRefCell::new(Vec::new()),
             externals: Externals::default(),
+            exceptions,
+            js_tag: Cell::default(),
+            js_tag_object: GcRefCell::new(None),
             errors,
             to_list,
             freeze,
@@ -415,16 +434,20 @@ impl State {
         body: impl FnOnce(StoreContextMut<'_, Limits>) -> wasmtime::Result<R>,
     ) -> JsResult<R> {
         let interrupt = context.interrupt_flag();
-        let (result, thrown) = State::with_store(this, |mut store| {
+        let (result, thrown, left) = State::with_store(this, |mut store| {
             let entry = Entry::new(context, this.clone())?;
             store.set_epoch_deadline(1);
             // Looked at after the deadline is set, so that no request is missed between them.
             let result = if interrupt.load(Ordering::Acquire) {
                 Err(Trap::Interrupt.into())
             } else {
-                body(store)
+                body(store.as_context_mut())
             };
-            JsResult::Ok((result, entry.thrown()))
+            let left = match &result {
+                Err(error) if error.is::<ThrownException>() => exceptions::take(this, store),
+                _ => None,
+            };
+            JsResult::Ok((result, entry.thrown(), left))
         })??;
         if !this.buffers.borrow().is_empty() {
             State::with_store(this, |store| {
@@ -436,6 +459,9 @@ impl State {
             Err(error) => Err(match (thrown, error.downcast_ref::<Trap>()) {
                 // The imported function's own error, the interrupt included, as it was thrown.
                 (Some(thrown), _) => thrown,
+                (None, _) if left.is_some() => {
+                    left.expect("looked at above").into_error(this, context)
+                },
                 (None, Some(Trap::Interrupt)) => RuntimeLimitError::Interrupted.into(),
                 (None, Some(Trap::StackOverflow)) => too_deep(),
                 (None, Some(trap)) => this.error(ErrorKind::Runtime, &trap.to_string(), context),
@@ -559,6 +585,15 @@ fn host_function(
     // would look to `instantiate` as if Wasmtime had refused the instance, which the store
     // keeps.
     outcome.map_err(|error| {
+        // What script can catch, Wasm can too. The interrupt and Boa's limits are neither.
+        if error.as_engine().is_none() &&
+            // SAFETY: the script that used the context has returned.
+            let Some(thrown) = exceptions::throw(&state, &mut caller, &error, unsafe {
+                &mut *context
+            })
+        {
+            return thrown;
+        }
         // Kept as the `JsError`, not as a value: the interrupt is none and stays uncatchable.
         FRAMES.with_borrow_mut(|frames| {
             if let Some(frame) = frames.last_mut() {
@@ -715,7 +750,7 @@ enum Found {
     Wasm(Func, JsObject),
     /// A JavaScript function.
     Script(JsObject, FuncType),
-    /// A memory, table or global of this store, and its object.
+    /// A memory, table, global or tag of this store, and its object.
     Item(Item, JsObject),
     /// The value of an immutable global, for which a global is made.
     Value(GlobalType, Crossing),
@@ -789,7 +824,7 @@ fn read_imports(
         }
         let ExternType::Global(ty) = wanted else {
             return Err(link(
-                "is not a memory, table or global of this realm, as it must be",
+                "is not a memory, table, global or tag of this realm, as it must be",
                 context,
             ));
         };
@@ -870,7 +905,11 @@ pub(super) fn instantiate(
             return Ok(None);
         }
         match Instance::new(&mut store, &module.inner, &externs) {
-            Err(error) if !error.is::<Trap>() && !error.is::<Thrown>() => {
+            Err(error)
+                if !error.is::<Trap>() &&
+                    !error.is::<Thrown>() &&
+                    !error.is::<ThrownException>() =>
+            {
                 store.data_mut().give_back(before);
                 refused = Some(format!("{error:#}"));
                 Ok(None)
@@ -905,7 +944,8 @@ pub(super) fn instantiate(
                             Extern::Memory(memory) => Item::Memory(memory),
                             Extern::Table(table) => Item::Table(table),
                             Extern::Global(global) => Item::Global(global),
-                            // A tag is not exported yet, and there are no shared memories.
+                            Extern::Tag(tag) => Item::Tag(tag),
+                            // There are no shared memories.
                             _ => continue,
                         };
                         objects::wrap(&objects::add(&state, item), context)?
