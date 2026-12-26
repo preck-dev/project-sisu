@@ -233,7 +233,10 @@ def main() -> int:
     if args.every_directory:
         directories = top_directories(sm)
     table = count(sm, boa, directories)
-    for worker, title in ((False, "Without shared and service worker variants"), (True, "Shared and service worker variants")):
+    for worker, title in (
+        (False, "Without shared and service worker variants"),
+        (True, "Shared and service worker variants"),
+    ):
         print(f"\n{title}\n| Directory | Tests | Passed on SpiderMonkey | Of those on Boa | Share |")
         print("| --- | ---: | ---: | ---: | ---: |")
         for d in (*directories, OTHER):
