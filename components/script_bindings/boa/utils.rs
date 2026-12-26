@@ -20,8 +20,8 @@
 //! | `generic_getter` and `generic_setter` with the policy `LenientThis` (`[LegacyLenientThis]`) | [`generic_lenient_getter`] and [`generic_lenient_setter`]: an object that is not a `T` gives `undefined`, or nothing happens (issue 13) |
 //! | `CGStaticMethod`, `CGStaticGetter` and `CGStaticSetter`'s `extern "C"` functions, which find the global from the callee, and `generic_static_promise_method` | [`generic_static_method`], [`generic_static_getter`], [`generic_static_setter`] and [`generic_static_promise_method`]: no `this`; the body makes the global from the current realm (issue 13) |
 //!
-//! Not matched: `CallPolicy` and the cross-origin security check (`TargetClassMaybeCrossOrigin`,
-//! `CrossOriginCallable`, which are 6e's) and the `JSJitInfo` that SpiderMonkey's compiler reads (Boa has none).
+//! Of `CallPolicy`, `CrossOriginCallable` is matched for the operations that other origins are given so far
+//! ([`generic_cross_origin_method`]). Not matched: `TargetClassMaybeCrossOrigin` and the `JSJitInfo` that SpiderMonkey's compiler reads (Boa has none).
 //! A `this` of `undefined` or `null`, which SpiderMonkey replaces by the callee's global, is matched by
 //! `this_or_global` (issue 22).
 
@@ -305,6 +305,33 @@ pub fn generic_method<T: DomObject + HasPrototype>(
 ) -> JsResult<JsValue> {
     native_call(context, |cx| {
         let Some(this) = unwrap_this::<T>(cx, this) else {
+            return JsValue::undefined();
+        };
+        let Some(args) = Arguments::new(cx, args, used) else {
+            return JsValue::undefined();
+        };
+        rooted!(&in(cx) let mut rval = UndefinedValue());
+        if body(cx, &this, &args, rval.handle_mut()) {
+            value_of(rval.handle())
+        } else {
+            JsValue::undefined()
+        }
+    })
+}
+
+/// [`generic_method`] for an operation that a window of another origin may be given (`[CrossOriginCallable]`,
+/// SpiderMonkey's `CallPolicy` of that name): `this` is not asked whether it may be reached.
+pub fn generic_cross_origin_method<T: DomObject + HasPrototype>(
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+    used: usize,
+    body: impl FnOnce(&mut JSContext, &T, &Arguments, MutableHandleValue) -> bool,
+) -> JsResult<JsValue> {
+    native_call(context, |cx| {
+        let this = this_or_global(cx, this);
+        let Some(this) = unwrap_dom_value::<T>(&this) else {
+            throw_invalid_this(cx, T::PROTOTYPE_ID);
             return JsValue::undefined();
         };
         let Some(args) = Arguments::new(cx, args, used) else {

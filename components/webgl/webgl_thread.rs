@@ -129,8 +129,11 @@ impl Syncs {
 }
 
 /// The stack of the WebGL thread. ANGLE calls itself for the parts of a shader, and the script's
-/// thread, with the same stack (`SCRIPT_STACK_SIZE`), translates each shader first: one that is
-/// too deep for it must not get as far as this thread, which every page shares.
+/// thread translates each shader first. With SpiderMonkey that thread has the same stack
+/// (`SCRIPT_STACK_SIZE`): a shader that is too deep for it must not get as far as this thread,
+/// which every page shares. On Boa the script's thread has 64 MiB and so does not hold such a
+/// shader back; ANGLE refused or took every deep shader tried with 8 MiB (19 kinds, up to 90,000
+/// levels).
 const STACK_SIZE: usize = 8 * 1024 * 1024;
 
 /// How long the thread fills new textures of one context with zeros, at most, before the context
@@ -6538,8 +6541,9 @@ mod tests {
         assert_eq!(thread.remove_webgl_context(other), Ok(()));
     }
 
-    /// ANGLE refuses a surface with an error, where surfman asserted: a window that is none,
-    /// and a surface larger than any device makes.
+    /// ANGLE refuses a surface larger than any device makes with an error, where surfman
+    /// asserted. A window surface is not tried here: ANGLE reads through a window pointer that
+    /// it is given, so a made-up one is not refused.
     #[cfg(windows)]
     #[test]
     fn a_surface_that_angle_refuses_is_an_error() {
@@ -6566,15 +6570,6 @@ mod tests {
             SurfaceType::Generic { size },
         );
         assert!(surface.is_err(), "a surface of {size:?}");
-        let native_widget = unsafe {
-            connection.create_native_widget_from_ptr(std::ptr::dangling_mut(), Size2D::new(4, 4))
-        };
-        let surface = device.create_surface(
-            &context,
-            SurfaceAccess::GPUOnly,
-            SurfaceType::Widget { native_widget },
-        );
-        assert!(surface.is_err(), "a surface of no window");
         device.destroy_context(&mut context).expect("destroyed");
     }
 

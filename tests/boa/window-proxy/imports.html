@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     A module that could not be loaded, and can be after a new import map (issue #1820). The error of an `import()`
+     is its own, and it does not see that of a `<script type=module>`. A module that does not parse is reported with
+     its file and line. Every line "W1820 ..." must say PASS, and the
+     last one DONE. -->
+<meta charset="utf-8">
+<title>imports</title>
+<body>
+<script>
+function say(name, ok) { console.log("W1820 " + (ok ? "PASS " : "FAIL ") + name); }
+// A module that imports the bare specifier `name`, which no import map has yet, and says that it ran.
+function needs(name) {
+  return `data:text/javascript,import "${name}"; (window.ran ||= []).push("${name}");`;
+}
+function map(name) {
+  const script = document.createElement("script");
+  script.type = "importmap";
+  script.textContent = JSON.stringify({imports: {[name]: "data:text/javascript,"}});
+  document.head.appendChild(script);
+}
+// The last `error` event that `element` saw.
+let reported;
+// Runs `<script type=module>` and gives the error that it reports, or null.
+function element(src) {
+  return new Promise(resolve => {
+    let error = null;
+    const note = event => { error = event.error; reported = event; };
+    addEventListener("error", note);
+    const script = document.createElement("script");
+    const done = () => { removeEventListener("error", note); resolve(error); };
+    Object.assign(script, {type: "module", src, onload: done, onerror: done});
+    document.body.appendChild(script);
+  });
+}
+const imported = src => import(src).then(() => null, error => error);
+
+async function run() {
+  for (const [name, first, then] of [
+    ["import-import", imported, imported],
+    ["element-import", element, imported],
+    ["import-element", imported, element],
+  ]) {
+    const src = needs(name);
+    say(name + ": fails without the import map", await first(src) instanceof TypeError);
+    map(name);
+    say(name + ": runs with it", await then(src) === null && window.ran?.includes(name));
+  }
+  // The text of each ends with a `)` on its third line.
+  const broken = "data:text/javascript,%0A%0A)";
+  for (const [name, src] of [
+    ["parse-root", broken],
+    ["parse-dependency", `data:text/javascript,import "${broken.replaceAll("%", "%25")}";`],
+  ]) {
+    reported = null;
+    const error = await element(src);
+    say(name + ": has the file and the line",
+        error instanceof SyntaxError && reported.filename === broken && reported.lineno === 3);
+  }
+  console.log("W1820 DONE");
+}
+onload = () => run().catch(e => say("threw " + e, false));
+</script>
+</body>

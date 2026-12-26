@@ -46,6 +46,7 @@ use webrender_api::{FontInstanceKey, FontKey};
 
 use crate::answers::{AnswerBounds, Answers};
 use crate::budget::DescriptorBudget;
+use crate::handed_ports::HandedPorts;
 use crate::ids::{COOKIE_LISTENERS, HISTORY_STATES, Owner, SERVICE_WORKER_NAMESPACES};
 use crate::media::{MEDIA_START_WINDOW, MOST_MEDIA_PROCESSES, MOST_MEDIA_STARTS};
 use crate::orb::SniffedMedia;
@@ -929,12 +930,12 @@ struct Held {
     /// The namespaces that the constellation has given to threads of the process since, each on a
     /// request of the process (check 64).
     given_namespaces: HashSet<u32>,
-    /// The message ports that the constellation has handed to the process in a message, and
-    /// that it has not passed on since (check 65).
-    handed_ports: HashSet<MessagePortId>,
     /// The ports of the process's own namespaces that it has passed on in a message, and has not
     /// been handed back (check 65): that it made a port no longer lets it name the port.
     passed_on_ports: HashSet<MessagePortId>,
+    /// The ports that the constellation has handed to the process, and their other ends (check
+    /// 65). Of those that it has passed on, only so many stay (`MOST_PASSED_ON_PORTS`).
+    handed_ports: HandedPorts,
     /// The origin whose service workers the process runs, if it is a service worker's manager.
     service_workers_of: Option<ImmutableOrigin>,
     /// The numbers of the process's own namespace that the constellation put into **another**
@@ -2240,7 +2241,31 @@ impl ProcessRecord {
     pub fn hand_port(&self, port: MessagePortId) {
         let mut held = self.held();
         held.passed_on_ports.remove(&port);
-        held.handed_ports.insert(port);
+        held.handed_ports.hand(port);
+    }
+
+    /// The port `port`, which the process is handed, is entangled with `other`: it may post to
+    /// `other`, also after it has passed its own end on (check 65).
+    pub fn hand_other_end(&self, port: MessagePortId, other: MessagePortId) {
+        self.held().handed_ports.hand_other_end(port, other);
+    }
+
+    /// How many of the ports that the process was handed and has passed on again it may still
+    /// post to (check 65): at most [`MOST_PASSED_ON_PORTS`](crate::MOST_PASSED_ON_PORTS).
+    pub fn passed_on_ports_kept(&self) -> usize {
+        self.held().handed_ports.passed_on_count()
+    }
+
+    /// Whether the process may post to the port `port` (check 65): it is its own, or it is one
+    /// that it was handed, or the other end of one, also after it passed that on (of those the
+    /// last [`MOST_PASSED_ON_PORTS`](crate::MOST_PASSED_ON_PORTS)). A message that a page posts
+    /// goes out in a later task, and the page may have passed the port on by then.
+    pub(crate) fn may_post_to(&self, port: MessagePortId) -> bool {
+        let made_here = self.may_name_as_its_own(port.namespace_id);
+        let held = self.held();
+        made_here ||
+            !held.service_worker_registrations.is_empty() ||
+            held.handed_ports.may_post_to(port)
     }
 
     /// The process sends a message that carries the port `port`: the port is the receiver's from
@@ -2248,7 +2273,7 @@ impl ProcessRecord {
     pub(crate) fn pass_port_on(&self, port: MessagePortId) {
         let made_here = self.may_name_as_its_own(port.namespace_id);
         let mut held = self.held();
-        held.handed_ports.remove(&port);
+        held.handed_ports.pass_on(port);
         if made_here {
             held.passed_on_ports.insert(port);
         }
@@ -2263,7 +2288,7 @@ impl ProcessRecord {
         let made_here = self.may_name_as_its_own(port.namespace_id);
         let held = self.held();
         !held.service_worker_registrations.is_empty() ||
-            held.handed_ports.contains(&port) ||
+            held.handed_ports.holds(port) ||
             (made_here && !held.passed_on_ports.contains(&port))
     }
 

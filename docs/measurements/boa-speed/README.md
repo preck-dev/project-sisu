@@ -54,6 +54,9 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `path.js`, `path.py` | Whether a start-up runs the same instructions with another clock and other random numbers. Needs a Boa from the fork's branch `probe/path-hash`, which is for measuring only |
 | `visit.js`, `visits.py`, `visits.tsv` | The same for the next visit: with what the visit before stored, another size of the window, and all together. In the table 1 stands for the same path with that change. Measured with the branch `probe/path-hash-2`, the same probe on a newer Boa |
 | `next_day.py` | How much of the time comes before the first script whose text changed between the two recordings, from the two frozen lists and `visits.tsv` |
+| `pixels.js` | Four loops over the pixels of a picture, printed like the six kernels of `../../design/boa-swap/probe/bench/kernels.js` and apart from their total |
+| `pages/` | Where the script threads' time goes on a real page in the browser (Linux, x86-64, needs root for the kernel's perf events). `pages.py` loads sites and uses them for a minute, `sampler.py` takes the samples, `report.py` adds them up by kind of work and by function |
+| `pages-20261226.tsv` | What they gave on 26 December 2026: milliseconds of processor time by engine, site, phase and kind of work, one visit each. On SpiderMonkey the kind `bindings` holds the whole engine |
 
 A site is named by its position in [`compatibility-target-sites.csv`](../compatibility-target-sites.csv).
 

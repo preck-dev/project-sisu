@@ -525,9 +525,10 @@ fn its_own_port_numbers(
     Ok(())
 }
 
-/// **Check 65.** A process sends a message port on, asks to take it, or passes it on in a
-/// message only if it made the port or the constellation handed it the port, and it has not
-/// passed it on since ([`ProcessRecord::holds_port`]). Else any process could take another's
+/// **Check 65.** A process sends a message port on, asks to take it, entangles or disentangles
+/// it, or passes it on in a message only if it made the port or the constellation handed it the
+/// port, and it has not passed it on since ([`ProcessRecord::holds_port`]). It posts to a port
+/// only if [`ProcessRecord::may_post_to`] says so. Else any process could take another's
 /// port, with the messages that wait for it. So a process cannot make the number of a port
 /// again that it has passed on, nor give one port back in the messages of two ports, which may
 /// go to two processes.
@@ -545,6 +546,16 @@ fn only_ports_that_it_holds(
     match content {
         M::NewMessagePort(_, port) | M::MessagePortShipped(port) => look(*port),
         M::CompleteMessagePortTransfer(_, ports) => ports.iter().copied().for_each(look),
+        M::EntanglePorts(first, second) => [*first, *second].into_iter().for_each(look),
+        // The other port it names need not be its own: the constellation takes it only if the
+        // two are entangled.
+        M::DisentanglePorts(port, _) => look(*port),
+        M::RerouteMessagePort(to, _) => {
+            content.for_each_carried_port(&mut look);
+            if !record.may_post_to(*to) {
+                not_held = Some(*to);
+            }
+        },
         // Also what `MessagePortTransferResult` gives back. The ports whose transfer it says has
         // ended are held to the router that was sent their messages ([`its_own_port_numbers`]
         // and the constellation).

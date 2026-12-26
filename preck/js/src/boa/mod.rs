@@ -33,6 +33,10 @@ pub mod rust;
 pub mod structured_clone;
 pub mod typedarray;
 
+// WebAssembly on Wasmtime, on top of the DOM's objects: 64-bit targets only, as they are.
+#[cfg(target_pointer_width = "64")]
+pub mod wasm;
+
 mod buffers;
 mod callbacks;
 mod collections;

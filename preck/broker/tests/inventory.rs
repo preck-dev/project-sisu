@@ -98,8 +98,8 @@ inventory! {
     Partly("13, 64, 65", "F20") => [CompleteMessagePortTransfer, NewMessagePort],
     Partly("13, 64", "F20") => [NewMessagePortRouter, RemoveMessagePortRouter],
     Partly("13, 64, 65, the router that was sent the port", "F20") => [MessagePortTransferResult],
-    Partly("13, 65", "F20") => [RerouteMessagePort, MessagePortShipped],
-    Partly("13", "F20") => [EntanglePorts, DisentanglePorts, RegisterWorkerAnimationFrameProvider, UnregisterWorkerAnimationFrameProvider, ChangeWorkerAnimationFrameProviderState],
+    Checked("13, 65") => [RerouteMessagePort, MessagePortShipped, EntanglePorts, DisentanglePorts],
+    Partly("13", "F20") => [RegisterWorkerAnimationFrameProvider, UnregisterWorkerAnimationFrameProvider, ChangeWorkerAnimationFrameProviderState],
     Partly("13, 15, 64", "F20") => [NewBroadcastChannelRouter, RemoveBroadcastChannelRouter, NewBroadcastChannelNameInRouter, RemoveBroadcastChannelNameInRouter],
     Checked("13, 15, 64") => [ScheduleBroadcast],
     Checked("13, 15") => [BroadcastStorageEvent, NavigatedToFragment, PushHistoryState, ReplaceHistoryState, SetDocumentOriginDetails],
@@ -432,6 +432,35 @@ fn the_open_rows_about_other_sites_stand_at_a_message() {
             named.iter().any(|(_, other)| *other == row),
             "no message of the inventory names {row}"
         );
+    }
+}
+
+/// The design's table says of these what holds them, and not that nothing does (check 65).
+#[test]
+fn the_design_says_that_the_port_messages_are_held_to_their_ports() {
+    for message in [
+        "RerouteMessagePort",
+        "MessagePortShipped",
+        "EntanglePorts",
+        "DisentanglePorts",
+    ] {
+        let rows: Vec<&str> = DESIGN
+            .lines()
+            .filter(|line| {
+                line.starts_with("| `") &&
+                    line.split('|')
+                        .nth(1)
+                        .is_some_and(|names| names.contains(&format!("`{message}`")))
+            })
+            .collect();
+        assert!(!rows.is_empty(), "{message}: no row in the design");
+        for row in rows {
+            assert!(row.contains("check 65"), "{message}: {row}");
+            assert!(
+                !row.contains("no other identifier is looked at"),
+                "{message}: {row}"
+            );
+        }
     }
 }
 
