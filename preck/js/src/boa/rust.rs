@@ -780,10 +780,10 @@ pub mod wrappers2 {
 
     use boa_engine::builtins::object::OrdinaryObject;
     use boa_engine::builtins::typed_array::TypedArray;
-    use boa_engine::object::builtins::{JsArray, JsPromise, JsWeakMap};
+    use boa_engine::object::builtins::JsPromise;
     use boa_engine::object::{IntegrityLevel, JsObject};
     use boa_engine::property::{PropertyDescriptor as BoaPropertyDescriptor, PropertyKey};
-    use boa_engine::{Context, JsError, JsString, JsValue, js_string};
+    use boa_engine::{Context, JsError, JsResult, JsString, JsValue, js_string};
 
     // The functions on array buffers and views that take the context (milestone 3, issue 19).
     pub use super::super::buffers::wrappers2::*;
@@ -1406,22 +1406,6 @@ pub mod wrappers2 {
         }
     }
 
-    /// The resolving functions of the promises that [`NewPromiseObject`] made, by promise: a `WeakMap` of
-    /// the context's, in its host data, from the promise to `[resolve, reject]`. Boa resolves a promise
-    /// only through the functions that were made with it, so they are kept for [`ResolvePromise`] and
-    /// [`RejectPromise`]; the map holds an entry only as long as its promise is alive (an ephemeron), so
-    /// a promise that nothing else holds is freed with its functions, as on SpiderMonkey.
-    struct PromiseResolvers(JsWeakMap);
-
-    fn promise_resolvers(ctx: &mut Context) -> JsWeakMap {
-        if let Some(resolvers) = ctx.get_data::<PromiseResolvers>() {
-            return resolvers.0.clone();
-        }
-        let resolvers = JsWeakMap::new(ctx);
-        ctx.insert_data(PromiseResolvers(resolvers.clone()));
-        resolvers
-    }
-
     /// Makes a pending promise in the current realm. With an `executor` (an object that is not null), calls
     /// it with the promise's resolving functions, as `new Promise(executor)` does: a function that throws
     /// rejects the promise with what it threw. Returns null, with an exception pending, if the executor
@@ -1444,18 +1428,8 @@ pub mod wrappers2 {
         let ctx = &mut cx.state().ctx;
         let (promise, functions) = JsPromise::new_pending(ctx);
         let promise = JsObject::from(promise);
-        let pair = JsArray::from_iter(
-            [
-                functions.resolve.clone().into(),
-                functions.reject.clone().into(),
-            ],
-            ctx,
-        );
-        let made = promise_resolvers(ctx)
-            .set(&promise, pair.into(), ctx)
-            .map(|_| ());
         // An executor that throws rejects the promise with what it threw, as `new Promise` does.
-        let called = made.and_then(|()| match executor {
+        let called = match executor {
             Some(executor) => {
                 let arguments = [
                     functions.resolve.clone().into(),
@@ -1472,7 +1446,7 @@ pub mod wrappers2 {
                 }
             },
             None => Ok(()),
-        });
+        };
         match called {
             Ok(()) => object_to_raw(&promise),
             Err(error) => {
@@ -1482,43 +1456,24 @@ pub mod wrappers2 {
         }
     }
 
-    /// Calls the resolving function at `index` (0 resolves, 1 rejects) of a promise that
-    /// [`NewPromiseObject`] made, with `value`.
+    /// Calls `settle` with the promise and the value of the handles. Returns false, with the exception
+    /// pending, if it fails or if the object is not a promise.
     ///
     /// # Safety
     /// The handles must hold a live object and a live value.
     unsafe fn settle_promise(
         cx: &mut JSContext,
         promise: HandleObject,
-        index: u32,
         value: HandleValue,
+        settle: impl FnOnce(&JsPromise, JsValue, &mut Context) -> JsResult<()>,
     ) -> bool {
         // SAFETY: the handles hold a live object and a live value.
         let (promise, value) = unsafe { (object_of(promise), from_jsval(value.get())) };
         let ctx = &mut cx.state().ctx;
-        let pair = match promise_resolvers(ctx).get(&promise, ctx) {
-            Ok(pair) => pair,
-            Err(error) => {
-                set_pending(cx, error);
-                return false;
-            },
-        };
-        let Some(pair) = pair.as_object() else {
-            set_pending_type_error(
-                cx,
-                "the stand-in resolves and rejects only the promises that NewPromiseObject made",
-            );
-            return false;
-        };
-        let called = pair.get(index, ctx).and_then(|function| {
-            let function = function
-                .as_callable()
-                .expect("NewPromiseObject keeps the resolving functions")
-                .clone();
-            function.call(&JsValue::undefined(), &[value], ctx)
-        });
-        match called {
-            Ok(_) => true,
+        let settled =
+            JsPromise::from_object(promise).and_then(|promise| settle(&promise, value, ctx));
+        match settled {
+            Ok(()) => true,
             Err(error) => {
                 set_pending(cx, error);
                 false
@@ -1526,10 +1481,10 @@ pub mod wrappers2 {
         }
     }
 
-    /// Resolves a promise that [`NewPromiseObject`] made with `resolutionValue`, as its resolving function
-    /// `resolve` does: a promise or a thenable is followed, and a promise that is settled already, or
-    /// resolved with another, stays as it is. Returns false, with a `TypeError` pending, for a promise that
-    /// `NewPromiseObject` did not make (a stand-in's limit: SpiderMonkey resolves any promise).
+    /// Resolves a promise, whoever made it, with `resolutionValue`, as its resolving function `resolve`
+    /// does: a promise or a thenable is followed, and a promise that is settled already, or resolved with
+    /// another, stays as it is and the result is true. Returns false, with an exception pending, if the
+    /// object is not a promise (SpiderMonkey asserts that it is one) or the script is being ended.
     ///
     /// # Safety
     /// `promiseObj` must hold a live promise and `resolutionValue` a live value.
@@ -1539,12 +1494,15 @@ pub mod wrappers2 {
         resolutionValue: HandleValue,
     ) -> bool {
         // SAFETY: as for this function.
-        unsafe { settle_promise(cx, promiseObj, 0, resolutionValue) }
+        unsafe {
+            settle_promise(cx, promiseObj, resolutionValue, |promise, value, ctx| {
+                promise.resolve_from_host(value, ctx)
+            })
+        }
     }
 
-    /// Rejects a promise that [`NewPromiseObject`] made with `rejectionValue`, as its resolving function
-    /// `reject` does. Returns false, with a `TypeError` pending, for a promise that `NewPromiseObject` did
-    /// not make.
+    /// Rejects a promise, whoever made it, with `rejectionValue`, as its resolving function `reject` does.
+    /// Returns as [`ResolvePromise`] does.
     ///
     /// # Safety
     /// `promiseObj` must hold a live promise and `rejectionValue` a live value.
@@ -1554,7 +1512,11 @@ pub mod wrappers2 {
         rejectionValue: HandleValue,
     ) -> bool {
         // SAFETY: as for this function.
-        unsafe { settle_promise(cx, promiseObj, 1, rejectionValue) }
+        unsafe {
+            settle_promise(cx, promiseObj, rejectionValue, |promise, reason, ctx| {
+                promise.reject_from_host(reason, ctx)
+            })
+        }
     }
 
     /// `Promise.resolve(resolutionValue)` with the realm's original `Promise`: the value itself if it is a

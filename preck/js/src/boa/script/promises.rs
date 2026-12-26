@@ -51,8 +51,6 @@
 //! - **`AddPromiseReactions`** is `then` on Boa, which makes a derived promise that a reaction that throws
 //!   rejects; the host's reaction functions do not throw, and one that does is reported as an unhandled rejection
 //!   of the derived promise, where SpiderMonkey reports the exception from the job.
-//! - **`ResolvePromise` and `RejectPromise`** settle only the promises that `NewPromiseObject` made (`rust.rs`);
-//!   `script` settles only promises that it made.
 
 use boa_engine::object::JsObject;
 use boa_engine::object::builtins::JsWeakMap;
