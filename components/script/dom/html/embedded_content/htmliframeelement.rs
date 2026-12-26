@@ -1599,7 +1599,11 @@ impl VirtualMethods for HTMLIFrameElement {
             super_type.bind_to_tree(cx, context);
         }
 
-        self.owner_document().iframes().add(cx.no_gc(), self);
+        // Only what is connected: in a tree of its own an `<iframe>` has no place in the
+        // document's order, and its entry would put others in the wrong one.
+        if context.tree_connected {
+            self.owner_document().iframes().add(cx.no_gc(), self);
+        }
     }
 
     fn moving_steps(&self, cx: &mut JSContext, context: &MoveContext) {
