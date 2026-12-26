@@ -55,6 +55,12 @@ pub struct Opts {
     /// `docs/design/process-launch.md`.
     pub sandbox: bool,
 
+    /// True to write no line of the engine's log, in this process and in its content processes.
+    /// The messages still reach the constellation, which makes crash reports from them. The
+    /// browser window sets it unless `RUST_LOG` is set: the log is for developers, not for the
+    /// output of a browser that people use (issue #2023).
+    pub quiet_log: bool,
+
     /// How many threads a content process is to use for what runs side by side, as the first
     /// process counts them ([`std::thread::available_parallelism`]). `None` in the first process,
     /// which counts for itself. A locked-down content process cannot read the limit of its control
@@ -274,7 +280,8 @@ impl Opts {
     ///
     /// The copy also says how many threads to use ([`Opts::parallelism`]). Of the options,
     /// only these are copied: `hard_fail`, `debug`, `multiprocess`, `force_ipc`,
-    /// `background_hang_monitor` and `sandbox`, which a content process reads, and the four options
+    /// `background_hang_monitor`, `sandbox` and `quiet_log`, which a content process reads, and
+    /// the four options
     /// of the debugging aids (`unminify_js`, `unminify_css`, `unminification_output_directory` and
     /// `local_script_source_override`), which read and write files and start a program, and so are
     /// **switched off in a content process that is locked down** (see
@@ -296,6 +303,7 @@ impl Opts {
             force_ipc,
             background_hang_monitor,
             sandbox,
+            quiet_log,
             content_process_program: _,
             random_pipeline_closure_probability: _,
             random_pipeline_closure_seed: _,
@@ -320,6 +328,7 @@ impl Opts {
             force_ipc: *force_ipc,
             background_hang_monitor: *background_hang_monitor,
             sandbox: *sandbox,
+            quiet_log: *quiet_log,
             parallelism: self.parallelism(),
             unminify_js: *unminify_js && debugging_aids,
             unminify_css: *unminify_css && debugging_aids,
@@ -381,6 +390,7 @@ impl Default for Opts {
             random_pipeline_closure_probability: None,
             random_pipeline_closure_seed: None,
             sandbox: false,
+            quiet_log: false,
             parallelism: None,
             content_process_program: None,
             debug: Default::default(),
@@ -474,6 +484,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
         force_ipc: true,
         background_hang_monitor: true,
         sandbox: false,
+        quiet_log: true,
         parallelism: None,
         content_process_program: Some("/secret/servoshell".into()),
         random_pipeline_closure_probability: Some(0.5),
@@ -500,6 +511,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
     assert!(given.multiprocess && given.force_ipc && given.background_hang_monitor);
     assert!(given.debug.is_enabled(DiagnosticsLoggingOption::GcProfile));
     assert!(!given.sandbox);
+    assert!(given.quiet_log);
     // The first process counts the threads for the content process (issue #938).
     assert_eq!(
         given.parallelism,

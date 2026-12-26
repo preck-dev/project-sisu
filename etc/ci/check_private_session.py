@@ -138,8 +138,9 @@ def check_the_walk(folder: Path) -> None:
         raise SystemExit(f"error: beside a folder that leads to itself, the search finds one file {len(found)} times")
 
 
-def run(shell: str, option: str, extra: list[str], folder: Path) -> tuple[str, list[str]]:
-    """One run in folders of its own. Answers the word and where it was found."""
+def run(shell: str, option: str, extra: list[str], folder: Path, log: str | None = None) -> tuple[str, list[str], str]:
+    """One run in folders of its own, with `RUST_LOG` set to `log` or not at all. Answers the word,
+    where it was found and what was written out."""
     word = "pv7" + secrets.token_hex(12)
     profile, home, temporary = folder / "profile", folder / "home", folder / "tmp"
     for made in (profile, home, temporary):
@@ -148,6 +149,8 @@ def run(shell: str, option: str, extra: list[str], folder: Path) -> tuple[str, l
         name: value for name, value in os.environ.items() if not name.startswith("XDG_") and name != "RUST_LOG"
     }
     environment |= {"HOME": str(home), "TMPDIR": str(temporary)}
+    if log is not None:
+        environment["RUST_LOG"] = log
     # The trace is not under a folder that is searched: it holds the program's own arguments.
     trace = folder / "trace"
     command = [shell, option, word, "--profile", str(profile), *extra]
@@ -184,7 +187,7 @@ def run(shell: str, option: str, extra: list[str], folder: Path) -> tuple[str, l
         if trace.stat().st_size == 0:
             raise SystemExit("error: strace wrote no trace")
         found += found_in_trace(trace, word)
-    return word, found
+    return word, found, output
 
 
 def main() -> int:
@@ -194,7 +197,7 @@ def main() -> int:
             check_the_walk(Path(folder))
         else:
             check_the_search(Path(folder))
-        _, control = run(shell, "--check-private-control", extra, Path(folder) / "control")
+        _, control, _ = run(shell, "--check-private-control", extra, Path(folder) / "control")
         in_files = [place for place in control if place.startswith("profile")]
         written = [place for place in control if "write" in place]
         if not in_files or not (written or WINDOWS):
@@ -202,7 +205,19 @@ def main() -> int:
             print(*control[:20], sep="\n")
             return 1
         print(f"ok: the word of an ordinary window is found ({len(control)} places)")
-        _, private = run(shell, "--check-private", extra, Path(folder) / "private")
+        # The page has a script that cannot be loaded (issue #2023). Its address is in no line of
+        # output of the ordinary window either, unless the engine's log is asked for with
+        # `RUST_LOG`; that run shows that the script was tried.
+        if "the output of the program" in control:
+            print("error: the output holds an address of the ordinary window")
+            return 1
+        print("ok: no line of output holds the word of the ordinary window")
+        word, _, asked = run(shell, "--check-private-control", extra, Path(folder) / "asked", log="error")
+        if word + "-missing.js" not in asked:
+            print("error: with RUST_LOG=error the log does not name the script that could not be loaded")
+            return 1
+        print("ok: with RUST_LOG=error the log names the script that could not be loaded")
+        _, private, _ = run(shell, "--check-private", extra, Path(folder) / "private")
     if private:
         print("error: what a private window visited was written out:")
         print(*private[:40], sep="\n")
