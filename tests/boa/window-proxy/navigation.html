@@ -12,7 +12,8 @@
 <script>
 const say = (name, ok, more) => console.log("W1821 " + (ok ? "PASS " : "FAIL ") + name + (more ? " [" + more + "]" : ""));
 const otherPort = location.search.slice(1);
-const here = location.href.replace(/[^/]*$/, "");
+// Not from `location.href`: the query has slashes of its own.
+const here = location.origin + location.pathname.replace(/[^/]*$/, "");
 
 // The first message of `source` that `wanted` takes, or null after `ms`.
 function hear(source, wanted, ms) {

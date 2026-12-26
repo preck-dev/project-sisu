@@ -158,12 +158,12 @@ async function frames_() {
   other.src = otherAddress + "?again";
   await loaded(other);
   told("another origin: a listener object that the browser calls", refusals() === 3 && reports.length === 3);
-  await location_(o);
+  await location_(o, other);
   console.log("W625 DONE");
 }
 
 // `Location` (issue #626).
-async function location_(o) {
+async function location_(o, other) {
   const address = new URL(document.URL);
   tried("location: one object", () => location === window.location && location === document.location);
   tried("location: the parts of the address", () => location.href === document.URL &&
