@@ -81,6 +81,10 @@ const REFUSED: &[&str] = &[
     "13-09-12",
     "32-09-2026",
     "2026/13/12",
+    "12/26/2026Z",
+    // A year of four digits is that year, also when it is small enough for a day.
+    "36-Dec-0026",
+    "Dec 32 0026",
     "26-Dec-2026T10:11:12",
     "26-Dec-2026+10:11:12",
     "26-Dec-2026 Sat 10:11:12",

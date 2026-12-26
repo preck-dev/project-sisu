@@ -76,7 +76,7 @@ Subtests that pass on SpiderMonkey's build, and how many of those pass on Boa's,
 | --- | ---: | --- |
 | `safe-passing-of-structured-data/` | 25 | 19 a copied error does not keep the original's `stack` ([#1905](https://github.com/preck-dev/project-sisu/issues/1905)), 4 another origin's window (`6e`), 2 are not reported because the run ends early at an error that both builds have (`SharedArrayBuffer is not defined`) |
 | `webmessaging/` | 33 | 31 another origin's window (`6e`; for those that only time out, read from the tests' sources), 2 workers (`7`) |
-| `IndexedDB/` | 33 | 11 pass under another name (a `Date` is written without the time zone's name), 22 wait for `6e` and `7` |
+| `IndexedDB/` | 33 | 11 pass under another name (a `Date` was written without the time zone's name; since [#1919](https://github.com/preck-dev/project-sisu/issues/1919) it has it on a machine in UTC, not measured again), 22 wait for `6e` and `7` |
 | `streams/` | 35 | not sorted again |
 
 `structured-clone/` and `fetch/api/response/` miss nothing. No test crashes on Boa's build only in these five directories and `IndexedDB/`; two in `webmessaging/` crash on both. In the worker variants `safe-passing-of-structured-data/` has 33 %, `webmessaging/` 96 %, `structured-clone/` 100 %, `streams/` 33 % and `fetch/api/response/` 35 %.
