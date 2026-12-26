@@ -886,9 +886,55 @@ The slow WebGL conformance tests of issue #1893 stand in the interpreter, in loo
 - **SpiderMonkey with its compilers takes 12 to 17 ms.** No interpreter comes near that.
 - **The WebGL tests gain little.** Their loop is `check`: it calls `Math.abs` for each byte, and the call is most of it. `multisample-corruption` will still not end within its time.
 
+### Reads and writes of properties: two rules of the inline caches, not merged
+
+Issue 1983, 26 December 2026. On the seven sites where Boa is late, reads and writes of properties take 11 to 13% of the script time. **Two rules that mend the two largest causes of misses were written and measured. Neither shows a gain of 1% on the sites, so neither is merged.** The fork's branch `topic/property-costs` keeps both.
+
+**What the caches answer**, counted in the browser on positions 12, 13 and 23, one visit each, with the fork as it was before the rules. It is 65.5 million reads and writes of a named property (the `length` of an array or a text is not among them). The caches answer 89.5% of them (88.1, 94.4 and 83.9% on the three sites). The 6.9 million others, each counted once:
+
+| Why the cache has no answer | Millions | Positions 12, 13, 23 |
+| --- | ---: | --- |
+| the write adds a property | 2.48 | 1.97, 0.06, 0.45 |
+| the property is further up the prototypes than the first | 1.68 | 0.79, 0.49, 0.40 |
+| more than four shapes at one place | 1.45 | 0.57, 0.09, 0.78 |
+| an object that does not look names up by its shape (the browser's own, a proxy and others) | 0.60 | 0.05, 0.53, 0.03 |
+| a read of a name that no object of the chain has | 0.40 | 0.22, 0.07, 0.10 |
+| the first time at this place, or a new shape | 0.17 | 0.06, 0.03, 0.08 |
+| an object with a shape of its own (a dictionary) | 0.09 | 0.00, 0.00, 0.08 |
+| an accessor | 0.01 | 0.01, 0.00, 0.00 |
+
+**The two rules.** `further-prototypes`: an entry for a property up to eight prototypes up. `cached-additions`: an entry for a write that adds a property. Three builds, each with the ones before it: `before` is the fork at `14d84292`, `further` has the first rule (and the `length` of typed arrays, which is on the same branch), `after` has both.
+
+**Hot loops**, 30 runs of each in turns, milliseconds, median:
+
+| Loop | before | further | after |
+| --- | ---: | ---: | ---: |
+| `fib` | 114 | 106 | 114.5 |
+| `sieve` | 555 | 559.5 | 559.5 |
+| `objects` | 1,307.5 | 1,334 | **1,013** |
+| `arrays` | 692.5 | 657.5 | 682 |
+| `strings` | 226 | 242.5 | 235 |
+| `json` | 774.5 | 778 | 775.5 |
+| all six | 3,717 | 3,725.5 | 3,399 |
+
+**The scripts of the three sites** without a page, first visit, seven runs: 1,467, 1,464 and 1,470 ms of processor time, and 6,050, 6,066 and 6,086 million instructions (one counted run). No gain. Position 12 is nearly all of this sum; the recording of position 13 runs for less than a millisecond.
+
+**The three sites in the browser**, five rounds in turns, processor time of the script threads against `before` in the same round, median (smallest to largest):
+
+| | further | after |
+| --- | ---: | ---: |
+| until loaded | +0.3% (-1.8 to +35.4) | -1.9% (-6.0 to +4.1) |
+| the whole visit, loading and a minute of use | -3.4% (-7.1 to +7.0) | -3.0% (-8.0 to +6.8) |
+
+**The browser cannot tell 1% here: its visits differ by several percent**, so these rows neither show a gain nor rule out a small one. What decides is the scripts, which show none, and an estimate for the writes: `objects` makes 1.8 million additions and saves 295 ms, about 0.16 microseconds each. All 2.48 million additions that were counted would save 0.4 s of the 70 s of the script threads in the counted visits, 0.6%. That takes each of them to become a hit, so it is a high figure. No such estimate was made for the properties further up: no loop shows what one hit saves.
+
+With both rules Boa's unit tests passed, Test262 passed the same 45,158 tests before and after, and the collector's stress mode (a collection at every allocation) found nothing in the tests of `preck-js`. Each of the second rule's checks that was taken out in turn made a test fail.
+
+The files are `properties-kernels.tsv`, `properties-scripts.tsv`, `properties-visits.tsv` and `properties-load.tsv`. The counts came from a build of the fork with counters, which is not kept.
+
 ### Tried and not merged
 
-- **`further-prototypes`: not measured alone on real pages.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. It was measured on positions 12, 13 and 23, three rounds with the old and the new build in turn. The load took 71.6 s of the script threads before and 59.6 s after, 17 % less, and less in each round (23.5, 23.9 and 24.2 s before; 20.4, 18.8 and 20.5 s after); the interpreter's part went from 42.2 to 32.8 s. **But the new build had three changes**, `typed-elements` and a first form of `text-search` too, and this comparison cannot tell them apart. Visits differ much as well: position 13 took 4.5 to 8.2 s with the old build alone. The reads that no cache answers, which this change is about, went from 5.1 to 4.5 s, less than 1 % of the load; the estimate was a few percent. So a gain of its own is not shown, and not ruled out. A run with only this change would settle it. The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
+- **`further-prototypes`: no gain that shows.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. It was measured on positions 12, 13 and 23, three rounds with the old and the new build in turn. The load took 71.6 s of the script threads before and 59.6 s after, 17 % less, and less in each round (23.5, 23.9 and 24.2 s before; 20.4, 18.8 and 20.5 s after); the interpreter's part went from 42.2 to 32.8 s. **But the new build had three changes**, `typed-elements` and a first form of `text-search` too, and this comparison cannot tell them apart. Visits differ much as well: position 13 took 4.5 to 8.2 s with the old build alone. The reads that no cache answers, which this change is about, went from 5.1 to 4.5 s, less than 1 % of the load; the estimate was a few percent. So a gain of its own is not shown, and not ruled out. **Measured alone since (the section before this one): no round showed more than 2% less until loaded, so the 17% were not this change's.** The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
 - **Less work in a call and a return: below 1 % on the sites.** The next section.
 - **`object-literal-walk`: 0.3% fewer instructions.** The check for `({ a = 1 })` goes through every function once more for each function around it. Stopping it at function bodies is right and small, and does not show on the three sites that were counted. The branch `topic/object-literal-walk` of the fork keeps it, for a page with deeper nesting.
 - **`simple-opcodes-2`: 0.3% fewer instructions.** `this`, texts of the source and elements of arrays, read within the loop of the machine like the other simple opcodes. They are among the most frequent opcodes that still go to a handler (68, 48 and 36 million on the nine sites), and the estimate was 5%. It was wrong: the handlers of these opcodes cost little, and the loop took over what they did (949 million instructions more in the loop, about 1,200 million fewer elsewhere). Position 173 gained 3.0%, position 175 lost 1.2%. The branch `topic/simple-opcodes-2` of the fork keeps it.

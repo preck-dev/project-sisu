@@ -1,0 +1,73 @@
+kind	run	config	measure	name	ms	parse_ms	cpu_ms	instructions	whole
+time	1	before	first	012	2685.007	499.799	1415.103		1
+time	1	further	first	012	2860.702	617.470	1401.609		1
+time	1	after	first	012	2625.717	810.419	1435.408		1
+time	1	before	first	013	0.232	0.022	0.235		1
+time	1	further	first	013	0.217	0.020	0.221		1
+time	1	after	first	013	0.232	0.029	0.235		1
+time	1	before	first	023	89.129	50.381	55.596		1
+time	1	further	first	023	120.626	66.789	59.364		1
+time	1	after	first	023	201.949	132.725	61.388		1
+time	2	before	first	012	3477.120	543.312	1419.461		1
+time	2	further	first	012	2740.064	698.938	1388.514		1
+time	2	after	first	012	2519.448	735.249	1383.012		1
+time	2	before	first	013	0.231	0.024	0.234		1
+time	2	further	first	013	0.232	0.022	0.235		1
+time	2	after	first	013	0.220	0.024	0.223		1
+time	2	before	first	023	126.399	72.124	56.033		1
+time	2	further	first	023	66.130	42.007	52.377		1
+time	2	after	first	023	104.888	56.106	56.643		1
+time	3	before	first	012	2613.459	590.908	1390.442		1
+time	3	further	first	012	2476.649	471.108	1431.281		1
+time	3	after	first	012	2205.579	482.556	1407.698		1
+time	3	before	first	013	0.239	0.027	0.243		1
+time	3	further	first	013	0.232	0.023	0.235		1
+time	3	after	first	013	0.240	0.022	0.243		1
+time	3	before	first	023	129.311	72.876	57.600		1
+time	3	further	first	023	69.753	39.573	53.895		1
+time	3	after	first	023	85.425	53.232	54.832		1
+time	4	before	first	012	3056.360	762.272	1413.372		1
+time	4	further	first	012	2341.133	560.157	1358.083		1
+time	4	after	first	012	2602.189	486.732	1417.993		1
+time	4	before	first	013	0.234	0.027	0.237		1
+time	4	further	first	013	0.209	0.019	0.212		1
+time	4	after	first	013	0.308	0.043	0.322		1
+time	4	before	first	023	99.503	42.363	53.370		1
+time	4	further	first	023	69.273	41.243	53.518		1
+time	4	after	first	023	66.830	44.966	51.959		1
+time	5	before	first	012	3406.668	670.260	1432.294		1
+time	5	further	first	012	2384.834	478.243	1430.375		1
+time	5	after	first	012	2876.442	701.715	1416.836		1
+time	5	before	first	013	0.252	0.029	0.255		1
+time	5	further	first	013	0.216	0.024	0.220		1
+time	5	after	first	013	0.232	0.022	0.238		1
+time	5	before	first	023	73.359	50.748	53.128		1
+time	5	further	first	023	54.339	34.406	52.997		1
+time	5	after	first	023	126.289	90.437	53.713		1
+time	6	before	first	012	2443.156	457.768	1378.879		1
+time	6	further	first	012	2718.253	621.057	1424.905		1
+time	6	after	first	012	2535.697	502.782	1377.274		1
+time	6	before	first	013	0.221	0.019	0.225		1
+time	6	further	first	013	0.262	0.023	0.266		1
+time	6	after	first	013	0.225	0.022	0.228		1
+time	6	before	first	023	135.371	83.086	58.427		1
+time	6	further	first	023	85.322	55.033	54.119		1
+time	6	after	first	023	124.840	83.259	57.043		1
+time	7	before	first	012	2319.234	498.496	1403.330		1
+time	7	further	first	012	3013.588	816.629	1407.702		1
+time	7	after	first	012	3124.845	665.615	1422.028		1
+time	7	before	first	013	0.196	0.020	0.199		1
+time	7	further	first	013	0.283	0.038	0.298		1
+time	7	after	first	013	0.230	0.029	0.233		1
+time	7	before	first	023	123.049	65.767	60.362		1
+time	7	further	first	023	144.441	91.304	56.128		1
+time	7	after	first	023	123.026	82.836	53.236		1
+count	1	before	first	012				5860022036	1
+count	1	further	first	012				5875251138	1
+count	1	after	first	012				5894199147	1
+count	1	before	first	013				411736	1
+count	1	further	first	013				418652	1
+count	1	after	first	013				416533	1
+count	1	before	first	023				189743701	1
+count	1	further	first	023				189851313	1
+count	1	after	first	023				191008850	1

@@ -1,0 +1,631 @@
+run	build	loop	ms
+1	before	fib(27)	119
+1	before	sieve(2e6)	572
+1	before	objects(3e5)	1354
+1	before	arrays(2e5)	712
+1	before	strings(4e4)	300
+1	before	json(2e4 x5)	1039
+1	before	total	4096
+1	further	fib(27)	102
+1	further	sieve(2e6)	678
+1	further	objects(3e5)	1339
+1	further	arrays(2e5)	659
+1	further	strings(4e4)	262
+1	further	json(2e4 x5)	746
+1	further	total	3786
+1	after	fib(27)	118
+1	after	sieve(2e6)	530
+1	after	objects(3e5)	946
+1	after	arrays(2e5)	614
+1	after	strings(4e4)	218
+1	after	json(2e4 x5)	863
+1	after	total	3289
+2	before	fib(27)	135
+2	before	sieve(2e6)	635
+2	before	objects(3e5)	1339
+2	before	arrays(2e5)	628
+2	before	strings(4e4)	245
+2	before	json(2e4 x5)	838
+2	before	total	3820
+2	further	fib(27)	97
+2	further	sieve(2e6)	527
+2	further	objects(3e5)	1441
+2	further	arrays(2e5)	666
+2	further	strings(4e4)	227
+2	further	json(2e4 x5)	771
+2	further	total	3729
+2	after	fib(27)	98
+2	after	sieve(2e6)	557
+2	after	objects(3e5)	1063
+2	after	arrays(2e5)	742
+2	after	strings(4e4)	263
+2	after	json(2e4 x5)	782
+2	after	total	3505
+3	before	fib(27)	109
+3	before	sieve(2e6)	626
+3	before	objects(3e5)	1452
+3	before	arrays(2e5)	692
+3	before	strings(4e4)	276
+3	before	json(2e4 x5)	802
+3	before	total	3957
+3	further	fib(27)	135
+3	further	sieve(2e6)	650
+3	further	objects(3e5)	1458
+3	further	arrays(2e5)	623
+3	further	strings(4e4)	227
+3	further	json(2e4 x5)	939
+3	further	total	4032
+3	after	fib(27)	172
+3	after	sieve(2e6)	789
+3	after	objects(3e5)	1149
+3	after	arrays(2e5)	850
+3	after	strings(4e4)	445
+3	after	json(2e4 x5)	832
+3	after	total	4237
+4	before	fib(27)	113
+4	before	sieve(2e6)	564
+4	before	objects(3e5)	1406
+4	before	arrays(2e5)	660
+4	before	strings(4e4)	242
+4	before	json(2e4 x5)	807
+4	before	total	3792
+4	further	fib(27)	101
+4	further	sieve(2e6)	517
+4	further	objects(3e5)	1270
+4	further	arrays(2e5)	664
+4	further	strings(4e4)	381
+4	further	json(2e4 x5)	857
+4	further	total	3790
+4	after	fib(27)	105
+4	after	sieve(2e6)	499
+4	after	objects(3e5)	1075
+4	after	arrays(2e5)	770
+4	after	strings(4e4)	233
+4	after	json(2e4 x5)	778
+4	after	total	3460
+5	before	fib(27)	111
+5	before	sieve(2e6)	583
+5	before	objects(3e5)	1303
+5	before	arrays(2e5)	662
+5	before	strings(4e4)	281
+5	before	json(2e4 x5)	749
+5	before	total	3689
+5	further	fib(27)	86
+5	further	sieve(2e6)	570
+5	further	objects(3e5)	1403
+5	further	arrays(2e5)	801
+5	further	strings(4e4)	341
+5	further	json(2e4 x5)	842
+5	further	total	4043
+5	after	fib(27)	118
+5	after	sieve(2e6)	592
+5	after	objects(3e5)	1039
+5	after	arrays(2e5)	720
+5	after	strings(4e4)	221
+5	after	json(2e4 x5)	828
+5	after	total	3518
+6	before	fib(27)	111
+6	before	sieve(2e6)	552
+6	before	objects(3e5)	1274
+6	before	arrays(2e5)	695
+6	before	strings(4e4)	225
+6	before	json(2e4 x5)	760
+6	before	total	3617
+6	further	fib(27)	135
+6	further	sieve(2e6)	644
+6	further	objects(3e5)	1369
+6	further	arrays(2e5)	659
+6	further	strings(4e4)	249
+6	further	json(2e4 x5)	788
+6	further	total	3844
+6	after	fib(27)	127
+6	after	sieve(2e6)	582
+6	after	objects(3e5)	951
+6	after	arrays(2e5)	672
+6	after	strings(4e4)	215
+6	after	json(2e4 x5)	786
+6	after	total	3333
+7	before	fib(27)	103
+7	before	sieve(2e6)	558
+7	before	objects(3e5)	1283
+7	before	arrays(2e5)	707
+7	before	strings(4e4)	199
+7	before	json(2e4 x5)	666
+7	before	total	3516
+7	further	fib(27)	115
+7	further	sieve(2e6)	515
+7	further	objects(3e5)	1224
+7	further	arrays(2e5)	583
+7	further	strings(4e4)	242
+7	further	json(2e4 x5)	731
+7	further	total	3410
+7	after	fib(27)	102
+7	after	sieve(2e6)	530
+7	after	objects(3e5)	903
+7	after	arrays(2e5)	661
+7	after	strings(4e4)	217
+7	after	json(2e4 x5)	697
+7	after	total	3110
+8	before	fib(27)	98
+8	before	sieve(2e6)	463
+8	before	objects(3e5)	1452
+8	before	arrays(2e5)	713
+8	before	strings(4e4)	213
+8	before	json(2e4 x5)	800
+8	before	total	3739
+8	further	fib(27)	159
+8	further	sieve(2e6)	544
+8	further	objects(3e5)	1412
+8	further	arrays(2e5)	693
+8	further	strings(4e4)	312
+8	further	json(2e4 x5)	802
+8	further	total	3922
+8	after	fib(27)	106
+8	after	sieve(2e6)	576
+8	after	objects(3e5)	1062
+8	after	arrays(2e5)	682
+8	after	strings(4e4)	264
+8	after	json(2e4 x5)	800
+8	after	total	3490
+9	before	fib(27)	118
+9	before	sieve(2e6)	538
+9	before	objects(3e5)	1205
+9	before	arrays(2e5)	652
+9	before	strings(4e4)	244
+9	before	json(2e4 x5)	768
+9	before	total	3525
+9	further	fib(27)	119
+9	further	sieve(2e6)	501
+9	further	objects(3e5)	1280
+9	further	arrays(2e5)	657
+9	further	strings(4e4)	226
+9	further	json(2e4 x5)	779
+9	further	total	3562
+9	after	fib(27)	121
+9	after	sieve(2e6)	531
+9	after	objects(3e5)	1241
+9	after	arrays(2e5)	675
+9	after	strings(4e4)	244
+9	after	json(2e4 x5)	731
+9	after	total	3543
+10	before	fib(27)	105
+10	before	sieve(2e6)	744
+10	before	objects(3e5)	1329
+10	before	arrays(2e5)	690
+10	before	strings(4e4)	227
+10	before	json(2e4 x5)	710
+10	before	total	3805
+10	further	fib(27)	111
+10	further	sieve(2e6)	499
+10	further	objects(3e5)	1211
+10	further	arrays(2e5)	695
+10	further	strings(4e4)	213
+10	further	json(2e4 x5)	982
+10	further	total	3711
+10	after	fib(27)	147
+10	after	sieve(2e6)	580
+10	after	objects(3e5)	1093
+10	after	arrays(2e5)	660
+10	after	strings(4e4)	213
+10	after	json(2e4 x5)	731
+10	after	total	3424
+11	before	fib(27)	123
+11	before	sieve(2e6)	592
+11	before	objects(3e5)	1386
+11	before	arrays(2e5)	708
+11	before	strings(4e4)	197
+11	before	json(2e4 x5)	792
+11	before	total	3798
+11	further	fib(27)	97
+11	further	sieve(2e6)	623
+11	further	objects(3e5)	1287
+11	further	arrays(2e5)	630
+11	further	strings(4e4)	249
+11	further	json(2e4 x5)	712
+11	further	total	3598
+11	after	fib(27)	134
+11	after	sieve(2e6)	534
+11	after	objects(3e5)	920
+11	after	arrays(2e5)	651
+11	after	strings(4e4)	209
+11	after	json(2e4 x5)	723
+11	after	total	3171
+12	before	fib(27)	98
+12	before	sieve(2e6)	534
+12	before	objects(3e5)	1333
+12	before	arrays(2e5)	751
+12	before	strings(4e4)	221
+12	before	json(2e4 x5)	758
+12	before	total	3695
+12	further	fib(27)	104
+12	further	sieve(2e6)	560
+12	further	objects(3e5)	1329
+12	further	arrays(2e5)	658
+12	further	strings(4e4)	243
+12	further	json(2e4 x5)	874
+12	further	total	3768
+12	after	fib(27)	103
+12	after	sieve(2e6)	519
+12	after	objects(3e5)	992
+12	after	arrays(2e5)	781
+12	after	strings(4e4)	281
+12	after	json(2e4 x5)	813
+12	after	total	3489
+13	before	fib(27)	96
+13	before	sieve(2e6)	532
+13	before	objects(3e5)	1398
+13	before	arrays(2e5)	747
+13	before	strings(4e4)	197
+13	before	json(2e4 x5)	878
+13	before	total	3848
+13	further	fib(27)	97
+13	further	sieve(2e6)	509
+13	further	objects(3e5)	1291
+13	further	arrays(2e5)	679
+13	further	strings(4e4)	241
+13	further	json(2e4 x5)	758
+13	further	total	3575
+13	after	fib(27)	92
+13	after	sieve(2e6)	544
+13	after	objects(3e5)	875
+13	after	arrays(2e5)	712
+13	after	strings(4e4)	255
+13	after	json(2e4 x5)	708
+13	after	total	3186
+14	before	fib(27)	102
+14	before	sieve(2e6)	488
+14	before	objects(3e5)	1265
+14	before	arrays(2e5)	703
+14	before	strings(4e4)	229
+14	before	json(2e4 x5)	767
+14	before	total	3554
+14	further	fib(27)	104
+14	further	sieve(2e6)	448
+14	further	objects(3e5)	1355
+14	further	arrays(2e5)	638
+14	further	strings(4e4)	208
+14	further	json(2e4 x5)	782
+14	further	total	3535
+14	after	fib(27)	117
+14	after	sieve(2e6)	558
+14	after	objects(3e5)	962
+14	after	arrays(2e5)	606
+14	after	strings(4e4)	217
+14	after	json(2e4 x5)	734
+14	after	total	3194
+15	before	fib(27)	115
+15	before	sieve(2e6)	576
+15	before	objects(3e5)	1132
+15	before	arrays(2e5)	707
+15	before	strings(4e4)	259
+15	before	json(2e4 x5)	767
+15	before	total	3556
+15	further	fib(27)	120
+15	further	sieve(2e6)	522
+15	further	objects(3e5)	1387
+15	further	arrays(2e5)	824
+15	further	strings(4e4)	224
+15	further	json(2e4 x5)	777
+15	further	total	3854
+15	after	fib(27)	105
+15	after	sieve(2e6)	534
+15	after	objects(3e5)	1015
+15	after	arrays(2e5)	604
+15	after	strings(4e4)	238
+15	after	json(2e4 x5)	782
+15	after	total	3278
+16	before	fib(27)	97
+16	before	sieve(2e6)	436
+16	before	objects(3e5)	1207
+16	before	arrays(2e5)	613
+16	before	strings(4e4)	192
+16	before	json(2e4 x5)	690
+16	before	total	3235
+16	further	fib(27)	142
+16	further	sieve(2e6)	485
+16	further	objects(3e5)	1218
+16	further	arrays(2e5)	569
+16	further	strings(4e4)	205
+16	further	json(2e4 x5)	687
+16	further	total	3306
+16	after	fib(27)	110
+16	after	sieve(2e6)	523
+16	after	objects(3e5)	830
+16	after	arrays(2e5)	570
+16	after	strings(4e4)	195
+16	after	json(2e4 x5)	667
+16	after	total	2895
+17	before	fib(27)	93
+17	before	sieve(2e6)	447
+17	before	objects(3e5)	1141
+17	before	arrays(2e5)	610
+17	before	strings(4e4)	209
+17	before	json(2e4 x5)	696
+17	before	total	3196
+17	further	fib(27)	105
+17	further	sieve(2e6)	455
+17	further	objects(3e5)	1228
+17	further	arrays(2e5)	565
+17	further	strings(4e4)	181
+17	further	json(2e4 x5)	634
+17	further	total	3168
+17	after	fib(27)	81
+17	after	sieve(2e6)	481
+17	after	objects(3e5)	923
+17	after	arrays(2e5)	612
+17	after	strings(4e4)	222
+17	after	json(2e4 x5)	633
+17	after	total	2952
+18	before	fib(27)	118
+18	before	sieve(2e6)	495
+18	before	objects(3e5)	1113
+18	before	arrays(2e5)	605
+18	before	strings(4e4)	190
+18	before	json(2e4 x5)	656
+18	before	total	3177
+18	further	fib(27)	92
+18	further	sieve(2e6)	586
+18	further	objects(3e5)	1160
+18	further	arrays(2e5)	629
+18	further	strings(4e4)	180
+18	further	json(2e4 x5)	683
+18	further	total	3330
+18	after	fib(27)	104
+18	after	sieve(2e6)	433
+18	after	objects(3e5)	814
+18	after	arrays(2e5)	536
+18	after	strings(4e4)	202
+18	after	json(2e4 x5)	670
+18	after	total	2759
+19	before	fib(27)	101
+19	before	sieve(2e6)	480
+19	before	objects(3e5)	1197
+19	before	arrays(2e5)	607
+19	before	strings(4e4)	210
+19	before	json(2e4 x5)	704
+19	before	total	3299
+19	further	fib(27)	101
+19	further	sieve(2e6)	583
+19	further	objects(3e5)	1277
+19	further	arrays(2e5)	692
+19	further	strings(4e4)	240
+19	further	json(2e4 x5)	766
+19	further	total	3659
+19	after	fib(27)	112
+19	after	sieve(2e6)	561
+19	after	objects(3e5)	997
+19	after	arrays(2e5)	708
+19	after	strings(4e4)	202
+19	after	json(2e4 x5)	734
+19	after	total	3314
+20	before	fib(27)	113
+20	before	sieve(2e6)	487
+20	before	objects(3e5)	1279
+20	before	arrays(2e5)	693
+20	before	strings(4e4)	196
+20	before	json(2e4 x5)	771
+20	before	total	3539
+20	further	fib(27)	102
+20	further	sieve(2e6)	501
+20	further	objects(3e5)	1388
+20	further	arrays(2e5)	586
+20	further	strings(4e4)	276
+20	further	json(2e4 x5)	830
+20	further	total	3683
+20	after	fib(27)	147
+20	after	sieve(2e6)	508
+20	after	objects(3e5)	1074
+20	after	arrays(2e5)	693
+20	after	strings(4e4)	210
+20	after	json(2e4 x5)	728
+20	after	total	3360
+21	before	fib(27)	104
+21	before	sieve(2e6)	607
+21	before	objects(3e5)	1309
+21	before	arrays(2e5)	686
+21	before	strings(4e4)	246
+21	before	json(2e4 x5)	873
+21	before	total	3825
+21	further	fib(27)	107
+21	further	sieve(2e6)	499
+21	further	objects(3e5)	1256
+21	further	arrays(2e5)	607
+21	further	strings(4e4)	273
+21	further	json(2e4 x5)	859
+21	further	total	3601
+21	after	fib(27)	112
+21	after	sieve(2e6)	582
+21	after	objects(3e5)	1011
+21	after	arrays(2e5)	682
+21	after	strings(4e4)	310
+21	after	json(2e4 x5)	879
+21	after	total	3576
+22	before	fib(27)	130
+22	before	sieve(2e6)	589
+22	before	objects(3e5)	1309
+22	before	arrays(2e5)	734
+22	before	strings(4e4)	217
+22	before	json(2e4 x5)	778
+22	before	total	3757
+22	further	fib(27)	99
+22	further	sieve(2e6)	559
+22	further	objects(3e5)	1487
+22	further	arrays(2e5)	628
+22	further	strings(4e4)	237
+22	further	json(2e4 x5)	750
+22	further	total	3760
+22	after	fib(27)	123
+22	after	sieve(2e6)	698
+22	after	objects(3e5)	973
+22	after	arrays(2e5)	606
+22	after	strings(4e4)	232
+22	after	json(2e4 x5)	745
+22	after	total	3377
+23	before	fib(27)	166
+23	before	sieve(2e6)	561
+23	before	objects(3e5)	1372
+23	before	arrays(2e5)	645
+23	before	strings(4e4)	250
+23	before	json(2e4 x5)	840
+23	before	total	3834
+23	further	fib(27)	115
+23	further	sieve(2e6)	574
+23	further	objects(3e5)	1353
+23	further	arrays(2e5)	654
+23	further	strings(4e4)	318
+23	further	json(2e4 x5)	851
+23	further	total	3865
+23	after	fib(27)	121
+23	after	sieve(2e6)	584
+23	after	objects(3e5)	1120
+23	after	arrays(2e5)	672
+23	after	strings(4e4)	280
+23	after	json(2e4 x5)	831
+23	after	total	3608
+24	before	fib(27)	146
+24	before	sieve(2e6)	541
+24	before	objects(3e5)	1278
+24	before	arrays(2e5)	635
+24	before	strings(4e4)	221
+24	before	json(2e4 x5)	811
+24	before	total	3632
+24	further	fib(27)	112
+24	further	sieve(2e6)	585
+24	further	objects(3e5)	1292
+24	further	arrays(2e5)	698
+24	further	strings(4e4)	248
+24	further	json(2e4 x5)	715
+24	further	total	3650
+24	after	fib(27)	100
+24	after	sieve(2e6)	596
+24	after	objects(3e5)	909
+24	after	arrays(2e5)	757
+24	after	strings(4e4)	250
+24	after	json(2e4 x5)	790
+24	after	total	3402
+25	before	fib(27)	115
+25	before	sieve(2e6)	500
+25	before	objects(3e5)	1306
+25	before	arrays(2e5)	725
+25	before	strings(4e4)	219
+25	before	json(2e4 x5)	939
+25	before	total	3804
+25	further	fib(27)	100
+25	further	sieve(2e6)	627
+25	further	objects(3e5)	1316
+25	further	arrays(2e5)	644
+25	further	strings(4e4)	216
+25	further	json(2e4 x5)	819
+25	further	total	3722
+25	after	fib(27)	126
+25	after	sieve(2e6)	642
+25	after	objects(3e5)	945
+25	after	arrays(2e5)	708
+25	after	strings(4e4)	202
+25	after	json(2e4 x5)	749
+25	after	total	3372
+26	before	fib(27)	121
+26	before	sieve(2e6)	605
+26	before	objects(3e5)	1245
+26	before	arrays(2e5)	663
+26	before	strings(4e4)	251
+26	before	json(2e4 x5)	721
+26	before	total	3606
+26	further	fib(27)	110
+26	further	sieve(2e6)	606
+26	further	objects(3e5)	1466
+26	further	arrays(2e5)	631
+26	further	strings(4e4)	262
+26	further	json(2e4 x5)	735
+26	further	total	3810
+26	after	fib(27)	117
+26	after	sieve(2e6)	552
+26	after	objects(3e5)	1050
+26	after	arrays(2e5)	667
+26	after	strings(4e4)	237
+26	after	json(2e4 x5)	773
+26	after	total	3396
+27	before	fib(27)	117
+27	before	sieve(2e6)	545
+27	before	objects(3e5)	1298
+27	before	arrays(2e5)	706
+27	before	strings(4e4)	220
+27	before	json(2e4 x5)	747
+27	before	total	3633
+27	further	fib(27)	100
+27	further	sieve(2e6)	461
+27	further	objects(3e5)	1322
+27	further	arrays(2e5)	692
+27	further	strings(4e4)	329
+27	further	json(2e4 x5)	904
+27	further	total	3808
+27	after	fib(27)	118
+27	after	sieve(2e6)	624
+27	after	objects(3e5)	1098
+27	after	arrays(2e5)	718
+27	after	strings(4e4)	265
+27	after	json(2e4 x5)	849
+27	after	total	3672
+28	before	fib(27)	144
+28	before	sieve(2e6)	593
+28	before	objects(3e5)	1346
+28	before	arrays(2e5)	706
+28	before	strings(4e4)	441
+28	before	json(2e4 x5)	780
+28	before	total	4010
+28	further	fib(27)	138
+28	further	sieve(2e6)	561
+28	further	objects(3e5)	1405
+28	further	arrays(2e5)	684
+28	further	strings(4e4)	266
+28	further	json(2e4 x5)	776
+28	further	total	3830
+28	after	fib(27)	103
+28	after	sieve(2e6)	573
+28	after	objects(3e5)	1095
+28	after	arrays(2e5)	744
+28	after	strings(4e4)	284
+28	after	json(2e4 x5)	833
+28	after	total	3632
+29	before	fib(27)	180
+29	before	sieve(2e6)	747
+29	before	objects(3e5)	1350
+29	before	arrays(2e5)	888
+29	before	strings(4e4)	250
+29	before	json(2e4 x5)	964
+29	before	total	4379
+29	further	fib(27)	125
+29	further	sieve(2e6)	684
+29	further	objects(3e5)	1551
+29	further	arrays(2e5)	741
+29	further	strings(4e4)	266
+29	further	json(2e4 x5)	839
+29	further	total	4206
+29	after	fib(27)	141
+29	after	sieve(2e6)	643
+29	after	objects(3e5)	1189
+29	after	arrays(2e5)	745
+29	after	strings(4e4)	238
+29	after	json(2e4 x5)	815
+29	after	total	3771
+30	before	fib(27)	139
+30	before	sieve(2e6)	547
+30	before	objects(3e5)	1408
+30	before	arrays(2e5)	688
+30	before	strings(4e4)	257
+30	before	json(2e4 x5)	859
+30	before	total	3898
+30	further	fib(27)	107
+30	further	sieve(2e6)	643
+30	further	objects(3e5)	1371
+30	further	arrays(2e5)	641
+30	further	strings(4e4)	241
+30	further	json(2e4 x5)	714
+30	further	total	3717
+30	after	fib(27)	99
+30	after	sieve(2e6)	564
+30	after	objects(3e5)	1062
+30	after	arrays(2e5)	696
+30	after	strings(4e4)	253
+30	after	json(2e4 x5)	747
+30	after	total	3421
