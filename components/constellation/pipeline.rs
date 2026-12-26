@@ -491,7 +491,9 @@ impl Pipeline {
 ///
 /// The flags that a response adds are not known here. Script gives such a document an opaque
 /// origin, which is never equal to the one that this gives. Each opaque origin that this gives is
-/// a new one, so a document that has one is never found to have the origin that it names.
+/// a new one, so a document that has one is never found to have the origin that it names. That
+/// goes for an opaque origin of the page that started the load too: script lets a `srcdoc` or
+/// blank document inherit it, and this does not.
 fn origin_of_document(
     url: &ServoUrl,
     load_origin: &LoadOrigin,
@@ -501,8 +503,10 @@ fn origin_of_document(
     let mut url = url.clone();
     url.set_fragment(None);
     let source_origin = match load_origin {
-        LoadOrigin::Script(origin) => Some(MutableOrigin::from_snapshot(origin.clone())),
-        LoadOrigin::Constellation | LoadOrigin::WebDriver => None,
+        LoadOrigin::Script(origin) if origin.immutable().is_tuple() => {
+            Some(MutableOrigin::from_snapshot(origin.clone()))
+        },
+        LoadOrigin::Script(_) | LoadOrigin::Constellation | LoadOrigin::WebDriver => None,
     };
     determine_the_origin(Some(&url), sandboxing_flags, source_origin)
         .immutable()
@@ -557,7 +561,7 @@ mod tests {
     }
 
     #[test]
-    fn a_document_without_an_origin_to_inherit_or_with_an_opaque_one_matches_nothing() {
+    fn a_sandboxed_document_or_one_without_an_origin_to_inherit_matches_nothing() {
         let sandboxed = SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG;
         let none = SandboxingFlagSet::empty();
         let own = || started_by("https://www.own.example/");
@@ -572,6 +576,18 @@ mod tests {
             let origin = || origin_of_document(&url(address), &load_origin, flags);
             assert!(!origin().is_tuple(), "{address}");
             assert_ne!(origin(), origin(), "{address}");
+        }
+    }
+
+    #[test]
+    fn a_srcdoc_or_blank_document_of_a_page_with_an_opaque_origin_does_not_match_that_page() {
+        let opaque = ImmutableOrigin::new_opaque();
+        let load_origin = LoadOrigin::Script(MutableOrigin::new(opaque.clone()).snapshot());
+        for address in ["about:srcdoc", "about:blank", "about:blank#top"] {
+            let origin =
+                origin_of_document(&url(address), &load_origin, SandboxingFlagSet::empty());
+            assert!(!origin.is_tuple(), "{address}");
+            assert_ne!(origin, opaque, "{address}");
         }
     }
 
