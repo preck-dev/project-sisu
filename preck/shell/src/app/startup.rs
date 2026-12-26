@@ -631,7 +631,7 @@ impl App {
                 url
             },
             Err(error) => {
-                eprintln!("preck-shell: {typed:?}: {error}");
+                eprintln!("{}", refused_line(&error));
                 if let AddressError::CannotOpen(_) = error {
                     // NM8: an address of a kind that the browser cannot open, given to a tab
                     // that had no page. The tab shows the new tab page, and the line says so.
