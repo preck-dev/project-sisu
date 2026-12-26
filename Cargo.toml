@@ -461,6 +461,10 @@ codegen-units = 16
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
+# The same for SHA-3 and TurboSHAKE, whose test ran out of time on Boa (issue #1955). The permutation of `keccak` is
+# generic, so it is compiled here, in the crate that calls it, and an entry for `keccak` itself changes nothing.
+[profile.dev.package.servo-script-webcrypto]
+opt-level = 3
 
 # Iced's software renderer, which preck/shell uses, draws every pixel of the window in Rust. Without
 # optimisation, drawing one window of 1100x800 pixels took more than half a second in a debug build.
