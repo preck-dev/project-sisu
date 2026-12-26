@@ -81,6 +81,12 @@ impl Run {
         self.shell.log_tail()
     }
 
+    /// The lines of servoshell's log that can say why a page was lost; see
+    /// [`crate::shell::trouble_in`].
+    pub fn trouble(&self) -> Vec<String> {
+        self.shell.trouble()
+    }
+
     /// The process ids of the engine's content processes; see [`Shell::content_processes`].
     pub fn content_processes(&self) -> Result<Vec<u32>> {
         self.shell.content_processes()

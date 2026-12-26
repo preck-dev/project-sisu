@@ -41,7 +41,7 @@ use crate::shell::handles_held;
 #[cfg(target_os = "linux")]
 use crate::shell::take_refusals;
 use crate::shell::{
-    Shell, end_content_processes, find_servoshell, give_back_broker_refusals,
+    PAGE_LOG, Shell, end_content_processes, find_servoshell, give_back_broker_refusals,
     running_content_processes, take_broker_passes, take_broker_refusals,
 };
 use crate::webdriver::Client;
@@ -2088,12 +2088,25 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
     }
     // A page may finish after its load event (fetch.html does): read it until its rules hold.
     let url = server.url(&format!("/{name}.html"));
-    let loaded = Run::start(&options.load).and_then(|mut run| {
+    let mut load = options.load.clone();
+    if std::env::var_os("RUST_LOG").is_none() {
+        load.shell
+            .environment
+            .push(("RUST_LOG".to_owned(), PAGE_LOG.to_owned()));
+    }
+    let mut trouble: Vec<String> = Vec::new();
+    let loaded = Run::start(&load).and_then(|mut run| {
         let page = collect_page_when(&mut run, &url, PAGE_PATIENCE, |page| {
             expectation
                 .check(&page.text, &page.screenshot_png)
                 .is_empty()
         });
+        // Read before the run is over: the log goes with its profile.
+        trouble = run
+            .trouble()
+            .into_iter()
+            .map(|line| format!("servoshell log: {line}"))
+            .collect();
         run.finish();
         page
     });
@@ -2103,6 +2116,7 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
             result
                 .problems
                 .push(format!("could not load the page: {error}"));
+            result.problems.append(&mut trouble);
             return result;
         },
     };
@@ -2120,6 +2134,10 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
         result
             .problems
             .push(format!("the page text was {:?}", shortened(&page.text)));
+    }
+    // A page can also read wrong because its process ended and the crash page is shown.
+    if !result.problems.is_empty() {
+        result.problems.append(&mut trouble);
     }
     result
 }

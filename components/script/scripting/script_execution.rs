@@ -54,11 +54,7 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::window::Window;
 use crate::realms::enter_auto_realm;
-#[cfg(feature = "spidermonkey")]
-use crate::scripting::fetching_options::BaseScript;
-use crate::scripting::fetching_options::ScriptFetchOptions;
-#[cfg(feature = "boa")]
-use crate::scripting::fetching_options::{BaseScript, while_running};
+use crate::scripting::fetching_options::{BaseScript, ScriptFetchOptions};
 use crate::scripting::script_module::ModuleTree;
 #[cfg(feature = "spidermonkey")]
 use crate::scripting::script_module::RethrowError;
@@ -97,11 +93,6 @@ pub(crate) struct ClassicScript {
     #[cfg(feature = "boa")]
     #[ignore_malloc_size_of = "Boa"]
     compiled: js::rust::CompiledScript,
-    /// The base URL and the fetch options.
-    #[cfg(feature = "boa")]
-    #[no_trace]
-    #[ignore_malloc_size_of = "shared with the list of running scripts for as long as the script runs"]
-    base: Rc<BaseScript>,
     /// The options that were used when compiling this script.
     options: ScriptOptions,
 }
@@ -150,9 +141,7 @@ impl ClassicScript {
 
     #[cfg(feature = "boa")]
     fn evaluate(&self, cx: &mut JSContext, return_value: Option<MutableHandleValue>) -> bool {
-        while_running(self.base.clone(), || {
-            js::rust::execute_script(cx, &self.compiled, return_value).is_ok()
-        })
+        js::rust::execute_script(cx, &self.compiled, return_value).is_ok()
     }
 
     #[cfg(feature = "spidermonkey")]
@@ -514,11 +503,9 @@ impl GlobalScope {
         if options.contains(ScriptOptions::MutedErrors) {
             js::rust::mute_rejections_of(cx, url.as_str());
         }
-        RootedTraceableBox::new(ClassicScript {
-            compiled,
-            base: Rc::new(BaseScript::new(url, fetch_options)),
-            options,
-        })
+        // What an `import()` of this script resolves against.
+        compiled.set_host_data(Rc::new(BaseScript::new(url, fetch_options)));
+        RootedTraceableBox::new(ClassicScript { compiled, options })
     }
 
     /// <https://html.spec.whatwg.org/multipage/#run-a-module-script>

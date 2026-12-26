@@ -42,6 +42,11 @@ const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(15);
 /// How often the launcher looks at a child that has not yet finished a step of its start.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+/// The most that the time between two looks at a child counts against its start. A longer time is
+/// one in which this process did not run, and the child most likely did not either: the computer
+/// slept, or a debugger or a crowded machine held them (issue #1910).
+const LOOK_COUNTS_AT_MOST: Duration = Duration::from_secs(1);
+
 /// How long the launcher waits to learn how a child ended, once the child's end of the first
 /// channel has closed. A process's handles are closed a moment before its end can be read.
 const END_AFTER_CLOSE: Duration = Duration::from_secs(1);
@@ -116,7 +121,8 @@ impl Launcher {
         self
     }
 
-    /// How long each step of a start may take. The default is 15 seconds.
+    /// How long each step of a start may take. The default is 15 seconds. A time in which the
+    /// launcher did not run counts as one second at most.
     pub fn start_timeout(mut self, timeout: Duration) -> Launcher {
         self.start_timeout = timeout;
         self
@@ -334,7 +340,7 @@ impl Launcher {
                 )
             })?;
 
-        let deadline = Instant::now() + self.start_timeout;
+        let mut patience = Patience::new(self.start_timeout, Instant::now());
         loop {
             match result_receiver.recv_timeout(POLL_INTERVAL) {
                 Ok(Ok(Accepted {
@@ -418,7 +424,7 @@ impl Launcher {
                 },
                 Err(RecvTimeoutError::Timeout) => {},
             }
-            self.check_is_starting(process, deadline, "connect")?;
+            self.check_is_starting(process, &mut patience, "connect")?;
         }
     }
 
@@ -432,7 +438,7 @@ impl Launcher {
         step: Step,
     ) -> Result<(), StartError> {
         let kind = process.kind();
-        let deadline = Instant::now() + self.start_timeout;
+        let mut patience = Patience::new(self.start_timeout, Instant::now());
         loop {
             match receiver.try_recv_timeout(POLL_INTERVAL) {
                 Ok(FromChild::LockedDown) if step == Step::LockedDown => return Ok(()),
@@ -468,16 +474,16 @@ impl Launcher {
                     ));
                 },
             }
-            self.check_is_starting(process, deadline, step.verb())?;
+            self.check_is_starting(process, &mut patience, step.verb())?;
         }
     }
 
     /// Look at a child that has not yet finished a step of its start: an error if it has ended, or
-    /// if `deadline` has passed.
+    /// if `patience` has run out.
     fn check_is_starting(
         &self,
         process: &mut ChildProcess,
-        deadline: Instant,
+        patience: &mut Patience,
         step: &str,
     ) -> Result<(), StartError> {
         let kind = process.kind();
@@ -491,7 +497,7 @@ impl Launcher {
                 ),
             ));
         }
-        if Instant::now() >= deadline {
+        if patience.has_run_out(Instant::now()) {
             return Err(StartError::new(
                 kind,
                 io::ErrorKind::TimedOut,
@@ -503,6 +509,29 @@ impl Launcher {
             ));
         }
         Ok(())
+    }
+}
+
+/// What is left of the time that a child has for one step of its start.
+struct Patience {
+    left: Duration,
+    last_look: Instant,
+}
+
+impl Patience {
+    fn new(time: Duration, now: Instant) -> Patience {
+        Patience {
+            left: time,
+            last_look: now,
+        }
+    }
+
+    /// Count the time since the last look, [`LOOK_COUNTS_AT_MOST`] at most.
+    fn has_run_out(&mut self, now: Instant) -> bool {
+        let passed = now.saturating_duration_since(self.last_look);
+        self.left = self.left.saturating_sub(passed.min(LOOK_COUNTS_AT_MOST));
+        self.last_look = now;
+        self.left.is_zero()
     }
 }
 
@@ -567,4 +596,32 @@ fn send<P: Payload>(
             ),
         )
     })
+}
+
+#[cfg(test)]
+mod patience_tests {
+    use std::time::{Duration, Instant};
+
+    use super::{LOOK_COUNTS_AT_MOST, POLL_INTERVAL, Patience};
+
+    #[test]
+    fn a_child_that_is_looked_at_in_time_has_the_whole_time_and_no_more() {
+        let mut now = Instant::now();
+        let mut patience = Patience::new(POLL_INTERVAL * 3, now);
+        for _ in 0..2 {
+            now += POLL_INTERVAL;
+            assert!(!patience.has_run_out(now));
+        }
+        now += POLL_INTERVAL;
+        assert!(patience.has_run_out(now));
+    }
+
+    #[test]
+    fn a_time_in_which_the_launcher_did_not_run_counts_as_one_look() {
+        let mut now = Instant::now();
+        let mut patience = Patience::new(Duration::from_secs(15), now);
+        now += Duration::from_secs(3600);
+        assert!(!patience.has_run_out(now));
+        assert_eq!(patience.left, Duration::from_secs(15) - LOOK_COUNTS_AT_MOST);
+    }
 }

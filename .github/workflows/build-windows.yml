@@ -1355,8 +1355,9 @@ jobs:
           "PRECK_TEST_ROOT_THUMBPRINT=$($added.Thumbprint)" >> $env:GITHUB_ENV
 
       # Issue #879: a test has now and then stood still until nextest ended it (here after 60
-      # seconds, .config/nextest.toml). While the tests run, the call stacks of a test that has run for 12
+      # seconds, .config/nextest.toml). While the tests run, the call stacks of a test that has run for 35
       # seconds, and of its content processes, are read, and kept if it did not then end by itself.
+      # Not sooner: a process stands still while it is read, and the tests beside it feel it (#1910).
       - name: Unit tests (.\mach test-unit)
         if: ${{ !cancelled() && github.job == 'unit' }}
         env:
@@ -1367,7 +1368,7 @@ jobs:
         run: |
           $stacks = "$env:RUNNER_TEMP\test-stacks"
           New-Item -ItemType Directory -Force $stacks | Out-Null
-          $watcher = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', "$PWD\etc\ci\hang_stacks.ps1", '-Watch', '-Tests', "$PWD\target\debug\deps", '-After', '12', '-Folder', $stacks
+          $watcher = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', "$PWD\etc\ci\hang_stacks.ps1", '-Watch', '-Tests', "$PWD\target\debug\deps", '-After', '35', '-KeepFrom', '45', '-Folder', $stacks
           .\mach test-unit --nextest-profile ci
           $code = $LASTEXITCODE
           New-Item -ItemType File "$stacks\stop" | Out-Null

@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     `postMessage` on a window of another origin (issue #1821), both ways: with a frame of another port, whose
+     page runs in this one's thread, and with a frame of another site, whose page does not. -->
+<meta charset="utf-8">
+<body>
+<script>
+function say(name, ok) { console.log("W1821 " + (ok ? "PASS " : "FAIL ") + name); }
+function refused(f) { try { f(); return false; } catch (e) { return e.name === "SecurityError"; } }
+function thrown(f, name) {
+  try { f(); return false; } catch (e) { return e instanceof DOMException && e.name === name; }
+}
+
+// run.py gives the address of this folder on a second port of 127.0.0.1.
+const otherPort = location.search.slice(1);
+const otherSite = location.origin.replace("127.0.0.1", "localhost") + "/";
+
+function talk(label, address) {
+  return new Promise(resolve => {
+    const element = document.createElement("iframe");
+    const heard = [];
+    addEventListener("message", function listen(event) {
+      if (event.source !== element.contentWindow) return;
+      heard.push(event.data);
+      const w = element.contentWindow;
+      if (event.data === "hello") {
+        say(label + ": the frame's message arrives, with its origin",
+          event.origin === new URL(address).origin);
+        const post = w.postMessage;
+        say(label + ": postMessage of the frame is a function of this realm", typeof post === "function" &&
+          Object.getPrototypeOf(post) === Function.prototype && w.postMessage === post && post !== postMessage);
+        say(label + ": the rest of the frame is refused",
+          refused(() => w.document) && refused(() => w.name) && refused(() => w.postMessage = 1));
+        say(label + ": the errors of postMessage are DOMExceptions of this realm",
+          thrown(() => w.postMessage(() => {}, "*"), "DataCloneError") &&
+          thrown(() => w.postMessage(1, "no origin"), "SyntaxError"));
+        // Not delivered: another origin than the one that is named.
+        w.postMessage("astray", location.origin);
+        w.postMessage({ reply: [1, 2] }, event.origin);
+      } else {
+        removeEventListener("message", listen);
+        say(label + ": the frame got the answer and no other", event.data === "got " + JSON.stringify({ reply: [1, 2] }));
+        element.remove();
+        resolve();
+      }
+    });
+    element.src = address + "messages-child.html";
+    document.body.appendChild(element);
+  });
+}
+
+(async () => {
+  await talk("another port", otherPort);
+  await talk("another site", otherSite);
+  console.log("W1821 DONE");
+})();
+</script>

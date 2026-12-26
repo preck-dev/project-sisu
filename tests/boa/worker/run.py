@@ -21,6 +21,8 @@ threads of the program and of the processes it started (a worker's begins with "
 5. A worker whose thread panics takes down its page, as a panic in the page's own script does, and nothing else:
    the program goes on, and a page of another site still starts workers. That worker too says that no DOM object was
    left, although the panic came out of its running script.
+6. A module worker runs with what its static import brings, `importScripts` throws a `TypeError` there, and it ends
+   with no DOM object left.
 """
 
 import collections
@@ -42,9 +44,9 @@ END_LIMIT = 1.0
 LOG_LIMIT = 5.0
 BATCHES = 20
 BATCH = 50
-# The workers that end before the program is stopped: two endless ones, the thousand, the one that panics and the one
-# after it.
-ENDED = 2 + BATCHES * BATCH + 1 + 1
+# The workers that end before the program is stopped: two endless ones, the thousand, the one that panics, the one
+# after it and the module worker.
+ENDED = 2 + BATCHES * BATCH + 1 + 1 + 1
 
 MAIN = """<!doctype html>
 <title>Workers</title>
@@ -98,6 +100,9 @@ async function run() {
     new Worker("/closes.js");
     await heard("closes", BATCHES * BATCH / 2 + 1);
     await say("after-panic");
+    new Worker("/module.js", { type: "module" });
+    await heard("module-42-TypeError");
+    await say("module-ran");
 }
 
 run().catch(error => say("error-" + encodeURIComponent(error)));
@@ -117,6 +122,13 @@ FILES = {
     "/endless.js?closed": ("text/javascript", 'importScripts("/said/looping-closed"); for (;;) {}'),
     "/endless.js?many": ("text/javascript", "for (;;) {}"),
     "/closes.js": ("text/javascript", 'importScripts("/said/closes"); close();'),
+    "/module.js": (
+        "text/javascript",
+        'import { answer } from "/module-library.js";'
+        'let refused; try { importScripts("/library.js"); } catch (error) { refused = error.name; }'
+        'fetch("/said/module-" + answer + "-" + refused).then(() => close());',
+    ),
+    "/module-library.js": ("text/javascript", "export const answer = 42;"),
     "/panics.js": ("text/javascript", 'importScripts("/said/panicking"); ServoTestUtils.panic();'),
 }
 
@@ -242,6 +254,8 @@ def check(program: subprocess.Popen[bytes]) -> str:
         problem
         or wait(program, "a worker after the panic", heard("after-panic"))
         or wait(program, "the end of the worker after the panic", only_the_first, 30)
+        or wait(program, "the module worker", heard("module-ran"))
+        or wait(program, "the end of the module worker", only_the_first, 30)
     )
 
 

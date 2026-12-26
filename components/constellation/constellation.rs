@@ -224,7 +224,7 @@ use crate::media_processes::{MediaProcessSetup, MediaProcesses, web_view_of_page
 use crate::orphaned_ports::OrphanedPorts;
 use crate::pipeline::{Pipeline, TabPage};
 use crate::port_backlog::{MOST_SHARED_IN_ONE_MESSAGE, PortBacklog, PortSender, what_goes_after};
-use crate::port_transfer::{Asker, MessagePortInfo, TransferState};
+use crate::port_transfer::{Asker, MessagePortInfo, TransferState, may_disentangle};
 use crate::private_session::{NewPrivateSessionThreads, PrivateSessionThreads};
 #[cfg(feature = "multiprocess")]
 use crate::redirect::{Redirected, follow_redirect, redirected_load};
@@ -270,6 +270,23 @@ struct AskedFrameLoad {
     /// place of, and the redirect.
     #[cfg(feature = "multiprocess")]
     redirected: Option<(PipelineId, PendingRedirect)>,
+}
+
+/// The process of `record` is about to be sent a message that carries `port`: it holds the port
+/// from now on, and may post to its other end (check 65).
+#[cfg(feature = "multiprocess")]
+fn hand_port_to(
+    message_ports: &FxHashMap<MessagePortId, MessagePortInfo>,
+    record: &preck_broker::ProcessRecord,
+    port: MessagePortId,
+) {
+    record.hand_port(port);
+    if let Some(other) = message_ports
+        .get(&port)
+        .and_then(|info| info.entangled_with)
+    {
+        record.hand_other_end(port, other);
+    }
 }
 
 /// Send the messages that did not go with the transfer of `port_id`, as ones that came after it,
@@ -2058,6 +2075,7 @@ where
             },
             // Close a top level browsing context.
             EmbedderToConstellationMessage::CloseWebView(webview_id) => {
+                info!(target: "preck::window", "{webview_id}: the embedder closes it");
                 self.stop_event_loops_of_closing_webview(webview_id);
                 self.tell_event_loops_of_closed_tab(webview_id);
                 self.fire_beforeunload_in_closed_page(webview_id);
@@ -2429,11 +2447,7 @@ where
                 succeeded,
                 failed,
             ) => {
-                self.handle_message_port_transfer_completed(
-                    router_id,
-                    succeeded,
-                    source_pipeline_id,
-                );
+                self.handle_message_port_transfer_completed(router_id, succeeded);
                 self.handle_message_port_transfer_failed(router_id, failed, source_pipeline_id);
             },
             ScriptToConstellationMessage::RerouteMessagePort(port_id, task) => {
@@ -2554,6 +2568,7 @@ where
             },
             ScriptToConstellationMessage::DiscardTopLevelBrowsingContext => {
                 // The page closes itself: it has fired `beforeunload` before it asked.
+                info!(target: "preck::window", "{webview_id}: the page closes itself");
                 self.handle_close_top_level_browsing_context(webview_id);
             },
             ScriptToConstellationMessage::FireBeforeUnloadInFrames => {
@@ -3238,9 +3253,9 @@ where
         // The manager's process holds the port that the page gives the worker (check 65).
         #[cfg(feature = "multiprocess")]
         if let Some(channels) = self.shared_worker_channels.get(&key) {
-            request
-                .port
-                .for_each_port(&mut |port| channels.admitted.record.hand_port(port));
+            request.port.for_each_port(&mut |port| {
+                hand_port_to(&self.message_ports, &channels.admitted.record, port)
+            });
         }
         let failure_reply = request.reply.clone();
         let port_id = *request.port.message_port_id();
@@ -3637,18 +3652,34 @@ where
     }
 
     /// Say that an answer about a transfer is not taken: its router was not sent the port's
-    /// messages, as far as the port's record says.
-    fn refuse_port_transfer_result(&self, source_pipeline_id: PipelineId, port_id: MessagePortId) {
+    /// messages. It counts against the process that was given the router's namespace, which
+    /// for a shared worker is not that of the page the message names.
+    fn refuse_port_transfer_result(&self, router_id: MessagePortRouterId, port_id: MessagePortId) {
         #[cfg(feature = "multiprocess")]
-        if let Some(event_loop) = self.event_loop_of_sender(source_pipeline_id) &&
-            let Some(record) = event_loop.process_record()
+        if let Some(record) = self
+            .process_records()
+            .find(|record| record.was_given_namespace(router_id.namespace_id))
         {
-            return crate::port_transfer::refuse_answer(record, port_id);
+            return crate::port_transfer::refuse_answer(&record, port_id);
         }
         warn!(
-            "MessagePortTransferResult from {source_pipeline_id:?} not taken for {port_id:?}, \
-             which it was not sent"
+            "MessagePortTransferResult of {router_id:?} not taken for {port_id:?}, which it was \
+             not sent"
         );
+    }
+
+    /// The records of the processes of pages and of shared workers.
+    #[cfg(feature = "multiprocess")]
+    fn process_records(&self) -> impl Iterator<Item = Arc<preck_broker::ProcessRecord>> {
+        let pages = self
+            .event_loops()
+            .into_iter()
+            .filter_map(|event_loop| event_loop.process_record().cloned());
+        let managers = self
+            .shared_worker_channels
+            .values()
+            .map(|channels| channels.admitted.record.clone());
+        pages.chain(managers)
     }
 
     #[servo_tracing::instrument(skip_all)]
@@ -3656,13 +3687,12 @@ where
         &mut self,
         router_id: MessagePortRouterId,
         ports: Vec<MessagePortId>,
-        source_pipeline_id: PipelineId,
     ) {
         for port_id in ports.into_iter() {
             if let Some(info) = self.message_ports.get(&port_id) &&
                 !info.state.may_answer(router_id)
             {
-                self.refuse_port_transfer_result(source_pipeline_id, port_id);
+                self.refuse_port_transfer_result(router_id, port_id);
                 continue;
             }
             let mut entry = match self.message_ports.entry(port_id) {
@@ -3710,7 +3740,7 @@ where
             if let Some(info) = self.message_ports.get(&port_id) &&
                 !info.state.may_answer(router_id)
             {
-                self.refuse_port_transfer_result(source_pipeline_id, port_id);
+                self.refuse_port_transfer_result(router_id, port_id);
                 continue;
             }
             let Some(entry) = self.message_ports.remove(&port_id) else {
@@ -3810,17 +3840,11 @@ where
             if ports.is_empty() {
                 return;
             }
-            let pages = self
-                .event_loops()
-                .into_iter()
-                .filter_map(|event_loop| event_loop.process_record().cloned());
-            let managers = self
-                .shared_worker_channels
-                .values()
-                .map(|channels| channels.admitted.record.clone());
-            for record in pages.chain(managers) {
+            for record in self.process_records() {
                 if record.may_name_as_its_own(router.namespace_id) {
-                    ports.iter().for_each(|port| record.hand_port(*port));
+                    ports
+                        .iter()
+                        .for_each(|port| hand_port_to(&self.message_ports, &record, *port));
                 }
             }
         }
@@ -4215,13 +4239,19 @@ where
         // Note: If `port2` is some, then this is the first message
         // and `port1` is the initiatorPort, `port2` is the otherPort.
         // We can immediately remove the initiator.
-        let _ = self.message_ports.remove(&port1);
+        let initiator = self.message_ports.remove(&port1);
 
         // Note: the none case is when otherPort sent this message
         // in response to completing its own local disentanglement.
         let Some(port2) = port2 else {
             return;
         };
+
+        // The sender holds `port1` (check 65) and may name any port as the other one: only
+        // the port that is entangled with `port1` is its to disentangle.
+        if !may_disentangle(initiator.as_ref(), port2) {
+            return warn!("Constellation asked to disentangle {port2:?} from a port not its own");
+        }
 
         // Start disentanglement of the other port.
         if let Some(info) = self.message_ports.get_mut(&port2) {
@@ -9853,7 +9883,7 @@ where
             let Some(pipeline) = self.pipelines.get(&pipeline_id) &&
             let Some(record) = pipeline.event_loop.process_record()
         {
-            data.for_each_port(&mut |port| record.hand_port(port));
+            data.for_each_port(&mut |port| hand_port_to(&self.message_ports, record, port));
         }
         self.send_message_to_pipeline(pipeline_id, msg, "PostMessage to closed pipeline");
     }

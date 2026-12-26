@@ -628,6 +628,26 @@ def member_trivial_condition(descriptor: Descriptor, member: IDLInterfaceMember)
     return exposed is None or exposed == descriptor.interface.exposureSet
 
 
+# The operations that a window of another origin is given, of the ones that are `[CrossOriginCallable]`. 6e adds the
+# rest of HTML's `CrossOriginProperties`.
+CROSS_ORIGIN_WRITTEN = ("postMessage",)
+
+
+def is_cross_origin_written(descriptor: Descriptor, method: IDLMethod) -> bool:
+    """Whether a realm of another origin may call an operation of a window: it is in the interface's
+    `CROSS_ORIGIN_METHODS`, and its entry point does not ask whether `this` may be reached."""
+    return (
+        descriptor.name in ("Window", "DissimilarOriginWindow")
+        and method.getExtendedAttribute("CrossOriginCallable") is not None
+        and method.identifier.name in CROSS_ORIGIN_WRITTEN
+    )
+
+
+def cross_origin_methods(descriptor: Descriptor) -> list[IDLMethod]:
+    methods = [*prototype_members(descriptor)[0], *unforgeable_members(descriptor)[0]]
+    return [m for m in methods if is_cross_origin_written(descriptor, m)]
+
+
 def same_origin_member_is_written(descriptor: Descriptor, member: IDLInterfaceMember) -> bool:
     """Whether a member that another origin may reach is written, for script of the same origin only: those of
     `Window` and `Location` (milestone 5, decision D3). The window proxy and the handler of a `Location` refuse
@@ -662,7 +682,11 @@ def method_issue(descriptor: Descriptor, method: IDLMethod) -> int | None:
         issues.append(default_to_json_issue(descriptor))
     if MemberIsLegacyUnforgeable(method, descriptor):
         issues.append(unforgeable_issue(descriptor))
-    if method.getExtendedAttribute("CrossOriginCallable") and not same_origin_member_is_written(descriptor, method):
+    if (
+        method.getExtendedAttribute("CrossOriginCallable")
+        and not same_origin_member_is_written(descriptor, method)
+        and not is_cross_origin_written(descriptor, method)
+    ):
         issues.append(LATER_THAN_ALL)
     # `[Throws]`, optional, default and variadic arguments, and overloads are written since issue 12.
     for result, arguments in method.signatures():
@@ -1403,6 +1427,9 @@ class CGBoaMethod(CGThing):
         body = f"let argc = args.argc();\n{call}"
         used = arguments_used(method)
         generic = "generic_promise_method" if method.returnsPromise() else "generic_method"
+        if is_cross_origin_written(descriptor, method):
+            assert not method.returnsPromise(), "a cross-origin operation that returns a promise"
+            generic = "generic_cross_origin_method"
         return (
             f"fn {entry_name(method)}<D: DomTypes>{ENTRY_SIGNATURE} {{\n"
             f"    {generic}::<{descriptor.concreteType}>(this, args, context, {used}, |cx, this, args, rval| {{\n"
@@ -2252,6 +2279,23 @@ class CGBoaMembers(CGThing):
                 f"{''.join(factories)}"
                 "    ];\n"
             )
+        crossorigin = cross_origin_methods(descriptor) if has_entry_points(descriptor) else []
+        if crossorigin:
+            rows_text = "".join(
+                "        js::dom::CrossOriginMethod {\n"
+                f'            name: "{property_name(method)}",\n'
+                f"            length: {methodLength(method)},\n"
+                f"            function: {entry_name(method)}::<D>,\n"
+                "        },\n"
+                for method in crossorigin
+            )
+            items.append(
+                "    /// The operations that a realm of another origin may call on a window (HTML's\n"
+                "    /// `CrossOriginProperties`), which `Wrap` tells the window proxy.\n"
+                "    pub const CROSS_ORIGIN_METHODS: &'static [js::dom::CrossOriginMethod] = &[\n"
+                f"{rows_text}"
+                "    ];\n"
+            )
         if conditions.lists:
             items.append(conditions.constants())
         if proxy is not None:
@@ -2294,6 +2338,11 @@ class CGBoaCreateInterfaceObjects(CGThing):
         if interface.isNamespace():
             # The members of a namespace are all static: its table is `STATIC_MEMBERS` (issue 22).
             members = "BindingTables::<D>::STATIC_MEMBERS" if has_static_members(descriptor) else "&[]"
+            on_create = (
+                f"    {descriptor.onCreate}(cx, PrototypeList::Constructor::{MakeNativeName(name)} as u16);\n"
+                if descriptor.onCreate
+                else ""
+            )
             return (
                 f"{head}"
                 "    create_namespace_interface_objects(\n"
@@ -2306,6 +2355,7 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "        },\n"
                 "        global,\n"
                 "    );\n"
+                f"{on_create}"
                 "}\n"
             )
         if interface.isCallback():
@@ -2418,6 +2468,21 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "    }\n"
             )
         static_table = "BindingTables::<D>::STATIC_MEMBERS" if has_static_members(descriptor) else "&[]"
+        if descriptor.legacyNamespace:
+            namespace_name = descriptor.legacyNamespace
+            namespace_path = descriptor.getDescriptor(namespace_name).bindingPath
+            after += (
+                "    rooted!(&in(cx) let mut namespace = ptr::null_mut::<JSObject>());\n"
+                f"    {namespace_path}::GetConstructorObject::<D>(cx, global, namespace.handle_mut());\n"
+                "    js::wasm::define_in_namespace(\n"
+                "        cx,\n"
+                "        global.get(),\n"
+                "        namespace.get(),\n"
+                f'        "{namespace_name}",\n'
+                "        &objects,\n"
+                f'        "{name}",\n'
+                "    );\n"
+            )
         return (
             f"{head}"
             f"{body}"
@@ -2527,6 +2592,13 @@ class CGBoaWrapGlobal(CGThing):
             if descriptor.name == "Window"
             else ""
         )
+        # In the new realm: what it keeps the functions in has that realm's prototypes, not the creator's, which
+        # would keep the creator alive as long as the window.
+        cross_origin = (
+            "    js::dom::set_cross_origin_methods(cx, obj.handle(), BindingTables::<D>::CROSS_ORIGIN_METHODS);\n"
+            if cross_origin_methods(descriptor)
+            else ""
+        )
         return (
             "#[allow(clippy::boxed_local)]\n"
             "#[cfg_attr(crown, allow(crown::unrooted_must_root))]\n"
@@ -2542,6 +2614,7 @@ class CGBoaWrapGlobal(CGThing):
             "\n"
             "    let mut cx = AutoRealm::new_from_handle(cx, obj.handle());\n"
             "    let cx = &mut cx;\n"
+            f"{cross_origin}"
             "\n"
             "    define_all_exposed_interfaces::<D>(cx, obj.handle());\n"
             "\n"

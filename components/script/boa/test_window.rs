@@ -764,12 +764,6 @@ pub fn with_a_script_thread(
     }
 }
 
-/// Lets the calling test's thread end with objects alive, which is otherwise a failure. For a test with a pipe that
-/// never ends: on Boa an open pipe keeps its page, with or without a transfer.
-pub fn let_an_open_pipe_keep_the_page() {
-    js::dom::set_test_mode(false);
-}
-
 /// Turns `OffscreenCanvas` on, which is behind a preference. It is the process's: every window made later has it.
 pub fn enable_offscreen_canvas() {
     let mut preferences = servo_config::prefs::get().clone();

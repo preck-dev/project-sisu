@@ -19,8 +19,9 @@ use encoding_rs::UTF_8;
 use headers::{HeaderMapExt, ReferrerPolicy as ReferrerPolicyHeader};
 use hyper_serde::Serde;
 use js::context::{JSContext, NoGC};
+use js::conversions::ToJSValConvertible;
 #[cfg(feature = "spidermonkey")]
-use js::conversions::{ToJSValConvertible, jsstr_to_string};
+use js::conversions::jsstr_to_string;
 use js::gc::HandleObject;
 #[cfg(feature = "spidermonkey")]
 use js::gc::MutableHandleValue;
@@ -33,9 +34,9 @@ use js::jsapi::{
     Value,
 };
 use js::jsapi::{Heap, JSObject, ModuleType};
-use js::jsval::{JSVal, UndefinedValue};
 #[cfg(feature = "spidermonkey")]
-use js::jsval::{ObjectValue, PrivateValue};
+use js::jsval::PrivateValue;
+use js::jsval::{JSVal, ObjectValue, UndefinedValue};
 use js::realm::CurrentRealm;
 #[cfg(feature = "spidermonkey")]
 use js::rust::wrappers2::{
@@ -57,28 +58,22 @@ use net_traits::request::{
 };
 use net_traits::{FetchMetadata, Metadata, NetworkError, ReferrerPolicy, ResourceFetchTiming};
 use script_bindings::cell::DomRefCell;
-#[cfg(feature = "spidermonkey")]
 use script_bindings::reflector::DomObject;
 use servo_config::pref;
 use servo_url::ServoUrl;
 
-#[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::codegen::Bindings::CSSStyleSheetBinding::{
     CSSStyleSheetInit, CSSStyleSheetMethods,
 };
-#[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::codegen::UnionTypes::MediaListOrString;
-#[cfg(not(feature = "spidermonkey"))]
-use crate::dom::bindings::error::{Error, ErrorToJsval};
+use crate::dom::bindings::error::ErrorToJsval;
 #[cfg(feature = "spidermonkey")]
-use crate::dom::bindings::error::{ErrorToJsval, throw_dom_exception};
+use crate::dom::bindings::error::throw_dom_exception;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::DomRoot;
-#[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::str::{DOMString, USVString};
 use crate::dom::bindings::trace::RootedTraceableBox;
 use crate::dom::csp::{GlobalCspReporting, Violation};
-#[cfg(feature = "spidermonkey")]
 use crate::dom::css::cssstylesheet::CSSStyleSheet;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::html::htmlscriptelement::substitute_with_local_script;
@@ -187,6 +182,14 @@ impl ModuleTree {
     fn set_record(&self, no_gc: &NoGC, record: HandleObject) {
         *self.record.safe_borrow_mut(no_gc) = Some(Heap::default());
         self.record.borrow().as_ref().unwrap().set(record.get());
+    }
+
+    /// Sets the record to `CreateDefaultExportSyntheticModule(value)`.
+    #[cfg(feature = "spidermonkey")]
+    #[expect(unsafe_code)]
+    fn set_default_export(&self, cx: &mut CurrentRealm, value: HandleValue) {
+        rooted!(&in(cx) let record = unsafe { CreateDefaultExportSyntheticModule(cx, value) });
+        self.set_record(cx.no_gc(), record.handle());
     }
 
     #[cfg(feature = "spidermonkey")]
@@ -353,9 +356,9 @@ impl ModuleTree {
         // Step 7. Return script.
         module
     }
+}
 
-    #[cfg(feature = "spidermonkey")]
-    #[expect(unsafe_code)]
+impl ModuleTree {
     /// <https://html.spec.whatwg.org/multipage/#creating-a-css-module-script>
     fn create_a_css_module_script(
         cx: &mut CurrentRealm,
@@ -394,15 +397,12 @@ impl ModuleTree {
 
         // Step 7. Set script's record to the result of CreateDefaultExportSyntheticModule(sheet).
         rooted!(&in(cx) let sheet = ObjectValue(sheet.reflector().get_jsobject().get()));
-        rooted!(&in(cx) let module_script = unsafe { CreateDefaultExportSyntheticModule(cx, sheet.handle()) });
-        script.set_record(cx.no_gc(), module_script.handle());
+        script.set_default_export(cx, sheet.handle());
 
         // Step 8. Return script.
         script
     }
 
-    #[cfg(feature = "spidermonkey")]
-    #[expect(unsafe_code)]
     /// <https://html.spec.whatwg.org/multipage/#creating-a-text-module-script>
     fn create_a_text_module_script(cx: &mut CurrentRealm, source: &str) -> Rc<ModuleTree> {
         // Step 1. Let script be a new module script that this algorithm will subsequently initialize.
@@ -416,29 +416,21 @@ impl ModuleTree {
         // Step 5. Let result be CreateTextModule(text).
         rooted!(&in(cx) let mut text = UndefinedValue());
         source.to_jsval(cx, text.handle_mut());
-        rooted!(&in(cx) let result = unsafe { CreateDefaultExportSyntheticModule(cx, text.handle()) });
 
         // Step 6. Set script's record to result.
-        script.set_record(cx.no_gc(), result.handle());
+        script.set_default_export(cx, text.handle());
 
         // Step 7. Return script.
         script
     }
 }
 
-/// On Boa the JSON, CSS and text module scripts are stubs: making one means a synthetic module of the engine, which
-/// is milestone 6c's. A page can ask for one, so what is made is a script that was not parsed, whose error is a
-/// `NotSupportedError` (decision D6 of `docs/design/boa-swap/milestone-5.md`). It has no record, so nothing after it
-/// loads, links or runs it.
 #[cfg(not(feature = "spidermonkey"))]
 impl ModuleTree {
-    fn not_supported(cx: &mut CurrentRealm, message: &str) -> Rc<ModuleTree> {
-        let global = GlobalScope::from_current_realm(cx);
-        let module = Rc::new(ModuleTree::default());
-        rooted!(&in(cx) let mut exception = UndefinedValue());
-        Error::NotSupported(Some(message.to_owned())).to_jsval(cx, &global, exception.handle_mut());
-        module.set_parse_error(cx.no_gc(), exception.handle());
-        module
+    /// Sets the record to `CreateDefaultExportSyntheticModule(value)`.
+    fn set_default_export(&self, cx: &mut CurrentRealm, value: HandleValue) {
+        let record = js::modules::create_default_export_module(cx, value);
+        *self.record.safe_borrow_mut(cx.no_gc()) = Some(record);
     }
 
     /// <https://html.spec.whatwg.org/multipage/#creating-a-javascript-module-script>
@@ -464,41 +456,33 @@ impl ModuleTree {
         };
 
         // Steps 4, 5 and 9.
-        *module.base_script.safe_borrow_mut(cx.no_gc()) =
-            Some(Rc::new(BaseScript::new(url.clone(), options)));
+        let base = Rc::new(BaseScript::new(url.clone(), options));
+        record.set_host_data(base.clone());
+        *module.base_script.safe_borrow_mut(cx.no_gc()) = Some(base);
         *module.record.safe_borrow_mut(cx.no_gc()) = Some(record);
         module
     }
 
+    /// <https://html.spec.whatwg.org/multipage/#creating-a-json-module-script>
     fn create_a_json_module_script(
         cx: &mut CurrentRealm,
-        _source: &str,
-        _url: &ServoUrl,
+        source: &str,
+        url: &ServoUrl,
         _introduction_type: Option<&'static CStr>,
     ) -> Rc<ModuleTree> {
-        Self::not_supported(
-            cx,
-            js::boa_stub_message!("creating a JSON module script", "6c"),
-        )
-    }
+        let module = Rc::new(ModuleTree::default());
 
-    fn create_a_css_module_script(
-        cx: &mut CurrentRealm,
-        _source: &str,
-        _global: &GlobalScope,
-        _url: ServoUrl,
-    ) -> Rc<ModuleTree> {
-        Self::not_supported(
-            cx,
-            js::boa_stub_message!("creating a CSS module script", "6c"),
-        )
-    }
+        // Step 5. What ParseJSONModule(source) throws is the script's parse error.
+        let Ok(record) = js::modules::compile_json_module(cx, source) else {
+            warn!("fail to compile module script of {}", url);
+            let exception = RethrowError::from_pending_exception(cx);
+            module.set_parse_error(cx.no_gc(), exception.handle());
+            return module;
+        };
 
-    fn create_a_text_module_script(cx: &mut CurrentRealm, _source: &str) -> Rc<ModuleTree> {
-        Self::not_supported(
-            cx,
-            js::boa_stub_message!("creating a text module script", "6c"),
-        )
+        // Step 6. Set script's record to result.
+        *module.record.safe_borrow_mut(cx.no_gc()) = Some(record);
+        module
     }
 }
 
@@ -1180,7 +1164,7 @@ pub(crate) fn fetch_inline_module_script(
 }
 
 /// <https://html.spec.whatwg.org/multipage/#fetch-the-descendants-of-and-link-a-module-script>
-fn fetch_the_descendants_and_link_module_script(
+pub(crate) fn fetch_the_descendants_and_link_module_script(
     cx: &mut JSContext,
     global: &GlobalScope,
     module_script: Rc<ModuleTree>,
