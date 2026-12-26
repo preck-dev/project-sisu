@@ -13,10 +13,11 @@ use iced::advanced::widget::operation::{Focusable, Outcome, Scrollable, TextInpu
 use iced_runtime::{Action, task};
 
 use super::events::subscription;
-use super::*;
+use super::{moved, *};
 use crate::closed_tabs::KEPT_FOR;
 
 mod check;
+mod moving;
 mod private_check;
 mod tabs_check;
 
@@ -31,6 +32,12 @@ pub(super) enum Routed {
     Closed(window::Id),
     /// `KEPT_FOR` has passed since the private session with this number ended.
     PrivateTimeUp(u64),
+    /// Where each window is, for a tab that was dragged out of the window with this id.
+    Dropped {
+        from: window::Id,
+        request: moved::Request,
+        places: Vec<(window::Id, Option<Point>)>,
+    },
     /// The page test of a second window looks again.
     Check,
     /// A picture that the page test asked for.
@@ -202,6 +209,11 @@ impl Windows {
                 }
                 Task::none()
             },
+            Routed::Dropped {
+                from,
+                request,
+                places,
+            } => self.dropped(from, request, &places),
             Routed::Check if self.tabs_check.is_some() => self.tabs_check_step(),
             Routed::Check if self.private_check.is_some() => self.private_check_step(),
             Routed::Check => self.check_step(),
@@ -222,9 +234,15 @@ impl Windows {
         if matches!(message, Message::WindowFocused) {
             self.front = id;
         }
+        // Only noted: the pointer moves often, and nothing on screen follows from it.
+        if let Message::PointerAt(point) = message {
+            self.open[at].1.pointer_at(point);
+            return Task::none();
+        }
+        self.tell_of_others(at);
         let task = scoped(id, self.open[at].1.update(message));
         let others = self.follow(Some(id));
-        Task::batch([task, others, self.open_asked()])
+        Task::batch([task, others, self.open_asked(), self.move_asked()])
     }
 
     /// Hands a message to every window, the front one first.
@@ -235,11 +253,13 @@ impl Windows {
         let mut tasks = Vec::new();
         for id in ids {
             if let Some(at) = self.at(id) {
+                self.tell_of_others(at);
                 tasks.push(scoped(id, self.open[at].1.update(message.clone())));
             }
         }
         tasks.push(self.follow(None));
         tasks.push(self.open_asked());
+        tasks.push(self.move_asked());
         Task::batch(tasks)
     }
 
@@ -292,23 +312,18 @@ impl Windows {
         F: Future<Output = ()> + Send + 'static,
     {
         let Some(at) = self.at(id) else {
+            // A window that its last tab has left was taken out before it was closed.
+            bridge::remove(id);
+            frame::remove(id);
             return Task::none();
         };
         if self.open.len() == 1 {
             self.ended = true;
             return exit();
         }
-        let (_, mut gone) = self.open.remove(at);
-        gone.put_tabs_away();
-        let was_private = gone.kind.is_private();
-        drop(gone);
+        let was_private = self.take_out(at).is_private();
         bridge::remove(id);
         frame::remove(id);
-        if self.front == id &&
-            let Some((last, _)) = self.open.last()
-        {
-            self.front = *last;
-        }
         // The choices for blocking of the session that ended stay for late requests, but not
         // for ever (rule PV4).
         let program = &self.open[0].1.program;
@@ -319,6 +334,21 @@ impl Windows {
             Task::none()
         };
         Task::batch([self.follow(None), timer])
+    }
+
+    /// Takes the window in this place out of the list, with its tabs, and says of what kind it
+    /// was. Not the only one.
+    fn take_out(&mut self, at: usize) -> WindowKind {
+        let (id, mut gone) = self.open.remove(at);
+        gone.put_tabs_away();
+        let kind = gone.kind;
+        drop(gone);
+        if self.front == id &&
+            let Some((last, _)) = self.open.last()
+        {
+            self.front = *last;
+        }
+        kind
     }
 }
 

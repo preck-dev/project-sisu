@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use super::location::{Source, System};
-use super::world::{Kept, TAKE_BACK_WEEKS};
+use super::world::{self, Kept, TAKE_BACK_WEEKS};
 use super::{
     Answer, Closed, Date, Feature, Kind, OFFERED, Open, Outcome, Page, Pressed, Question,
     Remembered, RowFacts, Saved, Stored, TabId, TakenBack, World,
@@ -86,6 +86,14 @@ pub struct Permissions {
     minute: u64,
     /// The pages are a private window's (rule PA9).
     private: bool,
+}
+
+/// What a window holds of one tab, on its way to another window.
+#[derive(Debug)]
+pub struct MovedTab {
+    tab: world::MovedTab,
+    open: Option<Open>,
+    address: Option<String>,
 }
 
 impl Permissions {
@@ -162,6 +170,28 @@ impl Permissions {
         }
         self.parked.remove(&id);
         self.world.close_tab(id);
+    }
+
+    /// Takes all that this window holds of a tab that goes to another: its question, what it was
+    /// allowed for "this time" and what it asked. Of the tab in front only when the window goes
+    /// with it.
+    pub fn take_tab(&mut self, id: TabId) -> Option<MovedTab> {
+        let (open, address) = if id == self.tab {
+            (self.open.take(), self.address.take())
+        } else {
+            self.parked.remove(&id).unwrap_or((None, None))
+        };
+        Some(MovedTab {
+            tab: self.world.take_tab(id)?,
+            open,
+            address,
+        })
+    }
+
+    /// A tab comes from another window, behind the one in front, under its number here.
+    pub fn put_tab(&mut self, id: TabId, moved: MovedTab) {
+        self.world.put_tab(id, moved.tab);
+        self.parked.insert(id, (moved.open, moved.address));
     }
 
     /// The tab with this number is brought to the front: the calls are now about it, its question

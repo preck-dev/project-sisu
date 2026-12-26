@@ -7,16 +7,21 @@
 //! The page test of a second window, `preck-shell --check-windows` (rules WN1, WN2, WN7 and
 //! WN9 of `docs/design/ux/windows.md`), in real windows: a page of the first sets a cookie and
 //! is bookmarked, Ctrl+N opens a second window with one tab, whose page reads the cookie,
-//! Ctrl+Shift+W closes it, the first goes on, and Ctrl+Shift+W there ends the program. With
-//! `--screenshot FILE` it saves a picture of the second window (`…-second.png`) and of the menu
-//! of the first (`…-menu.png`).
+//! Ctrl+Shift+W closes it, the first goes on. Then rule WN5: a new tab's field is typed into, the
+//! tab's menu moves it to a new window and back, its page still holds what was typed, and the
+//! server counts one request. Ctrl+Shift+W ends the program. With `--screenshot FILE` it saves a
+//! picture of the second window (`…-second.png`), of the menu of the tab (`…-tab-menu.png`), of
+//! the window the tab moved to (`…-moved.png`) and of the menu of the first (`…-menu.png`).
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
 
 use super::*;
 use crate::commands::{Key, Shortcut};
+use crate::group_row::Entry;
+use crate::tab_menu::Stop;
 
 /// What is waited for next.
 #[derive(Clone, Copy, Debug)]
@@ -38,6 +43,25 @@ enum Step {
     Closed,
     /// The first window loads a page after that.
     Still,
+    /// A new tab of the first window loads a page with a field.
+    Field,
+    /// Something is typed into the field.
+    Typed,
+    /// The menu of that tab is open, and this many more looks pass before its picture.
+    TabMenu(u8),
+    /// The picture of that menu is taken.
+    TabMenuPicture,
+    /// The tab is in a window of its own.
+    Out,
+    /// Its page has said what its field holds.
+    ReadOut,
+    /// The picture of its window is taken, after this many more looks.
+    BeforeMoved(u8),
+    MovedPicture,
+    /// The tab is back in the first window.
+    Back,
+    /// Its page has said what its field holds.
+    ReadBack,
     /// The menu is open, and this many more looks pass before its picture: a picture is of
     /// what the window drew last, which is not yet the menu when the button is pressed.
     Menu(u8),
@@ -51,27 +75,32 @@ pub(super) struct Run {
     server: String,
     /// What the names of the pictures are made of, if they are asked for.
     pictures: Option<PathBuf>,
+    /// How often the server was asked for the page with the field.
+    fields: Arc<AtomicUsize>,
 }
 
 impl Run {
     pub(super) fn start(pictures: Option<PathBuf>) -> Run {
         // Every way of ending other than the last step is a failure.
         EXIT_CODE.store(1, Ordering::Relaxed);
+        let fields = Arc::<AtomicUsize>::default();
         Run {
             step: Step::First,
-            server: serve(),
+            server: serve(fields.clone()),
             pictures,
+            fields,
         }
     }
 }
 
 /// A server on the loopback address: `set` sets a cookie, and the title of `read` says which
-/// cookies its page has.
-fn serve() -> String {
+/// cookies its page has; `field` has a field, and `fields` counts the requests for it.
+fn serve(fields: Arc<AtomicUsize>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port on the loopback address");
     let address = listener.local_addr().expect("the port");
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
+            let fields = fields.clone();
             std::thread::spawn(move || {
                 let Ok(reading) = stream.try_clone() else {
                     return;
@@ -96,6 +125,10 @@ fn serve() -> String {
                         "<title>no script</title><script>document.title='read:'+document.cookie\
                          </script>",
                     ),
+                    Some("/field") => {
+                        fields.fetch_add(1, Ordering::SeqCst);
+                        ("200 OK", "", "<title>field</title><input>")
+                    },
                     _ => ("404 Not Found", "", ""),
                 };
                 let _ = write!(
@@ -134,6 +167,25 @@ pub(super) fn picture_of(id: window::Id) -> Task<Routed> {
     window::screenshot(id).map(Routed::Picture)
 }
 
+/// Types into the field of `/field` and leaves a mark that a page loaded again would not have.
+const TYPE: &str = "window.kept = 'same'; document.querySelector('input').value = 'typed'; 'set'";
+/// What the field and the mark hold.
+const HELD: &str = "document.querySelector('input').value + ':' + window.kept";
+
+/// The shown page of `app` is asked to run `script`.
+fn ask(app: &App, script: &str) {
+    if let Some(engine) = &app.engine {
+        engine.read(script);
+    }
+}
+
+/// Whether the page has answered `answer`.
+fn answered(app: &App, answer: &str) -> bool {
+    app.engine
+        .as_ref()
+        .is_some_and(|engine| engine.take_read().iter().any(|read| read == answer))
+}
+
 pub(super) fn ok(line: &str) {
     println!("ok: {line}");
     // Said for the time limit, which names the step that hung.
@@ -160,6 +212,26 @@ impl Windows {
         exit()
     }
 
+    /// Presses the right button on the tab in this place of the window in that one.
+    fn check_opens_tab_menu(&mut self, at: usize, place: usize) -> Task<Routed> {
+        let Some((id, app)) = self.open.get(at) else {
+            return Task::none();
+        };
+        let id = *id;
+        let strip = app.strip_now();
+        let Some(tab) = strip
+            .items
+            .iter()
+            .find(|item| matches!(item.entry, Entry::Tab { index, .. } if index == place))
+        else {
+            return self.check_fails("the tab is not on the row");
+        };
+        let x = tab.x + tab.width / 2.0 - app.tab_scroll;
+        let moved = self.one(id, Message::TabsMoved(Point::new(x, 10.0)));
+        let pressed = self.one(id, Message::TabsContext);
+        Task::batch([moved, pressed])
+    }
+
     /// Ends the run: every step did what it should.
     fn check_passes(&mut self) -> Task<Routed> {
         println!("preck-shell: the check passed");
@@ -184,6 +256,8 @@ impl Windows {
         let what = match run.step {
             Step::SecondPicture => "second",
             Step::MenuPicture => "menu",
+            Step::TabMenuPicture => "tab-menu",
+            Step::MovedPicture => "moved",
             _ => return Task::none(),
         };
         let Some(path) = run.pictures.as_deref() else {
@@ -193,14 +267,43 @@ impl Windows {
             Ok(line) => println!("ok: {line}"),
             Err(why) => return self.check_fails(&why),
         }
-        if what == "menu" {
-            return self.check_passes();
+        match what {
+            "menu" => self.check_passes(),
+            "tab-menu" => self.check_moves_out(),
+            "moved" => self.check_moves_back(),
+            _ => {
+                run.step = Step::Closed;
+                match self.open.last().map(|(id, _)| *id) {
+                    Some(second) => self.one(second, key('w', true)),
+                    None => Task::none(),
+                }
+            },
         }
-        run.step = Step::Closed;
-        match self.open.last().map(|(id, _)| *id) {
-            Some(second) => self.one(second, key('w', true)),
+    }
+
+    /// Chooses "Move to a new window" in the open menu of the first window.
+    fn check_moves_out(&mut self) -> Task<Routed> {
+        if let Some(run) = self.check.as_mut() {
+            run.step = Step::Out;
+        }
+        match self.first() {
+            Some((id, _)) => self.one(id, Message::TabMenuPressed(Stop::MoveToNew)),
             None => Task::none(),
         }
+    }
+
+    /// Chooses "Move to window: ..." in the menu of the only tab of the second window.
+    fn check_moves_back(&mut self) -> Task<Routed> {
+        let [(_, a), (second, _)] = &self.open[..] else {
+            return self.check_fails("there are not two windows");
+        };
+        let (number, second) = (a.number, *second);
+        if let Some(run) = self.check.as_mut() {
+            run.step = Step::Back;
+        }
+        let menu = self.check_opens_tab_menu(1, 0);
+        let pressed = self.one(second, Message::TabMenuPressed(Stop::MoveTo(number)));
+        Task::batch([menu, pressed])
     }
 
     pub(super) fn check_step(&mut self) -> Task<Routed> {
@@ -256,10 +359,73 @@ impl Windows {
             (Step::Still, [(id, a)]) if titled(a, "read:a=1") => {
                 ok("the first window loads a page after that");
                 let id = *id;
-                if !self.wants_pictures() {
-                    return self.check_passes();
+                let opened = self.one(id, Message::Command(Command::NewTab));
+                (
+                    Step::Field,
+                    Task::batch([opened, self.check_opens(0, "field")]),
+                )
+            },
+            (Step::Field, [(_, a)]) if a.tabs.len() == 2 && titled(a, "field") => {
+                ask(a, TYPE);
+                (Step::Typed, Task::none())
+            },
+            (Step::Typed, [(_, a)]) if answered(a, "set") => {
+                let menu = self.check_opens_tab_menu(0, 1);
+                if self.wants_pictures() {
+                    (Step::TabMenu(5), menu)
+                } else {
+                    let moved = self.check_moves_out();
+                    (Step::Out, Task::batch([menu, moved]))
                 }
-                (Step::Menu(5), self.one(id, Message::MenuButton))
+            },
+            (Step::TabMenu(0), [(id, a)]) => {
+                if a.tab_menu_data().is_none() {
+                    return self.check_fails("the menu of the tab did not stay open");
+                }
+                (Step::TabMenuPicture, picture_of(*id))
+            },
+            (Step::TabMenu(looks), _) => (Step::TabMenu(looks - 1), Task::none()),
+            (Step::Out, [(_, a), (_, b)]) if b.shown && titled(b, "field") => {
+                if a.tabs.len() != 1 || b.tabs.len() != 1 {
+                    return self.check_fails("the tab is not alone in the second window");
+                }
+                ask(b, HELD);
+                (Step::ReadOut, Task::none())
+            },
+            (Step::ReadOut, [_, (_, b)]) if answered(b, "typed:same") => {
+                ok("\"Move to a new window\" moved the page with what was typed in it");
+                if self.wants_pictures() {
+                    (Step::BeforeMoved(5), Task::none())
+                } else {
+                    let moved = self.check_moves_back();
+                    (Step::Back, moved)
+                }
+            },
+            (Step::BeforeMoved(0), [_, (id, _)]) => (Step::MovedPicture, picture_of(*id)),
+            (Step::BeforeMoved(looks), _) => (Step::BeforeMoved(looks - 1), Task::none()),
+            (Step::Back, [(_, a)]) if a.tabs.len() == 2 && titled(a, "field") => {
+                ask(a, HELD);
+                (Step::ReadBack, Task::none())
+            },
+            (Step::ReadBack, [(id, a)]) if answered(a, "typed:same") => {
+                let asked = self
+                    .check
+                    .as_ref()
+                    .map_or(0, |run| run.fields.load(Ordering::SeqCst));
+                if asked != 1 {
+                    return self.check_fails(&format!("the server was asked {asked} times"));
+                }
+                ok(
+                    "the tab went back, the second window closed, and the server counted one request",
+                );
+                let id = *id;
+                let closed = self.one(id, Message::Command(Command::CloseTab));
+                if !self.wants_pictures() {
+                    let passed = self.check_passes();
+                    return Task::batch([closed, passed]);
+                }
+                let menu = self.one(id, Message::MenuButton);
+                (Step::Menu(5), Task::batch([closed, menu]))
             },
             (Step::Menu(0), [(id, a)]) => {
                 if !a.menu_is_open() {

@@ -40,6 +40,7 @@ fn gr3_a_tab_in_no_group_can_start_one_or_join_one() {
         labels(&menu),
         [
             vec!["Add to new group", "Add to group \u{201c}Blue\u{201d}"],
+            vec!["Move to a new window"],
             vec!["Close tab"],
         ]
     );
@@ -53,6 +54,7 @@ fn gr3_a_tab_in_a_group_can_leave_it_and_is_not_offered_its_own() {
         labels(&menu),
         [
             vec!["Add to new group", "Remove from group"],
+            vec!["Move to a new window"],
             vec!["Close tab"],
         ]
     );
@@ -69,6 +71,7 @@ fn gr3_each_other_group_is_offered_once_in_the_order_of_the_row() {
             Stop::NewGroup,
             Stop::AddTo(blue),
             Stop::AddTo(orange),
+            Stop::MoveToNew,
             Stop::Close
         ]
     );

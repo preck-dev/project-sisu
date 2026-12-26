@@ -47,6 +47,10 @@ pub(super) fn subscription(windows: &Windows) -> Subscription<Routed> {
     subscriptions.push(listen!(left_release));
     // Listened for at all times too, for the same reason.
     subscriptions.push(listen!(press_over));
+    // Where the pointer goes while a tab is held, also out of the row and out of the window.
+    if windows.apps().any(|app| app.hand.is_down()) {
+        subscriptions.push(listen!(pointer_at));
+    }
     if windows.apps().any(|app| app.load != Load::Idle) {
         subscriptions.push(Subscription::run(load_steps).map(Routed::Every));
     }
@@ -234,6 +238,16 @@ fn left_release(
         iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
     )
     .then_some(Message::PointerReleased)
+}
+
+/// Reads where the pointer is.
+fn pointer_at(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            Some(Message::PointerAt(position))
+        },
+        _ => None,
+    }
 }
 
 /// Reads the end of a press, by mouse or by finger, for the panel under the address field. It

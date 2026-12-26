@@ -179,6 +179,9 @@ impl RefreshDriver for Paced {
     }
 }
 
+/// A proxy, with the password that was typed for it.
+type ProxyPassword = Rc<RefCell<Option<(Url, Secret)>>>;
+
 /// What the engine's delegate learns, shared with the [`Engine`].
 #[derive(Default)]
 struct Shared {
@@ -186,8 +189,9 @@ struct Shared {
     /// history.
     private: bool,
     /// The password that the person typed, and the proxy and user that asked for it, until the
-    /// engine asks for that one. It is the window's: every tab holds the same one.
-    proxy_password: Rc<RefCell<Option<(Url, Secret)>>>,
+    /// engine asks for that one. It is the window's: every tab holds the same one, and a tab
+    /// that moves takes the one of its new window.
+    proxy_password: RefCell<ProxyPassword>,
     /// The proxy wanted a password and the window had none.
     proxy_question: RefCell<ProxyQuestion>,
     /// The proxy that a typed password was given to for this tab: a further question of the
@@ -733,6 +737,7 @@ impl WebViewDelegate for Delegate {
         let typed = self
             .0
             .proxy_password
+            .borrow()
             .borrow_mut()
             .take_if(|(asked, _)| *asked == proxy);
         if let Some((_, password)) = typed {
@@ -1781,7 +1786,7 @@ impl Engine {
     /// A page of the engine that loads `url`, hidden: [`Engine::select_tab`] shows it.
     fn make_view(&self, url: Url, link: Option<LinkLoad>) -> View {
         let shared = Rc::new(Shared {
-            proxy_password: self.proxy_password.clone(),
+            proxy_password: RefCell::new(self.proxy_password.clone()),
             private: self.kind.is_private(),
             ..Shared::default()
         });
@@ -1899,6 +1904,47 @@ impl Engine {
         if was_shown {
             self.show_active();
         }
+        true
+    }
+
+    /// Moves the page with this number to the window of `to`, after its last page, without
+    /// loading it again (rule WN5). The page that has the number `coming` once this one is gone
+    /// is shown here if the moved one was; the last page may go, and then this engine has none
+    /// and its window closes. The page comes hidden: [`Engine::select_tab`] shows it. Says
+    /// whether it moved; it does not while a graphics device is lost and not yet replaced.
+    pub fn move_tab_to(&mut self, index: usize, coming: usize, to: &mut Engine) -> bool {
+        if index >= self.views.len() {
+            return false;
+        }
+        // What waits was for the page as it is here.
+        self.give_all();
+        let was_shown = index == self.active;
+        let webview = &self.views[index].webview;
+        webview.stop_autoscroll();
+        webview.hide();
+        if !webview.move_to_rendering_context(to.context.clone()) {
+            if was_shown {
+                self.show_active();
+            }
+            return false;
+        }
+        if was_shown && self.views.len() > 1 {
+            self.select_tab(coming + usize::from(coming >= index));
+        }
+        let view = self.views.remove(index);
+        if index < self.active {
+            self.active -= 1;
+        }
+        self.active = self.active.min(self.views.len().saturating_sub(1));
+        view.webview.set_focused(false);
+        view.webview.set_accessibility_active(false);
+        view.shared.tree_updates.take();
+        // The password that was typed for a proxy is the window's.
+        *view.shared.proxy_password.borrow_mut() = to.proxy_password.clone();
+        view.webview
+            .set_hidpi_scale_factor(Scale::new(to.scale.get()));
+        view.webview.set_page_zoom(to.zoom.get());
+        to.views.push(view);
         true
     }
 

@@ -44,6 +44,8 @@ enum Onto {
 pub(super) struct Drag {
     held: Option<Held>,
     onto: Option<Onto>,
+    /// Where the pointer is in the window while the button is down (`app/moved.rs`).
+    pub(super) at: Option<iced::Point>,
     /// The number of the hold that is being timed, so that an earlier one marks nothing.
     hold: u64,
     marked: bool,
@@ -53,6 +55,7 @@ impl App {
     /// A tab was pressed, the one in this place.
     pub(super) fn hold_tab(&mut self, place: usize, x: f32) {
         self.hand.press(x);
+        self.drag.at = None;
         self.let_go_of_onto();
         self.drag.held = self.tabs.get(place).map(|tab| Held::Tab {
             tab: tab.id,
@@ -64,6 +67,7 @@ impl App {
     /// The label of a group was pressed.
     pub(super) fn hold_group(&mut self, group: GroupId, x: f32) {
         self.hand.press(x);
+        self.drag.at = None;
         self.let_go_of_onto();
         self.drag.held = self
             .tabs
@@ -207,6 +211,19 @@ impl App {
             .map(|(from, to)| self.follow_move(from, to))
             .collect();
         Task::batch(tasks)
+    }
+
+    /// Ends the drag of a tab that leaves the window: the tab, with the place and the group it
+    /// had at the press. Nothing for the drag of a group.
+    pub(super) fn take_held_tab(&mut self) -> Option<(TabId, usize, Option<Group>)> {
+        self.let_go_of_onto();
+        match self.drag.held.take()? {
+            Held::Tab { tab, place, group } => Some((tab, place, group)),
+            held @ Held::Group { .. } => {
+                self.drag.held = Some(held);
+                None
+            },
+        }
     }
 
     /// Escape while something is dragged puts everything back as it was at the press (rules TB7
