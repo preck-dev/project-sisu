@@ -8,10 +8,19 @@
 
 """Loads target sites, uses each for a minute, and samples where the script threads' processor time goes.
 
-Usage: pages.py OUT_DIR POSITIONS [SITES_LOOK_DIR]
+Usage: SITES_CSV=FILE pages.py OUT_DIR POSITIONS SITES_LOOK_DIR
 
-PRECK_HEADLESS and SERVOSHELL name the programs. Writes OUT_DIR/<position>.json.gz: the samples, the steps
-with their times, and the processor time of every thread. Private: it names nothing, but keep it local.
+All three arguments are needed. SITES_LOOK_DIR is docs/measurements/site-looks, whose look.py drives the
+browser. The environment variable SITES_CSV is needed too: the list of the sites,
+docs/measurements/compatibility-target-sites.csv. PRECK_HEADLESS and SERVOSHELL name the programs.
+
+Writes, below OUT_DIR:
+
+    <position>.json.gz  the samples, the steps with their times, and the processor time of every thread
+    <position>.png      a picture of the site after its use
+    <position>.log      the browser's own log, if there is one
+
+Never commit OUT_DIR: the pictures and logs show other people's pages and their addresses.
 
 What the driver itself runs in the page (the search for a button) is marked as the step `tool`.
 """
