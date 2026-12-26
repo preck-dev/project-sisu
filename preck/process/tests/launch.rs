@@ -379,6 +379,39 @@ fn a_start_that_was_held_is_not_given_up() {
     assert!(status.success(), "{status}");
 }
 
+/// Issue #1910: a child that is slow to connect while the launcher runs, as one on a busy
+/// machine is, is not given up after 15 seconds. The launcher is as a program gets it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_that_is_slow_to_connect_is_not_given_up() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let child = directory.path().join("child");
+    std::fs::write(
+        &child,
+        format!("#!/bin/sh\nsleep 17\nexec '{CHILD}' \"$@\"\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&child, PermissionsExt::from_mode(0o700)).unwrap();
+    let (reply, replies) = ipc::channel::<String>().unwrap();
+    let probe = Probe {
+        log: directory.path().join("log"),
+        reply,
+        end_before_started: false,
+        descriptors: None,
+        say: None,
+    };
+
+    let mut process = Launcher::new()
+        .program(Some(child))
+        .spawn(ChildKind::Content, Confinement::Open, probe)
+        .expect("a slow child starts");
+
+    replies.recv().expect("the child answers");
+    process.wait();
+}
+
 /// The log helper itself keeps what it is given in order.
 #[test]
 fn the_log_keeps_its_order() {
