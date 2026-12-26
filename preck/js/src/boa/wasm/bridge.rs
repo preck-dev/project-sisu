@@ -50,7 +50,7 @@ use wasmtime::{
     Instance, Mutability, RootScope, Store, StoreContextMut, Trap, UpdateDeadline, Val, ValType,
 };
 
-use self::objects::{Buffer, Item};
+use self::objects::{Buffer, Item, type_error};
 use self::values::{Crossing, Externals, to_crossing};
 use super::limits::Limits;
 use super::{Kind, Module, engine, key};
@@ -498,43 +498,50 @@ fn host_function(
     let arguments = params
         .iter()
         .map(|value| Crossing::of(&state, caller.as_context(), value))
-        .collect::<wasmtime::Result<Vec<_>>>()?;
+        .collect::<wasmtime::Result<Vec<_>>>()
+        .map_err(|error| type_error(&format!("{error:#}")));
 
-    let lent = Lent::new(&mut caller);
-    // `caller` is not used again until the pointer is taken back below.
-    // Script may recurse as deep as Boa lets it, on what is left of the stack here.
-    let outcome = if stack_is_short() {
-        Err(too_deep())
-    } else {
-        call_script(
-            &function,
-            &state,
-            arguments,
-            types,
-            // SAFETY: the pointer was made from the `&mut Context` of the entry, which waits for
-            // this function to return and is not used meanwhile.
-            unsafe { &mut *context },
-        )
-    };
-    drop(lent);
+    let outcome = arguments.and_then(|arguments| {
+        let lent = Lent::new(&mut caller);
+        // `caller` is not used again until the pointer is taken back below.
+        // Script may recurse as deep as Boa lets it, on what is left of the stack here.
+        let outcome = if stack_is_short() {
+            Err(too_deep())
+        } else {
+            call_script(
+                &function,
+                &state,
+                arguments,
+                types,
+                // SAFETY: the pointer was made from the `&mut Context` of the entry, which
+                // waits for this function to return and is not used meanwhile.
+                unsafe { &mut *context },
+            )
+        };
+        drop(lent);
+        outcome
+    });
+    let outcome = outcome.and_then(|values| {
+        for (result, value) in results.iter_mut().zip(values) {
+            *result = value.root(&state, &mut caller).map_err(|error| {
+                values::no_room(&error).unwrap_or_else(|| type_error(&format!("{error:#}")))
+            })?;
+        }
+        Ok(())
+    });
 
-    match outcome {
-        Ok(values) => {
-            for (result, value) in results.iter_mut().zip(values) {
-                *result = value.root(&state, &mut caller)?;
-            }
-            Ok(())
-        },
+    // Every error of this function goes this way: a start function that ends with another one
+    // would look to `instantiate` as if Wasmtime had refused the instance, which the store
+    // keeps.
+    outcome.map_err(|error| {
         // Kept as the `JsError`, not as a value: the interrupt is none and stays uncatchable.
-        Err(error) => {
-            FRAMES.with_borrow_mut(|frames| {
-                if let Some(frame) = frames.last_mut() {
-                    frame.thrown = Some(error);
-                }
-            });
-            Err(wasmtime::Error::new(Thrown))
-        },
-    }
+        FRAMES.with_borrow_mut(|frames| {
+            if let Some(frame) = frames.last_mut() {
+                frame.thrown = Some(error);
+            }
+        });
+        wasmtime::Error::new(Thrown)
+    })
 }
 
 /// What unwinds Wasm when an imported function threw.
@@ -631,13 +638,13 @@ fn call_export(
 /// What is the same for every address that Wasmtime has of one function: an imported function has
 /// a copy of its `VMFuncRef` in each instance that imports it, and a table may give out any.
 fn identity(function: Func, store: impl AsContextMut) -> (usize, usize) {
-    let funcref = function.to_raw(store).cast::<[usize; 4]>();
+    let funcref = function.to_raw(store).cast::<usize>();
     // SAFETY: `to_raw` gives a `VMFuncRef` of the store, which lives. It is `repr(C)`: the call
-    // from the host, the call from Wasm, the type's index (padded to a word) and the context.
+    // from the host, the call from Wasm, the type's index and the context, a word each. The
+    // index does not fill its word and the rest is padding, so only words 0 and 3 are read.
     // This is Wasmtime's own layout, pinned to one version; the test
     // `a_function_read_from_a_table_is_the_exported_one` fails if it changes.
-    let words = unsafe { funcref.read() };
-    (words[0], words[3])
+    unsafe { (funcref.read(), funcref.add(3).read()) }
 }
 
 /// The function object of an exported function: one for each function of the store.

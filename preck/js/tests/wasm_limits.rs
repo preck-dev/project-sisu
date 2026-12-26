@@ -167,6 +167,37 @@ fn a_start_function_whose_import_throws_keeps_the_instance() {
 }
 
 #[test]
+fn a_start_function_that_passes_v128_to_an_import_keeps_the_instance() {
+    let _alone = ALONE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let before = wasm::in_use();
+    let mut context = context();
+    // `v128.const 0`, then the import, which is the function 0.
+    let mut body = vec![0xfd, 0x0c];
+    body.extend([0; 16]);
+    body.extend(call(0));
+    let module = Builder::default()
+        .import("f", &[V128], &[])
+        .function("start", &[], &[], &body)
+        .memory(1_024)
+        .start(1);
+    declare(&mut context, "M", &module);
+    assert_eq!(
+        eval(
+            &mut context,
+            "try { instantiate(M, { env: { f: () => {} } }); 'none' } catch (e) { e.name }"
+        ),
+        "TypeError"
+    );
+    assert_eq!(wasm::in_use(), (before.0 + (64 << 20), before.1 + 1));
+
+    drop(context);
+    boa_gc::force_collect();
+    assert_eq!(wasm::in_use(), before);
+}
+
+#[test]
 fn a_module_over_the_size_limit_is_a_range_error() {
     let over = Builder::default()
         .custom("padding", &vec![0; wasm::MODULE_BYTES])

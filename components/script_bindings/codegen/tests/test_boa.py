@@ -1396,13 +1396,13 @@ class RealSetTests(unittest.TestCase):
         # SpiderMonkey, which has a `WebAssembly` of its own, gets no second one.
         self.assertNotIn("Bindings/WebAssemblyBinding.rs", generate_real_set("spidermonkey"))
         glue = generate_real_set("boa")["Bindings/WebAssemblyBinding.rs"]
-        for name in ("Module", "Instance"):
+        for name in ("Module", "Instance", "Memory", "Table", "Global"):
             moved = rf'js::wasm::define_in_namespace\([^;]*"WebAssembly",\s*&objects,\s*"{name}",'
             self.assertRegex(glue, moved)
-        self.assertEqual(glue.count("js::wasm::define_in_namespace("), 2)
+        self.assertEqual(glue.count("js::wasm::define_in_namespace("), 5)
         self.assertIn("js::wasm::define_namespace_errors(cx, PrototypeList::Constructor::WebAssembly as u16);", glue)
-        # The namespace and both interfaces are behind the preference, which is off by default.
-        self.assertEqual(glue.count("pref!(dom_webassembly_boa_enabled)"), 3)
+        # The namespace and every interface are behind the preference, which is off by default.
+        self.assertEqual(glue.count("pref!(dom_webassembly_boa_enabled)"), 6)
 
     def test_every_file_of_the_boa_output_has_paired_brackets(self) -> None:
         # The first compile of the output (issue 5) found `} // mod NodeFilterConstants} // mod NodeFilter_Binding`:
