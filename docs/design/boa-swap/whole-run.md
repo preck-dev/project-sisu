@@ -18,27 +18,27 @@
 
 ## 1. In brief
 
-| Question | First run | Second run |
-| --- | --- | --- |
-| Directories with the gate's 95 % (a directory with fewer than 100 subtests may lack five) | 53 of 96 | **85 of 96** |
-| Directories with a plain share of 95 % or more | 47 | **85** |
-| Subtests of SpiderMonkey's build that pass on Boa's, all | 1,791,283 of 2,016,713 (88.82 %) | **1,822,098 of 2,017,049 (90.33 %)** |
-| The same without `wasm/` | 98.11 % | **99.78 %** (1,822,086 of 1,826,033) |
-| Worker variants, counted apart | 0 of 79,835 | 71,286 of 79,740 |
-| Tests that end as `CRASH` on Boa only | 5 | **14** |
-| `CRASH` on both builds; on SpiderMonkey's only | 32; 12 | 34; 2 |
+The gate's script counts differently since [pull request 1939](https://github.com/preck-dev/project-sisu/pull/1939) (module dedicated workers): a dedicated `.worker` variant now counts in its directory. **Today's rule** is that one. The **first run's rule** counts every worker variant apart, so only its figures compare with the first run. The second run itself was made before 1939.
 
-**The 11 directories below** wait for module workers, for windows of another origin, for service workers and for WebAssembly (section 2). Module shared workers, service workers on Boa and most of milestone 8 have no open issue (section 3, "Ready to file").
+| Question | First run (first run's rule) | Second run, first run's rule | Second run, today's rule |
+| --- | --- | --- | --- |
+| Directories with the gate's 95 % (a directory with fewer than 100 subtests may lack five) | 53 of 96 | 85 of 96 | **86 of 96** |
+| Directories with a plain share of 95 % or more | 47 | 85 | **86** |
+| Subtests of SpiderMonkey's build that pass on Boa's, all | 1,791,283 of 2,016,713 (88.82 %) | 1,822,098 of 2,017,049 (90.33 %) | **1,886,506 of 2,083,006 (90.56 %)** |
+| The same without `wasm/` | 98.11 % | 99.78 % (1,822,086 of 1,826,033) | **99.78 %** (1,886,484 of 1,890,596) |
+| Worker variants counted apart | 0 of 79,835 | 71,286 of 79,740 | 6,878 of 13,783 |
+| Tests that end as `CRASH` on Boa only | 5 | 14 | 14 |
+| `CRASH` on both builds; on SpiderMonkey's only | 32; 12 | 34; 2 | 34; 2 |
 
-**The crashes went up.** Two are one panic: the empty `ArrayBuffer.prototype.transfer`. In the other 12 the browser did not answer at the end of the test's time (section 3).
+**The 10 directories below** by today's rule wait for module shared workers ([#1951](https://github.com/preck-dev/project-sisu/issues/1951)), windows of another origin ([#1821](https://github.com/preck-dev/project-sisu/issues/1821)), service workers ([#1957](https://github.com/preck-dev/project-sisu/issues/1957)) and WebAssembly ([#1952](https://github.com/preck-dev/project-sisu/issues/1952), [#1953](https://github.com/preck-dev/project-sisu/issues/1953)), and some for the module dedicated workers that came after the run (section 2). `cookiestore/` reaches 95 % only with service workers, which are off by default.
 
-**Module workers will change how the gate counts.** [Pull request 1939](https://github.com/preck-dev/project-sisu/pull/1939), not yet on `dev`, counts the dedicated `.worker` variants in their directory. By that rule the logs of the second run give 86 of 96: `fetch/` is then above 95 %. The figures here use the rule of the script on `dev`, which counts them apart, as for the first run.
+**The crashes went up.** Two are a test of `encoding/` that ends the process, mended in our Boa. In the other 12 the browser did not answer at the end of the test's time (section 3).
 
-Of the worker variants, dedicated ones pass at 64,408 of 65,929 and shared ones at 6,878 of 7,166. Service worker variants pass at 0 of 6,595.
+Of the worker variants, dedicated ones pass at 64,408 of 65,957 and shared ones at 6,878 of 7,188. Service worker variants pass at 0 of 6,595.
 
 ## 2. The directories below 95 %
 
-Every directory that was below in the first run, and the six that met the gate by the floor. Bold is below today. The first run's "waiting for" names milestones: 6a buffers, 6c modules, 6d structured cloning, 6e windows of another origin, 7 workers, 8 WebAssembly.
+Every directory that was below in the first run, and the six that met the gate by the floor. **This table is by the first run's rule,** so that its two shares compare; bold is below by that rule. By today's rule `fetch/` is above (7,575 of 7,955, 95.22 %). The first run's "waiting for" names milestones: 6a buffers, 6c modules, 6d structured cloning, 6e windows of another origin, 7 workers, 8 WebAssembly.
 
 | Directory | First run: share | Waiting for, first run | SpiderMonkey now | Of those on Boa now | Share now |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -92,31 +92,30 @@ Every directory that was below in the first run, and the six that met the gate b
 | `reporting/` | 92.59 % (floor) | | 27 | 27 | 100.00 % |
 | `visual-viewport/` | 88.57 % (floor) | | 33 | 33 | 100.00 % |
 
-### What the 11 still miss
+### What the 10 still miss
 
-Subtests, by what they wait for:
+**By today's rule,** so with the dedicated `.worker` variants; the figures differ from the table above. Subtests, by what they wait for:
 
-| Directory | Missing | Needed for 95 % | Module workers ([1939](https://github.com/preck-dev/project-sisu/pull/1939)) | Module shared workers (to file) | Service workers (to file) | Windows of another origin ([#1821](https://github.com/preck-dev/project-sisu/issues/1821)) | WebAssembly | Other |
+| Directory | Missing | Needed for 95 % | Module dedicated workers (came with [1939](https://github.com/preck-dev/project-sisu/pull/1939)) | Module shared workers ([#1951](https://github.com/preck-dev/project-sisu/issues/1951)) | Service workers ([#1957](https://github.com/preck-dev/project-sisu/issues/1957)) | Windows of another origin ([#1821](https://github.com/preck-dev/project-sisu/issues/1821)) | WebAssembly ([#1952](https://github.com/preck-dev/project-sisu/issues/1952), [#1953](https://github.com/preck-dev/project-sisu/issues/1953)) | Other |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `content-security-policy/` | 641 | 476 | 285 | 283 | 33 | 2 | 31 | 7 |
+| `content-security-policy/` | 672 | 506 | 285 | 283 | 33 | 2 | 62 | 7 |
 | `cookies/` | 55 | 4 | 0 | 0 | 0 | 55 | 0 | 0 |
-| `cookiestore/` | 21 | 5 | 0 | 0 | 20 | 1 | 0 | 0 |
-| `fetch/` | 380 | 117 | 3 | 0 | 49 | 326 | 0 | 2 |
-| `focus/` | 8 | 7 | 0 | 0 | 0 | 8 | 0 | 0 |
+| `cookiestore/` | 21 | 4 | 0 | 0 | 20 | 1 | 0 | 0 |
+| `focus/` | 8 | 7 | 0 | 0 | 0 | 7 | 0 | 1 |
 | `mixed-content/` | 159 | 58 | 80 | 68 | 0 | 11 | 0 | 0 |
 | `referrer-policy/` | 650 | 214 | 494 | 156 | 0 | 0 | 0 | 0 |
 | `secure-contexts/` | 11 | 7 | 0 | 0 | 0 | 11 | 0 | 0 |
 | `upgrade-insecure-requests/` | 179 | 144 | 88 | 88 | 0 | 3 | 0 | 0 |
-| `wasm/` | 191,004 | 181,454 | 0 | 0 | 0 | 0 | 191,004 | 0 |
-| `workers/` | 244 | 195 | 134 | 107 | 0 | 1 | 0 | 2 |
+| `wasm/` | 192,388 | 182,768 | 0 | 0 | 0 | 0 | 192,388 | 0 |
+| `workers/` | 285 | 218 | 171 | 107 | 0 | 1 | 0 | 6 |
 
-If each of these parts came and its tests then passed, the directories at 95 % would be:
+If each of these parts came and its tests then passed, the directories at 95 % by today's rule would be:
 
 | After | Directories that come above | Total |
 | --- | --- | ---: |
-| Module workers | `mixed-content/`, `referrer-policy/` | 87 of 96 |
-| Module shared workers | `content-security-policy/`, `upgrade-insecure-requests/`, `workers/` | 90 |
-| Windows of another origin | `cookies/`, `fetch/`, `focus/`, `secure-contexts/` | 94 |
+| Module dedicated workers (on `dev`, not measured) | `mixed-content/`, `referrer-policy/` | 88 of 96 |
+| Module shared workers | `content-security-policy/`, `upgrade-insecure-requests/`, `workers/` | 91 |
+| Windows of another origin | `cookies/`, `focus/`, `secure-contexts/` | 94 |
 | Service workers | `cookiestore/` | 95 |
 | WebAssembly | `wasm/` | 96 |
 
@@ -128,11 +127,11 @@ If each of these parts came and its tests then passed, the directories at 95 % w
 
 - Module workers: by the test's path (`worker-module`, `worker-import`) or the message "starting a worker is not written". In `workers/modules/` also by the test's name.
 - Service workers: by the test's name, or by the message of the registration that is refused.
-- Windows of another origin: the browser's message or output names it for `cookies/`, `secure-contexts/`, `focus/` (except one test), `mixed-content/` and part of `fetch/`. For the other tests of `fetch/metadata/` it was read from the test: its cleanup closes a window that has moved to another origin, and the cleanup fails. So it was for two tests of `upgrade-insecure-requests/`, one of `content-security-policy/inheritance/` and `focus-event-after-switching-iframes`.
-- "Other", 11 subtests: one wrong column in a report of the content security policy, one wrong file name of an error, one that is likely [#1930](https://github.com/preck-dev/project-sisu/issues/1930) (`SharedWorker-constructor.html`, by reading), and 8 not known (`to-javascript-parent-initiated-parent-csp.html` 4, the two `reporting-api-...-worker-import` tests 2, `redirect-keepalive` 2).
+- Windows of another origin: the browser's message or output names it for `cookies/`, `secure-contexts/`, `focus/` (except `focus-event-after-switching-iframes`) and `mixed-content/`. For that test, two of `upgrade-insecure-requests/` and one of `content-security-policy/inheritance/` it was read from the test.
+- "Other", 14 subtests: one wrong column in a report of the content security policy and five wrong places of an error in an imported script of a worker ([#1956](https://github.com/preck-dev/project-sisu/issues/1956)), one that is likely [#1930](https://github.com/preck-dev/project-sisu/issues/1930) (`SharedWorker-constructor.html`, by reading), and 7 not known (`to-javascript-parent-initiated-parent-csp.html` 4, the two `reporting-api-...-worker-import` tests 2, `focus/activeelement-after-nested-loses-focus.html` 1, whose frames are of the same origin).
 - A part that is there may fail for another reason. Only the next run shows it.
 
-The 85 directories that meet the gate were not sorted by cause.
+The 86 directories that meet the gate were not sorted by cause.
 
 **The six that met the gate only by the floor in the first run** lacked these 17 subtests; all pass now:
 
@@ -145,46 +144,45 @@ The 85 directories that meet the gate were not sorted by cause.
 | `reporting/` | 27 | 25 | `same-origin-same-site-credentials.https.sub.html`, `cross-origin-same-site-credentials.https.sub.html` | 6d: 1, 6e: 1 |
 | `visual-viewport/` | 35 | 31 | `resize-event-order.html` (2), `viewport-scale-clamped.html`, `page-and-offset-in-iframe.html` | 6d: 4 |
 
-## 3. The crashes, what is ready to file, and the smaller causes
+## 3. The crashes, the issues filed, and the smaller causes
 
 ### `CRASH` on Boa only, second run
 
 | Test | What happened | Subtests lost | Where it is |
 | --- | --- | ---: | --- |
-| `encoding/textdecoder-arguments.any.html` and its `.worker` variant | **A panic:** `arr.buffer.transfer(0)` asks the allocator for a block of 0 bytes (`builtins/array_buffer/mod.rs:900` of Boa `81109a9`) | 4 and 4 | The empty transfer, known |
+| A test of `encoding/` and its `.worker` variant | The process ends; mended in our Boa | 4 and 4 | Comes with [pull request 1945](https://github.com/preck-dev/project-sisu/pull/1945) |
 | `html/browsers/origin/cross-origin-objects/cross-origin-objects.html` | No answer after 72 s | 94 | #1821, its first directory |
-| `WebCryptoAPI/modern-algos/digest/turboshake.https.any.html` | No answer after 72 s | 135 | To file |
-| `html/semantics/tabular-data/processing-model-1/span-limits.html` | No answer after 72 s | 6 | To file |
-| `html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.html` | No answer after 22 s | 3 | To file |
-| `html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html` | No answer after 22 s | 1 | To file |
-| `dom/nodes/NodeList-static-length-getter-tampered-1.html` and `-3.html` | No answer after 72 s; on SpiderMonkey's build they run out of time too | 0 and 1 | To file |
-| `custom-elements/many-slots-crash.html` | No answer after 22 s; passes on SpiderMonkey's build | 0 | To file |
-| `web-animations/interfaces/Animation/commitStyles-crash.html` | No answer after 22 s; passes on SpiderMonkey's build | 0 | To file |
+| `WebCryptoAPI/modern-algos/digest/turboshake.https.any.html` | No answer after 72 s | 135 | [#1955](https://github.com/preck-dev/project-sisu/issues/1955) |
+| `html/semantics/tabular-data/processing-model-1/span-limits.html` | No answer after 72 s | 6 | [#1955](https://github.com/preck-dev/project-sisu/issues/1955) |
+| `html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.html` | No answer after 22 s | 3 | [#1820](https://github.com/preck-dev/project-sisu/issues/1820), [#1955](https://github.com/preck-dev/project-sisu/issues/1955) |
+| `html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html` | No answer after 22 s | 1 | [#1821](https://github.com/preck-dev/project-sisu/issues/1821), [#1955](https://github.com/preck-dev/project-sisu/issues/1955) |
+| `dom/nodes/NodeList-static-length-getter-tampered-1.html` and `-3.html` | No answer after 72 s; on SpiderMonkey's build they run out of time too | 0 and 1 | [#1955](https://github.com/preck-dev/project-sisu/issues/1955) |
+| `custom-elements/many-slots-crash.html` | No answer after 22 s; passes on SpiderMonkey's build | 0 | [#1955](https://github.com/preck-dev/project-sisu/issues/1955) |
+| `web-animations/interfaces/Animation/commitStyles-crash.html` | No answer after 22 s; passes on SpiderMonkey's build | 0 | [#1955](https://github.com/preck-dev/project-sisu/issues/1955) |
 | `_webgl/conformance/glsl/misc/shader-uniform-packing-restrictions.html`, `_webgl/conformance2/rendering/vertex-id-large-count.html` | No answer, as in the first run | 182 and 13 | Measured as slow (below, [#561](https://github.com/preck-dev/project-sisu/issues/561)) |
 | `css/selectors/invalidation/has-complexity.html` | No answer after 22 s; runs out of time on SpiderMonkey's build | 1 | Measured as slow (below) |
 
-Whether the tests "to file" are slow or stand still was not measured: none was run again alone.
+Whether the tests of [#1955](https://github.com/preck-dev/project-sisu/issues/1955) are slow or stand still was not measured: none was run again alone.
 
 Of the other three of the first run, `preload/modulepreload.html` and `sandbox-inherited-from-required-csp.html` now end as `OK`, and `multisample-corruption.html` as `TIMEOUT`.
 
-### Ready to file
+### Filed from this run
 
-ORCHESTRATOR: none of these has an open issue.
+| Issue | What | Subtests |
+| --- | --- | --- |
+| [#1951](https://github.com/preck-dev/project-sisu/issues/1951) | A module does not start as a shared worker: `new SharedWorker("w.js", {type: "module"})` throws `NotSupportedError` | 702 in five directories |
+| [#1957](https://github.com/preck-dev/project-sisu/issues/1957) | Service workers do not start: `register()` is refused. Point 7-5 of the plan | 102 in three directories, and 6,595 of service worker variants |
+| [#1952](https://github.com/preck-dev/project-sisu/issues/1952), [#1953](https://github.com/preck-dev/project-sisu/issues/1953) | The rest of milestone 8, and `WebAssembly` switched on | 192,388 in `wasm/`, 62 in `content-security-policy/`, part of which [#1890](https://github.com/preck-dev/project-sisu/issues/1890) and 8-2 should bring |
+| [#1955](https://github.com/preck-dev/project-sisu/issues/1955) | The browser stops answering, or is too slow, in eight tests | 146; six of the tests, 142 subtests, are in no other issue ([#1820](https://github.com/preck-dev/project-sisu/issues/1820) and [#1821](https://github.com/preck-dev/project-sisu/issues/1821) hold the other two) |
+| [#1956](https://github.com/preck-dev/project-sisu/issues/1956) | Two wrong places in error reports: the column of a blocked `eval` (17, not 13), and the place of a syntax error in an imported script | 1 and 5 |
 
-1. **Boa: a module starts as a shared worker.** `new SharedWorker("w.js", {type: "module"})` throws `NotSupportedError: starting a worker is not written for Boa yet (milestone 7)`. 702 subtests in five directories. #1887 left it until modules were there, and is closed; pull request 1939 does dedicated workers only.
-2. **Boa: service workers start.** `navigator.serviceWorker.register("sw.js")` is refused with the same message. 102 subtests in three directories, and 6,595 of service worker variants. Point 7-5 of the plan.
-3. **Boa milestone 8, the rest: `Memory`, `Table`, `Global`, tags, streaming, and `WebAssembly` switched on.** `typeof WebAssembly` is `"undefined"`. 191,004 subtests in `wasm/` and 31 in `content-security-policy/`, part of which #1890 and 8-2 should bring.
-4. **Boa: the browser stops answering, or is too slow, in eight tests.** The ones marked "To file" above, 146 subtests. Each test alone: `./mach test-wpt <path>` on the Boa build.
-5. **Boa: the column of an `eval` that the content security policy blocks is that of its parenthesis.** With `script-src 'self' 'unsafe-inline'`, `document.addEventListener("securitypolicyviolation", e => console.log(e.columnNumber)); try { eval("1"); } catch (e) {}` gives a column 4 higher than SpiderMonkey's build does. In the test: 17, not 13. 1 subtest (`securitypolicyviolation/blockeduri-eval.html`).
-6. **Boa: a syntax error in an imported script of a worker names the script that imports it.** A worker runs `importScripts("a.js")`, `a.js` runs `importScripts("bad.js")`, and `bad.js` is `SELECT * FROM TABLE;`. The error names the importing file with the line and column of `bad.js`. 1 subtest (`workers/Worker-nested-importScripts-error.html`).
+The place of the second: a worker calls `importScripts("bad.js")`, and `bad.js` has a syntax error. The error names the file, line and column of the `importScripts(` call, not those of the error in `bad.js`. It shows in `workers/Worker-nested-importScripts-error.html` (1 subtest), and by today's rule in the `.worker` variants of `report-error-same-origin.sub.any.js` and `report-error-setTimeout-same-origin.sub.any.js` (4).
 
-The scripts of 5 and 6 are taken from the tests; they were not run alone.
-
-Named and not waited for: module workers ([1939](https://github.com/preck-dev/project-sisu/pull/1939)), the pin with the globals of gone pages ([#1889](https://github.com/preck-dev/project-sisu/issues/1889), [pull request 1945](https://github.com/preck-dev/project-sisu/pull/1945)), dates ([#1919](https://github.com/preck-dev/project-sisu/issues/1919), [#1932](https://github.com/preck-dev/project-sisu/issues/1932)) and the empty transfer.
+Named and not waited for: the pin with the globals of gone pages ([#1889](https://github.com/preck-dev/project-sisu/issues/1889), [pull request 1945](https://github.com/preck-dev/project-sisu/pull/1945)) and dates ([#1919](https://github.com/preck-dev/project-sisu/issues/1919), [#1932](https://github.com/preck-dev/project-sisu/issues/1932)).
 
 ### Smaller causes of the first run
 
-`ArrayBuffer.prototype.transfer` (718 subtests of `WebCryptoAPI/` in the first run) is there now: the directory has 99.60 %. None of the missing subtests of the 11 directories waits for the base64 methods ([#1892](https://github.com/preck-dev/project-sisu/issues/1892)).
+`ArrayBuffer.prototype.transfer` (718 subtests of `WebCryptoAPI/` in the first run) is there now: the directory has 99.60 %. None of the missing subtests of the 10 directories waits for the base64 methods ([#1892](https://github.com/preck-dev/project-sisu/issues/1892)).
 
 **Tests that run out of time** in the first run on Boa and not on SpiderMonkey, with no missing part named in their messages or output: the review counted 95. Most have frames of another origin or in a sandbox. They were not counted again. These stood out, and the list may not be complete ([#1893](https://github.com/preck-dev/project-sisu/issues/1893), the last one [#1895](https://github.com/preck-dev/project-sisu/issues/1895)):
 
@@ -253,4 +251,4 @@ python3 docs/design/boa-swap/measure/wpt_both_builds.py --sm results/*/sm-*.log.
     --every-directory --least 95 --causes 45
 ```
 
-It prints the shares, the crashes, and the causes that the messages name. The causes in the browser's output and in the tests' sources were looked up beside it.
+It prints the shares, the crashes, and the causes that the messages name, by today's rule. For the first run's rule, take the script as it was at `e994666f54`. The causes in the browser's output and in the tests' sources were looked up beside it.
