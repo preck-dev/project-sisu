@@ -117,10 +117,11 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, f32>, String> {
     for (host, percent) in sites {
         let percent = percent
             .as_u64()
-            .ok_or_else(|| format!("the zoom of {host:?} is not a number of per cent"))?;
+            .ok_or_else(|| "the zoom of a site is not a number of per cent".to_owned())?;
         let factor = super::factor_of(u32::try_from(percent).unwrap_or(u32::MAX));
         if !(LEAST..=MOST).contains(&factor) {
-            return Err(format!("the zoom of {host:?} is outside 25% to 500%"));
+            // The window prints this to its output: no host in it.
+            return Err("the zoom of a site is outside 25% to 500%".to_owned());
         }
         hosts.insert(host.clone(), factor);
     }
@@ -174,6 +175,16 @@ mod tests {
             r#"[]"#,
         ] {
             assert!(parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_error_of_a_bad_zoom_names_no_host() {
+        for zoom in [r#""big""#, "900"] {
+            let text = format!(r#"{{"form": 1, "sites": {{"quokka.example": {zoom}}}}}"#);
+            let why = parse(&text).expect_err("not a zoom");
+            assert!(why.starts_with("the zoom of a site "), "{why}");
+            assert!(!why.contains("quokka"), "{why}");
         }
     }
 
