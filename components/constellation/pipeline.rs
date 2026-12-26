@@ -109,7 +109,7 @@ pub struct Pipeline {
     /// The child browsing contexts of this pipeline (these are iframes in the document).
     pub children: Vec<BrowsingContextId>,
 
-    /// Those of [`Self::children`] whose `<iframe>`s are in the document tree, in tree order,
+    /// Those of [`Self::children`] whose `<iframe>`s are in the document tree, in insertion order,
     /// as the page's script thread said. One that was removed since may still be listed.
     pub document_tree_children: Vec<BrowsingContextId>,
 

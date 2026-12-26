@@ -20,7 +20,7 @@ use crate::dom::bindings::root::{Dom, DomRoot};
 use crate::dom::html::htmliframeelement::HTMLIFrameElement;
 use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::Node;
-use crate::dom::types::{Document, Window};
+use crate::dom::types::Window;
 use crate::event_loop::script_thread::with_script_thread;
 
 #[derive(JSTraceable, MallocSizeOf)]
@@ -37,20 +37,25 @@ pub(crate) struct IFrameCollection {
     /// The `<iframe>`s in the collection. These are kept in DOM tree order to ensure that
     /// requestAnimationFrame callbacks respect that order.
     iframes: DomRefCell<Vec<IFrame>>,
+    /// The same `<iframe>`s in [`Self::iframes`], but stored in insertion order for use
+    /// in the `WindowProxy` subframe getter.
+    iframes_in_insertion_order: DomRefCell<Vec<Dom<HTMLIFrameElement>>>,
 }
 
 impl IFrameCollection {
     pub(crate) fn new() -> Self {
         Self {
             iframes: Default::default(),
+            iframes_in_insertion_order: Default::default(),
         }
     }
 
     pub(crate) fn add(&self, no_gc: &NoGC, iframe_element: &HTMLIFrameElement) {
         let iframe_node = iframe_element.upcast::<Node>();
 
-        // An element that is bound to a tree again may still have an entry. Remove it and
-        // preserve its old size.
+        // During `moveBefore`, nodes are attached to the tree again without detaching
+        // them in order to preserve state. Here we remove any pre-existing entry for
+        // this iframe element from the collection and preserve its old size.
         let size = self.remove(no_gc, iframe_element);
 
         // Look forward for the next `<iframe>` in the document in order to find the new
@@ -62,10 +67,8 @@ impl IFrameCollection {
                 iframe_element.owner_document().upcast::<Node>(),
                 ShadowIncluding::Yes,
             )
-            .filter_map(DomRoot::downcast::<HTMLIFrameElement>)
-            // The first one that is listed: of a subtree that is inserted, the later
-            // `<iframe>`s are in the tree before they are in the list.
-            .find_map(|following_iframe| {
+            .find_map(DomRoot::downcast::<HTMLIFrameElement>)
+            .and_then(|following_iframe| {
                 self.iframes
                     .borrow()
                     .iter()
@@ -80,22 +83,10 @@ impl IFrameCollection {
                 size,
             },
         );
-    }
 
-    /// Put the list in tree order again, after `moveBefore` has moved an `<iframe>`.
-    pub(crate) fn sort_in_tree_order(&self, no_gc: &NoGC, document: &Document) {
-        let in_tree_order: Vec<_> = document
-            .upcast::<Node>()
-            .traverse_preorder(ShadowIncluding::Yes)
-            .filter_map(DomRoot::downcast::<HTMLIFrameElement>)
-            .collect();
-        self.iframes
+        self.iframes_in_insertion_order
             .safe_borrow_mut(no_gc)
-            .sort_by_cached_key(|iframe| {
-                in_tree_order
-                    .iter()
-                    .position(|element| **element == *iframe.element)
-            });
+            .push(Dom::from_ref(iframe_element));
     }
 
     pub(crate) fn remove(
@@ -103,6 +94,9 @@ impl IFrameCollection {
         no_gc: &NoGC,
         iframe_element: &HTMLIFrameElement,
     ) -> Option<ViewportDetails> {
+        self.iframes_in_insertion_order
+            .safe_borrow_mut(no_gc)
+            .retain(|iframe| *iframe != iframe_element);
         let mut iframes = self.iframes.safe_borrow_mut(no_gc);
         iframes
             .iter()
@@ -111,8 +105,7 @@ impl IFrameCollection {
     }
 
     /// The `<iframe>`s of the document tree, in tree order: those in shadow trees are left
-    /// out. The containers of HTML's "document-tree child navigables", which a window's
-    /// `length`, numbered members and names are about.
+    /// out. A window's names are looked up in these.
     pub(crate) fn document_tree_iframes(
         &self,
     ) -> impl Iterator<Item = DomRoot<HTMLIFrameElement>> + use<'_> {
@@ -120,12 +113,18 @@ impl IFrameCollection {
             .filter(|iframe| !iframe.upcast::<Node>().is_in_a_shadow_tree())
     }
 
-    /// The browsing contexts of [`Self::document_tree_iframes`], of those that have one.
+    /// The browsing contexts of the `<iframe>`s of the document tree, in the order in which
+    /// the `<iframe>`s were inserted: what a window's `length` and numbered members are about.
     pub(crate) fn document_tree_browsing_context_ids(
         &self,
-    ) -> impl Iterator<Item = BrowsingContextId> + use<'_> {
-        self.document_tree_iframes()
+    ) -> impl Iterator<Item = BrowsingContextId> + use<> {
+        self.iframes_in_insertion_order
+            .borrow()
+            .iter()
+            .filter(|iframe| !iframe.upcast::<Node>().is_in_a_shadow_tree())
             .filter_map(|iframe| iframe.browsing_context_id())
+            .collect::<Vec<_>>()
+            .into_iter()
     }
 
     /// Tell the `Constellation` which child browsing contexts a script thread of another

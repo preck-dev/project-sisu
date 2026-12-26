@@ -1599,11 +1599,7 @@ impl VirtualMethods for HTMLIFrameElement {
             super_type.bind_to_tree(cx, context);
         }
 
-        // Only what is connected: in a tree of its own an `<iframe>` has no place in the
-        // document's order, and its entry would put others in the wrong one.
-        if context.tree_connected {
-            self.owner_document().iframes().add(cx.no_gc(), self);
-        }
+        self.owner_document().iframes().add(cx.no_gc(), self);
     }
 
     fn moving_steps(&self, cx: &mut JSContext, context: &MoveContext) {
@@ -1611,11 +1607,10 @@ impl VirtualMethods for HTMLIFrameElement {
             super_type.moving_steps(cx, context);
         }
 
-        // `moveBefore` moves the element without unbinding it, within one document.
-        let document = self.owner_document();
-        document.iframes().sort_in_tree_order(cx.no_gc(), &document);
+        // `moveBefore` may take the element into or out of a shadow tree. It keeps its place
+        // in the order of insertion.
         if self.browsing_context_id().is_some() {
-            document
+            self.owner_document()
                 .iframes()
                 .send_document_tree_children(&self.owner_window());
         }

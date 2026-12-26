@@ -927,7 +927,7 @@ pub enum ScriptToConstellationMessage {
         GenericSender<Option<(BrowsingContextId, Option<PipelineId>)>>,
     ),
     /// The child browsing contexts of the sender's page whose `<iframe>`s are in the document
-    /// tree, in tree order. The two messages below are answered from this.
+    /// tree, in the order in which they were inserted. The two messages below are answered from this.
     SetDocumentTreeChildren(Vec<BrowsingContextId>),
     /// Get the count of child browsing contexts for a given browsing context.
     GetChildBrowsingContextCount(BrowsingContextId, GenericSender<usize>),

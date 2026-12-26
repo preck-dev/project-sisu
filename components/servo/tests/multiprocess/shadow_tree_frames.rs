@@ -5,7 +5,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! `length`, the numbered members and the names of a window are about the frames of its document
-//! tree, in tree order, and leave out those in shadow trees (issue #1971).
+//! tree and leave out those in shadow trees (issue #1971). The numbers follow the order in which
+//! the `<iframe>`s were inserted, which `moveBefore` does not change.
 
 use http::header::{CONTENT_TYPE, HeaderValue};
 use http_body_util::combinators::BoxBody;
@@ -113,8 +114,8 @@ addEventListener('message', event => {
 </script>";
 
 const EXPECTED: &str = "seen \
-    own a,d,e,b past:undefined named a,b,d,e far 4:a,d,e,b leaked: | \
-    own b,a,so past:undefined named a,b,so far 3:b,a,so leaked:";
+    own b,a,d,e past:undefined named a,b,d,e far 4:b,a,d,e leaked: | \
+    own b,so,a past:undefined named a,b,so far 3:b,so,a leaked:";
 
 fn test_frames_in_shadow_trees_are_not_counted(multiprocess: bool) {
     let servo_test = ServoTest::new_with_builder(|builder| {
