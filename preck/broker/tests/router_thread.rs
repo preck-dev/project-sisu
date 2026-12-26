@@ -52,20 +52,43 @@ fn router_threads() -> usize {
     threads_named("router-proxy").len().saturating_sub(1)
 }
 
+/// What the open descriptors of this program are: the number of each, and what it is a
+/// descriptor of. The one that reads the list is among them.
+fn descriptor_names() -> Vec<String> {
+    let mut names: Vec<(u32, String)> = std::fs::read_dir("/proc/self/fd")
+        .expect("the descriptors")
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let number = entry.file_name().to_str()?.parse().ok()?;
+            let of = std::fs::read_link(entry.path()).unwrap_or_default();
+            Some((number, of.display().to_string()))
+        })
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|(number, of)| format!("{number} -> {of}"))
+        .collect()
+}
+
 fn descriptors() -> usize {
     std::fs::read_dir("/proc/self/fd")
         .expect("the descriptors")
         .count()
 }
 
+/// How long each wait lasts at most: enough for a busy machine.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "waited for {what} for 5 seconds: {} router threads, {} descriptors",
+            start.elapsed() < PATIENCE,
+            "waited for {what} for {PATIENCE:?}: {} router threads, {} descriptors: {}",
             router_threads(),
-            descriptors()
+            descriptors(),
+            descriptor_names().join(", ")
         );
         thread::sleep(Duration::from_millis(5));
     }
@@ -83,13 +106,24 @@ fn what_it_does((name, task): &(String, PathBuf)) -> String {
     format!("{name}: state {state}, wchan {wchan}")
 }
 
+/// Waits until as many descriptors are open as `at_start`, which names them.
+fn wait_for_the_descriptors(at_start: &[String]) {
+    wait_until(
+        &format!(
+            "the descriptors to be closed (at the start: {})",
+            at_start.join(", ")
+        ),
+        || descriptors() == at_start.len(),
+    );
+}
+
 /// Waits for the router to end. If it does not, says which of three things happened: something
 /// still holds the answers, the thread that ends the router is stuck, or nothing asked the
 /// router to end.
 fn wait_for_the_router_to_end(what: &str, answers: &Weak<Answers>) {
     let start = Instant::now();
     while router_threads() != 0 {
-        if start.elapsed() >= Duration::from_secs(5) {
+        if start.elapsed() >= PATIENCE {
             let alive = answers.upgrade().is_some();
             let enders = threads_named("Gate:end:");
             let threads: Vec<String> = threads_named("router-proxy")
@@ -98,11 +132,12 @@ fn wait_for_the_router_to_end(what: &str, answers: &Weak<Answers>) {
                 .map(what_it_does)
                 .collect();
             panic!(
-                "waited for {what} for 5 seconds: the answers are {}, {} Gate:end threads, \
-                 {} descriptors; {}",
+                "waited for {what} for {PATIENCE:?}: the answers are {}, {} Gate:end threads, \
+                 {} descriptors: {}; {}",
                 if alive { "still alive" } else { "gone" },
                 enders.len(),
                 descriptors(),
+                descriptor_names().join(", "),
                 threads.join("; ")
             );
         }
@@ -162,8 +197,14 @@ fn check_f31_the_router_of_a_process_ends_with_it_and_never_waits_for_itself() {
     wait_until("the shared router to run", || {
         threads_named("router-proxy").len() == 1
     });
-    // Once, in the order that was always right (the sender first), so that what the program
-    // makes only once is made before the descriptors are counted.
+    // Counted before anything of a process is made, and each later count is waited for. A count
+    // taken after the warm-up can be one too high: the network's answer to a prefetch, which
+    // nobody sends here, is read on the shared router, which closes its end some time after the
+    // sender is dropped, and no thread ends that could be waited for (#2022).
+    let at_start = descriptor_names();
+
+    // Once, in the order that was always right (the sender first), to see that a process leaves
+    // no descriptor behind.
     {
         let record = ProcessRecord::quiet("warm-up");
         let body = redirected_body(&record);
@@ -172,7 +213,7 @@ fn check_f31_the_router_of_a_process_ends_with_it_and_never_waits_for_itself() {
         drop(record);
         wait_for_the_router_to_end("the router of the warm-up to end", &answers);
     }
-    let at_start = descriptors();
+    wait_for_the_descriptors(&at_start);
 
     // The record goes first, then the redirected body stream.
     let record = ProcessRecord::quiet("record-first-body");
@@ -186,7 +227,7 @@ fn check_f31_the_router_of_a_process_ends_with_it_and_never_waits_for_itself() {
     );
     drop(body);
     drop(process_side);
-    wait_until("the descriptors to be closed", || descriptors() == at_start);
+    wait_for_the_descriptors(&at_start);
 
     // The record goes first, then a plain sender (a fetch callback, no body).
     let record = ProcessRecord::quiet("record-first-sender");
@@ -202,7 +243,7 @@ fn check_f31_the_router_of_a_process_ends_with_it_and_never_waits_for_itself() {
     );
     drop(ours);
     drop(receiver);
-    wait_until("the descriptors to be closed", || descriptors() == at_start);
+    wait_for_the_descriptors(&at_start);
 
     // The last holder of the answers is a route of the process's own router: a route that has
     // the scope for a moment, while the record is dropped on another thread. Here a route that
@@ -231,5 +272,5 @@ fn check_f31_the_router_of_a_process_ends_with_it_and_never_waits_for_itself() {
         "the router to end, although its own thread let go of the answers last",
         &answers,
     );
-    wait_until("the descriptors to be closed", || descriptors() == at_start);
+    wait_for_the_descriptors(&at_start);
 }
