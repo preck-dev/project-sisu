@@ -26,7 +26,7 @@
 //!
 //! It was a `Proxy` of ECMAScript until issue #1998. Every read then made a list of arguments, called a trap as a
 //! function and checked the invariants of a proxy, and what the interface does not answer itself (`list.length`)
-//! went through `Reflect.get` as well. A loop over a list took ten times as long as on SpiderMonkey.
+//! went through `Reflect.get` as well. Section 5 of the design has what a read cost then and costs now.
 //!
 //! # The realm
 //!

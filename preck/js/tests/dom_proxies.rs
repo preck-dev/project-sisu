@@ -9,8 +9,7 @@
 //!
 //! The model is a `Collection` (a reflector, a list of strings and a list of names with values) in four
 //! interfaces that differ in what they declare, each with a prototype object that has a method and a getter of
-//! its own, and each with the traps that the binding generator writes, here by a macro, over the interface's
-//! [`ProxyOperations`]:
+//! its own, and each with a table of its operations, [`ProxyOperations`], as the binding generator writes it:
 //!
 //! | interface | declares |
 //! | --- | --- |
@@ -21,8 +20,8 @@
 //!
 //! The tests are the standard's own for a legacy platform object: reading, the key order, `in`, own
 //! properties, setting, deleting, defining, the expando properties, the prototype chain, the realm that the
-//! operations run in, and that a method called on the object finds the DOM object. Every test runs on a thread of its own and ends with no wrapper alive, with or
-//! without `gc-stress`.
+//! operations run in, and that a method called on the object finds the DOM object. Every test runs on a thread of
+//! its own and ends with no wrapper alive, with or without `gc-stress`.
 //!
 //! Boa only: there is no `js::dom` under the feature `spidermonkey`.
 
@@ -201,17 +200,7 @@ fn supported_names(_: &mut Context, target: &JsObject) -> JsResult<Vec<JsString>
         .collect())
 }
 
-/// The operations of each interface, and the eight traps that the generator writes over them.
-macro_rules! interface {
-    ($module:ident, $ops:expr) => {
-        mod $module {
-            use super::*;
-
-            pub(super) const OPS: ProxyOperations = $ops;
-        }
-    };
-}
-
+/// What an interface that declares nothing has: each of the four below fills in its own.
 const NONE: ProxyOperations = ProxyOperations {
     indexed_getter: None,
     indexed_setter: None,
@@ -224,48 +213,36 @@ const NONE: ProxyOperations = ProxyOperations {
     override_builtins: false,
 };
 
-interface!(
-    list,
-    ProxyOperations {
-        indexed_getter: Some(indexed_getter),
-        indexed_setter: Some(indexed_setter),
-        length: Some(length),
-        ..NONE
-    }
-);
+const LIST_OPS: ProxyOperations = ProxyOperations {
+    indexed_getter: Some(indexed_getter),
+    indexed_setter: Some(indexed_setter),
+    length: Some(length),
+    ..NONE
+};
 
-interface!(
-    names,
-    ProxyOperations {
-        named_getter: Some(named_getter),
-        named_setter: Some(named_setter),
-        named_deleter: Some(named_deleter),
-        supported_names: Some(supported_names),
-        ..NONE
-    }
-);
+const NAMES_OPS: ProxyOperations = ProxyOperations {
+    named_getter: Some(named_getter),
+    named_setter: Some(named_setter),
+    named_deleter: Some(named_deleter),
+    supported_names: Some(supported_names),
+    ..NONE
+};
 
-interface!(
-    both,
-    ProxyOperations {
-        indexed_getter: Some(indexed_getter),
-        length: Some(length),
-        named_getter: Some(named_getter),
-        supported_names: Some(supported_names),
-        unenumerable_named_properties: true,
-        ..NONE
-    }
-);
+const BOTH_OPS: ProxyOperations = ProxyOperations {
+    indexed_getter: Some(indexed_getter),
+    length: Some(length),
+    named_getter: Some(named_getter),
+    supported_names: Some(supported_names),
+    unenumerable_named_properties: true,
+    ..NONE
+};
 
-interface!(
-    overriding,
-    ProxyOperations {
-        named_getter: Some(named_getter),
-        supported_names: Some(supported_names),
-        override_builtins: true,
-        ..NONE
-    }
-);
+const OVERRIDE_OPS: ProxyOperations = ProxyOperations {
+    named_getter: Some(named_getter),
+    supported_names: Some(supported_names),
+    override_builtins: true,
+    ..NONE
+};
 
 // --- The natives of the world --------------------------------------------------------------------
 
@@ -354,10 +331,10 @@ fn make_override(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResu
 fn set_up_world(context: &mut Context, number: u32) -> JsResult<()> {
     install_world(context, number);
     for (id, operations) in [
-        (LIST_ID, &list::OPS),
-        (NAMES_ID, &names::OPS),
-        (BOTH_ID, &both::OPS),
-        (OVERRIDE_ID, &overriding::OPS),
+        (LIST_ID, &LIST_OPS),
+        (NAMES_ID, &NAMES_OPS),
+        (BOTH_ID, &BOTH_OPS),
+        (OVERRIDE_ID, &OVERRIDE_OPS),
     ] {
         let getter =
             FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(length_getter))

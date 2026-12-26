@@ -51,22 +51,45 @@ SpiderMonkey's `DOMProxyShadows` hook is a hint to its JIT: whether the proxy sh
 
 ## 5. The cost of a read
 
-`measure/proxy_reads.rs` (an example of `preck-js`; run it with `cargo run --release -p preck-js --no-default-features --features boa --example proxy_reads`, which is not a step of any workflow, so it has no row in [`docs/checks.md`](../../checks.md)) reads `o[i & 7]` a million times from a script loop, in the realm of a page, for a list that has an indexed getter through the library's proxy and for the same eight strings in a plain array and in an ordinary object, with the cost of the loop itself taken away. Median of five runs, release build, in the team's build container:
+`measure/proxy_reads.rs` (an example of `preck-js`; run it with `cargo run --release -p preck-js --no-default-features --features boa --example proxy_reads`, which is not a step of any workflow, so it has no row in [`docs/checks.md`](../../checks.md)) reads `o[i & 7]` a million times from a script loop, in the realm of a page, for a list that has an indexed getter and for the same eight strings in a plain array and in an ordinary object, with the cost of the loop itself taken away. Median of five runs, release build, in nanoseconds for each read. Before and after [#1998](https://github.com/preck-dev/project-sisu/issues/1998) ran one after the other on one machine, which had other work too: the array and the object, which the change does not touch, differ by 15 to 18 %.
 
-| subject | ns for each read, net | against a plain array |
+| subject | as a `Proxy` | as a host object |
+| --- | ---: | ---: |
+| `plain[i & 7]` (an array) | 65.9 | 75.8 |
+| `object[i & 7]` (an ordinary object with eight keys) | 74.4 | 87.7 |
+| `list[i & 7]`, the indexed getter finds it | 259.5 | 248.4 |
+| `list[8 + (i & 7)]`, an index that the getter does not support, so the prototype chain is asked | 330.0 | 267.7 |
+| `list.mark`, an expando property | 223.5 | 212.4 |
+| `list.size`, an attribute of the prototype object, as `length` is | 519.6 | 417.4 |
+
+**An attribute and a miss cost about 20 % less. An index and an expando differ by less than the noise.** A read of an index is 3.3 times a read of a plain array; 50 was the threshold for making these objects host objects, so it was not this figure that asked for the change but a loop that reads `length` each time round.
+
+What this does not measure is what the getter itself does for a real interface, and memory: such an object is one more for each wrapper.
+
+### In the browser
+
+The six tests `dom/nodes/NodeList-static-length-getter-tampered-*.html` read a list of 100 elements in loops, the first three with `list.length` and `list[j]` about 76 million times. The limit of the test run is 60 s; a browser that does not answer 12 s after it is written down as `CRASH`. The largest process had 1.1 GB, so memory does not end them.
+
+| build | before | after |
 | --- | --- | --- |
-| `plain[i & 7]` (an array) | 56.5 | 1.0 |
-| `object[i & 7]` (an ordinary object with eight keys) | 78.5 | 1.4 |
-| `list[i & 7]`, the proxy with an indexed getter | 337.6 | **6.0** |
-| `list[8 + (i & 7)]`, an index that the getter does not support, so the prototype chain is asked | 529.1 | 9.4 |
-| `list.mark`, an expando property of the proxy | 508.6 | 9.0 |
+| release, `-1` | 110.9 s | 69.6 s, `TIMEOUT`, its subtest passes |
+| release, `-2` | not measured | 63.7 s, `TIMEOUT`, its subtest passes |
+| release, `-3` | 107.6 s | 71.9 s, `TIMEOUT` |
+| release, `-indexOf-1`, `-2`, `-3` | not measured | 37.3 s, 30.8 s and 32.2 s, `OK`, they pass |
+| debug, all six | `CRASH` at 72 s | `CRASH` at 72 s |
 
-**A read through the proxy costs 6.0 times a read of a plain array and 4.3 times a read of an ordinary object; 50 was the threshold.** The threshold is not passed by a factor of eight, so **`host-objects` stays where it is.** Most of the 337.6 ns is the trap's own work (a native function call, `Reflect`-free path for an index, `unwrap_dom`, the conversion of the result) and a miss or an expando read adds the `Reflect.get` hand-over to the target (170 to 190 ns). What this does not measure is the cost of what the getter itself does for a real interface (a layout query for `NodeList`, say) and the cost of memory: a proxy is one more object for each wrapper, plus one property. The memory figure for the 36 interfaces' wrappers is not measured here; the number of such wrappers in a page is small compared with the number of `Element`s, which are not proxies.
+**In a debug build it is not the list but every read of the DOM.** A read there costs (one run of a million reads, the loop of 45 ns not taken away):
+
+| `array[7]` | `list[7]` | `list.length` | `div.nodeType` | a turn of the test (`length` and an index) |
+| ---: | ---: | ---: | ---: | ---: |
+| 72 ns | 3,994 ns | 5,059 ns | 4,486 ns | 9,642 ns |
+
+`nodeType` of an element, which has no indexed properties, costs as much as the list. At 9.6 µs a turn, 76 million turns take about 12 minutes; in the release build the whole test takes 69.6 s, less than 1 µs a turn. A debug build optimises Boa and `preck-js` (`[profile.dev.package.*]` in `Cargo.toml`) but not `servo-script` and `servo-script-bindings`, where the generated glue is compiled. That this is where the time goes is a conclusion from these figures; no profile was taken. So the six tests stay in `tests/boa/wpt/failures/dom/nodes.txt`, whose runs use a debug build.
 
 ## 6. How it is tested
 
-- **`preck/js/tests/dom_proxies.rs`** (22 tests, Boa, with and without `gc-stress`): four model interfaces (an indexed getter and setter, a named getter, setter and deleter, both kinds with `[LegacyUnenumerableNamedProperties]` and no setters, and `[LegacyOverrideBuiltIns]`) over `js::dom::proxy` with traps written by a macro as the generator writes them. Reading, key order, `in`, `hasOwnProperty`, own property descriptors, setting, deleting, `defineProperty`, expando properties, prototype-chain shadowing, strict mode, the invariants, a method and a getter called on the proxy, collections that keep the objects alive, and a long script over every trap. Each test runs on a thread of its own and ends with no wrapper alive.
-- **`components/script_bindings/tests/generator_tests/proxies.rs`** (5 tests, Boa, with and without `gc-stress`): `TestIndexed` and `TestNamed`, written by hand in the text that the generator writes over `generic_proxy_*` of `boa/proxyhandler.rs`: the five functions, the table, the eight traps and `create_proxy_handler`, in a page of the test build.
+- **`preck/js/tests/dom_proxies.rs`** (27 tests, Boa, with and without `gc-stress`): four model interfaces (an indexed getter and setter, a named getter, setter and deleter, both kinds with `[LegacyUnenumerableNamedProperties]` and no setters, and `[LegacyOverrideBuiltIns]`) over `js::dom::proxy` with tables written as the generator writes them. Reading, key order, `in`, `hasOwnProperty`, own property descriptors, setting, deleting, `defineProperty`, expando properties, prototype-chain shadowing, strict mode, the invariants, a method and a getter called on the proxy, collections that keep the objects alive, and a long script over every trap. Each test runs on a thread of its own and ends with no wrapper alive.
+- **`components/script_bindings/tests/generator_tests/proxies.rs`** (6 tests, Boa, with and without `gc-stress`): `TestIndexed` and `TestNamed`, written by hand in the text that the generator writes over `generic_proxy_*` of `boa/proxyhandler.rs`: the five functions, the table and `create_proxy_handler`, in a page of the test build.
 - **`codegen/tests/test_boa.py` `ProxyTests`** (9 tests) and the goldens of `TestIndexed`, `TestNamed` and `TestOverride`: the generated text itself, and that the 36 proxies of the real set have it and `Location` says `6e`.
 
 ## 7. What was left
