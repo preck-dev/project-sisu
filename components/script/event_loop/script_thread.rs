@@ -5089,7 +5089,6 @@ impl ScriptThread {
         }
     }
 
-    #[expect(clippy::redundant_clone, reason = "False positive")]
     fn handle_fetch_eof(
         &self,
         cx: &mut JSContext,
@@ -5125,6 +5124,12 @@ impl ScriptThread {
                 // submit_timing will only accept timing that is of type ResourceTimingType::Resource
                 let mut resource_timing = timing.clone();
                 resource_timing.timing_type = ResourceTimingType::Resource;
+                // The frame's own document has all the times of its answer; the page around
+                // it has not, when the timing allow check failed.
+                if !resource_timing.timing_check_passed {
+                    resource_timing.mark_timing_check_failed();
+                    resource_timing.clear_secure_connection_start();
+                }
                 submit_timing(
                     cx,
                     &frame_element.owner_global(),

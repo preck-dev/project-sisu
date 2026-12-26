@@ -195,13 +195,49 @@ impl ResourceFetchTiming {
         self.redirect_start = None;
     }
 
-    /// Clear `secureConnectionStart` after a failed timing allow check. Not called for a tab's
-    /// own page: its fetch can fail the check (no origin asks for it when the person or
-    /// WebDriver loads an address), and its navigation entry shares this timing info.
+    /// Clear `secureConnectionStart` after a failed timing allow check.
     /// <https://www.w3.org/TR/resource-timing-1/#processing-model>
     pub fn clear_secure_connection_start(&mut self) {
         if let Some(connection_timing_info) = &mut self.final_connection_timing_info {
             connection_timing_info.secure_connection_start_time = None;
+        }
+    }
+
+    /// The failed timing allow check of a navigation. The new document is told the times of its
+    /// own answer all the same, but nothing about the redirects before it. What the page around
+    /// a frame is told, it hides itself with [`Self::mark_timing_check_failed`].
+    /// <https://html.spec.whatwg.org/multipage/#initialise-the-document-object>
+    pub fn mark_navigation_timing_check_failed(&mut self) {
+        self.timing_check_passed = false;
+        self.redirect_count = 0;
+        self.redirect_start = None;
+        self.redirect_end = None;
+    }
+
+    /// Fill in the times that a navigation has although no network fetch recorded them: an
+    /// answer from the HTTP cache, or of a `data:`, `blob:` or `file:` address.
+    pub fn fill_times_of_navigation(
+        &mut self,
+        fetch_start: Option<CrossProcessInstant>,
+        over_http: bool,
+        secure: bool,
+    ) {
+        self.fetch_start = self.fetch_start.or(fetch_start);
+        if !over_http {
+            return;
+        }
+        let start = self.fetch_start;
+        // Without a connection, its times are `fetchStart`.
+        self.final_connection_timing_info
+            .get_or_insert_with(|| ConnectionTimingInfo {
+                domain_lookup_start_time: start,
+                connection_start_time: start,
+                connection_end_time: start,
+                secure_connection_start_time: start.filter(|_| secure),
+            });
+        self.request_start = self.request_start.or(start);
+        if self.response_start.is_none() {
+            self.response_start = Some(CrossProcessInstant::now());
         }
     }
 }

@@ -1376,6 +1376,30 @@ impl ParserContext {
         parser.parse_sync(cx);
     }
 
+    /// Step 15 of <https://html.spec.whatwg.org/multipage/#initialise-the-document-object>.
+    /// Called with the times known when the answer begins, and again when it ends.
+    fn set_navigation_timing(&self, document: &Document, timing: ResourceFetchTiming) {
+        // Step 15.1. Let fullTimingInfo be the result of extracting the full timing info
+        // from navigationParams's fetch controller.
+        let mut full_timing_info = timing;
+
+        // Step 15.3. If navigationParams's response's redirect taint is "same-origin", or all of the following are true:
+        //   * navigationParams's request's client is null, or navigationParams's request's referrer is not "no-referrer", and
+        //   * navigation TAO check given navigationParams's response and navigationParams's origin returns success,
+        // then set redirectCount to navigationParams's request's redirect count.
+        //
+        // TODO: Implement the two other bullet points
+        if self.navigation_params.redirect_taint != RedirectTaint::SameOrigin {
+            // Step 15.2. Let redirectCount be 0.
+            full_timing_info.redirect_count = 0;
+        }
+
+        // Step 15.4. Create the navigation timing entry for document, given fullTimingInfo, redirectCount,
+        // navigationTimingType, navigationParams's response's service worker timing info,
+        // and navigationParams's response's body info.
+        document.set_resource_fetch_timing(full_timing_info);
+    }
+
     /// Add a PerformanceNavigationTiming entry to the globalscope's Performance buffer.
     fn submit_resource_timing(&mut self, cx: &mut JSContext) {
         let Some(parser) = self.parser.as_ref() else {
@@ -1450,6 +1474,9 @@ impl ParserContext {
         {
             metadata.set_content_type(Some(&mime::TEXT_PLAIN));
         }
+        let response_timing = metadata
+            .as_ref()
+            .and_then(|metadata| metadata.timing.clone());
         let content_type: Option<Mime> = metadata
             .clone()
             .and_then(|meta| meta.content_type)
@@ -1590,6 +1617,9 @@ impl ParserContext {
                 .iframe_element_referrer_policy,
             redirect_taint,
         };
+        if let Some(timing) = response_timing {
+            self.set_navigation_timing(&document, timing);
+        }
         self.submit_resource_timing(cx);
 
         // Part of https://html.spec.whatwg.org/multipage/#loading-a-document
@@ -1735,27 +1765,7 @@ impl ParserContext {
 
             // Step 15.1. Let fullTimingInfo be the result of extracting the full timing info
             // from navigationParams's fetch controller.
-            let mut full_timing_info = timing;
-
-            // Step 15.3. If navigationParams's response's redirect taint is "same-origin", or all of the following are true:
-            //   * navigationParams's request's client is null, or navigationParams's request's referrer is not "no-referrer", and
-            //   * navigation TAO check given navigationParams's response and navigationParams's origin returns success,
-            // then set redirectCount to navigationParams's request's redirect count.
-            //
-            // TODO: Implement the two other bullet points
-            let redirect_count =
-                if self.navigation_params.redirect_taint == RedirectTaint::SameOrigin {
-                    full_timing_info.redirect_count
-                } else {
-                    // Step 15.2. Let redirectCount be 0.
-                    0
-                };
-
-            // Step 15.4. Create the navigation timing entry for document, given fullTimingInfo, redirectCount,
-            // navigationTimingType, navigationParams's response's service worker timing info,
-            // and navigationParams's response's body info.
-            full_timing_info.redirect_count = redirect_count;
-            document.set_resource_fetch_timing(full_timing_info);
+            self.set_navigation_timing(&document, timing);
         }
 
         if let Some(parser) = parser {
