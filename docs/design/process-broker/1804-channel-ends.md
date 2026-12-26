@@ -12,7 +12,9 @@ The work is in the ipc-channel fork, topic `channel-ends`; its `PRECK.md` has th
 - **Taken in.** A handle that a content process hands over is looked at on the thread that serves
   that process. A file must be a channel end of the kind that the library makes, or it is refused.
 - **Reading.** `try_recv` and `try_recv_timeout` keep what has arrived of a message and return:
-  the first after a bounded number of reads, the second at its deadline.
+  the first after a bounded number of reads, the second at its deadline. A receiver says whether a
+  message has begun (`has_begun_message`), and the lifeline's reader does not say that it waits
+  while one has, so half a message in a lifeline is refused as before.
 - **Writing.** A `send` to a content process is queued and written by a thread of the channel,
   bounded for each content process. A thread that serves one process only calls
   `let_sends_of_this_thread_wait` and waits for each write, as the writer of the answers does
