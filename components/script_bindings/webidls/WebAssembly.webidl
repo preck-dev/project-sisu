@@ -11,7 +11,7 @@
  * section 2). The parser does not know `[LegacyNamespace]`, so `Bindings.conf` says that
  * `Module` and `Instance` belong to the namespace. The error types are not WebIDL.
  *
- * Off by default until `Memory`, `Table` and `Global` are there (section 7).
+ * Off by default: a compile is held to an estimate only (section 7, issue 1990).
  */
 // skip-unless ENGINE_BOA
 
@@ -69,4 +69,65 @@ interface Instance {
   [Throws] constructor(Module module, optional object importObject);
   // `[SameObject]` in the standard, which the parser allows on interface types only.
   readonly attribute object exports;
+};
+
+enum TableKind {
+  "externref",
+  "anyfunc"
+};
+
+enum ValueType {
+  "i32",
+  "i64",
+  "f32",
+  "f64",
+  "v128",
+  "externref",
+  "anyfunc"
+};
+
+dictionary MemoryDescriptor {
+  required [EnforceRange] unsigned long initial;
+  [EnforceRange] unsigned long maximum;
+  boolean shared = false;
+};
+
+dictionary TableDescriptor {
+  required TableKind element;
+  required [EnforceRange] unsigned long initial;
+  [EnforceRange] unsigned long maximum;
+};
+
+dictionary GlobalDescriptor {
+  required ValueType value;
+  boolean mutable = false;
+};
+
+[Exposed=(Window,Worker), Pref="dom_webassembly_boa_enabled"]
+interface Memory {
+  [Throws] constructor(MemoryDescriptor descriptor);
+  [Throws] unsigned long grow([EnforceRange] unsigned long delta);
+  [Throws] readonly attribute object buffer;
+  // A buffer of a memory has a fixed length: `toResizableBuffer` is not there yet.
+  [Throws] object toFixedLengthBuffer();
+};
+
+// `optional any value` of the standard is two operations here: `set(0)` gives the default and
+// `set(0, undefined)` is a value, which the parser's `optional any` cannot tell apart.
+[Exposed=(Window,Worker), Pref="dom_webassembly_boa_enabled"]
+interface Table {
+  [Throws] constructor(TableDescriptor descriptor, optional any value);
+  [Throws] unsigned long grow([EnforceRange] unsigned long delta);
+  [Throws] unsigned long grow([EnforceRange] unsigned long delta, any value);
+  [Throws] any get([EnforceRange] unsigned long index);
+  [Throws] undefined set([EnforceRange] unsigned long index);
+  [Throws] undefined set([EnforceRange] unsigned long index, any value);
+  [Throws] readonly attribute unsigned long length;
+};
+
+[Exposed=(Window,Worker), Pref="dom_webassembly_boa_enabled"]
+interface Global {
+  [Throws] constructor(GlobalDescriptor descriptor, optional any v);
+  [Throws] any valueOf();
+  [Throws] attribute any value;
 };

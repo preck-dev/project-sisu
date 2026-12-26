@@ -118,8 +118,6 @@ use crate::dom::dissimilaroriginwindow::DissimilarOriginWindow;
 use crate::dom::document::Document;
 use crate::dom::element::Element;
 use crate::dom::globalscope::GlobalScope;
-#[cfg(not(feature = "spidermonkey"))]
-use crate::dom::node::Node;
 use crate::dom::node::node::NodeTraits;
 use crate::dom::window::Window;
 use crate::event_loop::script_thread::ScriptThread;
@@ -143,7 +141,10 @@ fn child_window_proxy_at_index(
     index: u32,
 ) -> Option<DomRoot<WindowProxy>> {
     let browsing_context_id = if let Some(document) = window_proxy.document() {
-        document.iframes().at_insertion_index(index as usize)?
+        document
+            .iframes()
+            .document_tree_browsing_context_ids()
+            .nth(index as usize)?
     } else {
         let parent_browsing_context_id = window_proxy.browsing_context_id();
         let (result_sender, result_receiver) = generic_channel::channel().unwrap();
@@ -175,7 +176,8 @@ fn child_window_at_index(
             let id = window
                 .Document()
                 .iframes()
-                .at_insertion_index(index as usize)?;
+                .document_tree_browsing_context_ids()
+                .nth(index as usize)?;
             ScriptThread::window_proxies().find_window_proxy(id)?
         } else {
             let window =
@@ -203,12 +205,11 @@ fn child_window_by_name(
             return None;
         }
         let document = window.Document();
-        // A document-tree child only: the collection has the frames of shadow trees too, whose names a
-        // window of another origin is not to learn.
+        // A document-tree child only: a window of another origin is not to learn the names in
+        // shadow trees.
         let child = document
             .iframes()
-            .iter()
-            .filter(|iframe| !iframe.upcast::<Node>().is_in_a_shadow_tree())
+            .document_tree_iframes()
             .filter_map(|iframe| iframe.GetContentWindow())
             .find(|child| child.get_name() == name)?;
         if !child.document()?.origin().same_origin(&document.origin()) {
@@ -2555,7 +2556,7 @@ impl WindowOrDissimilarOriginWindow {
         window
             .Document()
             .iframes()
-            .iter()
+            .document_tree_iframes()
             .filter_map(|iframe| iframe.GetContentWindow())
             .find(|window_proxy| window_proxy.get_name() == name)
     }
