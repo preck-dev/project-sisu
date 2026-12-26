@@ -1281,7 +1281,7 @@ where
         // event loop. This must match the logic in the ScriptThread when determining
         // the proper origin. The parent's event loop is not taken for being the parent's:
         // a frame of another site that goes to `about:blank` must stay out of it.
-        if load_data.url.as_str() == "about:blank" || load_data.url.as_str() == "about:srcdoc" {
+        if load_data.url.matches_about_blank() || load_data.url.as_str() == "about:srcdoc" {
             if let Some(creator) = load_data
                 .creator_pipeline_id
                 .and_then(|pipeline_id| self.pipelines.get(&pipeline_id))
@@ -4475,17 +4475,17 @@ where
         old_value: Option<String>,
         new_value: Option<String>,
     ) {
-        let origin = url.origin();
         let Some(source_pipeline) = self.pipelines.get(&pipeline_id) else {
             warn!("Received storage event broadcast request from closed pipeline.");
             return;
         };
 
-        if source_pipeline.url().origin() != origin {
+        // The event tells the other pages the address, so it must be one that the page can have.
+        let Some(origin) = source_pipeline.origin_if_at(&url) else {
             return warn!(
                 "Attempt to broadcast storage event from an origin not matching the source pipeline origin."
             );
-        }
+        };
 
         let interested = match self
             .pipeline_interests
@@ -4498,7 +4498,13 @@ where
         .filter_map(|interested_id| self.pipelines.get(interested_id));
 
         for pipeline in interested {
-            if pipeline.id == pipeline_id || pipeline.url().origin() != origin {
+            if pipeline.id == pipeline_id || pipeline.origin() != origin {
+                continue;
+            }
+
+            // A blank page has the origin of the page that started its load, and can be in a
+            // process that does not hold the site of that origin.
+            if !pipeline.event_loop.may_read_storage_of(&origin) {
                 continue;
             }
 
