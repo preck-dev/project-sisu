@@ -121,7 +121,7 @@ If each of these parts came and its tests then passed, the directories at 95 % b
 
 **Service workers hold a line of the gate.** Point 7-5 of [the plan](milestone-6.md) lets them be refused, because they are off by default. The tests switch them on, and `cookiestore/` cannot reach 95 % without them.
 
-**WebAssembly is off on Boa** (`dom_webassembly_boa_enabled`) until a module is compiled off the page's thread ([#1890](https://github.com/preck-dev/project-sisu/issues/1890), [pull request 1933](https://github.com/preck-dev/project-sisu/pull/1933)). So the run says nothing about how much of 8-2 passes. After that: `Memory`, `Table`, `Global`, `externref`, tags, exceptions and the streaming forms (8-3 to 8-5), which have no open issue.
+**WebAssembly is off on Boa** (`dom_webassembly_boa_enabled`) until a module is compiled off the page's thread ([#1890](https://github.com/preck-dev/project-sisu/issues/1890), [pull request 1933](https://github.com/preck-dev/project-sisu/pull/1933)). So the run says nothing about how much of 8-2 passes. After that: `Memory`, `Table`, `Global`, `externref`, tags, exceptions and the streaming forms (8-3 in [#1952](https://github.com/preck-dev/project-sisu/issues/1952), 8-4 and 8-5 in [#1953](https://github.com/preck-dev/project-sisu/issues/1953)).
 
 **How sure this is.**
 
