@@ -563,8 +563,8 @@ const DISPLAY_LIST_WAIT: Duration = Duration::from_secs(5);
 /// time: display lists ([`PaintMessage::SendDisplayList`], two channels each) and requests for
 /// image keys (one each). A waiting list holds two descriptors of the first process, and a
 /// waiting request for a key three, because its sender is already replaced (`interpose`). The
-/// message at the head may wait for [`DISPLAY_LIST_WAIT`] twice,
-/// or, unfinished, as long as the process lives.
+/// message at the head may wait for [`DISPLAY_LIST_WAIT`] twice. That holds for an unfinished one
+/// on Windows; elsewhere it waits as long as the process lives.
 ///
 /// The bound is far above what a process that keeps to the rules has waiting: it sends a list for
 /// each of its documents that changed, one after the other, and may be well ahead of the thread.

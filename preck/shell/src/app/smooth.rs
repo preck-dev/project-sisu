@@ -7,11 +7,44 @@
 //! What the window does in a run of `--check-smooth` (issue #1220): the clock, the inputs of
 //! `smooth.rs`'s script, what it tells its recorder, and the report at the end.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use servo::{Key, KeyState, KeyboardEvent};
 
 use super::*;
-use crate::smooth::{self, Do, Facts, Recorder, Script as SmoothScript};
+use crate::smooth::{self, Do, Facts, Recorder, Script as SmoothScript, Use};
 use crate::smooth_probe::{Drawn, SAMPLE};
+
+/// With this set, a run of `--check-smooth` also says when the page had loaded, types into its
+/// first text field and presses its menu button (issue #1871).
+const USE_THE_PAGE: &str = "PRECK_SMOOTH_USE_PAGE";
+
+/// Focuses the first text field that a person can see.
+const FIND_FIELD: &str = "(() => { \
+     const seen = e => { const r = e.getBoundingClientRect(); \
+       return r.width > 3 && r.height > 3 && r.bottom > 0 && r.top < innerHeight && \
+         getComputedStyle(e).visibility !== 'hidden'; }; \
+     const e = [...document.querySelectorAll('input, textarea')].find(e => \
+       /^(search|text|)$/.test(e.getAttribute('type') || '') && seen(e)); \
+     if (!e) return false; e.focus(); return true; })()";
+/// Keeps the first button that says it opens a menu.
+const FIND_MENU: &str = "(() => { \
+     const e = [...document.querySelectorAll('button, [role=button], summary')].find(e => { \
+       const r = e.getBoundingClientRect(); \
+       const n = e.getAttribute('aria-label') || e.innerText || e.title || ''; \
+       return r.width > 3 && r.height > 3 && r.top < innerHeight && r.bottom > 0 && \
+         (/menu|navigation|menü|меню/i.test(n) || e.hasAttribute('aria-haspopup') || \
+          e.getAttribute('aria-expanded') === 'false') && !/sign|log.?in|cookie/i.test(n); }); \
+     window.__preckMenu = e; return !!e; })()";
+/// Presses it, and lays the page out again.
+const PRESS_MENU: &str =
+    "(() => { window.__preckMenu.click(); document.body.offsetHeight; return true; })()";
+/// Answered once the page's script is free again after a key.
+const SETTLED: &str = "(() => { document.body.offsetHeight; return true; })()";
+
+/// The page's answer that has arrived, and when.
+type Answer = Rc<Cell<Option<(Instant, bool)>>>;
 
 /// The clock of the run where the screen does not say its own rate.
 const USUAL_RATE: u32 = 60;
@@ -48,13 +81,22 @@ pub(super) struct Run {
     record: Recorder,
     pub(super) drawn: RefCell<Drawn>,
     page: (u32, u32),
+    uses_page: bool,
+    answer: Answer,
 }
 
 impl Run {
     pub(super) fn new() -> Run {
+        let uses_page = std::env::var_os(USE_THE_PAGE).is_some();
         Run {
             began: Instant::now(),
-            script: SmoothScript::default(),
+            script: if uses_page {
+                SmoothScript::using_the_page()
+            } else {
+                SmoothScript::default()
+            },
+            uses_page,
+            answer: Answer::default(),
             record: Recorder::default(),
             drawn: RefCell::default(),
             page: (0, 0),
@@ -160,7 +202,12 @@ impl App {
             EXIT_CODE.store(1, Ordering::Relaxed);
             return exit();
         }
+        if let Some((at, yes)) = run.answer.take() {
+            run.record
+                .answered(at.saturating_duration_since(run.began), yes);
+        }
         let now = sent.saturating_duration_since(run.began);
+        let answer = run.answer.clone();
         let Some(action) = run.script.tick(now, loaded, &mut run.record) else {
             return Task::none();
         };
@@ -184,8 +231,34 @@ impl App {
                     _ => self.handle(Message::MenuButton),
                 }
             },
+            Do::Find(what) => self.smooth_ask(
+                match what {
+                    Use::Typing => FIND_FIELD,
+                    Use::Menu => FIND_MENU,
+                },
+                answer,
+            ),
+            Do::Use(Use::Typing) => {
+                if let Some(engine) = &self.engine {
+                    for state in [KeyState::Down, KeyState::Up] {
+                        engine.key(KeyboardEvent::from_state_and_key(
+                            state,
+                            Key::Character("e".into()),
+                        ));
+                    }
+                }
+                self.smooth_ask(SETTLED, answer)
+            },
+            Do::Use(Use::Menu) => self.smooth_ask(PRESS_MENU, answer),
             Do::Finish => self.smooth_finish(),
         }
+    }
+
+    fn smooth_ask(&mut self, script: &str, answer: Answer) -> Task<Message> {
+        if let Some(engine) = &self.engine {
+            engine.ask(script, move |yes| answer.set(Some((Instant::now(), yes))));
+        }
+        Task::none()
     }
 
     fn smooth_finish(&mut self) -> Task<Message> {
@@ -216,6 +289,7 @@ impl App {
             driver: crate::card_list::kept(),
             adapters: self.engine.as_ref().and_then(Engine::adapters_note),
             picture: self.engine.as_ref().map(Engine::picture_way),
+            uses_page: run.uses_page,
         };
         print!("{}", smooth::report(&facts, &run.record));
         // The program's own page must move; a person's page may be too short to.

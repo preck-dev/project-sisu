@@ -277,7 +277,8 @@ impl Tokenizer {
         // onto the main thread to be executed.
         let scripting_enabled = document.has_browsing_context();
         thread::Builder::new()
-            .name(format!("Parse:{}", tokenizer.url.debug_compact()))
+            // The name goes into the message of a panic and to the system: no address of a page.
+            .name("Parse:html".to_owned())
             .spawn(move || {
                 run(
                     sink,

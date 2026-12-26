@@ -236,6 +236,8 @@ struct Surveyed {
     caret: Option<Caret>,
     /// What the window showed when the look was asked for.
     of: Option<Box<access::State>>,
+    /// The number of the look, counted from 1 in the order in which the looks were asked for.
+    look: u64,
 }
 
 /// Walks Iced's widgets and notes where each of the parts that have an id is. Iced's own widgets
@@ -416,6 +418,10 @@ struct Access {
     surveyed: Option<access::State>,
     /// What the window showed when the look that was last answered was asked for.
     answered: Option<Box<access::State>>,
+    /// The number of the last look that was asked for, and the highest one that was answered.
+    /// Answers need not come in the order of the looks.
+    looks: u64,
+    answered_look: u64,
     /// How many times in a row a look has been made again because it did not find every item of
     /// the page of settings.
     survey_retries: u8,
@@ -1596,11 +1602,23 @@ impl App {
                 Task::batch([show, self.survey()])
             },
             Message::Surveyed(surveyed) => {
+                self.access.answered_look = self.access.answered_look.max(surveyed.look);
                 self.access.parts = surveyed.parts;
                 self.access.answered = surveyed.of;
                 self.access.caret = surveyed.caret;
                 self.publish_tree(false);
-                self.look_again_if_items_are_missing()
+                if self.access.answered.as_deref() == Some(&self.surveyable_state()) {
+                    return self.look_again_if_items_are_missing();
+                }
+                // The answer is for what the window showed before. If the last look has
+                // already answered, nothing better is on its way, and forgetting what was
+                // looked at makes `survey_if_changed` look again. While a look is still out,
+                // its answer is waited for, so a page that changes all the time does not add
+                // looks of its own.
+                if self.access.answered_look == self.access.looks {
+                    self.access.surveyed = None;
+                }
+                Task::none()
             },
             Message::Input => {
                 if self.watched() {

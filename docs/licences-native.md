@@ -108,6 +108,7 @@ The same as [section 1.2](#12-code-compiled-into-the-programs), with these diffe
 | zlib (C) | none | | | Only ANGLE's DLLs hold it, and Linux has none. zlib-rs is compiled in, as on Windows; the system's Fontconfig still loads the system's `libz.so.1` for itself |
 | jemalloc | 5.4.0 | `tikv-jemalloc-sys` 0.8.0 | BSD 2-clause | `servoshell` only; `preck-shell` uses the system allocator. The notice is on the page. |
 | ANGLE (shader translator only) | as on Windows | `mozangle` | BSD 3-clause | No DLLs on Linux |
+| Stack switching (assembly) | 0.1.32 | `psm` | MIT or Apache 2.0 | `servoshell` only: its crash handler writes the stack trace on a stack of its own (issue #1882) |
 
 ## 3. macOS
 

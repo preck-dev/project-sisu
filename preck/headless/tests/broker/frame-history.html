@@ -33,16 +33,28 @@
 
   let frame;
   let loads = 0;
-  function makeFrame(address) {
+  // A new frame. `late` milliseconds: its first `load` event is counted that much later.
+  function makeFrame(address, late = 0) {
     frame?.remove();
     frame = document.createElement("iframe");
-    frame.addEventListener("load", () => loads++);
+    let first = true;
+    frame.addEventListener("load", () => {
+      if (first && late) {
+        setTimeout(() => loads++, late);
+      } else {
+        loads++;
+      }
+      first = false;
+    });
     frame.src = address;
     heard = [];
     loads = 0;
     document.body.append(frame);
   }
   const page = n => origin + "/history-frame.html?n=" + n;
+  // Waits for a new frame's page. The `<iframe>`'s `load` event can come after what the page
+  // says from its own, and must not be counted as that of what is loaded next (issue #1966).
+  const shown = () => until(() => said("loaded") && loads > 0);
   // Does `action` and waits for the frame to say `kind`, and a moment longer, so that a second
   // event would be counted too.
   async function after(action, kind) {
@@ -71,7 +83,7 @@
   (async () => {
     const results = [];
     makeFrame(page("a"));
-    await until(() => said("loaded"));
+    await shown();
     const start = history.length;
     await after(() => tell("push", "one"), "pushed");
     await after(() => tell("push", "two"), "pushed");
@@ -101,10 +113,12 @@
 
     // A document that a form was sent to says nothing. It is found by the `<iframe>`'s event.
     // The form is sent by a page of this origin; the answer is of the frame's origin.
-    makeFrame(location.origin + "/history-frame.html?n=d");
-    await until(() => said("loaded"));
+    // The first `load` is made to come late, and the answer is slow: if the late one were taken
+    // for the answer's, "e" would take the form's place, and there would be no answer to keep.
+    makeFrame(location.origin + "/history-frame.html?n=d", 200);
+    await shown();
     loads = 0;
-    tell("post", origin + "/upload");
+    tell("post", origin + "/upload?delay=1000");
     await until(() => loads > 0);
     await open("e");
     loads = 0;
@@ -117,7 +131,7 @@
     // A traversal that brings no document: the frame goes on showing what it has.
     const once = then => origin + "/history-once?n=f&then=" + then + "&key=" + run + then;
     makeFrame(once("nothing"));
-    await until(() => said("loaded"));
+    await shown();
     await open("g");
     heard = [];
     history.back();
@@ -129,7 +143,7 @@
 
     // Loaded again from another address: the state is not for that page.
     makeFrame(once("moved"));
-    await until(() => said("loaded"));
+    await shown();
     await after(() => tell("push", "one"), "pushed");
     await open("h");
     results.push("moved: " + await go(-1));
@@ -137,7 +151,7 @@
     // A frame that was redirected to another site is in that site's process from the start: it
     // saves its state there, and has it again when it is loaded again.
     makeFrame(location.origin + "/history-elsewhere");
-    await until(() => said("loaded"));
+    await shown();
     await after(() => tell("push", "one"), "pushed");
     await after(() => tell("push", "two"), "pushed");
     await open("j");
@@ -148,7 +162,7 @@
     // when the frame goes on to a page of the tab's site, and Back starts another one. That one
     // is sent the states.
     makeFrame("http://localhost:" + location.port + "/history-frame.html?n=m");
-    await until(() => said("loaded"));
+    await shown();
     await after(() => tell("push", "one"), "pushed");
     await after(() => tell("push", "two"), "pushed");
     await after(() => (frame.src = location.origin + "/history-frame.html?n=p"), "loaded");

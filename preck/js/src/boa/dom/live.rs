@@ -277,8 +277,8 @@ mod counted {
     impl<T: Trace> Finalize for Counted<T> {}
 
     // SAFETY: the one thing in a `Counted` is the value, and each method hands the call on to
-    // it. `run_finalizer` must be handed on too: it is where the handles of a value that is
-    // being swept are given back (`Gc::drop` does nothing during a sweep).
+    // it. `run_finalizer` is handed on too: it is the value's own word that it is about to be
+    // swept. Boa's handles need none: they are given back when they are dropped.
     unsafe impl<T: Trace> Trace for Counted<T> {
         unsafe fn trace(&self, tracer: &mut Tracer) {
             // SAFETY: as for the caller, which is the collector.

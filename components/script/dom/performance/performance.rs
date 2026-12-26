@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
@@ -128,6 +129,11 @@ pub(crate) struct Performance {
     /// The `timeOrigin` as described in
     /// <https://html.spec.whatwg.org/multipage/#concept-settings-object-time-origin>.
     time_origin: CrossProcessInstant,
+    #[no_trace]
+    /// The wall clock's time, since 1970, at the zero of [`CrossProcessInstant`]. A page must
+    /// only be told an instant with this added: without it the instant says how long the
+    /// machine has been on.
+    unix_time_of_clock_zero: Duration,
     /// <https://w3c.github.io/resource-timing/#performance-resource-timing-buffer-size-limit>
     /// The max-size of the buffer, set to 0 once the pipeline exits.
     /// TODO: have one max-size per entry type.
@@ -150,6 +156,7 @@ pub(crate) struct Performance {
 impl Performance {
     fn new_inherited(
         time_origin: CrossProcessInstant,
+        unix_time_of_clock_zero: Duration,
         timing: &PerformanceTiming,
         navigation: &PerformanceNavigation,
     ) -> Performance {
@@ -159,6 +166,7 @@ impl Performance {
             observers: DomRefCell::new(Vec::new()),
             pending_notification_observers_task: Cell::new(false),
             time_origin,
+            unix_time_of_clock_zero,
             resource_timing_buffer_size_limit: Cell::new(250),
             resource_timing_buffer_current_size: Cell::new(0),
             resource_timing_buffer_pending_full_event: Cell::new(false),
@@ -175,12 +183,16 @@ impl Performance {
         global: &GlobalScope,
         navigation_start: CrossProcessInstant,
     ) -> DomRoot<Performance> {
-        let timing = PerformanceTiming::new(cx, global);
+        // Read once for each global, so that all its times agree, and a later page sees what
+        // the wall clock gained while the monotonic one stood still (a suspended machine).
+        let unix_time_of_clock_zero = unix_time_of_clock_zero();
+        let timing = PerformanceTiming::new(cx, global, unix_time_of_clock_zero);
         let navigation = PerformanceNavigation::new(cx, global);
         reflect_dom_object(
             cx,
             Box::new(Performance::new_inherited(
                 navigation_start,
+                unix_time_of_clock_zero,
                 &timing,
                 &navigation,
             )),
@@ -624,7 +636,8 @@ impl PerformanceMethods<crate::DomTypeHolder> for Performance {
 
     /// <https://www.w3.org/TR/hr-time-2/#dom-performance-timeorigin>
     fn TimeOrigin(&self) -> DOMHighResTimeStamp {
-        (self.time_origin - CrossProcessInstant::epoch()).to_dom_high_res_time_stamp()
+        (self.time_origin - CrossProcessInstant::epoch() + self.unix_time_of_clock_zero)
+            .to_dom_high_res_time_stamp()
     }
 
     /// <https://www.w3.org/TR/performance-timeline-2/#dom-performance-getentries>
@@ -881,6 +894,15 @@ impl PerformanceMethods<crate::DomTypeHolder> for Performance {
         GetOnresourcetimingbufferfull,
         SetOnresourcetimingbufferfull
     );
+}
+
+fn unix_time_of_clock_zero() -> Duration {
+    let unix_now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|now| Duration::try_from(now).ok())
+        .unwrap_or_default();
+    unix_now - (CrossProcessInstant::now() - CrossProcessInstant::epoch())
 }
 
 pub(crate) trait ToDOMHighResTimeStamp {

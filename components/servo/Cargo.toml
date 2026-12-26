@@ -160,6 +160,7 @@ env_logger = { workspace = true }
 euclid = { workspace = true }
 fonts = { workspace = true }
 http = { workspace = true }
+iana-time-zone = { workspace = true }
 image = { workspace = true }
 ipc-channel = { workspace = true }
 keyboard-types = { workspace = true }

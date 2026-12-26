@@ -11,7 +11,7 @@
  * section 2). The parser does not know `[LegacyNamespace]`, so `Bindings.conf` says that
  * `Module` and `Instance` belong to the namespace. The error types are not WebIDL.
  *
- * Off by default: compiling runs on the script's thread and nothing interrupts it (section 7).
+ * Off by default until `Memory`, `Table` and `Global` are there (section 7).
  */
 // skip-unless ENGINE_BOA
 
@@ -29,6 +29,11 @@ namespace WebAssembly {
       BufferSource bytes, optional object importObject);
   [NewObject, Throws] Promise<Instance> instantiate(
       Module moduleObject, optional object importObject);
+
+  // <https://webassembly.github.io/spec/web-api/>
+  [NewObject] Promise<Module> compileStreaming(Promise<Response> source);
+  [NewObject, Throws] Promise<WebAssemblyInstantiatedSource> instantiateStreaming(
+      Promise<Response> source, optional object importObject);
 };
 
 enum ImportExportKind {

@@ -3917,7 +3917,7 @@ impl ProcessRecord {
             return;
         }
         let spawned = std::thread::Builder::new()
-            .name(format!("Gate:keepalive:{}", self.label))
+            .name("Gate:keepalive".to_owned())
             .spawn(move || {
                 std::thread::sleep(KEEPALIVE_AFTER_CLOSE);
                 let _ = network.send(CoreResourceMsg::Cancel(later));
@@ -3949,7 +3949,7 @@ impl ProcessRecord {
         };
         let (later, listed) = (network.clone(), Arc::clone(&list));
         let spawned = std::thread::Builder::new()
-            .name(format!("Gate:keepalive:{}", self.label))
+            .name("Gate:keepalive".to_owned())
             .spawn(move || {
                 std::thread::sleep(KEEPALIVE_AFTER_CLOSE);
                 // A network that is gone has no request left.

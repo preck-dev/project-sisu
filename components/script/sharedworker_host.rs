@@ -267,7 +267,8 @@ impl SharedWorkerThread {
         let thread_control = control.clone();
         let thread_sender = sender.clone();
         let join_handle = thread::Builder::new()
-            .name(format!("SWW:{}", start.creation.url.debug_compact()))
+            // The name goes into the message of a panic and to the system: no address of a page.
+            .name("SWW:shared".to_owned())
             .stack_size(SCRIPT_STACK_SIZE)
             .spawn(move || {
                 // First, before the thread has a heap (issue #1449).

@@ -493,6 +493,7 @@ fn serve(
                 b"moved",
             );
         }
+        thread::sleep(pause);
         return respond(
             &mut stream,
             200,
@@ -1669,5 +1670,20 @@ mod tests {
             (200, b"hello".as_slice())
         );
         assert_eq!(server.hits()[0].path, "/a.txt");
+
+        let start = std::time::Instant::now();
+        let late = http::request(
+            &address,
+            "POST",
+            "/upload?delay=200",
+            Some(b"sent"),
+            Duration::from_secs(5),
+        )
+        .expect("request");
+        assert!(start.elapsed() >= Duration::from_millis(200));
+        assert_eq!(
+            (late.status, late.body.as_slice()),
+            (200, b"sent".as_slice())
+        );
     }
 }

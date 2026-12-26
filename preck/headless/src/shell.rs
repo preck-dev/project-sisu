@@ -127,10 +127,11 @@ pub fn broker_refusals_in(log: &str) -> Vec<String> {
 pub const PAGE_LOG: &str = "warn,preck::window=info";
 
 /// How many lines of [`trouble_in`] a report has at most: the last ones.
-const TROUBLE_LINES: usize = 100;
+const TROUBLE_LINES: usize = 200;
 
-/// How many lines of a stack [`trouble_in`] takes after a signal: the first ones.
-const STACK_LINES: usize = 40;
+/// How many lines of a stack [`trouble_in`] takes after a signal: the first ones. A frame is often
+/// two lines, and the first ten frames of servoshell's trace are those of its crash handler.
+const STACK_LINES: usize = 120;
 
 /// The mark of the process that wrote a line of a servoshell log, and what it wrote. The mark is
 /// empty for the first process; `preck/process` puts one before what the others write.

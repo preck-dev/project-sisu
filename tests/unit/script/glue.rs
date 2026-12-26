@@ -1122,8 +1122,8 @@ fn in_a_thread(test: impl FnOnce(&mut Thread) + Send + 'static) {
 
 /// A page that is left with streams that are still busy keeps nothing (issue #1875). What the streams' handlers
 /// share holds promises, values and objects of the page, and each of these would keep its window: nothing of the
-/// page is alive after the collection with which its thread ends. (A left page stays while its thread runs, with
-/// streams or without: issue #1889.)
+/// page is alive after the collection with which its thread ends. (While the thread runs, at most its first page
+/// stays, held by the maps of `preck-js`: issue #1820.)
 #[test]
 fn a_left_page_with_open_streams_is_freed() {
     const PAGES: &[(&str, &str)] = &[

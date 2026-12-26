@@ -9,6 +9,9 @@
 
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 impl App {
     /// What the window shows, as far as a screen reader is concerned. The window is drawn from
     /// this, and so is its accessibility tree, so that the two cannot disagree about it.
@@ -126,6 +129,7 @@ impl App {
     /// answer comes back as [`Message::Surveyed`], and the tree is made again from it.
     pub(super) fn survey(&mut self) -> Task<Message> {
         self.access.surveyed = Some(self.surveyable_state());
+        self.access.looks += 1;
         let mut wanted = surveyed_parts(
             self.tabs.len(),
             self.group_facts().into_iter().map(|group| group.id),
@@ -180,6 +184,7 @@ impl App {
             wanted,
             found: Surveyed {
                 of: Some(Box::new(self.surveyable_state())),
+                look: self.access.looks,
                 ..Surveyed::default()
             },
             scrolled: self

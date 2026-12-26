@@ -3967,6 +3967,10 @@ impl ScriptThread {
                 parser.abort(cx, AbortReason::PipelineExited);
             }
             document.event_handler().clear_custom_cursors();
+            // Events that have arrived and are not dispatched yet never will be.
+            document
+                .event_handler()
+                .clear_pending_events_and_notify_embedder(cx.no_gc());
             let window = document.window();
 
             if !document.window_detached() {

@@ -111,6 +111,11 @@ pub struct Opts {
     /// A directory with local script source overrides. This allows the embedder to override the
     /// contents of scripts with one from the local disk.
     pub local_script_source_override: Option<String>,
+
+    /// The system's time zone, as an IANA name such as `Europe/Stockholm`, which the first process
+    /// finds out at its start. A content process is told it here: it is not to read a file or a
+    /// registry key for it. `Intl` and `Date` use it on Boa, and are in UTC with `None`.
+    pub time_zone: Option<String>,
 }
 
 /// The set of diagnostic options that can be enabled in Servo.
@@ -305,6 +310,7 @@ impl Opts {
             unminification_output_directory,
             local_script_source_override,
             parallelism: _,
+            time_zone,
         } = self;
         let debugging_aids = !*sandbox;
         Opts {
@@ -323,6 +329,7 @@ impl Opts {
             local_script_source_override: local_script_source_override
                 .clone()
                 .filter(|_| debugging_aids),
+            time_zone: time_zone.clone(),
             ..Opts::default()
         }
     }
@@ -387,6 +394,7 @@ impl Default for Opts {
             unminify_css: false,
             unminification_output_directory: None,
             local_script_source_override: None,
+            time_zone: None,
         }
     }
 }
@@ -480,6 +488,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
         unminify_css: true,
         unminification_output_directory: Some("/unminified".into()),
         local_script_source_override: Some("/scripts".into()),
+        time_zone: Some("Europe/Stockholm".into()),
         ..Opts::default()
     };
     opts.debug
@@ -505,6 +514,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
     };
     assert_eq!(told.parallelism(), Some(12345));
     assert_eq!(told.for_content_process().parallelism, Some(12345));
+    assert_eq!(told.for_content_process().time_zone, None);
     // The debugging aids work in a content process that is not locked down, as before.
     assert!(given.unminify_js && given.unminify_css);
     assert_eq!(
@@ -515,6 +525,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
         given.local_script_source_override.as_deref(),
         Some("/scripts")
     );
+    assert_eq!(given.time_zone.as_deref(), Some("Europe/Stockholm"));
     // What only the first process reads is not sent: no path, and no switch of the network.
     assert!(given.time_profiling.is_none() && given.time_profiler_trace_path.is_none());
     assert!(given.content_process_program.is_none());

@@ -228,7 +228,8 @@ fn a_script_that_throws_leaves_the_error_pending_and_the_runtime_usable() {
 
 /// Data nested as deeply as a page likes gives an error that script can catch, and the process goes on
 /// (issue #517; without the fork's topic `stack-depth` this thread's stack overflows). The depth is past
-/// the 50,000 levels that Boa's guard lets run inside each other, so no build gets to the end.
+/// the levels that Boa's guard lets run inside each other (10,000 for built-ins, such as this one), so
+/// no build gets to the end.
 #[cfg_attr(
     feature = "gc-stress",
     ignore = "a collection at every allocation of 100,000 objects takes too long"

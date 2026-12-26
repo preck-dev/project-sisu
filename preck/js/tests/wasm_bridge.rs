@@ -138,8 +138,9 @@ fn the_first_use_is_not_stopped_by_an_interrupt_or_a_limit() {
         }
         let limit = context.runtime_limits().recursion_limit();
         // The state of the realm is made here, to make the `CompileError`.
-        let refused =
-            in_native_function(&mut context, |cx| wasm::compile(cx, b"no module").is_err());
+        let refused = in_native_function(&mut context, |cx| {
+            wasm::throw_compile_error(cx, "no module");
+        });
         assert!(refused.is_err(), "an error is pending");
         assert_eq!(
             context.interrupt_flag().load(Ordering::Acquire),

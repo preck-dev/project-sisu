@@ -21,7 +21,7 @@ A new crate of this kind cannot come in unseen: the `Dependencies` check compare
 | [SQLite](#sqlite) | Yes: what pages store | No | Keep; look again when Turso can change tables `WITHOUT ROWID` | 2 to 3 days then |
 | [AWS-LC](#aws-lc-https) | Yes: every HTTPS connection | No | Keep, until a replacement has been audited | 1 day then |
 | [jemalloc](#jemalloc) | No code reads input | No | Keep; it is in no program that is published today | Under half a day |
-| [`psm`, `stacker`, Wasmtime](#what-comes-with-boa) | No code reads input | No: they come with Boa | Keep | None |
+| [`psm`, `stacker`, Wasmtime](#what-comes-with-boa) | No code reads input | No: they come with Boa (`psm` is also in `servoshell` on Linux) | Keep | None |
 | [GLSL Optimizer](#glsl-optimizer-not-in-a-build) | No | No | Nothing to do: it is not in the programs | None |
 
 **The work** is in days as this team has worked so far, from the first pull request to the merge of the last. HarfBuzz took 1 day (#53, #70), FreeType under 3 (#52 to #108), and zlib had its pull request and measurements within a day (#1251). ANGLE has no figure because nothing of its kind has been done here.
@@ -180,7 +180,7 @@ The trial's page is also not slow when it is not the first that the process meas
 
 | Crate | What is not Rust | Why |
 | --- | --- | --- |
-| `psm` | One file of assembly for each processor | Reads and switches the stack |
+| `psm` | One file of assembly for each processor | Reads and switches the stack. `servoshell` on Linux has it without Boa too: its crash handler writes the stack trace on a stack of its own, as the stack that a signal is handled on can be too small for that (issue #1882) |
 | `stacker` | Three lines of C, on Windows only | Reads the current fibre. Boa's syntax tree uses the crate so that deeply nested scripts do not overflow the stack |
 | `wasmtime` | One function of C, on Linux only | Asks which unwinder is linked. On Windows its build script compiles nothing |
 

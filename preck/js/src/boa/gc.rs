@@ -859,8 +859,7 @@ impl<T: Trace + 'static> Finalize for RootedTraceableBox<T> {}
 // call on to them, as `Box<T>` does in Boa. So a box outside Boa's heap is traced by nothing and
 // whatever handles it holds are roots; a box that is a field of an object in the collector reports
 // its contents with the object, and they are not roots there, and are given back when the object
-// goes (`run_finalizer`; without it a handle in a swept object keeps its count, and what it points
-// at is never freed). SpiderMonkey roots the box wherever it is; see the pull request's list of
+// is dropped. SpiderMonkey roots the box wherever it is; see the pull request's list of
 // differences.
 unsafe impl<T: Trace + 'static> Trace for RootedTraceableBox<T> {
     unsafe fn trace(&self, tracer: &mut Tracer) {
