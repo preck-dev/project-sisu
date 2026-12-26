@@ -24,9 +24,9 @@
 //! estimate: a shape that nobody has found may pass it.
 
 use wasmparser::{
-    BinaryReaderError, BlockType, ConstExpr, DataKind, ElementItems, ElementKind, ExternalKind,
-    FuncValidator, FuncValidatorAllocations, Operator, Parser, Payload, TypeRef, ValidPayload,
-    Validator, WasmModuleResources,
+    AbstractHeapType, BinaryReaderError, BlockType, ConstExpr, DataKind, ElementItems, ElementKind,
+    ExternalKind, FuncValidator, FuncValidatorAllocations, HeapType, Operator, Parser, Payload,
+    TableInit, TypeRef, ValType, ValidPayload, Validator, WasmModuleResources,
 };
 
 use super::{FEATURES_ON, Refusal};
@@ -77,6 +77,27 @@ const TABLE_IMAGE_ELEMENTS: u64 = 1 << 20;
 /// What an element of a table's image is estimated to take, in the compiler and in the module.
 const TABLE_IMAGE_ELEMENT: u64 = 16;
 
+/// What reading or writing an `externref` of a table or a global takes: the collector's barrier.
+const REFERENCE_BARRIER: u64 = 64_000;
+
+/// What an `externref` that is alive at a call takes, for each call: it is put on the stack
+/// before and read back after.
+const ALIVE_AT_CALL: u64 = 80;
+
+/// Whether the collector follows values of this type. `funcref` is not one.
+fn collected(ty: ValType) -> bool {
+    let ValType::Ref(ty) = ty else {
+        return false;
+    };
+    matches!(
+        ty.heap_type(),
+        HeapType::Abstract {
+            ty: AbstractHeapType::Extern,
+            ..
+        }
+    )
+}
+
 /// What one function has of what is counted.
 #[derive(Clone, Copy, Default)]
 struct Function {
@@ -94,6 +115,10 @@ struct Function {
     joins: u64,
     /// The values that these pass on, weighted the same way.
     joined: u64,
+    /// The places at which the collector may run.
+    safepoints: u64,
+    /// The most `externref`s that may be alive at one.
+    references: u64,
 }
 
 impl Function {
@@ -113,6 +138,9 @@ impl Function {
             self.meeting(),
             passed_on,
             self.operators,
+            self.safepoints
+                .saturating_mul(self.references)
+                .saturating_mul(ALIVE_AT_CALL),
             self.bytes.saturating_mul(25),
             self.locals.saturating_mul(400),
             (self.blocks + self.branches).saturating_mul(1_500),
@@ -149,6 +177,8 @@ fn weight(operator: &Operator) -> u64 {
         Br { .. } |
         BrIf { .. } |
         BrTable { .. } |
+        BrOnNull { .. } |
+        BrOnNonNull { .. } |
         Return |
         Unreachable |
         I32Const { .. } |
@@ -263,12 +293,59 @@ fn count<R: WasmModuleResources>(
     counted.locals = u64::from(function.len_locals()).saturating_sub(params);
     let mut written = vec![false; function.len_locals() as usize];
     let mut highest = 0;
+    let mut stacked = false;
     let mut operators = body.get_operators_reader()?;
     while !operators.eof() {
         let (operator, offset) = operators.read_with_offset()?;
         function.op(offset, &operator)?;
         highest = highest.max(function.operand_stack_height());
+        stacked |= function
+            .get_operand_type(0)
+            .flatten()
+            .is_some_and(collected);
         let resources = function.resources();
+        let global = |index| {
+            resources
+                .global_at(index)
+                .is_some_and(|global| collected(global.content_type))
+        };
+        let table = |index| {
+            resources
+                .table_at(index)
+                .is_some_and(|table| collected(ValType::Ref(table.element_type)))
+        };
+        let barrier = match operator {
+            Operator::GlobalGet { global_index } | Operator::GlobalSet { global_index } => {
+                global(global_index)
+            },
+            Operator::TableGet { table: index } | Operator::TableSet { table: index } => {
+                table(index)
+            },
+            _ => false,
+        };
+        // Calls, the check for an interrupt, and what calls into the runtime.
+        if barrier ||
+            matches!(
+                operator,
+                Operator::Call { .. } |
+                    Operator::ReturnCall { .. } |
+                    Operator::CallIndirect { .. } |
+                    Operator::ReturnCallIndirect { .. } |
+                    Operator::CallRef { .. } |
+                    Operator::ReturnCallRef { .. } |
+                    Operator::Loop { .. } |
+                    Operator::MemoryGrow { .. } |
+                    Operator::MemoryFill { .. } |
+                    Operator::MemoryCopy { .. } |
+                    Operator::MemoryInit { .. } |
+                    Operator::TableGrow { .. } |
+                    Operator::TableFill { .. } |
+                    Operator::TableCopy { .. } |
+                    Operator::TableInit { .. }
+            )
+        {
+            counted.safepoints += 1;
+        }
         let passed = |blockty| match blockty {
             BlockType::Empty => 0,
             BlockType::Type(_) => 1,
@@ -288,11 +365,14 @@ fn count<R: WasmModuleResources>(
                 4_000 + 1_000 * values
             },
             Operator::CallIndirect { type_index, .. } |
-            Operator::ReturnCallIndirect { type_index, .. } => {
+            Operator::ReturnCallIndirect { type_index, .. } |
+            Operator::CallRef { type_index } |
+            Operator::ReturnCallRef { type_index } => {
                 counted.blocks += 1;
                 let (params, results) = signature(resources, type_index);
                 24_000 + 1_000 * (params + results)
             },
+            _ if barrier => REFERENCE_BARRIER,
             _ => weight(&operator),
         };
         counted.operators = counted.operators.saturating_add(takes);
@@ -311,7 +391,10 @@ fn count<R: WasmModuleResources>(
                 counted.join(3, passed(blockty));
             },
             Operator::Else => counted.blocks += 1,
-            Operator::Br { .. } | Operator::BrIf { .. } => counted.branches += 1,
+            Operator::Br { .. } |
+            Operator::BrIf { .. } |
+            Operator::BrOnNull { .. } |
+            Operator::BrOnNonNull { .. } => counted.branches += 1,
             Operator::BrTable { targets } => {
                 counted.branches += u64::from(targets.len()) + 1;
             },
@@ -322,6 +405,12 @@ fn count<R: WasmModuleResources>(
         }
     }
     counted.values = written.iter().filter(|written| **written).count() as u64 + u64::from(highest);
+    // Parameters are alive without being written.
+    let locals = (0..function.len_locals())
+        .filter(|index| u64::from(*index) < params || written[*index as usize])
+        .filter(|index| function.get_local_type(*index).is_some_and(collected))
+        .count() as u64;
+    counted.references = locals + if stacked { u64::from(highest) } else { 0 };
     Ok(counted)
 }
 
@@ -449,11 +538,21 @@ impl Outside {
                 }
             },
             Payload::TableSection(tables) => {
-                // None has an initial value: that needs function references, which are off.
                 for table in tables.clone() {
-                    let ty = table?.ty;
+                    let table = table?;
+                    let ty = table.ty;
+                    // A table with an initial value is filled when the instance starts,
+                    // and gets no image.
+                    let mut image = ty.element_type.is_func_ref();
+                    if let TableInit::Expr(value) = &table.init {
+                        let takes = self.expression(value)?;
+                        self.starts(
+                            takes.saturating_add(weight(&Operator::TableFill { table: 0 })),
+                        );
+                        image = false;
+                    }
                     self.tables.push(Table {
-                        length: ty.element_type.is_func_ref().then_some(ty.initial),
+                        length: image.then_some(ty.initial),
                         image: 0,
                     });
                 }
@@ -469,7 +568,11 @@ impl Outside {
             },
             Payload::GlobalSection(globals) => {
                 for global in globals.clone() {
-                    let takes = self.expression(&global?.init_expr)?;
+                    let global = global?;
+                    let mut takes = self.expression(&global.init_expr)?;
+                    if collected(global.ty.content_type) {
+                        takes = takes.saturating_add(REFERENCE_BARRIER);
+                    }
                     self.starts(
                         takes.saturating_add(weight(&Operator::GlobalSet { global_index: 0 })),
                     );
@@ -503,10 +606,17 @@ impl Outside {
                     count += 1;
                 }
             },
-            ElementItems::Expressions(_, items) => {
+            ElementItems::Expressions(ty, items) => {
+                let barrier = if collected(ValType::Ref(ty)) {
+                    REFERENCE_BARRIER
+                } else {
+                    0
+                };
                 let mut takes = 0_u64;
                 for item in items {
-                    takes = takes.saturating_add(self.expression(&item?)?);
+                    takes = takes
+                        .saturating_add(self.expression(&item?)?)
+                        .saturating_add(barrier);
                     count += 1;
                 }
                 expressions = Some(takes);
@@ -662,6 +772,158 @@ mod tests {
             ..Function::default()
         }
         .all()
+    }
+
+    fn number(mut value: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        while value >= 0x80 {
+            bytes.push((value & 0x7f) as u8 | 0x80);
+            value >>= 7;
+        }
+        bytes.push(value as u8);
+        bytes
+    }
+
+    /// A section with `count` items.
+    fn section(id: u8, count: usize, items: &[u8]) -> Vec<u8> {
+        let body = [number(count), items.to_vec()].concat();
+        [vec![id], number(body.len()), body].concat()
+    }
+
+    /// A module of one function without parameters. Type 0 takes `values` `i32`s, type 1 is
+    /// the function's. `tables` and `elements` are whole sections, or empty.
+    fn module(values: usize, tables: &[u8], elements: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut types = vec![0x60];
+        types.extend(number(values));
+        types.extend(vec![0x7f; values]);
+        types.extend([0, 0x60, 0, 0]);
+        let function = [body, &[0x0b]].concat();
+        let function = [number(function.len()), function].concat();
+        [
+            b"\0asm\x01\0\0\0".to_vec(),
+            section(1, 2, &types),
+            section(3, 1, &[1]),
+            tables.to_vec(),
+            elements.to_vec(),
+            section(10, 1, &function),
+        ]
+        .concat()
+    }
+
+    fn refused(module: &[u8]) -> bool {
+        match check(module) {
+            Ok(()) => false,
+            Err(Refusal::Limit(_)) => true,
+            Err(Refusal::Invalid(error)) => panic!("not a module: {error}"),
+        }
+    }
+
+    #[test]
+    fn a_call_through_a_reference_counts_as_a_call() {
+        // No locals, then `unreachable`, so that the calls need no arguments.
+        let body = [vec![0x00, 0x00], [0x14, 0x00].repeat(3_000)].concat();
+        assert!(refused(&module(1_000, &[], &[], &body)));
+    }
+
+    /// A function with 1,000 locals that are written, and then `rest`.
+    fn with_locals(rest: &[u8]) -> Vec<u8> {
+        // One run of 1,000 locals of `i32`.
+        let mut body = vec![0x01];
+        body.extend(number(1_000));
+        body.push(0x7f);
+        for local in 0..1_000 {
+            body.extend([0x41, 0x00, 0x21]);
+            body.extend(number(local));
+        }
+        body.extend(rest);
+        module(0, &[], &[], &body)
+    }
+
+    #[test]
+    fn a_branch_on_a_reference_counts_as_a_branch() {
+        // `ref.null func`, `br_on_null 0`, `drop`.
+        let on_null = [0xd0, 0x70, 0xd5, 0x00, 0x1a].repeat(1_000);
+        assert!(refused(&with_locals(&on_null)));
+        // In a block of `(ref func)`: `ref.null func`, `br_on_non_null 0`.
+        let on_non_null = [
+            vec![0x02, 0x64, 0x70],
+            [0xd0, 0x70, 0xd6, 0x00].repeat(1_000),
+            vec![0x00, 0x0b, 0x1a],
+        ]
+        .concat();
+        assert!(refused(&with_locals(&on_non_null)));
+    }
+
+    #[test]
+    fn a_table_with_an_initial_value_gets_no_image() {
+        let elements = [
+            vec![0x00, 0x41, 0x00, 0x0b],
+            number(55_000),
+            vec![0x00; 55_000],
+        ]
+        .concat();
+        let elements = section(9, 1, &elements);
+        // A table of `funcref` of 60,000 elements, without an initial value and with
+        // `ref.null func` as one.
+        let plain = section(4, 1, &[vec![0x70, 0x00], number(60_000)].concat());
+        let filled = section(
+            4,
+            1,
+            &[
+                vec![0x40, 0x00, 0x70, 0x00],
+                number(60_000),
+                vec![0xd0, 0x70, 0x0b],
+            ]
+            .concat(),
+        );
+        assert!(!refused(&module(0, &plain, &elements, &[0x00])));
+        assert!(refused(&module(0, &filled, &elements, &[0x00])));
+    }
+
+    /// A module of one function `(externref)` with a table of one `externref`, a global of
+    /// one, and the function itself to call.
+    fn with_reference(body: &[u8]) -> Vec<u8> {
+        let function = [&[0x00], body, &[0x0b]].concat();
+        let function = [number(function.len()), function].concat();
+        [
+            b"\0asm\x01\0\0\0".to_vec(),
+            section(1, 1, &[0x60, 1, 0x6f, 0]),
+            section(3, 1, &[0]),
+            section(4, 1, &[0x6f, 0x00, 0x01]),
+            section(6, 1, &[0x6f, 0x01, 0xd0, 0x6f, 0x0b]),
+            section(10, 1, &function),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_reference_that_is_read_or_written_counts_its_barrier() {
+        // `table.get`, `table.set`, `global.get` and `global.set`, each 10,000 times.
+        for operators in [
+            &[0x41, 0x00, 0x25, 0x00, 0x1a][..],
+            &[0x41, 0x00, 0x20, 0x00, 0x26, 0x00],
+            &[0x23, 0x00, 0x1a],
+            &[0x20, 0x00, 0x24, 0x00],
+        ] {
+            assert!(!refused(&with_reference(&operators.repeat(1_000))));
+            assert!(refused(&with_reference(&operators.repeat(10_000))));
+        }
+    }
+
+    #[test]
+    fn a_reference_that_is_alive_at_calls_counts_for_each() {
+        // The parameter, and calls of the function itself with it.
+        let calls = |count| [0x20, 0x00, 0x10, 0x00].repeat(count);
+        // `table.get` 2,000 times, nothing dropped until the end: each is alive at all the
+        // calls after it.
+        let stacked = [
+            [0x41, 0x00, 0x25, 0x00].repeat(2_000),
+            calls(2_000),
+            [0x1a].repeat(2_000),
+        ]
+        .concat();
+        assert!(!refused(&with_reference(&calls(2_000))));
+        assert!(refused(&with_reference(&stacked)));
     }
 
     /// The shapes that were measured, with what was counted in each.

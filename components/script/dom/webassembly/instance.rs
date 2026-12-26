@@ -16,6 +16,7 @@ use crate::dom::bindings::error::{Error, Fallible};
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::module::Module;
+use crate::dom::webassembly;
 
 /// <https://webassembly.github.io/spec/js-api/#instances>
 #[dom_struct]
@@ -57,6 +58,7 @@ impl InstanceMethods<crate::DomTypeHolder> for Instance {
         module: &Module,
         import_object: Option<*mut JSObject>,
     ) -> Fallible<DomRoot<Instance>> {
+        webassembly::set_up();
         let exports = wasm::instantiate(cx, module.compiled(), import_object)
             .map_err(|()| Error::JSFailed)?;
         Ok(Instance::new(cx, global, proto, exports))

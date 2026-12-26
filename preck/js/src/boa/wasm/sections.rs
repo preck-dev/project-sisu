@@ -5,7 +5,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! What the JavaScript interface asks of a module and Wasmtime does not tell: the custom
-//! sections, and the index of each exported function, which is the `name` of its function object.
+//! sections, and the index of each export, which says whether it is one of the imports and is the
+//! `name` of a function object.
 //!
 //! It reads a module that Wasmtime has compiled, so a module is well formed here. Anything that
 //! is not ends the reading.
@@ -16,8 +17,8 @@ use std::collections::HashMap;
 pub(super) struct Sections {
     /// Name and bytes of each custom section, in order.
     pub(super) custom: Vec<(String, Vec<u8>)>,
-    /// The function index of each export of a function, by the export's name.
-    pub(super) function_exports: HashMap<String, u32>,
+    /// The index of each export among those of its kind, by the export's name.
+    pub(super) export_indexes: HashMap<String, u32>,
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -56,7 +57,6 @@ impl<'a> Reader<'a> {
 
 const CUSTOM: u8 = 0;
 const EXPORT: u8 = 7;
-const FUNCTION: u8 = 0;
 
 pub(super) fn read(module: &[u8]) -> Sections {
     let mut sections = Sections::default();
@@ -78,14 +78,12 @@ pub(super) fn read(module: &[u8]) -> Sections {
             },
             EXPORT => {
                 for _ in 0..body.number().unwrap_or(0) {
-                    let (Some(name), Some(kind), Some(index)) =
+                    let (Some(name), Some(_kind), Some(index)) =
                         (body.name(), body.byte(), body.number())
                     else {
                         break;
                     };
-                    if kind == FUNCTION {
-                        sections.function_exports.insert(name.to_owned(), index);
-                    }
+                    sections.export_indexes.insert(name.to_owned(), index);
                 }
             },
             _ => {},

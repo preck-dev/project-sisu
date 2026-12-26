@@ -22,6 +22,12 @@
 //! both: the reference that a pointer was made from is not used while the pointer is. And no two
 //! references are made of one `Caller`: [`State::with_store`] takes it out of its frame while it
 //! is in use.
+//!
+//! [`export_object`] reads two words of a function's `VMFuncRef`, and `objects` makes buffers over
+//! a memory; each says why that is sound.
+
+mod objects;
+mod values;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -37,14 +43,17 @@ use boa_engine::{
     Context, JsBigInt, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue,
     NativeFunction, Source,
 };
-use boa_gc::{Finalize, Gc, GcRefCell, Trace};
+use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc};
+pub use objects::*;
 use wasmtime::{
-    AsContextMut, Caller, Extern, Func, FuncType, Instance, Store, StoreContextMut, Trap,
-    UpdateDeadline, Val, ValType,
+    AsContext, AsContextMut, Caller, Extern, ExternType, Func, FuncType, GlobalType, HeapType,
+    Instance, Mutability, RootScope, Store, StoreContextMut, Trap, UpdateDeadline, Val, ValType,
 };
 
+use self::objects::{Buffer, Item, type_error};
+use self::values::{Crossing, Externals, to_crossing};
 use super::limits::Limits;
-use super::{Module, engine, key};
+use super::{Kind, Module, engine, key};
 use crate::boa::object::object_to_raw;
 
 /// How many calls into Wasm may run inside each other. Boa's limit counts the frames of script,
@@ -98,13 +107,25 @@ pub(super) struct State {
     imports: GcRefCell<Vec<JsObject>>,
     /// The function objects of the exported functions, each with its function.
     exports: GcRefCell<Vec<Export>>,
-    /// The place in `exports` of each function, by what `Func::to_raw` gives.
+    /// The place in `exports` of each function, by what [`identity`] gives.
     #[unsafe_ignore_trace]
-    by_function: RefCell<HashMap<usize, usize>>,
+    by_function: RefCell<HashMap<(usize, usize), usize>>,
     /// The place in `exports` of each function object, by its address. `exports` keeps the
     /// object, and Boa's collector moves nothing.
     #[unsafe_ignore_trace]
     by_object: RefCell<HashMap<usize, usize>>,
+    /// The memories, tables and globals that script has handles of.
+    #[unsafe_ignore_trace]
+    items: RefCell<Vec<Item>>,
+    /// The objects that stand for them: the handles, and what `script` made for them.
+    wrappers: GcRefCell<Vec<JsObject>>,
+    /// The place in `items` of each of those objects, by its address.
+    #[unsafe_ignore_trace]
+    by_wrapper: RefCell<HashMap<usize, usize>>,
+    /// The buffers of memories that are not detached.
+    buffers: GcRefCell<Vec<Buffer>>,
+    /// The values that Wasm holds references to.
+    externals: Externals,
     errors: Vec<JsObject>,
     to_list: JsObject,
     freeze: JsObject,
@@ -119,6 +140,11 @@ struct Export {
 
 #[derive(Trace, Finalize, JsData)]
 struct RealmState(Gc<State>);
+
+/// The states of a context's realms, held weakly: they tell an object of another realm from a
+/// value of script.
+#[derive(Default, Trace, Finalize, JsData)]
+struct States(GcRefCell<Vec<WeakGc<State>>>);
 
 /// A context whose script nothing stops: no interrupt and no limit on depth. For the prelude,
 /// which must run whenever a realm's state is made. The host's flag and limits are put back by
@@ -266,7 +292,27 @@ impl State {
             .realm()
             .host_defined_mut()
             .insert(RealmState(state.clone()));
+        if context.get_data::<States>().is_none() {
+            context.insert_data(States::default());
+        }
+        let weak = WeakGc::new(&state);
+        let states = context.get_data::<States>().expect("inserted above");
+        let mut states = states.0.borrow_mut();
+        states.retain(|state| state.upgrade().is_some());
+        states.push(weak);
         state
+    }
+
+    /// Whether `value` is a global of some realm of the context.
+    fn is_a_global(value: &JsValue, context: &Context) -> bool {
+        context.get_data::<States>().is_some_and(|states| {
+            states
+                .0
+                .borrow()
+                .iter()
+                .filter_map(WeakGc::upgrade)
+                .any(|state| matches!(objects::item_for(&state, value), Some((Item::Global(_), _))))
+        })
     }
 
     fn new(context: &mut Context) -> Gc<State> {
@@ -302,6 +348,11 @@ impl State {
             exports: GcRefCell::new(Vec::new()),
             by_function: RefCell::default(),
             by_object: RefCell::default(),
+            items: RefCell::default(),
+            wrappers: GcRefCell::new(Vec::new()),
+            by_wrapper: RefCell::default(),
+            buffers: GcRefCell::new(Vec::new()),
+            externals: Externals::default(),
             errors,
             to_list,
             freeze,
@@ -375,6 +426,11 @@ impl State {
             };
             JsResult::Ok((result, entry.thrown()))
         })??;
+        if !this.buffers.borrow().is_empty() {
+            State::with_store(this, |store| {
+                objects::detach_grown(this, store.as_context());
+            })?;
+        }
         match result {
             Ok(value) => Ok(value),
             Err(error) => Err(match (thrown, error.downcast_ref::<Trap>()) {
@@ -383,7 +439,9 @@ impl State {
                 (None, Some(Trap::Interrupt)) => RuntimeLimitError::Interrupted.into(),
                 (None, Some(Trap::StackOverflow)) => too_deep(),
                 (None, Some(trap)) => this.error(ErrorKind::Runtime, &trap.to_string(), context),
-                (None, None) => this.error(ErrorKind::Runtime, &format!("{error:#}"), context),
+                (None, None) => values::no_room(&error).unwrap_or_else(|| {
+                    this.error(ErrorKind::Runtime, &format!("{error:#}"), context)
+                }),
             }),
         }
     }
@@ -423,11 +481,18 @@ fn cannot_cross(ty: &ValType) -> JsError {
 }
 
 fn can_cross(ty: &FuncType) -> JsResult<()> {
-    match ty
-        .params()
-        .chain(ty.results())
-        .find(|ty| matches!(ty, ValType::V128 | ValType::Ref(_)))
-    {
+    match ty.params().chain(ty.results()).find(|ty| match ty {
+        ValType::V128 => true,
+        ValType::Ref(reference) => !matches!(
+            reference.heap_type(),
+            HeapType::Extern |
+                HeapType::NoExtern |
+                HeapType::Func |
+                HeapType::NoFunc |
+                HeapType::ConcreteFunc(_)
+        ),
+        _ => false,
+    }) {
         Some(ty) => Err(cannot_cross(&ty)),
         None => Ok(()),
     }
@@ -454,40 +519,54 @@ fn host_function(
         (frame.context, frame.state.clone())
     });
     let function = state.imports.borrow()[number].clone();
+    objects::detach_grown(&state, caller.as_context());
+    let arguments = params
+        .iter()
+        .map(|value| Crossing::of(&state, caller.as_context(), value))
+        .collect::<wasmtime::Result<Vec<_>>>()
+        .map_err(|error| type_error(&format!("{error:#}")));
 
-    let lent = Lent::new(&mut caller);
-    // `caller` is not used again until the pointer is taken back below.
-    // Script may recurse as deep as Boa lets it, on what is left of the stack here.
-    let outcome = if stack_is_short() {
-        Err(too_deep())
-    } else {
-        call_script(
-            &function,
-            &state,
-            params,
-            types,
-            // SAFETY: the pointer was made from the `&mut Context` of the entry, which waits for
-            // this function to return and is not used meanwhile.
-            unsafe { &mut *context },
-        )
-    };
-    drop(lent);
+    let outcome = arguments.and_then(|arguments| {
+        let lent = Lent::new(&mut caller);
+        // `caller` is not used again until the pointer is taken back below.
+        // Script may recurse as deep as Boa lets it, on what is left of the stack here.
+        let outcome = if stack_is_short() {
+            Err(too_deep())
+        } else {
+            call_script(
+                &function,
+                &state,
+                arguments,
+                types,
+                // SAFETY: the pointer was made from the `&mut Context` of the entry, which
+                // waits for this function to return and is not used meanwhile.
+                unsafe { &mut *context },
+            )
+        };
+        drop(lent);
+        outcome
+    });
+    let outcome = outcome.and_then(|values| {
+        for (result, value) in results.iter_mut().zip(values) {
+            *result = value.root(&state, &mut caller).map_err(|error| {
+                values::no_room(&error).unwrap_or_else(|| type_error(&format!("{error:#}")))
+            })?;
+        }
+        Ok(())
+    });
 
-    match outcome {
-        Ok(values) => {
-            results.clone_from_slice(&values);
-            Ok(())
-        },
+    // Every error of this function goes this way: a start function that ends with another one
+    // would look to `instantiate` as if Wasmtime had refused the instance, which the store
+    // keeps.
+    outcome.map_err(|error| {
         // Kept as the `JsError`, not as a value: the interrupt is none and stays uncatchable.
-        Err(error) => {
-            FRAMES.with_borrow_mut(|frames| {
-                if let Some(frame) = frames.last_mut() {
-                    frame.thrown = Some(error);
-                }
-            });
-            Err(wasmtime::Error::new(Thrown))
-        },
-    }
+        FRAMES.with_borrow_mut(|frames| {
+            if let Some(frame) = frames.last_mut() {
+                frame.thrown = Some(error);
+            }
+        });
+        wasmtime::Error::new(Thrown)
+    })
 }
 
 /// What unwinds Wasm when an imported function threw.
@@ -504,16 +583,19 @@ impl std::error::Error for Thrown {}
 
 fn call_script(
     function: &JsObject,
-    state: &State,
-    params: &[Val],
+    state: &Gc<State>,
+    params: Vec<Crossing>,
     results: &[ValType],
     context: &mut Context,
-) -> JsResult<Vec<Val>> {
-    let arguments = params.iter().map(to_js).collect::<JsResult<Vec<_>>>()?;
+) -> JsResult<Vec<Crossing>> {
+    let arguments = params
+        .into_iter()
+        .map(|value| value.into_js(state, context))
+        .collect::<JsResult<Vec<_>>>()?;
     let returned = function.call(&JsValue::undefined(), &arguments, context)?;
     match results {
         [] => Ok(Vec::new()),
-        [ty] => Ok(vec![to_wasm(&returned, ty, context)?]),
+        [ty] => Ok(vec![to_crossing(state, &returned, ty, context)?]),
         _ => {
             let list = state
                 .to_list
@@ -530,7 +612,7 @@ fn call_script(
                 .enumerate()
                 .map(|(index, ty)| {
                     let value = list.get(index, context)?;
-                    to_wasm(&value, ty, context)
+                    to_crossing(state, &value, ty, context)
                 })
                 .collect()
         },
@@ -551,20 +633,43 @@ fn call_export(
     let params = ty
         .params()
         .enumerate()
-        .map(|(i, ty)| to_wasm(args.get(i).unwrap_or(&undefined), &ty, context))
+        .map(|(i, ty)| to_crossing(state, args.get(i).unwrap_or(&undefined), &ty, context))
         .collect::<JsResult<Vec<_>>>()?;
-    let mut results = vec![Val::I32(0); ty.results().len()];
-    State::run(state, context, |store| {
-        function.call(store, &params, &mut results)
+    let count = ty.results().len();
+    let results = State::run(state, context, |store| {
+        let mut scope = RootScope::new(store);
+        let params = params
+            .iter()
+            .map(|value| value.root(state, &mut scope))
+            .collect::<wasmtime::Result<Vec<_>>>()?;
+        let mut results = vec![Val::I32(0); count];
+        function.call(&mut scope, &params, &mut results)?;
+        results
+            .iter()
+            .map(|value| Crossing::of(state, &scope, value))
+            .collect::<wasmtime::Result<Vec<_>>>()
     })?;
-    match &results[..] {
-        [] => Ok(JsValue::undefined()),
-        [value] => to_js(value),
-        values => {
-            let values = values.iter().map(to_js).collect::<JsResult<Vec<_>>>()?;
-            Ok(boa_engine::object::builtins::JsArray::from_iter(values, context).into())
-        },
+    let mut results = results
+        .into_iter()
+        .map(|value| value.into_js(state, context))
+        .collect::<JsResult<Vec<_>>>()?;
+    match results.len() {
+        0 => Ok(JsValue::undefined()),
+        1 => Ok(results.remove(0)),
+        _ => Ok(boa_engine::object::builtins::JsArray::from_iter(results, context).into()),
     }
+}
+
+/// What is the same for every address that Wasmtime has of one function: an imported function has
+/// a copy of its `VMFuncRef` in each instance that imports it, and a table may give out any.
+fn identity(function: Func, store: impl AsContextMut) -> (usize, usize) {
+    let funcref = function.to_raw(store).cast::<usize>();
+    // SAFETY: `to_raw` gives a `VMFuncRef` of the store, which lives. It is `repr(C)`: the call
+    // from the host, the call from Wasm, the type's index and the context, a word each. The
+    // index does not fill its word and the rest is padding, so only words 0 and 3 are read.
+    // This is Wasmtime's own layout, pinned to one version; the test
+    // `a_function_read_from_a_table_is_the_exported_one` fails if it changes.
+    unsafe { (funcref.read(), funcref.add(3).read()) }
 }
 
 /// The function object of an exported function: one for each function of the store.
@@ -574,13 +679,13 @@ fn export_object(
     name: u32,
     context: &mut Context,
 ) -> JsResult<JsObject> {
-    let (raw, length) = State::with_store(state, |mut store| {
+    let (identity, length) = State::with_store(state, |mut store| {
         (
-            function.to_raw(&mut store) as usize,
+            identity(function, &mut store),
             function.ty(&store).params().len(),
         )
     })?;
-    if let Some(&index) = state.by_function.borrow().get(&raw) {
+    if let Some(&index) = state.by_function.borrow().get(&identity) {
         return Ok(state.exports.borrow()[index].object.clone());
     }
     let index = state.exports.borrow().len();
@@ -592,7 +697,7 @@ fn export_object(
     .length(length)
     .build()
     .into();
-    state.by_function.borrow_mut().insert(raw, index);
+    state.by_function.borrow_mut().insert(identity, index);
     state
         .by_object
         .borrow_mut()
@@ -609,7 +714,11 @@ enum Found {
     /// An exported function of this store, and its function object.
     Wasm(Func, JsObject),
     /// A JavaScript function.
-    Script(JsObject),
+    Script(JsObject, FuncType),
+    /// A memory, table or global of this store, and its object.
+    Item(Item, JsObject),
+    /// The value of an immutable global, for which a global is made.
+    Value(GlobalType, Crossing),
 }
 
 /// Reads the imports of `module`, in its order.
@@ -618,7 +727,7 @@ fn read_imports(
     module: &Module,
     imports: Option<JsObject>,
     context: &mut Context,
-) -> JsResult<Vec<(Found, FuncType)>> {
+) -> JsResult<Vec<Found>> {
     let needed: Vec<_> = module.inner.imports().collect();
     if needed.is_empty() {
         return Ok(Vec::new());
@@ -638,41 +747,71 @@ fn read_imports(
                 .into());
         };
         let value = object.get(key(name), context)?;
-        let wasmtime::ExternType::Func(ty) = import.ty() else {
-            return Err(state.error(
+        let link = |what: &str, context: &mut Context| {
+            state.error(
                 ErrorKind::Link,
-                &format!(
-                    "\"{space}\".\"{name}\": importing a memory, table, global or tag is not supported yet"
-                ),
+                &format!("\"{space}\".\"{name}\" {what}"),
+                context,
+            )
+        };
+        let wanted = import.ty();
+        if let ExternType::Func(ty) = &wanted {
+            let ty = ty.clone();
+            let Some(function) = value.as_callable() else {
+                return Err(link("is not a function", context));
+            };
+            let exported = state
+                .by_object
+                .borrow()
+                .get(&(object_to_raw(&function) as usize))
+                .map(|&index| state.exports.borrow()[index].function);
+            found.push(match exported {
+                Some(exported) => {
+                    let has = State::with_store(state, |store| exported.ty(&store))?;
+                    if !same_signature(&has, &ty) {
+                        return Err(link("has another signature", context));
+                    }
+                    Found::Wasm(exported, function)
+                },
+                None => Found::Script(function, ty),
+            });
+            continue;
+        }
+        if let Some((item, object)) = objects::item_for(state, &value) {
+            let fits = State::with_store(state, |store| {
+                objects::matches(store.as_context(), item, &wanted)
+            })?;
+            if !fits {
+                return Err(link("is of another kind or type", context));
+            }
+            found.push(Found::Item(item, object));
+            continue;
+        }
+        let ExternType::Global(ty) = wanted else {
+            return Err(link(
+                "is not a memory, table or global of this realm, as it must be",
                 context,
             ));
         };
-        let Some(function) = value.as_callable() else {
-            return Err(state.error(
-                ErrorKind::Link,
-                &format!("\"{space}\".\"{name}\" is not a function"),
-                context,
-            ));
+        // One of this realm was found above. One of another is not a value: it is refused.
+        if State::is_a_global(&value, context) {
+            return Err(link("is a global of another realm", context));
+        }
+        let content = ty.content();
+        let number = match content {
+            ValType::I64 => value.is_bigint(),
+            ValType::I32 | ValType::F32 | ValType::F64 => value.is_number(),
+            ValType::V128 => false,
+            ValType::Ref(_) => true,
         };
-        let exported = state
-            .by_object
-            .borrow()
-            .get(&(object_to_raw(&function) as usize))
-            .map(|&index| state.exports.borrow()[index].function);
-        found.push(match exported {
-            Some(exported) => {
-                let has = State::with_store(state, |store| exported.ty(&store))?;
-                if !same_signature(&has, &ty) {
-                    return Err(state.error(
-                        ErrorKind::Link,
-                        &format!("\"{space}\".\"{name}\" has another signature"),
-                        context,
-                    ));
-                }
-                (Found::Wasm(exported, function), ty)
-            },
-            None => (Found::Script(function), ty),
-        });
+        if ty.mutability() != Mutability::Const || !number {
+            return Err(link("must be a WebAssembly.Global", context));
+        }
+        let value = match to_crossing(state, &value, content, context) {
+            Ok(value) => value,
+            Err(_) => return Err(link("is not a value of the global's type", context)),
+        };
+        found.push(Found::Value(ty, value));
     }
     Ok(found)
 }
@@ -685,22 +824,25 @@ pub(super) fn instantiate(
 ) -> JsResult<JsObject> {
     let state = State::of(context);
     let found = read_imports(&state, module, imports, context)?;
-    // The function objects of the imports that are exported functions, in the module's order.
-    // Wasmtime gives an imported function another address in each instance that imports it, so
-    // one that is exported again is known by its index and not by `Func::to_raw`. (A function
-    // read out of a table will have the same trap.)
-    let linked: Vec<Option<JsObject>> = found
-        .iter()
-        .map(|(found, _)| match found {
-            Found::Wasm(_, object) => Some(object.clone()),
-            Found::Script(_) => None,
-        })
-        .collect();
+    // What an export of an import is: the object that the import was linked to, by the kind and
+    // the place among the imports of that kind, which is the index in the module.
+    let mut objects_by_index: HashMap<(Kind, u32), JsObject> = HashMap::new();
+    let mut counts: HashMap<Kind, u32> = HashMap::new();
+    for (found, import) in found.iter().zip(module.inner.imports()) {
+        let kind = Kind::of(&import.ty());
+        let count = counts.entry(kind).or_default();
+        if let Found::Wasm(_, object) | Found::Item(_, object) = found {
+            objects_by_index.insert((kind, *count), object.clone());
+        }
+        *count += 1;
+    }
     let externs = found
         .into_iter()
-        .map(|(found, ty)| match found {
+        .map(|found| match found {
             Found::Wasm(function, _) => Ok(function.into()),
-            Found::Script(function) => {
+            Found::Item(item, _) => Ok(item.into()),
+            Found::Value(ty, value) => objects::new_global(&state, ty, &value).map(Extern::from),
+            Found::Script(function, ty) => {
                 let number = state.imports.borrow().len();
                 state.imports.borrow_mut().push(function);
                 let types: Vec<ValType> = ty.results().collect();
@@ -744,18 +886,37 @@ pub(super) fn instantiate(
 
     let exports = JsObject::with_null_proto();
     for export in module.inner.exports() {
-        let function = State::with_store(&state, |mut store| {
-            instance.get_func(&mut store, export.name())
+        let external = State::with_store(&state, |mut store| {
+            instance.get_export(&mut store, export.name())
         })?;
-        // A memory, a table, a global and a tag are not exported yet.
-        let Some(function) = function else {
-            continue;
-        };
-        // The index of the function in the module, which is also its name.
-        let index = module.sections.function_exports.get(export.name()).copied();
-        let object = match index.and_then(|index| linked.get(index as usize)?.clone()) {
+        let kind = Kind::of(&export.ty());
+        // The index in the module, which is also the name of a function.
+        let index = module.sections.export_indexes.get(export.name()).copied();
+        let known = index.and_then(|index| objects_by_index.get(&(kind, index)).cloned());
+        let object = match known {
             Some(object) => object,
-            None => export_object(&state, function, index.unwrap_or(0), context)?,
+            None => {
+                let object = match external {
+                    Some(Extern::Func(function)) => {
+                        export_object(&state, function, index.unwrap_or(0), context)?
+                    },
+                    Some(external) => {
+                        let item = match external {
+                            Extern::Memory(memory) => Item::Memory(memory),
+                            Extern::Table(table) => Item::Table(table),
+                            Extern::Global(global) => Item::Global(global),
+                            // A tag is not exported yet, and there are no shared memories.
+                            _ => continue,
+                        };
+                        objects::wrap(&objects::add(&state, item), context)?
+                    },
+                    None => continue,
+                };
+                if let Some(index) = index {
+                    objects_by_index.insert((kind, index), object.clone());
+                }
+                object
+            },
         };
         exports.create_data_property_or_throw(key(export.name()), object, context)?;
     }

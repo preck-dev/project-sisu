@@ -311,8 +311,8 @@ pub struct Preferences {
     pub dom_transient_activation_duration_ms: i64,
     // feature: Web Animations | #36950 | Web/API/Web_Animations_API
     pub dom_web_animations_enabled: bool,
-    /// `WebAssembly` on a build that runs script on Boa. Off until `Memory`, `Table` and `Global`
-    /// are there. SpiderMonkey's `WebAssembly` is `js_wasm_enabled`.
+    /// `WebAssembly` on a build that runs script on Boa. Off: a compile is held to an estimate
+    /// only (issue 1990). SpiderMonkey's `WebAssembly` is `js_wasm_enabled`.
     pub dom_webassembly_boa_enabled: bool,
     /// Enable WebGL2 APIs.
     // feature: WebGL2 | #41394 | Web/API/WebGL2RenderingContext

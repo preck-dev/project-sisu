@@ -442,6 +442,19 @@ Settings, under Privacy and protection, shows the folder and opens it. `--profil
 
 The rules, and what is kept of websites and for how long, are in [`design/ux/data-folder.md`](design/ux/data-folder.md). The code is `preck/shell/src/data_folder.rs` (which folder, the lock, the second start) and `engine/websites.rs` (what the engine keeps).
 
+### What the window writes out (issue #2023)
+
+The window writes lines of its own (most begin with `preck-shell:`), and no line of the engine's log. To have the log, set `RUST_LOG` (for example `RUST_LOG=warn`); it then goes to the error output. A content process of a release build is not given `RUST_LOG` ([`design/process-split.md`](design/process-split.md)), so there it says what it says by default, which is errors. A crash report is made the same way with and without it.
+
+Where the output goes:
+
+| System | Started from | The output goes to |
+| --- | --- | --- |
+| Windows (the published zip) | a double click or a shortcut | a console window that opens with the program and closes with it: the program is built as a console program. Nothing is kept. |
+| Windows | a terminal | that terminal |
+| Linux (no package is published) | a menu entry of the desktop | on a desktop that runs on systemd, usually the user's journal (`journalctl --user`), which keeps it after the program has ended; on others, often a file such as `~/.xsession-errors` |
+| Linux | a terminal | that terminal |
+
 ### Settings (issue #285)
 
 ```sh
