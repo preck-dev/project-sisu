@@ -17,8 +17,10 @@ use crate::base::egl::surface::ExternalEGLSurfaces;
 use crate::context::{ContextID, CREATE_CONTEXT_MUTEX};
 use crate::egl::types::{EGLAttrib, EGLConfig, EGLDeviceEXT, EGLDisplay, EGLSurface, EGLint};
 use crate::surface::Framebuffer;
+use crate::test_failures::{self, DriverCall};
 use crate::{
     egl, gl, ContextAttributes, Error, GLApi, Gl, SurfaceAccess, SurfaceInfo, SurfaceType,
+    WindowingApiError,
 };
 use euclid::default::Size2D;
 use glow::HasContext;
@@ -389,23 +391,32 @@ impl Device {
             (egl_context, *next_context_id_lock)
         };
 
-        unsafe {
-            EGL_FUNCTIONS.with(|egl| {
-                let result = egl.MakeCurrent(
-                    self.egl_display,
-                    egl::NO_SURFACE,
-                    egl::NO_SURFACE,
-                    egl_context,
-                );
-                if result == egl::FALSE {
-                    return Err(Error::MakeCurrentFailed(
-                        egl.GetError().to_windowing_api_error(),
-                    ));
-                }
-                Ok(())
-            })?;
-        }
+        EGL_FUNCTIONS.with(|egl| unsafe {
+            let error = if test_failures::fails(DriverCall::MakeNewContextCurrent) {
+                WindowingApiError::Failed
+            } else if egl.MakeCurrent(
+                self.egl_display,
+                egl::NO_SURFACE,
+                egl::NO_SURFACE,
+                egl_context,
+            ) == egl::FALSE
+            {
+                egl.GetError().to_windowing_api_error()
+            } else {
+                return Ok(());
+            };
+            // The caller never gets the context, so it is destroyed here.
+            egl.MakeCurrent(
+                self.egl_display,
+                egl::NO_SURFACE,
+                egl::NO_SURFACE,
+                egl::NO_CONTEXT,
+            );
+            egl.DestroyContext(self.egl_display, egl_context);
+            Err(Error::MakeCurrentFailed(error))
+        })?;
 
+        // Loading the functions asks for `GL_VERSION`, so the context has to be current.
         let context = Context {
             egl_context,
             id,
@@ -755,7 +766,9 @@ impl Device {
             ];
 
             EGL_FUNCTIONS.with(|egl| {
-                let egl_surface = if let Some(ref texture) = texture {
+                let egl_surface = if test_failures::fails(DriverCall::CreatePbufferSurface) {
+                    egl::NO_SURFACE
+                } else if let Some(ref texture) = texture {
                     egl.CreatePbufferFromClientBuffer(
                         self.egl_display,
                         EGL_D3D_TEXTURE_ANGLE,

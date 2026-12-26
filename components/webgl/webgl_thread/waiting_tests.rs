@@ -379,7 +379,10 @@ fn a_context_whose_swap_failed_does_not_wait_for_a_shader() {
         .insert(context, 1);
     fixture.thread.failing_swap = Some(SwapStep::Swap);
     fixture.take(WebGLMsg::SwapBuffers(vec![context], None, 0));
-    assert!(fixture.thread.contexts.contains_key(&context), "it is held");
+    assert!(
+        fixture.thread.held_contexts.contains_key(&context),
+        "it is held"
+    );
 
     fixture.compile(context, shader, VERTEX);
     assert!(!fixture.thread.waiting.is_waiting(context));
@@ -390,7 +393,7 @@ fn a_context_whose_swap_failed_does_not_wait_for_a_shader() {
         .write()
         .insert(context, 0);
     fixture.take(WebGLMsg::FinishedRenderingToContext(context));
-    assert!(!fixture.thread.contexts.contains_key(&context));
+    assert!(!fixture.thread.held_contexts.contains_key(&context));
 }
 
 /// A translation that panics is a shader that is not valid, and the next one is made.

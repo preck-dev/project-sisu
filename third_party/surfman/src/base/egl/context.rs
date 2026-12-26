@@ -9,8 +9,9 @@ use crate::context::{self, CREATE_CONTEXT_MUTEX};
 use crate::egl;
 use crate::egl::types::{EGLConfig, EGLContext, EGLDisplay, EGLSurface, EGLint};
 use crate::surface::Framebuffer;
+use crate::test_failures::{self, DriverCall};
 use crate::{ContextAttributeFlags, ContextAttributes, ContextID, Error, GLApi, GLVersion};
-use crate::{Gl, SurfaceInfo};
+use crate::{Gl, SurfaceInfo, WindowingApiError};
 use euclid::default::Size2D;
 use glow::HasContext;
 
@@ -204,6 +205,23 @@ impl EGLBackedContext {
             egl_draw_surface: egl_surfaces.draw,
             egl_read_surface: egl_surfaces.read,
         }
+    }
+
+    /// Makes a context current that has just been made. If that fails, the context is
+    /// destroyed: its drop would panic, and the caller never gets it.
+    pub(crate) unsafe fn make_new_current(
+        &mut self,
+        egl_display: EGLDisplay,
+    ) -> Result<(), Error> {
+        let made = if test_failures::fails(DriverCall::MakeNewContextCurrent) {
+            Err(Error::MakeCurrentFailed(WindowingApiError::Failed))
+        } else {
+            self.make_current(egl_display)
+        };
+        if made.is_err() {
+            self.destroy(egl_display);
+        }
+        made
     }
 
     pub(crate) unsafe fn make_current(&self, egl_display: EGLDisplay) -> Result<(), Error> {

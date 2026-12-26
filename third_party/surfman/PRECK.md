@@ -17,10 +17,17 @@ A context made by the published crate is not told of a reset of its device. On A
 - `src/context.rs`: the flag.
 - `src/base/egl/context.rs`: the two attributes that the flag adds to `eglCreateContext` (`EGL_EXT_create_context_robustness` for OpenGL ES, `EGL_KHR_create_context` for desktop OpenGL, which Mesa gives the engine), and the flag kept in the descriptor.
 
-The WGL and CGL backends ignore the flag. The change can be offered to the crate; this folder goes away with a release that has it.
+The WGL and CGL backends ignore the flag.
+
+## Calls of the driver that fail (issue #1884)
+
+- `create_context` (x11, wayland, mesa_surfaceless and ANGLE) destroys the context that it made if it cannot be made current. Before, its drop panicked (Linux) or it stayed (ANGLE).
+- `src/test_failures.rs`, with the feature `sm-test-failures`: a test lets the next of these calls, or the making of an ANGLE pbuffer, fail.
 
 ## Failures that are errors, not panics (issue #1931)
 
 - `src/angle/device.rs`: a pbuffer or window surface that ANGLE refuses is `SurfaceCreationFailed`, not an assertion.
 - `src/angle/device.rs`, `src/base/egl/context.rs`: a failed `eglDestroyContext` or `eglDestroySurface` of a context's own surface is logged, and leaks what it could not destroy.
 - `src/chains.rs`: a swap that fails half way keeps both surfaces in the chain, so neither is dropped without being destroyed.
+
+The changes can be offered to the crate; this folder goes away with a release that has them.
