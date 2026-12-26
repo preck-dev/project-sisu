@@ -1216,6 +1216,18 @@ fn a_left_page_with_open_streams_is_freed() {
                     { signal: controller.signal },
                 );",
         ),
+        // The abort comes from inside the write, so the shutdown waits for the abort of the sink, which waits
+        // for the write (issue #1915).
+        (
+            "a pipe aborted inside a write that does not end",
+            "const controller = new AbortController();
+            window.kept = new Promise(() => {});
+            new ReadableStream({ start(c) { c.enqueue({}); } })
+                .pipeTo(
+                    new WritableStream({ write() { controller.abort({}); return kept; } }),
+                    { signal: controller.signal },
+                );",
+        ),
     ];
     let mut kept = Vec::new();
     // Each page in a thread of its own, whose end fails if a DOM object is left.

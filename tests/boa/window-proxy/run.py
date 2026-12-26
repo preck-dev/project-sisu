@@ -31,7 +31,7 @@ PAGES = [
     ("index.html", "W625", 84, []),
     ("named.html", "W632", 42, []),
     ("scripts.html", "W1866", 10, []),
-    ("imports.html", "W1820", 6, []),
+    ("imports.html", "W1820", 8, []),
     ("prototypes.html", "W1011", 18, []),
     ("caches.html", "W1040", 7, []),
     ("open.html", "W1243", 16, []),
@@ -40,6 +40,7 @@ PAGES = [
     ("rejections.html", "W1449", 1, []),
     ("leaving.html", "W1449", 1, ["--multiprocess", "--exit"]),
     ("console.html", "W1867", 3, []),
+    ("messages.html", "W1821", 16, []),
     ("freed.html", "W1671", 3, ["--pref=dom_testutils_enabled", "--pref=dom_webgl2_enabled"]),
     ("freed.html", "W1671", 3, ["--pref=dom_testutils_enabled", "--pref=dom_webgl2_enabled", "--multiprocess"]),
     (

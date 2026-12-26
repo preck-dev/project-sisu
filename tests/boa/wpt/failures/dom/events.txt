@@ -45,8 +45,6 @@ FAIL /dom/events/EventListener-handleEvent-not-callable-after-caught-exception.h
 FAIL /dom/events/EventListener-handleEvent-not-callable-after-caught-exception.html "reports a TypeError when the handleEvent getter caught an exception before returning a non-callable value"
 FAIL /dom/events/EventListener-handleEvent.html "throws if `handleEvent` is falsy and not callable"
 FAIL /dom/events/EventListener-handleEvent.html "throws if `handleEvent` is thruthy and not callable"
-FAIL /dom/events/EventListener-incumbent-global-1.sub.html "Check the incumbent global EventListeners  are called with"
-FAIL /dom/events/EventListener-incumbent-global-2.sub.html "Check the incumbent global EventListeners  are called with"
 TIMEOUT /dom/events/EventListener-invoke-legacy.html
 FAIL /dom/events/EventTarget-dispatchEvent.html "If the event's initialized flag is not set, an InvalidStateError must be thrown (DeviceMotionEvent)."
 FAIL /dom/events/EventTarget-dispatchEvent.html "If the event's initialized flag is not set, an InvalidStateError must be thrown (DeviceOrientationEvent)."
@@ -98,8 +96,6 @@ FAIL /dom/events/relatedTarget.window.html "Reset targets before activation beha
 FAIL /dom/events/relatedTarget.window.html "Reset targets on early return"
 FAIL /dom/events/relatedTarget.window.html "Retarget a shadow-tree relatedTarget"
 ERROR /dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html
-ERROR /dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html
-NOTRUN /dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html "Ensure that the scroll position is not lost when the remote iframe is set to display:none and shown again."
 ERROR /dom/events/scrolling/scroll-cross-origin-iframes.html
 TIMEOUT /dom/events/scrolling/scroll-cross-origin-iframes.html "Verify sibling cross-origin iframes can wheel-scroll."
 FAIL /dom/events/scrolling/scrollend-event-fired-after-instant-scroll-in-microtask.html "scrolling state is false at the end of the test"

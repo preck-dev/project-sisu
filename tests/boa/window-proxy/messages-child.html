@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     The frame of another origin than messages.html. -->
+<meta charset="utf-8">
+<script>
+function say(name, ok) { console.log("W1821 " + (ok ? "PASS " : "FAIL ") + "frame: " + name); }
+function refused(f) { try { f(); return false; } catch (e) { return e.name === "SecurityError"; } }
+
+addEventListener("message", event => {
+  say("the answer comes from the parent", event.source === parent);
+  event.source.postMessage("got " + JSON.stringify(event.data), event.origin);
+});
+say("postMessage of the parent is a function of this realm", typeof parent.postMessage === "function" &&
+  Object.getPrototypeOf(parent.postMessage) === Function.prototype && top.postMessage === parent.postMessage);
+say("the rest of the parent is refused", refused(() => parent.document) && refused(() => parent.name));
+parent.postMessage("hello", "*");
+</script>

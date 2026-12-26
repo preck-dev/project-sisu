@@ -33,7 +33,6 @@ FAIL /dom/nodes/Document-cloneNode-srcdoc-base-url.window.html "A data: <base> i
 FAIL /dom/nodes/Document-cloneNode-srcdoc-base-url.window.html "A relative <base> inserted into a shallow clone of an about:srcdoc document resolves against the inherited base URL"
 FAIL /dom/nodes/Document-cloneNode-srcdoc-base-url.window.html "Clone of an about:srcdoc document with a relative <base>"
 ERROR /dom/nodes/Document-constructor-svg.svg
-TIMEOUT /dom/nodes/Document-contentType/contentType/contenttype_datauri_02.html
 FAIL /dom/nodes/Document-createElement-namespace.html "Created element's namespace in bare_mathml.svg"
 FAIL /dom/nodes/Document-createElement-namespace.html "Created element's namespace in bare_svg.svg"
 FAIL /dom/nodes/Document-createElement-namespace.html "Created element's namespace in bare_xhtml.svg"
@@ -225,7 +224,6 @@ FAIL /dom/nodes/moveBefore/form-owner-after-move.html "Moving the cell containin
 FAIL /dom/nodes/moveBefore/form-owner-after-move.html "Moving the cell containing a parser-associated input, but not its form, resets the form owner"
 TIMEOUT /dom/nodes/moveBefore/fullscreen-preserve-cross-origin-iframe-ancestor.html
 FAIL /dom/nodes/moveBefore/hover-style-update.html "Element loses hover when moved to different position"
-TIMEOUT /dom/nodes/moveBefore/iframe-document-preserve.window.html
 FAIL /dom/nodes/moveBefore/listed-form-element-reset.html "Moving a non-form ID match updates form owners in a shadow tree"
 FAIL /dom/nodes/moveBefore/listed-form-element-reset.html "Moving an ancestor of an ID match across a shadow boundary updates form owners in both trees"
 FAIL /dom/nodes/moveBefore/listed-form-element-reset.html "Moving an ancestor without an ID across a shadow boundary resets a descendant input's form owner"

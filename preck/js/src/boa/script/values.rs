@@ -548,8 +548,9 @@ pub mod rust {
         }
         let value = JsValue::from(object);
         // The error object carries the calls that it was made in, which `from_opaque` takes back out of it.
-        let (filename, line, col) =
-            place_of(&JsError::from_opaque(value.clone())).unwrap_or_default();
+        let (filename, line, col) = crate::boa::modules::parse_place(&mut cx.state().ctx, &value)
+            .or_else(|| place_of(&JsError::from_opaque(value.clone())))
+            .unwrap_or_default();
         let message = message_of(&mut cx.state().ctx, &value);
         Some(ErrorInfo {
             message,
@@ -597,6 +598,9 @@ pub mod rust {
             .is_some_and(|hooks| hooks.threw_muted(&error));
         let value = error.into_opaque(&mut cx.state().ctx).ok()?;
         let message = message_of(&mut cx.state().ctx, &value);
+        // A module that was not parsed: the calls are those of whoever throws its error on.
+        let (filename, line, col) = crate::boa::modules::parse_place(&mut cx.state().ctx, &value)
+            .unwrap_or((filename, line, col));
         let Some(raw) = to_jsval(cx, &value) else {
             cx.clear_pending();
             return None;

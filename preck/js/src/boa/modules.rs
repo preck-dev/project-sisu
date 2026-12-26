@@ -19,14 +19,17 @@ use std::any::Any;
 use std::rc::Rc;
 
 use boa_engine::module::{Module, ModuleRequest, Referrer};
-use boa_engine::object::builtins::JsPromise;
+use boa_engine::object::builtins::{JsPromise, JsWeakMap};
 use boa_engine::object::{FunctionObjectBuilder, JsObject};
-use boa_engine::{Context, JsError, JsNativeError, JsString, JsValue, NativeFunction, js_string};
+use boa_engine::vm::ActiveRunnable;
+use boa_engine::{
+    Context, JsData, JsError, JsNativeError, JsResult, JsString, JsValue, NativeFunction, js_string,
+};
 use boa_gc::{Finalize, Trace};
 
 use super::context::{JSContext, in_native_function};
 use super::jsapi::JSObject;
-use super::rust::HandleValue;
+use super::rust::{ErrorInfo, HandleValue};
 
 /// A module record. A holder that is on the collector's heap traces it, as with
 /// [`CompiledScript`](super::rust::CompiledScript).
@@ -61,6 +64,57 @@ fn has_unsupported_attribute(request: &ModuleRequest) -> bool {
     request.attributes().iter().any(|a| *a.key() != "type")
 }
 
+/// The place of each `SyntaxError` that [`compile_module`] made of a text that was not parsed: a `WeakMap` of the
+/// context's, from the error object to its [`ParsePlace`]. A `SyntaxError` of Boa's parser does not carry it, and
+/// the error of a module is reported long after it was parsed, also for the module that imports it.
+struct ParsePlaces(JsWeakMap);
+
+#[derive(Finalize, Trace, JsData)]
+struct ParsePlace {
+    // Text and numbers: nothing of the collector's.
+    #[unsafe_ignore_trace]
+    filename: String,
+    line: u32,
+    col: u32,
+}
+
+/// `error` as the value that it is from now on, with `info`'s place kept for it.
+fn keep_parse_place(ctx: &mut Context, error: JsError, info: ErrorInfo) -> JsError {
+    let value = match error.into_opaque(ctx) {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if let Some(object) = value.as_object() {
+        let places = if let Some(places) = ctx.get_data::<ParsePlaces>() {
+            places.0.clone()
+        } else {
+            let places = super::jobs::weak_map(ctx);
+            ctx.insert_data(ParsePlaces(places.clone()));
+            places
+        };
+        let place = ParsePlace {
+            filename: info.filename,
+            line: info.line,
+            col: info.col,
+        };
+        let place = JsObject::from_proto_and_data(None, place);
+        // The key is an object, which is all that a `WeakMap` asks.
+        let kept: JsResult<_> = places.set(&object, place.into(), ctx);
+        debug_assert!(kept.is_ok());
+    }
+    JsError::from_opaque(value)
+}
+
+/// The file, the line and the column of the text that was not parsed, if `value` is the `SyntaxError` that
+/// [`compile_module`] made of it.
+pub(super) fn parse_place(ctx: &mut Context, value: &JsValue) -> Option<(String, u32, u32)> {
+    let object = value.as_object()?;
+    let places = ctx.get_data::<ParsePlaces>()?.0.clone();
+    let place = places.get(&object, ctx).ok()?.as_object()?;
+    let place = place.downcast_ref::<ParsePlace>()?;
+    Some((place.filename.clone(), place.line, place.col))
+}
+
 /// ParseModule, for the current realm. `filename` and `first_line` are as for
 /// [`compile_script`](super::rust::compile_script).
 ///
@@ -83,9 +137,9 @@ pub fn compile_module(
     let module = match Module::parse(code, None, &mut cx.state().ctx) {
         Ok(module) => module,
         Err(error) => {
-            cx.set_pending(super::rust::syntax_error(
-                error, &padded, filename, first_line,
-            ));
+            let (error, info) = super::rust::syntax_error(error, &padded, filename, first_line);
+            let error = keep_parse_place(&mut cx.state().ctx, error, info);
+            cx.set_pending(error);
             return Err(());
         },
     };
@@ -102,6 +156,39 @@ pub fn compile_module(
         return Err(());
     }
     Ok(CompiledModule(module))
+}
+
+/// `ParseJSONModule(source)`: a record whose default export is what `source` parses to, with the intrinsics of
+/// the current realm and none of the page's code.
+///
+/// # Errors
+///
+/// The `SyntaxError` is the pending exception.
+// The error is the pending exception of the context, as with `compile_module`.
+#[allow(clippy::result_unit_err)]
+pub fn compile_json_module(cx: &mut JSContext, source: &str) -> Result<CompiledModule, ()> {
+    match Module::parse_json(JsString::from(source), &mut cx.state().ctx) {
+        Ok(module) => Ok(CompiledModule(module)),
+        Err(error) => {
+            // A request to interrupt the thread stops the parser with an error that no script can catch, and
+            // that cannot be a pending exception: the caller is given an ordinary one.
+            let error = match error.into_opaque(&mut cx.state().ctx) {
+                Ok(value) => JsError::from_opaque(value),
+                Err(_) => JsNativeError::error()
+                    .with_message("the script was stopped")
+                    .into(),
+            };
+            cx.set_pending(error);
+            Err(())
+        },
+    }
+}
+
+/// `CreateDefaultExportSyntheticModule(value)`, for the current realm: what a CSS and a text module are.
+pub fn create_default_export_module(cx: &mut JSContext, value: HandleValue) -> CompiledModule {
+    // SAFETY: what a handle points at is rooted.
+    let value = unsafe { super::value::from_jsval(value.get()) };
+    CompiledModule(Module::from_value_as_default(value, &mut cx.state().ctx))
 }
 
 impl CompiledModule {
@@ -184,6 +271,15 @@ fn handle(cx: &mut JSContext, promise: &JsPromise) {
 
 /// What the host keeps on a script or module, if it was given any.
 pub type HostData = Option<Rc<dyn Any>>;
+
+/// The data of the script or module whose code is running (HTML's "active script"), the code of a function being
+/// that of the script that made it: `None` if the host itself is running, or if the record was given none.
+pub fn active_host_data(cx: &mut JSContext) -> HostData {
+    match cx.state().ctx.get_active_script_or_module()? {
+        ActiveRunnable::Script(script) => script.host_data(),
+        ActiveRunnable::Module(module) => module.host_data(),
+    }
+}
 
 /// What the host does for `import()` and `import.meta`. The data is that of the script or module that asks.
 #[derive(Clone, Copy)]
