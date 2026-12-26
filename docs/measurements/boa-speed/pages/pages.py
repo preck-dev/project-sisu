@@ -24,6 +24,7 @@ import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[3])
@@ -42,7 +43,7 @@ def visit(position: int, url: str, out: Path) -> None:
     watcher = sampler.Sampler(browser.process.pid, ("Script", "DedicatedWorker", "Worker", "ServiceWorker"))
     watcher.start()
 
-    def step(name: str, action) -> object:
+    def step(name: str, action: Callable[[], object]) -> object:
         began = time.monotonic()
         try:
             return action()

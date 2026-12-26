@@ -20,6 +20,7 @@ import struct
 import threading
 import time
 from array import array
+from collections.abc import Iterator
 
 HZ = 199
 STACK = 56 * 1024
@@ -291,7 +292,7 @@ class Ring:
         self.size = RING_PAGES * PAGE
         self.lost = 0
 
-    def records(self):
+    def records(self) -> Iterator[tuple[int, bytes]]:
         head = struct.unpack_from("<Q", self.map, 1024)[0]
         tail = struct.unpack_from("<Q", self.map, 1032)[0]
         while tail < head:
