@@ -269,7 +269,9 @@ async function location_(o, other) {
     ["a setter of this window called on it", there => setter.call(there, "child.html?cross-setter")],
   ]) {
     const there = w.location;
-    w.document.domain = "127.0.0.1";
+    // The first page has it set already, and its document can no longer be reached to set it again.
+    if (name !== "write href") w.document.domain = "127.0.0.1";
+    refused("document.domain: before " + name, () => there.href);
     const done = loaded(element);
     navigate(there);
     await done;

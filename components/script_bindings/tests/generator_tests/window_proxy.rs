@@ -33,16 +33,16 @@ use js::dom::{
     set_cross_origin_properties, set_window_child_hook, set_window_named_child_hook,
     set_window_proxy_target, window_proxy_object, window_proxy_target,
 };
-use js::jsapi::{GetNonCCWObjectGlobal, JSObject};
+use js::jsapi::{CallArgs, GetNonCCWObjectGlobal, JSObject};
 use js::jsval::{ObjectValue, UndefinedValue};
 use js::realm::AutoRealm;
 use js::rooted;
-use js::rust::wrappers2::IsArgumentsObject;
+use js::rust::wrappers2::{IsArgumentsObject, NewFunctionWithReserved, SetAnyPromiseIsHandled};
 use script_bindings::callback::{ExceptionHandling, get_callable_property_of, in_callback_realm};
 use script_bindings::conversions::{
     native_from_object, native_from_object_static, root_from_handlevalue, root_from_object,
 };
-use script_bindings::js::{JS_ClearPendingException, JS_GetPendingException};
+use script_bindings::js::{JS_ClearPendingException, JS_GetPendingException, NewPromiseObject};
 use script_bindings::principals::{ServoJSPrincipals, set_realm_principals};
 use script_bindings::reflector::reflect_dom_object;
 use servo_url::{ImmutableOrigin, MutableOrigin};
@@ -1048,7 +1048,6 @@ fn answer_to_another_origin(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsRe
 
 /// The current realm when a window is made is that of the script that asked for it.
 #[test]
-#[ignore = "Boa frees no dropped global yet, with or without cross-origin functions (#1889)"]
 fn a_new_window_does_not_keep_the_realm_that_made_it_alive() {
     with_window_page_in(|page, _, origin| {
         let creator = new_window_in(page.cx(), origin);
@@ -1066,7 +1065,6 @@ fn a_new_window_does_not_keep_the_realm_that_made_it_alive() {
 }
 
 #[test]
-#[ignore = "Boa frees no dropped global yet, with or without cross-origin functions (#1889)"]
 fn a_window_that_asked_for_a_cross_origin_function_is_not_kept_alive() {
     with_window_page_in(|page, window, origin| {
         set_origin(page, window, origin);
@@ -1091,6 +1089,55 @@ fn a_window_that_asked_for_a_cross_origin_function_is_not_kept_alive() {
             "the asking window is not freed"
         );
         drop(other);
+    });
+}
+
+/// What a page does that makes the stand-in keep a table for the whole context: a promise that is marked
+/// handled, and a function with reserved slots.
+fn use_the_tables_of_the_context(page: &mut Page, window: &Window) {
+    let mut realm = AutoRealm::new(page.cx(), global_of(window));
+    let cx: &mut JSContext = &mut realm;
+    rooted!(&in(cx) let promise = NewPromiseObject(cx));
+    // SAFETY: the promise is rooted above.
+    assert!(unsafe { SetAnyPromiseIsHandled(cx, promise.handle()) });
+    // SAFETY: the name is a C string.
+    let function = unsafe { NewFunctionWithReserved(cx, Some(nothing), 0, 0, c"held".as_ptr()) };
+    assert!(!function.is_null());
+}
+
+fn nothing(_: &mut JSContext, _: CallArgs) -> bool {
+    true
+}
+
+/// A browsing context goes from page to page in one script thread (issue #1889). The pages that it left are
+/// freed; at most the first one stays, whose realm was current when the proxy and the context's tables were made.
+#[test]
+fn the_pages_that_a_browsing_context_left_are_not_all_kept_alive() {
+    with_window_page_in(|page, _, origin| {
+        collect();
+        let without_pages = live_objects().expect("a debug build counts");
+        let mut window = new_window_in(page.cx(), origin);
+        set_origin(page, &window, origin);
+        let proxy = make_window_proxy(page.cx(), &window);
+        use_the_tables_of_the_context(page, &window);
+        for _ in 0..5 {
+            reuse_window_proxy(page.cx(), proxy.reflector().get_jsobject());
+            let next = new_window_in(page.cx(), origin);
+            set_origin(page, &next, origin);
+            rooted!(&in(page.cx()) let target = global_of(&next).as_ptr());
+            set_window_proxy_target(proxy.reflector().get_jsobject(), target.handle());
+            use_the_tables_of_the_context(page, &next);
+            window = next;
+        }
+        collect();
+        // The `WindowProxy`, the page that is open, and at most the first page: not the four between.
+        let kept = live_objects().expect("a debug build counts") - without_pages;
+        assert!(
+            (2..=3).contains(&kept),
+            "{kept} DOM objects are alive after five pages were left"
+        );
+        drop(window);
+        drop(proxy);
     });
 }
 
