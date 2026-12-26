@@ -4,8 +4,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The record of a worker's manager is labelled with the origin that the manager was started for,
-//! and a panic writes the name of its thread to standard error (issue #2009).
+//! The record of a worker's manager can be labelled with the origin that the manager was started
+//! for (`PRECK_BROKER_ADDRESSES`, issue #2018), and a panic writes the name of its thread to
+//! standard error (issue #2009).
 
 use std::sync::mpsc;
 use std::thread;

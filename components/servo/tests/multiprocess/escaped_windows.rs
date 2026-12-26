@@ -76,6 +76,8 @@ fn run_in_programs_of_its_own(name: &str, frames: Frames) {
         let status = Command::new(program)
             .arg(name)
             .env(ESCAPE_STATEMENTS_VARIABLE, statements)
+            // The test reads why a message was refused.
+            .env("PRECK_BROKER_ADDRESSES", "1")
             .stderr(errors.reopen().expect("The file should open again"))
             .status()
             .expect("The test program should be able to start itself");

@@ -85,19 +85,13 @@ impl BroadcastChannels {
                 routers.retain(|router| router != &router_id);
                 routers.is_empty()
             } else {
-                return warn!(
-                    "Multiple attempts to remove name for BroadcastChannel {:?} at {:?}",
-                    channel_name, key.0
-                );
+                return warn!("Multiple attempts to remove a name for a BroadcastChannel");
             };
             if is_empty {
                 channels.remove(&channel_name);
             }
         } else {
-            warn!(
-                "Attempt to remove a channel name for an origin without channels {:?}",
-                key.0
-            );
+            warn!("Attempt to remove a channel name for an origin without channels");
         }
     }
 
@@ -130,10 +124,7 @@ impl BroadcastChannels {
                 }
             }
         } else {
-            warn!(
-                "Attempt to schedule a broadcast for an origin without routers {:?}",
-                message.origin
-            );
+            warn!("Attempt to schedule a broadcast for an origin without routers");
         }
     }
 }

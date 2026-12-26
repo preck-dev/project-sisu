@@ -1256,10 +1256,10 @@ where
         if browsing_context_group
             .borrow_mut()
             .event_loops
-            .insert(host.clone(), Rc::downgrade(event_loop))
+            .insert(host, Rc::downgrade(event_loop))
             .is_some_and(|old_event_loop| old_event_loop.strong_count() != 0)
         {
-            warn!("Double-setting an event loop for {host:?} in {webview_id:?}");
+            warn!("Double-setting an event loop for a site in {webview_id:?}");
         }
     }
 
@@ -3310,7 +3310,7 @@ where
                 .entry(key.clone())
                 .or_insert_with(|| {
                     let admitted = preck_broker::admit_worker(
-                        format!("SharedWorkerManager({})", origin.ascii_serialization()),
+                        preck_broker::worker_manager_label("SharedWorkerManager", origin),
                         origin,
                         resource_threads,
                     );
@@ -3466,7 +3466,7 @@ where
         #[cfg(feature = "multiprocess")]
         if opts::get().multiprocess {
             let admitted = preck_broker::admit_worker(
-                format!("ServiceWorkerManager({})", origin.ascii_serialization()),
+                preck_broker::worker_manager_label("ServiceWorkerManager", origin),
                 origin,
                 resource_threads,
             );
@@ -4314,7 +4314,7 @@ where
         worker_id: ServiceWorkerId,
     ) {
         let Some(manager) = self.sw_managers.get(key) else {
-            warn!("No service worker manager found for origin {:?}", key.0);
+            warn!("No service worker manager found for the origin of a job");
             return;
         };
         if manager
@@ -10269,7 +10269,8 @@ where
                 unreachable!("This command should be send directly to the embedder.");
             },
             _ => {
-                warn!("Unhandled WebDriver command: {:?}", msg);
+                // The command is not written: some name an address.
+                warn!("Unhandled WebDriver command");
             },
         }
     }
