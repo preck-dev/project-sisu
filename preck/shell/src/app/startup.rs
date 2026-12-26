@@ -174,6 +174,15 @@ impl App {
         (app, Task::none())
     }
 
+    /// The window that a tab moves to from this one, with one new tab, which the caller closes
+    /// once the moved one is there (rule WN5).
+    pub(super) fn for_moved_tab(&self) -> App {
+        self.window_beside(
+            Url::parse("about:blank").expect("a fixed address"),
+            self.kind,
+        )
+    }
+
     /// One more window of this window's size, over the same profile and the same Servo, whose
     /// first page loads `url`. The caller says what its one tab is.
     fn window_beside(&self, url: Url, kind: WindowKind) -> App {
@@ -270,6 +279,8 @@ impl App {
             focused: true,
             shown: false,
             wants_window: None,
+            tab_move: None,
+            other_windows: Vec::new(),
             applied,
             bookmarks,
             bookmarks_items: Vec::new(),

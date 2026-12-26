@@ -69,6 +69,16 @@ impl ZoomState {
         self.memory.set_window(window);
     }
 
+    /// See [`Memory::take_page`].
+    pub(super) fn take_page(&mut self, tab: TabId) -> Option<(String, f32)> {
+        self.memory.take_page(tab)
+    }
+
+    /// See [`Memory::put_page`].
+    pub(super) fn put_page(&mut self, tab: TabId, page: Option<(String, f32)>) {
+        self.memory.put_page(tab, page);
+    }
+
     /// Ctrl was pressed or let go.
     pub(super) fn hold_ctrl(&mut self, held: bool) {
         self.ctrl = held;

@@ -917,19 +917,32 @@ impl Paint {
     /// Moves a `WebView` to another rendering context, as to another window. Its pages stay as
     /// they are and are told nothing but a new viewport size, if the context's differs. The
     /// `WebView` is drawn into `rendering_context` from now on.
+    ///
+    /// Says whether it is. It is not moved into a context whose device is lost, nor while the
+    /// painter of either place waits for a new device, when no WebRender can be made or called
+    /// there. A loss of the old place that has not been noticed yet does not hold it back.
     pub fn move_webview(
         &mut self,
         webview_id: WebViewId,
         rendering_context: Rc<dyn RenderingContext>,
-    ) {
+    ) -> bool {
         if self.shutdown_state() != ShutdownState::NotShuttingDown {
-            return;
+            return false;
         }
         let Some(source) = self.holder(webview_id).cloned() else {
-            return;
+            return false;
         };
         if Rc::ptr_eq(&source.borrow().rendering_context, &rendering_context) {
-            return;
+            return true;
+        }
+        if rendering_context.is_device_lost() ||
+            source.borrow().is_renewing() ||
+            self.painters.iter().any(|painter| {
+                let painter = painter.borrow();
+                Rc::ptr_eq(&painter.rendering_context, &rendering_context) && painter.is_renewing()
+            })
+        {
+            return false;
         }
         let painter_id = webview_id.into();
         let existing = self.painters.iter().find(|painter| {
@@ -948,7 +961,7 @@ impl Paint {
         };
 
         let Some(taken) = source.borrow_mut().take_webview(webview_id) else {
-            return;
+            return false;
         };
         let pipelines = taken.renderer.pipelines.keys().copied().collect();
         source.borrow_mut().stop_waiting_for(&pipelines);
@@ -957,6 +970,7 @@ impl Paint {
         if source.borrow_mut().is_empty() {
             self.remove_painter(&source);
         }
+        true
     }
 
     pub fn show_webview(&self, webview_id: WebViewId) -> Result<(), UnknownWebView> {

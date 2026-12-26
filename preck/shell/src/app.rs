@@ -125,6 +125,7 @@ mod kept_tests;
 mod location;
 mod menu;
 mod motion;
+mod moved;
 mod notices;
 mod open_tabs;
 mod page_area;
@@ -628,6 +629,9 @@ enum Message {
     /// The left button was let go, wherever the pointer is (or over the row of tabs, which says
     /// so in the order of the press): a drag of a tab ends.
     PointerReleased,
+    /// Where the pointer is in the window, listened for while the button is held that was
+    /// pressed on the row of tabs.
+    PointerAt(Point),
     /// The row of tabs scrolled, this far.
     TabsScrolled(f32),
     /// The button on the tab with this number was pressed.
@@ -915,6 +919,11 @@ struct App {
     shown: bool,
     /// Set by the command "New window" until the window has been opened (`app/windows.rs`).
     wants_window: Option<WindowKind>,
+    /// What the tab's menu or a drag asked for, until `app/windows.rs` has done it.
+    tab_move: Option<moved::Request>,
+    /// The windows that a tab of this one may move to: the number of each and the name of its
+    /// shown tab, for the tab's menu.
+    other_windows: Vec<(u64, String)>,
     /// The settings that this window last did what they say with (`app/settings_page.rs`).
     applied: crate::settings::profile::Profile,
 }
@@ -1233,7 +1242,11 @@ impl App {
             },
             Message::Chrome(message) => self.chrome_message(message),
             Message::PointerReleased => {
-                self.hand.release();
+                self.let_go_outside();
+                Task::none()
+            },
+            Message::PointerAt(at) => {
+                self.pointer_at(at);
                 Task::none()
             },
             Message::TabsScrolled(offset) => {

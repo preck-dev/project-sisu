@@ -490,6 +490,23 @@ impl Tabs {
     /// closed here: the window closes with it, and that is not this list's to do. It answers
     /// the tab, or `None` if there was no such tab or it was the last.
     pub fn close(&mut self, index: usize) -> Option<Tab> {
+        let tab = self.take(index)?;
+        if let Some(address) = tab.closed_address() {
+            self.closed.push(Closed {
+                content: tab.content,
+                address,
+                place: index,
+                group: tab.group,
+            });
+            if self.closed.len() > CLOSED_KEPT {
+                self.closed.remove(0);
+            }
+        }
+        Some(tab)
+    }
+
+    /// [`Tabs::close`] for a tab that goes to another window: it is not kept to be opened again.
+    pub fn take(&mut self, index: usize) -> Option<Tab> {
         if self.list.len() < 2 || index >= self.list.len() {
             return None;
         }
@@ -508,17 +525,6 @@ impl Tabs {
         }
         self.drop_empty_groups();
         self.open_shown_group();
-        if let Some(address) = tab.closed_address() {
-            self.closed.push(Closed {
-                content: tab.content,
-                address,
-                place: index,
-                group: tab.group,
-            });
-            if self.closed.len() > CLOSED_KEPT {
-                self.closed.remove(0);
-            }
-        }
         Some(tab)
     }
 

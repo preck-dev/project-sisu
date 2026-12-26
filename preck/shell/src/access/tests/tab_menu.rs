@@ -54,7 +54,14 @@ fn gr13_the_menu_is_a_menu_of_menu_items() {
 
 #[test]
 fn a_node_of_an_entry_is_read_back() {
-    for stop in [Stop::NewGroup, Stop::Remove, Stop::Close, Stop::AddTo(7)] {
+    for stop in [
+        Stop::NewGroup,
+        Stop::Remove,
+        Stop::Close,
+        Stop::AddTo(7),
+        Stop::MoveToNew,
+        Stop::MoveTo(7),
+    ] {
         let node = tab_menu_stop_node(stop);
         assert_eq!(tab_menu_stop_of(node), Some(stop));
         assert_eq!(focus_of(node, 1), Some(Focus::TabMenu(Some(stop))));

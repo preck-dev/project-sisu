@@ -439,6 +439,13 @@ struct Store {
     dismissals: BTreeMap<(bool, String, Kind), u32>,
 }
 
+/// A tab on its way from the world of one window to that of another.
+#[derive(Debug)]
+pub struct MovedTab {
+    tab: Tab,
+    once: Vec<(String, Kind, Source)>,
+}
+
 /// The tabs, the answers and the clocks.
 #[derive(Debug)]
 pub struct World {
@@ -620,6 +627,32 @@ impl World {
         }
         tab.page = page;
         self.visit(id);
+    }
+
+    /// Takes a tab out, with what it was allowed for "this time", to be put into the world of
+    /// another window. The answers of a private window stay: its tab has not ended.
+    pub fn take_tab(&mut self, id: TabId) -> Option<MovedTab> {
+        let tab = self.tabs.remove(&id)?;
+        let mut once = Vec::new();
+        self.once.retain(|(tab_id, host, kind), source| {
+            let kept = *tab_id != id;
+            if !kept {
+                once.push((host.clone(), *kind, *source));
+            }
+            kept
+        });
+        Some(MovedTab { tab, once })
+    }
+
+    /// Puts a tab of another window's world in, behind, under the number `id`. A click or key
+    /// press on it was timed by the other window's clock and counts no more.
+    pub fn put_tab(&mut self, id: TabId, mut moved: MovedTab) {
+        moved.tab.front = false;
+        moved.tab.gesture_at = None;
+        self.tabs.insert(id, moved.tab);
+        for (host, kind, source) in moved.once {
+            self.once.insert((id, host, kind), source);
+        }
     }
 
     pub fn close_tab(&mut self, id: TabId) {

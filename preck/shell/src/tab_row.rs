@@ -76,6 +76,13 @@ impl Hand {
         self.is_moving()
     }
 
+    /// The pointer has left the row while the button is held: a drag, wherever it went.
+    pub fn pulled_out(&mut self) {
+        if let Some((_, moved)) = &mut self.held {
+            *moved = true;
+        }
+    }
+
     /// Escape: the drag ends. Says whether there was one; a press that did not become a drag has
     /// nothing to put back.
     pub fn cancel(&mut self) -> bool {

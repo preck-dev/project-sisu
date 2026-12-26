@@ -209,9 +209,19 @@ fn test_a_page_moves_to_another_rendering_context_without_loading_again() {
     assert!(dark_in_the_text(&before) > 100);
     assert_eq!(requests.load(Ordering::SeqCst), 2);
 
+    // Not to a window whose graphics device is lost and not yet replaced.
+    let lost = Rc::new(
+        SoftwareRenderingContext::new(PhysicalSize::new(500, 500)).expect("a rendering context"),
+    );
+    lost.lose_for_testing();
+    let first_context = moves.rendering_context();
+    assert!(!moves.move_to_rendering_context(lost));
+    assert!(Rc::ptr_eq(&moves.rendering_context(), &first_context));
+    assert!(before == painted(&test, &moves), "the page that stayed");
+
     // To a second window of the same size.
     let second_context = software_context(500, 500);
-    moves.move_to_rendering_context(second_context.clone());
+    assert!(moves.move_to_rendering_context(second_context.clone()));
     assert!(Rc::ptr_eq(&moves.rendering_context(), &second_context));
     let after = painted(&test, &moves);
     assert!(
