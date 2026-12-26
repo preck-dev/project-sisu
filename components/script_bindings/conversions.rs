@@ -16,7 +16,7 @@ use js::glue::{
     GetProxyHandlerExtra, GetProxyReservedSlot, IsProxyHandlerFamily, IsWrapper, JS_GetReservedSlot,
 };
 use js::jsapi::{Heap, JSObject};
-// not yet ported: 6e
+// SpiderMonkey's: Boa's `windowproxy_from_handlevalue` (below) asks the host which object is a window proxy.
 #[cfg(feature = "spidermonkey")]
 use js::jsapi::{IsWindowProxy, JS_DeprecatedStringHasLatin1Chars};
 use js::jsval::{ObjectValue, StringValue, UndefinedValue};

@@ -56,7 +56,7 @@ use crate::event_loop::script_thread::ScriptThread;
 /// Static data associated with a global object.
 pub(crate) struct GlobalStaticData {
     // SpiderMonkey's: the proxy handler of the `WindowProxy`, which is a proxy there. On Boa the `WindowProxy` is
-    // a plain object (issue 6 of milestone 4), and the handler's cross-origin traps are stubs for 6e.
+    // a plain object (issue 6 of milestone 4), which does the cross-origin half itself (`js::dom`).
     #[cfg(feature = "spidermonkey")]
     #[ignore_malloc_size_of = "WindowProxyHandler does not properly implement it anyway"]
     /// The WindowProxy proxy handler for this global.

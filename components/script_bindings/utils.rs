@@ -9,7 +9,7 @@ use std::os::raw::{c_char, c_void};
 use std::ptr::{self, NonNull};
 use std::slice;
 
-// not yet ported: 6e
+// SpiderMonkey's, for `generic_call` (below).
 #[cfg(feature = "spidermonkey")]
 use js::JS_CALLEE;
 use js::context::{JSContext, RawJSContext};
@@ -18,10 +18,8 @@ use js::gc::Handle;
 // SpiderMonkey's: it reads the table of prototypes from a reserved slot of the global (see `DOM_PROTOTYPE_SLOT`).
 #[cfg(feature = "spidermonkey")]
 use js::glue::JS_GetReservedSlot;
-// not yet ported: 6e
 #[cfg(feature = "spidermonkey")]
 use js::glue::RUST_FUNCTION_VALUE_TO_JITINFO;
-// not yet ported: 6e
 #[cfg(feature = "spidermonkey")]
 use js::jsapi::{
     AtomToLinearString, CallArgs, GetLinearStringCharAt, GetLinearStringLength,
@@ -72,7 +70,7 @@ use crate::codegen::Globals::Globals;
 use crate::codegen::InheritTypes::TopTypeId;
 use crate::codegen::PrototypeList::{self, MAX_PROTO_CHAIN_LENGTH, PROTO_OR_IFACE_LENGTH};
 use crate::conversions::PrototypeCheck;
-// not yet ported: 6e
+// SpiderMonkey's, for `generic_call`, as the checks of origin below.
 #[cfg(feature = "spidermonkey")]
 use crate::conversions::private_from_proto_check;
 use crate::error::throw_invalid_this;
@@ -87,7 +85,6 @@ use crate::js::JS_GetPrototype;
 #[cfg(feature = "spidermonkey")]
 use crate::js::JS_SetPendingException;
 use crate::js::{JS_GetProperty, JS_IsExceptionPending, PropertyFlags};
-// not yet ported: 6e
 #[cfg(feature = "spidermonkey")]
 use crate::proxyhandler::{
     is_cross_origin_object, is_platform_object_same_origin, report_cross_origin_denial,
@@ -496,7 +493,8 @@ pub struct CallPolicyInfo {
     pub needs_security_check_on_interface_match: bool,
 }
 
-// not yet ported: 6e
+// SpiderMonkey's: the `this` check of every member, with its check of origin. Boa's is in `boa/utils.rs`
+// (`may_reach`, and the `generic_cross_origin_*` functions for what another origin may reach).
 #[cfg(feature = "spidermonkey")]
 unsafe fn generic_call<D: DomTypes, const EXCEPTION_TO_REJECTION: bool>(
     cx: &mut JSContext,

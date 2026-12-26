@@ -574,8 +574,8 @@ impl WindowProxy {
 
     /// A `WindowProxy` for a browsing context of another script thread: the window of the browsing context is a
     /// `DissimilarOriginWindow`, and the object is a window proxy that points at its global and that no realm
-    /// reaches, so that nothing can be read from it (decision D5 of `docs/design/boa-swap/milestone-5.md`). What a
-    /// page of another origin may read of it is milestone 6e's.
+    /// reaches (decision D5 of `docs/design/boa-swap/milestone-5.md`). A page is given only what HTML lets another
+    /// origin have (`js::dom`'s window proxy).
     #[cfg(not(feature = "spidermonkey"))]
     #[expect(unsafe_code)]
     pub(crate) fn new_dissimilar_origin(

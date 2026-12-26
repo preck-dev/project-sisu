@@ -24,8 +24,8 @@
 //! | `has_property_on_prototype`, `get_property_on_prototype`, `get_array_index_from_id`, `jsid_to_string` | `js::dom::proxy::named_property_visible` and the key (`PropertyKey::Index`, `PropertyKey::String`) that Boa gives a trap |
 //! | `set_property_descriptor`, `fill_property_descriptor` | the descriptor object that the trap returns (`get_own_property_descriptor`) |
 //! | `DOMProxyShadowsResult` and the `DOMProxyShadows` hook | not needed: it is a hint to SpiderMonkey's compilers, and what it answers is asked as the trap runs (`js::dom::proxy`, "DOMProxyShadowsResult") |
-//! | `report_cross_origin_denial`, `is_platform_object_same_origin`, `CrossOriginProperties`, `cross_origin_*`, `maybe_cross_origin_*` | not matched: the cross-origin half is milestone 6e's (`Location`, `Window`, `DissimilarOriginWindow`) |
-//! | `init`, `WindowProxy`'s helpers | not matched: the global and its proxy are issue 22 and 6e |
+//! | `report_cross_origin_denial`, `is_platform_object_same_origin`, `CrossOriginProperties`, `cross_origin_*`, `maybe_cross_origin_*` | the cross-origin half is not here: a window's is `js::dom`'s window proxy, a `Location`'s its own proxy, and the members' `boa/utils.rs` |
+//! | `init`, `WindowProxy`'s helpers | not here: the global is issue 22's, its proxy is `js::dom`'s window proxy |
 //!
 //! The five functions here do the work that is the same for every interface: unwrap the target to the interface's
 //! DOM struct (a `TypeError` if it is not one, which only a hand-made call can meet), make the `JSContext` and run
