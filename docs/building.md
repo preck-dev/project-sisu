@@ -296,7 +296,7 @@ The program is `target/debug/servoshell`, as in step 7. `./mach build --release 
 
 The automated checks build it so on Linux and Windows, find no `mozjs` crate in it (`cargo tree`), and run its self-check (`--check`), the two checks of tabs and the check of downloads, in one process and with content processes, and the self-check once under `--multiprocess --sandbox`. **Left out:**
 
-- **The page tests of `preck-shell` run on Boa only on Windows,** in content processes under the ban on new machine code (issue #1870). Two are ignored on Boa: `less_motion_page` and `permission_page` (a frame of another site cannot reach its parent's window yet, milestone 6e). `zlib_names` has no test on Windows; when the tests were run once on Linux, with pages in one process, it failed, as its control looks for the zlib that SpiderMonkey brings.
+- **The page tests of `preck-shell` run on Boa only on Windows,** in content processes under the ban on new machine code (issue #1870). `zlib_names` has no test on Windows; when the tests were run once on Linux, with pages in one process, it failed, as its control looks for the zlib that SpiderMonkey brings.
 - **The window's other checks are not run on Boa,** among them the title bar and UI Automation checks on Windows.
 - **No release package.** The release zip and the download are SpiderMonkey's. For a try on Windows, a push to `dev` keeps a debug build of the window on Boa for 14 days (the artifact `windows-try-build-boa-<sha>` of `Windows build and test`), with the licence page of its own build.
 
