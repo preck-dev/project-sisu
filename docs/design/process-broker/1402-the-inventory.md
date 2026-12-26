@@ -16,7 +16,7 @@ Part of [The first process checks what a content process asks for](../process-br
 
 | Row | State | What is missing | Issue |
 | --- | --- | --- | --- |
-| F20 | Open | An identifier that is not a page is not compared with what the sender made: the jobs, clients, workers and registrations of service workers. Routers, ports (checks 64 and 65) and the animation frame providers of workers are held | #1600 |
+| F20 | Open | An identifier that is not a page is not compared with what the sender made: the jobs, clients, workers and registrations of service workers. Routers, ports (checks 64 and 65) and the animation frame providers of workers are held; a refused message about a provider is not counted against the process | #1600 |
 | F27 | Open | The namespaces of the threads of a worker's manager are on its record (check 64), but the numbers of its history states and cookie listeners are not held to them | #512 |
 | F28 | Open | An "allow" is noted for a window and not for the site that asked, and taking it back is not told to the first process | #513 |
 | F30 | Open | The nodes of an accepted accessibility update may graft any tree | #513 |

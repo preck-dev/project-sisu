@@ -99,7 +99,7 @@ inventory! {
     Checked("13, 64") => [NewMessagePortRouter, RemoveMessagePortRouter],
     Checked("13, 64, 65, the router that was sent the port") => [MessagePortTransferResult],
     Checked("13, 65") => [RerouteMessagePort, MessagePortShipped, EntanglePorts, DisentanglePorts],
-    Checked("13, the page that registered the worker") => [RegisterWorkerAnimationFrameProvider, UnregisterWorkerAnimationFrameProvider, ChangeWorkerAnimationFrameProviderState],
+    Partly("13, the page that registered the worker", "F20") => [RegisterWorkerAnimationFrameProvider, UnregisterWorkerAnimationFrameProvider, ChangeWorkerAnimationFrameProviderState],
     Checked("13, 15, 64") => [NewBroadcastChannelRouter, RemoveBroadcastChannelRouter, NewBroadcastChannelNameInRouter, RemoveBroadcastChannelNameInRouter, ScheduleBroadcast],
     Checked("13, 15") => [BroadcastStorageEvent, NavigatedToFragment, PushHistoryState, ReplaceHistoryState, SetDocumentOriginDetails],
     Checked("13, 16") => [SetFinalUrl],
@@ -483,32 +483,52 @@ fn the_design_says_that_the_window_builds_the_developer_tools() {
     }
 }
 
+/// The rows of the design's table that name the message; there is at least one.
+fn design_rows(message: &str) -> Vec<&'static str> {
+    let rows: Vec<&str> = DESIGN
+        .lines()
+        .filter(|line| {
+            line.starts_with("| `") &&
+                line.split('|')
+                    .nth(1)
+                    .is_some_and(|names| names.contains(&format!("`{message}`")))
+        })
+        .collect();
+    assert!(!rows.is_empty(), "{message}: no row in the design");
+    rows
+}
+
 /// What F20 no longer holds, the design's table does not call unheld (#1600).
 #[test]
-fn the_design_says_that_routers_ports_and_animation_providers_are_held() {
+fn the_design_says_that_routers_and_ports_are_held() {
     for message in [
         "CompleteMessagePortTransfer",
         "MessagePortTransferResult",
         "NewMessagePort",
         "NewMessagePortRouter",
         "RemoveMessagePortRouter",
+    ] {
+        for row in design_rows(message) {
+            assert!(
+                !row.contains("no other identifier is looked at") && !row.contains("F20"),
+                "{message}: {row}"
+            );
+        }
+    }
+}
+
+/// An animation frame provider is held to its page, but a refusal is not counted: the design
+/// says so and keeps it on the open row (#1600).
+#[test]
+fn the_design_says_that_a_refused_animation_provider_message_is_not_counted() {
+    for message in [
         "RegisterWorkerAnimationFrameProvider",
         "UnregisterWorkerAnimationFrameProvider",
         "ChangeWorkerAnimationFrameProviderState",
     ] {
-        let rows: Vec<&str> = DESIGN
-            .lines()
-            .filter(|line| {
-                line.starts_with("| `") &&
-                    line.split('|')
-                        .nth(1)
-                        .is_some_and(|names| names.contains(&format!("`{message}`")))
-            })
-            .collect();
-        assert!(!rows.is_empty(), "{message}: no row in the design");
-        for row in rows {
+        for row in design_rows(message) {
             assert!(
-                !row.contains("no other identifier is looked at") && !row.contains("F20"),
+                row.contains("**not counted**") && row.contains("F20"),
                 "{message}: {row}"
             );
         }
