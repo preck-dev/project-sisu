@@ -16,10 +16,13 @@ use crate::dom::bindings::codegen::Bindings::WebAssemblyBinding::{
 };
 use crate::dom::bindings::codegen::UnionTypes::ArrayBufferViewOrArrayBuffer;
 use crate::dom::bindings::error::{Error, Fallible};
+use crate::dom::bindings::refcounted::TrustedPromise;
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::bindings::str::{DOMString, USVString};
 use crate::dom::globalscope::GlobalScope;
+use crate::dom::promise::{Promise, RootedPromise};
 use crate::dom::security::csp::CspReporting;
+use crate::realms::enter_auto_realm;
 
 /// <https://webassembly.github.io/spec/js-api/#module>
 #[dom_struct]
@@ -53,13 +56,13 @@ impl Module {
     }
 }
 
-/// Compiles the bytes of a buffer source, if the page's policy allows it. A `CompileError` is
-/// pending if it does not, or if the bytes are no module.
-pub(crate) fn compile(
+/// The bytes of a buffer source that are to be compiled, if the page's policy allows it. A
+/// `CompileError` is pending if it does not.
+fn allowed_bytes(
     cx: &mut JSContext,
     global: &GlobalScope,
     bytes: &ArrayBufferViewOrArrayBuffer,
-) -> Fallible<wasm::Module> {
+) -> Fallible<Vec<u8>> {
     // Copied first: what is compiled is what the buffer held at the call.
     let bytes = get_buffer_source_copy(bytes.into());
     let allowed = global.call_on_csp_list(|list| list.is_wasm_evaluation_allowed(cx, global));
@@ -67,7 +70,51 @@ pub(crate) fn compile(
         wasm::throw_compile_error(cx, "the content security policy does not allow WebAssembly");
         return Err(Error::JSFailed);
     }
-    wasm::compile(cx, &bytes).map_err(|()| Error::JSFailed)
+    Ok(bytes)
+}
+
+/// Who a compile is for: the tab, with its frames and workers. A shared worker counts for the
+/// tab that started it.
+fn owner(global: &GlobalScope) -> wasm::Owner {
+    wasm::Owner::of(global.webview_id())
+}
+
+/// Compiles the bytes of a buffer source off the script's thread. The promise is resolved by a
+/// task, after `then` has had the module; with a module that cannot be made, it is rejected.
+///
+/// A page that is left, or a worker that is closed, gets no task, and what has not started by
+/// then is not compiled.
+pub(crate) fn compile_to_promise(
+    cx: &mut JSContext,
+    global: &GlobalScope,
+    bytes: &ArrayBufferViewOrArrayBuffer,
+    then: impl FnOnce(&mut JSContext, &Promise, wasm::Module) + Send + 'static,
+) -> Fallible<RootedPromise> {
+    let bytes = allowed_bytes(cx, global, bytes)?;
+    let promise = Promise::new(cx, global);
+    let trusted = TrustedPromise::new(&promise);
+    let source = global.task_manager().networking_task_source().to_sendable();
+    let canceller = source.canceller.clone();
+    wasm::compile_off_thread(
+        owner(global),
+        bytes,
+        move || !canceller.cancelled(),
+        move |result| {
+            source.queue(task!(wasm_module_compiled: move |cx| {
+                let promise = trusted.root(cx);
+                let mut realm = enter_auto_realm(cx, &*promise);
+                let cx = &mut realm.current_realm();
+                match result {
+                    Ok(module) => then(cx, &promise, module),
+                    Err(refusal) => {
+                        wasm::throw_refusal(cx, refusal);
+                        promise.reject_error(cx, Error::JSFailed);
+                    },
+                }
+            }));
+        },
+    );
+    Ok(promise)
 }
 
 fn kind(kind: wasm::Kind) -> ImportExportKind {
@@ -88,7 +135,9 @@ impl ModuleMethods<crate::DomTypeHolder> for Module {
         proto: Option<HandleObject>,
         bytes: ArrayBufferViewOrArrayBuffer,
     ) -> Fallible<DomRoot<Module>> {
-        let module = compile(cx, global, &bytes)?;
+        let bytes = allowed_bytes(cx, global, &bytes)?;
+        // The script waits where it stands, and an interrupt ends the wait.
+        let module = wasm::compile_for(cx, owner(global), &bytes).map_err(|()| Error::JSFailed)?;
         Ok(Module::new(cx, global, proto, module))
     }
 
