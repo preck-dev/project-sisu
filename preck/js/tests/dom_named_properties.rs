@@ -7,7 +7,7 @@
 //! `js::dom::new_named_properties_object`: WebIDL's named properties object (decision D4 of
 //! `docs/design/boa-swap/milestone-5.md`), here on the chain `globalThis` → `proto` (the stand-in for
 //! `Window.prototype`) → `named` → `parent` (for `EventTarget.prototype`). The host's getter supports the names
-//! that start with `n` and the index 7.
+//! that start with `n`, the index 7, and `currentGlobal`, which is the global object of the realm that it runs in.
 //!
 //! Boa only: there is no `js::dom` under the feature `spidermonkey`.
 
@@ -27,8 +27,11 @@ use js::rooted;
 use js::rust::wrappers2::JS_NewGlobalObject;
 use js::rust::{JSEngine, RealmOptions, Runtime, SIMPLE_GLOBAL_CLASS};
 
-fn getter(_: &mut Context, _: &JsObject, name: &JsString) -> JsResult<Option<JsValue>> {
+fn getter(context: &mut Context, _: &JsObject, name: &JsString) -> JsResult<Option<JsValue>> {
     let name = name.to_std_string_escaped();
+    if name == "currentGlobal" {
+        return Ok(Some(context.global_object().into()));
+    }
     Ok((name.starts_with('n') || name == "7")
         .then(|| JsString::from(format!("value of {name}")).into()))
 }
@@ -62,7 +65,13 @@ const CHECKS: &[&str] = &[
     "!Reflect.deleteProperty(named, 'n1') && !Reflect.deleteProperty(named, 'x') && n1 === 'value of n1'",
     "!Reflect.preventExtensions(named) && Reflect.isExtensible(named)",
     "Reflect.setPrototypeOf(named, parent) && !Reflect.setPrototypeOf(named, {}) && !Reflect.setPrototypeOf(named, null)",
+    // It is on the chain that a look for a circle follows, from its parent and from what stands before it.
+    "!Reflect.setPrototypeOf(parent, named) && !Reflect.setPrototypeOf(parent, proto) && !Reflect.setPrototypeOf(parent, Object.create(named))",
+    "Object.getPrototypeOf(parent) === Object.prototype && typeof other === 'undefined'",
     "!Reflect.set(named, 'n1', 1) && !Reflect.set(named, 'x', 1)",
+    "!Reflect.set(named, Symbol.toStringTag, 'x') && !Reflect.set(named, Symbol.toStringTag, 'x', {})",
+    // A setter after the object runs, with the receiver.
+    "thisOfSetter = 1; parent.seen === globalThis && !Object.prototype.hasOwnProperty.call(globalThis, 'thisOfSetter')",
     // An assignment makes a property of the receiver.
     "n4 = 'set'; globalThis.n5 = 'set'; n4 === 'set' && Object.prototype.hasOwnProperty.call(globalThis, 'n5')",
     "delete globalThis.n4; n4 === 'value of n4'",
@@ -93,7 +102,7 @@ fn the_named_properties_object() {
     let context = js::interop::context(cx);
     let parent = context
         .eval(Source::from_bytes(
-            "var parent = { get thisOfGetter() { return this; } }; parent",
+            "var parent = { get thisOfGetter() { return this; }, set thisOfSetter(_) { parent.seen = this; } }; parent",
         ))
         .expect("the parent")
         .as_object()
@@ -106,7 +115,7 @@ fn the_named_properties_object() {
 
     let context = js::interop::context(cx);
     context
-        .register_global_property(js_string!("named"), named, Attribute::all())
+        .register_global_property(js_string!("named"), named.clone(), Attribute::all())
         .expect("a global takes a property");
     context
         .eval(Source::from_bytes(
@@ -120,4 +129,34 @@ fn the_named_properties_object() {
             .unwrap_or_else(|error| panic!("script failed: {error}\n{check}"));
         assert_eq!(value.as_boolean(), Some(true), "{check}");
     }
+
+    // The host's getter runs in the window's realm, also when another realm asks.
+    let first = context.global_object();
+    drop(realm);
+    let cx = runtime.cx();
+    // SAFETY: the global is rooted before anything else can allocate.
+    rooted!(&in(cx) let other = unsafe {
+        JS_NewGlobalObject(
+            cx,
+            &SIMPLE_GLOBAL_CLASS,
+            ptr::null_mut(),
+            OnNewGlobalHookOption::FireOnNewGlobalHook,
+            &*options,
+        )
+    });
+    let target = NonNull::new(other.get()).expect("a global");
+    let mut realm = AutoRealm::new(cx, target);
+    let context = js::interop::context(&mut realm);
+    for (name, value) in [("named", named), ("first", first.into())] {
+        context
+            .register_global_property(JsString::from(name), value, Attribute::all())
+            .expect("a global takes a property");
+    }
+    let value = context
+        .eval(Source::from_bytes(
+            "named.currentGlobal === first && Object.getOwnPropertyDescriptor(named, 'currentGlobal').value === first \
+             && first !== globalThis && 'currentGlobal' in named && named.n1 === 'value of n1'",
+        ))
+        .expect("the script runs");
+    assert_eq!(value.as_boolean(), Some(true), "asked from another realm");
 }

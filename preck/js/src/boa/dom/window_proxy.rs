@@ -672,7 +672,7 @@ fn cross_origin_fallback(key: &PropertyKey, denied: &JsError) -> JsResult<Proper
 }
 
 /// HTML's `SetImmutablePrototype`: only the prototype that the object has.
-fn set_immutable_prototype(
+pub(super) fn set_immutable_prototype(
     current: Option<JsObject>,
     prototype: Option<JsObject>,
 ) -> JsResult<bool> {
