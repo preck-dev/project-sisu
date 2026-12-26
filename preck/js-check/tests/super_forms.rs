@@ -4,10 +4,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! `super` in the initializer of an instance field reads the parent's prototype, on both engines (issue #1920).
+//! `super` reads the parent's prototype, or its statics, also in the initializer of a field and in private
+//! members, on both engines (issue #1920).
 //!
-//! Boa read the parent itself there, so its statics: `super.m.bind(this)` threw `cannot convert 'null' or
-//! 'undefined' to object`, which a script of a real site met. The fork's topic is `field-super`.
+//! Boa read the parent itself in an instance field, so its statics: `super.m.bind(this)` threw `cannot convert
+//! 'null' or 'undefined' to object`, which a script of a real site met. Private accessors and static private
+//! methods read from `this`. The fork's topics are `field-super` and `private-super`.
 
 use std::ffi::CString;
 
@@ -33,6 +35,17 @@ const CASES: &[&str] = &[
     "new (class extends A { f = (() => eval('super.m()'))(); })().f === 'A.m'",
     // A static field reads the parent's statics.
     "(class extends A { static f = (() => super.s())(); }).f === 'A.s'",
+    // Private accessors and static private methods, in a class that has an `m` of its own.
+    "new (class extends A { m() {} get #p() { return super.m(); } q() { return this.#p; } })().q() \
+        === 'A.m'",
+    "new (class extends A { m() {} set #p(v) { this.v = super.m(); } \
+        q() { this.#p = 0; return this.v; } })().q() === 'A.m'",
+    "(class extends A { static m() {} static get #p() { return super.m(); } \
+        static q() { return this.#p; } }).q() === 'static A.m'",
+    "(class B extends A { static m() {} static set #p(v) { B.v = super.m(); } \
+        static q() { B.#p = 0; return B.v; } }).q() === 'static A.m'",
+    "(class extends A { static m() {} static #n() { return super.m(); } \
+        static q() { return this.#n(); } }).q() === 'static A.m'",
 ];
 
 fn is_true(cx: &mut JSContext, global: HandleObject, code: &str) -> bool {

@@ -277,3 +277,24 @@ fn a_link_error_tells_the_place_of_the_import_in_a_dependency() {
         assert!(!info.message.contains(" at line "), "{}", info.message);
     });
 }
+
+/// The same for a re-export that finds no export. SpiderMonkey's column for `y as z` is that of the
+/// whole specifier, which is also that of `y`, the name asked for.
+#[test]
+fn a_link_error_tells_the_place_of_a_re_export() {
+    in_a_realm(|cx| {
+        let main = compile_module(cx, "import './dep.js';", "test:main", 1).unwrap();
+        let dep = compile_module(cx, "\nexport { y as z } from './c.js';", "test:dep", 1).unwrap();
+        let c = compile_module(cx, "export let x = 1;", "test:c", 1).unwrap();
+        main.set_imported(&main.requests()[0], &dep);
+        dep.set_imported(&dep.requests()[0], &c);
+        assert!(link(cx, &main).is_err());
+        rooted!(&in(cx) let mut value = UndefinedValue());
+        let info = error_info_from_exception_stack(cx, value.handle_mut()).expect("an error");
+        assert_eq!(
+            (info.filename.as_str(), info.line, info.col),
+            ("test:dep", 2, 10)
+        );
+        assert!(!info.message.contains(" at line "), "{}", info.message);
+    });
+}
