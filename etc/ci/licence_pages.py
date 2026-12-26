@@ -768,8 +768,8 @@ def clarify_self_test() -> None:
         return None
 
     assert failure(0, "[WARN] something else") is None
-    assert warning in failure(0, warning)
-    assert "broken" in failure(1, "broken")
+    assert warning in (failure(0, warning) or "")
+    assert "broken" in (failure(1, "broken") or "")
 
 
 def copies_self_test() -> None:
