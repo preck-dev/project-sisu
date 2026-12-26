@@ -18,4 +18,11 @@ if (location.search === "?shadow") {
   document.querySelector("div").attachShadow({ mode: "closed" }).innerHTML = '<iframe name="shadowed"></iframe>';
 }
 </script>
+<script>
+// With ?back=<the asking page's folder>, "kid" is a page of the asking page's own origin.
+if (location.search.startsWith("?back=")) {
+  document.querySelector("iframe[name=kid]").src =
+    decodeURIComponent(location.search.slice(6)) + "cross-origin-child.html?inner";
+}
+</script>
 <script>addEventListener("load", () => parent.postMessage(location.search, "*"));</script>

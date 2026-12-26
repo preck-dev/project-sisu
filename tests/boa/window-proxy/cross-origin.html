@@ -109,6 +109,24 @@ async function look(label, address, oneThread) {
 (async () => {
   await look("another port", otherPort, true);
   await look("another site", otherSite, false);
+
+  // A frame of this origin inside a frame of another site: this thread has its window, so its index gives it.
+  const outer = document.createElement("iframe");
+  const back = encodeURIComponent(location.origin + "/");
+  await load(outer, () => {
+    outer.src = otherSite + "cross-origin-child.html?back=" + back;
+    document.body.appendChild(outer);
+  });
+  attempt("another site: a child frame of this origin by index", () => {
+    const w = outer.contentWindow;
+    const inner = w[0];
+    const at = Object.getOwnPropertyDescriptor(w, "0");
+    return w.length === 2 && inner.location.search === "?inner" && inner.parent === w && inner.top === window &&
+      Reflect.ownKeys(w)[0] === "0" && at.value === inner && at.enumerable && !at.writable &&
+      // The other frame is of neither origin, and this thread has no window for it.
+      refused(() => w[1]);
+  });
+  outer.remove();
   attempt("a Location's own default properties", () => {
     const value = Object.getOwnPropertyDescriptor(location, "valueOf");
     const primitive = Object.getOwnPropertyDescriptor(location, Symbol.toPrimitive);
