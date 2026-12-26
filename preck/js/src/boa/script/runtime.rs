@@ -234,6 +234,9 @@ pub mod rust {
         /// Asks for the script that runs on the thread to be interrupted. May be called from any thread.
         pub fn request_interrupt_callback(&self) {
             self.interrupt.store(true, Ordering::Release);
+            // Running Wasm does not read the flag until the engine's epoch moves.
+            #[cfg(target_pointer_width = "64")]
+            crate::boa::wasm::interrupt();
         }
 
         /// Whether an interrupt was asked for and has not been taken.

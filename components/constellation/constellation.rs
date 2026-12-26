@@ -2058,6 +2058,7 @@ where
             },
             // Close a top level browsing context.
             EmbedderToConstellationMessage::CloseWebView(webview_id) => {
+                info!(target: "preck::window", "{webview_id}: the embedder closes it");
                 self.stop_event_loops_of_closing_webview(webview_id);
                 self.tell_event_loops_of_closed_tab(webview_id);
                 self.fire_beforeunload_in_closed_page(webview_id);
@@ -2554,6 +2555,7 @@ where
             },
             ScriptToConstellationMessage::DiscardTopLevelBrowsingContext => {
                 // The page closes itself: it has fired `beforeunload` before it asked.
+                info!(target: "preck::window", "{webview_id}: the page closes itself");
                 self.handle_close_top_level_browsing_context(webview_id);
             },
             ScriptToConstellationMessage::FireBeforeUnloadInFrames => {

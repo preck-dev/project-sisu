@@ -19,10 +19,10 @@
 //! - [`Hooks`] writes down what the engine tells the host about rejected promises: a promise that is
 //!   rejected with no handler, and a handler that is added to a promise that was rejected
 //!   (HostPromiseRejectionTracker). [`take_rejections`] gives what it wrote for a runtime.
-//! - `NoModules` is the module loader: until milestone 6c it refuses every module, with the exception
-//!   that the host chose ([`refuse_modules_with`]). **A runtime's context must be given a loader:**
-//!   Boa's default one reads the files below the directory that the browser was started in, which a
-//!   page could then `import()`.
+//! - `HostModules` is the module loader: it gives an `import()` and `import.meta` to the host
+//!   ([`set_module_hooks`](super::modules::set_module_hooks)) and loads nothing itself. **A runtime's context
+//!   must be given a loader:** Boa's default one reads the files below the directory that the browser was
+//!   started in, which a page could then `import()`.
 //!
 //! The hooks also ask the host whether script may compile a string (`eval`, `Function`), and what text an object
 //! given to `eval` stands for ([`check_compiled_strings_with`]): `script` sets `JSSecurityCallbacks` for these on
@@ -50,7 +50,7 @@ use boa_engine::job::{
     FinalizationRegistryCleanupJob, GenericJob, Job, JobCallback, JobExecutor, NativeAsyncJob,
     PromiseJob,
 };
-use boa_engine::module::{Module, ModuleLoader, ModuleRequest, Referrer};
+use boa_engine::module::{DynamicImport, Module, ModuleLoader, ModuleRequest, Referrer};
 use boa_engine::object::JsObject;
 use boa_engine::object::builtins::{JsFunction, JsPromise};
 use boa_engine::realm::Realm;
@@ -63,6 +63,7 @@ use boa_gc::{Finalize, Trace};
 use super::context::{JSContext, in_native_function};
 use super::gc::Heap;
 use super::jsapi::{CompilationType, JSObject};
+use super::modules::ModuleHooks;
 use super::object::{object_from_raw, object_to_raw};
 
 /// A job executor: a queue of the jobs that the engine enqueues, run by whoever calls `run_jobs` (the
@@ -183,7 +184,7 @@ impl JobExecutor for Jobs {
                     }
                     job.call(context)?;
                 },
-                // `NoModules` answers at once, so the job ends the first time it is polled.
+                // `HostModules` answers at once, so the job ends the first time it is polled.
                 Queued::Import(job) => {
                     let context = RefCell::new(&mut *context);
                     let polled = pin!(job.call(&context))
@@ -203,37 +204,56 @@ impl JobExecutor for Jobs {
     }
 }
 
-/// The module loader of a runtime until milestone 6c: it loads nothing. An `import()` rejects with what the host's
-/// function throws ([`refuse_modules_with`]), or with a `TypeError` if the host gave none.
-struct NoModules;
+/// The module loader of a runtime. An `import()` goes to the host's [`ModuleHooks`]; without them it rejects with
+/// a `TypeError`. Static imports never come here: the host loads a graph before it links it.
+struct HostModules;
 
-impl ModuleLoader for NoModules {
+impl ModuleLoader for HostModules {
     async fn load_imported_module(
         self: Rc<Self>,
         _referrer: Referrer,
         _request: ModuleRequest,
-        context: &RefCell<&mut Context>,
+        _context: &RefCell<&mut Context>,
     ) -> JsResult<Module> {
-        let mut context = context.borrow_mut();
-        let refuse = context
-            .get_data::<RuntimeJobs>()
-            .and_then(|jobs| jobs.refuse_modules.get());
-        if let Some(refuse) = refuse {
-            in_native_function(&mut context, refuse)?;
-        }
         Err(JsNativeError::typ()
             .with_message("modules are not supported")
             .into())
     }
+
+    fn take_dynamic_import(
+        self: Rc<Self>,
+        referrer: &Referrer,
+        request: &ModuleRequest,
+        import: DynamicImport,
+        context: &mut Context,
+    ) -> Option<DynamicImport> {
+        let Some(hooks) = module_hooks(context) else {
+            return Some(import);
+        };
+        super::modules::offer_import(hooks, referrer, request, import, context)
+    }
+
+    fn init_import_meta(
+        self: Rc<Self>,
+        import_meta: &JsObject,
+        module: &Module,
+        context: &mut Context,
+    ) {
+        if let Some(hooks) = module_hooks(context) {
+            super::modules::fill_import_meta(hooks, import_meta, module, context);
+        }
+    }
 }
 
-/// Has every `import()` of the runtime reject with the exception that `refuse` leaves pending. `refuse` is called
-/// in the realm of the `import()`.
-///
-/// # Panics
-/// If the context is not a [`Runtime`](super::rust::Runtime)'s.
-pub fn refuse_modules_with(cx: &mut JSContext, refuse: fn(&mut JSContext)) {
-    runtime_jobs(cx).refuse_modules.set(Some(refuse));
+fn module_hooks(context: &Context) -> Option<ModuleHooks> {
+    context
+        .get_data::<RuntimeJobs>()
+        .and_then(|jobs| jobs.module_hooks.get())
+}
+
+/// Keeps the host's [`ModuleHooks`] with the runtime.
+pub(super) fn keep_module_hooks(cx: &mut JSContext, hooks: ModuleHooks) {
+    runtime_jobs(cx).module_hooks.set(Some(hooks));
 }
 
 /// What script asks to compile from strings, as SpiderMonkey's `contentSecurityPolicyAllows` is told it.
@@ -761,8 +781,8 @@ pub(crate) fn record_handled(ctx: &mut Context, promise: &JsObject) {
 pub(crate) struct RuntimeJobs {
     pub(crate) jobs: Rc<Jobs>,
     pub(crate) hooks: Rc<Hooks>,
-    /// What throws the exception that an `import()` rejects with ([`refuse_modules_with`]).
-    refuse_modules: Cell<Option<fn(&mut JSContext)>>,
+    /// What the host does for `import()` and `import.meta` ([`ModuleHooks`]).
+    module_hooks: Cell<Option<ModuleHooks>>,
     /// What decides what `eval` and the function constructors compile ([`check_compiled_strings_with`]).
     string_checks: Cell<Option<StringChecks>>,
     /// What the host does before the code of a job runs ([`settings_with`]).
@@ -780,14 +800,14 @@ impl RuntimeJobs {
             .default_time_zone(time_zone)
             .host_hooks(hooks.clone())
             .job_executor(jobs.clone())
-            .module_loader(Rc::new(NoModules))
+            .module_loader(Rc::new(HostModules))
             .build()
             .expect("a context");
         *hooks.first_realm.borrow_mut() = Some(context.realm().clone());
         context.insert_data(RuntimeJobs {
             jobs,
             hooks,
-            refuse_modules: Cell::new(None),
+            module_hooks: Cell::new(None),
             string_checks: Cell::new(None),
             settings: Cell::new(None),
         });

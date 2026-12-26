@@ -464,8 +464,9 @@ impl ModuleTree {
         };
 
         // Steps 4, 5 and 9.
-        *module.base_script.safe_borrow_mut(cx.no_gc()) =
-            Some(Rc::new(BaseScript::new(url.clone(), options)));
+        let base = Rc::new(BaseScript::new(url.clone(), options));
+        record.set_host_data(base.clone());
+        *module.base_script.safe_borrow_mut(cx.no_gc()) = Some(base);
         *module.record.safe_borrow_mut(cx.no_gc()) = Some(record);
         module
     }
@@ -1180,7 +1181,7 @@ pub(crate) fn fetch_inline_module_script(
 }
 
 /// <https://html.spec.whatwg.org/multipage/#fetch-the-descendants-of-and-link-a-module-script>
-fn fetch_the_descendants_and_link_module_script(
+pub(crate) fn fetch_the_descendants_and_link_module_script(
     cx: &mut JSContext,
     global: &GlobalScope,
     module_script: Rc<ModuleTree>,

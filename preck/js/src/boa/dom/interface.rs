@@ -658,7 +658,7 @@ const CONFIGURABLE_ONLY: Attributes = Attributes {
 };
 
 /// Defines `Symbol.toStringTag` of `object`: `name`, not writable, not enumerable, configurable.
-fn define_to_string_tag(cx: &mut JSContext, object: &JsObject, name: &str) {
+pub(crate) fn define_to_string_tag(cx: &mut JSContext, object: &JsObject, name: &str) {
     let descriptor = PropertyDescriptor::builder()
         .value(JsString::from(name))
         .writable(CONFIGURABLE_ONLY.writable)

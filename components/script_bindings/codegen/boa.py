@@ -2294,6 +2294,11 @@ class CGBoaCreateInterfaceObjects(CGThing):
         if interface.isNamespace():
             # The members of a namespace are all static: its table is `STATIC_MEMBERS` (issue 22).
             members = "BindingTables::<D>::STATIC_MEMBERS" if has_static_members(descriptor) else "&[]"
+            on_create = (
+                f"    {descriptor.onCreate}(cx, PrototypeList::Constructor::{MakeNativeName(name)} as u16);\n"
+                if descriptor.onCreate
+                else ""
+            )
             return (
                 f"{head}"
                 "    create_namespace_interface_objects(\n"
@@ -2306,6 +2311,7 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "        },\n"
                 "        global,\n"
                 "    );\n"
+                f"{on_create}"
                 "}\n"
             )
         if interface.isCallback():
@@ -2418,6 +2424,21 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "    }\n"
             )
         static_table = "BindingTables::<D>::STATIC_MEMBERS" if has_static_members(descriptor) else "&[]"
+        if descriptor.legacyNamespace:
+            namespace_name = descriptor.legacyNamespace
+            namespace_path = descriptor.getDescriptor(namespace_name).bindingPath
+            after += (
+                "    rooted!(&in(cx) let mut namespace = ptr::null_mut::<JSObject>());\n"
+                f"    {namespace_path}::GetConstructorObject::<D>(cx, global, namespace.handle_mut());\n"
+                "    js::wasm::define_in_namespace(\n"
+                "        cx,\n"
+                "        global.get(),\n"
+                "        namespace.get(),\n"
+                f'        "{namespace_name}",\n'
+                "        &objects,\n"
+                f'        "{name}",\n'
+                "    );\n"
+            )
         return (
             f"{head}"
             f"{body}"

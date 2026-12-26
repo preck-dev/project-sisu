@@ -137,9 +137,25 @@ impl ToJSValConvertible for RootedPromise {
 /// as long as the TracedPromise is reachable while tracing the GC heap.
 /// TracedPromise must only be stored inside of structs that are traced during a GC
 /// operation (such as reflected DOM objects), as enforced by the `crown` linter.
-#[derive(Clone, MallocSizeOf, JSTraceable)]
+#[derive(MallocSizeOf, JSTraceable)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 pub(crate) struct TracedPromise(#[conditional_malloc_size_of] Rc<Promise>);
+
+/// On SpiderMonkey the clones share one [`Promise`]. On Boa each clone has a `Promise` of its own for the same
+/// JavaScript object: an `Rc` with more than one owner reports nothing to Boa's collector, so the promise would
+/// count as held from outside, and with it the window (issue #1875; `bindings/shared.rs`).
+impl Clone for TracedPromise {
+    fn clone(&self) -> Self {
+        #[cfg(feature = "spidermonkey")]
+        {
+            TracedPromise(self.0.clone())
+        }
+        #[cfg(feature = "boa")]
+        {
+            TracedPromise(self.0.duplicate_unrooted())
+        }
+    }
+}
 
 impl std::cmp::PartialEq for TracedPromise {
     fn eq(&self, other: &Self) -> bool {

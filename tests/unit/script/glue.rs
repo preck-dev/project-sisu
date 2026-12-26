@@ -30,8 +30,7 @@ use layout::LayoutFactoryImpl;
 use net::image_cache::ImageCacheFactoryImpl;
 use pixels::DefaultImageCodec;
 use script::test::real_window::{
-    RealWindow, Target, Thread, enable_offscreen_canvas, let_an_open_pipe_keep_the_page,
-    with_a_script_thread, with_a_window,
+    RealWindow, Target, Thread, enable_offscreen_canvas, with_a_script_thread, with_a_window,
 };
 
 /// Runs `test` in a real `Window` for `about:blank` (see the module's documentation).
@@ -907,8 +906,8 @@ fn an_image_bitmap_is_transferred() {
 #[test]
 fn a_stream_is_transferred() {
     in_a_window(|page| {
-        // A transferred stream is piped to its copy through two ports, and the pipe is still open at the end.
-        let_an_open_pipe_keep_the_page();
+        // A transferred stream is piped to its copy through two ports, and the pipe is still open at the end,
+        // where it must keep nothing (issue #1875).
         page.check(
             "
             const stream = new ReadableStream();
@@ -1039,8 +1038,9 @@ fn platform_objects_are_copied() {
 }
 
 /// A stub that script can reach throws a `NotSupportedError` that names the milestone, and the page goes on (issue
-/// #631, decision D6 of `docs/design/boa-swap/milestone-5.md`): the start of a shared worker. A dedicated
-/// worker starts (issue #1827): `tests/boa/worker/run.py`, the test window has no event loop for one.
+/// #631, decision D6 of `docs/design/boa-swap/milestone-5.md`): the start of a module shared worker. Dedicated
+/// workers and classic shared workers start (issues #1827 and #1887): `tests/boa/worker/run.py` and
+/// `tests/boa/shared-worker/run.py`, the test window has no event loop for one.
 #[test]
 fn a_stub_that_script_can_reach_throws() {
     in_a_window(|page| {
@@ -1056,7 +1056,9 @@ fn a_stub_that_script_can_reach_throws() {
             return true;
             ",
         );
-        page.check("return stops('7', () => new SharedWorker('https://example.org/worker.js'));");
+        page.check(
+            "return stops('7', () => new SharedWorker('https://example.org/worker.js', { type: 'module' }));",
+        );
         // What is checked before the worker would start is still checked.
         page.check(
             "try { new Worker('https://:0:0/'); } catch (error) { return error.name === 'SyntaxError'; }",
@@ -1065,20 +1067,20 @@ fn a_stub_that_script_can_reach_throws() {
     });
 }
 
-/// `import()` rejects with the same error, in the realm of the page (issue #631).
+/// An `import()` that cannot be resolved rejects in the realm of the page, and `import.meta` of an inline module
+/// script is the document's (issue #1820).
 #[test]
 fn an_import_of_a_page_rejects() {
     in_a_window(|page| {
         page.evaluate_on_global(
-            "import('./a.js').then(() => { globalThis.refused = 'loaded'; }, error => { globalThis.refused = error; });",
+            "import('a').then(() => { globalThis.refused = 'loaded'; }, error => { globalThis.refused = error; });",
         )
         .expect("the script runs");
-        page.check(
-            "
-            return refused instanceof DOMException && refused.name === 'NotSupportedError' &&
-                refused.message === 'importing a module is not written for Boa yet (milestone 6c)';
-            ",
+        page.check("return refused instanceof TypeError;");
+        page.run_module_script(
+            "globalThis.meta = [import.meta.url, import.meta.resolve('https://a.test/x')];",
         );
+        page.check("return meta.join() === 'about:blank,https://a.test/x';");
     });
 }
 
@@ -1142,6 +1144,101 @@ fn in_a_thread(test: impl FnOnce(&mut Thread) + Send + 'static) {
         )),
         test,
     );
+}
+
+/// A page that is left with streams that are still busy keeps nothing (issue #1875). What the streams' handlers
+/// share holds promises, values and objects of the page, and each of these would keep its window: nothing of the
+/// page is alive after the collection with which its thread ends. (A left page stays while its thread runs, with
+/// streams or without: issue #1889.)
+#[test]
+fn a_left_page_with_open_streams_is_freed() {
+    const PAGES: &[(&str, &str)] = &[
+        (
+            "an open pipe",
+            "new ReadableStream().pipeTo(new WritableStream());",
+        ),
+        (
+            "a write that does not end",
+            "new ReadableStream({ start(c) { c.enqueue({}); } })
+                .pipeTo(new WritableStream({ write() { return new Promise(() => {}); } }));",
+        ),
+        (
+            "an abort of the sink that does not end",
+            "new ReadableStream({ start(c) { c.error({}); } })
+                .pipeTo(new WritableStream({ abort() { return new Promise(() => {}); } }))
+                .catch(() => {});",
+        ),
+        (
+            "a pipe with a signal",
+            "new ReadableStream().pipeTo(new WritableStream(), { signal: new AbortController().signal });",
+        ),
+        ("a transform stream", "new TransformStream();"),
+        (
+            "a pipe through a transform",
+            "new ReadableStream().pipeThrough(new TransformStream());",
+        ),
+        ("a tee", "new ReadableStream().tee();"),
+        ("a byte tee", "new ReadableStream({ type: 'bytes' }).tee();"),
+        // The window holds the branches, as a page does that goes on to use the other one.
+        (
+            "a tee with one branch cancelled",
+            "window.kept = new ReadableStream().tee(); kept[0].cancel({});",
+        ),
+        (
+            "a byte tee with one branch cancelled",
+            "window.kept = new ReadableStream({ type: 'bytes' }).tee(); kept[0].cancel({});",
+        ),
+        (
+            "a transferred readable stream",
+            "const stream = new ReadableStream();
+            window.kept = structuredClone(stream, { transfer: [stream] });",
+        ),
+        (
+            "a transferred writable stream",
+            "const stream = new WritableStream();
+            window.kept = structuredClone(stream, { transfer: [stream] });",
+        ),
+        (
+            "a transferred transform stream",
+            "const stream = new TransformStream();
+            window.kept = structuredClone(stream, { transfer: [stream] });",
+        ),
+        (
+            "a pipe aborted while a write does not end",
+            "const controller = new AbortController();
+            window.kept = new Promise(() => {});
+            new ReadableStream({ start(c) { c.enqueue({}); } })
+                .pipeTo(
+                    new WritableStream({
+                        // The abort comes while the write is on its way.
+                        write() { queueMicrotask(() => controller.abort({})); return kept; },
+                    }),
+                    { signal: controller.signal },
+                );",
+        ),
+    ];
+    let mut kept = Vec::new();
+    // Each page in a thread of its own, whose end fails if a DOM object is left.
+    for &(name, script) in PAGES {
+        let run = std::panic::catch_unwind(move || {
+            in_a_thread(move |thread| {
+                let page = thread.load_about_blank();
+                thread.with_window(page, |window| {
+                    // As the browser runs a script: with an entry on the settings stack, so that no microtask
+                    // runs in the middle of it.
+                    window.evaluate_on_global(script).expect("the script runs");
+                    window.collect();
+                });
+                thread.run_tasks();
+                thread.exit(page);
+                thread.run_tasks();
+            });
+        });
+        if run.is_err() {
+            kept.push(name);
+        }
+    }
+    assert!(kept.is_empty(), "left pages that are not freed: {kept:#?}");
 }
 
 /// The callback of a `FinalizationRegistry` runs after a collection, in a task of the page (issue #705).

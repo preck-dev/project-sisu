@@ -286,6 +286,14 @@ struct ParseError {
 }
 
 impl CompiledScript {
+    /// Keeps `data` with the script, for [`ModuleHooks`](super::modules::ModuleHooks): an `import()` of its code
+    /// is told it. It holds nothing of the collector's. A script that was not parsed runs no code.
+    pub fn set_host_data(&self, data: std::rc::Rc<dyn std::any::Any>) {
+        if let Ok(script) = &self.0 {
+            script.set_host_data(data);
+        }
+    }
+
     /// The message and the place of the parse error, or `None` if the script was parsed. The place is here
     /// because a `SyntaxError` of Boa's parser does not carry it.
     #[must_use]

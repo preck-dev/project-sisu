@@ -4,21 +4,27 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! `import()` on Boa before modules are ported (issue #631, decision D6 of
-//! `docs/design/boa-swap/milestone-5.md`): it rejects, it ends no process, and it reads no file.
+//! `import()` and `import.meta` on Boa (issues #631 and #1820): the host's `ModuleHooks` are asked, and without
+//! them an `import()` rejects, ends no process and reads no file.
 //!
 //! Every test runs on a thread of its own with a runtime, so with the feature `gc-stress` every allocation
 //! collects as well. Boa only.
 
 #![cfg(all(feature = "boa", target_pointer_width = "64"))]
 
+use std::any::Any;
 use std::ptr;
+use std::rc::Rc;
 
 use js::context::JSContext;
 use js::dom::testing;
-use js::jobs::{refuse_modules_with, run_jobs};
+use js::jobs::run_jobs;
 use js::jsapi::OnNewGlobalHookOption;
-use js::jsval::UndefinedValue;
+use js::jsval::{Int32Value, UndefinedValue};
+use js::modules::{
+    DynamicImport, Evaluation, ModuleHooks, RequestedModule, compile_module, evaluate, link,
+    set_module_hooks,
+};
 use js::realm::AutoRealm;
 use js::rooted;
 use js::rust::wrappers2::JS_NewGlobalObject;
@@ -101,23 +107,94 @@ fn an_import_rejects_and_reads_no_file() {
     });
 }
 
+fn no_url(_: Option<Rc<dyn Any>>) -> String {
+    String::from("test:module")
+}
+
+/// The data of the referrer, a `&str`, is put before the specifier. A specifier `no` is not resolved.
+fn resolve(cx: &mut JSContext, data: Option<Rc<dyn Any>>, specifier: String) -> Option<String> {
+    if specifier == "no" {
+        js::error::throw_range_error(cx, c"no such specifier");
+        return None;
+    }
+    let data = data.and_then(|data| data.downcast_ref::<&str>().copied());
+    Some(format!("{}/{specifier}", data.unwrap_or("?")))
+}
+
+/// Ends each `import()` at once: `./no` is refused, another specifier gets a module that exports what was asked.
+fn import(
+    cx: &mut JSContext,
+    data: Option<Rc<dyn Any>>,
+    request: RequestedModule,
+    import: DynamicImport,
+) {
+    let data = data.and_then(|data| data.downcast_ref::<&str>().copied());
+    let asked = format!(
+        "{} {} {:?} {}",
+        data.unwrap_or("?"),
+        request.specifier,
+        request.module_type,
+        request.unsupported_attribute
+    );
+    if request.specifier == "./no" {
+        rooted!(&in(cx) let reason = Int32Value(7));
+        return import.reject(cx, reason.handle());
+    }
+    let source = format!("export const asked = '{}';", asked.replace('\'', ""));
+    let module = compile_module(cx, &source, "test:imported", 1).expect("the module parses");
+    import.finish(cx, &module);
+}
+
+const HOOKS: ModuleHooks = ModuleHooks {
+    import,
+    url: no_url,
+    resolve,
+};
+
 #[test]
-fn an_import_rejects_with_what_the_host_throws() {
+fn the_host_ends_an_import_of_a_script() {
     in_a_realm(|cx| {
-        refuse_modules_with(cx, |cx| {
-            js::error::throw_range_error(cx, c"the host's own");
-        });
-        run(cx, IMPORT);
+        set_module_hooks(cx, HOOKS);
+        let script = compile_script(
+            cx,
+            "import('./a', { with: { type: 'json' } }).then(m => { globalThis.got = m.asked; }); \
+             import('./b', { with: { other: 'x' } }).then(m => { globalThis.other = m.asked; }); \
+             import('./no').catch(error => { globalThis.refused = error; });",
+            "test.js",
+            1,
+        );
+        script.set_host_data(Rc::new("script"));
+        execute_script(cx, &script, None).expect("the script runs");
+        assert!(run_jobs(cx));
+        assert!(is_true(cx, r#"got === 'script ./a Some("json") false'"#));
+        assert!(is_true(cx, "other === 'script ./b None true'"));
+        assert!(is_true(cx, "refused === 7"));
+    });
+}
+
+#[test]
+fn import_meta_and_the_import_of_a_module() {
+    in_a_realm(|cx| {
+        set_module_hooks(cx, HOOKS);
+        let module = compile_module(
+            cx,
+            "globalThis.url = import.meta.url; \
+             globalThis.resolved = import.meta.resolve(5); \
+             try { import.meta.resolve('no'); } catch (error) { globalThis.thrown = error.name; } \
+             import('./c').then(m => { globalThis.got = m.asked; });",
+            "test:module",
+            1,
+        )
+        .expect("the module parses");
+        module.set_host_data(Rc::new("module"));
+        assert!(link(cx, &module).is_ok());
+        assert!(matches!(evaluate(cx, &module), Evaluation::Done));
         assert!(run_jobs(cx));
         assert!(is_true(
             cx,
-            "outcome instanceof RangeError && outcome.message === `the host's own`"
+            "url === 'test:module' && resolved === 'module/5'"
         ));
-        // The jobs after it run, and a second import is refused too.
-        run(cx, "globalThis.after = 0;");
-        run(cx, IMPORT);
-        run(cx, "Promise.resolve().then(() => { after = 1; });");
-        assert!(run_jobs(cx));
-        assert!(is_true(cx, "after === 1 && outcome instanceof RangeError"));
+        assert!(is_true(cx, "thrown === 'RangeError'"));
+        assert!(is_true(cx, "got === 'module ./c None false'"));
     });
 }

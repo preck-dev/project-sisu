@@ -10,14 +10,23 @@
 //! [`jobs`](super::jobs) runs none that waits: it asks a record for its [`requests`](CompiledModule::requests),
 //! gives each the record that stands for it ([`set_imported`](CompiledModule::set_imported)), and then calls
 //! [`link`] and [`evaluate`].
+//!
+//! An `import()` and `import.meta` come to the host through [`ModuleHooks`]. The host finds the script that asks
+//! by the data that it gave the record ([`CompiledModule::set_host_data`],
+//! [`CompiledScript::set_host_data`](super::rust::CompiledScript::set_host_data)).
 
-use boa_engine::module::{Module, ModuleRequest};
+use std::any::Any;
+use std::rc::Rc;
+
+use boa_engine::module::{Module, ModuleRequest, Referrer};
 use boa_engine::object::builtins::JsPromise;
-use boa_engine::{JsError, JsNativeError, JsValue, NativeFunction};
+use boa_engine::object::{FunctionObjectBuilder, JsObject};
+use boa_engine::{Context, JsError, JsNativeError, JsString, JsValue, NativeFunction, js_string};
 use boa_gc::{Finalize, Trace};
 
-use super::context::JSContext;
+use super::context::{JSContext, in_native_function};
 use super::jsapi::JSObject;
+use super::rust::HandleValue;
 
 /// A module record. A holder that is on the collector's heap traces it, as with
 /// [`CompiledScript`](super::rust::CompiledScript).
@@ -29,7 +38,27 @@ pub struct RequestedModule {
     pub specifier: String,
     /// The `type` import attribute, if there is one.
     pub module_type: Option<String>,
+    /// Whether it has an import attribute other than `type`. No record's request has one ([`compile_module`]
+    /// refuses it); that of an `import()` may.
+    pub unsupported_attribute: bool,
     request: ModuleRequest,
+}
+
+impl RequestedModule {
+    fn new(request: &ModuleRequest) -> Self {
+        RequestedModule {
+            specifier: request.specifier().to_std_string_lossy(),
+            module_type: request
+                .get_attribute("type")
+                .map(|value| value.to_std_string_lossy()),
+            unsupported_attribute: has_unsupported_attribute(request),
+            request: request.clone(),
+        }
+    }
+}
+
+fn has_unsupported_attribute(request: &ModuleRequest) -> bool {
+    request.attributes().iter().any(|a| *a.key() != "type")
 }
 
 /// ParseModule, for the current realm. `filename` and `first_line` are as for
@@ -63,7 +92,7 @@ pub fn compile_module(
     let unsupported = module
         .requested_modules()
         .iter()
-        .any(|request| request.attributes().iter().any(|a| *a.key() != "type"));
+        .any(has_unsupported_attribute);
     if unsupported {
         cx.set_pending(
             JsNativeError::syntax()
@@ -82,14 +111,13 @@ impl CompiledModule {
         self.0
             .requested_modules()
             .iter()
-            .map(|request| RequestedModule {
-                specifier: request.specifier().to_std_string_lossy(),
-                module_type: request
-                    .get_attribute("type")
-                    .map(|value| value.to_std_string_lossy()),
-                request: request.clone(),
-            })
+            .map(RequestedModule::new)
             .collect()
+    }
+
+    /// Keeps `data` with the record, for [`ModuleHooks`]. It holds nothing of the collector's.
+    pub fn set_host_data(&self, data: Rc<dyn Any>) {
+        self.0.set_host_data(data);
     }
 
     /// Records `module` as what `request`, one of [`requests`](Self::requests), stands for.
@@ -152,4 +180,120 @@ fn handle(cx: &mut JSContext, promise: &JsPromise) {
         .to_js_function(context.realm());
     // What the page's code throws here is dropped: the caller reports the error of the evaluation.
     let _ = promise.catch(nothing, context);
+}
+
+/// What the host keeps on a script or module, if it was given any.
+pub type HostData = Option<Rc<dyn Any>>;
+
+/// What the host does for `import()` and `import.meta`. The data is that of the script or module that asks.
+#[derive(Clone, Copy)]
+pub struct ModuleHooks {
+    /// Loads what an `import()` asks for, and ends it with [`DynamicImport::finish`] or
+    /// [`DynamicImport::reject`], at once or later. Called in the realm of the `import()`.
+    pub import: fn(&mut JSContext, HostData, RequestedModule, DynamicImport),
+    /// `import.meta.url`.
+    pub url: fn(HostData) -> String,
+    /// `import.meta.resolve(specifier)`: `None` with an exception pending.
+    pub resolve: fn(&mut JSContext, HostData, String) -> Option<String>,
+}
+
+/// Gives the runtime of `cx` its [`ModuleHooks`].
+///
+/// # Panics
+/// If the context is not a [`Runtime`](super::rust::Runtime)'s.
+pub fn set_module_hooks(cx: &mut JSContext, hooks: ModuleHooks) {
+    super::jobs::keep_module_hooks(cx, hooks);
+}
+
+/// An `import()` that waits for the host. A holder that is on the collector's heap traces it. One that is dropped
+/// leaves its promise pending.
+#[derive(Finalize, Trace)]
+pub struct DynamicImport(
+    /// `None` once it has ended. An `Option`, because a type that traces has a `Drop` of its own: nothing can be
+    /// moved out of it.
+    Option<boa_engine::module::DynamicImport>,
+);
+
+impl DynamicImport {
+    /// Links and evaluates `module`, whose graph the host has loaded, and fulfils the promise with its namespace;
+    /// what linking or evaluating throws rejects it.
+    pub fn finish(mut self, cx: &mut JSContext, module: &CompiledModule) {
+        if let Some(import) = self.0.take() {
+            // An error here is the engine's own, and there is nobody to give it to.
+            let _ = import.finish(Ok(module.0.clone()), &mut cx.state().ctx);
+        }
+    }
+
+    /// Rejects the promise with `reason`.
+    pub fn reject(mut self, cx: &mut JSContext, reason: HandleValue) {
+        // SAFETY: the handle holds a live value.
+        let value = unsafe { super::value::from_jsval(reason.get()) };
+        if let Some(import) = self.0.take() {
+            let _ = import.finish(Err(JsError::from_opaque(value)), &mut cx.state().ctx);
+        }
+    }
+}
+
+/// Gives an `import()` to the host. Gives it back if the host's function could not be called.
+pub(super) fn offer_import(
+    hooks: ModuleHooks,
+    referrer: &Referrer,
+    request: &ModuleRequest,
+    import: boa_engine::module::DynamicImport,
+    context: &mut Context,
+) -> Option<boa_engine::module::DynamicImport> {
+    let data = match referrer {
+        Referrer::Module(module) => module.host_data(),
+        Referrer::Script(script) => script.host_data(),
+        Referrer::Realm(_) => None,
+    };
+    let request = RequestedModule::new(request);
+    let mut import = Some(import);
+    // The host's function leaves no exception pending: it rejects the promise.
+    let _ = in_native_function(context, |cx| {
+        if let Some(import) = import.take() {
+            (hooks.import)(cx, data, request, DynamicImport(Some(import)));
+        }
+    });
+    import
+}
+
+/// What `import.meta.resolve` of one module keeps.
+#[derive(Finalize, Trace)]
+struct Resolver {
+    #[unsafe_ignore_trace]
+    data: Option<Rc<dyn Any>>,
+    #[unsafe_ignore_trace]
+    hooks: ModuleHooks,
+}
+
+/// <https://html.spec.whatwg.org/multipage/#hostgetimportmetaproperties>: `url` and `resolve`.
+pub(super) fn fill_import_meta(
+    hooks: ModuleHooks,
+    import_meta: &JsObject,
+    module: &Module,
+    context: &mut Context,
+) {
+    let data = module.host_data();
+    let url = JsString::from((hooks.url)(data.clone()).as_str());
+    let resolve = NativeFunction::from_copy_closure_with_captures(
+        |_, args, resolver: &Resolver, context| {
+            let specifier = args.first().cloned().unwrap_or_default();
+            let specifier = specifier.to_string(context)?.to_std_string_lossy();
+            let url = in_native_function(context, |cx| {
+                (resolver.hooks.resolve)(cx, resolver.data.clone(), specifier)
+            })?;
+            Ok(url.map_or_else(JsValue::undefined, |url| {
+                JsString::from(url.as_str()).into()
+            }))
+        },
+        Resolver { data, hooks },
+    );
+    let resolve = FunctionObjectBuilder::new(context.realm(), resolve)
+        .name(js_string!("resolve"))
+        .length(1)
+        .build();
+    // The object is new and has no prototype: neither definition can fail.
+    let _ = import_meta.create_data_property(js_string!("url"), url, context);
+    let _ = import_meta.create_data_property(js_string!("resolve"), resolve, context);
 }

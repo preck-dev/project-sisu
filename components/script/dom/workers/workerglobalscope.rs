@@ -362,7 +362,7 @@ impl Drop for DropRuntimeOnDrop<'_> {
 }
 
 /// Boa: frees the heap of a worker's thread in order, and says how many DOM objects a collection
-/// could not free (`tests/boa/worker/run.py` reads the line).
+/// could not free (`tests/boa/worker/run.py` and `tests/boa/shared-worker/run.py` read the line).
 ///
 /// # Safety
 ///
@@ -1554,7 +1554,8 @@ pub(crate) fn add_interrupt_callback(_cx: &mut JSContext) {}
 /// What asks on Boa before it makes a thread for a worker that is not written yet: `new SharedWorker()`
 /// (issue #1887), `ServiceWorkerContainer.register()` and `CSS.paintWorklet` (whose worklet has threads with a
 /// global of their own, like a worker). **A stub marked `7`,** which is always an error (decisions D6 and D8 of
-/// `docs/design/boa-swap/milestone-5.md`). A dedicated worker, classic or module, starts and does not ask.
+/// `docs/design/boa-swap/milestone-5.md`). A dedicated worker, classic or module, and a classic shared worker start
+/// and do not ask.
 #[cfg(not(feature = "spidermonkey"))]
 pub(crate) fn check_that_workers_start() -> ErrorResult {
     Err(Error::NotSupported(Some(

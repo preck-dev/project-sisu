@@ -125,14 +125,48 @@ In the last four nothing panicked: the test runner writes `CRASH` when the brows
 | `_mozilla/mozilla/promise.html` | 0.3 | 10.2, with no output at all | 4 |
 | `WebCryptoAPI/algorithm-discards-context.https.window.html` | 0.4 | 10.3 | 12 |
 
-The last one is a fault of its own: its output says `invalid scope analysis: duplicate lexical declaration`, as in no other test of the run. Whether the others are slow or stand still was not looked at.
+The last one is a fault of its own: its output says `invalid scope analysis: duplicate lexical declaration`, as in no other test of the run. The others were looked at one by one:
+
+### Slow, or standing still
+
+Measured for [#1893](https://github.com/preck-dev/project-sisu/issues/1893) on 26 December, each test alone, with five or ten times its limit. "Optimised" is a release build without link-time optimisation; its figures are all from one machine. The debug builds ran on GitHub's machines.
+
+| Test | Build | Seconds on SpiderMonkey's build | On Boa's | What it is |
+| --- | --- | ---: | ---: | --- |
+| `big-br-body`, `big-gzip-body`, `big-zstd-body` | optimised | 0.5, 0.5, 0.7 | 12.7, 13.0, 11.8 before; **1.1, 1.2, 1.0** now | Slow, mended (below) |
+| `multisample-corruption` | optimised | 4.3 | not done after 60 | Slow |
+| `out-of-bounds-uniform-array-access` | optimised | 12.2 | not done after 55 | Slow |
+| `vertex-id-large-count` | optimised | 2.1 | 43.9 | Slow |
+| `shader-uniform-packing-restrictions` | optimised | 4.6 | 20.1 | Slow |
+| `draw-static-webgl-to-multiple-canvas-test` | optimised | 0.4 | 23.8 | Slow |
+| `draw-webgl-to-canvas-test` | optimised | 0.4 | 19.9 | Slow |
+| `glsl-function-texture2dprojlod` | optimised | 0.4 | 27.8 | Slow |
+| `gl-object-get-calls` | optimised | 2.0 | 4.8 | Slow |
+| `uniform-default-values` | optimised | 0.8 | 36.5 | Slow |
+| `encodeInto-tail-unmodified.any.html` | debug | 0.7 | 12.3 | Slow: its subtest passes, but its limit is 10 seconds. Where the time goes was not measured |
+| `has-complexity` | debug | 8 | 24.9 | Slow; where the time goes was not measured |
+| `sandbox-inherited-from-required-csp` | debug | 0.4 | does not end | Stands still: two frames of another origin may not call `parent.postMessage`, so the message that the test waits for never comes ([#1821](https://github.com/preck-dev/project-sisu/issues/1821)) |
+| `promise.html` | debug | 0.3 | does not end | Stands still: the test's own interface, `TestBinding`, rejects a promise that the page's script made, and our layer over Boa settles only promises that the browser made ([#1923](https://github.com/preck-dev/project-sisu/issues/1923)) |
+
+**The large bodies.** A byte stream moves its reader's buffer to a new `ArrayBuffer` at every read. Our Boa reported the moved bytes to the garbage collector as new memory, so with a buffer above 16 MiB each move ran a whole collection. Bytes that only move are no longer reported. A body of 27 MB, read with a `byob` reader in 3,296 reads, took 10.6 seconds in an optimised build and takes 0.3; SpiderMonkey's build takes 0.12.
+
+**Seven of the nine WebGL tests** go through every pixel of a picture in a loop of script. In the samples of the optimised build the script thread was at 91 to 100 %, in Boa's interpreter, and the WebGL thread at 10 % or less. That is the speed of the interpreter ([#561](https://github.com/preck-dev/project-sisu/issues/561)).
+
+**Why the other two are slow was not measured,** and they are no measure of the interpreter:
+
+- `shader-uniform-packing-restrictions` builds many small shader programs. The script thread was busy, but each of the four samples found it somewhere else: waiting for the WebGL thread to create a shader, translating a shader, adding an element to the page, replacing text in a string.
+- `gl-object-get-calls` asks WebGL for the values of its objects and reads no pixels. Only the debug build was sampled, because the optimised one was done too soon. The script thread was in the layer between script and the browser's WebGL methods, and the constellation's thread was at 30 and 70 %.
+
+**For the three WebGL tests in the list of five, `CRASH` means slow.** While their script runs, the page cannot answer the test runner. With the longer limit they end as `OK` or `TIMEOUT`. `has-complexity` is slow too: alone, with its ordinary limit, it ended as `CRASH`.
+
+**`sandbox-inherited-from-required-csp` is not slow.** Alone it ended as `TIMEOUT`, with its ordinary limit and with the longer one. Why it ended as `CRASH` in the whole run is not known.
 
 ## 4. What this does not say
 
-1. **One run of each build.** Tests that time out can differ from run to run, and the four without an answer were not repeated.
+1. **The whole run was made once for each build.** Tests that time out can differ from run to run. Only the tests in the table under "Slow, or standing still" were run again for this page.
 2. **A test that gets its missing part may fail for another reason afterwards.** Only the next run shows it.
 3. **Reference tests without script are left out.** They have the same status on both builds ([`reftests-on-boa.md`](reftests-on-boa.md)).
-4. **Linux only,** and debug builds, in which Boa itself is optimised.
+4. **Linux only.** The whole run used debug builds, in which Boa itself is optimised. The table under "Slow, or standing still" names the build in each row.
 
 ## 5. How to repeat it
 

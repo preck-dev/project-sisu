@@ -514,9 +514,12 @@ impl GlobalScope {
         if options.contains(ScriptOptions::MutedErrors) {
             js::rust::mute_rejections_of(cx, url.as_str());
         }
+        let base = Rc::new(BaseScript::new(url, fetch_options));
+        // What an `import()` of this script resolves against.
+        compiled.set_host_data(base.clone());
         RootedTraceableBox::new(ClassicScript {
             compiled,
-            base: Rc::new(BaseScript::new(url, fetch_options)),
+            base,
             options,
         })
     }

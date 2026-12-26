@@ -48,6 +48,12 @@ def main() -> None:
     from codegen import CGBindingRoot, CGConcreteBindingRoot
     from configuration import Configuration
 
+    # What a `skip-unless ENGINE_BOA` of a .webidl file asks. It is the engine that the glue is
+    # written for, and not the Cargo feature: with both engines' features on, SpiderMonkey wins.
+    os.environ.pop("ENGINE_BOA", None)
+    if args.engine == "boa":
+        os.environ["ENGINE_BOA"] = "1"
+
     parser = WebIDL.Parser(make_dir(os.path.join(out_dir, "cache")))
     webidls = [name for name in os.listdir(webidls_dir) if name.endswith(".webidl")]
     if args.sort_webidls:

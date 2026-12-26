@@ -16,6 +16,7 @@ use script_bindings::reflector::{Reflector, reflect_dom_object};
 use crate::dom::bindings::error::Error;
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
+use crate::dom::bindings::shared::Shared;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::promise::{Promise, RootedPromise, TracedPromise};
 use crate::dom::stream::defaultteereadrequest::DefaultTeeReadRequest;
@@ -47,9 +48,9 @@ pub(crate) struct DefaultTeeUnderlyingSource {
     #[conditional_malloc_size_of]
     clone_for_branch_2: Rc<Cell<bool>>,
     #[ignore_malloc_size_of = "mozjs"]
-    reason_1: Rc<Heap<Value>>,
+    reason_1: Shared<Heap<Value>>,
     #[ignore_malloc_size_of = "mozjs"]
-    reason_2: Rc<Heap<Value>>,
+    reason_2: Shared<Heap<Value>>,
     cancel_promise: TracedPromise,
     tee_cancel_algorithm: DefaultTeeCancelAlgorithm,
 }
@@ -66,8 +67,8 @@ impl DefaultTeeUnderlyingSource {
         canceled_1: Rc<Cell<bool>>,
         canceled_2: Rc<Cell<bool>>,
         clone_for_branch_2: Rc<Cell<bool>>,
-        reason_1: Rc<Heap<Value>>,
-        reason_2: Rc<Heap<Value>>,
+        reason_1: Shared<Heap<Value>>,
+        reason_2: Shared<Heap<Value>>,
         cancel_promise: &RootedPromise,
         tee_cancel_algorithm: DefaultTeeCancelAlgorithm,
     ) -> DomRoot<DefaultTeeUnderlyingSource> {
