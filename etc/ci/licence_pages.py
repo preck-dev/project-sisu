@@ -32,6 +32,7 @@ See docs/checks.md, "Dependencies", and docs/building.md.
 import argparse
 import contextlib
 import difflib
+import hashlib
 import html
 import io
 import json
@@ -39,7 +40,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,6 +50,8 @@ CARGO_ABOUT_VERSION = "0.9.3"
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = "etc/about.hbs"
 CONFIG = "about.toml"
+# What about.toml has in front of the path of a copy of a licence file that the repository holds.
+REPOSITORY = "{repository}"
 
 # What `etc/about.hbs` has where the tag or commit of the build belongs (issue #188), and what the
 # pages that are checked in say there. A release build puts its tag in place of the second
@@ -250,48 +252,62 @@ class Failure(Exception):
     pass
 
 
-# What cargo-about 0.9.3 says when it cannot use an entry of about.toml, most often because it could not
-# download the licence file from the package's repository (issue #1297). It is only a warning, also with
-# `--fail`: the exit code is 0 and the page shows the licence's standard wording, without the notice.
+# What cargo-about 0.9.3 says when it cannot use an entry of about.toml (a licence file that is missing or
+# does not have the checksum). It is only a warning, also with `--fail`: the exit code is 0 and the page
+# shows the licence's standard wording, without the notice.
 CLARIFY_FAILED = "failed to validate all files specified in clarification"
 
-# The seconds to wait before each further attempt.
-RETRY_PAUSES = [10, 30, 90]
+
+def run_clarified(command: list, run: Callable = subprocess.run) -> None:
+    """Run `cargo about generate`, and fail if it says that it could not use an entry of about.toml."""
+    done = run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    if done.returncode != 0:
+        raise Failure(f"cargo about failed (exit {done.returncode}):\n{done.stdout[-2000:]}{done.stderr[-4000:]}")
+    warnings = "\n".join(line for line in done.stderr.splitlines() if CLARIFY_FAILED in line)
+    if warnings:
+        raise Failure(f"cargo about could not use an entry of about.toml:\n{warnings}")
 
 
-def run_until_clarified(command: list, run: Callable = subprocess.run, sleep: Callable = time.sleep) -> None:
-    """Run `cargo about generate`, and again while it says that it could not use an entry of about.toml."""
-    for pause in [*RETRY_PAUSES, None]:
-        done = run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-        if done.returncode != 0:
-            raise Failure(f"cargo about failed (exit {done.returncode}):\n{done.stdout}{done.stderr}")
-        warnings = "\n".join(line for line in done.stderr.splitlines() if CLARIFY_FAILED in line)
-        if not warnings:
-            return
-        if pause is None:
-            raise Failure(
-                f"cargo about could not use an entry of about.toml in {len(RETRY_PAUSES) + 1} attempts, so the page "
-                f"would lack a copyright notice. A download failed, or the file is not the one of the checksum:\n"
-                f"{warnings}"
-            )
-        print(f"cargo about could not use an entry of about.toml; again in {pause} s:\n{warnings}", file=sys.stderr)
-        sleep(pause)
+def check_copies(root: Path = ROOT) -> None:
+    """Every copy of a licence file that about.toml names is there and has the checksum beside it."""
+    import tomllib
+
+    config = tomllib.loads((root / CONFIG).read_text(encoding="utf-8"))
+    for name, entry in config.items():
+        if not isinstance(entry, dict):
+            continue
+        for file in entry.get("clarify", {}).get("files", []):
+            if not file["path"].startswith(REPOSITORY + "/"):
+                continue
+            path = file["path"].removeprefix(REPOSITORY + "/")
+            copy = root / path
+            found = hashlib.sha256(copy.read_bytes()).hexdigest() if copy.is_file() else "no file"
+            if found != file["checksum"]:
+                raise Failure(
+                    f"{path}, the copy of a licence file for {name}, is missing or changed: about.toml has the "
+                    f'checksum {file["checksum"]}, found: {found}. See docs/checks.md, "Licence pages".'
+                )
 
 
 def run_cargo_about(manifest: str, features: str, default_features: bool = True) -> str:
     """The page that cargo-about writes for one program, as text."""
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "page.html"
+        config = Path(tmp) / CONFIG
+        settings = (ROOT / CONFIG).read_text(encoding="utf-8")
+        config.write_text(settings.replace(REPOSITORY, ROOT.as_posix()), encoding="utf-8")
         command = [
             "cargo",
             "about",
             "generate",
             "--locked",
+            # No licence file is downloaded (issue #1950), and no crate: Cargo's cache holds them.
+            "--offline",
             "--fail",
             "--manifest-path",
             manifest,
             "--config",
-            CONFIG,
+            str(config),
             "--output-file",
             str(out),
         ]
@@ -300,7 +316,7 @@ def run_cargo_about(manifest: str, features: str, default_features: bool = True)
         if features:
             command += ["--features", features]
         command.append(TEMPLATE)
-        run_until_clarified(command)
+        run_clarified(command)
         return out.read_text(encoding="utf-8")
 
 
@@ -560,6 +576,7 @@ def check_pins() -> list:
 
 def check() -> int:
     check_version()
+    check_copies()
     problems = check_pins()
     for page in PAGES:
         print(f"{page.program}: generating the page for {page.manifest}")
@@ -605,6 +622,7 @@ def check() -> int:
 
 def write() -> int:
     check_version()
+    check_copies()
     for page in PAGES:
         text = generate(page.manifest, page.features)
         problems = mistakes_in(page.program, text, **expectations(page))
@@ -627,6 +645,7 @@ def variant_page(variant: Variant) -> tuple:
 
 def write_boa() -> int:
     check_version()
+    check_copies()
     text, problems = variant_page(BOA_WINDOW)
     problems = check_pins() + problems
     if problems:
@@ -733,40 +752,48 @@ def self_test() -> int:
     assert LEAD + CHECKED_IN_REF + "." not in sample
     assert check_pins() == [], check_pins()
     notice_self_test()
-    retry_self_test()
+    clarify_self_test()
+    copies_self_test()
     print("licence_pages.py self-test: ok")
     return 0
 
 
-def retry_self_test() -> None:
-    """The further attempts of run_until_clarified, with a made-up cargo-about (issue #1297)."""
-    warning = f"2026-01-01T00:00:00Z [WARN] {CLARIFY_FAILED} for crate pkg 1.0.0: failed to send request"
+def clarify_self_test() -> None:
+    """run_clarified, with a made-up cargo-about."""
+    warning = f"2026-01-01T00:00:00Z [WARN] {CLARIFY_FAILED} for crate pkg 1.0.0: checksum mismatch"
 
-    def attempts(*results: tuple) -> tuple:
-        """The failure (or None), the number of runs and the pauses, for these (exit code, stderr)."""
-        left = list(results)
-        pauses: list = []
-
-        def run(command, **_):
-            code, stderr = left.pop(0)
-            return subprocess.CompletedProcess(command, code, "", stderr)
-
+    def failure(code: int, stderr: str) -> str | None:
         try:
-            # What it prints between the attempts is made up too, and would mislead a reader of the log.
-            with contextlib.redirect_stderr(io.StringIO()):
-                run_until_clarified([], run, pauses.append)
-        except Failure as failure:
-            return str(failure), len(results) - len(left), pauses
-        return None, len(results) - len(left), pauses
+            run_clarified([], lambda command, **_: subprocess.CompletedProcess(command, code, "", stderr))
+        except Failure as raised:
+            return str(raised)
+        return None
 
-    ok = (0, "[WARN] something else")
-    bad = (0, warning)
-    assert attempts(ok) == (None, 1, [])
-    assert attempts(bad, bad, ok) == (None, 3, RETRY_PAUSES[:2])
-    failure, runs, pauses = attempts(*[bad] * (len(RETRY_PAUSES) + 1))
-    assert failure is not None and warning in failure and pauses == RETRY_PAUSES, failure
-    failure, runs, pauses = attempts((1, "broken"))
-    assert failure is not None and "broken" in failure and runs == 1, failure
+    assert failure(0, "[WARN] something else") is None
+    assert warning in failure(0, warning)
+    assert "broken" in failure(1, "broken")
+
+
+def copies_self_test() -> None:
+    """The copies of licence files: the ones of this tree, then a changed and a missing one."""
+    check_copies()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        checksum = hashlib.sha256(b"notice\n").hexdigest()
+        (root / CONFIG).write_text(
+            f'accepted = []\n[[pkg.clarify.files]]\npath = "{REPOSITORY}/LICENSE"\nchecksum = "{checksum}"\n',
+            encoding="utf-8",
+        )
+        for content, good in ((b"notice\n", True), (b"another\n", False), (None, False)):
+            (root / "LICENSE").unlink(missing_ok=True)
+            if content is not None:
+                (root / "LICENSE").write_bytes(content)
+            try:
+                check_copies(root)
+            except Failure:
+                assert not good
+            else:
+                assert good, f"check_copies passed {content}"
 
 
 def notice_self_test() -> None:

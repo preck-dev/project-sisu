@@ -33,98 +33,99 @@ ignore-dev-dependencies = true
 # copyright notice stays with the code. Without an entry here, cargo-about can only write the
 # licence's standard wording with "<year> <copyright holders>" in place of the notice. The notice
 # is the first line of the file `LICENSE` in the repository of Iced (https://github.com/iced-rs/iced),
-# which every package of Iced is published from, at the commit that the package names in its own
-# `.cargo_vcs_info.json`. The checksum is that of the file; if the file changes, cargo-about does
-# not use the entry any more, and the page shows the standard wording again (a check fails).
-# iced_tiny_skia names a commit that Iced's repository does not hold; the commit of iced_core 0.14.0 is
-# used for it, and holds the same file (same checksum). (cargo-about says "config found for a crate
-# not present in the graph" about an entry that nothing uses, and a page that shows
-# "<year> <copyright holders>" shows what is missing.)
+# which every package of Iced is published from. A copy of that file is etc/licences/iced-LICENSE, as it
+# stands at the commit 3997291f318a8bc06fa522f5579836fb3feb94df, the one that iced_core 0.14.0 names in its
+# own `.cargo_vcs_info.json`: the pages are made without a download (issue #1950). The checksum is that
+# of the file; if the copy is changed or missing, etc/ci/licence_pages.py fails. docs/checks.md,
+# "Licence pages", says how the copy is renewed. `{repository}` stands for the top of this repository:
+# the script puts the path in, because cargo-about looks for a relative path inside the package, so it
+# cannot be run with this file by hand. (cargo-about says "config found for a crate not present in the
+# graph" about an entry that nothing uses, and a page that shows "<year> <copyright holders>" shows what
+# is missing.)
 
 # iced_core also holds a file of its own, `src/layout/DRUID_LICENSE`: the layout code that Iced took
 # from Druid is under the Apache License 2.0, and the package carries that licence for it.
 [iced_core.clarify]
 license = "MIT AND Apache-2.0"
 
-[[iced_core.clarify.git]]
-path = "LICENSE"
-license = "MIT"
-checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
-
 [[iced_core.clarify.files]]
 path = "src/layout/DRUID_LICENSE"
 license = "Apache-2.0"
 checksum = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
 
+[[iced_core.clarify.files]]
+path = "{repository}/etc/licences/iced-LICENSE"
+license = "MIT"
+checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
+
 [iced_debug.clarify]
 license = "MIT"
 
-[[iced_debug.clarify.git]]
-path = "LICENSE"
+[[iced_debug.clarify.files]]
+path = "{repository}/etc/licences/iced-LICENSE"
 checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
 
 [iced_futures.clarify]
 license = "MIT"
 
-[[iced_futures.clarify.git]]
-path = "LICENSE"
+[[iced_futures.clarify.files]]
+path = "{repository}/etc/licences/iced-LICENSE"
 checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
 
 [iced_graphics.clarify]
 license = "MIT"
 
-[[iced_graphics.clarify.git]]
-path = "LICENSE"
+[[iced_graphics.clarify.files]]
+path = "{repository}/etc/licences/iced-LICENSE"
 checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
 
 [iced_program.clarify]
 license = "MIT"
 
-[[iced_program.clarify.git]]
-path = "LICENSE"
+[[iced_program.clarify.files]]
+path = "{repository}/etc/licences/iced-LICENSE"
 checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
 
 [iced_renderer.clarify]
 license = "MIT"
 
-[[iced_renderer.clarify.git]]
-path = "LICENSE"
+[[iced_renderer.clarify.files]]
+path = "{repository}/etc/licences/iced-LICENSE"
 checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
 
 [iced_runtime.clarify]
 license = "MIT"
 
-[[iced_runtime.clarify.git]]
-path = "LICENSE"
+[[iced_runtime.clarify.files]]
+path = "{repository}/etc/licences/iced-LICENSE"
 checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
 
 [iced_tiny_skia.clarify]
 license = "MIT"
-override-git-commit = "3997291f318a8bc06fa522f5579836fb3feb94df"
 
-[[iced_tiny_skia.clarify.git]]
-path = "LICENSE"
+[[iced_tiny_skia.clarify.files]]
+path = "{repository}/etc/licences/iced-LICENSE"
 checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
 
 [iced_wgpu.clarify]
 license = "MIT"
 
-[[iced_wgpu.clarify.git]]
-path = "LICENSE"
+[[iced_wgpu.clarify.files]]
+path = "{repository}/etc/licences/iced-LICENSE"
 checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
 
 [iced_widget.clarify]
 license = "MIT"
 
-[[iced_widget.clarify.git]]
-path = "LICENSE"
+[[iced_widget.clarify.files]]
+path = "{repository}/etc/licences/iced-LICENSE"
 checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
 
 [iced_winit.clarify]
 license = "MIT"
 
-[[iced_winit.clarify.git]]
-path = "LICENSE"
+[[iced_winit.clarify.files]]
+path = "{repository}/etc/licences/iced-LICENSE"
 checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
 
 # The packages of our fork of Boa, https://github.com/Preckster/boa, at the commit that Cargo.toml pins
