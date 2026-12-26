@@ -117,27 +117,25 @@ fn wait_for_the_descriptors(at_start: &[String]) {
     );
 }
 
-/// Waits for the router to end, and for the process's other threads of the first process (all
-/// named `Gate:…`): the one that ends the router closes the router's wake-up channel after the
-/// router's own thread has gone, and the one that writes the answers may still hold a sender
-/// that it has written into (#2022). If it does not, says what is left: something still holds
-/// the answers, a thread is stuck, or nothing asked the router to end.
+/// Waits for the router to end. If it does not, says which of three things happened: something
+/// still holds the answers, the thread that ends the router is stuck, or nothing asked the
+/// router to end.
 fn wait_for_the_router_to_end(what: &str, answers: &Weak<Answers>) {
     let start = Instant::now();
-    while router_threads() != 0 || !threads_named("Gate:").is_empty() {
+    while router_threads() != 0 {
         if start.elapsed() >= PATIENCE {
             let alive = answers.upgrade().is_some();
-            let gates = threads_named("Gate:");
+            let enders = threads_named("Gate:end:");
             let threads: Vec<String> = threads_named("router-proxy")
                 .iter()
-                .chain(&gates)
+                .chain(&enders)
                 .map(what_it_does)
                 .collect();
             panic!(
-                "waited for {what} for {PATIENCE:?}: the answers are {}, {} Gate threads, \
+                "waited for {what} for {PATIENCE:?}: the answers are {}, {} Gate:end threads, \
                  {} descriptors: {}; {}",
                 if alive { "still alive" } else { "gone" },
-                gates.len(),
+                enders.len(),
                 descriptors(),
                 descriptor_names().join(", "),
                 threads.join("; ")
@@ -199,8 +197,14 @@ fn check_f31_the_router_of_a_process_ends_with_it_and_never_waits_for_itself() {
     wait_until("the shared router to run", || {
         threads_named("router-proxy").len() == 1
     });
-    // Once, in the order that was always right (the sender first), so that what the program
-    // makes only once is made before the descriptors are counted.
+    // Counted before anything of a process is made, and each later count is waited for. A count
+    // taken after the warm-up can be one too high: the network's answer to a prefetch, which
+    // nobody sends here, is read on the shared router, which closes its end some time after the
+    // sender is dropped, and no thread ends that could be waited for (#2022).
+    let at_start = descriptor_names();
+
+    // Once, in the order that was always right (the sender first), to see that a process leaves
+    // no descriptor behind.
     {
         let record = ProcessRecord::quiet("warm-up");
         let body = redirected_body(&record);
@@ -209,7 +213,7 @@ fn check_f31_the_router_of_a_process_ends_with_it_and_never_waits_for_itself() {
         drop(record);
         wait_for_the_router_to_end("the router of the warm-up to end", &answers);
     }
-    let at_start = descriptor_names();
+    wait_for_the_descriptors(&at_start);
 
     // The record goes first, then the redirected body stream.
     let record = ProcessRecord::quiet("record-first-body");
