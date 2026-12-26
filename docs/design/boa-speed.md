@@ -903,7 +903,7 @@ Issue 1983, 26 December 2026. On the seven sites where Boa is late, reads and wr
 | an object with a shape of its own (a dictionary) | 0.09 | 0.00, 0.00, 0.08 |
 | an accessor | 0.01 | 0.01, 0.00, 0.00 |
 
-**The two rules.** `further-prototypes`: an entry for a property up to eight prototypes up. `cached-additions`: an entry for a write that adds a property. Three builds, each with the ones before it: `before` is the fork at `14d84292`, `further` has the first rule (and the `length` of typed arrays, which is on the same branch), `after` has both.
+**The two rules.** `further-prototypes`: an entry for a property up to eight prototypes up. `cached-additions`: an entry for a write that adds a property. Three builds, each with the ones before it: `before` is the fork at `14d84292`, `further` has the first rule (and the `length` of typed arrays, which is on the same branch), `after` has both. Counted again with `further`, the first rule mends its cause: on position 12 the reads that miss for a property further up fall from 3.0% of all reads to 0.3%.
 
 **Hot loops**, 30 runs of each in turns, milliseconds, median:
 
@@ -926,9 +926,9 @@ Issue 1983, 26 December 2026. On the seven sites where Boa is late, reads and wr
 | until loaded | +0.3% (-1.8 to +35.4) | -1.9% (-6.0 to +4.1) |
 | the whole visit, loading and a minute of use | -3.4% (-7.1 to +7.0) | -3.0% (-8.0 to +6.8) |
 
-**The browser cannot tell 1% here: its visits differ by several percent**, so these rows neither show a gain nor rule out a small one. What decides is the scripts, which show none, and an estimate for the writes: `objects` makes 1.8 million additions and saves 295 ms, about 0.16 microseconds each. All 2.48 million additions that were counted would save 0.4 s of the 70 s of the script threads in the counted visits, 0.6%. That takes each of them to become a hit, so it is a high figure. No such estimate was made for the properties further up: no loop shows what one hit saves.
+**The browser cannot tell 1% here: its visits differ by several percent**, so these rows neither show a gain nor rule out a small one. What decides is the scripts, which show none, and an estimate for the writes: `objects` makes 1.8 million additions and saves 295 ms, about 0.16 microseconds each. All 2.48 million additions that were counted would save 0.4 s. The 70 s of the script threads in the counted visits hold about 54 s of JavaScript, with the shares of another visit (`pages-20261226.tsv`, load and use: 74, 78 and 88% on positions 12, 13 and 23). So this is **about 0.75% of the script time of the three sites, and about 1.2% on position 12 alone** (0.32 s of 27 s), whose recorded scripts show no gain. It is an estimate and not a limit: it takes each addition to become a hit, but one hit may save more behind a longer chain of prototypes than the two of `objects`. No such estimate was made for the properties further up: no loop shows what one hit saves.
 
-With both rules Boa's unit tests passed, Test262 passed the same 45,158 tests before and after, and the collector's stress mode (a collection at every allocation) found nothing in the tests of `preck-js`. Each of the second rule's checks that was taken out in turn made a test fail.
+With both rules Boa's unit tests passed, Test262 passed the same 45,158 tests before and after, and the collector's stress mode (a collection at every allocation) found nothing in the tests of `preck-js` with the first form of the second rule. The final form, which also adds where a writable property of that name stands further up, did not have that run: it has only its own test with a collection at every allocation (`additions_under_a_collection_at_every_allocation`). Each of the second rule's checks that was taken out in turn made a test fail.
 
 The files are `properties-kernels.tsv`, `properties-scripts.tsv`, `properties-visits.tsv` and `properties-load.tsv`. The counts came from a build of the fork with counters, which is not kept.
 
