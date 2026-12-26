@@ -30,4 +30,8 @@ The WGL and CGL backends ignore the flag.
 - `src/angle/device.rs`, `src/base/egl/context.rs`: a failed `eglDestroyContext` or `eglDestroySurface` of a context's own surface is logged, and leaks what it could not destroy.
 - `src/chains.rs`: a swap that fails half way keeps both surfaces in the chain, so neither is dropped without being destroyed.
 
+## No surface after a reset (issue #1901)
+
+After a reset of the device the driver creates no GL objects. `src/base/egl/surface.rs` and `src/renderbuffers.rs`: a generic surface that cannot be made is `SurfaceCreationFailed`, not a panic (x11, wayland, mesa_surfaceless), and `src/test_failures.rs` can let it fail.
+
 The changes can be offered to the crate; this folder goes away with a release that has them.

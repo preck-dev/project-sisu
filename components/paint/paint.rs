@@ -226,7 +226,8 @@ impl Paint {
 
         let webrender_external_image_id_manager = WebRenderExternalImageIdManager::default();
         let painter_surfman_details_map = PainterSurfmanDetailsMap::default();
-        // A context that the WebGL thread gives up by itself, as its swap failed.
+        // A context that the WebGL thread gives up by itself: a call of the driver failed, or
+        // the context has met a reset.
         #[cfg(feature = "webgl")]
         let constellation = state.embedder_to_constellation_sender.clone();
         #[cfg(feature = "webgl")]
