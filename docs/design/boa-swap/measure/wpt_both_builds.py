@@ -11,7 +11,7 @@
     python3 wpt_both_builds.py --self-test
 
 The logs are those of `./mach test-wpt --log-raw`, plain or gzipped; several logs of one build are the parts of one
-run. Worker variants are counted apart (milestone 5, D8). Prints, for each directory, the subtests that pass on
+run. Shared and service worker variants are counted apart (milestone 5, D8). Prints, for each directory, the subtests that pass on
 SpiderMonkey's build and how many of them pass on Boa's, and then every test that crashes on Boa.
 
 Without `--directory` the directories are the four of milestone 5; `--every-directory` takes each top directory of the
@@ -19,9 +19,8 @@ logs, as the baseline and the switch's gate do. A test counts for the first dire
 it; one that is in none is counted as "(other)".
 `--causes N` also lists the N commonest reasons why Boa's build fails what SpiderMonkey's passes: the message of the
 subtest, or that of the test if the subtest was not reported, with names, numbers and addresses taken out. A part that
-is missing on Boa is one cause, however it shows. Left out are "(other)" and the worker variants, which have one cause
-until milestone 7.
-`--least PERCENT` ends with 1 if a directory without worker variants is below that share, or if only Boa crashes. A
+is missing on Boa is one cause, however it shows. Left out are "(other)" and the variants that are counted apart.
+`--least PERCENT` ends with 1 if a directory, without those variants, is below that share, or if only Boa crashes. A
 directory in which SpiderMonkey's build passes fewer than 100 subtests may lack five of them.
 """
 
@@ -46,7 +45,9 @@ FEW, MAY_LACK = 100, 5
 MISSING = re.compile(
     r"[\w ]+ is not written for Boa yet \(milestone \w+\)|WebAssembly is not defined|This window is of another origin"
 )
-WORKER = re.compile(r"\.(shared|service)?worker(-module)?\.html($|\?)")
+# Shared and service worker variants are counted apart. A dedicated `.worker` variant counts in its directory since
+# milestone 7 (issue #1827).
+WORKER = re.compile(r"\.(shared|service)worker(-module)?\.html($|\?)")
 
 
 def open_log(path: str) -> TextIO:
@@ -109,7 +110,7 @@ def count(sm: dict, boa: dict, directories: Iterable[str]) -> dict:
 
 
 def count_causes(sm: dict, boa: dict, messages: dict, directories: Iterable[str]) -> dict:
-    """{cause: [subtests, {tests}]} of what passes on SpiderMonkey's build only, without worker variants."""
+    """{cause: [subtests, {tests}]} of what passes on SpiderMonkey's build only, without the variants counted apart."""
     causes = collections.defaultdict(lambda: [0, set()])
     for test, (_, subtests) in sm.items():
         if WORKER.search(test) or directory(test, directories) == OTHER:
@@ -173,7 +174,7 @@ def self_test() -> None:
     sm = {
         "/a/x.html": ("OK", {"s": "PASS", "t": "PASS", "u": "FAIL"}),
         "/a/y.html": ("OK", {"s": "PASS"}),
-        "/a/z.any.worker.html": ("OK", {"s": "PASS"}),
+        "/a/z.any.sharedworker.html": ("OK", {"s": "PASS"}),
         "/b/u.html": ("OK", {"s": "PASS"}),
         "/b/c/v.html": ("OK", {"s": "PASS", "t": "FAIL"}),
         "/b/w.html": ("CRASH", {}),
@@ -181,7 +182,7 @@ def self_test() -> None:
     boa = {
         "/a/x.html": ("OK", {"s": "FAIL", "t": "PASS", "u": "PASS"}),
         "/a/y.html": ("ERROR", {}),
-        "/a/z.any.worker.html": ("CRASH", {}),
+        "/a/z.any.sharedworker.html": ("CRASH", {}),
         "/b/u.html": ("OK", {"s": "FAIL"}),
         "/b/c/v.html": ("OK", {"s": "PASS"}),
         "/b/w.html": ("CRASH", {}),
@@ -195,8 +196,9 @@ def self_test() -> None:
     assert share(99_999, 100_000) == "99.99 %" and share(5, 5) == "100.00 %" and share(0, 0) == "none to pass"
     assert below({(False, "a"): [1, 99, 94], (False, "b"): [1, 99, 93], (True, "c"): [1, 9, 0]}, 95) == ["b"]
     assert below({(False, "a"): [1, 100, 95], (False, "b"): [1, 100, 94]}, 95) == ["b"]
+    assert not WORKER.search("/a/z.any.worker.html") and not WORKER.search("/a/z.any.worker-module.html")
     assert top_directories(sm) == ["a", "b"]
-    assert only_on_boa(sm, boa) == ["/a/z.any.worker.html"]
+    assert only_on_boa(sm, boa) == ["/a/z.any.sharedworker.html"]
     causes = count_causes(sm, boa, messages, ("a", "b/c"))
     assert causes["FAIL: no '…' at N"] == [1, {"/a/x.html"}], causes
     assert causes["not reported, the test ends with ERROR: gone"] == [1, {"/a/y.html"}], causes
@@ -231,7 +233,7 @@ def main() -> int:
     if args.every_directory:
         directories = top_directories(sm)
     table = count(sm, boa, directories)
-    for worker, title in ((False, "Without worker variants"), (True, "Worker variants")):
+    for worker, title in ((False, "Without shared and service worker variants"), (True, "Shared and service worker variants")):
         print(f"\n{title}\n| Directory | Tests | Passed on SpiderMonkey | Of those on Boa | Share |")
         print("| --- | ---: | ---: | ---: | ---: |")
         for d in (*directories, OTHER):
