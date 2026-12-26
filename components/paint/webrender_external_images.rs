@@ -134,6 +134,7 @@ mod tests {
             CrossProcessPaintApi::dummy(),
             WebRenderExternalImageIdManager::default(),
             painters,
+            |_| {},
         );
         let threads = comm.webgl_threads;
         let create = || {
