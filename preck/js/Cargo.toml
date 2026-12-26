@@ -33,6 +33,7 @@ boa = [
     "dep:jstraceable_derive",
     "dep:timezone_provider",
     "dep:stacker",
+    "dep:preck-wasm-compiler",
     "dep:wasmparser",
     "dep:wasmtime",
 ]
@@ -65,9 +66,14 @@ boa_gc = { workspace = true, optional = true }
 timezone_provider = { workspace = true, features = ["experimental_tzif"], optional = true }
 jstraceable_derive = { workspace = true, optional = true }
 mozjs = { workspace = true, optional = true }
+preck-wasm-compiler = { workspace = true, features = ["engine"], optional = true }
 stacker = { workspace = true, optional = true }
 wasmparser = { workspace = true, optional = true }
 wasmtime = { workspace = true, optional = true }
+
+# The tests compile in their own process.
+[dev-dependencies]
+preck-wasm-compiler = { workspace = true, features = ["in-this-process"] }
 
 # For tests/no_new_machine_code.rs, which applies the ban on new machine code: Linux only.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

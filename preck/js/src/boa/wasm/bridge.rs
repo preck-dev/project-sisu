@@ -869,6 +869,8 @@ pub(super) fn instantiate(
             refused = Some("too many instances, tables or memories".to_owned());
             return Ok(None);
         }
+        // An instantiation that traps leaves its instance in the store.
+        store.data_mut().keep(&module.code);
         match Instance::new(&mut store, &module.inner, &externs) {
             Err(error) if !error.is::<Trap>() && !error.is::<Thrown>() => {
                 store.data_mut().give_back(before);

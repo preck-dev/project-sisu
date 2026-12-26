@@ -172,8 +172,8 @@ impl ChildProcess {
     }
 
     /// Something to wait on until the child ends, which needs nothing from the child and does
-    /// not collect it. Take it before the child is collected, while its number is its own. Only
-    /// Linux has it (a pidfd); elsewhere this is an error.
+    /// not collect it. Take it before the child is collected, while its number is its own. Linux
+    /// (a pidfd) and Windows (a handle of its own) have it; elsewhere this is an error.
     pub fn end_watch(&self) -> io::Result<EndWatch> {
         #[cfg(target_os = "linux")]
         {
@@ -186,7 +186,15 @@ impl ChildProcess {
             let pidfd = unsafe { OwnedFd::from_raw_fd(descriptor as RawFd) };
             Ok(EndWatch { pidfd })
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsHandle;
+
+            Ok(EndWatch {
+                process: self.as_handle().try_clone_to_owned()?,
+            })
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             Err(io::ErrorKind::Unsupported.into())
         }
@@ -269,8 +277,10 @@ impl ChildProcess {
 pub struct EndWatch {
     #[cfg(target_os = "linux")]
     pidfd: OwnedFd,
+    #[cfg(windows)]
+    process: std::os::windows::io::OwnedHandle,
     /// There is none to make on this system.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     never: std::convert::Infallible,
 }
 
@@ -294,7 +304,24 @@ impl EndWatch {
                 }
             }
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+
+            use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+            use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+
+            // SAFETY: the handle is `self`'s own and lives through the call.
+            #[allow(unsafe_code)]
+            let waited = unsafe { WaitForSingleObject(self.process.as_raw_handle(), INFINITE) };
+            if waited != WAIT_OBJECT_0 {
+                warn!(
+                    "Could not wait for a child to end: {}",
+                    io::Error::last_os_error()
+                );
+            }
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
         match self.never {}
     }
 }

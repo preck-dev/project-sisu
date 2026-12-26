@@ -109,7 +109,8 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
-    JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_UILIMIT_DESKTOP,
+    JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
+    JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_PROCESS_TIME, JOB_OBJECT_UILIMIT_DESKTOP,
     JOB_OBJECT_UILIMIT_DISPLAYSETTINGS, JOB_OBJECT_UILIMIT_EXITWINDOWS,
     JOB_OBJECT_UILIMIT_GLOBALATOMS, JOB_OBJECT_UILIMIT_HANDLES, JOB_OBJECT_UILIMIT_READCLIPBOARD,
     JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS, JOB_OBJECT_UILIMIT_WRITECLIPBOARD,
@@ -122,8 +123,8 @@ use windows_sys::Win32::System::Memory::{
     PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, GetProcessMitigationPolicy, OpenThreadToken,
-    PROCESS_MITIGATION_POLICY, ProcessASLRPolicy, ProcessChildProcessPolicy,
+    BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetCurrentThread, GetProcessMitigationPolicy,
+    OpenThreadToken, PROCESS_MITIGATION_POLICY, ProcessASLRPolicy, ProcessChildProcessPolicy,
     ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy, ProcessFontDisablePolicy,
     ProcessImageLoadPolicy, ProcessSignaturePolicy, ProcessStrictHandleCheckPolicy,
     ProcessSystemCallDisablePolicy, ResumeThread, SetProcessMitigationPolicy, SetThreadToken,
@@ -339,6 +340,16 @@ mod at_creation {
 pub struct WindowsLockdown {
     token: Token,
     pieces: Vec<Piece>,
+    budget: Option<JobBudget>,
+}
+
+/// What the job of a child holds it to beyond the limits of every child's job (issue #1990): the
+/// memory that it commits and its processor time in its own code. A child with a budget also runs
+/// below normal priority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct JobBudget {
+    pub(crate) memory: u64,
+    pub(crate) cpu_seconds: u64,
 }
 
 impl WindowsLockdown {
@@ -421,7 +432,17 @@ impl WindowsLockdown {
                 "`job-ui` is a limit of the job, so it needs `job`".to_owned(),
             ));
         }
-        Ok(WindowsLockdown { token, pieces })
+        Ok(WindowsLockdown {
+            token,
+            pieces,
+            budget: None,
+        })
+    }
+
+    /// The same lockdown with a budget, which the piece `job` holds.
+    pub(crate) fn with_budget(mut self, budget: JobBudget) -> WindowsLockdown {
+        self.budget = Some(budget);
+        self
     }
 
     /// The names of the pieces, as [`from_description`](WindowsLockdown::from_description)
@@ -723,7 +744,7 @@ impl Lockdown for WindowsLockdown {
             )?;
         }
         let job = if self.has(Piece::Job) {
-            Some(put_in_a_job(process, self.has(Piece::JobUi))?)
+            Some(put_in_a_job(process, self.has(Piece::JobUi), self.budget)?)
         } else {
             None
         };
@@ -1595,7 +1616,11 @@ fn turn_on_strict_handle_checks() -> io::Result<()> {
 /// which the launcher has put the child in before. The job's handle is returned, for the
 /// questions that are asked before the child runs; the job and its limits last as long as the
 /// process, whoever closes the handle.
-fn put_in_a_job(process: RawHandle, window_system: bool) -> io::Result<OwnedHandle> {
+fn put_in_a_job(
+    process: RawHandle,
+    window_system: bool,
+    budget: Option<JobBudget>,
+) -> io::Result<OwnedHandle> {
     // SAFETY: plain calls into the Windows API. The job has no name and its handle cannot be
     // inherited; each structure is the one that its class takes, with its size.
     #[allow(unsafe_code)]
@@ -1609,6 +1634,16 @@ fn put_in_a_job(process: RawHandle, window_system: bool) -> io::Result<OwnedHand
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = mem::zeroed();
         limits.BasicLimitInformation.LimitFlags = LIMITS_OF_A_CHILDS_JOB;
         limits.BasicLimitInformation.ActiveProcessLimit = 1;
+        if let Some(budget) = budget {
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY |
+                JOB_OBJECT_LIMIT_PROCESS_TIME |
+                JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+            limits.ProcessMemoryLimit = usize::try_from(budget.memory).unwrap_or(usize::MAX);
+            // In units of 100 nanoseconds.
+            limits.BasicLimitInformation.PerProcessUserTimeLimit =
+                i64::try_from(budget.cpu_seconds.saturating_mul(10_000_000)).unwrap_or(i64::MAX);
+            limits.BasicLimitInformation.PriorityClass = BELOW_NORMAL_PRIORITY_CLASS;
+        }
         if SetInformationJobObject(
             job.as_raw_handle(),
             JobObjectExtendedLimitInformation,

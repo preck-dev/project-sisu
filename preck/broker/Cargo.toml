@@ -59,6 +59,7 @@ net_traits = { workspace = true }
 paint_api = { workspace = true }
 preck-media = { workspace = true }
 preck-process = { workspace = true }
+preck-wasm-requests = { workspace = true }
 profile_traits = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 servo-background-hang-monitor-api = { workspace = true }

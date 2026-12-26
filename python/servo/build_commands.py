@@ -31,7 +31,7 @@ import servo.platform.macos
 import servo.util
 import servo.visual_studio
 from python.servo.platform.build_target import SanitizerKind
-from servo.command_base import BuildType, CommandBase, check_call
+from servo.command_base import BuildType, CommandBase, call, check_call, feature_names
 from servo.gstreamer import package_gstreamer_dylibs, windows_dlls, windows_plugins
 from servo.platform.build_target import BuildTarget
 
@@ -159,9 +159,14 @@ class MachCommands(CommandBase):
             for key in env:
                 print((key, env[key]))
 
+        # A copy: the call below may add to the list.
+        cargo_options = list(opts)
         status = self.run_cargo_build_like_command(
             "rustc", opts, env=env, verbose=verbose, build_type=build_type, **kwargs
         )
+
+        if status == 0 and "boa" in feature_names(self.features):
+            status = self.build_wasm_compiler(cargo_options, env, kwargs.get("target_override"), verbose)
 
         if status == 0:
             if not no_package and self.target.needs_packaging():
@@ -182,6 +187,33 @@ class MachCommands(CommandBase):
         print(build_message)
         assert isinstance(status, int)
         return status
+
+    def build_wasm_compiler(
+        self, cargo_options: list[str], env: dict, target_override: Optional[str], verbose: bool
+    ) -> int:
+        """Builds the program that compiles WebAssembly on Boa (issue #1990) and puts it beside the browser. It is a
+        build of its own, so that Cranelift is in no other program."""
+        triple = self.target.triple()
+        # The systems on which a compiler can be locked down.
+        if not ("linux" in triple or "windows" in triple) or "android" in triple or "ohos" in triple:
+            return 0
+        # The packages of `-p` are the caller's: here the package is the compiler.
+        options = []
+        skip = False
+        for option in cargo_options:
+            if skip or option.startswith(("--package=", "-p=")):
+                skip = False
+            elif option in ("-p", "--package"):
+                skip = True
+            else:
+                options.append(option)
+        manifest = path.join(self.context.topdir, "preck", "wasm-compiler", "Cargo.toml")
+        command = ["cargo", "build", "--manifest-path", manifest, "--features", "compile"]
+        if self.target.is_cross_build():
+            command += ["--target", triple]
+        elif target_override:
+            command += ["--target", target_override]
+        return call(command + options, env=env, verbose=verbose)
 
     @Command("run-post-build-tasks", description="Run only the post-build tasks", category="build")
     @CommandBase.common_command_arguments(build_configuration=True, build_type=True)

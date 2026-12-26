@@ -177,6 +177,8 @@ A push to `dev` offers the programs of the Windows build as a download, for test
 - [`preck-shaping-check`](checks/tests/preck-shaping-check.md)
 - [`preck-shell`](checks/tests/preck-shell.md)
 - [`preck-uia-check`](checks/tests/preck-uia-check.md)
+- [`preck-wasm-compiler`](checks/tests/preck-wasm-compiler.md)
+- [`preck-wasm-requests`](checks/tests/preck-wasm-requests.md)
 - [`script_tests`](checks/tests/script_tests.md)
 - [`servo-script-bindings`](checks/tests/servo-script-bindings.md)
 

@@ -20,6 +20,9 @@ pub enum ChildKind {
     /// `docs/design/process-broker/454-media-process.md`). It has a lockdown of its own, on
     /// Linux only, and is not started on another system.
     Media,
+    /// The compiler of one WebAssembly module (issue #1990). It has a lockdown of its own, on
+    /// Linux only so far, and is not started on another system.
+    Compiler,
 }
 
 impl ChildKind {
@@ -29,15 +32,16 @@ impl ChildKind {
             ChildKind::Content => "content process",
             ChildKind::Worker => "worker process",
             ChildKind::Media => "media process",
+            ChildKind::Compiler => "compiler process",
         }
     }
 
     /// Whether a child of this kind draws text, and so loads what that needs before it locks
-    /// itself down. A media process draws none.
+    /// itself down. A media process and a compiler draw none.
     pub fn needs_fonts(self) -> bool {
         match self {
             ChildKind::Content | ChildKind::Worker => true,
-            ChildKind::Media => false,
+            ChildKind::Media | ChildKind::Compiler => false,
         }
     }
 }

@@ -24,6 +24,8 @@ use net_traits::response::PendingRedirect;
 #[cfg(feature = "multiprocess")]
 use preck_broker::trail::Step;
 #[cfg(feature = "multiprocess")]
+use preck_wasm_requests::CompilerRequest;
+#[cfg(feature = "multiprocess")]
 use script_traits::DocumentActivity;
 use script_traits::{InitialScriptState, ScriptThreadMessage};
 use serde::{Deserialize, Serialize};
@@ -408,6 +410,12 @@ impl EventLoop {
             opts: opts::get().for_content_process(),
             prefs,
             broken_image_icon_data: constellation.broken_image_icon_data.clone(),
+            // And a compiler of WebAssembly (check 68).
+            wasm_compiler: constellation
+                .wasm_compiler
+                .clone()
+                .zip(process_record.as_ref())
+                .map(|(target, record)| preck_broker::admit_wasm_compiler(record, target)),
             // Only a process that a gate watches can be given a media process (check 19).
             media: constellation
                 .media_process
@@ -1002,6 +1010,8 @@ pub struct NewScriptEventLoopProcessInfo {
     pub prefs: Box<Preferences>,
     /// The broken image icon data that is used to create an image to show in place of broken images.
     pub broken_image_icon_data: ResourceBytes,
+    /// With it, the process has WebAssembly modules compiled (issue #1990).
+    pub wasm_compiler: Option<GenericSender<CompilerRequest>>,
     /// With it, the process plays media in a media process of its own (issue #460).
     pub media: Option<MediaProcessInfo>,
 }

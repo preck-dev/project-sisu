@@ -1,0 +1,50 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "preck-wasm-compiler"
+version = "0.1.0"
+authors = ["Preck.Dev"]
+repository = "https://github.com/preck-dev/project-sisu"
+description = "What the process that compiles a WebAssembly module and the process that asked share."
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "preck_wasm_compiler"
+path = "src/lib.rs"
+
+# The program that compiles one module and ends.
+[[bin]]
+name = "preck-wasm-compiler"
+path = "src/main.rs"
+required-features = ["compile"]
+test = false
+
+[features]
+default = ["engine"]
+# Wasmtime's runtime: the settings and the loading of compiled code.
+engine = ["dep:sha2", "dep:wasmparser", "dep:wasmtime"]
+# Cranelift. Only what compiles asks for it.
+compile = ["engine", "wasmtime/cranelift"]
+# A compiler that runs in the process that asks, without limits. Only tests ask for it.
+in-this-process = ["compile"]
+
+[dependencies]
+ipc-channel = { workspace = true }
+preck-process = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true, optional = true }
+wasmparser = { workspace = true, optional = true }
+wasmtime = { workspace = true, optional = true }
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = { workspace = true }
