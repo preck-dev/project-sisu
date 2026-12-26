@@ -34,6 +34,7 @@ pub mod mesa_surfaceless;
 pub mod multi;
 mod renderbuffers;
 mod surface;
+pub mod test_failures;
 #[cfg(all(x11_platform, not(wayland_default)))]
 pub mod unix;
 #[cfg(wayland_platform)]
