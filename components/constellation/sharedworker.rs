@@ -10,6 +10,8 @@ use crossbeam_channel::Sender;
 use layout_api::ScriptThreadFactory;
 use net_traits::ResourceThreads;
 use net_traits::image_cache::ImageCacheFactory;
+#[cfg(feature = "multiprocess")]
+use preck_wasm_requests::CompilerRequest;
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{self, GenericCallback, GenericSender, SendError};
 use servo_base::id::{PipelineId, ScriptEventLoopId};
@@ -68,6 +70,9 @@ pub struct SharedWorkerUnprivilegedContent {
     pub opts: Opts,
     #[cfg(feature = "multiprocess")]
     pub prefs: Box<Preferences>,
+    /// Where the manager has WebAssembly modules compiled, when it is a process (issue #1990).
+    #[cfg(feature = "multiprocess")]
+    pub wasm_compiler: Option<GenericSender<CompilerRequest>>,
     senders: SharedWorkerManagerSenders,
     origin: ImmutableOrigin,
 }
@@ -113,6 +118,8 @@ impl SharedWorkerUnprivilegedContent {
             opts: opts::get().for_content_process(),
             #[cfg(feature = "multiprocess")]
             prefs,
+            #[cfg(feature = "multiprocess")]
+            wasm_compiler: None,
             senders: SharedWorkerManagerSenders {
                 resource_threads,
                 paint_api: constellation.paint_proxy.cross_process_paint_api.clone(),
@@ -127,6 +134,14 @@ impl SharedWorkerUnprivilegedContent {
         // The first process's own channels become the manager's own gates, when the manager is a
         // process (docs/design/process-broker.md, check 37).
         let record = admit(&mut content.senders);
+        #[cfg(feature = "multiprocess")]
+        {
+            content.wasm_compiler = constellation
+                .wasm_compiler
+                .clone()
+                .zip(record.as_ref())
+                .map(|(target, record)| preck_broker::admit_wasm_compiler(record, target));
+        }
         #[cfg(feature = "multiprocess")]
         if let Some(lifeline_receiver) = lifeline_receiver {
             let process = spawn_multiprocess(UnprivilegedContent::SharedWorker(content))?;

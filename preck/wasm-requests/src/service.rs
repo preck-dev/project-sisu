@@ -1,0 +1,311 @@
+// Copyright (c) Preck.Dev
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The first process's side: it starts a compiler for each compile, holds its wall time and ends
+//! it. It keeps neither end of the channel between the asker and the compiler, and reads nothing
+//! that a compiler says.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
+use ipc_channel::ipc;
+use log::warn;
+use preck_process::{ChildKind, Confinement, Launcher, Lockdown};
+use preck_wasm_compiler::{Reply, Task};
+use servo_base::generic_channel::{self, GenericReceiver, GenericSender};
+
+use crate::{CompilerChannels, CompilerRequest};
+
+/// The file name of the compiler's program, beside the browser's.
+pub const PROGRAM: &str = if cfg!(windows) {
+    "preck-wasm-compiler.exe"
+} else {
+    "preck-wasm-compiler"
+};
+
+/// How many compilers run at once, for the whole browser.
+const MOST_RUNNING: usize = 2;
+/// The longest that a compiler lives.
+const WALL_TIME: Duration = Duration::from_secs(180);
+/// How long each step of a compiler's start may take.
+const START_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What compilers are started with.
+pub struct Setup {
+    /// The compiler's program.
+    pub program: PathBuf,
+    /// The longest that a compiler lives.
+    pub wall_time: Duration,
+}
+
+impl Setup {
+    pub fn new(program: PathBuf) -> Setup {
+        Setup {
+            program,
+            wall_time: WALL_TIME,
+        }
+    }
+}
+
+struct Waiting {
+    requester: u64,
+    number: u64,
+    reply: GenericSender<Option<CompilerChannels>>,
+}
+
+struct Running {
+    requester: u64,
+    number: u64,
+    /// Taking this away ends the compiler. The entry stays until the process is gone.
+    end: Option<Sender<()>>,
+}
+
+#[derive(Default)]
+struct State {
+    waiting: VecDeque<Waiting>,
+    running: Vec<Running>,
+}
+
+impl State {
+    /// The next compile to start: that of the first asker who has none running, and else the
+    /// first. So an asker gets a second compiler only while no other waits for its first.
+    fn next(&mut self) -> Option<Waiting> {
+        if self.running.len() >= MOST_RUNNING {
+            return None;
+        }
+        let place = self
+            .waiting
+            .iter()
+            .position(|waiting| {
+                !self
+                    .running
+                    .iter()
+                    .any(|running| running.requester == waiting.requester)
+            })
+            .unwrap_or(0);
+        self.waiting.remove(place)
+    }
+
+    /// Drops the waiting compiles that `of` names, and ends the running ones that it names.
+    fn end(&mut self, of: impl Fn(u64, u64) -> bool) {
+        self.waiting
+            .retain(|waiting| !of(waiting.requester, waiting.number));
+        for running in &mut self.running {
+            if of(running.requester, running.number) {
+                running.end = None;
+            }
+        }
+    }
+}
+
+struct Shared {
+    setup: Setup,
+    state: Mutex<State>,
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Starts what starts the compilers, and returns where to ask it. `None` if it could not be
+/// started.
+pub fn start(setup: Setup) -> Option<GenericSender<CompilerRequest>> {
+    let (sender, receiver) = generic_channel::channel()?;
+    thread::Builder::new()
+        .name("WasmCompilers".to_owned())
+        .spawn(move || serve(setup, receiver))
+        .ok()?;
+    Some(sender)
+}
+
+fn serve(setup: Setup, requests: GenericReceiver<CompilerRequest>) {
+    let shared = Arc::new(Shared {
+        setup,
+        state: Mutex::default(),
+    });
+    while let Ok(request) = requests.recv() {
+        let mut state = shared.state();
+        match request {
+            CompilerRequest::Start {
+                requester,
+                number,
+                reply,
+            } => state.waiting.push_back(Waiting {
+                requester,
+                number,
+                reply,
+            }),
+            CompilerRequest::Stop { requester, number } => {
+                state.end(|of, numbered| of == requester && numbered == number)
+            },
+            CompilerRequest::Gone { requester } => state.end(|of, _| of == requester),
+        }
+        drop(state);
+        fill(&shared);
+    }
+    shared.state().end(|_, _| true);
+}
+
+/// Starts waiting compiles while there is room.
+fn fill(shared: &Arc<Shared>) {
+    let mut state = shared.state();
+    while let Some(Waiting {
+        requester,
+        number,
+        reply,
+    }) = state.next()
+    {
+        let (end, ended) = unbounded();
+        let of_thread = shared.clone();
+        let failed = reply.clone();
+        // The thread lives as long as the compiler: on Linux a child is killed when the thread
+        // that started it ends.
+        let spawned = thread::Builder::new()
+            .name("WasmCompiler".to_owned())
+            .spawn(move || {
+                run(&of_thread.setup, reply, ended);
+                of_thread
+                    .state()
+                    .running
+                    .retain(|running| running.requester != requester || running.number != number);
+                fill(&of_thread);
+            });
+        match spawned {
+            Ok(_) => state.running.push(Running {
+                requester,
+                number,
+                end: Some(end),
+            }),
+            Err(error) => {
+                warn!("No thread to start a WebAssembly compiler with: {error}");
+                let _ = failed.send(None);
+            },
+        }
+    }
+}
+
+#[cfg(any(
+    windows,
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+fn lockdown() -> Option<Arc<dyn Lockdown>> {
+    Some(Arc::new(preck_process::CompilerLockdown::new()))
+}
+
+/// Without a lockdown no compiler is started.
+#[cfg(not(any(
+    windows,
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+)))]
+fn lockdown() -> Option<Arc<dyn Lockdown>> {
+    None
+}
+
+/// One compiler, from its start to its end. `ended` closes when it is no longer wanted.
+fn run(setup: &Setup, reply: GenericSender<Option<CompilerChannels>>, ended: Receiver<()>) {
+    let started = (|| {
+        let lockdown = lockdown()?;
+        let (to_compiler, from_requester) = ipc::channel::<Vec<u8>>().ok()?;
+        let (to_requester, from_compiler) = ipc::channel::<Reply>().ok()?;
+        let process = Launcher::new()
+            .program(Some(setup.program.clone()))
+            .lockdown(Some(lockdown))
+            .start_timeout(START_TIMEOUT)
+            .spawn(
+                ChildKind::Compiler,
+                Confinement::LockedDown,
+                Task {
+                    from_requester,
+                    to_requester,
+                },
+            )
+            .map_err(|error| warn!("{error}"))
+            .ok()?;
+        Some((process, (to_compiler, from_compiler)))
+    })();
+    let Some((mut process, channels)) = started else {
+        let _ = reply.send(None);
+        return;
+    };
+    let gone = process.end_watch().and_then(|end| {
+        let (watching, gone) = bounded::<()>(0);
+        thread::Builder::new()
+            .name("WasmCompilerEnd".to_owned())
+            .spawn(move || {
+                end.wait();
+                drop(watching);
+            })?;
+        Ok(gone)
+    });
+    match gone {
+        // The asker's ends leave this process with the answer: it keeps neither.
+        Ok(gone) => {
+            if reply.send(Some(channels)).is_ok() {
+                select! {
+                    recv(gone) -> _ => {},
+                    recv(ended) -> _ => {},
+                    default(setup.wall_time) => {},
+                }
+            }
+        },
+        Err(error) => {
+            warn!("Cannot watch a WebAssembly compiler: {error}");
+            let _ = reply.send(None);
+        },
+    }
+    process.kill();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(running: &[u64], waiting: &[u64]) -> State {
+        State {
+            running: running
+                .iter()
+                .map(|&requester| Running {
+                    requester,
+                    number: 0,
+                    end: None,
+                })
+                .collect(),
+            waiting: waiting
+                .iter()
+                .map(|&requester| Waiting {
+                    requester,
+                    number: 1,
+                    reply: generic_channel::channel().unwrap().0,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_second_compiler_only_while_no_other_asker_waits() {
+        let next = |running: &[u64], waiting: &[u64]| {
+            state(running, waiting)
+                .next()
+                .map(|waiting| waiting.requester)
+        };
+        assert_eq!(next(&[1], &[1, 2]), Some(2));
+        assert_eq!(next(&[1], &[1, 1]), Some(1));
+        assert_eq!(next(&[], &[3, 4]), Some(3));
+        assert_eq!(next(&[1, 1], &[2]), None);
+    }
+}

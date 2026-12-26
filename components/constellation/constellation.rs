@@ -149,6 +149,8 @@ use paint_api::{
 use pixels::ImageCodec;
 #[cfg(feature = "multiprocess")]
 use preck_media::MediaProcessRequest;
+#[cfg(feature = "multiprocess")]
+use preck_wasm_requests::CompilerRequest;
 use profile_traits::mem::ProfilerMsg;
 use profile_traits::{mem, time};
 use rand::rngs::SmallRng;
@@ -471,6 +473,10 @@ pub struct Constellation<STF, SWF> {
     pub(crate) media_process: Option<MediaProcessSetup>,
     #[cfg(feature = "multiprocess")]
     media_processes: MediaProcesses,
+
+    /// Where compilers of WebAssembly modules are asked for (issue #1990).
+    #[cfg(feature = "multiprocess")]
+    pub(crate) wasm_compiler: Option<GenericSender<CompilerRequest>>,
 
     /// A [`Vec`] of all [`EventLoop`]s that have been created for this [`Constellation`].
     /// This will be cleaned up periodically. This stores weak references so that [`EventLoop`]s
@@ -861,6 +867,10 @@ pub struct InitialConstellationState {
     /// The wake lock provider for acquiring and releasing OS-level screen wake locks.
     pub wake_lock_provider: Box<dyn WakeLockDelegate>,
 
+    /// Where compilers of WebAssembly modules are asked for, if WebAssembly is on (issue #1990).
+    #[cfg(feature = "multiprocess")]
+    pub wasm_compiler: Option<GenericSender<CompilerRequest>>,
+
     /// What media processes are started with, if content processes are to have them.
     #[cfg(feature = "multiprocess")]
     pub media_process: Option<MediaProcessSetup>,
@@ -995,6 +1005,8 @@ where
                     media_ipc_sender,
                     #[cfg(feature = "multiprocess")]
                     media_process: state.media_process,
+                    #[cfg(feature = "multiprocess")]
+                    wasm_compiler: state.wasm_compiler,
                     #[cfg(feature = "multiprocess")]
                     media_processes: Default::default(),
                     script_sender: script_ipc_sender,
@@ -4434,8 +4446,12 @@ where
                     let (sender, receiver) = generic_channel::channel()
                         .expect("Failed to create lifeline channel for sw");
                     let manager_origin = origin.clone();
-                    let content =
+                    let mut content =
                         ServiceWorkerUnprivilegedContent::new(sw_senders, origin, Some(sender));
+                    content.wasm_compiler =
+                        self.wasm_compiler.clone().zip(manager_record.as_ref()).map(
+                            |(target, record)| preck_broker::admit_wasm_compiler(record, target),
+                        );
 
                     if let Ok(process) = content.spawn_multiprocess() {
                         self.process_manager.add(

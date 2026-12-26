@@ -70,6 +70,14 @@ mod child;
 mod child_signal;
 #[cfg(any(windows, test))]
 mod command_line;
+#[cfg(any(
+    windows,
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+mod compiler_lockdown;
 #[cfg(target_os = "linux")]
 mod descriptors;
 mod environment;
@@ -113,6 +121,14 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::child::{Bootstrap, enter, enter_with};
 pub use crate::child_signal::take_back as take_back_child_signal;
+#[cfg(any(
+    windows,
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+pub use crate::compiler_lockdown::CompilerLockdown;
 #[cfg(target_os = "linux")]
 pub use crate::descriptors::{
     CHILD_DESCRIPTORS_VARIABLE, FIRST_PROCESS_DESCRIPTORS, MOST_CHILD_DESCRIPTORS, child_limit,

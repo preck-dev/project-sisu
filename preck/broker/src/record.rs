@@ -46,6 +46,7 @@ use webrender_api::{FontInstanceKey, FontKey};
 
 use crate::answers::{AnswerBounds, Answers};
 use crate::budget::DescriptorBudget;
+use crate::compiler::MOST_COMPILES;
 use crate::handed_ports::HandedPorts;
 use crate::ids::{COOKIE_LISTENERS, HISTORY_STATES, Owner, SERVICE_WORKER_NAMESPACES};
 use crate::media::{MEDIA_START_WINDOW, MOST_MEDIA_PROCESSES, MOST_MEDIA_STARTS};
@@ -871,6 +872,8 @@ struct Held {
     callback_panicked: bool,
     /// How many requests were passed on after the record was closed (#1061).
     passed_after_close: u32,
+    /// The numbers of the process's WebAssembly compiles that run or wait (check 68).
+    compiles: Vec<u64>,
     /// The process's media processes, by page (check 19).
     media: HashMap<Page, Media>,
     /// How many media processes the process has been given, and when the last of them were,
@@ -3608,6 +3611,29 @@ impl ProcessRecord {
     /// process may draw text with it (#1238), and add nothing under it.
     pub(crate) fn hold_system_font_instance(&self, key: FontInstanceKey) {
         self.fonts().drawable.insert(key);
+    }
+
+    /// **Check 68.** The process asks for a compiler for its compile `number`.
+    pub(crate) fn start_compile(&self, number: u64) -> Result<(), String> {
+        let mut held = self.held();
+        if held.compiles.contains(&number) {
+            return Err("it asked twice for one compile".to_owned());
+        }
+        if held.compiles.len() >= MOST_COMPILES {
+            return Err(format!(
+                "it asked for a compiler while it has {MOST_COMPILES}"
+            ));
+        }
+        held.compiles.push(number);
+        Ok(())
+    }
+
+    /// **Check 68.** The compile `number` is over: whether the process had it.
+    pub(crate) fn end_compile(&self, number: u64) -> bool {
+        let mut held = self.held();
+        let before = held.compiles.len();
+        held.compiles.retain(|of| *of != number);
+        held.compiles.len() < before
     }
 
     /// **Check 19.** The process asks for a media process: its number, counted from 1, if the

@@ -63,6 +63,7 @@ use seccompiler::{
     SeccompRule, TargetArch, apply_filter_all_threads,
 };
 
+use crate::compiler_lockdown::CompilerLockdown;
 use crate::kind::ChildKind;
 use crate::lockdown::Lockdown;
 #[cfg(all(debug_assertions, target_env = "gnu"))]
@@ -341,6 +342,7 @@ impl Lockdown for LinuxLockdown {
     fn prepare(&self, kind: ChildKind, command: &mut Command) -> io::Result<()> {
         match kind {
             ChildKind::Media => MediaLockdown::new().prepare(kind, command),
+            ChildKind::Compiler => CompilerLockdown::new().prepare(kind, command),
             _ => {
                 #[cfg(all(debug_assertions, target_env = "gnu"))]
                 if let Some(calls) = match self.log_calls {
@@ -361,11 +363,15 @@ impl Lockdown for LinuxLockdown {
     fn thread_limit(&self, kind: ChildKind) -> Option<u64> {
         match kind {
             ChildKind::Media => MediaLockdown::new().thread_limit(kind),
+            ChildKind::Compiler => CompilerLockdown::new().thread_limit(kind),
             _ => Some(MOST_THREADS),
         }
     }
 
     fn enter(&self, kind: ChildKind) -> io::Result<()> {
+        if kind == ChildKind::Compiler {
+            return CompilerLockdown::new().enter(kind);
+        }
         if kind == ChildKind::Media {
             return MediaLockdown::new().enter(kind);
         }
@@ -530,6 +536,7 @@ fn kind_code(kind: ChildKind) -> u8 {
     match kind {
         ChildKind::Worker => 1,
         ChildKind::Media => 2,
+        ChildKind::Compiler => 3,
         _ => 0,
     }
 }
@@ -876,6 +883,7 @@ unsafe fn write_line(call: &Registers) -> bool {
     line.text(match CHILD_KIND.load(Ordering::Relaxed) {
         1 => b"worker process ",
         2 => b"media process ",
+        3 => b"compiler process ",
         _ => b"content process ",
     });
     // SAFETY: `getpid` takes no arguments.

@@ -21,7 +21,6 @@ use std::time::{Duration, Instant};
 use boa_engine::{Context, JsResult, JsValue, NativeFunction, js_string};
 use js::context::in_native_function;
 use js::wasm;
-use wasm_common::shapes::{AtTheLimit, Refused, SHAPES, shape};
 use wasm_common::*;
 
 /// The counts of the process are shared by the tests, which therefore run one at a time.
@@ -168,34 +167,21 @@ fn a_start_function_whose_import_throws_keeps_the_instance() {
     assert_eq!(wasm::in_use(), before);
 }
 
-/// The shapes that take too much are refused, with a module that is small beside the cap, and
-/// the ordinary ones are not. What each takes is measured in `wasm_compile_time.rs`.
-#[test]
-fn a_module_that_would_take_too_much_to_compile_is_a_range_error() {
-    for (what, expected) in SHAPES {
-        // Not the largest: compiling them in a debug build takes long, and they are measured.
-        if matches!(expected, AtTheLimit) || what == "many functions" || what == "one long body" {
-            continue;
-        }
-        let module = shape(what);
-        let mut context = Context::default();
-        let compiled =
-            in_native_function(&mut context, |cx| wasm::compile(cx, &module).map(|_| ()));
-        match expected {
-            Refused => {
-                let error = compiled.expect_err(what).to_string();
-                assert!(error.starts_with("RangeError"), "{what}: {error}");
-                assert!(wasm::validate(&module), "{what}: `validate` still answers");
-            },
-            _ => assert!(matches!(compiled, Ok(Ok(()))), "{what}"),
-        }
-    }
-}
-
 /// An interrupt that is asked for while a module is compiled ends the wait at once.
 #[test]
 fn an_interrupt_ends_the_wait_for_a_slow_compile() {
-    let module = shape("a br_table of 700 targets across 700 locals");
+    // Many functions, so that compiling takes longer than the thread sleeps.
+    let body = [0x41, 0, 0x41, 1, 0x6a].iter().copied();
+    let body: Vec<u8> = body
+        .chain([0x41, 1, 0x6a].repeat(20_000))
+        .chain([0x1a])
+        .collect();
+    let mut module = Builder::default();
+    for index in 0..100 {
+        module = module.function(&format!("f{index}"), &[], &[], &body);
+    }
+    let module = module.build();
+    set_compiler();
     let mut context = Context::default();
     let flag = context.interrupt_flag();
     let asking = std::thread::spawn(move || {
@@ -251,6 +237,7 @@ fn a_module_over_the_size_limit_is_a_range_error() {
         .custom("padding", &vec![0; wasm::MODULE_BYTES])
         .build();
     assert!(wasm::validate(&over), "`validate` still answers");
+    set_compiler();
     let mut context = Context::default();
     let refused = in_native_function(&mut context, |cx| wasm::compile(cx, &over).is_err());
     let error = refused.expect_err("an exception is pending");

@@ -15,7 +15,6 @@
 
 mod bridge;
 mod compile;
-mod cost;
 mod limits;
 mod sections;
 
@@ -33,8 +32,10 @@ pub use bridge::{
 };
 pub use compile::{Owner, Refusal, compile, compile_for, compile_off_thread, throw_refusal};
 pub use limits::{MODULE_BYTES, in_use};
+pub use preck_wasm_compiler::{Compiler, Reply};
+use preck_wasm_compiler::{FEATURES_ON, load};
 use wasmparser::{Operator, Parser, Payload, Validator};
-use wasmtime::{Collector, Config, Engine, ExternType, OptLevel, WasmFeatures};
+use wasmtime::{Engine, ExternType};
 
 use super::context::JSContext;
 use super::dom::interface::{Attributes, InterfaceObjects, define_to_string_tag, define_value};
@@ -44,88 +45,18 @@ use super::object::{object_from_raw, object_to_raw};
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
 
-/// What a module may use. `v128` cannot cross into script. `GC_TYPES` is what `externref` needs:
-/// it is not the garbage collection proposal (`GC`), which stays off.
-const FEATURES_ON: WasmFeatures = WasmFeatures::FLOATS
-    .union(WasmFeatures::MUTABLE_GLOBAL)
-    .union(WasmFeatures::SIGN_EXTENSION)
-    .union(WasmFeatures::SATURATING_FLOAT_TO_INT)
-    .union(WasmFeatures::MULTI_VALUE)
-    .union(WasmFeatures::BULK_MEMORY)
-    .union(WasmFeatures::BULK_MEMORY_OPT)
-    .union(WasmFeatures::REFERENCE_TYPES)
-    .union(WasmFeatures::GC_TYPES)
-    .union(WasmFeatures::FUNCTION_REFERENCES)
-    .union(WasmFeatures::CALL_INDIRECT_OVERLONG)
-    .union(WasmFeatures::MULTI_MEMORY)
-    .union(WasmFeatures::TAIL_CALL)
-    .union(WasmFeatures::EXTENDED_CONST)
-    .union(WasmFeatures::SIMD)
-    .union(WasmFeatures::RELAXED_SIMD);
+static COMPILER: OnceLock<Box<dyn Compiler>> = OnceLock::new();
 
-/// What a module may not use.
-const FEATURES_OFF: WasmFeatures = WasmFeatures::GC
-    .union(WasmFeatures::EXCEPTIONS)
-    .union(WasmFeatures::LEGACY_EXCEPTIONS)
-    .union(WasmFeatures::THREADS)
-    .union(WasmFeatures::SHARED_EVERYTHING_THREADS)
-    .union(WasmFeatures::STACK_SWITCHING)
-    .union(WasmFeatures::MEMORY64)
-    .union(WasmFeatures::CUSTOM_PAGE_SIZES)
-    .union(WasmFeatures::MEMORY_CONTROL)
-    .union(WasmFeatures::WIDE_ARITHMETIC)
-    .union(WasmFeatures::CUSTOM_DESCRIPTORS)
-    .union(WasmFeatures::COMPACT_IMPORTS)
-    .union(WasmFeatures::COMPONENT_MODEL)
-    .union(WasmFeatures::CM_VALUES)
-    .union(WasmFeatures::CM_NESTED_NAMES)
-    .union(WasmFeatures::CM_ASYNC)
-    .union(WasmFeatures::CM_ASYNC_STACKFUL)
-    .union(WasmFeatures::CM_MORE_ASYNC_BUILTINS)
-    .union(WasmFeatures::CM_THREADING)
-    .union(WasmFeatures::CM_ERROR_CONTEXT)
-    .union(WasmFeatures::CM_FIXED_LENGTH_LISTS)
-    .union(WasmFeatures::CM_GC)
-    .union(WasmFeatures::CM_MAP)
-    .union(WasmFeatures::CM64)
-    .union(WasmFeatures::CM_IMPLEMENTS)
-    .union(WasmFeatures::CM_CANON_NAMES);
+/// Names what compiles for this process. The first call counts. Without it no module is
+/// compiled: this process has no compiler of its own (issue #1990).
+pub fn set_compiler(compiler: impl Compiler + 'static) {
+    let _ = COMPILER.set(Box::new(compiler));
+}
 
 /// The engine of the process: Pulley, whose code is data, so that nothing is made executable.
 fn engine() -> &'static Engine {
     ENGINE.get_or_init(|| {
-        let mut config = Config::new();
-        let pulley = if cfg!(target_pointer_width = "64") {
-            "pulley64"
-        } else {
-            "pulley32"
-        };
-        config.target(pulley).expect("Pulley is built in");
-        // Pulley checks its bounds itself. Without this Wasmtime installs signal handlers.
-        config.signals_based_traps(false);
-        config.epoch_interruption(true);
-        // A memory never moves, so a buffer over one never points at memory that went.
-        config.memory_reservation(1 << 32);
-        config.memory_may_move(false);
-        config.memory_guard_size(0);
-        config.max_wasm_stack(512 * 1024);
-        // The heap of references, one for each store. It never moves, so it cannot grow over
-        // its reservation.
-        config.collector(Collector::DeferredReferenceCounting);
-        config.gc_heap_reservation(limits::REFERENCE_HEAP);
-        config.gc_heap_may_move(false);
-        config.gc_heap_guard_size(0);
-        config.gc_heap_reservation_for_growth(0);
-        // With Cranelift's optimisations one body of the largest size, or a module of many
-        // functions, takes over a second.
-        config.cranelift_opt_level(OptLevel::None);
-        // Every feature is named, on or off: Wasmtime turns on by default more than its
-        // switches suggest, and the set changes between versions.
-        config.wasm_features(FEATURES_ON, true);
-        config.wasm_features(FEATURES_OFF, false);
-        // Not among `WasmFeatures`. It reads hints for the compiler from a custom section.
-        config.wasm_branch_hinting(false);
-        Engine::new(&config).expect("the engine's configuration is valid")
+        Engine::new(&preck_wasm_compiler::config()).expect("the engine's configuration is valid")
     })
 }
 
@@ -143,6 +74,8 @@ pub(crate) fn interrupt() {
 pub struct Module {
     inner: wasmtime::Module,
     sections: Arc<sections::Sections>,
+    /// The share that the compiled code has of what the process may hold.
+    code: Arc<limits::Code>,
 }
 
 /// The kind of an import or export, as `WebAssembly.Module.imports` names it.
@@ -265,17 +198,33 @@ fn wasmtime_refuses(bytes: &[u8]) -> bool {
         })
 }
 
-/// Compiles a module on the thread that asks: only the threads of [`compile`](self::compile)
-/// do.
-fn build(bytes: &[u8]) -> Result<Module, Refusal> {
-    cost::check(bytes)?;
-    // `from_binary`, not `new`: `new` would read the text format too, where it is built in.
-    match wasmtime::Module::from_binary(engine(), bytes) {
-        Ok(inner) => Ok(Module {
-            inner,
-            sections: Arc::new(sections::read(bytes)),
-        }),
-        Err(error) => Err(Refusal::Invalid(format!("{error:#}"))),
+/// Has a module compiled, and loads it. Only the threads of [`compile`](self::compile) do, and
+/// they wait here. `wanted` says whether anybody still waits for the module.
+fn build(bytes: &[u8], wanted: &dyn Fn() -> bool) -> Result<Module, Refusal> {
+    // No compiler is asked for what is no module.
+    if let Err(error) = Validator::new_with_features(FEATURES_ON).validate_all(bytes) {
+        return Err(Refusal::Invalid(error.to_string()));
+    }
+    let compiler = COMPILER
+        .get()
+        .ok_or(Refusal::Limit("modules cannot be compiled here"))?;
+    match compiler.compile(bytes, wanted) {
+        Some(Reply::Compiled { of, artifact }) => {
+            let code = limits::Code::take(artifact.len()).ok_or(Refusal::Limit(
+                "too much compiled code is held by this process",
+            ))?;
+            let inner = load(engine(), bytes, of, &artifact)
+                .map_err(|_| Refusal::Limit("the compiled module cannot be loaded"))?;
+            Ok(Module {
+                inner,
+                sections: Arc::new(sections::read(bytes)),
+                code: Arc::new(code),
+            })
+        },
+        Some(Reply::Invalid(message)) => Err(Refusal::Invalid(message)),
+        None => Err(Refusal::Limit(
+            "the module could not be compiled within the limits",
+        )),
     }
 }
 
@@ -471,15 +420,4 @@ pub fn define_in_namespace(
 /// The name of a property of an import object.
 fn key(name: &str) -> JsString {
     JsString::from(name)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{FEATURES_OFF, FEATURES_ON, WasmFeatures};
-
-    #[test]
-    fn every_feature_is_on_or_off() {
-        assert_eq!(FEATURES_ON.union(FEATURES_OFF), WasmFeatures::all());
-        assert!(FEATURES_ON.intersection(FEATURES_OFF).is_empty());
-    }
 }

@@ -137,7 +137,7 @@ A `ResourceLimiter` on every store counts, and the counts of a process are share
 
 Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_limit` (the `RangeError`, and a smaller module then works), `a_module_over_the_size_limit_is_a_range_error`, and `the_counts_of_the_process_are_given_back` (1,100 rounds of a new context with a 64 MiB memory, dropped and collected: every round succeeds, and the counts end where they began). In `wasm/limits.rs`, on the limiter itself: `a_growth_that_failed_gives_its_bytes_back`, `a_growth_over_the_type_gives_nothing_back`, `what_a_refused_instantiation_took_is_given_back`. In `wasm_limits.rs` too: `a_refused_instantiation_takes_no_instance_and_no_table` and `a_start_function_whose_import_throws_keeps_the_instance`.
 
-**Compile time and memory.** Wasmtime cannot cancel a compile, and an allocation that fails in it ends the process: with the process split off, which is the default, the whole browser. So compiling has its own threads and a limit on what it may be given (issue 1890).
+**Compile time and memory.** Wasmtime cannot cancel a compile, and an allocation that fails in it ends the process. So no module is compiled in a process that runs pages: each is compiled in a **process of its own** (issue 1990), which the system holds to limits and which is ended at one. The page's compile threads (issue 1890) ask for that process and wait.
 
 **Threads** (`wasm/compile.rs`). A process has two, and no more; the script's thread only waits.
 
@@ -147,43 +147,31 @@ Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_
 - The copies of the modules that wait or are compiled are at most 128 MiB for the process, 64 MiB for one tab, with its frames and workers (a shared worker counts for the tab that started it); over that, a `RangeError`. A tab that has nothing waiting is given one module even when the 128 MiB are taken. The threads that compile take from each tab in turn.
 - The streaming forms compile here too. They read the whole body first, then check the policy and compile: nothing is compiled while the response still arrives. `tests/boa/wasm-compile/run.py` holds what they refuse.
 
-**Limits** (`wasm/cost.rs`). Before Cranelift sees a module, its sections are read, each function once, and what was measured to be large is added up, in bytes:
+**The compiler process.** `preck-wasm-compiler` is a small program of its own, with Cranelift; the browser is built without it. `./mach build --features boa` builds it and puts it beside the browser. The first process starts one for each module, at the asker's request (a locked-down content process may not start a program; [check 68](../process-broker/1990-compiler.md)). The module goes to it and the compiled code comes back over two channels of the asker's own; the first process keeps neither end.
 
-- **What meets at branches:** `150 · b · v + 680 · min(b, v)²`, with the branches `b` (`br`, `br_if`, `if`, each target of a `br_table`) and the values `v` (the locals that are written and the most on the operand stack).
-- **What blocks pass on:** `5 · N · J`, over the `block`s, `if`s and `loop`s that take or give values: `N` counts them and `J` their values, an `if` twice and a `loop` three times. It grows with the square.
-- **`externref`:** 64,000 for each read or write of an `externref` in a table or a global (the collector's barrier), and `80 · s · r`, with the places `s` where the collector may run (calls, `loop`s, those reads and writes, calls into the runtime) and the `externref`s `r` that may be alive there (parameters, locals that are written and, where one is on the operand stack, its whole height). Without these, 10,000 alive across 20,000 calls took 14 GiB.
-- **What each operator takes by itself:** from 200 for an `i32.add`, over 3,000 for a load or store and 14,000 for a `loop`, to 128,000 for `table.copy`; 6,000 for what is not named. A call: 4,000, and 1,000 for each value that it passes or returns (`call_indirect`: 24,000).
-- 400 for each declared local, 1,500 for each block and branch, 25 for each byte, 10,000 for the function.
-- **What stays until the module is compiled:** a 32nd part of what each function's operators take, for its code; a trampoline for each function type and each function that can be reached from outside (6,000, and 200 for each value); and images of memories and tables (twice the bytes that data segments span, 16 for each element of a table).
-- **The function that starts an instance,** which counts as a function: 10,500 for each element of an element segment that it applies, 5,000 for a passive one, 36,000 for each data segment that it copies, and its constant expressions.
+**Why the asker can trust the code.** `Module::deserialize` runs what it is given. The code is that of a process which was locked down before it received anything, which was given the bytes of the one module of the one asker and nothing else, and which ends afterwards. A compiler that such bytes took over can do to the asker only what those bytes could do with Cranelift inside the asker. The asker also checks that the reply is of its bytes (SHA-256), is compiled code for the same settings of the engine, and has the module's imports and exports: guards against faults of our own, not against a taken-over compiler.
 
-| | Limit | What it bounds |
+**With the process split off** (today's default) the asker is the first process. The compiler then gives limits on time and memory, and **no isolation**.
+
+| | Limit | Held by |
 | --- | --- | --- |
-| One function | 512 MiB | The memory of compiling one function |
-| All functions of a module | 12 GiB | The time of one compile |
-| The first term of all functions, less 128 KiB for each | 2 GiB | The same, for the shapes that are slowest |
-| What stays of all of them | 256 MiB | The memory beside the function that is compiled |
-| Functions of a module | 50,000 | What stays behind for each function |
+| Memory of one compiler | 2 GiB | Linux: `RLIMIT_DATA`; Windows: the job of the process |
+| Processor time of one compiler | 60 s | Linux: `RLIMIT_CPU`; Windows: the job of the process |
+| Wall time of one compiler | 180 s | The first process |
+| Compiled code that is loaded | 256 MiB | The asker |
+| Compilers at once | 2 in the browser; 2 of one process running or waiting | The first process |
 
-The largest modules that were measured near these limits took 90 s and 800 MiB to compile (32 cores, a busy machine). A process has two threads, so about 1.6 GiB at the most.
+At a limit the compiler is gone and the page gets a `RangeError`; nothing else ends. There is no other way to compile: on a system where no compiler can be locked down (macOS among them) every module is a `RangeError`.
 
-A module over a limit is a `RangeError`; `validate` answers as for any other. **It is an estimate,** fitted to the shapes that were measured (the table below and the shapes of `wasm_common/shapes.rs`), not a proof: a shape that nobody has found may take more than it says. Holding a compile to a limit takes a process of its own (issue 1990), which is a condition for switching `WebAssembly` on. It also refuses some code that would compile: of the large programs looked at, one has such a function (the SIMD build of onnxruntime-web, with 4,548 branches and 1,067 locals in one function).
+`preck/wasm-compiler/tests/process.rs` compiles the slow and large shapes of the reviews of issue 1890 (`tests/shapes/`), each in a compiler process under these limits: every one is compiled or ends at a limit. It is run by hand in a release build.
 
-`preck/js/tests/wasm_compile_time.rs`, run by hand in a release build on Linux, compiles the shapes, each in a process of its own: an accepted one within 1 s (near the limit, 60 s) and a peak of 512 MiB for the whole process, a refused one with a `RangeError`. None of the shapes is at two limits at once, so the 800 MiB above are more than the test holds them to.
+**Times,** on a shared Linux x86-64 build machine, release build, one run each. Before: the same compile in the asking process. After: from the start of a compiler process to the loaded module.
 
-Before the limits, measured on the CI runner (Linux, release build, `OptLevel::None`, cap of 16 MiB):
-
-| Module | Time | Peak memory | Now |
+| Module | Before | After | Of which the start |
 | --- | --- | --- | --- |
-| One body of 7,654,300 bytes | 0.34 s | 177 MiB | Compiled |
-| 49,999 locals live at once | 0.03 s | 30 MiB | Compiled |
-| 100,000 nested blocks | 0.36 s | 277 MiB | Compiled |
-| Many functions of sums | 0.60 s | 68 MiB | Compiled |
-| One function with a `br_table` across 10,000 live locals (130 KB) | **3.2 s** | **907 MiB** | Refused |
-| One function with a `br_table` of 50,000 targets (485 KB) | **29 s** | **681 MiB** | Refused |
-| A module at the cap made only of the function above | **976 s** | **1,005 MiB** | Refused |
-| 1,000 targets across 1,000 locals | 3.1 s | 821 MiB | Refused |
-| 4,000 nested loops across 1,000 locals | 2.9 s | 427 MiB | Refused |
+| Small (under 1 KiB), first start | 1.2 ms | 10.9 ms | 9.1 ms |
+| Small (under 1 KiB) | 0.8 ms | 55.6 ms | 53.7 ms |
+| Large (11.4 MiB) | 4.3 s | 5.4 s | 16 ms |
 
 Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a real program has take over 1 s on a 32-core machine.
 

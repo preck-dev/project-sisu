@@ -500,7 +500,7 @@ pub(crate) fn limit(resource: libc::__rlimit_resource_t, value: u64) -> io::Resu
 /// the channels to the launcher (`ipc-channel` makes those as `SOCK_SEQPACKET` sockets). The
 /// numbers stay taken, so that whoever holds one does not come to hold something else. In a media
 /// process the writing end of the sound's pipe stays too.
-fn drop_descriptors() -> io::Result<()> {
+pub(crate) fn drop_descriptors() -> io::Result<()> {
     let sound: Option<c_int> = std::env::var(SOUND_VARIABLE)
         .ok()
         .and_then(|number| number.parse().ok());

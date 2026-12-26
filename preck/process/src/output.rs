@@ -133,6 +133,7 @@ fn mark(kind: ChildKind, pid: u32) -> String {
         ChildKind::Content => "content",
         ChildKind::Worker => "worker",
         ChildKind::Media => "media",
+        ChildKind::Compiler => "compiler",
     };
     format!("[{kind} {pid}] ")
 }

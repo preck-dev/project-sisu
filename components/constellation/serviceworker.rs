@@ -8,6 +8,8 @@ use std::thread::JoinHandle;
 #[cfg(feature = "multiprocess")]
 use ipc_channel::IpcError;
 use net_traits::image_cache::ImageCacheFactory;
+#[cfg(feature = "multiprocess")]
+use preck_wasm_requests::CompilerRequest;
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::GenericSender;
 #[cfg(feature = "multiprocess")]
@@ -32,6 +34,9 @@ pub struct ServiceWorkerUnprivilegedContent {
     pub opts: Opts,
     #[cfg(feature = "multiprocess")]
     pub prefs: Box<Preferences>,
+    /// Where the manager has WebAssembly modules compiled, when it is a process (issue #1990).
+    #[cfg(feature = "multiprocess")]
+    pub wasm_compiler: Option<GenericSender<CompilerRequest>>,
     senders: SWManagerSenders,
     origin: ImmutableOrigin,
     lifeline_sender: Option<GenericSender<()>>,
@@ -66,6 +71,8 @@ impl ServiceWorkerUnprivilegedContent {
             opts: opts::get().for_content_process(),
             #[cfg(feature = "multiprocess")]
             prefs: Box::new(prefs::get().for_content_process()),
+            #[cfg(feature = "multiprocess")]
+            wasm_compiler: None,
             senders,
             origin,
             lifeline_sender,

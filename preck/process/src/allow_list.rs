@@ -376,6 +376,17 @@ fn media_rules_for(knows_noexec_seal: bool) -> std::io::Result<Rules> {
     Ok(rules)
 }
 
+/// The list of a compiler process (issue #1990): the common base, which opens no file, and
+/// memory that is never mapped as code.
+pub(crate) fn compiler_rules() -> std::io::Result<Rules> {
+    let mut rules = common_rules(kernel_knows_noexec_seal())?;
+    rules.insert(
+        libc::SYS_mmap,
+        vec![rule(vec![masked(2, libc::PROT_EXEC as u64, 0)?])?],
+    );
+    Ok(rules)
+}
+
 /// The list of a content or worker process: the common base, and
 ///
 /// * `open` and `openat` to read, of what the rule over paths leaves it (issue #938);

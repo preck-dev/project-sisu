@@ -97,7 +97,12 @@ js_jit = ["spidermonkey", "script/js_jit", "preck-process?/engine-makes-machine-
 media-gstreamer = ["dep:servo-media-gstreamer", "dep:gstreamer"]
 
 # Allows multiprocess and ipc mode. If enabled this still needs the correct preference flags to use multi process mode.
-multiprocess = ["dep:preck-process", "dep:preck-media", "servo-base/multiprocess", "servo-constellation/multiprocess"]
+multiprocess = [
+    "dep:preck-process",
+    "dep:preck-media",
+    "dep:preck-wasm-requests",
+    "servo-base/multiprocess", "servo-constellation/multiprocess",
+]
 
 native-bluetooth = ["servo-bluetooth/native-bluetooth"]
 no-wgl = ["dep:mozangle", "mozangle/egl", "mozangle/build_dlls", "surfman/sm-angle-default", "paint_api/no-wgl"]
@@ -177,6 +182,7 @@ parking_lot = { workspace = true }
 pixels = { workspace = true }
 preck-media = { workspace = true, optional = true }
 preck-process = { workspace = true, optional = true }
+preck-wasm-requests = { workspace = true, features = ["service"], optional = true }
 profile = { workspace = true }
 profile_traits = { workspace = true }
 rustc-hash = { workspace = true }

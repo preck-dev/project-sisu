@@ -4,19 +4,22 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-"""WebAssembly is compiled off the page's thread (issue #1890), also from a `Response` (issue #1953). For a
-build on Boa.
+"""WebAssembly is compiled off the page's thread (issue #1890), in a process of its own (issue #1990), also from a
+`Response` (issue #1953). For a build on Boa, with `preck-wasm-compiler` beside it, as `./mach build --features boa`
+leaves them.
 
     python3 tests/boa/wasm-compile/run.py target/debug/servoshell
 
 The page compiles a module that takes long, and its timer must fire meanwhile. It also sees the ways a compile can
 end through the promise forms, the streaming forms and `new WebAssembly.Module`, asks a page whose content
-security policy forbids WebAssembly, and leaves a frame and closes a tab while they
-compile.
+security policy forbids WebAssembly, and leaves a frame and closes a tab while they compile. At last a tab whose
+workers compile without end stays open, and the other tab's module must get its turn. On Linux the browser is then
+killed, and no compiler may live on.
 """
 
 import http.server
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -59,6 +62,17 @@ const table = count => {
     body.push(0x1a);
     return module(count, body);
 };
+// `count` times `i32.eqz`: a compiler reaches its limit of memory on it within seconds.
+const chain = count => {
+    const code = count + 5;
+    const head = [0, 97, 115, 109, 1, 0, 0, 0, ...section(1, [1, 0x60, 1, 0x7f, 0]), ...section(3, [1, 0]),
+        10, ...number(1 + number(code).length + code), 1, ...number(code), 0, 0x20, 0];
+    const bytes = new Uint8Array(head.length + count + 2);
+    bytes.set(head);
+    bytes.fill(0x45, head.length, head.length + count);
+    bytes.set([0x1a, 0x0b], head.length + count);
+    return bytes;
+};
 """
 
 PAGE = (
@@ -89,10 +103,24 @@ const rejects = async (promise, type) => {
     new WebAssembly.Module(small);
     await rejects(WebAssembly.instantiate(small), TypeError);
 
+    // Memories, tables, globals and references need no compiler in this process (issue #1990).
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    memory.grow(1);
+    if (memory.buffer.byteLength !== 131072) fail("Memory");
+    const functions = new WebAssembly.Table({ element: "anyfunc", initial: 1 });
+    functions.set(0, source.instance.exports.g);
+    functions.get(0)();
+    if (called !== 2) fail("Table");
+    const held = {};
+    const references = new WebAssembly.Table({ element: "externref", initial: 1 }, held);
+    const global = new WebAssembly.Global({ value: "externref", mutable: true }, held);
+    if (references.get(0) !== held || global.value !== held) fail("externref");
+    called = 1;
+
     const bad = new Uint8Array([1, 2, 3]);
     await rejects(WebAssembly.compile(bad), WebAssembly.CompileError);
     await rejects(WebAssembly.instantiate(bad), WebAssembly.CompileError);
-    const tooComplex = table(5000);
+    const tooComplex = chain(7000000);
     await rejects(WebAssembly.compile(tooComplex), RangeError);
     await rejects(WebAssembly.instantiate(tooComplex), RangeError);
     try { new WebAssembly.Module(tooComplex); fail("the constructor took it"); } catch (error) {
@@ -175,6 +203,39 @@ setTimeout(() => {
 """
 ).encode()
 
+# A tab with workers that each compile without end. It stays open.
+BUSY = (
+    """<!doctype html>
+<title>busy</title>
+<script>
+const source = `"""
+    + SHAPES.replace("`", "\\`")
+    + """
+const slow = table(400);
+postMessage("started");
+for (;;) new WebAssembly.Module(slow);
+`;
+const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+let started = 0;
+for (let i = 0; i < 4; i++) {
+    new Worker(url).onmessage = () => { if (++started === 4) navigator.sendBeacon("/started"); };
+}
+</script>
+"""
+).encode()
+
+# One small module, while the tab above compiles.
+QUICK = b"""<!doctype html>
+<title>running</title>
+<script>
+const started = performance.now();
+WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(() => {
+    console.log(`B1890 turn: a small module beside four busy workers took ${performance.now() - started} ms`);
+    document.title = "PASS";
+}, error => { document.title = "FAIL " + error; });
+</script>
+"""
+
 # Its content security policy does not let it compile.
 FORBIDDEN = b"""<!doctype html>
 <title>running</title>
@@ -223,14 +284,14 @@ RESPONSES = {
     "bad": (200, "application/wasm", b"\x01\x02\x03"),
 }
 
-# Set when the page above has begun to compile.
+# Set when a page above has begun to compile.
 STARTED = threading.Event()
 
 
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         status, kind = 200, "text/html"
-        body = {"/waiting": WAITING, "/forbidden": FORBIDDEN}.get(self.path, PAGE)
+        body = {"/waiting": WAITING, "/forbidden": FORBIDDEN, "/busy": BUSY, "/quick": QUICK}.get(self.path, PAGE)
         if self.path.startswith("/wasm/"):
             status, kind, body = RESPONSES[self.path.removeprefix("/wasm/")]
         self.send_response(status)
@@ -263,6 +324,47 @@ def title_of(base: str) -> str:
     while (title := str(call(f"{base}/title", "GET"))) in ("running", "") and time.monotonic() < deadline:
         time.sleep(0.2)
     return title
+
+
+def compilers_of(parent: int) -> list[int]:
+    """The compiler processes that `parent` has started and that run. Linux only."""
+    found = []
+    for entry in os.listdir("/proc"):
+        try:
+            with open(f"/proc/{int(entry)}/stat") as file:
+                name, rest = file.read().split("(", 1)[1].rsplit(")", 1)
+        except (ValueError, OSError):
+            continue
+        state, ppid = rest.split()[:2]
+        # The kernel keeps 15 bytes of a name.
+        if name == "preck-wasm-compiler"[:15] and int(ppid) == parent and state != "Z":
+            found.append(int(entry))
+    return found
+
+
+def runs(pid: int) -> bool:
+    try:
+        with open(f"/proc/{pid}/stat") as file:
+            return file.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def left_behind(program: subprocess.Popen) -> str:
+    """Kills the browser while the busy tab compiles. Gives what is wrong, or an empty text."""
+    deadline = time.monotonic() + TIMEOUT
+    while not (compilers := compilers_of(program.pid)):
+        if time.monotonic() > deadline:
+            return "no compiler runs beside the busy tab"
+        time.sleep(0.05)
+    program.kill()
+    program.wait()
+    deadline = time.monotonic() + 1
+    while any(map(runs, compilers)):
+        if time.monotonic() > deadline:
+            return "a compiler lived on after the browser was killed"
+        time.sleep(0.05)
+    return ""
 
 
 def check(driver: str, page: str) -> str:
@@ -300,6 +402,18 @@ def check(driver: str, page: str) -> str:
     title = title_of(base)
     if title != "PASS":
         return f"after a tab was closed while it compiled, the page says {title!r}"
+
+    STARTED.clear()
+    busy = call(f"{base}/window/new", "POST", {"type": "tab"})["handle"]
+    call(f"{base}/window", "POST", {"handle": busy})
+    call(f"{base}/url", "POST", {"url": f"{page}busy"})
+    if not STARTED.wait(TIMEOUT):
+        return "the workers did not start to compile"
+    call(f"{base}/window", "POST", {"handle": first})
+    call(f"{base}/url", "POST", {"url": f"{page}quick"})
+    title = title_of(base)
+    if title != "PASS":
+        return f"beside a tab whose workers compile, the page says {title!r}"
     return ""
 
 
@@ -326,6 +440,8 @@ def main() -> int:
             problem = check(f"http://127.0.0.1:{port}", f"http://127.0.0.1:{server.server_port}/")
             if not problem and program.poll() is not None:
                 problem = f"servoshell ended with status {program.returncode}"
+            if not problem and sys.platform == "linux":
+                problem = left_behind(program)
         except (OSError, urllib.error.URLError) as error:
             problem = f"WebDriver: {error}"
         finally:
