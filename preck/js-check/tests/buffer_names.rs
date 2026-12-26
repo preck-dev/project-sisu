@@ -16,14 +16,16 @@
 //! | `JS_GetArrayBufferViewByteLength`, `JS_GetArrayBufferViewByteOffset`, `JS_GetArrayBufferViewType`, `Type` | `mozjs::jsapi` |
 //! | `NewArrayBuffer`, `NewArrayBufferWithContents`, `StealArrayBufferContents`, `DetachArrayBuffer` | `mozjs::rust::wrappers2` |
 //! | `ArrayBufferClone`, `ArrayBufferCopyData`, `HasDefinedArrayBufferDetachKey` | `mozjs::rust::wrappers2` |
+//! | `NewExternalArrayBuffer` | `mozjs::rust::wrappers2` |
 //! | `JS_GetArrayBufferViewBuffer`, `JS_NewDataView`, `JS_New<Kind>ArrayWithBuffer` | `mozjs::rust::wrappers2` |
 //!
 //! What the stand-in does differently is not asked here, and is listed in
 //! `docs/design/boa-swap/script-bindings-buffer-sources.md`: a view over a `SharedArrayBuffer` is not accepted by
-//! `from`, and a buffer over memory that the engine does not own is a stub (`NewExternalArrayBuffer`).
+//! `from`.
 
-use std::ffi::CString;
+use std::ffi::{CString, c_void};
 use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use js::context::JSContext;
 use js::jsapi::{
@@ -37,7 +39,7 @@ use js::rust::wrappers2::{
     ArrayBufferClone, ArrayBufferCopyData, DetachArrayBuffer, HasDefinedArrayBufferDetachKey,
     JS_GetArrayBufferViewBuffer, JS_NewDataView, JS_NewFloat32ArrayWithBuffer,
     JS_NewUint8ArrayWithBuffer, JS_NewUint16ArrayWithBuffer, NewArrayBuffer,
-    NewArrayBufferWithContents, StealArrayBufferContents,
+    NewArrayBufferWithContents, NewExternalArrayBuffer, StealArrayBufferContents,
 };
 use js::rust::{CompileOptionsWrapper, HandleObject, evaluate_script};
 use js::typedarray::{
@@ -354,6 +356,64 @@ fn rooting(cx: &mut JSContext, global: HandleObject) {
     });
 }
 
+/// A buffer over memory of the caller reads and writes it, and gives it back once when it is detached.
+fn external(cx: &mut JSContext) {
+    static FREED: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn free(contents: *mut c_void, user_data: *mut c_void) {
+        assert_eq!(contents, user_data);
+        FREED.fetch_add(1, Ordering::SeqCst);
+        // SAFETY: the box below, given back once. A use of it after this is a use after a free.
+        drop(unsafe { Box::from_raw(contents.cast::<u64>()) });
+    }
+
+    let memory = Box::into_raw(Box::new(u64::from_ne_bytes([1, 2, 3, 4, 5, 6, 7, 8])));
+    // SAFETY: eight bytes that live until `free`; the result is rooted at once.
+    rooted!(&in(cx) let buffer = unsafe {
+        NewExternalArrayBuffer(cx, 8, memory.cast(), Some(free), memory.cast())
+    });
+    assert!(!buffer.get().is_null());
+    // SAFETY: a live object.
+    unsafe {
+        assert!(IsArrayBufferObject(buffer.get()));
+        assert_eq!(GetArrayBufferByteLength(buffer.get()), 8);
+    }
+    let mut bytes = ArrayBuffer::from(buffer.get()).expect("an ArrayBuffer");
+    assert_eq!(bytes.to_vec(), Some(vec![1, 2, 3, 4, 5, 6, 7, 8]));
+    bytes.as_mut_slice_safe(cx.no_gc()).expect("bytes")[0] = 9;
+    // SAFETY: not freed, and no borrow of the buffer is in use.
+    assert_eq!(unsafe { memory.read() }.to_ne_bytes()[0], 9);
+    assert_eq!(FREED.load(Ordering::SeqCst), 0);
+
+    // SAFETY: a live context and object.
+    assert!(unsafe { DetachArrayBuffer(cx, buffer.handle()) });
+    assert_eq!(FREED.load(Ordering::SeqCst), 1);
+    // SAFETY: a live object.
+    unsafe {
+        assert!(IsDetachedArrayBufferObject(buffer.get()));
+        assert_eq!(GetArrayBufferByteLength(buffer.get()), 0);
+        assert!(DetachArrayBuffer(cx, buffer.handle()));
+    }
+    assert_eq!(FREED.load(Ordering::SeqCst), 1);
+
+    // No bytes may be at any address, as that of an empty `Vec`, which is not aligned to 8 bytes.
+    static EMPTY_FREED: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn count(_: *mut c_void, _: *mut c_void) {
+        EMPTY_FREED.fetch_add(1, Ordering::SeqCst);
+    }
+    let mut empty: Vec<u8> = Vec::new();
+    // SAFETY: there are no bytes; the result is rooted at once.
+    rooted!(&in(cx) let buffer = unsafe {
+        NewExternalArrayBuffer(cx, 0, empty.as_mut_ptr().cast(), Some(count), ptr::null_mut())
+    });
+    assert!(!buffer.get().is_null());
+    // SAFETY: a live object.
+    assert_eq!(unsafe { GetArrayBufferByteLength(buffer.get()) }, 0);
+    assert_eq!(EMPTY_FREED.load(Ordering::SeqCst), 0);
+    // SAFETY: a live context and object.
+    assert!(unsafe { DetachArrayBuffer(cx, buffer.handle()) });
+    assert_eq!(EMPTY_FREED.load(Ordering::SeqCst), 1);
+}
+
 fn names(cx: &mut JSContext) {
     let current_global = CurrentRealm::assert(cx).global().get();
     rooted!(&in(cx) let global = current_global);
@@ -362,6 +422,7 @@ fn names(cx: &mut JSContext) {
     buffers(cx, global.handle());
     new_views(cx, global.handle());
     rooting(cx, global.handle());
+    external(cx);
 }
 
 #[test]

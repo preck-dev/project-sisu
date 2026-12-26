@@ -1431,6 +1431,25 @@ jobs:
         timeout-minutes: 15
         run: python3 tests/boa/worker/run.py target/debug/servoshell --multiprocess
 
+      # Shared workers (issue #1887): pages of one origin and name share one, each with a port; it ends with its last
+      # page; a hundred leave no thread and no DOM object. In one process and with content processes.
+      - name: Shared workers on the Boa build (tests/boa/shared-worker)
+        if: ${{ !cancelled() && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/shared-worker/run.py target/debug/servoshell
+
+      - name: Shared workers on the Boa build with content processes (tests/boa/shared-worker)
+        if: ${{ !cancelled() && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/shared-worker/run.py target/debug/servoshell --multiprocess
+
+      # Layout deep in a recursion through native code finds stack (issue #1872), with the pages in content
+      # processes, where a process that ends can be told from the program.
+      - name: Layout deep in a recursion on the Boa build (tests/boa/stack)
+        if: ${{ !cancelled() && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/stack/run.py target/debug/servoshell --multiprocess
+
       # The browser window on Boa (issue #1829, docs/building.md, "Building with Boa"): it brings no
       # SpiderMonkey, and passes its self-check in one process, with content processes and with the test
       # lockdown. The page tests of preck-shell are not run on Boa.

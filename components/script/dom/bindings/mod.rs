@@ -157,6 +157,7 @@ pub(crate) mod reflector;
 pub(crate) mod root;
 pub(crate) mod serializable;
 pub(crate) mod settings_stack;
+pub(crate) mod shared;
 pub(crate) mod str;
 pub(crate) mod structuredclone;
 pub(crate) mod trace;

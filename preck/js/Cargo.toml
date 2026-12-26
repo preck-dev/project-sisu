@@ -32,6 +32,8 @@ boa = [
     "dep:boa_gc",
     "dep:jstraceable_derive",
     "dep:timezone_provider",
+    "dep:stacker",
+    "dep:wasmparser",
     "dep:wasmtime",
 ]
 
@@ -63,6 +65,8 @@ boa_gc = { workspace = true, optional = true }
 timezone_provider = { workspace = true, features = ["experimental_tzif"], optional = true }
 jstraceable_derive = { workspace = true, optional = true }
 mozjs = { workspace = true, optional = true }
+stacker = { workspace = true, optional = true }
+wasmparser = { workspace = true, optional = true }
 wasmtime = { workspace = true, optional = true }
 
 # For tests/no_new_machine_code.rs, which applies the ban on new machine code: Linux only.

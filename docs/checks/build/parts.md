@@ -65,6 +65,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Blobs: a page on blobs whose slices are still in use (issue #1392)
 - Build: `./mach build --features boa`, and the build-check page on that build (issue #443, #444). The build part renders the same page with the SpiderMonkey build; both parts hand their PNGs on as one-day artefacts (`build-check-spidermonkey`, `build-check-boa`), and whichever of the two parts is later compares the bytes
 - Glue: the tests of the glue of the real interfaces on Boa (issue #447)
+- Layout deep in a recursion: layout at the bottom of getter and event recursions, with content processes (`python3 tests/boa/stack/run.py target/debug/servoshell --multiprocess`, issue #1872)
 - Named access: a page of named access on `window` and `document` (issues #632 and #1012)
 - Names after `delete`: a page on names read through the window's prototypes after a `delete` (issue #1040)
 - Pages of `window-proxy`: each page that `tests/boa/window-proxy/run.py` loads fails unless every line it logs says PASS
@@ -74,6 +75,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Prototypes: a page on the prototypes of the window (issue #1011)
 - Scripts and the document: a page of scripts whose results come before or after the document waits for them (`scripts.html`, issue #1866)
 - Settings objects: a page of the incumbent and entry settings objects (`settings.html`, issue #854, with the preference `dom_testbinding_enabled`)
+- Shared workers (`python3 tests/boa/shared-worker/run.py target/debug/servoshell`, issue #1887): two pages share the worker of one name, each through a port of its own; it stays while one of them is open and is gone when the last is closed, also one in an endless loop; after 100 shared workers no thread and no DOM object of theirs is left; a shared worker whose thread panics leaves neither, and the next one starts; the same with `--multiprocess`
 - Store: the part has a [store of compiled crates of its own](../../checks.md#the-parts-own-stores-issue-592)
 - Tab close: a tab with an endless script is opened and closed through WebDriver, with one process and with several (`python3 tests/boa/tab-close/run.py target/debug/servoshell`, issue #855, and the same with `--multiprocess`, issue #1822), which fails unless the script ran and the program then stopped using the processor, and unless the same checks of two tabs on one script thread pass as in the build part
 - Two origins: the pages of two origins and a navigation on the Boa build (`python3 tests/boa/window-proxy/run.py target/debug/servoshell`, issue #625, and `Location` on them, issue #626)
@@ -85,7 +87,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Window on Boa check, self-check: the window's self-check
 - Window on Boa check, tabs: the check of tabs
 - `window.open`: a page of `window.open` and the other members that give a window (`open.html`, issue #1243)
-- Workers: dedicated workers (`python3 tests/boa/worker/run.py target/debug/servoshell`, issue #1827): a worker runs what `importScripts` brings; a worker in an endless loop is gone within a second of `terminate()` and of its page being closed; after 1,000 workers no thread of theirs is left, and no worker ends with a DOM object alive; a worker that panics takes down its page and not the program; the same with `--multiprocess`
+- Workers: dedicated workers (`python3 tests/boa/worker/run.py target/debug/servoshell`, issue #1827): a worker runs what `importScripts` brings; a worker in an endless loop is gone within a second of `terminate()` and of its page being closed; after 1,000 workers no thread of theirs is left, and no worker ends with a DOM object alive; a worker that panics takes down its page and not the program; a module worker runs what it imports; the same with `--multiprocess`
 
 ## `Windows part (build, smoke tests, crates)`
 

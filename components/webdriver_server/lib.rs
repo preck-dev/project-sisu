@@ -39,7 +39,7 @@ use keyboard_types::webdriver::{Event as DispatchStringEvent, KeyInputState, sen
 use keyboard_types::{
     Code, CompositionState, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey,
 };
-use log::{debug, error, info};
+use log::{debug, error, info, warn};
 use rustc_hash::FxHashSet;
 use serde::de::{Deserializer, MapAccess, Visitor};
 use serde::ser::Serializer;
@@ -2669,6 +2669,7 @@ impl Handler {
         if wait_for_oneshot_response(receiver)? {
             Ok(())
         } else {
+            warn!("WebDriver: no such window: the embedder has no web view {webview_id}");
             Err(WebDriverError::new(ErrorStatus::NoSuchWindow, ""))
         }
     }
@@ -2890,28 +2891,45 @@ impl WebDriverHandler<ServoExtensionRoute> for Handler {
     }
 }
 
+/// The answer to a command never came: its sender was dropped with the command, by the embedder,
+/// by the constellation or by a content process that ended. WebDriver calls this "no such window"
+/// although the window may be open, so the log says which it was (#1882).
+#[track_caller]
+fn no_answer() -> WebDriverError {
+    warn!(
+        "WebDriver: no such window: a command was dropped without an answer (asked at {})",
+        std::panic::Location::caller()
+    );
+    WebDriverError::new(ErrorStatus::NoSuchWindow, "")
+}
+
+#[track_caller]
 fn wait_for_oneshot_response<T>(
     receiver: generic_channel::GenericOneshotReceiver<T>,
 ) -> Result<T, WebDriverError>
 where
     T: for<'de> Deserialize<'de> + Serialize,
 {
-    receiver
-        .recv()
-        .map_err(|_| WebDriverError::new(ErrorStatus::NoSuchWindow, ""))
+    match receiver.recv() {
+        Ok(value) => Ok(value),
+        Err(_) => Err(no_answer()),
+    }
 }
 
+#[track_caller]
 fn wait_for_ipc_response<T>(receiver: GenericReceiver<T>) -> Result<T, WebDriverError>
 where
     T: for<'de> Deserialize<'de> + Serialize,
 {
-    receiver
-        .recv()
-        .map_err(|_| WebDriverError::new(ErrorStatus::NoSuchWindow, ""))
+    match receiver.recv() {
+        Ok(value) => Ok(value),
+        Err(_) => Err(no_answer()),
+    }
 }
 
 /// This function is like `wait_for_ipc_response`, but works on a channel that
 /// returns a `Result<T, ErrorStatus>`, mapping all errors into `WebDriverError`.
+#[track_caller]
 fn wait_for_ipc_response_flatten<T>(
     receiver: GenericReceiver<Result<T, ErrorStatus>>,
 ) -> Result<T, WebDriverError>
@@ -2921,10 +2939,11 @@ where
     match receiver.recv() {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error_status)) => Err(WebDriverError::new(error_status, "")),
-        Err(_) => Err(WebDriverError::new(ErrorStatus::NoSuchWindow, "")),
+        Err(_) => Err(no_answer()),
     }
 }
 
+#[track_caller]
 fn wait_for_script_ipc_response_with_timeout<T>(
     receiver: GenericReceiver<T>,
     timeout: Duration,
@@ -2932,16 +2951,13 @@ fn wait_for_script_ipc_response_with_timeout<T>(
 where
     T: for<'de> Deserialize<'de> + Serialize,
 {
-    receiver
-        .try_recv_timeout(timeout)
-        .map_err(|error| match error {
-            generic_channel::TryReceiveError::ReceiveError(_) => {
-                WebDriverError::new(ErrorStatus::NoSuchWindow, "")
-            },
-            generic_channel::TryReceiveError::Empty => {
-                WebDriverError::new(ErrorStatus::ScriptTimeout, "")
-            },
-        })
+    match receiver.try_recv_timeout(timeout) {
+        Ok(value) => Ok(value),
+        Err(generic_channel::TryReceiveError::ReceiveError(_)) => Err(no_answer()),
+        Err(generic_channel::TryReceiveError::Empty) => {
+            Err(WebDriverError::new(ErrorStatus::ScriptTimeout, ""))
+        },
+    }
 }
 
 fn unwrap_first_element_response(res: WebDriverResponse) -> WebDriverResult<WebDriverResponse> {
