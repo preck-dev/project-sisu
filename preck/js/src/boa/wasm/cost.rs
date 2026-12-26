@@ -92,7 +92,7 @@ fn collected(ty: ValType) -> bool {
     matches!(
         ty.heap_type(),
         HeapType::Abstract {
-            ty: AbstractHeapType::Extern,
+            ty: AbstractHeapType::Extern | AbstractHeapType::Exn,
             ..
         }
     )
@@ -185,7 +185,10 @@ fn weight(operator: &Operator) -> u64 {
         I64Const { .. } |
         F32Const { .. } |
         F64Const { .. } |
-        RefNull { .. } => 0,
+        RefNull { .. } |
+        TryTable { .. } => 0,
+        // Calls into the runtime, which allocates the exception.
+        Throw { .. } | ThrowRef => 24_000,
         // Each looks for an interrupt. Many of them in one function are slow.
         Loop { .. } => 14_000,
         I32Add |
@@ -295,6 +298,10 @@ fn count<R: WasmModuleResources>(
     let mut highest = 0;
     let mut stacked = false;
     let mut operators = body.get_operators_reader()?;
+    // The handlers of each block that is open, and of all of them. A call or a throw inside
+    // may go to each: that is a branch.
+    let mut open: Vec<u64> = Vec::new();
+    let mut handlers = 0_u64;
     while !operators.eof() {
         let (operator, offset) = operators.read_with_offset()?;
         function.op(offset, &operator)?;
@@ -341,7 +348,9 @@ fn count<R: WasmModuleResources>(
                     Operator::TableGrow { .. } |
                     Operator::TableFill { .. } |
                     Operator::TableCopy { .. } |
-                    Operator::TableInit { .. }
+                    Operator::TableInit { .. } |
+                    Operator::Throw { .. } |
+                    Operator::ThrowRef
             )
         {
             counted.safepoints += 1;
@@ -377,6 +386,29 @@ fn count<R: WasmModuleResources>(
         };
         counted.operators = counted.operators.saturating_add(takes);
         match operator {
+            Operator::Call { .. } |
+            Operator::CallIndirect { .. } |
+            Operator::CallRef { .. } |
+            Operator::Throw { .. } |
+            Operator::ThrowRef => counted.branches = counted.branches.saturating_add(handlers),
+            _ => {},
+        }
+        match operator {
+            Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => open.push(0),
+            Operator::TryTable { ref try_table } => {
+                let catches = try_table.catches.len() as u64;
+                open.push(catches);
+                handlers += catches;
+            },
+            Operator::End => handlers -= open.pop().unwrap_or(0),
+            _ => {},
+        }
+        match operator {
+            Operator::TryTable { ref try_table } => {
+                counted.blocks += 1;
+                counted.branches += try_table.catches.len() as u64;
+                counted.join(1, passed(try_table.ty));
+            },
             Operator::Block { blockty } => {
                 counted.blocks += 1;
                 counted.join(1, passed(blockty));
@@ -852,6 +884,22 @@ mod tests {
         ]
         .concat();
         assert!(refused(&with_locals(&on_non_null)));
+    }
+
+    #[test]
+    fn a_call_inside_a_handler_counts_a_branch_for_each_catch() {
+        // Calls of the function itself.
+        let calls = [0x10, 0x00].repeat(1_000);
+        // `try_table` with 10 `catch_all` to the function's own end.
+        let mut handled = vec![0x1f, 0x40, 10];
+        handled.extend([0x02, 0x00].repeat(10));
+        handled.extend(&calls);
+        handled.push(0x0b);
+        assert!(!refused(&with_locals(&calls)));
+        assert!(refused(&with_locals(&handled)));
+        // After the block they are calls like any other.
+        let after = [&[0x1f, 0x40, 1, 0x02, 0x00, 0x0b][..], &calls].concat();
+        assert!(!refused(&with_locals(&after)));
     }
 
     #[test]

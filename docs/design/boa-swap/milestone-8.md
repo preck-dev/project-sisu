@@ -31,8 +31,6 @@
 | 8-3 | `Memory`, `Table`, `Global`, `externref` |
 | 8-4, 8-5 | `Tag`, `Exception`; the streaming forms, `Module` in a message |
 
-Until 8-4, an instance's `exports` does not have its tags.
-
 ## 2. The interfaces
 
 **Off by default:** the namespace and both interfaces are behind the preference `dom_webassembly_boa_enabled`, until `Memory`, `Table` and `Global` are there (section 7). `js_wasm_enabled` stays SpiderMonkey's alone.
@@ -45,8 +43,8 @@ The WebIDL parser does not know `[LegacyNamespace]`, and `Module` and `Instance`
 
 - **One `Engine` for the process,** with the target `pulley64`. Cranelift runs, and writes bytecode only. `signals_based_traps` is off: Pulley checks its bounds itself, and Wasmtime then installs no signal handler in a process that has its own. There is no `WebAssembly` where pointers are 32 bits: Boa's DOM is not built there.
 - **The engine names every feature, on or off,** and leaves none to Wasmtime's defaults: they turn on more than the switches suggest and change between versions.
-  - On: mutable globals that are imported or exported, sign extension, saturating conversion from floating point, multi-value, bulk memory, reference types, `externref` (which Wasmtime calls the GC types, and takes only with its `gc` feature), typed function references (`call_ref`, `(ref $t)`), multiple memories, tail calls, extended constant expressions, SIMD and relaxed SIMD (`v128` cannot cross into script).
-  - Off: the garbage collection proposal (struct, array and `i31` types), exceptions (the legacy ones too), threads and shared memory, `memory64`, custom page sizes, and the proposals beyond them (stack switching, wide arithmetic, memory control, custom descriptors, compact imports, shared-everything threads, the component model). Branch hints are not read.
+  - On: mutable globals that are imported or exported, sign extension, saturating conversion from floating point, multi-value, bulk memory, reference types, `externref` (which Wasmtime calls the GC types, and takes only with its `gc` feature), typed function references (`call_ref`, `(ref $t)`), multiple memories, exceptions (`try_table`, not the legacy instructions), tail calls, extended constant expressions, SIMD and relaxed SIMD (`v128` cannot cross into script).
+  - Off: the garbage collection proposal (struct, array and `i31` types), the legacy instructions for exceptions, threads and shared memory, `memory64`, custom page sizes, and the proposals beyond them (stack switching, wide arithmetic, memory control, custom descriptors, compact imports, shared-everything threads, the component model). Branch hints are not read.
   - **What `gc` adds.** The features `gc` and `gc-drc` of Wasmtime: no new crate, and 242 KB (2.1 %) on a release program that holds Wasmtime 48.0.12 alone and little of its own (11,528,568 to 11,770,216 bytes, stripped, Linux x86-64). The collector is deferred reference counting: the objects in its heap are references to values of script, which refer to nothing in that heap, so there are no cycles for it to miss.
   - Test: `preck/js/tests/wasm_bridge.rs`, `the_features_are_the_ones_written_down`, one small module for each: those for features that are off are refused by `validate` and by `compile`, those for features that are on pass `validate`, and in `validate_agrees_with_compile` also compile. `validate` checks against the same list itself: Wasmtime's `Module::validate` accepts compact imports, which compiling refuses. A feature that an update of Wasmtime adds fails `every_feature_is_on_or_off` until it is put on one of the two lists.
 - **One `Store` for each realm,** made at the first use. The realm's host data holds a counted handle to the realm's state, and the state **owns** the store. Nothing drops a store while something holds its state: not the teardown of its global, not the removal of its frame. It is freed by the collector when the last holder is gone. A buffer of another realm therefore keeps a whole store alive, which is accepted. **A limit:** Wasmtime frees no instance before its store, so a page that instantiates again and again grows until it is left or reaches the limits of section 7. The same holds for a `Memory`, `Table` or `Global` that script makes and drops.
@@ -112,6 +110,17 @@ Tests, `preck/js/tests/wasm_memory.rs` unless said:
 - `a_buffer_of_a_memory_cannot_be_detached_by_script`: each of the ways above.
 - `a_buffer_outlives_the_frame_of_its_memory`, a page test: the parent keeps an iframe's `memory.buffer`, removes the frame, collects, and reads and writes.
 - `a_memory_grows_under_a_sort_of_its_bytes`: the comparator of `sort` of a `Uint8Array` over the memory calls an export that grows it. It ends without a panic.
+
+## 6a. Tags and exceptions
+
+- **A `Tag`** is one of Wasmtime's, in the store of its realm, and counts as a global: it stays until the store goes. Imported and exported, it is the same object.
+- **An `Exception` of script's** holds its tag and its values as JavaScript values. Nothing of it is in the store, so script can keep none of the heap of references alive. It is made there each time it is thrown into Wasm, and read back when it leaves.
+- **What a host function throws** goes into Wasm as an exception: an `Exception` of the realm's with its own tag, anything else with `WebAssembly.JSTag` and the value as an `externref`. The interrupt and Boa's limits are no values: they unwind as before, and no `catch_all` sees them. A trap is no exception either. If the heap of references has no room, the error unwinds without Wasm catching it.
+- **It comes out as it went in:** an entry remembers the last 16 that its host functions threw. **A known difference:** an exception that Wasm keeps beyond that, or beyond the call, and throws again is a new `Exception` object (one of `JSTag` is still the same value). An `Exception` or `Tag` of another realm is a value like any other to Wasm.
+- **`stack` is `undefined`,** with `traceStack` too.
+- **Compiling:** a call or a `throw` inside `try_table` may go to each handler around it, so `cost` counts a branch for each, and `exnref` is followed by the collector as `externref` is. These weights are not measured (issue 1990).
+
+Tests: `preck/js/tests/wasm_exceptions.rs`; `a_call_inside_a_handler_counts_a_branch_for_each_catch` in `wasm/cost.rs`; the DOM objects in `tests/boa/wasm-compile/run.py`.
 
 ## 7. What a page may make it take
 

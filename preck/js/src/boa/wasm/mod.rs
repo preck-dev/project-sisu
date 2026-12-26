@@ -27,9 +27,10 @@ use boa_engine::{
 };
 use boa_gc::{Finalize, Trace};
 pub use bridge::{
-    ValueKind, Wrap, bind, global_get, global_new, global_set, memory_buffer, memory_grow,
+    ValueKind, Wrap, WrapException, bind, exception_bind, exception_get_arg, exception_is,
+    exception_new, global_get, global_new, global_set, js_tag, memory_buffer, memory_grow,
     memory_new, memory_size, set_wrapper, table_get, table_grow, table_length, table_new,
-    table_set,
+    table_set, tag_new,
 };
 pub use compile::{Owner, Refusal, compile, compile_for, compile_off_thread, throw_refusal};
 pub use limits::{MODULE_BYTES, in_use};
@@ -55,6 +56,7 @@ const FEATURES_ON: WasmFeatures = WasmFeatures::FLOATS
     .union(WasmFeatures::BULK_MEMORY_OPT)
     .union(WasmFeatures::REFERENCE_TYPES)
     .union(WasmFeatures::GC_TYPES)
+    .union(WasmFeatures::EXCEPTIONS)
     .union(WasmFeatures::FUNCTION_REFERENCES)
     .union(WasmFeatures::CALL_INDIRECT_OVERLONG)
     .union(WasmFeatures::MULTI_MEMORY)
@@ -65,7 +67,6 @@ const FEATURES_ON: WasmFeatures = WasmFeatures::FLOATS
 
 /// What a module may not use.
 const FEATURES_OFF: WasmFeatures = WasmFeatures::GC
-    .union(WasmFeatures::EXCEPTIONS)
     .union(WasmFeatures::LEGACY_EXCEPTIONS)
     .union(WasmFeatures::THREADS)
     .union(WasmFeatures::SHARED_EVERYTHING_THREADS)

@@ -135,6 +135,35 @@ const rejects = async (promise, type) => {
         }
     }
 
+    // Tags and exceptions. `(module (import "m" "t" (tag (param i32))) (import "m" "f" (func))
+    // (func (export "run") (result i32) …))`: the value that `f` threw with the tag, else -1.
+    const catching = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 12, 3, 0x60, 1, 0x7f, 0, 0x60, 0, 0,
+        0x60, 0, 1, 0x7f, 2, 14, 2, 1, 109, 1, 116, 4, 0, 0, 1, 109, 1, 102, 0, 1, 3, 2, 1, 2,
+        7, 7, 1, 3, 114, 117, 110, 0, 1, 10, 18, 1, 16, 0, 0x02, 0x7f, 0x1f, 0x40, 1, 0, 0, 0, 0x10, 0, 0x0b,
+        0x41, 0x7f, 0x0b, 0x0b]);
+    const tag = new WebAssembly.Tag({ parameters: ["i32"] });
+    let thrown = new WebAssembly.Exception(tag, [7]);
+    const handled = await WebAssembly.instantiate(catching, { m: { t: tag, f: () => { throw thrown; } } });
+    if (handled.instance.exports.run() !== 7) fail("Wasm did not catch the exception");
+    thrown = new WebAssembly.Exception(new WebAssembly.Tag({ parameters: [] }), []);
+    try { handled.instance.exports.run(); fail("caught by another tag"); } catch (error) {
+        if (error !== thrown) fail("another object came out: " + error);
+    }
+    if (String(thrown) !== "[object WebAssembly.Exception]" || thrown.is(tag) || thrown.stack !== undefined)
+        fail("the exception of another tag");
+    // `(module (tag (export "t") (param i32)) (func (export "throw") i32.const 9 throw 0))`
+    const throwing = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 8, 2, 0x60, 1, 0x7f, 0, 0x60, 0, 0,
+        3, 2, 1, 1, 13, 3, 1, 0, 0, 7, 13, 2, 1, 116, 4, 0, 5, 116, 104, 114, 111, 119, 0, 0,
+        10, 8, 1, 6, 0, 0x41, 9, 0x08, 0, 0x0b]);
+    const thrower = (await WebAssembly.instantiate(throwing)).instance.exports;
+    try { thrower.throw(); fail("nothing was thrown"); } catch (error) {
+        if (!(error instanceof WebAssembly.Exception) || !error.is(thrower.t) || error.getArg(thrower.t, 0) !== 9)
+            fail("not the exception of Wasm: " + error);
+    }
+    if (!(thrower.t instanceof WebAssembly.Tag)) fail("the exported tag");
+    const jsTag = WebAssembly.JSTag;
+    if (!(jsTag instanceof WebAssembly.Tag) || jsTag !== WebAssembly.JSTag) fail("JSTag");
+
     // A frame that is removed while its module is compiled: nothing comes of its promise, and nothing breaks.
     const frame = document.body.appendChild(document.createElement("iframe"));
     frame.contentWindow.WebAssembly.compile(table(300)).then(() => fail("the removed frame was told"));
