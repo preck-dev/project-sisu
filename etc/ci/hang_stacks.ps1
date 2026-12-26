@@ -11,7 +11,7 @@
 #   hang_stacks.ps1 -ProcessId 123 -Folder out          the stacks of one process, now
 #   hang_stacks.ps1 -Watch -Folder out [-After 150]     those of each preck-shell that has run for
 #                                                       After seconds, once each, until the job ends
-#   hang_stacks.ps1 -Watch -Tests target\debug\deps -Folder out -After 12 [-KeepFrom 18]
+#   hang_stacks.ps1 -Watch -Tests target\debug\deps -Folder out -After 35 [-KeepFrom 45]
 #                                                       those of each test program in the folder
 #                                                       Tests that has run for After seconds, and of
 #                                                       the processes it started, at once. They are

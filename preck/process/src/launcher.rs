@@ -535,34 +535,6 @@ impl Patience {
     }
 }
 
-#[cfg(test)]
-mod patience_tests {
-    use std::time::{Duration, Instant};
-
-    use super::{LOOK_COUNTS_AT_MOST, POLL_INTERVAL, Patience};
-
-    #[test]
-    fn a_child_that_is_looked_at_in_time_has_the_whole_time_and_no_more() {
-        let mut now = Instant::now();
-        let mut patience = Patience::new(POLL_INTERVAL * 3, now);
-        for _ in 0..2 {
-            now += POLL_INTERVAL;
-            assert!(!patience.has_run_out(now));
-        }
-        now += POLL_INTERVAL;
-        assert!(patience.has_run_out(now));
-    }
-
-    #[test]
-    fn a_time_in_which_the_launcher_did_not_run_counts_as_one_look() {
-        let mut now = Instant::now();
-        let mut patience = Patience::new(Duration::from_secs(15), now);
-        now += Duration::from_secs(3600);
-        assert!(!patience.has_run_out(now));
-        assert_eq!(patience.left, Duration::from_secs(15) - LOOK_COUNTS_AT_MOST);
-    }
-}
-
 /// The pipes that a child writes to, from before it is started until they are read.
 struct Pipes {
     output: PipeReader,
@@ -624,4 +596,32 @@ fn send<P: Payload>(
             ),
         )
     })
+}
+
+#[cfg(test)]
+mod patience_tests {
+    use std::time::{Duration, Instant};
+
+    use super::{LOOK_COUNTS_AT_MOST, POLL_INTERVAL, Patience};
+
+    #[test]
+    fn a_child_that_is_looked_at_in_time_has_the_whole_time_and_no_more() {
+        let mut now = Instant::now();
+        let mut patience = Patience::new(POLL_INTERVAL * 3, now);
+        for _ in 0..2 {
+            now += POLL_INTERVAL;
+            assert!(!patience.has_run_out(now));
+        }
+        now += POLL_INTERVAL;
+        assert!(patience.has_run_out(now));
+    }
+
+    #[test]
+    fn a_time_in_which_the_launcher_did_not_run_counts_as_one_look() {
+        let mut now = Instant::now();
+        let mut patience = Patience::new(Duration::from_secs(15), now);
+        now += Duration::from_secs(3600);
+        assert!(!patience.has_run_out(now));
+        assert_eq!(patience.left, Duration::from_secs(15) - LOOK_COUNTS_AT_MOST);
+    }
 }
