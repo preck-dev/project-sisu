@@ -168,8 +168,10 @@ impl EGLBackedContext {
     pub(crate) unsafe fn destroy(&mut self, egl_display: EGLDisplay) {
         EGL_FUNCTIONS.with(|egl| {
             if self.pbuffer != egl::NO_SURFACE {
-                let result = egl.DestroySurface(egl_display, self.pbuffer);
-                assert_ne!(result, egl::FALSE);
+                // A failure leaks the surface. Nothing else can be done with it.
+                if egl.DestroySurface(egl_display, self.pbuffer) == egl::FALSE {
+                    log::warn!("eglDestroySurface failed: {:#x}", egl.GetError());
+                }
                 self.pbuffer = egl::NO_SURFACE;
             }
 
@@ -181,8 +183,10 @@ impl EGLBackedContext {
             );
 
             if self.context_is_owned {
-                let result = egl.DestroyContext(egl_display, self.egl_context);
-                assert_ne!(result, egl::FALSE);
+                // A failure leaks the context. Nothing else can be done with it.
+                if egl.DestroyContext(egl_display, self.egl_context) == egl::FALSE {
+                    log::warn!("eglDestroyContext failed: {:#x}", egl.GetError());
+                }
             }
 
             self.egl_context = egl::NO_CONTEXT;

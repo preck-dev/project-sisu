@@ -17,7 +17,10 @@ threads of the program and of the processes it started (a worker's begins with "
 2. A worker in an endless loop is terminated: its thread must be gone within a second.
 3. A page whose worker is in an endless loop is closed: the same.
 4. A thousand workers, half of which close themselves and half of which are terminated at once: no thread of theirs
-   may be left.
+   may be left, and each of them says that no DOM object of its heap was left (a debug build's count).
+5. A worker whose thread panics takes down its page, as a panic in the page's own script does, and nothing else:
+   the program goes on, and a page of another site still starts workers. That worker too says that no DOM object was
+   left, although the panic came out of its running script.
 """
 
 import collections
@@ -29,12 +32,19 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from typing import IO
 
 TIMEOUT = 600
 # The seconds within which the thread of a worker that is ended must be gone.
 END_LIMIT = 1.0
+# The seconds the lines of the ended workers may take to reach the log: with `--multiprocess` the main process passes
+# them on.
+LOG_LIMIT = 5.0
 BATCHES = 20
 BATCH = 50
+# The workers that end before the program is stopped: two endless ones, the thousand, the one that panics and the one
+# after it.
+ENDED = 2 + BATCHES * BATCH + 1 + 1
 
 MAIN = """<!doctype html>
 <title>Workers</title>
@@ -78,6 +88,16 @@ async function run() {
         await heard("closes", batch * BATCH / 2);
     }
     await say("all-started");
+    await heard("thousand-checked");
+
+    // A page of another site, so that it has a script thread of its own: a worker's panic ends its page.
+    window.open(`http://localhost:${location.port}/panics`, "_blank", "noopener");
+    await heard("panicking");
+    await say("panic-called");
+    await heard("panic-checked");
+    new Worker("/closes.js");
+    await heard("closes", BATCHES * BATCH / 2 + 1);
+    await say("after-panic");
 }
 
 run().catch(error => say("error-" + encodeURIComponent(error)));
@@ -87,6 +107,7 @@ run().catch(error => say("error-" + encodeURIComponent(error)));
 FILES = {
     "/": ("text/html", MAIN),
     "/child": ("text/html", '<!doctype html><script>new Worker("/endless.js?closed");</script>'),
+    "/panics": ("text/html", '<!doctype html><script>new Worker("/panics.js");</script>'),
     "/imports.js": (
         "text/javascript",
         'importScripts("/library.js"); importScripts("/said/imported-" + answer(typeof window));',
@@ -96,6 +117,7 @@ FILES = {
     "/endless.js?closed": ("text/javascript", 'importScripts("/said/looping-closed"); for (;;) {}'),
     "/endless.js?many": ("text/javascript", "for (;;) {}"),
     "/closes.js": ("text/javascript", 'importScripts("/said/closes"); close();'),
+    "/panics.js": ("text/javascript", 'importScripts("/said/panicking"); ServoTestUtils.panic();'),
 }
 
 SAID: collections.Counter[str] = collections.Counter()
@@ -169,7 +191,7 @@ def worker_threads(pid: int) -> int:
 
 
 def wait(program: subprocess.Popen[bytes], what: str, done: Callable[[], bool], limit: float = TIMEOUT) -> str:
-    """Waits until `done`. Gives what is wrong, or an empty text."""
+    """Waits until `done`, and says after how long. Gives what is wrong, or an empty text."""
     deadline = time.monotonic() + limit
     while not done():
         errors = [name for name in list(SAID) if name.startswith("error-")]
@@ -180,6 +202,7 @@ def wait(program: subprocess.Popen[bytes], what: str, done: Callable[[], bool], 
         if time.monotonic() > deadline:
             return f"{what} did not happen in {limit} s; the server has heard {dict(SAID)}"
         time.sleep(0.02)
+    print(f"worker: {what} after {time.monotonic() - deadline + limit:.1f} s", flush=True)
     return ""
 
 
@@ -203,11 +226,43 @@ def check(program: subprocess.Popen[bytes]) -> str:
             or wait(program, f"the end of the endless worker after {how}", only_the_first, END_LIMIT)
         )
         said(checked)
-    return (
+    problem = (
         problem
         or wait(program, "the start of all workers", heard("all-started"))
         or wait(program, "the end of the thousand workers", only_the_first, 60)
     )
+    said("thousand-checked")
+    problem = (
+        problem
+        or wait(program, "the call of the panic", heard("panic-called"))
+        or wait(program, "the end of the panicking worker", only_the_first, 30)
+    )
+    said("panic-checked")
+    return (
+        problem
+        or wait(program, "a worker after the panic", heard("after-panic"))
+        or wait(program, "the end of the worker after the panic", only_the_first, 30)
+    )
+
+
+CLEAN = "no DOM object was alive at the end of the thread"
+
+
+def read_log(log: IO[bytes]) -> str:
+    """The log so far. The program shares the file's offset, so it is read without moving it."""
+    return os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0).decode(errors="replace")
+
+
+def heaps(output: str) -> str:
+    """What is wrong with what the workers said about their heaps as they ended, or an empty text."""
+    left = [line for line in output.splitlines() if "still alive at the end of the thread" in line]
+    if left:
+        start = output.index(left[0])
+        return f"{len(left)} workers ended with live DOM objects, the first:\n{output[start : start + 1500]}"
+    clean = output.count(CLEAN)
+    if clean < ENDED:
+        return f"only {clean} of {ENDED} ended workers said that no DOM object was left"
+    return ""
 
 
 def main() -> int:
@@ -215,19 +270,30 @@ def main() -> int:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with tempfile.TemporaryFile("w+b") as log:
         program = subprocess.Popen(
-            [sys.argv[1], "--headless", *sys.argv[2:], f"http://127.0.0.1:{server.server_port}/"],
+            [
+                sys.argv[1],
+                "--headless",
+                "--pref=dom_servo_helpers_enabled",
+                *sys.argv[2:],
+                f"http://127.0.0.1:{server.server_port}/",
+            ],
+            env={**os.environ, "RUST_LOG": "error,worker_teardown=debug"},
             stdout=log,
             stderr=subprocess.STDOUT,
         )
         try:
             problem = check(program)
+            # A worker's thread is gone before its line is in the log. A line that never comes is told by `heaps`.
+            deadline = time.monotonic() + LOG_LIMIT
+            while not problem and read_log(log).count(CLEAN) < ENDED and time.monotonic() < deadline:
+                time.sleep(0.02)
         finally:
             program.kill()
             program.wait()
-        log.seek(0)
-        output = log.read().decode(errors="replace")
+        output = read_log(log)
     if not problem and "panicked" in output:
         problem = "the log holds 'panicked'"
+    problem = problem or heaps(output)
     if problem:
         print(output[-6000:])
         print(f"worker: {problem}")

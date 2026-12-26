@@ -386,6 +386,7 @@ mod tests {
             CrossProcessPaintApi::dummy(),
             Default::default(),
             Default::default(),
+            |_| {},
         );
         let thread = &comm.webgl_threads.0;
 

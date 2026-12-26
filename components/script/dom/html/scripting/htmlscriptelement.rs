@@ -562,7 +562,9 @@ fn fetch_a_classic_script(
 ) {
     // Step 1, 2.
     let doc = script.owner_document();
-    let global = script.global();
+    // The settings object is that of the element's document, for the referrer, the client and its policies. Not
+    // `script.global()`: an adopted element keeps the global that it was created in.
+    let global = doc.global();
     let referrer = global.get_referrer();
     let request = script_fetch_request(
         doc.webview_id(),

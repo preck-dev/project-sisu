@@ -75,6 +75,8 @@ use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::refcounted::Trusted;
 use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
+#[cfg(not(feature = "spidermonkey"))]
+use crate::dom::bindings::settings_stack;
 use crate::dom::bindings::str::{DOMString, USVString};
 use crate::dom::bindings::trace::HashMapTracedValues;
 use crate::dom::bindings::utils::define_all_exposed_interfaces;
@@ -356,6 +358,49 @@ impl Drop for DropRuntimeOnDrop<'_> {
         self.0.upcast::<GlobalScope>().end_dedicated_workers();
         let runtime = self.0.runtime.borrow_mut().take();
         drop(runtime);
+    }
+}
+
+/// Boa: frees the heap of a worker's thread in order, and says how many DOM objects a collection
+/// could not free (`tests/boa/worker/run.py` reads the line).
+///
+/// # Safety
+///
+/// The thread is at its end: its runtime and the roots of its global are dropped, and nothing that
+/// stays on the thread holds a handle to its heap.
+#[cfg(not(feature = "spidermonkey"))]
+#[expect(unsafe_code)]
+pub(crate) unsafe fn shut_down_worker_heap() {
+    // A panic in script leaves its entry, a handle to the global, on the stack.
+    settings_stack::clear();
+    // SAFETY: the caller's.
+    let report = unsafe { js::dom::shut_down_thread(None) };
+    log::debug!(target: "worker_teardown", "{report}");
+}
+
+/// Boa: calls [`shut_down_worker_heap`] when the body of a worker's thread is left, also while it unwinds from a
+/// panic.
+#[cfg(not(feature = "spidermonkey"))]
+pub(crate) struct ShutDownWorkerHeapOnDrop(());
+
+#[cfg(not(feature = "spidermonkey"))]
+#[expect(unsafe_code)]
+impl ShutDownWorkerHeapOnDrop {
+    /// # Safety
+    ///
+    /// The guard is a local of the thread's body, declared before every local that holds a handle to the thread's
+    /// heap, so that it is dropped after them; nothing that stays on the thread after the body holds one.
+    pub(crate) unsafe fn new() -> Self {
+        Self(())
+    }
+}
+
+#[cfg(not(feature = "spidermonkey"))]
+#[expect(unsafe_code)]
+impl Drop for ShutDownWorkerHeapOnDrop {
+    fn drop(&mut self) {
+        // SAFETY: what `new` asked for.
+        unsafe { shut_down_worker_heap() };
     }
 }
 

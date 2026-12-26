@@ -85,7 +85,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Window on Boa check, self-check: the window's self-check
 - Window on Boa check, tabs: the check of tabs
 - `window.open`: a page of `window.open` and the other members that give a window (`open.html`, issue #1243)
-- Workers: dedicated workers (`python3 tests/boa/worker/run.py target/debug/servoshell`, issue #1827): a worker runs what `importScripts` brings; a worker in an endless loop is gone within a second of `terminate()` and of its page being closed; after 1,000 workers no thread of theirs is left; the same with `--multiprocess`
+- Workers: dedicated workers (`python3 tests/boa/worker/run.py target/debug/servoshell`, issue #1827): a worker runs what `importScripts` brings; a worker in an endless loop is gone within a second of `terminate()` and of its page being closed; after 1,000 workers no thread of theirs is left, and no worker ends with a DOM object alive; a worker that panics takes down its page and not the program; the same with `--multiprocess`
 
 ## `Windows part (build, smoke tests, crates)`
 

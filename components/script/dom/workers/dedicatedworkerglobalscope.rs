@@ -70,6 +70,8 @@ use crate::dom::types::DebuggerGlobalScope;
 #[cfg(feature = "webgpu")]
 use crate::dom::webgpu::identityhub::IdentityHub;
 use crate::dom::worker::{TrustedWorkerAddress, Worker};
+#[cfg(not(feature = "spidermonkey"))]
+use crate::dom::workerglobalscope::ShutDownWorkerHeapOnDrop;
 use crate::dom::workerglobalscope::{
     ClearJsRuntimeOnDrop, ScriptFetchContext, WorkerDevtoolsControlMsg, WorkerGlobalScope,
 };
@@ -504,6 +506,14 @@ impl DedicatedWorkerGlobalScope {
                     sender: own_sender.clone(),
                     main_thread_worker: worker.clone(),
                 };
+
+                // On Boa the heap is freed when this body is left, also by a panic. Locals are
+                // dropped from the last to the first, so this one comes before all that hold a
+                // handle to the heap.
+                // SAFETY: it is declared before them, and nothing the closure holds besides its
+                // locals is a handle to this heap.
+                #[cfg(not(feature = "spidermonkey"))]
+                let _shut_down_heap = unsafe { ShutDownWorkerHeapOnDrop::new() };
 
                 let runtime = unsafe {
                     Runtime::new_with_parent(Some(parent), Some(event_loop_sender.clone()))

@@ -475,8 +475,10 @@ impl Device {
             );
 
             if context.context_is_owned {
-                let result = egl.DestroyContext(self.egl_display, context.egl_context);
-                assert_ne!(result, egl::FALSE);
+                // A failure leaks the context. Nothing else can be done with it.
+                if egl.DestroyContext(self.egl_display, context.egl_context) == egl::FALSE {
+                    log::warn!("eglDestroyContext failed: {:#x}", egl.GetError());
+                }
             }
 
             context.egl_context = egl::NO_CONTEXT;
@@ -778,9 +780,8 @@ impl Device {
                     egl.CreatePbufferSurface(self.egl_display, egl_config, attributes.as_ptr())
                 };
                 if egl_surface == egl::NO_SURFACE {
-                    return Err(Error::SurfaceCreationFailed(
-                        egl.GetError().to_windowing_api_error(),
-                    ));
+                    let error = egl.GetError().to_windowing_api_error();
+                    return Err(Error::SurfaceCreationFailed(error));
                 }
 
                 let eglQuerySurfacePointerANGLE =
@@ -864,7 +865,10 @@ impl Device {
                     native_widget.egl_native_window,
                     attributes.as_ptr(),
                 );
-                assert_ne!(egl_surface, egl::NO_SURFACE);
+                if egl_surface == egl::NO_SURFACE {
+                    let error = egl.GetError().to_windowing_api_error();
+                    return Err(Error::SurfaceCreationFailed(error));
+                }
 
                 let mut width = 0;
                 let mut height = 0;
@@ -880,8 +884,12 @@ impl Device {
                     egl::HEIGHT as EGLint,
                     &mut height,
                 );
-                assert_ne!(width, 0);
-                assert_ne!(height, 0);
+                // A query that fails leaves them as they were.
+                if width == 0 || height == 0 {
+                    let error = egl.GetError().to_windowing_api_error();
+                    egl.DestroySurface(self.egl_display, egl_surface);
+                    return Err(Error::SurfaceCreationFailed(error));
+                }
 
                 Ok(Surface {
                     egl_surface,
