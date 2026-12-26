@@ -73,9 +73,47 @@ fn promises(cx: &mut JSContext) {
         // `mozjs` has no job queue until the embedder gives it one (`script` does), and a job queued without one
         // crashes SpiderMonkey, so no job is queued here; the generator tests follow thenables on Boa.
 
-        // An executor is called at once with the resolving functions; one that throws rejects.
+        // A promise that a script made is settled as well, however the script made it, and only once: what the
+        // script or the host calls afterwards does nothing. The promise of a `then` is not in the list, because
+        // SpiderMonkey asks the missing job queue for the host's data in `then` already.
         let current_global = CurrentRealm::assert(cx).global().get();
         rooted!(&in(cx) let global = current_global);
+        for maker in [
+            "new Promise(() => {})",
+            "Promise.race([])",
+            "new (class extends Promise {})(() => {})",
+            "(globalThis.made = Promise.withResolvers()).promise",
+        ] {
+            rooted!(&in(cx) let promise = evaluate_object(cx, global.handle(), maker));
+            assert_eq!(state(promise.handle()), PromiseState::Pending, "{maker}");
+            assert!(
+                ResolvePromise(cx, promise.handle(), five.handle()),
+                "{maker}"
+            );
+            assert_eq!(state(promise.handle()), PromiseState::Fulfilled, "{maker}");
+            assert!(
+                RejectPromise(cx, promise.handle(), reason.handle()),
+                "{maker}"
+            );
+            assert_eq!(state(promise.handle()), PromiseState::Fulfilled, "{maker}");
+
+            rooted!(&in(cx) let promise = evaluate_object(cx, global.handle(), maker));
+            assert!(
+                RejectPromise(cx, promise.handle(), reason.handle()),
+                "{maker}"
+            );
+            assert_eq!(state(promise.handle()), PromiseState::Rejected, "{maker}");
+            assert!(
+                ResolvePromise(cx, promise.handle(), five.handle()),
+                "{maker}"
+            );
+            assert_eq!(state(promise.handle()), PromiseState::Rejected, "{maker}");
+        }
+        // `made` is of the last promise, which the host rejected.
+        rooted!(&in(cx) let promise = evaluate_object(cx, global.handle(), "made.resolve(1), made.promise"));
+        assert_eq!(state(promise.handle()), PromiseState::Rejected);
+
+        // An executor is called at once with the resolving functions; one that throws rejects.
         rooted!(&in(cx) let resolving = evaluate_object(cx, global.handle(), "(function (resolve) { resolve(2); })"));
         rooted!(&in(cx) let made = NewPromiseObject(cx, resolving.handle()));
         assert_eq!(state(made.handle()), PromiseState::Fulfilled);

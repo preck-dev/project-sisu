@@ -75,6 +75,12 @@ use crate::dom::bindings::codegen::GenericBindings::{
 use crate::dom::types::*;
 use crate::helpers::unused;
 
+thread_local! {
+    /// What `Window::PostMessage` was called with: the address of the window and the message.
+    pub static POSTED: std::cell::RefCell<Vec<(usize, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl consoleMethods<DomTypeHolder> for Console {
     fn Log(_global: &GlobalScope, _messages: Vec<HandleValue>) {
         unused()
@@ -738,6 +744,11 @@ impl URLMethods<DomTypeHolder> for URL {
 }
 
 impl WindowMethods<DomTypeHolder> for Window {
+    fn PostMessage(&self, message: DOMString) {
+        POSTED.with_borrow_mut(|posted| {
+            posted.push((self as *const Window as usize, String::from(message)))
+        });
+    }
     fn Window(&self) -> DomRoot<Window> {
         DomRoot::from_ref(self)
     }

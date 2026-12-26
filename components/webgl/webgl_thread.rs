@@ -129,8 +129,11 @@ impl Syncs {
 }
 
 /// The stack of the WebGL thread. ANGLE calls itself for the parts of a shader, and the script's
-/// thread, with the same stack (`SCRIPT_STACK_SIZE`), translates each shader first: one that is
-/// too deep for it must not get as far as this thread, which every page shares.
+/// thread translates each shader first. With SpiderMonkey that thread has the same stack
+/// (`SCRIPT_STACK_SIZE`): a shader that is too deep for it must not get as far as this thread,
+/// which every page shares. On Boa the script's thread has 64 MiB and so does not hold such a
+/// shader back; ANGLE refused or took every deep shader tried with 8 MiB (19 kinds, up to 90,000
+/// levels).
 const STACK_SIZE: usize = 8 * 1024 * 1024;
 
 /// How long the thread fills new textures of one context with zeros, at most, before the context

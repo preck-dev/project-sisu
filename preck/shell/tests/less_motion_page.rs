@@ -116,10 +116,6 @@ fn all_say(engine: &Engine, wanted: &str, when: &str) {
 }
 
 #[test]
-#[cfg_attr(
-    feature = "boa",
-    ignore = "on Boa a frame of another site cannot reach its parent's window yet (milestone 6e)"
-)]
 fn every_page_and_frame_is_told_of_less_motion_only_while_the_setting_is_on() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port on the loopback address");
     let port = listener.local_addr().unwrap().port();

@@ -172,9 +172,10 @@ pub use self::weak::{
 #[cfg(target_pointer_width = "64")]
 pub(crate) use self::window_proxy::type_error as window_type_error;
 pub use self::window_proxy::{
-    WindowAccessCheck, check_window_access, create_window_checked_handler, is_window_proxy,
-    new_window_proxy_object, reuse_window_proxy, set_window_access_check, set_window_child_hook,
-    set_window_proxy_target, window_proxy_global, window_proxy_object, window_proxy_target,
+    CrossOriginMethod, WindowAccessCheck, check_window_access, create_window_checked_handler,
+    is_window_proxy, new_window_proxy_object, reuse_window_proxy, set_cross_origin_methods,
+    set_window_access_check, set_window_child_hook, set_window_proxy_target, window_proxy_global,
+    window_proxy_object, window_proxy_target,
 };
 pub(crate) use self::window_proxy::{
     is_unreachable_window_proxy, is_window_guarded, outer_object, proxied_global,

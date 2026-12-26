@@ -8,7 +8,8 @@
      The stubs of the Boa build that script can reach (issue #631, decision D6 of ../milestone-5.md): each throws a
      NotSupportedError that names the milestone, and the page goes on. The last three lines are of issue #705: a
      worklet, the shared memory that a page does not have, and FinalizationRegistry, which works. Module scripts and
-     import() run since issue #1820, so their three lines check that they do. On the Boa build it
+     import() run since issue #1820, so their three lines check that they do. JSON, CSS and text modules run since issue
+     #1899. On the Boa build it
      must show what
      build-check-stubs-expected.html shows; a milestone that ports one of them changes both. It needs an origin
      (IndexedDB, service workers), so check-page.sh serves it, with the preferences that it names. `reftest-wait`
@@ -98,6 +99,14 @@ function collected() {
     });
     await attempt("inline module", () => moduleRuns({}, "ran()"));
     await attempt("external module", () => moduleRuns({ src: "data:text/javascript,ran()" }, ""));
+    // JSON, CSS and text modules (issue #1899): the module throws unless its import has the value of the file.
+    for (const [name, url, type, check] of [
+        ["JSON module", "data:application/json,[1]", "json", "value[0] === 1"],
+        ["CSS module", "data:text/css,a{}", "css", "value.cssRules.length === 1"],
+        ["text module", "data:text/plain,a", "text", "value === 'a'"],
+    ])
+        await attempt(name, () => moduleRuns({},
+            `import value from "${url}" with { type: "${type}" }; if (!(${check})) throw new Error("wrong value"); ran();`));
     await attempt("import()", () => import("data:text/javascript,export default 1"));
     for (const [as, href] of [
         ["script", "data:text/javascript,1"],
@@ -109,7 +118,7 @@ function collected() {
     const source = URL.createObjectURL(new Blob(["importScripts('build-check-scripts.js')"]));
     await attempt("Worker with importScripts", () => new Worker(source));
     await attempt("module Worker", () => new Worker(source, { type: "module" }));
-    await attempt("SharedWorker", () => new SharedWorker("build-check-scripts.js"));
+    await attempt("module SharedWorker", () => new SharedWorker(source, { type: "module" }));
     await attempt("serviceWorker.register", () => navigator.serviceWorker.register("build-check-scripts.js"));
     await attempt("CSS.paintWorklet", () => CSS.paintWorklet);
     log("Atomics: " + typeof Atomics + ", SharedArrayBuffer: " + typeof SharedArrayBuffer);

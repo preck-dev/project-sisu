@@ -55,8 +55,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "81109a9fdb4b76fffe532b06ec6c6b8ef7badea3", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "81109a9fdb4b76fffe532b06ec6c6b8ef7badea3", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "1507cdb202c72082800475c5f4f07afb5629fd1a", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "1507cdb202c72082800475c5f4f07afb5629fd1a", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -273,6 +273,7 @@ skrifa = "0.49.0"
 smallvec = { version = "1.15", features = ["serde", "union"] }
 speexdsp-resampler = "0.1.0"
 sponge-cursor = "0.1"
+stacker = "0.1"
 string_cache = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 stylo = { git = "https://github.com/Preckster/stylo", rev = "dd754f1b66705350f75e11f266d8a0095c956b37" }
@@ -314,6 +315,8 @@ uuid = { version = "1.23.3", features = ["v4", "v5"] }
 vello_cpu = { version = "0.4.0", default-features = false, features = ["std", "multithreading", "text", "u8_pipeline"] }
 walkdir = "2.5"
 warp = "0.4.2"
+# The version that `wasmtime` uses: `preck-js` validates with its parser.
+wasmparser = { version = "=0.254.2", default-features = false, features = ["features", "std", "validate"] }
 wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "pulley", "runtime", "std"] }
 web_atoms = "0.3.0"
 webdriver = "0.54.0"

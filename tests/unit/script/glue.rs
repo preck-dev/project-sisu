@@ -1038,9 +1038,9 @@ fn platform_objects_are_copied() {
 }
 
 /// A stub that script can reach throws a `NotSupportedError` that names the milestone, and the page goes on (issue
-/// #631, decision D6 of `docs/design/boa-swap/milestone-5.md`): the start of a shared or module worker. A
-/// dedicated classic worker starts (issue #1827): `tests/boa/worker/run.py`, the test window has no event loop for
-/// one.
+/// #631, decision D6 of `docs/design/boa-swap/milestone-5.md`): the start of a module worker, dedicated or shared.
+/// Classic workers start (issues #1827 and #1887): `tests/boa/worker/run.py` and `tests/boa/shared-worker/run.py`,
+/// the test window has no event loop for one.
 #[test]
 fn a_stub_that_script_can_reach_throws() {
     in_a_window(|page| {
@@ -1056,7 +1056,9 @@ fn a_stub_that_script_can_reach_throws() {
             return true;
             ",
         );
-        page.check("return stops('7', () => new SharedWorker('https://example.org/worker.js'));");
+        page.check(
+            "return stops('7', () => new SharedWorker('https://example.org/worker.js', { type: 'module' }));",
+        );
         page.check(
             "return stops('7', () => new Worker('https://example.org/worker.js', { type: 'module' }));",
         );
@@ -1214,6 +1216,18 @@ fn a_left_page_with_open_streams_is_freed() {
                         // The abort comes while the write is on its way.
                         write() { queueMicrotask(() => controller.abort({})); return kept; },
                     }),
+                    { signal: controller.signal },
+                );",
+        ),
+        // The abort comes from inside the write, so the shutdown waits for the abort of the sink, which waits
+        // for the write (issue #1915).
+        (
+            "a pipe aborted inside a write that does not end",
+            "const controller = new AbortController();
+            window.kept = new Promise(() => {});
+            new ReadableStream({ start(c) { c.enqueue({}); } })
+                .pipeTo(
+                    new WritableStream({ write() { controller.abort({}); return kept; } }),
                     { signal: controller.signal },
                 );",
         ),

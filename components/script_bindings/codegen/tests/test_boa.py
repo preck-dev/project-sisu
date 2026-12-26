@@ -21,7 +21,7 @@ import unittest
 from unittest import mock
 
 from engine_independent import shared_half
-from harness import CODEGEN, SCRIPT_BINDINGS, generate_real_set, generate_small_set
+from harness import CODEGEN, SCRIPT_BINDINGS, generate_real_set, generate_shared_set, generate_small_set
 
 for path in (
     CODEGEN,
@@ -1349,8 +1349,8 @@ class RealSetTests(unittest.TestCase):
     engine is the same as SpiderMonkey's."""
 
     def test_all_the_files_generate_and_the_shared_halves_are_equal(self) -> None:
-        spidermonkey = generate_real_set("spidermonkey")
-        boa = generate_real_set("boa")
+        spidermonkey = generate_shared_set("spidermonkey")
+        boa = generate_shared_set("boa")
         self.assertEqual(sorted(spidermonkey), sorted(boa))
         bindings = [path for path in boa if path.startswith("Bindings/") and path.endswith("Binding.rs")]
         self.assertGreaterEqual(len(bindings), 570)
@@ -1366,8 +1366,8 @@ class RealSetTests(unittest.TestCase):
         self.assertEqual([], different[:10], f"{len(different)} items differ")
 
     def test_the_whole_crate_files_that_are_not_the_engines_are_the_same(self) -> None:
-        spidermonkey = generate_real_set("spidermonkey")
-        boa = generate_real_set("boa")
+        spidermonkey = generate_shared_set("spidermonkey")
+        boa = generate_shared_set("boa")
         for path in (
             "InheritTypes.rs",
             "Globals.rs",
@@ -1390,6 +1390,19 @@ class RealSetTests(unittest.TestCase):
         self.assertEqual(spidermonkey["DomTypes.rs"].replace(derives, ""), boa["DomTypes.rs"].replace(added, ""))
         # `PrototypeList.rs` is SpiderMonkey's, with the table of ancestors after it (issue 8).
         self.assertTrue(boa["PrototypeList.rs"].startswith(spidermonkey["PrototypeList.rs"]))
+
+    def test_webassembly_is_written_for_boa_only_and_on_its_namespace(self) -> None:
+        # With every Cargo feature on, as `generate_real_set` has it: `ENGINE_BOA` comes from `--engine`, so that
+        # SpiderMonkey, which has a `WebAssembly` of its own, gets no second one.
+        self.assertNotIn("Bindings/WebAssemblyBinding.rs", generate_real_set("spidermonkey"))
+        glue = generate_real_set("boa")["Bindings/WebAssemblyBinding.rs"]
+        for name in ("Module", "Instance"):
+            moved = rf'js::wasm::define_in_namespace\([^;]*"WebAssembly",\s*&objects,\s*"{name}",'
+            self.assertRegex(glue, moved)
+        self.assertEqual(glue.count("js::wasm::define_in_namespace("), 2)
+        self.assertIn("js::wasm::define_namespace_errors(cx, PrototypeList::Constructor::WebAssembly as u16);", glue)
+        # The namespace and both interfaces are behind the preference, which is off by default.
+        self.assertEqual(glue.count("pref!(dom_webassembly_boa_enabled)"), 3)
 
     def test_every_file_of_the_boa_output_has_paired_brackets(self) -> None:
         # The first compile of the output (issue 5) found `} // mod NodeFilterConstants} // mod NodeFilter_Binding`:
@@ -1469,8 +1482,8 @@ class IdentityTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.spidermonkey = generate_real_set("spidermonkey")
-        cls.boa = generate_real_set("boa")
+        cls.spidermonkey = generate_shared_set("spidermonkey")
+        cls.boa = generate_shared_set("boa")
         cls.inherit_types = cls.boa["ConcreteInheritTypes.rs"]
 
     def test_the_identity_moves_from_the_bindings_to_the_inherit_types_and_is_the_same_set(self) -> None:
