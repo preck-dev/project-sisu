@@ -32,6 +32,10 @@ cargo build --release -p boa_cli >"$out/build.log" 2>&1 || { tail -60 "$out/buil
 {
     echo "== before"; ../boa-base/target/release/boa bench.js
     echo "== after"; target/release/boa bench.js
+    echo "== SpiderMonkey (shell of Firefox nightly): compilers on, then interpreters only"
+    curl -fsSL -o js.zip https://ftp.mozilla.org/pub/firefox/nightly/latest-mozilla-central/jsshell-linux-x86_64.zip && unzip -q -o js.zip -d jsshell
+    LD_LIBRARY_PATH=jsshell jsshell/js bench.js
+    LD_LIBRARY_PATH=jsshell jsshell/js --no-ion --no-baseline bench.js
 } 2>&1 | tee "$out/bench.txt"
 status=0
 cargo fmt --check >"$out/fmt.diff" 2>&1 || { status=1; echo "fmt FAILED"; head -60 "$out/fmt.diff"; }
