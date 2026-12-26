@@ -16,6 +16,7 @@
 - **Now: 5.2 times on a first visit, 5.1 on a later one and 2.7 on hot loops, all measured on 24 December 2026.** So 19, 20 and 38 times are missing. That is the fork with everything that was finished that day, built with the settings of the release. **The browser has all of it since that evening:** its pinned Boa parses functions at their first call and has `lean-calls` (pull request 1228), `plain-get` and `plain-add` (pull request 1299). Each of the last two saves about 1% of the instructions of nine of the 99 sites. The browser itself was not measured. **The figures are with the allocator jemalloc, which the published browser does not have** (section 1, "The allocator").
 - **Step 3, a function is checked and parsed only when it is called, brought 1.85 times** on top of the first two (section 8). The check of all scripts of the recording takes a tenth of the time that the parser needs for them.
 - **Parsing a script, with its check, is 27% of a first visit in that build**, and was 56% in the baseline of the same run. The rest is compiling and running, with what is parsed at a first call in it. So the next steps were the build settings and the interpreter (steps 4 and 5 of the plan). Both are begun: section 5 has what the build settings, the collector and cheaper calls gave, and a newer profile in which running is a little over half.
+- **The graphics card does not help** (section 9): at most 2.7% of the work of the scripts would suit it, and the way there and back takes about as long as such a loop does as compiled code on the processor.
 - **No known way reaches 100 times on a first visit, nor do all of them together** (section 4). Even with parsing and compiling at zero, the running part alone (29% of what was left after step 1, about 50 s on the first recording) is 15 times too slow for the goal. Section 7 holds what goes round these limits, with the experiments that proved or killed each.
 
 ## 1. The benchmark
@@ -881,7 +882,7 @@ The slow WebGL conformance tests of issue #1893 stand in the interpreter, in loo
 | `histogram` | 1,435 to 1,532 | 218 to 275 | 285 to 457 |
 | all four | 2,623 to 3,187 | 699 to 800 | 841 to 1,076 |
 
-- **About 4 times as fast**, and the four together now take less than in SpiderMonkey's interpreter. The change is fork pull request 148, in review: elements are read and written within the loop of the machine, with the bounds checked at each access.
+- **About 4 times as fast**, and the four together now take less than in SpiderMonkey's interpreter. The change is fork pull request 148, merged on 26 December 2026: elements are read and written within the loop of the machine, with the bounds checked at each access.
 - **SpiderMonkey with its compilers takes 12 to 17 ms.** No interpreter comes near that.
 - **The WebGL tests gain little.** Their loop is `check`: it calls `Math.abs` for each byte, and the call is most of it. `multisample-corruption` will still not end within its time.
 
@@ -1091,3 +1092,112 @@ The parser in this comparison is the one before step 1, because the tool is buil
 - *Memory:* the source is kept anyway; a function that is not called costs its place in it and no tree.
 
 **Size:** the checker in `boa_parser`; an entry that parses one function from the middle of a script; a kind of code block that is not compiled yet, and its first call. About 3,000 to 4,000 lines with tests, in three pull requests: the checker with its tests against the parser (nothing uses it), the late compile, and the switch.
+
+## 9. Could the graphics card do part of the work?
+
+Issue [#1981](https://github.com/preck-dev/project-sisu/issues/1981), the owner's question of 26 December 2026.
+
+**The answer is no, for ordinary scripts and for each of the five parts that were looked at.** A graphics card is fast when thousands of values need the same step at the same time. A script is mostly the opposite: short steps, each of which depends on the one before. Where a page does have a large even loop, ordinary compiled code on the processor finishes it in about the time that the way to the card and back takes. **The one exception is work on very large pictures (from about four million pixels), and only for a page that asks for the card itself**, through WebGL or WebGPU. That is a matter of those interfaces and not of Boa.
+
+Three figures carry this:
+
+- Loops of 1,000 rounds or more are **6.4%** of the work of the scripts on our heavy sites, and at most 2.7% has rounds that do not need each other. If the card did that part in no time at all, the scripts would be 1.03 times as fast.
+- One trip to the card and back takes **0.05 to 0.16 ms** at best and about **2.5 ms** in Chrome on Windows. The mean call of an array function on those sites has 4 elements.
+- The four loops over pixels of section 5 take 699 to 800 ms in Boa. As compiled code they take **0.7 ms on one core**. What is missing there is compiled code, not a card.
+
+### What others found
+
+Read in the abstract or in excerpts, not in full, unless it says otherwise.
+
+| Trial | Result |
+| --- | --- |
+| [A Python interpreter on the card](https://josefdean.co.uk/gpusnek.pdf), 2026 | One task on the 5,120 cores of a V100: 2.5 to 2.7 s. The same in ordinary Python: 3.4 s on one core, 0.42 s on 16. In C on 16 cores: 0.009 s. The author calls it "a tremendously bad idea" |
+| [Java's bytecode on the card](https://users.ece.utexas.edu/~gligoric/papers/CelikETAL19GVM.pdf), 2019 | Pays for very many small, like programs at once (generated tests). A page is one program |
+| [ParallelJS](https://dl.acm.org/doi/10.1145/2588768.2576788), 2014 | Up to 26.8 times faster than a browser on the processor, if the author writes the program with special building blocks |
+| [ParaWeb](https://arxiv.org/html/2608.19935), 2026 | Up to 260 times with WebGPU for heavy arithmetic, up to 11.6 times with 16 threads on the processor. The author chooses the pattern here too |
+| [R translated for the card while it runs](https://dl.acm.org/doi/10.1145/3050748.3050761), 2017 | 57 times on average with all start-up costs, against an interpreter, on number-crunching programs. It needs a compiler |
+| [How parallel is JavaScript?](https://homes.cs.washington.edu/~luisceze/publications/fortuna-iiswc2010.pdf), 2010 | Up to 8.9 times on average in theory, but between functions and not in loops: 52% of the loops ran once or twice |
+| [The same question](http://dig.cs.illinois.edu/papers/radoi_HICSS50.pdf), 2015 | In 12 heavy web applications (games, pictures) about three quarters of the loops looked at could run side by side, often only after changes to the code and the browser |
+
+So the large gains are real, and all of them are for programs that do much arithmetic on many numbers and were written or compiled for it. Nobody was found who made ordinary pages faster this way.
+
+### How much of a page's script is such work
+
+The scripts of the 99 heavy sites ran in V8 (Node 22) with the stand-in for the page (`shim.js`), and V8 counted how often each piece of the source ran. A piece that runs more often than what is around it is the body of a loop. "Work" is the length of a piece times its runs: a stand-in for time, not time. Position 090 is left out: it walks without end over the stand-in. That leaves 98 sites.
+
+| Loops of at least | Share of the work, all sites together | Mean of the sites | Middle site |
+| --- | ---: | ---: | ---: |
+| 10 rounds | 21.8% | 15.7% | 9.6% |
+| 100 rounds | 17.0% | 9.9% | 4.0% |
+| **1,000 rounds** | **6.4%** | **6.4%** | **0.2%** |
+| 10,000 rounds | 4.9% | 4.7% | 0.0% |
+
+The largest loops of at least 1,000 rounds, 87% of that work, were read one by one. Most unpack something (base64, compressed data, hidden texts), and there each step needs the one before. Only 9% of the work of these loops is independent as it is written: small tables of 32,768 entries that unpacking needs. Loops that could be rewritten bring it to just under 30%, and with everything that was not read it is at most 41%: 2.7% of all work.
+
+What the built-in functions were given, on all 99 sites:
+
+| | Calls | Mean size | Calls with 1,000 or more |
+| --- | ---: | ---: | ---: |
+| Array functions that call a function for each element | 244,542 | 4 elements | 49 |
+| `sort` | 1,986 | 4 elements | 0 (the largest has 127) |
+| Search, split and replace in a text | 900,579 | 76 characters | 1,841 |
+| Regular expressions | 169,359 | 224 characters | 6,166 |
+| `JSON.parse` | 1,754 | 9,589 characters | 164 |
+
+**Limits of this count:** a function that a loop calls is not charged to the loop; the number of rounds is a mean; and it shows the start of a page, not its use. A page that edits pictures or runs a model is not among the sites.
+
+### What the way to the card costs
+
+Nothing of this was measured by us: no machine that we may use for it has a card. The figures are from public reports.
+
+| One small job, sent and its result read back | Time |
+| --- | ---: |
+| [Dawn, Chrome's library, outside the browser](https://issuetracker.google.com/issues/582387826), two cards | 0.05 to 0.08 ms; 0.14 to 0.16 ms for 1 MB; 0.55 to 0.89 ms for 6 MB |
+| The same library in Chrome on Windows, same report | about 2.5 ms |
+| [Another machine](https://github.com/LostBeard/webgpu-wait-latency-test) | 0.1 to 0.16 ms outside the browser, 2.9 ms in Chrome |
+
+In our browser a content process has no access to the card. Each job would go to the first process and back as messages, so we would be nearer to the second row than to the first. And the script has to stand still meanwhile, because the next line of JavaScript may read the result.
+
+There is a second obstacle: **JavaScript calculates with 64-bit numbers, and the language of WebGPU has none** ([open request](https://github.com/gpuweb/gpuweb/issues/2805)). Results could differ in the last digits, which a browser may not allow itself, unless Boa proves for each loop that 32 bits are enough.
+
+### The five parts
+
+| Part | Estimate | Reason |
+| --- | --- | --- |
+| Loops over pixels and typed arrays | No gain below about four million pixels | The trial below |
+| Large array functions (`map`, `sort`) | Slower | 4 elements in the mean, and 49 of 244,542 calls have 1,000 or more. `map` calls a function of the page, which may do anything |
+| Marking in the collector | Slower | It takes 9% of the load, so 1.1 times is the most that any way could bring. A [trial with Java](https://martinmaas.github.io/publications/maas-ismm12-gpugc.pdf) was 40 to 80% slower than the processor on real programs, and a [later one](https://arxiv.org/html/2012.06281v1) has "worthless" in its title. Boa's objects are single blocks of memory that point to each other; the card would need a copy of them all first. The collector that looks at new objects first ([#1942](https://github.com/preck-dev/project-sisu/issues/1942)) goes for the same 9% |
+| Search in a text | Much slower | Position 50 makes about 515,000 calls of `indexOf`. They take 1.7 to 1.8 s since `text-search`. One trip of 0.05 ms for each would be 26 s |
+| Reading JSON | No gain | All 99 sites together read 16.8 million characters, half of them in one text. A [parser with vector instructions](https://arxiv.org/html/1902.08318v7) reads about 2 GB a second on one core, so all of it would take about 8 ms. A [parser on the card](https://vldb.org/pvldb/vol18/p3216-bonetta.pdf) needs 200 to 400 MB at once to reach its speed. Making the objects stays with the processor in any case |
+
+### The trial: the same loops on the processor
+
+The four loops of [`pixels.js`](../measurements/boa-speed/pixels.js) in Rust, with 64-bit numbers as in JavaScript. An AMD EPYC 9V74 with 4 threads (2 cores) on a machine of GitHub, [run 51978437295](https://github.com/preck-dev/project-sisu/actions/runs/51978437295), three rounds of 200 runs, the middle one of the three medians, in milliseconds. AVX2 are the vector instructions of processors since about 2013. The Rust loops leave out making the picture, which the times of Boa hold.
+
+| Loop | 512 x 512, plain | AVX2 | AVX2, 4 threads | 2048 x 2048, plain | AVX2 | AVX2, 4 threads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `check` | 0.36 | 0.05 | 0.12 | 5.86 | 0.81 | 0.49 |
+| `grey` | 0.75 | 0.27 | 0.21 | 11.97 | 4.39 | 2.17 |
+| `blur` | 0.29 | 0.08 | 0.13 | 5.01 | 1.93 | 0.83 |
+| `histogram` | 0.30 | 0.31 | 0.22 | 4.79 | 5.05 | 2.37 |
+| **all four** | **1.70** | **0.71** | **0.68** | **27.6** | **12.2** | **5.9** |
+
+- **At 512 x 512 the processor is done when the card has only just answered.** Four trips with 1 MB cost at least 0.6 ms outside a browser and 10 ms in Chrome, without the way there and without the work itself.
+- **At 2048 x 2048 (16 MB) the card comes into reach.** At the 11 GB a second of the report above, 16 MB take about 1.5 ms in each direction. That is an estimate. `grey` and `histogram` could gain a little against one core; against four threads hardly anything is left.
+- **The card side was not tried.** The rule of the issue was a trial if a part looks worth it, and with these figures none does.
+- **Against Boa of today the card would win clearly**, some 10 ms in place of 700 to 800. But the loop would first have to be translated into a program for the card, with a proof that its rounds are independent. That is a compiler, and a harder one than the one in [boa-machine-code.md](boa-machine-code.md), which would help all other loops too.
+
+### Memory safety, and what a page could learn
+
+These two alone would be reasons to be careful, also if it were faster.
+
+- **It takes work out of the sandbox.** A content process cannot reach the card, so the first process, which is trusted, would hand programs made from a page's script to the card's driver. The driver is C and C++ of the card's maker, which neither Rust nor our sandbox covers. Google's security team [writes](https://chromium.googlesource.com/chromium/src/+/main/docs/security/research/graphics/webgpu_technical_report.md) that faults in graphics code are "especially useful" for getting out of Chrome's sandbox. It would need a graphics process of its own first.
+- **The card's memory is shared by all programs.** On cards of several makers one program could read [what another had left there](https://arxiv.org/html/2401.16603); a [later study](https://dl.acm.org/doi/full/10.1145/3763075) found more such faults on AMD and Apple. Browsers clear memory and check every access, which costs time.
+- **A page can listen.** Because all pages and programs share the card, a page can measure how busy it is. From within a browser, researchers told [when keys were pressed](https://dl.acm.org/doi/10.1145/3634737.3656283) (82 to 98% on NVIDIA), [which of 100 websites was open](https://arxiv.org/abs/2612.21982) (89 to 95%), and [the pixels of another site](https://www.hertzbleed.com/gpu.zip). If ordinary loops ran on the card, every page would have such a tool without asking. Today WebGPU is off in our browser, and pages are drawn without the card unless the user asks for it.
+- **A page can take the card away from everybody.** A program that does not end makes the system reset the card, for all windows ([device-loss.md](device-loss.md)).
+
+### What to do instead
+
+The same wish, more work at once, is better served on the processor: the collector of #1942, cheaper calls, and vector instructions inside our own built-in functions where a profile shows a long input, as in the search for a text. Nothing of this needs the card. **Look at the question again if** WebGPU is switched on for pages, which then use the card by their own choice, or if Boa gets a compiler and a site that matters spends its time in loops over millions of numbers.
+
+The scripts that counted and their tables are not in the repository.
