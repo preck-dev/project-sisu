@@ -168,9 +168,15 @@ unsafe impl<T> CustomTraceable for Sender<T> {
     js::custom_trace!(this, mark, mark_custom: CustomTraceable, {});
 }
 
+// On Boa a shared owner reports what it holds only while it is the only owner, as `Rc` and `Arc` do in `boa_gc`
+// (`std_types.rs` there). A handle inside that two owners report is found twice, which hides an owner that the
+// collector does not see, and the target is freed under it. While it is shared, what it holds stays alive.
+// SpiderMonkey counts nothing, and has to be told of it by every owner.
 unsafe impl<T: JSTraceable> CustomTraceable for ServoArc<T> {
     js::custom_trace!(this, mark, mark_custom: CustomTraceable, {
-        mark(&**this);
+        if cfg!(feature = "spidermonkey") || this.is_unique() {
+            mark(&**this);
+        }
     });
 }
 
