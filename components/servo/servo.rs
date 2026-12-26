@@ -1970,6 +1970,9 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
             FetchThread::exit();
         },
         UnprivilegedContent::SharedWorker(content) => {
+            // What the workers log goes to the error output of this process. No page's script
+            // thread is here, through which it could go to the first process.
+            let _ = env_logger::try_init();
             // A shared worker manager is given no media process.
             init_media_in_content_process(None);
             content

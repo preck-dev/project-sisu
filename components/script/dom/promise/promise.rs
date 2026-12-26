@@ -48,6 +48,7 @@ use crate::dom::bindings::error::{Error, ErrorToJsval};
 use crate::dom::bindings::refcounted::TrustedPromise;
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::{AsHandleValue, Dom};
+use crate::dom::bindings::shared::Shared;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::promisenativehandler::{Callback, PromiseNativeHandler};
 use crate::event_loop::script_thread::ScriptThread;
@@ -556,26 +557,19 @@ fn create_native_handler_function(
     }
 }
 
-/// The success steps of <https://webidl.spec.whatwg.org/#wait-for-all>
-type WaitForAllSuccessSteps = Rc<dyn Fn(&mut JSContext, Vec<HandleValue>)>;
-
-/// The failure steps of <https://webidl.spec.whatwg.org/#wait-for-all>
-type WaitForAllFailureSteps = Rc<dyn Fn(&mut JSContext, HandleValue)>;
-
 /// The fulfillment handler for the list of promises in
 /// <https://webidl.spec.whatwg.org/#wait-for-all>.
 #[derive(JSTraceable, MallocSizeOf)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 struct WaitForAllFulfillmentHandler {
-    /// The steps to call when all promises are resolved.
-    #[ignore_malloc_size_of = "callbacks are hard"]
-    #[no_trace]
-    success_steps: WaitForAllSuccessSteps,
+    /// The promise of <https://webidl.spec.whatwg.org/#waiting-for-all-promise>, which the
+    /// success steps resolve.
+    promise: TracedPromise,
 
     /// The results of the promises.
     #[ignore_malloc_size_of = "mozjs"]
     #[expect(clippy::vec_box)]
-    result: Rc<RefCell<Vec<Box<Heap<JSVal>>>>>,
+    result: Shared<RefCell<Vec<Box<Heap<JSVal>>>>>,
 
     /// The index identifying which promise this handler is attached to.
     promise_index: usize,
@@ -608,7 +602,7 @@ impl Callback for WaitForAllFulfillmentHandler {
             let result_handles: Vec<HandleValue> =
                 result_ref.iter().map(|v| v.as_handle_value()).collect();
 
-            (self.success_steps)(cx, result_handles);
+            self.promise.resolve_native(cx, &result_handles);
         }
     }
 }
@@ -616,11 +610,10 @@ impl Callback for WaitForAllFulfillmentHandler {
 /// The rejection handler for the list of promises in
 /// <https://webidl.spec.whatwg.org/#wait-for-all>.
 #[derive(Clone, JSTraceable, MallocSizeOf)]
+#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 struct WaitForAllRejectionHandler {
-    /// The steps to call if any promise rejects.
-    #[ignore_malloc_size_of = "callbacks are hard"]
-    #[no_trace]
-    failure_steps: WaitForAllFailureSteps,
+    /// The promise which the failure steps reject.
+    promise: TracedPromise,
 
     /// Whether any promises have been rejected already.
     rejected: Cell<bool>,
@@ -637,7 +630,7 @@ impl Callback for WaitForAllRejectionHandler {
 
         // Set rejected to true.
         // Done above with `replace`.
-        (self.failure_steps)(cx, v);
+        self.promise.reject_native(cx, &v);
     }
 }
 
@@ -648,26 +641,28 @@ impl Callback for WaitForAllRejectionHandler {
 pub(crate) struct WaitForAllSuccessStepsMicrotask {
     global: Dom<GlobalScope>,
 
-    #[ignore_malloc_size_of = "Closure is hard"]
-    #[no_trace]
-    success_steps: WaitForAllSuccessSteps,
+    promise: TracedPromise,
 }
 
 impl MicrotaskRunnable for WaitForAllSuccessStepsMicrotask {
     fn handler(&self, cx: &mut JSContext) {
         let mut realm = enter_auto_realm(cx, &*self.global);
-        (self.success_steps)(&mut realm, vec![]);
+        self.promise
+            .resolve_native(&mut realm, &Vec::<HandleValue>::new());
     }
 }
 
 /// <https://webidl.spec.whatwg.org/#wait-for-all>
+///
+/// The success steps resolve `waiting` with the results and the failure steps reject it. The
+/// handlers hold it as a [`TracedPromise`], never in a closure: a root there would keep its window
+/// for as long as one of the promises is not settled, which may be for ever (issue #1915).
 #[cfg_attr(crown, expect(crown::unrooted_must_root))]
 fn wait_for_all(
     cx: &mut CurrentRealm,
     global: &GlobalScope,
     promises: Vec<RootedPromise>,
-    success_steps: WaitForAllSuccessSteps,
-    failure_steps: WaitForAllFailureSteps,
+    waiting: &RootedPromise,
 ) {
     // Let fulfilledCount be 0.
     let fulfilled_count: Rc<Cell<usize>> = Default::default();
@@ -681,7 +676,7 @@ fn wait_for_all(
     // Let rejectionHandler be CreateBuiltinFunction(rejectionHandlerSteps, « »):
     // Note: done as part of attaching the `WaitForAllRejectionHandler` as native rejection handler.
     let rejection_handler = WaitForAllRejectionHandler {
-        failure_steps,
+        promise: waiting.to_traced(),
         rejected: Default::default(),
     };
 
@@ -695,7 +690,7 @@ fn wait_for_all(
             cx,
             Box::new(WaitForAllSuccessStepsMicrotask {
                 global: Dom::from_ref(global),
-                success_steps,
+                promise: waiting.to_traced(),
             }),
         );
 
@@ -707,7 +702,7 @@ fn wait_for_all(
     // Note: done with `enumerate` below.
 
     // Let result be a list containing total null values.
-    let result: Rc<RefCell<Vec<Box<Heap<JSVal>>>>> = Default::default();
+    let result: Shared<RefCell<Vec<Box<Heap<JSVal>>>>> = Shared::new(Default::default());
 
     // For each promise of promises:
     for (promise_index, promise) in promises.into_iter().enumerate() {
@@ -734,7 +729,7 @@ fn wait_for_all(
             cx,
             global,
             Some(Box::new(WaitForAllFulfillmentHandler {
-                success_steps: success_steps.clone(),
+                promise: waiting.to_traced(),
                 result,
                 promise_index,
                 fulfilled_count: fulfilled_count.clone(),
@@ -756,23 +751,15 @@ pub(crate) fn wait_for_all_promise(
 ) -> RootedPromise {
     // Let promise be a new promise of type Promise<sequence<T>> in realm.
     let promise = Promise::new(cx, global);
-    let success_promise = promise.clone();
-    let failure_promise = promise.clone();
 
     // Let successSteps be the following steps, given results:
-    let success_steps = Rc::new(move |cx: &mut JSContext, results: Vec<HandleValue>| {
-        // Resolve promise with results.
-        success_promise.resolve_native(cx, &results);
-    });
-
+    // Resolve promise with results.
     // Let failureSteps be the following steps, given reason:
-    let failure_steps = Rc::new(move |cx: &mut JSContext, reason: HandleValue| {
-        // Reject promise with reason.
-        failure_promise.reject_native(cx, &reason);
-    });
+    // Reject promise with reason.
+    // Note: both are done by the handlers of `wait_for_all`.
 
     // Wait for all with promises, given successSteps and failureSteps.
-    wait_for_all(cx, global, promises, success_steps, failure_steps);
+    wait_for_all(cx, global, promises, &promise);
 
     // Return promise.
     promise

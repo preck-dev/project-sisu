@@ -124,8 +124,11 @@ impl SharedWorkerMethods<crate::DomTypeHolder> for SharedWorker {
         // Step 5. If urlRecord is failure, then throw a "SyntaxError" DOMException.
         let url_record = url_record.map_err(|_| Error::Syntax(None))?;
         let url = ensure_blob_referenced_by_url_is_kept_alive(outside_settings, url_record);
+        // Module workers need the module scripts of milestone 6c (issue #1887).
         #[cfg(feature = "boa")]
-        crate::dom::workerglobalscope::check_that_workers_start()?;
+        if options.parent.type_ == WorkerType::Module {
+            crate::dom::workerglobalscope::check_that_workers_start()?;
+        }
 
         // Step 6. Let outsidePort be a new MessagePort in outsideSettings's realm.
         let outside_port = MessagePort::new(cx, outside_settings);
