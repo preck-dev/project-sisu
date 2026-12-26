@@ -205,12 +205,22 @@ impl App {
         }
     }
 
-    /// Puts the shown tab, which has just come to this window, where the pointer let it go: at
-    /// the tab that is at `x` of the window, or left after the last.
-    pub(super) fn put_where_dropped(&mut self, x: f32) -> Task<Message> {
+    /// The tab of the row that is at `x` of the window. To be asked before a tab arrives: the
+    /// person let it go on the row without it, and with it the tabs may be narrower or the row
+    /// scrolled.
+    pub(super) fn tab_under(&self, x: f32) -> Option<TabId> {
         match self.strip_now().hit(x - self.row_left(), self.tab_scroll) {
-            Some(Hit::Tab(at)) => self.move_tab(self.tabs.active_index(), at),
-            _ => Task::none(),
+            Some(Hit::Tab(at)) => self.tabs.get(at).map(|tab| tab.id),
+            _ => None,
+        }
+    }
+
+    /// Puts the shown tab, which has just come to this window, in the place of `under`, the tab
+    /// it was let go on.
+    pub(super) fn put_where_dropped(&mut self, under: TabId) -> Task<Message> {
+        match self.tabs.place_of(under) {
+            Some(at) => self.move_tab(self.tabs.active_index(), at),
+            None => Task::none(),
         }
     }
 }

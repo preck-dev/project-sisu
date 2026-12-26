@@ -108,11 +108,15 @@ fn a_tab_moves_only_between_windows_of_one_kind() {
         let ids = [windows.open[0].0, windows.open[1].0];
         let moving = tab(&windows, 0, 0);
         let _ = windows.open[0].1.move_tab(0, 1);
+        // Just inside the first tab of the other row, which in a private window begins after
+        // the mark.
+        let x = row_left(&windows.open[1].1) + 4.0;
+        let scale = windows.open[1].1.text_scale;
         let _ = windows.dropped(
             ids[0],
             moved::Request::Drag {
                 tab: moving,
-                at: Point::new(3010.0, 10.0),
+                at: Point::new(3000.0 / scale + x, 10.0),
                 place: 0,
                 group: None,
             },

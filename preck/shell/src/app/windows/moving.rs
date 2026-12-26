@@ -188,13 +188,14 @@ impl Windows {
             return None;
         }
         let id = self.open[target].0;
+        let under = x.and_then(|x| self.open[target].1.tab_under(x));
         let moved = {
             let (from, to) = two(&mut self.open, source, target);
             moved::move_between(from, to, tab)?
         };
         let mut came = moved.to;
-        if let Some(x) = x {
-            came = came.chain(self.open[target].1.put_where_dropped(x));
+        if let Some(under) = under {
+            came = came.chain(self.open[target].1.put_where_dropped(under));
         }
         self.front = id;
         let came = Task::batch([
