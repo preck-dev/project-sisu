@@ -33,7 +33,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import groupby
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from backend import Backend
 from codegen import (
@@ -665,11 +665,11 @@ def is_cross_origin_written(descriptor: Descriptor, member: IDLInterfaceMember) 
     return member.isAttr() and (cross_origin_get(member) or cross_origin_set(member))
 
 
-def cross_origin_get(attr: IDLAttribute) -> bool:
+def cross_origin_get(attr: IDLInterfaceMember) -> bool:
     return attr.getExtendedAttribute("CrossOriginReadable") is not None
 
 
-def cross_origin_set(attr: IDLAttribute) -> bool:
+def cross_origin_set(attr: IDLInterfaceMember) -> bool:
     return attr.getExtendedAttribute("CrossOriginWritable") is not None
 
 
@@ -687,11 +687,12 @@ def cross_origin_members(descriptor: Descriptor) -> list[IDLInterfaceMember]:
 def cross_origin_row(descriptor: Descriptor, member: IDLInterfaceMember) -> str:
     """The row of `CROSS_ORIGIN_PROPERTIES` for a member."""
     if member.isMethod():
-        name = property_name(member)
+        method = cast("IDLMethod", member)
+        name = property_name(method)
         kind = (
             "js::dom::CrossOriginKind::Operation {\n"
-            f"                length: {methodLength(member)},\n"
-            f"                function: {entry_name(member)}::<D>,\n"
+            f"                length: {methodLength(method)},\n"
+            f"                function: {entry_name(method)}::<D>,\n"
             "            }"
         )
     else:

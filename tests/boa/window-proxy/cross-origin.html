@@ -73,6 +73,10 @@ async function look(label, address, oneThread) {
         // A frame of another origin than the window's has no name here.
         refused(() => w.stranger) && w[1] !== w.kid;
     });
+    await load(element, () => { element.src = address + "cross-origin-child.html?shadow"; });
+    // `length` and the indices count the frame of the shadow tree too, as on SpiderMonkey; only its name is refused.
+    attempt(label + ": a frame in a shadow tree has no name", () =>
+      w.length === 3 && w.kid === w[0] && refused(() => w.shadowed) && refused(() => "shadowed" in w));
   }
 
   const there = w.location;

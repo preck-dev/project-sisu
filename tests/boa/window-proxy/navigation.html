@@ -1,0 +1,96 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     What a page may do with the Location of another origin (issue #1821): no javascript: address runs there, a bad
+     address throws in the realm that asks, and a sandboxed frame navigates neither a sibling nor the top. -->
+<meta charset="utf-8">
+<body>
+<script>
+const say = (name, ok, more) => console.log("W1821 " + (ok ? "PASS " : "FAIL ") + name + (more ? " [" + more + "]" : ""));
+const otherPort = location.search.slice(1);
+const here = location.href.replace(/[^/]*$/, "");
+
+// The first message of `source` that `wanted` takes, or null after `ms`.
+function hear(source, wanted, ms) {
+  return new Promise(resolve => {
+    const done = value => { removeEventListener("message", listen); clearTimeout(timer); resolve(value); };
+    const listen = event => { if (event.source === source() && wanted(event.data)) done(event.data); };
+    const timer = setTimeout(() => done(null), ms);
+    addEventListener("message", listen);
+  });
+}
+async function frame(address, sandbox) {
+  const element = document.createElement("iframe");
+  if (sandbox !== undefined) element.setAttribute("sandbox", sandbox);
+  element.src = address;
+  const ready = hear(() => element.contentWindow, data => data.ready, 20000);
+  document.body.appendChild(element);
+  if (!await ready) say("a frame is ready: " + address, false);
+  return element;
+}
+const run = "javascript:void parent.postMessage({ran:document.domain},'*')";
+const ways = {
+  "location": w => { w.location = run; },
+  "location.href": w => { w.location.href = run; },
+  "location.replace": w => w.location.replace(run),
+  "the setter of this window": w => Object.getOwnPropertyDescriptor(window, "location").set.call(w, run),
+  "the setter of this Location": w => Object.getOwnPropertyDescriptor(location, "href").set.call(w.location, run),
+  "a timer of a bound function": w => { setTimeout(w.location.replace.bind(w.location, run), 0); },
+  "a promise of a bound function": w => { Promise.resolve().then(w.location.replace.bind(w.location, run)); },
+};
+
+async function urls(label, address, expected, before) {
+  for (const [name, go] of Object.entries(ways)) {
+    const element = await frame(address + "navigation-child.html");
+    if (before) before(element.contentWindow);
+    const heard = hear(() => element.contentWindow, data => "ran" in data, expected ? 20000 : 3000);
+    let threw = "";
+    try { go(element.contentWindow); } catch (error) { threw = error.name; }
+    const got = await heard;
+    say(label + ": a javascript: address by " + name, (got !== null) === expected, threw);
+    element.remove();
+  }
+}
+
+(async () => {
+  // The control: the address does run in a frame of this origin.
+  await urls("same origin", here, true);
+  await urls("another port", otherPort, false);
+  await urls("document.domain", here, false, w => { w.document.domain = "127.0.0.1"; });
+
+  const w = (await frame(otherPort + "navigation-child.html")).contentWindow;
+  for (const [name, go, right] of [
+    ["a bad address to location", () => { w.location = "http://["; }, e => e instanceof DOMException && e.name === "SyntaxError"],
+    ["a bad address to replace", () => w.location.replace("http://["), e => e instanceof DOMException && e.name === "SyntaxError"],
+    ["a symbol to location", () => { w.location = Symbol(); }, e => e instanceof TypeError],
+    ["an error of toString", () => { w.location = { toString() { throw 7; } }; }, e => e === 7],
+  ]) {
+    try { go(); say(name + " throws", false); } catch (error) { say(name + " throws, of this realm", right(error), String(error)); }
+  }
+
+  // Sandboxed frames: `victim` is a frame beside them.
+  const victim = await frame(here + "navigation-child.html?victim");
+  victim.contentWindow.name = "victim";
+  const index = [...Array(length).keys()].find(i => window[i] === victim.contentWindow);
+  async function ask(element, what) {
+    const answer = hear(() => element.contentWindow, data => "tried" in data, 20000);
+    const moved = hear(() => victim.contentWindow, data => data.ready === "?moved", 4000);
+    element.contentWindow.postMessage({ what, index, url: here + "navigation-child.html?moved" }, "*");
+    return [await answer, await moved];
+  }
+  const boxed = await frame(otherPort + "navigation-child.html", "allow-scripts");
+  let [answer, moved] = await ask(boxed, "sibling");
+  say("sandboxed: a sibling is not navigated", answer?.tried === "SecurityError" && answer.mine && !moved, JSON.stringify(answer));
+  [answer, moved] = await ask(boxed, "top");
+  say("sandboxed: the top is not navigated", answer?.tried === "SecurityError" && answer.mine, JSON.stringify(answer));
+  const free = await frame(otherPort + "navigation-child.html");
+  [answer, moved] = await ask(free, "sibling");
+  say("not sandboxed: a sibling is navigated (control)", answer?.tried === "no error" && moved !== null, JSON.stringify(answer));
+
+  console.log("W1821 DONE");
+})();
+</script>

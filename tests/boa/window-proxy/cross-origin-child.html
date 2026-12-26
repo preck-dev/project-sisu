@@ -11,4 +11,11 @@
 <body>
 <iframe name="kid"></iframe>
 <iframe name="stranger" src="data:,x"></iframe>
+<div></div>
+<script>
+// With ?shadow, a third frame of this origin, "shadowed", in a closed shadow tree.
+if (location.search === "?shadow") {
+  document.querySelector("div").attachShadow({ mode: "closed" }).innerHTML = '<iframe name="shadowed"></iframe>';
+}
+</script>
 <script>addEventListener("load", () => parent.postMessage(location.search, "*"));</script>

@@ -169,9 +169,16 @@ fn child_window_by_name(
             return None;
         }
         let document = window.Document();
+        // A document-tree child only: the collection has the frames of shadow trees too, whose names a
+        // window of another origin is not to learn.
         let child = document
             .iframes()
             .iter()
+            .filter(|iframe| {
+                !iframe
+                    .upcast::<crate::dom::node::Node>()
+                    .is_in_a_shadow_tree()
+            })
             .filter_map(|iframe| iframe.GetContentWindow())
             .find(|child| child.get_name() == name)?;
         if !child.document()?.origin().same_origin(&document.origin()) {
