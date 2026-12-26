@@ -117,27 +117,29 @@ fn wait_for_the_descriptors(at_start: &[String]) {
     );
 }
 
-/// Waits for the router to end, and for the thread that ends it: that thread closes the
-/// router's wake-up channel after the router's own thread has gone (#2022). If it does not, says which of three things happened: something
-/// still holds the answers, the thread that ends the router is stuck, or nothing asked the
-/// router to end.
+/// Waits for the router to end, and for the process's other threads of the first process (all
+/// named `Gate:…`): the one that ends the router closes the router's wake-up channel after the
+/// router's own thread has gone, and the one that writes the answers may still hold a sender
+/// that it has written into (#2022). If it does not, says what is left: something still holds
+/// the answers, a thread is stuck, or nothing asked the router to end.
 fn wait_for_the_router_to_end(what: &str, answers: &Weak<Answers>) {
     let start = Instant::now();
-    while router_threads() != 0 || !threads_named("Gate:end:").is_empty() {
+    while router_threads() != 0 || !threads_named("Gate:").is_empty() {
         if start.elapsed() >= PATIENCE {
             let alive = answers.upgrade().is_some();
-            let enders = threads_named("Gate:end:");
+            let gates = threads_named("Gate:");
             let threads: Vec<String> = threads_named("router-proxy")
                 .iter()
-                .chain(&enders)
+                .chain(&gates)
                 .map(what_it_does)
                 .collect();
             panic!(
-                "waited for {what} for {PATIENCE:?}: the answers are {}, {} Gate:end threads, \
-                 {} descriptors; {}",
+                "waited for {what} for {PATIENCE:?}: the answers are {}, {} Gate threads, \
+                 {} descriptors: {}; {}",
                 if alive { "still alive" } else { "gone" },
-                enders.len(),
+                gates.len(),
                 descriptors(),
+                descriptor_names().join(", "),
                 threads.join("; ")
             );
         }
