@@ -22,6 +22,7 @@ use super::objects::{Item, add, create, give, object_at, pend, range_error, reso
 use super::values::{Crossing, to_crossing};
 use super::{FRAMES, Lent, State};
 use crate::boa::context::{JSContext, in_native_function};
+use crate::boa::dom::ContextAccess;
 use crate::boa::jsapi::JSObject;
 use crate::boa::jsval::JSVal;
 use crate::boa::object::object_to_raw;
