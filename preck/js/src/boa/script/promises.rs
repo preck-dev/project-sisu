@@ -71,7 +71,7 @@ fn promise_flags(ctx: &mut Context) -> JsWeakMap {
     if let Some(flags) = ctx.get_data::<PromiseFlags>() {
         return flags.0.clone();
     }
-    let flags = JsWeakMap::new(ctx);
+    let flags = crate::boa::jobs::weak_map(ctx);
     ctx.insert_data(PromiseFlags(flags.clone()));
     flags
 }
@@ -126,7 +126,7 @@ mod reserved {
         if let Some(map) = ctx.get_data::<ReservedOfFunction>() {
             return map.0.clone();
         }
-        let map = JsWeakMap::new(ctx);
+        let map = crate::boa::jobs::weak_map(ctx);
         ctx.insert_data(ReservedOfFunction(map.clone()));
         map
     }

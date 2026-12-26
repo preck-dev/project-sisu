@@ -88,7 +88,7 @@ fn keep_parse_place(ctx: &mut Context, error: JsError, info: ErrorInfo) -> JsErr
         let places = if let Some(places) = ctx.get_data::<ParsePlaces>() {
             places.0.clone()
         } else {
-            let places = JsWeakMap::new(ctx);
+            let places = super::jobs::weak_map(ctx);
             ctx.insert_data(ParsePlaces(places.clone()));
             places
         };

@@ -52,7 +52,7 @@ use boa_engine::job::{
 };
 use boa_engine::module::{DynamicImport, Module, ModuleLoader, ModuleRequest, Referrer};
 use boa_engine::object::JsObject;
-use boa_engine::object::builtins::{JsFunction, JsPromise};
+use boa_engine::object::builtins::{JsFunction, JsPromise, JsWeakMap};
 use boa_engine::realm::Realm;
 use boa_engine::vm::ActiveRunnable;
 use boa_engine::{
@@ -825,6 +825,18 @@ fn runtime_jobs(cx: &mut JSContext) -> &RuntimeJobs {
 /// The host hooks of a context that a runtime made, if it is one.
 pub(crate) fn hooks_of(ctx: &Context) -> Option<Rc<Hooks>> {
     ctx.get_data::<RuntimeJobs>().map(|jobs| jobs.hooks.clone())
+}
+
+/// A `WeakMap` for the context's data. It belongs to the first realm, so that it keeps no window alive.
+pub(crate) fn weak_map(ctx: &mut Context) -> JsWeakMap {
+    let first = hooks_of(ctx).and_then(|hooks| hooks.first_realm.borrow().clone());
+    let Some(first) = first else {
+        return JsWeakMap::new(ctx);
+    };
+    let current = ctx.enter_realm(first);
+    let map = JsWeakMap::new(ctx);
+    ctx.enter_realm(current);
+    map
 }
 
 /// Runs the jobs that are queued, and the jobs that they queue, in order, as the page's microtask

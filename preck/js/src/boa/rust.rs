@@ -1417,7 +1417,7 @@ pub mod wrappers2 {
         if let Some(resolvers) = ctx.get_data::<PromiseResolvers>() {
             return resolvers.0.clone();
         }
-        let resolvers = JsWeakMap::new(ctx);
+        let resolvers = crate::boa::jobs::weak_map(ctx);
         ctx.insert_data(PromiseResolvers(resolvers.clone()));
         resolvers
     }
