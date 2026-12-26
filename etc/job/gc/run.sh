@@ -7,12 +7,12 @@
 
 # The Boa fork's topic gc-young (issue #1942): tests, mutants, Test262 and measurements. Not for merging.
 #   part 1: format, tests and Clippy of boa_gc, mutants
-#   part 2: tests of the engine, Test262, and Test262 with checked young collections at random intervals
-#   part 3: processor time, pauses and memory of scripts
-#   part 4: the browser with both, for a trial on pages
+#   part 2: Test262 before and after, and what is about weak things with a checked collection at every allocation
+#   part 3: tests of the engine, and Test262 with checked young collections at random intervals
+#   part 4: the browser with young collections after 8 and after 4 MiB, for a trial on pages
 set -u
-base=c4a14b6debf983b4c267319d922c9286f96ea915
-young=e197ad8792d14a8819226f9b62cf09af37b4054c
+base=fc12c6502897d758f6a803b85ad300d0ac6d7870
+young=709588827aa564396ddc4f5f455d31032d823cab
 here=$PWD/etc/job/gc
 top=$(dirname "$PWD")
 measure=$PWD/docs/design/boa-swap/measure
@@ -68,6 +68,27 @@ case $JOB_PART in
     python3 "$here/mutate.py" "$here/list.py" "$top/topic" "$top/mutants" 2 | tee "$JOB_RESULTS/summary.md"
     ;;
 2)
+    tree before "$base"
+    t262 before
+    tree after "$young"
+    t262 after
+    tree always "$young"
+    change always checked
+    # A checked collection at every allocation is slow, so only what is about weak things, for ten minutes each.
+    change always always
+    (
+        cd "$top/always" || exit 1
+        CARGO_TARGET_DIR="$top/target-always" cargo build --release -p boa_tester --no-default-features \
+            --features annex-b,boa_engine/xsum,boa_engine/intl_bundled > "$JOB_RESULTS/build-always.log" 2>&1 || { tail -30 "$JOB_RESULTS/build-always.log"; exit 1; }
+        cd "$top/t262-after/boa" || exit 1
+        for suite in WeakRef FinalizationRegistry; do
+            timeout 600 "$top/target-always/release/boa_tester" run -v -s "test/built-ins/$suite" > "$JOB_RESULTS/always-$suite.log" 2>&1
+            echo "every allocation, checked, $suite: exit $?"
+            grep -a -E '^(Passed|Failed)|panicked at|would free|made a handle|would keep|count left' "$JOB_RESULTS/always-$suite.log" | sort | uniq -c | head
+        done
+    )
+    ;;
+3)
     tree checked "$young"
     (
         cd "$top/checked" || exit 1
@@ -78,48 +99,9 @@ case $JOB_PART in
         echo "clippy: exit $?"
         cargo clean
     )
-    tree after "$young"
-    t262 after
     change checked checked
-    git clone -q "$top/checked" "$top/always"
-    git -C "$top/always" checkout -q -B t262
     change checked random 19421227
     t262 checked
-    # A checked collection at every allocation is slow, so only what is about weak things, for ten minutes each.
-    change always always
-    (
-        cd "$top/always" || exit 1
-        CARGO_TARGET_DIR="$top/target-always" cargo build --release -p boa_tester --no-default-features \
-            --features annex-b,boa_engine/xsum,boa_engine/intl_bundled > "$JOB_RESULTS/build-always.log" 2>&1 || { tail -30 "$JOB_RESULTS/build-always.log"; exit 1; }
-        cd "$top/t262-checked/boa" || exit 1
-        for suite in WeakRef FinalizationRegistry; do
-            timeout 600 "$top/target-always/release/boa_tester" run -v -s "test/built-ins/$suite" > "$JOB_RESULTS/always-$suite.log" 2>&1
-            echo "every allocation, checked, $suite: exit $?"
-            grep -a -E '^(Passed|Failed)|panicked at|would free|made a handle|would keep|count left' "$JOB_RESULTS/always-$suite.log" | sort | uniq -c | head
-        done
-    )
-    ;;
-3)
-    export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
-    tree before "$base"
-    tree young "$young"
-    for name in before young; do
-        change "$name" trial
-        # A target directory for each tree: Cargo takes a crate of another tree for its own otherwise.
-        (cd "$top/$name" && CARGO_TARGET_DIR="$top/target-$name" cargo build --release -p boa_cli > "$JOB_RESULTS/build-$name.log" 2>&1)
-        [ -x "$top/target-$name/release/boa" ] || { tail -30 "$JOB_RESULTS/build-$name.log"; exit 1; }
-        cp "$top/target-$name/release/boa" "$top/boa-$name"
-    done
-    sha256sum "$top"/boa-*
-    lscpu | grep -E 'Model name|^CPU\(s\)'
-    # Does a size of 0 collect at every allocation? The run of Test262 with it took no longer than the others.
-    echo 'var o; for (var i = 0; i < 10000; i++) o = { a: i }; console.log(o.a);' > "$top/zero.js"
-    for size in 0 8; do
-        echo "size $size: $(BOA_YOUNG=$size "$top/boa-young" "$top/zero.js" 2>&1 | grep -c '^GC young') young collections for 10,000 objects"
-    done
-    python3 "$here/measure.py" 7 "$JOB_RESULTS/runs.tsv" "$bench/kernels.js" "before=$top/boa-before" \
-        "young off=$top/boa-young@1000000" "young 4=$top/boa-young@4" "young 8=$top/boa-young@8" \
-        "young 12=$top/boa-young@12" | tee "$JOB_RESULTS/summary.md"
     ;;
 4)
     # The browser on both, for the pages. The collector prints each collection.
@@ -134,10 +116,13 @@ case $JOB_PART in
         echo "small_btree = { path = \"$top/fork/utils/small_btree\" }"
         echo "tag_ptr = { path = \"$top/fork/utils/tag_ptr\" }"
     } >> .cargo/config.toml
-    for name in before young; do
-        [ "$name" = before ] && commit=$base || commit=$young
-        git -C "$top/fork" checkout -q -f "$commit" || exit 1
+    for name in young young4; do
+        git -C "$top/fork" checkout -q -f "$young" || exit 1
         python3 "$here/trial.py" trial "$top/fork" || exit 1
+        if [ "$name" = young4 ]; then
+            sed -i 's/const YOUNG: usize = 8 << 20;/const YOUNG: usize = 4 << 20;/' "$top/fork/core/gc/src/lib.rs"
+            grep -q 'const YOUNG: usize = 4 << 20;' "$top/fork/core/gc/src/lib.rs" || exit 1
+        fi
         # The two trees share their files' names: without this Cargo could take the old build for fresh.
         find "$top/fork/core" -name '*.rs' -exec touch {} +
         ./mach build --release --features boa > "$JOB_RESULTS/build-$name.log" 2>&1
