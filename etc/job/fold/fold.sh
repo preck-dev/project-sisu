@@ -8,7 +8,8 @@
 # The Boa fork's topic fold-parentheses (issue #2019): times, tests with mutants, Test262. Not for merging.
 set -u
 here=$PWD/etc/job/fold
-base=402e1ab1
+base=3c8099a5
+# -O: Boa's command line and its Test262 runner leave the optimiser off; the browser has it on.
 topic=origin/topic/fold-parentheses
 table=origin/topic/switch-table
 unset RUSTFLAGS
@@ -39,7 +40,7 @@ case "$JOB_PART" in
         for round in 1 2 3; do
             for name in before fold both; do
                 echo "== $name, round $round"
-                "$JOB_RESULTS/boa-$name" bench.js
+                "$JOB_RESULTS/boa-$name" -O bench.js
             done
         done
         echo "== SpiderMonkey"
@@ -61,7 +62,7 @@ case "$JOB_PART" in
     export CARGO_PROFILE_RELEASE_LTO=off
     for pair in before=$base fold=$topic; do
         git checkout -q "${pair#*=}"
-        cargo run --release -p boa_tester --features "$features" -- run -o "$JOB_RESULTS/t262-${pair%%=*}" \
+        cargo run --release -p boa_tester --features "$features" -- run -O -o "$JOB_RESULTS/t262-${pair%%=*}" \
             >"$JOB_RESULTS/t262-${pair%%=*}.log" 2>&1 || status=1
         cp target/release/boa_tester "../tester"
         grep -a -E "^(Passed|Failed|Ignored|Panics|Conformance)|^error" "$JOB_RESULTS/t262-${pair%%=*}.log"
