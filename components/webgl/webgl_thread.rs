@@ -36,7 +36,7 @@ use servo_base::generic_channel::{
     GenericReceiver, GenericSender, GenericSharedMemory, RoutedReceiver,
     RoutedReceiverReceiveResult,
 };
-use servo_base::gpu_name::coarse_gpu_name;
+use servo_base::gpu_name::{CoarseGpuName, coarse_gpu_name};
 use servo_base::id::{PainterId, WebViewId};
 use servo_canvas_traits::webgl;
 #[cfg(feature = "webxr")]
@@ -116,13 +116,11 @@ struct Syncs {
 }
 
 impl Syncs {
-    /// The number of a new sync. If GL made none (a null pointer), the number stands for nothing.
+    /// The number of a new sync.
     fn add(&mut self, fence: NativeFence) -> WebGLSyncId {
         self.last += 1;
         let id = WebGLSyncId::maybe_new(self.last).expect("counted from 1");
-        if !fence.0.is_null() {
-            self.fences.insert(id, fence);
-        }
+        self.fences.insert(id, fence);
         id
     }
 
@@ -245,6 +243,9 @@ pub struct GLState {
     /// A call that creates an object, and has no way to answer with none, gave none: the
     /// context is lost.
     driver_gave_nothing: bool,
+    /// What the page may know of the card. Kept from when the context was made: after a reset
+    /// `glGetString` gives null, and glow panics on that.
+    gpu_name: CoarseGpuName,
     webgl_version: WebGLVersion,
     _gl_version: GLVersion,
     requested_flags: ContextAttributeFlags,
@@ -383,6 +384,7 @@ impl Default for GLState {
         GLState {
             _gl_version: GLVersion { major: 1, minor: 0 },
             driver_gave_nothing: false,
+            gpu_name: coarse_gpu_name("", ""),
             webgl_version: WebGLVersion::WebGL1,
             requested_flags: ContextAttributeFlags::empty(),
             color_write_mask: [true, true, true, true],
@@ -1221,7 +1223,10 @@ impl WebGLThread {
             if std::mem::take(&mut data.state.driver_gave_nothing) {
                 let made = data.made;
                 warn!("A WebGL context is lost: the driver creates nothing in it");
-                self.note_reset(made);
+                // A reset that the status names is counted as that says, and only once.
+                if self.look_for_a_reset(context_id).is_ok() {
+                    self.note_reset(made, false);
+                }
                 self.lose_and_tell(context_id);
             }
         }
@@ -1236,14 +1241,27 @@ impl WebGLThread {
         self.tell_of_lost_context(context_id);
     }
 
+    /// Reads the reset status anew, after a call that a reset may have failed. The context is
+    /// lost if it met one.
+    fn look_for_a_reset(&mut self, context_id: WebGLContextId) -> Result<(), String> {
+        if let Some(data) = self.contexts.get(&context_id) {
+            data.status_read.set(None);
+        }
+        // The failed call may have left another context current.
+        self.bound_context_id = None;
+        self.bind_if_needed(context_id)
+    }
+
     /// Counts a reset that a context made at `made` has met. A page can bring one about, restore
     /// its context and do it again, and the engine need not see any of it: after too many, no
-    /// context is made or restored. Contexts that were there at the last one counted met that one.
-    fn note_reset(&mut self, made: Instant) {
+    /// context is made or restored. One that the driver blames on this context (`guilty`) counts
+    /// each time, as a page may have made many contexts beforehand. Of the others, contexts that
+    /// were there at the last one counted met that one.
+    fn note_reset(&mut self, made: Instant, guilty: bool) {
         let now = Instant::now();
         self.resets
             .retain(|reset| now.duration_since(*reset) < RESETS_COUNTED_FOR);
-        if self.resets.iter().all(|reset| *reset <= made) {
+        if guilty || self.resets.iter().all(|reset| *reset <= made) {
             self.resets.push(now);
         }
         if self.resets.len() > MOST_RESETS {
@@ -1398,6 +1416,13 @@ impl WebGLThread {
 
         let state = GLState {
             _gl_version: gl_version,
+            // The driver's own words stay here: the page gets a coarse name (issue #1735).
+            gpu_name: unsafe {
+                coarse_gpu_name(
+                    &gl.get_parameter_string(gl::VENDOR),
+                    &gl.get_parameter_string(gl::RENDERER),
+                )
+            },
             webgl_version,
             requested_flags,
             draws: DrawState::new(
@@ -1665,8 +1690,7 @@ impl WebGLThread {
             if let Err(error) = resized {
                 framebuffer_rebinding_info.apply(&data.device, &data.ctx, &data.gl);
                 // A reset may be why.
-                data.status_read.set(None);
-                if self.bind_if_needed(context_id).is_err() &&
+                if self.look_for_a_reset(context_id).is_err() &&
                     let Some(lost) = self.lost_contexts.get_mut(&context_id)
                 {
                     lost.resized_to = Some(requested_size);
@@ -1802,6 +1826,8 @@ impl WebGLThread {
                 },
                 Err(error) => {
                     warn!("A WebGL context is lost, as its swap failed: {error:?}");
+                    // A reset may be why, and then it has to be counted.
+                    let _ = self.look_for_a_reset(context_id);
                     self.keep_webrender_image(context_id, canvas_epoch);
                     self.lose_and_tell(context_id);
                 },
@@ -2013,7 +2039,7 @@ impl WebGLThread {
         }
         let made = match reset {
             Some((status, made)) => {
-                self.note_reset(made);
+                self.note_reset(made, status == gl::GUILTY_CONTEXT_RESET);
                 Err(format!(
                     "the graphics device was reset (status {status:#x})"
                 ))
@@ -2483,7 +2509,6 @@ impl WebGLImpl {
                     .change_transform_feedback(gl, || unsafe { gl.resume_transform_feedback() });
             },
             WebGLCommand::GetTransformFeedbackVarying(program, index, ref sender) => {
-                // None also after a reset, and then there is no answer.
                 if let Some(ActiveTransformFeedback { size, tftype, name }) =
                     unsafe { gl.get_transform_feedback_varying(program.glow(), index) }
                 {
@@ -3073,8 +3098,9 @@ impl WebGLImpl {
             WebGLCommand::FenceSync(ref sender) => {
                 // With no answer the script takes the context as lost, and so does the thread.
                 match unsafe { gl.fence_sync(gl::SYNC_GPU_COMMANDS_COMPLETE, 0) } {
-                    Ok(fence) => sender.send_or_warn(state.syncs.add(fence)),
-                    Err(_) => state.driver_gave_nothing = true,
+                    Ok(fence) if !fence.0.is_null() => sender.send_or_warn(state.syncs.add(fence)),
+                    // glow answers `Ok` also for a fence that GL did not make.
+                    _ => state.driver_gave_nothing = true,
                 }
             },
             WebGLCommand::IsSync(sync_id, ref sender) => {
@@ -3206,16 +3232,9 @@ impl WebGLImpl {
                 sender.send_or_warn(value)
             },
             WebGLCommand::GetParameterString(param, ref sender) => {
-                // The driver's own words stay here: the page gets a coarse name (issue #1735).
-                let name = unsafe {
-                    coarse_gpu_name(
-                        &gl.get_parameter_string(gl::VENDOR),
-                        &gl.get_parameter_string(gl::RENDERER),
-                    )
-                };
                 let value = match param {
-                    webgl::ParameterString::UnmaskedVendor => name.vendor,
-                    webgl::ParameterString::UnmaskedRenderer => name.renderer,
+                    webgl::ParameterString::UnmaskedVendor => state.gpu_name.vendor,
+                    webgl::ParameterString::UnmaskedRenderer => state.gpu_name.renderer,
                 };
                 sender.send_or_warn(value.to_owned())
             },
@@ -4335,7 +4354,6 @@ impl WebGLImpl {
             unsafe { gl.get_program_parameter_i32(program.glow(), gl::ACTIVE_ATTRIBUTES) };
         let active_attribs = (0..num_active_attribs as u32)
             .filter_map(|i| {
-                // None after a reset.
                 let active_attribute = unsafe { gl.get_active_attribute(program.glow(), i) }?;
                 let name = &active_attribute.name;
                 let location = if name.starts_with("gl_") {
@@ -6373,12 +6391,46 @@ mod tests {
         0x8253
     }
 
+    /// `GL_INNOCENT_CONTEXT_RESET`: a reset that another context brought about.
+    #[cfg(target_os = "linux")]
+    extern "system" fn a_reset_of_another() -> u32 {
+        0x8254
+    }
+
     /// Has the next read of this context's reset status find a reset.
     #[cfg(target_os = "linux")]
     fn make_up_a_reset(thread: &mut WebGLThread, context_id: WebGLContextId) {
+        make_up_a_status(thread, context_id, a_reset);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn make_up_a_status(thread: &mut WebGLThread, context_id: WebGLContextId, status: ResetStatus) {
         let data = thread.contexts.get_mut(&context_id).expect("the context");
         assert!(data.reset_status.is_some(), "Mesa gives the function");
-        data.reset_status = Some(a_reset);
+        data.reset_status = Some(status);
+    }
+
+    /// Gives the context a GL in which the function `name` is `stub`.
+    #[cfg(target_os = "linux")]
+    fn replace_gl_function(
+        thread: &mut WebGLThread,
+        context_id: WebGLContextId,
+        name: &str,
+        stub: *const std::ffi::c_void,
+    ) {
+        // glow asks the current context for its version.
+        assert!(thread.make_current_if_needed(context_id).is_ok());
+        let data = thread.contexts.get_mut(&context_id).expect("the context");
+        // SAFETY: the functions of this context, and a stub with the signature of the call.
+        data.gl = Rc::new(unsafe {
+            Gl::from_loader_function(|symbol| {
+                if symbol == name {
+                    stub
+                } else {
+                    data.device.get_proc_address(&data.ctx, symbol)
+                }
+            })
+        });
     }
 
     /// A reset may hit one context of WebGL alone, of which the engine sees nothing. The thread
@@ -6428,7 +6480,7 @@ mod tests {
         let first = small_context(&mut thread).expect("a context");
         let second = small_context(&mut thread).expect("another");
         for id in [first, second] {
-            make_up_a_reset(&mut thread, id);
+            make_up_a_status(&mut thread, id, a_reset_of_another);
             thread.bound_context_id = None;
             assert!(thread.make_current_if_needed(id).is_err());
         }
@@ -6447,6 +6499,107 @@ mod tests {
         );
     }
 
+    /// A page may have many contexts and bring a reset about with one after the other: each
+    /// that the driver blames counts, however long the context has been there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn each_context_that_is_blamed_for_a_reset_counts() {
+        let (mut thread, ..) = thread_of_a_test();
+        let first = small_context(&mut thread).expect("a context");
+        let second = small_context(&mut thread).expect("another");
+        for (id, resets) in [(first, 1), (second, 2)] {
+            make_up_a_reset(&mut thread, id);
+            thread.bound_context_id = None;
+            assert!(thread.make_current_if_needed(id).is_err());
+            assert_eq!(thread.resets.len(), resets);
+        }
+    }
+
+    /// A swap or a new object may fail because of a reset that has not been read yet: it is
+    /// read then, and counted.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reset_behind_a_failed_call_is_counted() {
+        use servo_base::generic_channel::channel;
+        use servo_base::id::TEST_WEBVIEW_ID;
+
+        let (mut thread, ..) = thread_of_a_test();
+        let told = record_told(&mut thread);
+        let swapping = small_context(&mut thread).expect("a context");
+        let creating = small_context(&mut thread).expect("another");
+        let just_read = |thread: &mut WebGLThread, id| {
+            assert!(thread.make_current_if_needed(id).is_ok());
+            make_up_a_reset(thread, id);
+            thread.contexts[&id]
+                .status_read
+                .set(Some(Instant::now() + Duration::from_secs(60)));
+        };
+
+        just_read(&mut thread, swapping);
+        thread.failing_swap = Some(SwapStep::Swap);
+        thread.handle_swap_buffers(None, vec![swapping], 0);
+        thread.failing_swap = None;
+        assert!(thread.lost_contexts.contains_key(&swapping));
+        assert_eq!(thread.resets.len(), 1);
+        assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, swapping.0)]);
+
+        told.lock().clear();
+        replace_gl_function(
+            &mut thread,
+            creating,
+            "glGenQueries",
+            gives_no_name as *const std::ffi::c_void,
+        );
+        just_read(&mut thread, creating);
+        let (sender, _receiver) = channel().expect("a channel");
+        let command = WebGLCommand::GenerateQuery(sender);
+        thread.handle_webgl_command(creating, command, WebGLCommandBacktrace {});
+        assert!(thread.lost_contexts.contains_key(&creating));
+        assert_eq!(thread.resets.len(), 2);
+        assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, creating.0)]);
+    }
+
+    /// `glGetString` as after a reset: nothing. The version is what glow asks for first.
+    #[cfg(target_os = "linux")]
+    extern "system" fn gives_no_string(name: u32) -> *const u8 {
+        match name {
+            gl::VERSION => c"3.3".as_ptr().cast(),
+            _ => std::ptr::null(),
+        }
+    }
+
+    /// A page may ask for the name of the card after a reset that has not been read yet.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_name_of_the_card_is_not_asked_of_the_driver_again() {
+        use servo_base::generic_channel::channel;
+
+        let (mut thread, ..) = thread_of_a_test();
+        let id = small_context(&mut thread).expect("a context");
+        let name = |thread: &mut WebGLThread| {
+            let (sender, receiver) = channel().expect("a channel");
+            let command =
+                WebGLCommand::GetParameterString(webgl::ParameterString::UnmaskedRenderer, sender);
+            thread.handle_webgl_command(id, command, WebGLCommandBacktrace {});
+            receiver.recv().expect("an answer")
+        };
+        assert_eq!(name(&mut thread), "Software Renderer");
+        replace_gl_function(
+            &mut thread,
+            id,
+            "glGetString",
+            gives_no_string as *const std::ffi::c_void,
+        );
+        assert_eq!(name(&mut thread), "Software Renderer");
+        assert_eq!(thread.remove_webgl_context(id), Ok(()));
+    }
+
+    /// `glFenceSync` as after a reset: no fence.
+    #[cfg(target_os = "linux")]
+    extern "system" fn gives_no_fence(_condition: u32, _flags: u32) -> *const std::ffi::c_void {
+        std::ptr::null()
+    }
+
     /// `glGenQueries` and `glGenSamplers` as after a reset: no name is written.
     #[cfg(target_os = "linux")]
     extern "system" fn gives_no_name(_count: i32, _names: *mut u32) {}
@@ -6455,28 +6608,45 @@ mod tests {
     /// another context, and the context that got nothing is lost.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_query_or_sampler_that_is_not_created_loses_its_context() {
+    fn an_object_that_is_not_created_loses_its_context() {
         use servo_base::generic_channel::channel;
         use servo_base::id::TEST_WEBVIEW_ID;
 
         let (mut thread, ..) = thread_of_a_test();
         let told = record_told(&mut thread);
-        let id = small_context(&mut thread).expect("a context");
-        for name in ["glGenQueries", "glGenSamplers"] {
+        let id = thread
+            .create_webgl_context(
+                None,
+                TEST_WEBVIEW_ID,
+                WebGLVersion::WebGL2,
+                Size2D::new(4, 4),
+                GLContextAttributes {
+                    alpha: true,
+                    depth: false,
+                    stencil: false,
+                    antialias: false,
+                    premultiplied_alpha: true,
+                    preserve_drawing_buffer: false,
+                },
+            )
+            .expect("a context")
+            .0;
+        let no_name = gives_no_name as *const std::ffi::c_void;
+        let no_fence = gives_no_fence as *const std::ffi::c_void;
+        for (name, stub) in [
+            ("glGenQueries", no_name),
+            ("glGenSamplers", no_name),
+            ("glFenceSync", no_fence),
+        ] {
             told.lock().clear();
-            let data = thread.contexts.get_mut(&id).expect("the context");
-            // SAFETY: the functions of this context, and one with the signature of the call.
-            data.gl = Rc::new(unsafe {
-                Gl::from_loader_function(|symbol| {
-                    if symbol == name {
-                        gives_no_name as *const std::ffi::c_void
-                    } else {
-                        data.device.get_proc_address(&data.ctx, symbol)
-                    }
-                })
-            });
+            replace_gl_function(&mut thread, id, name, stub);
 
-            let answered = if name == "glGenQueries" {
+            let answered = if name == "glFenceSync" {
+                let (sender, receiver) = channel().expect("a channel");
+                let command = WebGLCommand::FenceSync(sender);
+                thread.handle_webgl_command(id, command, WebGLCommandBacktrace {});
+                receiver.try_recv().is_ok()
+            } else if name == "glGenQueries" {
                 let (sender, receiver) = channel().expect("a channel");
                 let command = WebGLCommand::GenerateQuery(sender);
                 thread.handle_webgl_command(id, command, WebGLCommandBacktrace {});
