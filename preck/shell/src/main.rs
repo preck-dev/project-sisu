@@ -291,11 +291,11 @@ fn run() -> ExitCode {
         }
         return match licences::write_page(Path::new(file)) {
             Ok(()) => {
-                eprintln!("preck-shell: wrote the licences to {file}");
+                eprintln!("preck-shell: wrote the licences to the file");
                 ExitCode::SUCCESS
             },
             Err(error) => {
-                eprintln!("preck-shell: cannot write {file}: {error}");
+                eprintln!("preck-shell: cannot write the licences to the file: {error}");
                 ExitCode::from(2)
             },
         };
