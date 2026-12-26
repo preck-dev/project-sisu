@@ -42,7 +42,7 @@ const PAGE: &str = r#"<!doctype html><title>starting</title><script>
         }
     };
     onload = () => setTimeout(addFrame, 0);
-    </script><body>"#;
+    </script><body>PADDING"#;
 
 const FRAME: &str = r#"<!doctype html><script>
     onload = () => setTimeout(() => parent.postMessage(performance.timing.toJSON(), "*"), 0);
@@ -117,7 +117,11 @@ fn test_performance_timing_has_the_times_of_the_request() {
             *response.body_mut() = make_body(FRAME.as_bytes().to_vec());
         },
     );
-    let page = PAGE.replace("FRAME", frame_url.url().as_str());
+    // The document is made, and its first script runs, before the answer has ended only when
+    // there is more of it than is sniffed for the content type (1445 bytes).
+    let page = PAGE
+        .replace("FRAME", frame_url.url().as_str())
+        .replace("PADDING", &"<br>".repeat(500));
     let (server, url) = make_server(
         move |_: HyperRequest<Incoming>,
               response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {

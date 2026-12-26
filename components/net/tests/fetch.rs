@@ -2304,8 +2304,8 @@ fn a_failed_timing_allow_check_hides_the_secure_connection_start() {
             .final_connection_timing_info
             .as_ref()
             .and_then(|info| info.secure_connection_start_time);
-        // A new document has every time of its own answer, in order.
-        if navigation {
+        // Whoever may be told has every time of the answer, in order.
+        if shown {
             let info = timing.final_connection_timing_info.clone().unwrap();
             let times = [
                 timing.fetch_start,
@@ -2335,13 +2335,17 @@ fn a_failed_timing_allow_check_hides_the_secure_connection_start() {
 fn a_navigation_without_the_network_has_its_times() {
     let mut context = new_fetch_context(None, None, None);
     let url = ServoUrl::parse("data:text/html,Yay!").unwrap();
-    let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url, Referrer::NoReferrer)
-        .destination(Destination::Document)
-        .mode(RequestMode::Navigate)
-        .origin(mock_origin())
-        .pipeline_id(Some(TEST_PIPELINE_ID))
-        .policy_container(Default::default())
-        .build();
+    let request = RequestBuilder::new(
+        Some(TEST_WEBVIEW_ID),
+        UrlWithBlobClaim::from_url_without_having_claimed_blob(url),
+        Referrer::NoReferrer,
+    )
+    .destination(Destination::Document)
+    .mode(RequestMode::Navigate)
+    .origin(mock_origin())
+    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .policy_container(Default::default())
+    .build();
     let response = fetch_with_context(request, &mut context);
 
     let timing = response.resource_timing.inner().clone();
