@@ -27,6 +27,7 @@ use crate::dom::bindings::structuredclone;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::location::Location;
 use crate::dom::windowproxy::WindowProxy;
+use crate::event_loop::script_thread::ScriptThread;
 
 /// Represents a dissimilar-origin `Window` that exists in another script thread.
 ///
@@ -157,7 +158,10 @@ impl DissimilarOriginWindowMethods<crate::DomTypeHolder> for DissimilarOriginWin
 
         // First try to access the document directly if it is in the same event loop.
         if let Some(document) = self.window_proxy.document() {
-            return document.iframes().active_iframe_count() as u32;
+            return document
+                .iframes()
+                .document_tree_browsing_context_ids()
+                .count() as u32;
         }
 
         // Fall back to using messaging to get the count from another event loop.
@@ -308,6 +312,8 @@ impl DissimilarOriginWindow {
             target_origin,
             data,
         };
+        // The receiver may ask for this thread's frames as soon as it has the message.
+        ScriptThread::send_document_tree_children_now();
         // Step 8
         let _ = incumbent.script_to_constellation_chan().send(msg);
         Ok(())
