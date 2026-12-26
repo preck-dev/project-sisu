@@ -433,13 +433,18 @@ fn an_object_of_another_store_is_refused() {
     set_up_objects(&mut context);
     let memory = run(&mut context, "Memory(1, 4)").expect("a memory");
     declare_bytes(&mut context, "TABLE", &table_module());
+    let global = run(&mut context, "Global('externref', false, {})").expect("a global");
     let function = run(
         &mut context,
         "instantiate(TABLE, { env: { g: () => 1 } }).own",
     )
     .expect("a function");
     context.enter_realm(first);
-    for (name, value) in [("theirs", memory), ("theirFunction", function)] {
+    for (name, value) in [
+        ("theirs", memory),
+        ("theirFunction", function),
+        ("theirGlobal", global),
+    ] {
         context
             .register_global_property(
                 boa_engine::JsString::from(name),
@@ -448,13 +453,18 @@ fn an_object_of_another_store_is_refused() {
             )
             .expect("a new name");
     }
+    // Imports the immutable `externref` global `env.g`.
+    let externref = module(&[(2, &[b"\x03env\x01g\x03\x6f\x00"])]);
+    declare_bytes(&mut context, "EXTERNREF", &externref);
     assert_eq!(
         eval(
             &mut context,
             "[thrown(() => instantiate(MEMORY, { env: { memory: theirs, f() {} } })),
-              thrown(() => set(Table(1), 0, theirFunction))].join()"
+              thrown(() => set(Table(1), 0, theirFunction)),
+              thrown(() => instantiate(EXTERNREF, { env: { g: theirGlobal } })),
+              thrown(() => instantiate(EXTERNREF, { env: { g: {} } }))].join()"
         ),
-        "LinkError,TypeError"
+        "LinkError,TypeError,LinkError,nothing"
     );
 }
 
@@ -665,6 +675,36 @@ fn a_reference_that_wasm_has_dropped_leaves_room() {
              get(t, 0).i"
         ),
         "1999999"
+    );
+}
+
+#[test]
+fn a_value_that_was_only_passed_to_wasm_is_let_go() {
+    let mut context = with_objects();
+    declare_bytes(&mut context, "REFERENCES", &reference_module());
+    // `back` only takes the value; `keep` puts it into the table, where the next one replaces it.
+    eval(
+        &mut context,
+        "var t = Table(1, undefined, true);
+         var x = instantiate(REFERENCES, { env: { t, f: v => v } });
+         var passed = [];
+         for (var i = 0; i < 1000; i++) {
+             var o = { i };
+             passed.push(new WeakRef(o));
+             if (i % 2) { x.back(o); } else { x.keep(o); }
+         }
+         x.keep(null);
+         o = null;",
+    );
+    context.clear_kept_objects();
+    boa_gc::force_collect();
+    // Those made since the last collection, at most 128, are still held.
+    assert_eq!(
+        eval(
+            &mut context,
+            "passed.filter(w => w.deref() !== undefined).length <= 128"
+        ),
+        "true"
     );
 }
 

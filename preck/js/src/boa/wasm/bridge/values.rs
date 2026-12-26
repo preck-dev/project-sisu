@@ -9,11 +9,13 @@
 //! A value of script cannot go into Wasmtime's `ExternRef`, which wants `Send + Sync`. The state
 //! of the realm holds it, where Boa's collector traces it, and Wasmtime holds its number. When
 //! Wasmtime's collector drops the reference, the number is given back, and the value goes at the
-//! next reference that is made.
+//! next reference that is made. That collector keeps what was passed into Wasm until it runs,
+//! and by itself runs only when its heap is full, so it is run here ([`Externals::collect`]).
 //!
 //! A reference of Wasmtime is good only inside a root scope. So what script gave is converted
 //! first ([`to_crossing`], which may run script), and rooted where it is used ([`Crossing::root`]).
 
+use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use boa_engine::{Context, JsResult, JsValue};
@@ -22,6 +24,9 @@ use wasmtime::{AsContext, AsContextMut, ExternRef, Func, HeapType, Val, ValType}
 
 use super::objects::{func_to_js, range_error, to_func, type_error};
 use super::{State, to_js, to_wasm};
+
+/// The fewest references that are made between two collections.
+const COLLECT_AFTER: usize = 128;
 
 /// The values that Wasm holds references to.
 #[derive(Default, boa_gc::Trace, boa_gc::Finalize)]
@@ -34,6 +39,12 @@ pub(super) struct Externals {
     /// drop may come from the store's own end, while Boa's collector sweeps.
     #[unsafe_ignore_trace]
     dropped: Arc<Mutex<Vec<usize>>>,
+    /// The references made since the last collection.
+    #[unsafe_ignore_trace]
+    made: Cell<usize>,
+    /// The references that the last collection left.
+    #[unsafe_ignore_trace]
+    kept: Cell<usize>,
 }
 
 /// What an `ExternRef` holds.
@@ -52,7 +63,23 @@ impl Drop for Held {
 }
 
 impl Externals {
-    fn hold(&self, value: JsValue) -> Held {
+    /// Runs Wasmtime's collector if as many references were made since its last run as that
+    /// run left. So the values that Wasm has let go of are at most about as many as those it
+    /// holds, and a collection, which looks at all of those, costs each reference the same.
+    fn collect(&self, mut store: impl AsContextMut) -> wasmtime::Result<()> {
+        if self.made.get() < self.kept.get().max(COLLECT_AFTER) {
+            return Ok(());
+        }
+        store.as_context_mut().gc(None)?;
+        self.give_back();
+        self.made.set(0);
+        self.kept
+            .set(self.values.borrow().len() - self.unused.borrow().len());
+        Ok(())
+    }
+
+    /// Gives back the values and the numbers of the references that Wasmtime has dropped.
+    fn give_back(&self) {
         let mut values = self.values.borrow_mut();
         let mut unused = self.unused.borrow_mut();
         for number in self
@@ -64,6 +91,13 @@ impl Externals {
             values[number] = None;
             unused.push(number);
         }
+    }
+
+    fn hold(&self, value: JsValue) -> Held {
+        self.give_back();
+        self.made.set(self.made.get() + 1);
+        let mut values = self.values.borrow_mut();
+        let mut unused = self.unused.borrow_mut();
         let number = unused.pop().unwrap_or_else(|| {
             values.push(None);
             values.len() - 1
@@ -109,15 +143,20 @@ impl Crossing {
     }
 
     /// The value of Wasm, rooted in the scope of `store`.
-    pub(super) fn root(&self, state: &State, store: impl AsContextMut) -> wasmtime::Result<Val> {
+    pub(super) fn root(
+        &self,
+        state: &State,
+        mut store: impl AsContextMut,
+    ) -> wasmtime::Result<Val> {
         Ok(match self {
             Crossing::Number(value) => *value,
             Crossing::Func(func) => Val::FuncRef(*func),
             Crossing::Extern(value) if value.is_null() => Val::ExternRef(None),
-            Crossing::Extern(value) => Val::ExternRef(Some(ExternRef::new(
-                store,
-                state.externals.hold(value.clone()),
-            )?)),
+            Crossing::Extern(value) => {
+                state.externals.collect(&mut store)?;
+                let held = state.externals.hold(value.clone());
+                Val::ExternRef(Some(ExternRef::new(store, held)?))
+            },
         })
     }
 

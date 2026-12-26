@@ -43,7 +43,7 @@ use boa_engine::{
     Context, JsBigInt, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue,
     NativeFunction, Source,
 };
-use boa_gc::{Finalize, Gc, GcRefCell, Trace};
+use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc};
 pub use objects::*;
 use wasmtime::{
     AsContext, AsContextMut, Caller, Extern, ExternType, Func, FuncType, GlobalType, HeapType,
@@ -140,6 +140,11 @@ struct Export {
 
 #[derive(Trace, Finalize, JsData)]
 struct RealmState(Gc<State>);
+
+/// The states of a context's realms, held weakly: they tell an object of another realm from a
+/// value of script.
+#[derive(Default, Trace, Finalize, JsData)]
+struct States(GcRefCell<Vec<WeakGc<State>>>);
 
 /// A context whose script nothing stops: no interrupt and no limit on depth. For the prelude,
 /// which must run whenever a realm's state is made. The host's flag and limits are put back by
@@ -287,7 +292,27 @@ impl State {
             .realm()
             .host_defined_mut()
             .insert(RealmState(state.clone()));
+        if context.get_data::<States>().is_none() {
+            context.insert_data(States::default());
+        }
+        let weak = WeakGc::new(&state);
+        let states = context.get_data::<States>().expect("inserted above");
+        let mut states = states.0.borrow_mut();
+        states.retain(|state| state.upgrade().is_some());
+        states.push(weak);
         state
+    }
+
+    /// Whether `value` is a global of some realm of the context.
+    fn is_a_global(value: &JsValue, context: &Context) -> bool {
+        context.get_data::<States>().is_some_and(|states| {
+            states
+                .0
+                .borrow()
+                .iter()
+                .filter_map(WeakGc::upgrade)
+                .any(|state| matches!(objects::item_for(&state, value), Some((Item::Global(_), _))))
+        })
     }
 
     fn new(context: &mut Context) -> Gc<State> {
@@ -768,6 +793,10 @@ fn read_imports(
                 context,
             ));
         };
+        // One of this realm was found above. One of another is not a value: it is refused.
+        if State::is_a_global(&value, context) {
+            return Err(link("is a global of another realm", context));
+        }
         let content = ty.content();
         let number = match content {
             ValType::I64 => value.is_bigint(),
