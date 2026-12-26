@@ -30,11 +30,9 @@ See docs/checks.md, "Dependencies", and docs/building.md.
 """
 
 import argparse
-import contextlib
 import difflib
 import hashlib
 import html
-import io
 import json
 import re
 import subprocess
