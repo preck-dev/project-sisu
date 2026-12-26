@@ -446,6 +446,22 @@ pub fn set_cross_origin_properties(
         .insert(CrossOriginMembers { properties, made });
 }
 
+/// The `WeakMap` of what the window whose global object is `global` made for realms of other origins, for a test:
+/// null if [`set_cross_origin_properties`] was not called for it. Script never holds it.
+///
+/// # Panics
+/// If `global` is not the global object of a window.
+pub(super) fn cross_origin_map(global: HandleObject<'_>) -> *mut JSObject {
+    let global = std::ptr::NonNull::new(global.get()).expect("the global is not null");
+    // SAFETY: the handle holds a live object.
+    let global = unsafe { object_from_raw(global) };
+    let realm = own_wrapper_realm(&global).expect("the global object of a window has a realm");
+    let host = realm.host_defined();
+    host.get::<CrossOriginMembers>()
+        .and_then(|members| JsValue::from(members.made.clone()).as_object())
+        .map_or(std::ptr::null_mut(), |map| object_to_raw(&map))
+}
+
 /// What `object`, a window proxy or a `Location`, keeps for other origins.
 fn cross_origin_members(object: &JsObject) -> Option<CrossOriginMembers> {
     if let Some(data) = object.downcast_ref::<Exotic<LocationData>>() {

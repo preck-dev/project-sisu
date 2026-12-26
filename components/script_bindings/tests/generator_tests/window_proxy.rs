@@ -26,7 +26,7 @@ use std::ptr::NonNull;
 use js::context::JSContext;
 use js::conversions::{ConversionResult, FromJSValConvertible};
 use js::dom::interface::{Context, JsObject, JsResult, JsString, JsValue};
-use js::dom::testing::collect;
+use js::dom::testing::{collect, cross_origin_map};
 use js::dom::{
     CrossOriginKind, CrossOriginProperty, DomObject, DomRoot, MaybeUnreflectedDom, PAGE_WORLD,
     existing_wrapper, live_objects, new_window_proxy_object, reuse_window_proxy,
@@ -1048,7 +1048,7 @@ fn answer_to_another_origin(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsRe
 
 /// The current realm when a window is made is that of the script that asked for it.
 #[test]
-#[ignore = "Boa frees no dropped global yet, with or without cross-origin functions (#1821)"]
+#[ignore = "Boa frees no dropped global yet, with or without cross-origin functions (#1889)"]
 fn a_new_window_does_not_keep_the_realm_that_made_it_alive() {
     with_window_page_in(|page, _, origin| {
         let creator = new_window_in(page.cx(), origin);
@@ -1066,7 +1066,7 @@ fn a_new_window_does_not_keep_the_realm_that_made_it_alive() {
 }
 
 #[test]
-#[ignore = "Boa frees no dropped global yet, with or without cross-origin functions (#1821)"]
+#[ignore = "Boa frees no dropped global yet, with or without cross-origin functions (#1889)"]
 fn a_window_that_asked_for_a_cross_origin_function_is_not_kept_alive() {
     with_window_page_in(|page, window, origin| {
         set_origin(page, window, origin);
@@ -1292,5 +1292,24 @@ fn a_location_has_the_default_properties_of_html() {
              return value.value === Object.prototype.valueOf && primitive.value === undefined &&
                  [value, primitive].every(d => !d.writable && !d.enumerable && !d.configurable);",
         );
+    });
+}
+
+/// The current realm when a window is made is that of the script that asked for it, whose `WeakMap.prototype`
+/// would lead the new window back to it.
+#[test]
+fn what_a_window_keeps_for_other_origins_is_made_in_its_own_realm() {
+    with_window_page_in(|page, _, origin| {
+        let creator = new_window_in(page.cx(), origin);
+        let window = {
+            let mut realm = AutoRealm::new(page.cx(), global_of(&creator));
+            new_window_in(&mut realm, origin)
+        };
+        rooted!(&in(page.cx()) let global = global_of(&window).as_ptr());
+        rooted!(&in(page.cx()) let map = cross_origin_map(global.handle()));
+        assert!(!map.get().is_null());
+        let mut theirs = Page::in_global(page.cx(), global.handle());
+        theirs.define_object("map", map.get());
+        theirs.check("return Object.getPrototypeOf(map) === WeakMap.prototype;");
     });
 }

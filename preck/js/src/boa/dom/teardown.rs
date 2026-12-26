@@ -231,6 +231,13 @@ pub mod testing {
         boa_gc::force_collect();
     }
 
+    /// The `WeakMap` in which the window of `global` keeps what it made for realms of other origins.
+    pub fn cross_origin_map(
+        global: crate::boa::gc::HandleObject<'_>,
+    ) -> *mut crate::boa::jsapi::JSObject {
+        crate::boa::dom::window_proxy::cross_origin_map(global)
+    }
+
     /// Runs `test` on a thread of its own, so that it has a collector, a count and a table of
     /// `Trusted` of its own, in the test mode, and shuts the thread down when it returns. The
     /// thread must have no DOM object when it starts, and none when `test` is over: a count
