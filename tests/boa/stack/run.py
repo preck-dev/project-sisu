@@ -38,14 +38,16 @@ let left = 0, width = 100;
 const layout = () => { host.style.width = (width = width == 100 ? 200 : 100) + "px"; host.offsetWidth; };
 const object = { get x() { return left-- > 0 ? this.x : layout(); } };
 host.addEventListener("deeper", () => left-- > 0 ? host.dispatchEvent(new Event("deeper")) : layout());
+// The deepest that is tried, and how to start. Listeners inside each other end at `limits::NATIVE_DEPTH_LIMIT` of
+// `preck-js`, 200, and the layout at the bottom takes a few of those.
 const recursions = {
-    getter: () => object.x,
-    event: () => host.dispatchEvent(new Event("deeper")),
+    getter: [2500, () => object.x],
+    event: [180, () => host.dispatchEvent(new Event("deeper"))],
 };
 
 async function run() {
-    for (const [name, recurse] of Object.entries(recursions)) {
-        for (let depth = 0; depth <= 2500; depth += 20) {
+    for (const [name, [deepest, recurse]] of Object.entries(recursions)) {
+        for (let depth = 0; depth <= deepest; depth += 20) {
             left = depth;
             recurse();
             if (left != -1) throw new Error(name + " stopped at " + depth);

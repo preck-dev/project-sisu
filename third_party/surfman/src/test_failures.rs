@@ -13,6 +13,8 @@ pub enum DriverCall {
     MakeNewContextCurrent,
     /// Making the pbuffer of a surface (ANGLE).
     CreatePbufferSurface,
+    /// Creating the GL objects of a surface (EGL on Linux), which give 0 after a reset.
+    CreateSurfaceObjects,
 }
 
 #[cfg(feature = "sm-test-failures")]

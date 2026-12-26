@@ -174,9 +174,10 @@ pub(crate) const SCRIPT_STACK_SIZE: usize = 8 * 1024 * 1024;
 
 /// The same on Boa: 64 MiB of address space, of which only what is used takes memory. Boa stops a script by
 /// the number of nested calls (`limits::RECURSION_LIMIT` in `preck-js`), not by the stack that is left, so the
-/// stack has to hold the deepest recursion through native code that the number allows (about 28 MiB for event
-/// listeners in a release build) and, below that, the browser's own work that the script asks for, as layout.
-/// `tests/boa/stack` fails with too little.
+/// stack has to hold the deepest recursion through native code that the number allows and, below that, the
+/// browser's own work that the script asks for, as layout. Event listeners inside each other took about 28 MiB in
+/// a release build before `limits::NATIVE_DEPTH_LIMIT` ended them earlier; getters still go as deep as the number
+/// allows. `tests/boa/stack` fails with too little.
 #[cfg(not(feature = "spidermonkey"))]
 pub(crate) const SCRIPT_STACK_SIZE: usize = 64 * 1024 * 1024;
 

@@ -55,8 +55,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "21beefed4a0721912effe73651223a828b0b729a", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "21beefed4a0721912effe73651223a828b0b729a", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "c10dd0831010dedf6b4c8f8c378826dc2cc5e7a5", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "c10dd0831010dedf6b4c8f8c378826dc2cc5e7a5", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -137,6 +137,7 @@ httparse = "1.9"
 hyper = "1.10"
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "logging", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "http2", "tokio"] }
+iana-time-zone = "0.1.65"
 icu_casemap = "2.1.0"
 icu_locale_core = "2.1.0"
 icu_properties = "2.1.0"
@@ -147,7 +148,7 @@ imsz = "0.4"
 indexmap = { version = "2.14.0", features = ["std"] }
 inventory = "0.3.24"
 # Our fork of ipc-channel 0.23.1. See docs/decisions/0004-windows-transport.md.
-ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "4d0f4e82c49cae6c7efc3650bc8901aedb5c27b2" }
+ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "dce9aa5bba57dfb834abf4ccdbd2c525d3a92489" }
 ipnet = "2"
 itertools = "0.16"
 jiff = "1.0.0"
@@ -233,6 +234,7 @@ precis-profiles = "0.2.0"
 prettyplease = "0.2.32"
 proc-macro2 = "1"
 psl = "2"
+psm = "0.1"
 quick_cache = { version = "0.7.0", default-features = false, features = ["custom-hasher"] }
 quickcheck = "1"
 quote = "1"
@@ -294,6 +296,7 @@ tendril = { version = "0.5", features = ["encoding_rs"] }
 tikv-jemalloc-sys = "0.8"
 tikv-jemallocator = "0.8"
 time = { package = "time", version = "0.3", features = ["large-dates", "local-offset", "serde"] }
+timezone_provider = "0.2.6"
 tokio = "1"
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging"] }
 tokio-stream = "0.1"
@@ -461,6 +464,10 @@ codegen-units = 16
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
+# The same for SHA-3 and TurboSHAKE, whose test ran out of time on Boa (issue #1955). The permutation of `keccak` is
+# generic, so it is compiled here, in the crate that calls it, and an entry for `keccak` itself changes nothing.
+[profile.dev.package.servo-script-webcrypto]
+opt-level = 3
 
 # Iced's software renderer, which preck/shell uses, draws every pixel of the window in Rust. Without
 # optimisation, drawing one window of 1100x800 pixels took more than half a second in a debug build.
@@ -487,6 +494,10 @@ opt-level = 3
 [profile.dev.package.boa_string]
 opt-level = 3
 [profile.dev.package.regress]
+opt-level = 3
+# The layer between Boa and the browser: every call from script into the DOM goes through it (issue #1955). A build
+# with SpiderMonkey has this crate too, as a thin layer over `mozjs`.
+[profile.dev.package.preck-js]
 opt-level = 3
 
 # Force tikv-jemalloc-sys to build with at least -O1.

@@ -45,8 +45,8 @@ impl Renderbuffers {
                 .flags
                 .contains(ContextAttributeFlags::DEPTH | ContextAttributeFlags::STENCIL)
             {
-                let renderbuffer = gl.create_renderbuffer().unwrap();
-                gl.bind_renderbuffer(gl::RENDERBUFFER, Some(renderbuffer));
+                let renderbuffer = gl.create_renderbuffer().ok();
+                gl.bind_renderbuffer(gl::RENDERBUFFER, renderbuffer);
                 gl.renderbuffer_storage(
                     gl::RENDERBUFFER,
                     gl::DEPTH24_STENCIL8,
@@ -54,12 +54,12 @@ impl Renderbuffers {
                     size.height,
                 );
                 gl.bind_renderbuffer(gl::RENDERBUFFER, None);
-                return Renderbuffers::CombinedDepthStencil(Some(renderbuffer));
+                return Renderbuffers::CombinedDepthStencil(renderbuffer);
             }
 
             let (mut depth_renderbuffer, mut stencil_renderbuffer) = (None, None);
             if attributes.flags.contains(ContextAttributeFlags::DEPTH) {
-                depth_renderbuffer = Some(gl.create_renderbuffer().unwrap());
+                depth_renderbuffer = gl.create_renderbuffer().ok();
                 gl.bind_renderbuffer(gl::RENDERBUFFER, depth_renderbuffer);
                 gl.renderbuffer_storage(
                     gl::RENDERBUFFER,
@@ -69,7 +69,7 @@ impl Renderbuffers {
                 );
             }
             if attributes.flags.contains(ContextAttributeFlags::STENCIL) {
-                stencil_renderbuffer = Some(gl.create_renderbuffer().unwrap());
+                stencil_renderbuffer = gl.create_renderbuffer().ok();
                 gl.bind_renderbuffer(gl::RENDERBUFFER, stencil_renderbuffer);
                 gl.renderbuffer_storage(
                     gl::RENDERBUFFER,
