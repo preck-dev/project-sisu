@@ -16,11 +16,11 @@ use itertools::Either;
 use js::JSCLASS_IS_GLOBAL;
 use js::context::JSContext;
 #[cfg(not(feature = "spidermonkey"))]
-use js::dom::interface::{Context, JsObject, JsResult, native_call};
+use js::dom::interface::{Context, JsObject, JsResult, JsString, native_call};
 #[cfg(not(feature = "spidermonkey"))]
 use js::dom::{
-    MaybeUnreflectedDom, new_window_proxy_object, set_window_child_hook, set_window_proxy_target,
-    window_proxy_object,
+    MaybeUnreflectedDom, new_window_proxy_object, set_window_child_hook,
+    set_window_named_child_hook, set_window_proxy_target, window_proxy_object,
 };
 #[cfg(feature = "spidermonkey")]
 use js::gc::{HandleId, HandleObject, HandleValue, MutableHandleObject};
@@ -149,6 +149,35 @@ fn child_window_at_index(
         let document = window.Document();
         let id = document.iframes().at_insertion_index(index as usize)?;
         let child = ScriptThread::window_proxies().find_window_proxy(id)?;
+        Some(child.reflector().get_jsobject().get())
+    })
+}
+
+/// The child frame of the window `global` that a window of another origin finds by `name`: the first one with
+/// that target name, if its document is of `global`'s own origin (HTML's "document-tree child navigable target name
+/// property set"). A frame of another script thread is of another site, and is never found.
+#[cfg(not(feature = "spidermonkey"))]
+fn child_window_by_name(
+    context: &mut Context,
+    global: &JsObject,
+    name: &JsString,
+) -> JsResult<Option<*mut js::jsapi::JSObject>> {
+    native_call(context, |cx| {
+        rooted!(&in(cx) let global = js::interop::object_to_pointer(cx, global));
+        let window = root_from_handleobject::<Window>(cx, global.handle()).ok()?;
+        let name = DOMString::from(name.to_std_string().ok()?);
+        if name.is_empty() {
+            return None;
+        }
+        let document = window.Document();
+        let child = document
+            .iframes()
+            .iter()
+            .filter_map(|iframe| iframe.GetContentWindow())
+            .find(|child| child.get_name() == name)?;
+        if !child.document()?.origin().same_origin(&document.origin()) {
+            return None;
+        }
         Some(child.reflector().get_jsobject().get())
     })
 }
@@ -406,6 +435,7 @@ impl WindowProxy {
         );
 
         set_window_child_hook(child_window_at_index);
+        set_window_named_child_hook(child_window_by_name);
 
         let mut realm = AutoRealm::new_from_handle(cx, window_jsobject);
         let cx = &mut realm;

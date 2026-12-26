@@ -41,6 +41,7 @@ PAGES = [
     ("leaving.html", "W1449", 1, ["--multiprocess", "--exit"]),
     ("console.html", "W1867", 3, []),
     ("messages.html", "W1821", 16, []),
+    ("cross-origin.html", "W1821", 27, []),
     ("freed.html", "W1671", 3, ["--pref=dom_testutils_enabled", "--pref=dom_webgl2_enabled"]),
     ("freed.html", "W1671", 3, ["--pref=dom_testutils_enabled", "--pref=dom_webgl2_enabled", "--multiprocess"]),
     (
