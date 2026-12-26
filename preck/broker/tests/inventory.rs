@@ -95,13 +95,12 @@ inventory! {
     Checked("13, 14") => [ServiceWorkerStateUpdateDone, TitleChanged],
     Checked("13, 14, 44") => [MediaSessionEvent],
     Partly("13, 62", "F20") => [ServiceWorkerAlgorithm],
-    Partly("13, 64, 65", "F20") => [CompleteMessagePortTransfer, NewMessagePort],
-    Partly("13, 64", "F20") => [NewMessagePortRouter, RemoveMessagePortRouter],
-    Partly("13, 64, 65, the router that was sent the port", "F20") => [MessagePortTransferResult],
+    Checked("13, 64, 65") => [CompleteMessagePortTransfer, NewMessagePort],
+    Checked("13, 64") => [NewMessagePortRouter, RemoveMessagePortRouter],
+    Checked("13, 64, 65, the router that was sent the port") => [MessagePortTransferResult],
     Checked("13, 65") => [RerouteMessagePort, MessagePortShipped, EntanglePorts, DisentanglePorts],
-    Partly("13", "F20") => [RegisterWorkerAnimationFrameProvider, UnregisterWorkerAnimationFrameProvider, ChangeWorkerAnimationFrameProviderState],
-    Partly("13, 15, 64", "F20") => [NewBroadcastChannelRouter, RemoveBroadcastChannelRouter, NewBroadcastChannelNameInRouter, RemoveBroadcastChannelNameInRouter],
-    Checked("13, 15, 64") => [ScheduleBroadcast],
+    Partly("13, the page that registered the worker", "F20") => [RegisterWorkerAnimationFrameProvider, UnregisterWorkerAnimationFrameProvider, ChangeWorkerAnimationFrameProviderState],
+    Checked("13, 15, 64") => [NewBroadcastChannelRouter, RemoveBroadcastChannelRouter, NewBroadcastChannelNameInRouter, RemoveBroadcastChannelNameInRouter, ScheduleBroadcast],
     Checked("13, 15") => [BroadcastStorageEvent, NavigatedToFragment, PushHistoryState, ReplaceHistoryState, SetDocumentOriginDetails],
     Checked("13, 16") => [SetFinalUrl],
     Checked("13, 61") => [FinishJavaScriptEvaluation],
@@ -481,5 +480,57 @@ fn the_row_of_the_service_worker_manager_stands_at_what_it_holds() {
 fn the_design_says_that_the_window_builds_the_developer_tools() {
     if WINDOW.contains("\"default_tooling\"") {
         assert!(!DESIGN.contains("Not in the builds of this project"));
+    }
+}
+
+/// The rows of the design's table that name the message; there is at least one.
+fn design_rows(message: &str) -> Vec<&'static str> {
+    let rows: Vec<&str> = DESIGN
+        .lines()
+        .filter(|line| {
+            line.starts_with("| `") &&
+                line.split('|')
+                    .nth(1)
+                    .is_some_and(|names| names.contains(&format!("`{message}`")))
+        })
+        .collect();
+    assert!(!rows.is_empty(), "{message}: no row in the design");
+    rows
+}
+
+/// What F20 no longer holds, the design's table does not call unheld (#1600).
+#[test]
+fn the_design_says_that_routers_and_ports_are_held() {
+    for message in [
+        "CompleteMessagePortTransfer",
+        "MessagePortTransferResult",
+        "NewMessagePort",
+        "NewMessagePortRouter",
+        "RemoveMessagePortRouter",
+    ] {
+        for row in design_rows(message) {
+            assert!(
+                !row.contains("no other identifier is looked at") && !row.contains("F20"),
+                "{message}: {row}"
+            );
+        }
+    }
+}
+
+/// An animation frame provider is held to its page, but a refusal is not counted: the design
+/// says so and keeps it on the open row (#1600).
+#[test]
+fn the_design_says_that_a_refused_animation_provider_message_is_not_counted() {
+    for message in [
+        "RegisterWorkerAnimationFrameProvider",
+        "UnregisterWorkerAnimationFrameProvider",
+        "ChangeWorkerAnimationFrameProviderState",
+    ] {
+        for row in design_rows(message) {
+            assert!(
+                row.contains("**not counted**") && row.contains("F20"),
+                "{message}: {row}"
+            );
+        }
     }
 }
