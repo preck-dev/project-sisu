@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::cell::Ref;
+use std::cell::{Cell, Ref};
 use std::default::Default;
 use std::iter;
 
@@ -40,6 +40,12 @@ pub(crate) struct IFrameCollection {
     /// The same `<iframe>`s in [`Self::iframes`], but stored in insertion order for use
     /// in the `WindowProxy` subframe getter.
     iframes_in_insertion_order: DomRefCell<Vec<Dom<HTMLIFrameElement>>>,
+    /// Whether [`Self::document_tree_browsing_context_ids`] may differ from
+    /// [`Self::sent_document_tree_children`] by a new or a moved `<iframe>`.
+    document_tree_children_may_have_changed: Cell<bool>,
+    /// What the `Constellation` was last told of the document tree's child browsing contexts.
+    #[no_trace]
+    sent_document_tree_children: DomRefCell<Vec<BrowsingContextId>>,
 }
 
 impl IFrameCollection {
@@ -47,6 +53,8 @@ impl IFrameCollection {
         Self {
             iframes: Default::default(),
             iframes_in_insertion_order: Default::default(),
+            document_tree_children_may_have_changed: Default::default(),
+            sent_document_tree_children: Default::default(),
         }
     }
 
@@ -127,11 +135,26 @@ impl IFrameCollection {
             .into_iter()
     }
 
+    /// Note that an `<iframe>` got a browsing context or was moved. The `Constellation` hears
+    /// of it from [`Self::send_document_tree_children`], once for all that a task does.
+    pub(crate) fn note_document_tree_children_may_have_changed(&self) {
+        self.document_tree_children_may_have_changed.set(true);
+    }
+
     /// Tell the `Constellation` which child browsing contexts a script thread of another
-    /// site is to find in this page.
+    /// site is to find in this page, if that is not what it was told before. A removed
+    /// `<iframe>` needs no word: the `Constellation` drops it itself.
     pub(crate) fn send_document_tree_children(&self, window: &Window) {
+        if !self.document_tree_children_may_have_changed.replace(false) {
+            return;
+        }
+        let children: Vec<_> = self.document_tree_browsing_context_ids().collect();
+        if *self.sent_document_tree_children.borrow() == children {
+            return;
+        }
+        *self.sent_document_tree_children.borrow_mut() = children.clone();
         window.send_to_constellation(ScriptToConstellationMessage::SetDocumentTreeChildren(
-            self.document_tree_browsing_context_ids().collect(),
+            children,
         ));
     }
 

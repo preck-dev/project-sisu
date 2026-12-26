@@ -387,6 +387,24 @@ impl Pipeline {
         self.children.push(browsing_context_id);
     }
 
+    /// Keeps what the page's script thread says its document tree has of [`Self::children`].
+    pub fn set_document_tree_children(&mut self, sent: Vec<BrowsingContextId>) {
+        self.document_tree_children = Self::children_among(&self.children, sent);
+    }
+
+    /// Those of `sent` that are in `children`, each once, in the order of `sent`. The list is
+    /// the sender's to choose, and this runs on the thread that serves every tab: it takes
+    /// time in proportion to the two lengths, not to their product.
+    fn children_among(
+        children: &[BrowsingContextId],
+        mut sent: Vec<BrowsingContextId>,
+    ) -> Vec<BrowsingContextId> {
+        let mut not_yet_named: FxHashSet<_> = children.iter().copied().collect();
+        sent.retain(|id| not_yet_named.remove(id));
+        sent.shrink_to_fit();
+        sent
+    }
+
     /// Remove a child browsing context.
     pub fn remove_child(&mut self, browsing_context_id: BrowsingContextId) {
         self.document_tree_children
@@ -449,5 +467,34 @@ impl Pipeline {
             self.id,
             throttled,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use servo_base::id::{BrowsingContextId, PipelineNamespace, PipelineNamespaceId};
+
+    use super::Pipeline;
+
+    #[test]
+    fn a_long_list_of_document_tree_children_is_checked_at_once() {
+        PipelineNamespace::install(PipelineNamespaceId(1));
+        let children: Vec<_> = (0..100_000).map(|_| BrowsingContextId::new()).collect();
+
+        let before = Instant::now();
+        let kept = Pipeline::children_among(&children, children.clone());
+        assert!(before.elapsed() < Duration::from_secs(2));
+        assert_eq!(kept, children);
+    }
+
+    #[test]
+    fn a_document_tree_child_is_one_of_the_children_and_named_once() {
+        PipelineNamespace::install(PipelineNamespaceId(1));
+        let [first, second, unknown] = std::array::from_fn(|_| BrowsingContextId::new());
+
+        let kept = Pipeline::children_among(&[first, second], vec![second, unknown, second, first]);
+        assert_eq!(kept, [second, first]);
     }
 }

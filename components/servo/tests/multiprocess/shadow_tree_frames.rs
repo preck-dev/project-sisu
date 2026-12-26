@@ -8,6 +8,8 @@
 //! tree and leave out those in shadow trees (issue #1971). The numbers follow the order in which
 //! the `<iframe>`s were inserted, which `moveBefore` does not change.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use http::header::{CONTENT_TYPE, HeaderValue};
 use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
@@ -22,6 +24,8 @@ use crate::{comes_true, first_page_seen};
 tests![
     test_frames_in_shadow_trees_are_not_counted_in_one_process,
     test_frames_in_shadow_trees_are_not_counted_in_several_processes,
+    test_document_tree_frames_are_told_once_a_task_in_one_process,
+    test_document_tree_frames_are_told_once_a_task_in_several_processes,
 ];
 
 /// The page around the frames, which are at the address after its `#`. It makes them in another
@@ -178,4 +182,153 @@ fn test_frames_in_shadow_trees_are_not_counted_in_one_process() {
 
 fn test_frames_in_shadow_trees_are_not_counted_in_several_processes() {
     test_frames_in_shadow_trees_are_not_counted(true);
+}
+
+/// How often the constellation was sent the list of a page's document-tree frames, as its log
+/// says. The constellation runs in the program of the test, also with several processes.
+struct ListsSent(AtomicUsize);
+
+static LISTS_SENT: ListsSent = ListsSent(AtomicUsize::new(0));
+
+impl log::Log for ListsSent {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.target() == "constellation<script@SetDocumentTreeChildren"
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// A page with a frame of another site, which is at the address after its `#`, 50 empty frames
+/// beside it, one frame in a shadow tree, and one in a shadow tree inside an element of the
+/// document tree. All are made in one task.
+const BUSY_PAGE: &str = r##"<!DOCTYPE html><body><div id=host></div><div id=box><div></div></div><script>
+const root = document.getElementById('host').attachShadow({mode: 'closed'});
+const box = document.getElementById('box');
+const inner = box.firstChild.attachShadow({mode: 'closed'});
+const make = parent => parent.appendChild(document.createElement('iframe'));
+const far = document.createElement('iframe');
+far.src = location.hash.slice(1);
+let answer = () => {};
+addEventListener('message', event => answer(event.data));
+/// Ask the frame of the other site what it finds as the `length` of this page.
+function ask() {
+  window.said = undefined;
+  answer = length => window.said = length;
+  far.contentWindow.postMessage('length?', '*');
+}
+far.onload = () => document.title = 'ready';
+document.body.append(far);
+const frames_here = Array.from({length: 50}, () => make(document.body));
+const shadowed = make(root);
+make(inner);
+</script>"##;
+
+const ASKED_FRAME: &str = "<!DOCTYPE html><script>
+addEventListener('message', () => parent.postMessage(parent.length, '*'));
+</script>";
+
+fn test_document_tree_frames_are_told_once_a_task(multiprocess: bool) {
+    log::set_logger(&LISTS_SENT).expect("Each test runs in its own process");
+    log::set_max_level(log::LevelFilter::Trace);
+
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut opts = opts::Opts::default();
+        opts.multiprocess = multiprocess;
+        let mut preferences = servo::Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        builder.opts(opts).preferences(preferences)
+    });
+    let serve = |request: HyperRequest<Incoming>,
+                 response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+        let body = match request.uri().path() {
+            "/page" => BUSY_PAGE,
+            "/frame" => ASKED_FRAME,
+            _ => "",
+        };
+        response
+            .headers_mut()
+            .insert(CONTENT_TYPE, HeaderValue::from_static("text/html"));
+        *response.body_mut() = make_body(body.as_bytes().to_vec());
+    };
+    let (_server, url) = make_server(serve);
+    let base = url.url().into_url();
+    let mut page = base.join("page").unwrap();
+    page.set_host(Some("localhost")).unwrap();
+    let mut frame = base.join("frame").unwrap();
+    frame.set_host(Some("127.0.0.1")).unwrap();
+    page.set_fragment(Some(frame.as_str()));
+
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .url(page)
+        .build();
+    let ready = comes_true(&servo_test, &webview, "document.title == 'ready'");
+    assert!(ready, "the page did not load");
+    first_page_seen();
+    let lists_sent = || LISTS_SENT.0.load(Ordering::SeqCst);
+    assert_eq!(lists_sent(), 1, "for all the frames of one task");
+
+    // Run `script` as one task, and return how many lists it has made the page send. The
+    // frame of the other site is asked afterwards: its question comes after the lists.
+    let run = |script: &str, length: u32| {
+        let before = lists_sent();
+        evaluate_javascript(&servo_test, webview.clone(), script).expect("the script runs");
+        let answered = comes_true(&servo_test, &webview, "window.said !== undefined");
+        assert!(
+            answered,
+            "the frame of the other site did not answer: {script}"
+        );
+        assert_eq!(
+            evaluate_javascript(&servo_test, webview.clone(), "window.said"),
+            Ok(JSValue::Number(length.into())),
+            "{script}"
+        );
+        lists_sent() - before
+    };
+
+    // Moves that leave every frame in the tree it was in, and frames that are out of the
+    // document tree and back within one task.
+    let unchanged = run(
+        "for (let i = 0; i < 1000; i++) document.body.moveBefore(frames_here[i % 50], null); \
+         for (let i = 0; i < 100; i++) { \
+           root.moveBefore(frames_here[0], null); \
+           document.body.moveBefore(frames_here[0], null); \
+           document.body.moveBefore(box, null); \
+           root.moveBefore(shadowed, null); \
+         } \
+         ask();",
+        51,
+    );
+    assert_eq!(unchanged, 0, "nothing has changed");
+
+    // Many crossings in one task, after which one frame more is in the shadow tree.
+    let many = run(
+        "for (let i = 0; i < 199; i++) \
+           (i % 2 ? document.body : root).moveBefore(frames_here[0], null); \
+         setTimeout(ask);",
+        50,
+    );
+    assert_eq!(many, 1, "one list for one task");
+
+    // The message that the task posts must not overtake the list, however long the task goes on.
+    let posted = run(
+        "document.body.moveBefore(frames_here[0], null); \
+         ask(); \
+         for (const end = performance.now() + 1500; performance.now() < end;) {}",
+        51,
+    );
+    assert_eq!(posted, 1, "one list before the message");
+}
+
+fn test_document_tree_frames_are_told_once_a_task_in_one_process() {
+    test_document_tree_frames_are_told_once_a_task(false);
+}
+
+fn test_document_tree_frames_are_told_once_a_task_in_several_processes() {
+    test_document_tree_frames_are_told_once_a_task(true);
 }

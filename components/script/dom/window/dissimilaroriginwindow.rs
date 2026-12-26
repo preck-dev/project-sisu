@@ -27,6 +27,7 @@ use crate::dom::bindings::structuredclone;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::location::Location;
 use crate::dom::windowproxy::WindowProxy;
+use crate::event_loop::script_thread::ScriptThread;
 
 /// Represents a dissimilar-origin `Window` that exists in another script thread.
 ///
@@ -311,6 +312,8 @@ impl DissimilarOriginWindow {
             target_origin,
             data,
         };
+        // The receiver may ask for this thread's frames as soon as it has the message.
+        ScriptThread::send_document_tree_children_now();
         // Step 8
         let _ = incumbent.script_to_constellation_chan().send(msg);
         Ok(())

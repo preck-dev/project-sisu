@@ -2806,12 +2806,9 @@ where
                     );
                 }
             },
-            ScriptToConstellationMessage::SetDocumentTreeChildren(mut children) => {
+            ScriptToConstellationMessage::SetDocumentTreeChildren(children) => {
                 if let Some(pipeline) = self.pipelines.get_mut(&source_pipeline_id) {
-                    // No more than it has: the list is the sender's to choose.
-                    children.truncate(pipeline.children.len());
-                    children.retain(|id| pipeline.children.contains(id));
-                    pipeline.document_tree_children = children;
+                    pipeline.set_document_tree_children(children);
                 }
             },
             ScriptToConstellationMessage::GetChildBrowsingContextCount(

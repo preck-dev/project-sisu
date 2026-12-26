@@ -856,12 +856,11 @@ impl HTMLIFrameElement {
             .script_to_constellation_chan()
             .send(ScriptToConstellationMessage::ScriptNewIFrame(load_info))
             .unwrap();
-        // After the message above: the constellation keeps only children that it knows.
-        if !self.upcast::<Node>().is_in_a_shadow_tree() {
-            creator_document
-                .iframes()
-                .send_document_tree_children(&window);
-        }
+        // The list goes after the message above: the constellation keeps only children that
+        // it knows.
+        creator_document
+            .iframes()
+            .note_document_tree_children_may_have_changed();
 
         // Step 3. Let browsingContext and document be the result of creating a new browsing context
         //   and document given element's node document, element, and group.
@@ -1612,7 +1611,7 @@ impl VirtualMethods for HTMLIFrameElement {
         if self.browsing_context_id().is_some() {
             self.owner_document()
                 .iframes()
-                .send_document_tree_children(&self.owner_window());
+                .note_document_tree_children_may_have_changed();
         }
     }
 
