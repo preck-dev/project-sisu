@@ -170,9 +170,9 @@ use crate::messaging::{CommonScriptMsg, ScriptEventLoopReceiver, ScriptEventLoop
 use crate::realms::enter_auto_realm;
 use crate::runtime::job_queue::MicrotaskRunnable;
 use crate::runtime::script_runtime::{ParentOfWorker, ThreadSafeJSContext};
-use crate::scripting::fetching_options::ScriptFetchOptions;
 #[cfg(feature = "boa")]
-use crate::scripting::fetching_options::{BaseScript, while_running};
+use crate::scripting::fetching_options::BaseScript;
+use crate::scripting::fetching_options::ScriptFetchOptions;
 use crate::scripting::import_map::ImportMap;
 use crate::scripting::module_loading::LoadState;
 #[cfg(feature = "spidermonkey")]
@@ -3127,7 +3127,8 @@ impl GlobalScope {
                 self.api_base_url(),
                 ScriptFetchOptions::default(),
             ));
-            if while_running(script, || js::rust::execute_script(cx, &compiled, rval)).is_err() {
+            compiled.set_host_data(script);
+            if js::rust::execute_script(cx, &compiled, rval).is_err() {
                 let error_info = take_and_report_pending_exception_for_api(cx);
                 return Err(JavaScriptEvaluationError::EvaluationFailure(error_info));
             }

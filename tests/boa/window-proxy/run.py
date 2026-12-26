@@ -31,7 +31,7 @@ PAGES = [
     ("index.html", "W625", 84, []),
     ("named.html", "W632", 42, []),
     ("scripts.html", "W1866", 10, []),
-    ("imports.html", "W1820", 6, []),
+    ("imports.html", "W1820", 8, []),
     ("prototypes.html", "W1011", 18, []),
     ("caches.html", "W1040", 7, []),
     ("open.html", "W1243", 16, []),
