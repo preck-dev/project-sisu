@@ -134,7 +134,7 @@ impl Callback for BodyRead {
         let bytes = match ArrayBufferViewOrArrayBuffer::from_jsval(cx, value, ()) {
             Ok(result) => result
                 .get_success_value()
-                .map(|source| get_buffer_source_copy((&source).into())),
+                .map(|source| get_buffer_source_copy(source.into())),
             Err(()) => return self.promise.reject_error(cx, Error::JSFailed),
         };
         let Some(bytes) = bytes else {
@@ -144,6 +144,7 @@ impl Callback for BodyRead {
         let global = self.promise.global();
         let mut realm = enter_auto_realm(cx, &*global);
         let cx = &mut realm.current_realm();
+        let promise = self.promise.root(cx);
         let wanted = self.wanted.clone();
         let then = move |cx: &mut JSContext, promise: &Promise, compiled: wasm::Module| match wanted
         {
@@ -156,8 +157,8 @@ impl Callback for BodyRead {
                 promise.resolve_native(cx, &());
             },
         };
-        if let Err(error) = module::compile_into(cx, &global, bytes, &self.promise, then) {
-            self.promise.reject_error(cx, error);
+        if let Err(error) = module::compile_into(cx, &global, bytes, &promise, then) {
+            promise.reject_error(cx, error);
         }
     }
 }

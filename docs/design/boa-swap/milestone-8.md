@@ -137,18 +137,24 @@ Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_
 - `compile` and `instantiate` of bytes resolve their promise by a task of the networking task source. The page goes on meanwhile. `instantiate` reads the imports when the module is there, as the standard orders it.
 - `new WebAssembly.Module` waits where it stands, and looks at the interrupt flag every 10 ms. Set (the thread is told to end, a worker is terminated, the last handlers of a closed tab have had their time), the wait ends with Boa's interrupt, which no `catch` sees. The flag is looked at before a compile starts, too.
 - A compile that nobody waits for is not started: after an interrupt, and when the global's tasks are cancelled (the page is left, the worker closed). One that has started runs to its end on its thread, within the limits below.
-- The copies of the modules that wait or are compiled are at most 128 MiB for the process; over that, a `RangeError`.
+- The copies of the modules that wait or are compiled are at most 128 MiB for the process, 64 MiB for one script thread; over that, a `RangeError`. The threads that compile take from each script thread in turn.
 - The streaming forms compile here too. They read the whole body first, then check the policy and compile: nothing is compiled while the response still arrives. `tests/boa/wasm-compile/run.py` holds what they refuse.
 
-**Limits** (`wasm/cost.rs`). Before Cranelift sees a module, each function is read once. What makes a compile large is values that differ where branches meet: each is a parameter of that block and is alive beside all the others. Counted are the branches `b` (`br`, `br_if`, `if`, each target of a `br_table`), the values `v` (the locals that are written and the most on the operand stack), the blocks `n` and the bytes `s`. The estimate of one function, in bytes, is
+**Limits** (`wasm/cost.rs`). Before Cranelift sees a module, each function is read once, and what was measured to be large is added up, in bytes:
 
-`150 · b · v + 680 · min(b, v)² + 1,500 · (n + b) + 25 · s`
+- **What meets at branches:** `150 · b · v + 680 · min(b, v)²`, with the branches `b` (`br`, `br_if`, `if`, each target of a `br_table`) and the values `v` (the locals that are written and the most on the operand stack).
+- **What blocks pass on:** `5 · N · J`, over the `block`s, `if`s and `loop`s that take or give values: `N` counts them and `J` their values, an `if` twice and a `loop` three times. It grows with the square.
+- **What each operator takes by itself:** from 200 for an `i32.add`, over 3,000 for a load or store and 14,000 for a `loop`, to 128,000 for `table.copy`; 6,000 for what is not named. A call: 4,000, and 1,000 for each value that it passes or returns (`call_indirect`: 24,000).
+- 400 for each declared local, 1,500 for each block and branch, 25 for each byte, 10,000 for the function.
 
 | | Limit | What it bounds |
 | --- | --- | --- |
-| One function | 512 MiB | The memory of one compile: compiling holds one function's working memory at a time |
-| The first two terms of all functions together (those over 1 MiB) | 2 GiB | The time of one compile |
-| Threads of a process | 2 | So the compiler holds about 1 GiB at the most in a process |
+| One function | 512 MiB | The memory of compiling one function |
+| All functions of a module | 12 GiB | The time of one compile |
+| The first term of all functions, less 128 KiB for each | 2 GiB | The same, for the shapes that are slowest |
+| Functions of a module | 50,000 | What stays behind for each function |
+
+The largest modules that were measured near these limits took 90 s and 800 MiB to compile (32 cores, a busy machine). A process has two threads, so about 1.6 GiB at the most.
 
 A module over a limit is a `RangeError`; `validate` answers as for any other. **It is an estimate,** fitted to the shapes that were measured (the table below and the shapes of `wasm_common/shapes.rs`), not a proof: a shape that nobody has found may take more than it says. It also refuses some code that would compile: of the large programs looked at, one has such a function (the SIMD build of onnxruntime-web, with 4,548 branches and 1,067 locals in one function).
 
@@ -170,7 +176,7 @@ Before the limits, measured on the CI runner (Linux, release build, `OptLevel::N
 
 Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a real program has take over 1 s on a 32-core machine.
 
-- **What one page can still do:** keep both threads busy for about a minute with modules near the limits, during which other compiles of the process wait. A `new WebAssembly.Module` of a closed tab whose thread another page shares (`window.open`) is not interrupted and waits until the compile ends.
+- **What one page can still do:** keep the threads busy. The script threads whose compiles wait are served in turn and one has at most half of the 128 MiB, so another page waits for the compiles that run, up to a minute and a half, not for all that are queued. Workers are script threads of their own, so a page with many of them has as many turns. A `new WebAssembly.Module` of a closed tab whose thread another page shares (`window.open`) is not interrupted and waits until the compile ends.
 
 **`WebAssembly` stays off by default** until `Memory`, `Table` and `Global` are there (8-3). Whether it is switched on then is decided with these limits in view.
 

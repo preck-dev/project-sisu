@@ -89,7 +89,7 @@ pub(crate) fn compile_into(
     cx: &mut JSContext,
     global: &GlobalScope,
     bytes: Vec<u8>,
-    promise: &Promise,
+    promise: &RootedPromise,
     then: impl FnOnce(&mut JSContext, &Promise, wasm::Module) + Send + 'static,
 ) -> Fallible<()> {
     check_allowed(cx, global)?;
