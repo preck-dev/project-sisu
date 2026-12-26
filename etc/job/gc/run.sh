@@ -12,7 +12,7 @@
 #   part 4: the browser with both, for a trial on pages
 set -u
 base=c4a14b6debf983b4c267319d922c9286f96ea915
-young=58f33b914f2fdcaf0e7eba54037873c458096217
+young=e197ad8792d14a8819226f9b62cf09af37b4054c
 here=$PWD/etc/job/gc
 top=$(dirname "$PWD")
 measure=$PWD/docs/design/boa-swap/measure
