@@ -1733,6 +1733,8 @@ impl ScriptThread {
         self.maybe_resolve_pending_screenshot_readiness_requests(cx);
 
         self.bound_held_tasks();
+        // For the frames that the rendering update has added or moved.
+        self.send_document_tree_children();
 
         // This must happen last to detect if any change above makes a rendering update necessary.
         self.maybe_schedule_rendering_opportunity_after_ipc_message(
@@ -1978,6 +1980,7 @@ impl ScriptThread {
         // TODO(#32003): A microtask checkpoint is only supposed to be performed after running a task.
         if !result.is_break() {
             self.perform_a_microtask_checkpoint(cx);
+            self.send_document_tree_children();
         }
 
         result
@@ -5470,6 +5473,27 @@ impl ScriptThread {
         for (_, document) in self.documents.borrow().iter() {
             document.queue_online_offline_events(online);
         }
+    }
+
+    /// Tell the `Constellation` of the frames that have come into or gone out of the document
+    /// trees of this thread's pages. This runs after each task, and before a message that
+    /// another event loop may answer by asking for `length` or a numbered frame.
+    fn send_document_tree_children(&self) {
+        for (_, document) in self.documents.borrow().iter() {
+            document
+                .iframes()
+                .send_document_tree_children(document.window());
+        }
+    }
+
+    /// [`Self::send_document_tree_children`] of the script thread that this runs on, if it
+    /// runs on one.
+    pub(crate) fn send_document_tree_children_now() {
+        with_optional_script_thread(|script_thread| {
+            if let Some(script_thread) = script_thread {
+                script_thread.send_document_tree_children();
+            }
+        })
     }
 
     pub(crate) fn enqueue_microtask(cx: &js::context::JSContext, job: Box<dyn MicrotaskRunnable>) {
