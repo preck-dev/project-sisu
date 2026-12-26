@@ -31,8 +31,8 @@ names of the threads of the program and of the processes it started (a shared wo
 10. The page of a module worker is closed while an import of the worker is still on its way, and the page of one that
     is in an endless loop: the threads are gone.
 
-No worker here calls `import()`: on Boa the count of step 5 finds the heap of a worker that did, classic or module,
-not freed. The web platform tests run `import()` in module shared workers.
+11. A classic shared worker and a dedicated module worker call `import()`: they get what it brings, and each says
+    that no DOM object of its heap was left (issue #1969).
 
 Steps 1 to 4 and 7 to 10 hold on SpiderMonkey's build too, which says nothing about heaps and so fails at the end.
 """
@@ -57,8 +57,9 @@ MANY = 100
 # The scripts that make a module worker fail: missing, not JavaScript, a syntax error and a missing import.
 BROKEN = ("/missing.js", "/text.js", "/syntax.js", "/no-import.js")
 # Every worker that the program starts: two shared by name, the endless one, the many, the one that panics and the
-# one after it; then the module worker, the classic one of step 8, the broken ones and the two of step 10.
-STARTED = 3 + MANY + 2 + 2 + len(BROKEN) + 2
+# one after it; then the module worker, the classic one of step 8, the broken ones, the two of step 10 and the two of
+# step 11, one of which is not shared.
+STARTED = 3 + MANY + 2 + 2 + len(BROKEN) + 2 + 2
 
 # A page does what the test's server tells it to, one command after the other, and says that it has.
 PAGE = """<!doctype html>
@@ -116,7 +117,21 @@ onconnect = event => {
 };
 """
 
+# The two workers of step 11: a classic shared one and a dedicated module one that call `import()`.
+IMPORTS = """
+onconnect = async event => {
+    const { fixed } = await import("/library.js");
+    event.ports[0].postMessage(`imports ${fixed}`);
+};
+"""
+IMPORTS_MODULE = """
+const { fixed } = await import("/library.js");
+fetch("/said/" + encodeURIComponent(`dedicated ${fixed}`));
+"""
+
 FILES = {
+    "/imports.js": ("text/javascript", IMPORTS),
+    "/imports-module.js": ("text/javascript", IMPORTS_MODULE),
     "/module.js": ("text/javascript", MODULE),
     "/library.js": ("text/javascript", "export const fixed = 'fixed';"),
     "/text.js": ("text/plain", "onconnect = () => {};"),
@@ -335,6 +350,16 @@ def check(program: subprocess.Popen[bytes]) -> None:
     threads(1, "for the endless module")
     close_page("i")
     threads(0, "after the page of the endless module worker was closed")
+
+    open_page("j")
+    tell("j", "start('/imports.js', 'imports', 'classic')")
+    heard("j heard imports fixed")
+    tell("j", "new Worker('/imports-module.js', { type: 'module' }); null")
+    heard("dedicated fixed")
+    close_page("j")
+    threads(0, "after the page of the workers that import was closed")
+    # The dedicated worker's thread is not counted; it says what it left before it ends.
+    time.sleep(STAY)
 
 
 def heaps(output: str) -> str:
