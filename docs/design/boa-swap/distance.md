@@ -64,7 +64,7 @@ Subtests that pass on SpiderMonkey's build, and how many of those pass on Boa's,
 | 8 | `wasm/jsapi/` | 170 | 1,230 | 4 | 0.32 % |
 | 8 | `wasm/webapi/` | 42 | 283 | 7 | 2.47 % |
 
-**Worker variants are not in the table.** They are the same tests run again in a worker, and no worker starts on Boa, so none of them passes. In the directories of 6a to 8, SpiderMonkey's build passes 24,209 subtests in them. They count from milestone 7 on.
+**Worker variants are not in the table.** They are the same tests run again in a worker, and no worker started on Boa at that commit, so none of them passed. In the directories of 6a to 8, SpiderMonkey's build passes 24,209 subtests in them. They count from milestone 7 on.
 
 **Crashes:** none on Boa's build in these directories. Four tests crash on SpiderMonkey's build and not on Boa's.
 
