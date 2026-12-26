@@ -3062,10 +3062,7 @@ where
         origin: &ImmutableOrigin,
     ) -> Result<bool, ()> {
         let (pipeline_origin, is_private) = match self.pipelines.get(pipeline_id) {
-            Some(pipeline) => (
-                pipeline.load_data.url.origin(),
-                pipeline.event_loop.is_private(),
-            ),
+            Some(pipeline) => (pipeline.origin(), pipeline.event_loop.is_private()),
             None => {
                 warn!("Received message from closed or unknown pipeline.");
                 return Err(());

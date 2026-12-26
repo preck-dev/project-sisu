@@ -17,8 +17,10 @@ use servo_base::generic_channel::SendError;
 use servo_base::id::{BrowsingContextId, HistoryStateId, PipelineId, WebViewId, WorkerId};
 #[cfg(feature = "multiprocess")]
 use servo_constellation_traits::TargetSnapshotParams;
-use servo_constellation_traits::{LoadData, ServiceWorkerManagerFactory};
-use servo_url::{ImmutableOrigin, OriginSnapshot, ServoUrl};
+use servo_constellation_traits::{
+    LoadData, LoadOrigin, ServiceWorkerManagerFactory, determine_the_origin,
+};
+use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
 
 use crate::Constellation;
 use crate::event_loop::EventLoop;
@@ -309,6 +311,20 @@ impl Pipeline {
         &self.url
     }
 
+    /// The origin of this pipeline's document, by what the constellation knows of it, and not by
+    /// what its process says (`document_origin_details`).
+    ///
+    /// Its address may be used, because a content process cannot choose it: `SetFinalUrl` is held
+    /// to what the network answered (check 16 of docs/design/process-broker.md), and the address
+    /// of a history entry to an origin that the page was at (check 15).
+    pub(crate) fn origin(&self) -> ImmutableOrigin {
+        origin_of_document(
+            &self.url,
+            &self.load_data.load_origin,
+            self.sandboxing_flags,
+        )
+    }
+
     /// A step in the history moves this pipeline's document to another of its entries. An
     /// address that the document could not have is refused, and the answer is `false`.
     pub(crate) fn move_to_entry(
@@ -441,5 +457,91 @@ impl Pipeline {
             self.id,
             throttled,
         ));
+    }
+}
+
+/// The origin of a document at `url`, determined as script does when it makes the document:
+/// `load_origin` started its load, and `sandboxing_flags` are those that it was made with.
+///
+/// The flags that a response adds are not known here. Script gives such a document an opaque
+/// origin, which is never equal to the one that this gives. Each opaque origin that this gives is
+/// a new one, so a document that has one is never found to have the origin that it names.
+fn origin_of_document(
+    url: &ServoUrl,
+    load_origin: &LoadOrigin,
+    sandboxing_flags: SandboxingFlagSet,
+) -> ImmutableOrigin {
+    // A document can go to a fragment of its address, and keeps its origin.
+    let mut url = url.clone();
+    url.set_fragment(None);
+    let source_origin = match load_origin {
+        LoadOrigin::Script(origin) => Some(MutableOrigin::from_snapshot(origin.clone())),
+        LoadOrigin::Constellation | LoadOrigin::WebDriver => None,
+    };
+    determine_the_origin(Some(&url), sandboxing_flags, source_origin)
+        .immutable()
+        .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url(text: &str) -> ServoUrl {
+        ServoUrl::parse(text).expect("an address")
+    }
+
+    fn started_by(text: &str) -> LoadOrigin {
+        LoadOrigin::Script(MutableOrigin::new(url(text).origin()).snapshot())
+    }
+
+    #[test]
+    fn a_document_has_the_origin_of_its_address_and_not_of_the_page_that_started_it() {
+        let origin = origin_of_document(
+            &url("https://www.own.example/page.html#top"),
+            &started_by("https://other.example/"),
+            SandboxingFlagSet::empty(),
+        );
+        assert_eq!(origin, url("https://www.own.example/").origin());
+    }
+
+    #[test]
+    fn a_srcdoc_or_blank_document_has_the_origin_of_the_page_that_started_it() {
+        for address in [
+            "about:srcdoc",
+            "about:blank",
+            "about:srcdoc#top",
+            "about:blank#top",
+        ] {
+            let origin = origin_of_document(
+                &url(address),
+                &started_by("https://www.own.example/page.html"),
+                SandboxingFlagSet::empty(),
+            );
+            assert_eq!(
+                origin,
+                url("https://www.own.example/").origin(),
+                "{address}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_document_without_an_origin_to_inherit_or_with_an_opaque_one_matches_nothing() {
+        let sandboxed = SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG;
+        let none = SandboxingFlagSet::empty();
+        let own = || started_by("https://www.own.example/");
+        for (address, load_origin, flags) in [
+            ("https://www.own.example/", own(), sandboxed),
+            ("about:srcdoc", own(), sandboxed),
+            ("about:blank", own(), sandboxed),
+            ("about:blank", LoadOrigin::Constellation, none),
+            ("about:srcdoc", LoadOrigin::WebDriver, none),
+            ("data:text/html,page", own(), none),
+        ] {
+            let origin = || origin_of_document(&url(address), &load_origin, flags);
+            assert!(!origin().is_tuple(), "{address}");
+            assert_ne!(origin(), origin(), "{address}");
+        }
     }
 }

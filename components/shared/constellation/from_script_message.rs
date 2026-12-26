@@ -1133,6 +1133,40 @@ impl Default for TargetSnapshotParams {
     }
 }
 
+/// <https://html.spec.whatwg.org/multipage/#determining-the-origin>
+pub fn determine_the_origin(
+    url: Option<&ServoUrl>,
+    sandbox_flags: SandboxingFlagSet,
+    source_origin: Option<MutableOrigin>,
+) -> MutableOrigin {
+    // Step 1. If sandboxFlags has its sandboxed origin browsing context flag set, then return a new opaque origin.
+    let is_sandboxed =
+        sandbox_flags.contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG);
+    if is_sandboxed {
+        return MutableOrigin::new(ImmutableOrigin::new_opaque());
+    }
+
+    // Step 2. If url is null, then return a new opaque origin.
+    let Some(url) = url else {
+        return MutableOrigin::new(ImmutableOrigin::new_opaque());
+    };
+
+    // Step 3. If url is about:srcdoc, then:
+    // Step 3.1 Assert: sourceOrigin is non-null.
+    // Step 3.2 Return sourceOrigin
+    // Step 4. If url matches about:blank and sourceOrigin is non-null, then return sourceOrigin.
+    // Note: an about:srcdoc with no sourceOrigin is the error page of a navigation that did not
+    // come from a `srcdoc` attribute, and gets the opaque origin of step 5.
+    if (url.as_str() == "about:srcdoc" || url.as_str() == "about:blank") &&
+        let Some(source_origin) = source_origin
+    {
+        return source_origin;
+    }
+
+    // Step 5. Return url's origin.
+    MutableOrigin::new(url.origin())
+}
+
 /// <https://html.spec.whatwg.org/multipage/#sequential-focus-direction>
 ///
 /// > A sequential focus direction is one of two possible values: "forward", or "backward". They are
