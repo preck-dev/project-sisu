@@ -109,6 +109,10 @@ pub struct Pipeline {
     /// The child browsing contexts of this pipeline (these are iframes in the document).
     pub children: Vec<BrowsingContextId>,
 
+    /// Those of [`Self::children`] whose `<iframe>`s are in the document tree, in tree order,
+    /// as the page's script thread said. One that was removed since may still be listed.
+    pub document_tree_children: Vec<BrowsingContextId>,
+
     /// The Load Data used to create this pipeline.
     pub load_data: LoadData,
 
@@ -271,6 +275,7 @@ impl Pipeline {
             is_frame,
             tab_page,
             children: vec![],
+            document_tree_children: vec![],
             animation_state: AnimationState::NoAnimationsPresent,
             document_callbacks_active: false,
             worker_callbacks_active: FxHashSet::default(),
@@ -374,6 +379,15 @@ impl Pipeline {
             id: self.id,
             webview_id: self.webview_id,
         }
+    }
+
+    /// What another page finds in this one by `length` and by number: HTML's "document-tree
+    /// child navigables".
+    pub fn document_tree_children(&self) -> impl Iterator<Item = BrowsingContextId> {
+        self.document_tree_children
+            .iter()
+            .copied()
+            .filter(|id| self.children.contains(id))
     }
 
     /// Add a new child browsing context.

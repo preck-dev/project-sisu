@@ -692,7 +692,9 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         M::TriggerGarbageCollection |
         M::AcquireWakeLock(_) |
         M::ReleaseWakeLock(_) |
-        M::AddTupleToUpgradeInsecureNavigationsSet(_) => Ok(()),
+        M::AddTupleToUpgradeInsecureNavigationsSet(_) |
+        // The sender's own page. The constellation keeps only frames that the page has.
+        M::SetDocumentTreeChildren(_) => Ok(()),
         // Check 33: the size of the canvas, and how many the process may have. What the canvas
         // thread answers is made the process's own by `rule`.
         M::CreateCanvasPaintThread(size, _) => {
@@ -963,7 +965,8 @@ pub fn named(message: &ScriptToConstellationMessage) -> Vec<Named> {
         M::AcquireWakeLock(_) |
         M::ReleaseWakeLock(_) |
         M::AddTupleToUpgradeInsecureNavigationsSet(_) |
-        M::SetDocumentOriginDetails(..) => Vec::new(),
+        M::SetDocumentOriginDetails(..) |
+        M::SetDocumentTreeChildren(_) => Vec::new(),
         #[cfg(feature = "webgpu")]
         M::RequestAdapter(..) | M::GetWebGPUChan(_) => Vec::new(),
     }
@@ -1268,6 +1271,7 @@ pub fn worker_may_send(message: &ScriptToConstellationMessage) -> bool {
         M::ReleaseWakeLock(_) |
         M::AddTupleToUpgradeInsecureNavigationsSet(_) |
         M::SetDocumentOriginDetails(..) |
+        M::SetDocumentTreeChildren(_) |
         M::FocusAncestorBrowsingContextsForFocusingSteps(..) |
         M::FocusRemoteBrowsingContext(..) |
         M::GetTopForBrowsingContext(..) |

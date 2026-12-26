@@ -49,7 +49,7 @@ use crate::dom::element::{AttributeMutation, Element, reflect_referrer_policy_at
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::html::htmlelement::HTMLElement;
 use crate::dom::node::virtualmethods::VirtualMethods;
-use crate::dom::node::{BindContext, Node, NodeDamage, NodeTraits, UnbindContext};
+use crate::dom::node::{BindContext, MoveContext, Node, NodeDamage, NodeTraits, UnbindContext};
 use crate::dom::performance::performanceresourcetiming::InitiatorType;
 use crate::dom::trustedtypes::trustedhtml::TrustedHTML;
 use crate::dom::windowproxy::WindowProxy;
@@ -856,6 +856,12 @@ impl HTMLIFrameElement {
             .script_to_constellation_chan()
             .send(ScriptToConstellationMessage::ScriptNewIFrame(load_info))
             .unwrap();
+        // After the message above: the constellation keeps only children that it knows.
+        if !self.upcast::<Node>().is_in_a_shadow_tree() {
+            creator_document
+                .iframes()
+                .send_document_tree_children(&window);
+        }
 
         // Step 3. Let browsingContext and document be the result of creating a new browsing context
         //   and document given element's node document, element, and group.
@@ -1594,6 +1600,21 @@ impl VirtualMethods for HTMLIFrameElement {
         }
 
         self.owner_document().iframes().add(cx.no_gc(), self);
+    }
+
+    fn moving_steps(&self, cx: &mut JSContext, context: &MoveContext) {
+        if let Some(super_type) = self.super_type() {
+            super_type.moving_steps(cx, context);
+        }
+
+        // `moveBefore` moves the element without unbinding it, within one document.
+        let document = self.owner_document();
+        document.iframes().sort_in_tree_order(cx.no_gc(), &document);
+        if self.browsing_context_id().is_some() {
+            document
+                .iframes()
+                .send_document_tree_children(&self.owner_window());
+        }
     }
 
     /// <https://html.spec.whatwg.org/multipage/#the-iframe-element:html-element-removing-steps>

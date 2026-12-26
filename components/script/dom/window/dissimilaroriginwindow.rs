@@ -157,7 +157,10 @@ impl DissimilarOriginWindowMethods<crate::DomTypeHolder> for DissimilarOriginWin
 
         // First try to access the document directly if it is in the same event loop.
         if let Some(document) = self.window_proxy.document() {
-            return document.iframes().active_iframe_count() as u32;
+            return document
+                .iframes()
+                .document_tree_browsing_context_ids()
+                .count() as u32;
         }
 
         // Fall back to using messaging to get the count from another event loop.
