@@ -102,6 +102,8 @@ fn test_the_times_of_a_page_are_times_since_1970() {
 
     let start = time("navigationStart");
     assert!(start >= before - SLACK && start <= after, "{json}");
+    // The same instant; `navigationStart` is in whole milliseconds.
+    assert!((start - time("timeOrigin")).abs() <= 2., "{json}");
     let members: Vec<&String> = times
         .keys()
         .filter(|name| {
