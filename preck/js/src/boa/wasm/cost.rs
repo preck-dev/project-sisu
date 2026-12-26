@@ -24,9 +24,9 @@
 //! estimate: a shape that nobody has found may pass it.
 
 use wasmparser::{
-    BinaryReaderError, BlockType, ConstExpr, DataKind, ElementItems, ElementKind, ExternalKind,
-    FuncValidator, FuncValidatorAllocations, Operator, Parser, Payload, TableInit, TypeRef,
-    ValidPayload, Validator, WasmModuleResources,
+    AbstractHeapType, BinaryReaderError, BlockType, ConstExpr, DataKind, ElementItems, ElementKind,
+    ExternalKind, FuncValidator, FuncValidatorAllocations, HeapType, Operator, Parser, Payload,
+    TableInit, TypeRef, ValType, ValidPayload, Validator, WasmModuleResources,
 };
 
 use super::{FEATURES_ON, Refusal};
@@ -77,6 +77,27 @@ const TABLE_IMAGE_ELEMENTS: u64 = 1 << 20;
 /// What an element of a table's image is estimated to take, in the compiler and in the module.
 const TABLE_IMAGE_ELEMENT: u64 = 16;
 
+/// What reading or writing an `externref` of a table or a global takes: the collector's barrier.
+const REFERENCE_BARRIER: u64 = 64_000;
+
+/// What an `externref` that is alive at a call takes, for each call: it is put on the stack
+/// before and read back after.
+const ALIVE_AT_CALL: u64 = 80;
+
+/// Whether the collector follows values of this type. `funcref` is not one.
+fn collected(ty: ValType) -> bool {
+    let ValType::Ref(ty) = ty else {
+        return false;
+    };
+    matches!(
+        ty.heap_type(),
+        HeapType::Abstract {
+            ty: AbstractHeapType::Extern,
+            ..
+        }
+    )
+}
+
 /// What one function has of what is counted.
 #[derive(Clone, Copy, Default)]
 struct Function {
@@ -94,6 +115,10 @@ struct Function {
     joins: u64,
     /// The values that these pass on, weighted the same way.
     joined: u64,
+    /// The places at which the collector may run.
+    safepoints: u64,
+    /// The most `externref`s that may be alive at one.
+    references: u64,
 }
 
 impl Function {
@@ -113,6 +138,9 @@ impl Function {
             self.meeting(),
             passed_on,
             self.operators,
+            self.safepoints
+                .saturating_mul(self.references)
+                .saturating_mul(ALIVE_AT_CALL),
             self.bytes.saturating_mul(25),
             self.locals.saturating_mul(400),
             (self.blocks + self.branches).saturating_mul(1_500),
@@ -265,12 +293,59 @@ fn count<R: WasmModuleResources>(
     counted.locals = u64::from(function.len_locals()).saturating_sub(params);
     let mut written = vec![false; function.len_locals() as usize];
     let mut highest = 0;
+    let mut stacked = false;
     let mut operators = body.get_operators_reader()?;
     while !operators.eof() {
         let (operator, offset) = operators.read_with_offset()?;
         function.op(offset, &operator)?;
         highest = highest.max(function.operand_stack_height());
+        stacked |= function
+            .get_operand_type(0)
+            .flatten()
+            .is_some_and(collected);
         let resources = function.resources();
+        let global = |index| {
+            resources
+                .global_at(index)
+                .is_some_and(|global| collected(global.content_type))
+        };
+        let table = |index| {
+            resources
+                .table_at(index)
+                .is_some_and(|table| collected(ValType::Ref(table.element_type)))
+        };
+        let barrier = match operator {
+            Operator::GlobalGet { global_index } | Operator::GlobalSet { global_index } => {
+                global(global_index)
+            },
+            Operator::TableGet { table: index } | Operator::TableSet { table: index } => {
+                table(index)
+            },
+            _ => false,
+        };
+        // Calls, the check for an interrupt, and what calls into the runtime.
+        if barrier ||
+            matches!(
+                operator,
+                Operator::Call { .. } |
+                    Operator::ReturnCall { .. } |
+                    Operator::CallIndirect { .. } |
+                    Operator::ReturnCallIndirect { .. } |
+                    Operator::CallRef { .. } |
+                    Operator::ReturnCallRef { .. } |
+                    Operator::Loop { .. } |
+                    Operator::MemoryGrow { .. } |
+                    Operator::MemoryFill { .. } |
+                    Operator::MemoryCopy { .. } |
+                    Operator::MemoryInit { .. } |
+                    Operator::TableGrow { .. } |
+                    Operator::TableFill { .. } |
+                    Operator::TableCopy { .. } |
+                    Operator::TableInit { .. }
+            )
+        {
+            counted.safepoints += 1;
+        }
         let passed = |blockty| match blockty {
             BlockType::Empty => 0,
             BlockType::Type(_) => 1,
@@ -297,6 +372,7 @@ fn count<R: WasmModuleResources>(
                 let (params, results) = signature(resources, type_index);
                 24_000 + 1_000 * (params + results)
             },
+            _ if barrier => REFERENCE_BARRIER,
             _ => weight(&operator),
         };
         counted.operators = counted.operators.saturating_add(takes);
@@ -329,6 +405,12 @@ fn count<R: WasmModuleResources>(
         }
     }
     counted.values = written.iter().filter(|written| **written).count() as u64 + u64::from(highest);
+    // Parameters are alive without being written.
+    let locals = (0..function.len_locals())
+        .filter(|index| u64::from(*index) < params || written[*index as usize])
+        .filter(|index| function.get_local_type(*index).is_some_and(collected))
+        .count() as u64;
+    counted.references = locals + if stacked { u64::from(highest) } else { 0 };
     Ok(counted)
 }
 
@@ -486,7 +568,11 @@ impl Outside {
             },
             Payload::GlobalSection(globals) => {
                 for global in globals.clone() {
-                    let takes = self.expression(&global?.init_expr)?;
+                    let global = global?;
+                    let mut takes = self.expression(&global.init_expr)?;
+                    if collected(global.ty.content_type) {
+                        takes = takes.saturating_add(REFERENCE_BARRIER);
+                    }
                     self.starts(
                         takes.saturating_add(weight(&Operator::GlobalSet { global_index: 0 })),
                     );
@@ -520,10 +606,17 @@ impl Outside {
                     count += 1;
                 }
             },
-            ElementItems::Expressions(_, items) => {
+            ElementItems::Expressions(ty, items) => {
+                let barrier = if collected(ValType::Ref(ty)) {
+                    REFERENCE_BARRIER
+                } else {
+                    0
+                };
                 let mut takes = 0_u64;
                 for item in items {
-                    takes = takes.saturating_add(self.expression(&item?)?);
+                    takes = takes
+                        .saturating_add(self.expression(&item?)?)
+                        .saturating_add(barrier);
                     count += 1;
                 }
                 expressions = Some(takes);
@@ -785,6 +878,52 @@ mod tests {
         );
         assert!(!refused(&module(0, &plain, &elements, &[0x00])));
         assert!(refused(&module(0, &filled, &elements, &[0x00])));
+    }
+
+    /// A module of one function `(externref)` with a table of one `externref`, a global of
+    /// one, and the function itself to call.
+    fn with_reference(body: &[u8]) -> Vec<u8> {
+        let function = [&[0x00], body, &[0x0b]].concat();
+        let function = [number(function.len()), function].concat();
+        [
+            b"\0asm\x01\0\0\0".to_vec(),
+            section(1, 1, &[0x60, 1, 0x6f, 0]),
+            section(3, 1, &[0]),
+            section(4, 1, &[0x6f, 0x00, 0x01]),
+            section(6, 1, &[0x6f, 0x01, 0xd0, 0x6f, 0x0b]),
+            section(10, 1, &function),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_reference_that_is_read_or_written_counts_its_barrier() {
+        // `table.get`, `table.set`, `global.get` and `global.set`, each 10,000 times.
+        for operators in [
+            &[0x41, 0x00, 0x25, 0x00, 0x1a][..],
+            &[0x41, 0x00, 0x20, 0x00, 0x26, 0x00],
+            &[0x23, 0x00, 0x1a],
+            &[0x20, 0x00, 0x24, 0x00],
+        ] {
+            assert!(!refused(&with_reference(&operators.repeat(1_000))));
+            assert!(refused(&with_reference(&operators.repeat(10_000))));
+        }
+    }
+
+    #[test]
+    fn a_reference_that_is_alive_at_calls_counts_for_each() {
+        // The parameter, and calls of the function itself with it.
+        let calls = |count| [0x20, 0x00, 0x10, 0x00].repeat(count);
+        // `table.get` 2,000 times, nothing dropped until the end: each is alive at all the
+        // calls after it.
+        let stacked = [
+            [0x41, 0x00, 0x25, 0x00].repeat(2_000),
+            calls(2_000),
+            [0x1a].repeat(2_000),
+        ]
+        .concat();
+        assert!(!refused(&with_reference(&calls(2_000))));
+        assert!(refused(&with_reference(&stacked)));
     }
 
     /// The shapes that were measured, with what was counted in each.
