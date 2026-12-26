@@ -31,6 +31,7 @@ boa = [
     "dep:boa_engine",
     "dep:boa_gc",
     "dep:jstraceable_derive",
+    "dep:timezone_provider",
     "dep:stacker",
     "dep:wasmparser",
     "dep:wasmtime",
@@ -61,6 +62,7 @@ profilemozjs = ["mozjs?/profilemozjs"]
 [dependencies]
 boa_engine = { workspace = true, optional = true }
 boa_gc = { workspace = true, optional = true }
+timezone_provider = { workspace = true, features = ["experimental_tzif"], optional = true }
 jstraceable_derive = { workspace = true, optional = true }
 mozjs = { workspace = true, optional = true }
 stacker = { workspace = true, optional = true }

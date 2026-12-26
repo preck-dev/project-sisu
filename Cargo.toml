@@ -55,8 +55,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "21beefed4a0721912effe73651223a828b0b729a", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "21beefed4a0721912effe73651223a828b0b729a", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "094557b86a95f984d42f415dc075c5243826a2cb", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "094557b86a95f984d42f415dc075c5243826a2cb", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -137,6 +137,7 @@ httparse = "1.9"
 hyper = "1.10"
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "logging", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "http2", "tokio"] }
+iana-time-zone = "0.1.65"
 icu_casemap = "2.1.0"
 icu_locale_core = "2.1.0"
 icu_properties = "2.1.0"
@@ -294,6 +295,7 @@ tendril = { version = "0.5", features = ["encoding_rs"] }
 tikv-jemalloc-sys = "0.8"
 tikv-jemallocator = "0.8"
 time = { package = "time", version = "0.3", features = ["large-dates", "local-offset", "serde"] }
+timezone_provider = "0.2.6"
 tokio = "1"
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging"] }
 tokio-stream = "0.1"
