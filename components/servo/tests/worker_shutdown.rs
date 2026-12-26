@@ -239,7 +239,18 @@ impl Browser {
         let report = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             record.fetch_add(1, Ordering::SeqCst);
-            report(info);
+            // A worker's runtime is given up only after this report. The panics that the tests
+            // ask for (`ServoTestUtils`) get no backtrace: on Windows, reading the symbols of a
+            // debug build takes seconds (issue #1883).
+            if info
+                .payload()
+                .downcast_ref::<&str>()
+                .is_some_and(|message| message.starts_with("explicit panic"))
+            {
+                eprintln!("{info}");
+            } else {
+                report(info);
+            }
         }));
 
         let servo_test = ServoTest::new_with_builder(|builder| {
