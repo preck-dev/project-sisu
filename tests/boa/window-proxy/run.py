@@ -5,8 +5,8 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 """Loads the pages of this folder from two origins in a servoshell (issues #625, #626, #632, #854, #1011, #1012,
-#1040, #1243, #1392, #1449, #1671, #1820, #1866 and #1867). The Boa build loads all of them; the SpiderMonkey build loads
-named.html and scripts.html, which are about code that both engines share, and open.html, whose lines say what the Boa
+#1040, #1243, #1392, #1449, #1671, #1820, #1866, #1867 and #1975). The Boa build loads all of them; the SpiderMonkey build loads
+named.html, scripts.html and dictionaries.html, which are about code that both engines share, and open.html, whose lines say what the Boa
 build is to do as SpiderMonkey does.
 blobs.html runs on SpiderMonkey too, in components/servo/tests/multiprocess/blob_slices_collected.rs.
 
@@ -28,9 +28,10 @@ from pathlib import Path
 
 # The page, the tag of its lines, how many of them say PASS and what servoshell is given for it.
 PAGES = [
-    ("index.html", "W625", 84, []),
+    ("index.html", "W625", 87, []),
     ("named.html", "W632", 42, []),
     ("scripts.html", "W1866", 10, []),
+    ("dictionaries.html", "W1975", 6, []),
     ("imports.html", "W1820", 8, []),
     ("prototypes.html", "W1011", 18, []),
     ("caches.html", "W1040", 7, []),
@@ -41,6 +42,8 @@ PAGES = [
     ("leaving.html", "W1449", 1, ["--multiprocess", "--exit"]),
     ("console.html", "W1867", 3, []),
     ("messages.html", "W1821", 16, []),
+    ("cross-origin.html", "W1821", 28, []),
+    ("navigation.html", "W1821", 28, []),
     ("freed.html", "W1671", 3, ["--pref=dom_testutils_enabled", "--pref=dom_webgl2_enabled"]),
     ("freed.html", "W1671", 3, ["--pref=dom_testutils_enabled", "--pref=dom_webgl2_enabled", "--multiprocess"]),
     (

@@ -564,9 +564,9 @@ fn a_page_that_holds_a_lot_ends_with_no_live_object() {
 
 /// The `WindowProxy` of a frame whose page is in another script thread (decision D5 of
 /// `docs/design/boa-swap/milestone-5.md`) is one of another origin: script gets `undefined` for `then` and for the
-/// symbols of HTML's `CrossOriginPropertyFallback`, a `null` prototype, and a `SecurityError` for everything else,
-/// also for what every object inherits. It stays one object while its browsing context navigates to this thread,
-/// where it reaches the window of that page, and back.
+/// symbols of HTML's `CrossOriginPropertyFallback`, a `null` prototype, what HTML's `CrossOriginProperties` lists,
+/// and a `SecurityError` for everything else, also for what every object inherits. It stays one object while its
+/// browsing context navigates to this thread, where it reaches the window of that page, and back.
 /// (A script of a page that reaches it through `iframe.contentWindow` waits for the getter.)
 #[test]
 fn the_window_proxy_of_another_thread_is_of_another_origin() {
@@ -581,9 +581,13 @@ fn the_window_proxy_of_another_thread_is_of_another_origin() {
                 Object.getPrototypeOf(remote) === null &&
                 ['then', Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable]
                     .every((key) => remote[key] === undefined) &&
-                ['document', 'location', 'window', 'toString', 'valueOf']
-                    .every((name) => throws(() => remote[name])) &&
-                throws(() => Reflect.ownKeys(remote));
+                ['document', 'toString', 'valueOf'].every((name) => throws(() => remote[name])) &&
+                remote.window === remote && remote.self === remote && remote.closed === false &&
+                typeof remote.location === 'object' && throws(() => remote.location.href) &&
+                Reflect.ownKeys(remote).map(String).join() === ['window', 'self', 'location', 'close',
+                    'closed', 'focus', 'blur', 'frames', 'length', 'top', 'opener', 'parent', 'postMessage',
+                    'then', Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable]
+                    .map(String).join();
             ";
         page.check(refused);
         assert!(page.is_remote(&remote));

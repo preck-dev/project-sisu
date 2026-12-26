@@ -64,10 +64,10 @@ fn has_unsupported_attribute(request: &ModuleRequest) -> bool {
     request.attributes().iter().any(|a| *a.key() != "type")
 }
 
-/// The place of each `SyntaxError` that [`compile_module`] made of a text that was not parsed, and of each that
-/// [`link`] made of an import: a `WeakMap` of the context's, from the error object to its [`ParsePlace`]. A
-/// `SyntaxError` of Boa's does not carry it, and the error of a module is reported long after it was parsed or
-/// linked, also for the module that imports it.
+/// The place of each `SyntaxError` of a module or a script whose text was not parsed, and of each that [`link`]
+/// made of an import: a `WeakMap` of the context's, from the error object to its [`ParsePlace`]. A `SyntaxError` of
+/// Boa's does not carry it, and such an error is reported long after it was parsed or linked, also from the module
+/// or script that imports it.
 struct ParsePlaces(JsWeakMap);
 
 #[derive(Finalize, Trace, JsData)]
@@ -80,7 +80,7 @@ struct ParsePlace {
 }
 
 /// `error` as the value that it is from now on, with `info`'s place kept for it.
-fn keep_parse_place(ctx: &mut Context, error: JsError, info: ErrorInfo) -> JsError {
+pub(super) fn keep_parse_place(ctx: &mut Context, error: JsError, info: ErrorInfo) -> JsError {
     let value = match error.into_opaque(ctx) {
         Ok(value) => value,
         Err(error) => return error,
@@ -106,8 +106,8 @@ fn keep_parse_place(ctx: &mut Context, error: JsError, info: ErrorInfo) -> JsErr
     JsError::from_opaque(value)
 }
 
-/// The file, the line and the column of the fault, if `value` is a `SyntaxError` that [`compile_module`] or
-/// [`link`] made.
+/// The file, the line and the column of the fault, if `value` is a `SyntaxError` for which [`keep_parse_place`]
+/// kept one.
 pub(super) fn parse_place(ctx: &mut Context, value: &JsValue) -> Option<(String, u32, u32)> {
     let object = value.as_object()?;
     let places = ctx.get_data::<ParsePlaces>()?.0.clone();

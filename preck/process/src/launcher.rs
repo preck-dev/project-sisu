@@ -36,8 +36,10 @@ use crate::{Payload, lifetime};
 pub const CONTENT_PROCESS_ARGUMENT: &str = "--content-process";
 
 /// How long a new child has to connect, then to lock itself down, then to start, before the start
-/// counts as failed. Each of the steps takes a fraction of a second.
-const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(15);
+/// counts as failed. Each step mostly takes a fraction of a second, but a child on a busy machine
+/// can need more than 15 (issue #1910), and the page of a child that is given up is never asked
+/// for. A child that has ended is seen at once, so the whole time passes only for one that hangs.
+const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How often the launcher looks at a child that has not yet finished a step of its start.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -121,7 +123,7 @@ impl Launcher {
         self
     }
 
-    /// How long each step of a start may take. The default is 15 seconds. A time in which the
+    /// How long each step of a start may take. The default is 60 seconds. A time in which the
     /// launcher did not run counts as one second at most.
     pub fn start_timeout(mut self, timeout: Duration) -> Launcher {
         self.start_timeout = timeout;

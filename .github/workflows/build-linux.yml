@@ -271,11 +271,12 @@ jobs:
         timeout-minutes: 10
         run: python3 tests/boa/tab-close/run.py target/debug/servoshell
 
-      # Named access on window and document (issue #1012) on SpiderMonkey; the Boa part runs the same page.
+      # Named access on window and document (issue #1012) and what both engines share in it, on SpiderMonkey; the Boa
+      # part runs the same pages.
       - name: Named access on window and document (tests/boa/window-proxy/run.py)
         if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
         timeout-minutes: 10
-        run: python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html open.html
+        run: python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html dictionaries.html open.html
 
       # The page that the Boa part runs, on SpiderMonkey: both engines show the same (issue #1932).
       - name: The time zone (tests/boa/time-zone)
@@ -1443,6 +1444,18 @@ jobs:
         if: ${{ !cancelled() && github.job == 'boa' }}
         timeout-minutes: 15
         run: python3 tests/boa/shared-worker/run.py target/debug/servoshell --multiprocess
+
+      # Service workers, with their preference (issue #1957): one starts and answers, and unregistered ones, also one
+      # in an endless loop, leave no thread and no DOM object. In one process and with content processes.
+      - name: Service workers on the Boa build (tests/boa/service-worker)
+        if: ${{ !cancelled() && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/service-worker/run.py target/debug/servoshell
+
+      - name: Service workers on the Boa build with content processes (tests/boa/service-worker)
+        if: ${{ !cancelled() && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/service-worker/run.py target/debug/servoshell --multiprocess
 
       # Layout deep in a recursion through native code finds stack (issue #1872), with the pages in content
       # processes, where a process that ends can be told from the program.

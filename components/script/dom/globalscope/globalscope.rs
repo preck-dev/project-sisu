@@ -712,13 +712,18 @@ impl GlobalScope {
                 warn!("Failed to forward service worker update found from globalscope to worker.");
             }
         }
-        let registration_objects = self.registration_map.borrow();
+        // The map is not borrowed while the event is fired: a listener may look a registration up.
+        let Some(registration) = self
+            .registration_map
+            .borrow()
+            .get(&registration_id)
+            .map(|registration| DomRoot::from_ref(&**registration))
+        else {
+            return;
+        };
 
         // Step 8.2. For each registrationObject of registrationObjects,
         // fire an event on registrationObject named updatefound.
-        let Some(registration) = registration_objects.get(&registration_id) else {
-            return;
-        };
         registration
             .upcast::<EventTarget>()
             .fire_event(cx, atom!("updatefound"));

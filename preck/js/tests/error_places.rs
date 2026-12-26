@@ -92,7 +92,8 @@ fn in_a_realm(test: impl FnOnce(&mut JSContext) + Send + 'static) {
                 )
             });
             let mut realm = AutoRealm::new_from_handle(cx, global.handle());
-            let natives: [(&CStr, Native); 2] = [(c"probe", probe), (c"keep", keep)];
+            let natives: [(&CStr, Native); 3] =
+                [(c"probe", probe), (c"keep", keep), (c"load", load)];
             for (name, native) in natives {
                 // SAFETY: the name is a C string, and the function is rooted at once.
                 rooted!(&in(realm) let function = unsafe {
@@ -219,6 +220,29 @@ fn a_script_with_muted_errors_tells_no_rejection() {
         assert_eq!(rejections::take(cx).len(), 0);
         run(cx, "Promise.reject(3);", "https://example.org/own.js");
         assert_eq!(rejections::take(cx).len(), 1);
+    });
+}
+
+/// `load()`: runs a text that does not parse and leaves the error pending, as `importScripts` does.
+fn load(cx: &mut JSContext, _args: CallArgs) -> bool {
+    let script = compile_script(cx, "1;\n  )", "bad.js", 1);
+    execute_script(cx, &script, None).is_ok()
+}
+
+#[test]
+fn a_syntax_error_of_a_loaded_script_names_that_script() {
+    in_a_realm(|cx| {
+        run(cx, "globalThis.nest = () => load();", "a.js");
+        let script = compile_script(cx, "nest();", "outer.js", 1);
+        assert!(execute_script(cx, &script, None).is_err());
+        rooted!(&in(cx) let mut value = UndefinedValue());
+        let info = error_info_from_exception_stack(cx, value.handle_mut())
+            .expect("an exception is pending");
+        assert_eq!((info.filename.as_str(), info.line), ("bad.js", 2));
+        // The same of the error object, which is what a page's error handler is told of.
+        rooted!(&in(cx) let object = value.to_object());
+        let info = error_info_from_error_object(cx, object.handle()).expect("an error object");
+        assert_eq!((info.filename.as_str(), info.line), ("bad.js", 2));
     });
 }
 

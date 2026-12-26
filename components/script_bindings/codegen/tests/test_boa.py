@@ -671,12 +671,10 @@ class UnforgeableTests(unittest.TestCase):
             with self.subTest(file=path):
                 names = self.unforgeable_table(self.real[path])
                 self.assertTrue(names)
-        # What other origins can reach has no holder, and says so (`Location` for the same origin has one, issue
-        # 626); a global has its own `Wrap`; a proxy's go to its expando object.
+        # A global has its own `Wrap` and no holder; a proxy's go to its expando object.
         for name in ("Window", "DissimilarOriginWindow"):
             with self.subTest(interface=name):
                 self.assertNotIn("create_unforgeable_holder(", self.real[f"Bindings/{name}Binding.rs"])
-        self.assertIn("(6e)", self.real["Bindings/DissimilarOriginWindowBinding.rs"])
         # `Document` and its two descendants have the holder, now that the forwarding setter of `location` is
         # written (issue 13); its `open` that gives a window is written (issue 1243).
         for name in ("Document", "HTMLDocument", "XMLDocument"):
@@ -1302,7 +1300,11 @@ class GlobalTests(unittest.TestCase):
         ):
             with self.subTest(member=name):
                 self.assertIn(f'name: "{name}",', table)
-        self.assertIn("create_window_checked_handler(\n        cx,\n        PrototypeList::ID::Location,\n    );", text)
+        self.assertIn(
+            "create_window_checked_handler(\n        cx,\n        PrototypeList::ID::Location,\n"
+            "        BindingTables::<D>::CROSS_ORIGIN_PROPERTIES,\n    );",
+            text,
+        )
         self.assertLess(text.index("    create_interface("), text.index("    create_window_checked_handler("))
 
     def test_only_location_has_the_handler_that_checks_origins(self) -> None:
@@ -1316,9 +1318,51 @@ class GlobalTests(unittest.TestCase):
                 self.assertIn('name: "location",', text)
                 self.assertIn('js::dom::interface::forward_put(cx, this, "location", "href", args.get(0))', text)
 
-    def test_only_the_cross_origin_window_still_waits_for_6e(self) -> None:
-        self.assertIn("6e", self.real["Bindings/DissimilarOriginWindowBinding.rs"])
-        self.assertNotIn("6e", self.real["Bindings/WindowBinding.rs"])
+    def test_no_window_waits_for_6e(self) -> None:
+        for name in ("Window", "DissimilarOriginWindow", "Location"):
+            with self.subTest(interface=name):
+                self.assertNotIn("6e", self.real[f"Bindings/{name}Binding.rs"])
+
+    def test_another_origin_is_given_htmls_cross_origin_properties_and_no_other(self) -> None:
+        """HTML's `CrossOriginProperties`: what each table names, and that exactly the entry points of the tables
+        leave out the question whether `this` may be reached."""
+        operation = ("operation", False)
+        get = ("get", False)
+        window = {
+            "window": get,
+            "self": get,
+            "location": ("get", True),
+            "close": operation,
+            "closed": get,
+            "focus": operation,
+            "blur": operation,
+            "frames": get,
+            "length": get,
+            "top": get,
+            "opener": get,
+            "parent": get,
+            "postMessage": operation,
+        }
+        location = {"href": (None, True), "replace": operation}
+        for name, expected in (("Window", window), ("DissimilarOriginWindow", window), ("Location", location)):
+            with self.subTest(interface=name):
+                text = self.real[f"Bindings/{name}Binding.rs"]
+                table = text.split("pub const CROSS_ORIGIN_PROPERTIES")[1].split("\n    ];")[0]
+                found = {}
+                entry_points = set()
+                for row in table.split("js::dom::CrossOriginProperty {")[1:]:
+                    member = re.search(r'name: "(\w+)"', row).group(1)
+                    if "CrossOriginKind::Operation" in row:
+                        found[member] = operation
+                    else:
+                        found[member] = ("get" if "get: Some(" in row else None, "set: Some(" in row)
+                    entry_points.update(re.findall(r"(\w+)::<D>", row))
+                self.assertEqual(expected, found)
+                self.assertEqual(list(expected), list(found), "in HTML's order")
+                unchecked = re.findall(
+                    r"fn (\w+)<D: DomTypes>\([^{]*\{\s*generic_cross_origin_(?:method|getter|setter)::", text
+                )
+                self.assertEqual(entry_points, set(unchecked))
 
     def test_the_window_has_its_named_properties_object_under_its_prototype_object(self) -> None:
         # `Window` is the one real interface with a named properties object (the names of its frames and of the
@@ -1417,7 +1461,7 @@ class RealSetTests(unittest.TestCase):
         # The conversions of a `WindowProxy` were the last stubs: what is left are members that are not written.
         printed = run_stub_count(generate_real_set("boa"))
         self.assertRegex(printed, r"stubs \(js::boa_stub!\): 0\n")
-        self.assertRegex(printed, r"glue not yet written \(// boa: not yet written\): [1-9]\d*\n")
+        self.assertRegex(printed, r"glue not yet written \(// boa: not yet written\): 0\n")
 
     def test_the_milestone_ends_with_the_markers_of_later_milestones_only(self) -> None:
         """Milestone 3's check (issue 23): the stub count is zero except the markers `6a` and `6e`. The stubs and the
@@ -1425,11 +1469,8 @@ class RealSetTests(unittest.TestCase):
         printed = run_stub_count(generate_real_set("boa"), SCRIPT_BINDINGS)
         # The lines under each heading of the printout are `<count>  <issue or marker>`.
         waiting_for = set(re.findall(r"^ +\d+  (\S.*)$", printed, re.MULTILINE))
-        self.assertTrue(waiting_for, printed)
         self.assertEqual(set(), waiting_for - {"6a", "6e"}, printed)
-        total = re.search(r"^total: (\d+)$", printed, re.MULTILINE)
-        assert total is not None, printed
-        self.assertGreater(int(total.group(1)), 0)
+        self.assertRegex(printed, r"(?m)^total: \d+$")
 
     def test_the_stand_in_has_no_stub(self) -> None:
         """`stub_count.py` reads the crate and the generator's output, not `preck/js`; the stand-in has its own stubs,
