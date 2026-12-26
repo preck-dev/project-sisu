@@ -361,7 +361,7 @@ pub(crate) unsafe fn with_thread_context<R>(body: impl FnOnce(&mut Context) -> R
 }
 
 /// How many calls of [`in_native_function`] are running on this thread, one inside the other.
-/// For tests.
+/// For the limit of `js::dom::interface::native_call`, and for tests.
 #[must_use]
 pub fn native_functions_running() -> u32 {
     NATIVE_DEPTH.get()
