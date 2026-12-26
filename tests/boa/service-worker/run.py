@@ -16,7 +16,8 @@ What a worker does is read from what it asks the test's server for, and whether 
 threads of the program and of the processes it started (a service worker's begins with "SW:"). A service worker does
 not end with its page: it ends here by the unregistering of its registration.
 
-1. A worker is registered, imports a script and answers a message of the page. Unregistered, its thread is gone.
+1. A worker is registered, imports a script and answers a message of the page. Its listener for `updatefound` reads
+   `self.registration` again. Unregistered, its thread is gone.
 2. A worker in an endless loop is unregistered: its thread is gone.
 3. Fifty workers, one after the other, are registered and unregistered: no thread of theirs is left, and each of them
    says that no DOM object of its heap was left (a debug build's count).
@@ -74,6 +75,7 @@ obey().catch(error => say("error-" + error));
 FILES = {
     "/worker.js": (
         "text/javascript",
+        'self.registration.addEventListener("updatefound", () => self.registration && fetch("/said/found"));'
         'importScripts("/said/ran"); onmessage = event => fetch("/said/got-" + event.data);',
     ),
     "/endless.js": ("text/javascript", 'importScripts("/said/looping"); for (;;) {}'),
@@ -187,7 +189,7 @@ def check(program: subprocess.Popen[bytes]) -> None:
         heard(f"unregistered {name} true")
 
     tell("register('/worker.js', 'first')")
-    heard("registered first", "ran")
+    heard("registered first", "ran", "found")
     tell("(registrations.get('first').installing || registrations.get('first').active).postMessage('hello')")
     heard("got-hello")
     threads(1, "for one registration")
