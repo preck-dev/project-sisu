@@ -8,7 +8,8 @@
 
     python3 tests/boa/service-worker/run.py target/debug/servoshell [servoshell options]
 
-Service workers are switched on with their preference. With `--multiprocess` they run in a content process, and the
+Service workers are switched on with their preference; `register()` also needs a storage key, which a client has only
+with IndexedDB switched on (on both engines). With `--multiprocess` they run in a content process, and the
 same must hold.
 
 What a worker does is read from what it asks the test's server for, and whether it has ended from the names of the
@@ -239,6 +240,7 @@ def main() -> int:
                 sys.argv[1],
                 "--headless",
                 "--pref=dom_serviceworker_enabled",
+                "--pref=dom_indexeddb_enabled",
                 "--pref=dom_servo_helpers_enabled",
                 *sys.argv[2:],
                 f"http://127.0.0.1:{server.server_port}/",
