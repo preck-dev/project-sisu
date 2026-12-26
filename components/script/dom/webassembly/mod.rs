@@ -8,6 +8,7 @@
 
 pub(crate) mod instance;
 pub(crate) mod module;
+pub(crate) mod streaming;
 #[expect(clippy::module_inception, reason = "The interface name is WebAssembly")]
 pub(crate) mod webassembly;
 

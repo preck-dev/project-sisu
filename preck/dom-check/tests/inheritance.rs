@@ -32,7 +32,7 @@
 use std::mem::{align_of, size_of};
 use std::ptr;
 
-use boa_engine::gc::{control, force_collect};
+use boa_engine::gc::force_collect;
 use js::dom::{Dom, DomRoot, DomStruct, live_objects, testing};
 use preck_dom_check::model::{Document, Element, EventTarget, Node, was_dropped};
 use preck_dom_check::script_bindings::codegen::PrototypeList::ID;
@@ -43,14 +43,6 @@ fn live() -> usize {
     live_objects().expect(
         "this build does not count live DOM objects: test a debug build, or add --features dom-live-count",
     )
-}
-
-/// Ends the heap of this thread, which frees what is left in it.
-#[expect(unsafe_code)]
-fn shut_the_heap_down() {
-    // SAFETY: no handle of this thread is alive outside its heap when this is called: the ones
-    // that the test made are dropped.
-    unsafe { control::shutdown() };
 }
 
 /// Runs `test` on a thread of its own, and then shuts the thread down and checks that nothing it
@@ -222,7 +214,7 @@ fn check_13_dropping_the_last_traced_reference_frees_the_target() {
     });
 }
 
-/// Check 14: a leak, and not a dangling pointer.
+/// Check 14: an untraced handle keeps its target while its holder lives, and never dangles.
 #[test]
 fn check_14_an_untraced_dom_keeps_its_target_alive() {
     on_a_thread_of_its_own(|| {
@@ -237,22 +229,17 @@ fn check_14_an_untraced_dom_keeps_its_target_alive() {
         });
         assert!(still_there && !was_dropped("untraced"));
 
-        // The leak itself: once the holder is garbage, the collector frees it without looking at
-        // a field that it was never told about, so the handle in `hidden` is not given back, and
-        // its target stays for good.
+        // Once the holder is garbage, its sweep drops the handle in `hidden`, which gives its
+        // count back, and a later collection frees the target (issue #1889).
         drop(holder);
         force_collect();
         force_collect();
         assert!(was_dropped("holder"));
         assert!(
-            !was_dropped("untraced"),
-            "the target of an untraced Dom leaks"
+            was_dropped("untraced"),
+            "the handle in a swept holder is given back"
         );
-        assert_eq!(live(), 1, "and the count of live objects shows it");
-
-        // Nothing reaches the leaked object any more. Only the end of the heap frees it.
-        shut_the_heap_down();
-        assert!(was_dropped("untraced"));
+        assert_eq!(live(), 0, "and the count of live objects shows it");
     });
 }
 
