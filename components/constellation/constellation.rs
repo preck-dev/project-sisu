@@ -1922,7 +1922,7 @@ where
                 self.pipelines
                     .values()
                     .filter(|pipeline| {
-                        pipeline.url().origin() == origin &&
+                        pipeline.origin() == origin &&
                             pipeline.event_loop.is_private() == is_private &&
                             !pipeline
                                 .event_loop
@@ -1973,7 +1973,7 @@ where
                 self.pipelines
                     .values()
                     .filter(|pipeline| {
-                        pipeline.url().origin() == origin &&
+                        pipeline.origin() == origin &&
                             pipeline.event_loop.is_private() == is_private &&
                             !pipeline
                                 .event_loop
@@ -4296,7 +4296,7 @@ where
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return;
         };
-        let current = (pipeline.url().origin(), pipeline.event_loop.is_private());
+        let current = (pipeline.origin(), pipeline.event_loop.is_private());
         if let Some(manager) =
             self.service_workers_pending_update
                 .done(&current, worker_id, pipeline_id)
