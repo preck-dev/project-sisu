@@ -285,7 +285,7 @@ fn hand_port_to(
         .get(&port)
         .and_then(|info| info.entangled_with)
     {
-        record.hand_other_end(other);
+        record.hand_other_end(port, other);
     }
 }
 

@@ -13,7 +13,7 @@ use net_traits::ResourceThreads;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::policy_container::PolicyContainer;
 use net_traits::request::{CredentialsMode, InsecureRequestsPolicy, Referrer};
-use preck_broker::{ProcessRecord, constellation};
+use preck_broker::{MOST_PASSED_ON_PORTS, ProcessRecord, constellation};
 use servo_base::generic_channel::{GenericCallback, GenericSender, channel};
 use servo_base::id::{
     BrowsingContextId, Index, MessagePortId, MessagePortRouterId, PipelineId, PipelineNamespace,
@@ -440,7 +440,7 @@ fn check_65_a_process_posts_only_to_ports_that_are_its_business() {
     // Handed one end: it posts to both, also after it has passed its own on. The other end is
     // not thereby its to take.
     record.hand_port(another);
-    record.hand_other_end(its_other_end);
+    record.hand_other_end(another, its_other_end);
     sends(&record, posting_to(its_other_end), true);
     sends(&record, M::MessagePortShipped(its_other_end), false);
     sends(&record, post(carrying(another)), true);
@@ -464,4 +464,56 @@ fn check_65_a_process_entangles_and_disentangles_only_its_own_ports() {
     sends(&record, M::DisentanglePorts(own, Some(another)), true);
     sends(&record, M::DisentanglePorts(own, None), true);
     assert_eq!(record.why_to_end(std::time::Duration::ZERO), None);
+}
+
+/// `count` ports of the namespace `namespace`, all different.
+fn many_of(namespace: u32, count: usize) -> Vec<MessagePortId> {
+    std::thread::spawn(move || {
+        PipelineNamespace::install(PipelineNamespaceId(namespace));
+        (0..count).map(|_| MessagePortId::new()).collect()
+    })
+    .join()
+    .expect("the ports")
+}
+
+#[test]
+fn check_65_what_stays_of_ports_that_were_passed_on_is_bounded() {
+    let ports = many_of(ANOTHERS, MOST_PASSED_ON_PORTS + 1);
+    let other_ends = many_of(ANOTHERS + 1, MOST_PASSED_ON_PORTS + 1);
+    let held = many_of(ANOTHERS + 2, 1)[0];
+    let its_other_end = many_of(ANOTHERS + 3, 1)[0];
+    let record = process();
+    record.hand_port(held);
+    record.hand_other_end(held, its_other_end);
+    // The first of them comes back and is passed on again, which makes the second the oldest.
+    let pass_on = |port: MessagePortId, other: MessagePortId| {
+        record.hand_port(port);
+        record.hand_other_end(port, other);
+        let carried = StructuredSerializedData {
+            ports: Some([(port, MessagePortImpl::new(port))].into_iter().collect()),
+            ..Default::default()
+        };
+        sends(&record, post(carried), true);
+        assert!(record.passed_on_ports_kept() <= MOST_PASSED_ON_PORTS);
+    };
+    for index in 0..MOST_PASSED_ON_PORTS {
+        pass_on(ports[index], other_ends[index]);
+    }
+    pass_on(ports[0], other_ends[0]);
+    pass_on(
+        ports[MOST_PASSED_ON_PORTS],
+        other_ends[MOST_PASSED_ON_PORTS],
+    );
+    assert_eq!(record.passed_on_ports_kept(), MOST_PASSED_ON_PORTS);
+
+    sends(&record, posting_to(ports[1]), false);
+    sends(&record, posting_to(other_ends[1]), false);
+    for index in [0, 2, MOST_PASSED_ON_PORTS] {
+        sends(&record, posting_to(ports[index]), true);
+        sends(&record, posting_to(other_ends[index]), true);
+    }
+    // The one that it still holds keeps every right.
+    sends(&record, posting_to(its_other_end), true);
+    sends(&record, posting_to(held), true);
+    sends(&record, M::MessagePortShipped(held), true);
 }

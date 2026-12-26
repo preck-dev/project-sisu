@@ -435,6 +435,35 @@ fn the_open_rows_about_other_sites_stand_at_a_message() {
     }
 }
 
+/// The design's table says of these what holds them, and not that nothing does (check 65).
+#[test]
+fn the_design_says_that_the_port_messages_are_held_to_their_ports() {
+    for message in [
+        "RerouteMessagePort",
+        "MessagePortShipped",
+        "EntanglePorts",
+        "DisentanglePorts",
+    ] {
+        let rows: Vec<&str> = DESIGN
+            .lines()
+            .filter(|line| {
+                line.starts_with("| `") &&
+                    line.split('|')
+                        .nth(1)
+                        .is_some_and(|names| names.contains(&format!("`{message}`")))
+            })
+            .collect();
+        assert!(!rows.is_empty(), "{message}: no row in the design");
+        for row in rows {
+            assert!(row.contains("check 65"), "{message}: {row}");
+            assert!(
+                !row.contains("no other identifier is looked at"),
+                "{message}: {row}"
+            );
+        }
+    }
+}
+
 /// A service worker's manager holds painting's sender as the first process's own: while F21 is
 /// open, what the list says of a page's process is not true of it.
 #[test]

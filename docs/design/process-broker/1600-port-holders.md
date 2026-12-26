@@ -33,9 +33,11 @@ process (check 50): a way to a process that is not noted would end an honest one
 ## Posting to a port, and disentangling its other end
 
 A process posts to a port (`RerouteMessagePort`) only if the port is its own or was handed to it,
-at any time, or is the other end of a port that was handed to it. "At any time", because a message
+also before it passed it on, or is the other end of such a port. "Also before", because a message
 that a page posts goes out in a later task, and the page may have passed the port on by then. The
-first process notes the other end when it hands a port over.
+first process notes the other end when it hands a port over. Of the ports that a process was
+handed and has passed on, it keeps the last 16,384 (`MOST_PASSED_ON_PORTS`), each with its other
+end; what it still holds does not count.
 
 `DisentanglePorts` names a second port, which need not be the sender's. The first process takes it
 only if it is entangled with the first port.
@@ -49,15 +51,19 @@ and a `close` handler that sends its port on leaves the port's disentanglement t
   a page does not pass the first process. Service workers are off by default, and none is
   registered while they are (check 62).
 * With service workers on, a page does not get back as its own a port that it sent to one.
-* A process may go on posting to a port that it once held, and to the other end of one.
+* A process may go on posting to a port that it passed on, and to the other end of one, while it
+  is among those last ones.
 * A port that is handed over after its other end was closed gives no right to post to that end.
   The message would be dropped; the refusal is counted.
-* The lists of the ports that a process was handed, and of the other ends, and of those of its own
-  that it has passed on, have no bound and only end with the process, also for ports that are closed.
+* The lists of the ports that a process was handed and has not passed on, with their other ends,
+  and of those of its own that it has passed on, have no bound and only end with the process, also
+  for ports that are closed. Nor is a number of its own that it never used refused.
 
 Code: `constellation::only_ports_that_it_holds`, `ProcessRecord::hand_port` and `pass_port_on`,
 `hand_ports` and `TransferState::carried` of the constellation. Tests:
 `preck/broker/tests/port_holders.rs` (the rule), `components/constellation/port_transfer.rs` (the
 state of a carried port; no test sends a dishonest message to the running constellation), and
 `components/servo/tests/multiprocess/port_holders.rs` (honest pages that pass ports between two
-processes of pages and one of a shared worker, and one that gets its own port back).
+processes of pages and one of a shared worker, and one that gets its own port back), and
+`components/servo/tests/multiprocess/port_pairs.rs` (honest pages that post to, close and send on
+ports).

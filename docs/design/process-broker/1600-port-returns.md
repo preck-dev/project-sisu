@@ -21,7 +21,7 @@ A global always names the router that the messages came to, also when it manages
 [check 65](1600-port-holders.md).
 
 Code: `components/constellation/port_transfer.rs`. Tests: its unit tests (the rule, and that a
-refusal does not end the process), and
+refusal counts towards ending the process), and
 `components/servo/tests/multiprocess/port_returns.rs` (honest pages that send a port on before the
 messages for it have arrived).
 
