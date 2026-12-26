@@ -23,6 +23,7 @@ threads of the program and of the processes it started (a worker's begins with "
    left, although the panic came out of its running script.
 6. A module worker runs with what its static import brings, `importScripts` throws a `TypeError` there, and it ends
    with no DOM object left.
+7. A module worker in an endless loop is terminated: its thread must be gone within a second.
 """
 
 import collections
@@ -45,8 +46,8 @@ LOG_LIMIT = 5.0
 BATCHES = 20
 BATCH = 50
 # The workers that end before the program is stopped: two endless ones, the thousand, the one that panics, the one
-# after it and the module worker.
-ENDED = 2 + BATCHES * BATCH + 1 + 1 + 1
+# after it, the module worker and the endless module worker.
+ENDED = 2 + BATCHES * BATCH + 1 + 1 + 1 + 1
 
 MAIN = """<!doctype html>
 <title>Workers</title>
@@ -103,6 +104,13 @@ async function run() {
     new Worker("/module.js", { type: "module" });
     await heard("module-42-TypeError");
     await say("module-ran");
+    await heard("module-checked");
+
+    const endlessModule = new Worker("/endless-module.js", { type: "module" });
+    await heard("looping-module");
+    await pause();
+    endlessModule.terminate();
+    await say("module-terminate-called");
 }
 
 run().catch(error => say("error-" + encodeURIComponent(error)));
@@ -129,6 +137,12 @@ FILES = {
         'fetch("/said/module-" + answer + "-" + refused).then(() => close());',
     ),
     "/module-library.js": ("text/javascript", "export const answer = 42;"),
+    # `importScripts` is refused in a module worker, so a synchronous request says that the loop is next.
+    "/endless-module.js": (
+        "text/javascript",
+        'const request = new XMLHttpRequest(); request.open("GET", "/said/looping-module", false);'
+        "request.send(); for (;;) {}",
+    ),
     "/panics.js": ("text/javascript", 'importScripts("/said/panicking"); ServoTestUtils.panic();'),
 }
 
@@ -250,12 +264,18 @@ def check(program: subprocess.Popen[bytes]) -> str:
         or wait(program, "the end of the panicking worker", only_the_first, 30)
     )
     said("panic-checked")
-    return (
+    problem = (
         problem
         or wait(program, "a worker after the panic", heard("after-panic"))
         or wait(program, "the end of the worker after the panic", only_the_first, 30)
         or wait(program, "the module worker", heard("module-ran"))
         or wait(program, "the end of the module worker", only_the_first, 30)
+    )
+    said("module-checked")
+    return (
+        problem
+        or wait(program, "the call of terminate() on a module worker", heard("module-terminate-called"))
+        or wait(program, "the end of the endless module worker", only_the_first, END_LIMIT)
     )
 
 

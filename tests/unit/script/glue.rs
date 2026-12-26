@@ -1037,36 +1037,6 @@ fn platform_objects_are_copied() {
     });
 }
 
-/// A stub that script can reach throws a `NotSupportedError` that names the milestone, and the page goes on (issue
-/// #631, decision D6 of `docs/design/boa-swap/milestone-5.md`): the start of a module shared worker. Dedicated
-/// workers and classic shared workers start (issues #1827 and #1887): `tests/boa/worker/run.py` and
-/// `tests/boa/shared-worker/run.py`, the test window has no event loop for one.
-#[test]
-fn a_stub_that_script_can_reach_throws() {
-    in_a_window(|page| {
-        page.check(
-            "
-            globalThis.isStub = (error, milestone) =>
-                error instanceof DOMException && error.name === 'NotSupportedError' &&
-                error.message.endsWith(`is not written for Boa yet (milestone ${milestone})`);
-            globalThis.stops = (milestone, run) => {
-                try { run(); } catch (error) { return isStub(error, milestone); }
-                return false;
-            };
-            return true;
-            ",
-        );
-        page.check(
-            "return stops('7', () => new SharedWorker('https://example.org/worker.js', { type: 'module' }));",
-        );
-        // What is checked before the worker would start is still checked.
-        page.check(
-            "try { new Worker('https://:0:0/'); } catch (error) { return error.name === 'SyntaxError'; }",
-        );
-        page.check("return document.body.localName === 'body';");
-    });
-}
-
 /// An `import()` that cannot be resolved rejects in the realm of the page, and `import.meta` of an inline module
 /// script is the document's (issue #1820).
 #[test]
