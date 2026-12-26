@@ -189,8 +189,9 @@ def report(out: Path) -> str:
         for key, value in found.items():
             if value is not None:
                 values.setdefault((key, row["mode"], row["engine"], row["site"]), []).append(value)
+    system = rows[0].get("system", platform.system())
     lines = [
-        f"{platform.system()}: median of the rounds for each site, then the median over the sites that have a "
+        f"{system}: median of the rounds for each site, then the median over the sites that have a "
         "figure in both builds. The longest pause is the greatest of all rounds of a site.",
         "",
         "| Figure | Processes | Sites | SpiderMonkey | Boa | Boa / SM | Sites over 1.5 |",
@@ -201,7 +202,7 @@ def report(out: Path) -> str:
         for mode in MODES:
             of = {engine: {site: pick(found) for (k, m, e, site), found in values.items()
                            if (k, m, e) == (key, mode, engine)} for engine in ENGINES}  # fmt: skip
-            both = sorted(set(of["sm"]) & set(of["boa"]), key=str)
+            both = sorted(set(of["sm"]) & set(of["boa"]), key=lambda site: (str(type(site)), site))
             if not both:
                 lines.append(f"| {title} | {mode} | 0 | - | - | - | - |")
                 continue
@@ -245,7 +246,7 @@ def main() -> None:
     with open(out / "results.jsonl", "a", encoding="utf-8") as results:
 
         def keep(**row: Any) -> None:
-            results.write(json.dumps(row) + "\n")
+            results.write(json.dumps({"system": platform.system(), **row}) + "\n")
             results.flush()
 
         for number in range(1, int(options["--rounds"]) + 1):
