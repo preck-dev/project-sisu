@@ -2032,7 +2032,10 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
 
     /// <https://html.spec.whatwg.org/multipage/#accessing-other-browsing-contexts>
     fn Length(&self) -> u32 {
-        self.Document().iframes().active_iframe_count() as u32
+        self.Document()
+            .iframes()
+            .document_tree_browsing_context_ids()
+            .count() as u32
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-parent>
@@ -2571,7 +2574,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         // frameElement.sub.html), and sites expect that, so its origin is not asked.
         let frame = document
             .iframes()
-            .iter()
+            .document_tree_iframes()
             .filter_map(|iframe| iframe.GetContentWindow())
             .find(|window| window.get_name() == name);
         if let Some(frame) = frame {

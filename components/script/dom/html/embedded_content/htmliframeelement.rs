@@ -49,7 +49,7 @@ use crate::dom::element::{AttributeMutation, Element, reflect_referrer_policy_at
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::html::htmlelement::HTMLElement;
 use crate::dom::node::virtualmethods::VirtualMethods;
-use crate::dom::node::{BindContext, Node, NodeDamage, NodeTraits, UnbindContext};
+use crate::dom::node::{BindContext, MoveContext, Node, NodeDamage, NodeTraits, UnbindContext};
 use crate::dom::performance::performanceresourcetiming::InitiatorType;
 use crate::dom::trustedtypes::trustedhtml::TrustedHTML;
 use crate::dom::windowproxy::WindowProxy;
@@ -856,6 +856,11 @@ impl HTMLIFrameElement {
             .script_to_constellation_chan()
             .send(ScriptToConstellationMessage::ScriptNewIFrame(load_info))
             .unwrap();
+        // The list goes after the message above: the constellation keeps only children that
+        // it knows.
+        creator_document
+            .iframes()
+            .note_document_tree_children_may_have_changed();
 
         // Step 3. Let browsingContext and document be the result of creating a new browsing context
         //   and document given element's node document, element, and group.
@@ -1594,6 +1599,20 @@ impl VirtualMethods for HTMLIFrameElement {
         }
 
         self.owner_document().iframes().add(cx.no_gc(), self);
+    }
+
+    fn moving_steps(&self, cx: &mut JSContext, context: &MoveContext) {
+        if let Some(super_type) = self.super_type() {
+            super_type.moving_steps(cx, context);
+        }
+
+        // `moveBefore` may take the element into or out of a shadow tree. It keeps its place
+        // in the order of insertion.
+        if self.browsing_context_id().is_some() {
+            self.owner_document()
+                .iframes()
+                .note_document_tree_children_may_have_changed();
+        }
     }
 
     /// <https://html.spec.whatwg.org/multipage/#the-iframe-element:html-element-removing-steps>

@@ -38,7 +38,7 @@ use boa_engine::{
 };
 use js::context::JSContext;
 use js::dom::observable_array::{ObservableArrayOperations, assign, observable_array};
-use js::dom::proxy::{self, ProxyOperations, ProxyTraps};
+use js::dom::proxy::{self, ProxyOperations};
 use js::dom::{
     Dom, DomObject, DomRoot, DomStruct, PrototypeInitializer, Reflector, install_world,
     set_world_prototype, testing, unwrap_dom, unwrap_dom_value, wrap_object,
@@ -255,54 +255,6 @@ const NO_PROPERTIES: ProxyOperations = ProxyOperations {
     override_builtins: false,
 };
 
-mod desk {
-    use super::*;
-
-    fn get(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::get(args, context, &NO_PROPERTIES)
-    }
-    fn set(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::set(args, context, &NO_PROPERTIES)
-    }
-    fn has(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::has(args, context, &NO_PROPERTIES)
-    }
-    fn get_own_property_descriptor(
-        _: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        proxy::get_own_property_descriptor(args, context, &NO_PROPERTIES)
-    }
-    fn define_property(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::define_property(args, context, &NO_PROPERTIES)
-    }
-    fn delete_property(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::delete_property(args, context, &NO_PROPERTIES)
-    }
-    fn own_keys(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::own_keys(args, context, &NO_PROPERTIES)
-    }
-    fn prevent_extensions(
-        _: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        proxy::prevent_extensions(args, context, &NO_PROPERTIES)
-    }
-
-    pub(super) const TRAPS: ProxyTraps = ProxyTraps {
-        get,
-        set,
-        has,
-        get_own_property_descriptor,
-        define_property,
-        delete_property,
-        own_keys,
-        prevent_extensions,
-    };
-}
-
 // --- The natives of the world --------------------------------------------------------------------
 
 fn make(id: u16, context: &mut Context) -> JsResult<JsValue> {
@@ -387,7 +339,7 @@ fn set_up_world(context: &mut Context, number: u32) -> JsResult<()> {
         desk_prototype,
         Attribute::all(),
     )?;
-    proxy::create_proxy_handler(context, DESK_ID, &desk::TRAPS);
+    proxy::create_proxy_handler(context, DESK_ID, &NO_PROPERTIES);
     for (name, native) in [
         ("makeShelf", make_shelf as Native),
         ("makeDesk", make_desk),

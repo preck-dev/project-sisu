@@ -6,9 +6,12 @@
 
 //! `WebAssembly` on Boa. The engine, and everything that knows it, is `js::wasm`.
 
+pub(crate) mod global;
 pub(crate) mod instance;
+pub(crate) mod memory;
 pub(crate) mod module;
 pub(crate) mod streaming;
+pub(crate) mod table;
 #[expect(clippy::module_inception, reason = "The interface name is WebAssembly")]
 pub(crate) mod webassembly;
 

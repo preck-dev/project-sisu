@@ -8,14 +8,13 @@
 //! `docs/design/boa-swap/proxies.md`): a million `list[i]` reads of an object that has an indexed getter, against a
 //! million reads of a property of a plain object, from the same script loop.
 //!
-//! The proxy is the one that `js::dom::proxy` makes for a generated interface: a Boa `Proxy` whose handler has the
-//! eight traps, whose target is the wrapper that holds the DOM object, and whose `get` calls the interface's indexed
-//! getter through `unwrap_dom`. The interface here is the smallest that has one (a list of strings and `length`):
-//! what the program measures is the proxy and the trap, the cost that is the same for all 36 interfaces, and not the
-//! body of any one interface's getter (which is the same call on SpiderMonkey's proxies too).
+//! "The proxy" is the object that `js::dom::proxy` makes for a generated interface, whose internal methods call the
+//! interface's indexed getter through `unwrap_dom` (until issue #1998 it was a `Proxy` with eight traps). The
+//! interface here is the smallest that has one (a list of strings and `size`): what the program measures is the cost
+//! that is the same for all 36 interfaces, and not the body of any one interface's getter.
 //!
 //! Each loop is `for (let i = 0; i < N; i++) { sink = o[i & 7]; }` and the program runs it five times for each of
-//! five subjects, and prints the median of the five, the time per iteration, and that time less the time of the
+//! six subjects, and prints the median of the five, the time per iteration, and that time less the time of the
 //! empty loop (`sink = i & 7`), which is the **net cost of a read**:
 //!
 //! | subject | what it is |
@@ -25,6 +24,7 @@
 //! | `proxy` | the DOM proxy: `list[i & 7]`, eight items, the indexed getter finds each |
 //! | `proxy miss` | the same proxy, an index that the getter does not support: `list[8 + (i & 7)]`, which goes on to the prototype chain |
 //! | `proxy expando` | the same proxy, a property that script put on it: `list.mark` |
+//! | `proxy attribute` | the same proxy, an attribute of its prototype object, as `length` is: `list.size` |
 //!
 //! The threshold that issue 20 proposes for moving `host-objects` up the list is a proxy read of more than **50
 //! times** a plain one; the program prints the two ratios (`proxy` over `plain`, and over `object`) and says whether
@@ -75,7 +75,7 @@ mod measure {
         Source, js_string,
     };
     use js::context::JSContext;
-    use js::dom::proxy::{self, ProxyOperations, ProxyTraps};
+    use js::dom::proxy::{self, ProxyOperations};
     use js::dom::{
         Dom, DomObject, DomRoot, DomStruct, PrototypeInitializer, Reflector, install_world,
         set_world_prototype, unwrap_dom, wrap_object,
@@ -148,50 +148,6 @@ mod measure {
         override_builtins: false,
     };
 
-    fn get(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::get(args, context, &OPS)
-    }
-    fn set(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::set(args, context, &OPS)
-    }
-    fn has(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::has(args, context, &OPS)
-    }
-    fn get_own_property_descriptor(
-        _: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        proxy::get_own_property_descriptor(args, context, &OPS)
-    }
-    fn define_property(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::define_property(args, context, &OPS)
-    }
-    fn delete_property(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::delete_property(args, context, &OPS)
-    }
-    fn own_keys(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        proxy::own_keys(args, context, &OPS)
-    }
-    fn prevent_extensions(
-        _: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        proxy::prevent_extensions(args, context, &OPS)
-    }
-
-    const TRAPS: ProxyTraps = ProxyTraps {
-        get,
-        set,
-        has,
-        get_own_property_descriptor,
-        define_property,
-        delete_property,
-        own_keys,
-        prevent_extensions,
-    };
-
     fn size_getter(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
         let Some(object) = this.as_object() else {
             return Err(JsNativeError::typ().with_message("not a collection").into());
@@ -223,7 +179,7 @@ mod measure {
             )
             .build();
         set_world_prototype(context, LIST_ID, &prototype);
-        proxy::create_proxy_handler(context, LIST_ID, &TRAPS);
+        proxy::create_proxy_handler(context, LIST_ID, &OPS);
         context.register_global_builtin_callable(
             js_string!("makeList"),
             0,
@@ -304,7 +260,8 @@ mod measure {
             ("proxy miss", script("list[8 + (i & 7)]", reads)),
         ];
         let expando = ("proxy expando", script("list.mark", reads));
-        let all: Vec<&(&str, String)> = subjects.iter().chain(std::iter::once(&expando)).collect();
+        let attribute = ("proxy attribute", script("list.size", reads));
+        let all: Vec<&(&str, String)> = subjects.iter().chain([&expando, &attribute]).collect();
         // A warm-up so that the first subject does not pay for the first collection.
         for (_, code) in &all {
             time(context, code).expect("the loop runs");

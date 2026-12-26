@@ -16,9 +16,9 @@ use std::ptr::NonNull;
 
 use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::prelude::{Finalize, Trace};
-use boa_engine::{Context, JsNativeError, JsResult, JsValue, Source};
+use boa_engine::{Context, JsNativeError, JsResult, Source};
 use js::context::JSContext;
-use js::dom::proxy::{self, ProxyTraps};
+use js::dom::proxy::{self, ProxyOperations};
 use js::dom::{
     Dom, DomObject, DomRoot, DomStruct, HasPrototype, MaybeUnreflectedDom, PrototypeInitializer,
     Reflector, check_window_access, create_window_checked_handler, new_window_proxy_object,
@@ -69,10 +69,18 @@ impl HasPrototype for Thing {
     const PROTOTYPE_ID: u16 = WINDOW_ID;
 }
 
-/// A trap that no test reaches: the check runs none.
-fn no_trap(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-    panic!("the check ran a trap")
-}
+/// The properties of an interface that no test asks for: the check asks for none.
+const NEVER_ASKED: ProxyOperations = ProxyOperations {
+    indexed_getter: Some(|_, _, _| panic!("the check asked for a property")),
+    indexed_setter: None,
+    named_getter: Some(|_, _, _| panic!("the check asked for a property")),
+    named_setter: None,
+    named_deleter: None,
+    length: None,
+    supported_names: None,
+    unenumerable_named_properties: false,
+    override_builtins: false,
+};
 
 fn thing(id: u16) -> DomRoot<Thing> {
     let mut value = Thing {
@@ -141,20 +149,7 @@ fn another_realm_is_refused_a_window_and_a_location_and_nothing_else() {
             let list_prototype = ObjectInitializer::new(context).build();
             set_world_prototype(context, LIST_ID, &list_prototype);
             create_window_checked_handler(context, LOCATION_ID, &[]);
-            proxy::create_proxy_handler(
-                context,
-                LIST_ID,
-                &ProxyTraps {
-                    get: no_trap,
-                    set: no_trap,
-                    has: no_trap,
-                    get_own_property_descriptor: no_trap,
-                    define_property: no_trap,
-                    delete_property: no_trap,
-                    own_keys: no_trap,
-                    prevent_extensions: no_trap,
-                },
-            );
+            proxy::create_proxy_handler(context, LIST_ID, &NEVER_ASKED);
             let location = wrap_object(&*thing(LOCATION_ID), context);
             let list = wrap_object(&*thing(LIST_ID), context);
             let handler = world_proxy_handler(context, LOCATION_ID).expect("a handler");
