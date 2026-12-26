@@ -7,6 +7,7 @@ git clone -q https://github.com/Preckster/boa "$HOME/boa" && cd "$HOME/boa" || e
 git checkout -q topic/switch-table && git log -1 --oneline
 cat > bench.js <<'EOF'
 // A byte-code loop as obfuscators write it (60 cases) and a small switch over tags.
+if (typeof console === "undefined") globalThis.console = { log: print };
 function time(name, f) {
     let best = Infinity, result;
     for (let round = 0; round < 5; round++) {
