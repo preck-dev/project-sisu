@@ -56,21 +56,14 @@ impl Module {
     }
 }
 
-/// The bytes of a buffer source that are to be compiled, if the page's policy allows it. A
-/// `CompileError` is pending if it does not.
-fn allowed_bytes(
-    cx: &mut JSContext,
-    global: &GlobalScope,
-    bytes: &ArrayBufferViewOrArrayBuffer,
-) -> Fallible<Vec<u8>> {
-    // Copied first: what is compiled is what the buffer held at the call.
-    let bytes = get_buffer_source_copy(bytes.into());
+/// Whether the page's policy allows it to compile. A `CompileError` is pending if it does not.
+fn check_allowed(cx: &mut JSContext, global: &GlobalScope) -> Fallible<()> {
     let allowed = global.call_on_csp_list(|list| list.is_wasm_evaluation_allowed(cx, global));
     if !allowed {
         wasm::throw_compile_error(cx, "the content security policy does not allow WebAssembly");
         return Err(Error::JSFailed);
     }
-    Ok(bytes)
+    Ok(())
 }
 
 /// Compiles the bytes of a buffer source off the script's thread. The promise is resolved by a
@@ -84,9 +77,23 @@ pub(crate) fn compile_to_promise(
     bytes: &ArrayBufferViewOrArrayBuffer,
     then: impl FnOnce(&mut JSContext, &Promise, wasm::Module) + Send + 'static,
 ) -> Fallible<RootedPromise> {
-    let bytes = allowed_bytes(cx, global, bytes)?;
+    // Copied first: what is compiled is what the buffer held at the call.
+    let bytes = get_buffer_source_copy(bytes.into());
     let promise = Promise::new(cx, global);
-    let trusted = TrustedPromise::new(&promise);
+    compile_into(cx, global, bytes, &promise, then)?;
+    Ok(promise)
+}
+
+/// [`compile_to_promise`], for bytes and a promise that the caller has.
+pub(crate) fn compile_into(
+    cx: &mut JSContext,
+    global: &GlobalScope,
+    bytes: Vec<u8>,
+    promise: &Promise,
+    then: impl FnOnce(&mut JSContext, &Promise, wasm::Module) + Send + 'static,
+) -> Fallible<()> {
+    check_allowed(cx, global)?;
+    let trusted = TrustedPromise::new(promise);
     let source = global.task_manager().networking_task_source().to_sendable();
     let canceller = source.canceller.clone();
     wasm::compile_off_thread(
@@ -107,7 +114,7 @@ pub(crate) fn compile_to_promise(
             }));
         },
     );
-    Ok(promise)
+    Ok(())
 }
 
 fn kind(kind: wasm::Kind) -> ImportExportKind {
@@ -128,7 +135,8 @@ impl ModuleMethods<crate::DomTypeHolder> for Module {
         proto: Option<HandleObject>,
         bytes: ArrayBufferViewOrArrayBuffer,
     ) -> Fallible<DomRoot<Module>> {
-        let bytes = allowed_bytes(cx, global, &bytes)?;
+        let bytes = get_buffer_source_copy((&bytes).into());
+        check_allowed(cx, global)?;
         // The script waits where it stands, and an interrupt ends the wait.
         let module = wasm::compile(cx, &bytes).map_err(|()| Error::JSFailed)?;
         Ok(Module::new(cx, global, proto, module))

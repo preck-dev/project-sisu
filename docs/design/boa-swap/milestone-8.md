@@ -138,7 +138,7 @@ Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_
 - `new WebAssembly.Module` waits where it stands, and looks at the interrupt flag every 10 ms. Set (the thread is told to end, a worker is terminated, the last handlers of a closed tab have had their time), the wait ends with Boa's interrupt, which no `catch` sees. The flag is looked at before a compile starts, too.
 - A compile that nobody waits for is not started: after an interrupt, and when the global's tasks are cancelled (the page is left, the worker closed). One that has started runs to its end on its thread, within the limits below.
 - The copies of the modules that wait or are compiled are at most 128 MiB for the process; over that, a `RangeError`.
-- There are no streaming forms yet (8-5). They are to compile here.
+- The streaming forms compile here too. They read the whole body first, then check the policy and compile: nothing is compiled while the response still arrives. `tests/boa/wasm-compile/run.py` holds what they refuse.
 
 **Limits** (`wasm/cost.rs`). Before Cranelift sees a module, each function is read once. What makes a compile large is values that differ where branches meet: each is a parameter of that block and is alive beside all the others. Counted are the branches `b` (`br`, `br_if`, `if`, each target of a `br_table`), the values `v` (the locals that are written and the most on the operand stack), the blocks `n` and the bytes `s`. The estimate of one function, in bytes, is
 
