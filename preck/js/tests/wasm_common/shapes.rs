@@ -139,6 +139,23 @@ fn thousand(count: usize, piece: &[u8]) -> Vec<u8> {
         .build()
 }
 
+/// `functions` exported functions, each of which calls an import that takes and gives `values`
+/// values `count` times: the code of each stays until all are compiled.
+fn calls(functions: usize, count: usize, values: usize) -> Vec<u8> {
+    let params = vec![I32; values];
+    let body = [
+        local(GET, 0).repeat(values),
+        CALL.repeat(count),
+        vec![DROP; values],
+    ]
+    .concat();
+    let mut module = Builder::default().import("g", &params, &params);
+    for index in 0..functions {
+        module = module.function(&format!("f{index}"), &[I32], &[], &body);
+    }
+    module.build()
+}
+
 fn vector(items: &[Vec<u8>]) -> Vec<u8> {
     [number(items.len()), items.concat()].concat()
 }
@@ -368,7 +385,17 @@ pub enum Expected {
 pub use Expected::{AtTheLimit, Quick, Refused};
 
 /// The shapes, and what becomes of each.
-pub const SHAPES: [(&str, Expected); 52] = [
+pub const SHAPES: [(&str, Expected); 56] = [
+    ("12 functions of 267 calls of 1,000 values", AtTheLimit),
+    ("24 functions of 267 calls of 1,000 values", Refused),
+    (
+        "20,000 exported functions of one call of 100 values",
+        AtTheLimit,
+    ),
+    (
+        "48,000 exported functions of one call of 100 values",
+        Refused,
+    ),
     ("one long body", Quick),
     ("49,999 locals live at once", Quick),
     ("100,000 nested blocks", Quick),
@@ -430,6 +457,10 @@ pub const SHAPES: [(&str, Expected); 52] = [
 /// bytes, and on locals 50,000 with the parameters.
 pub fn shape(what: &str) -> Vec<u8> {
     match what {
+        "12 functions of 267 calls of 1,000 values" => calls(12, 267, 1_000),
+        "24 functions of 267 calls of 1,000 values" => calls(24, 267, 1_000),
+        "20,000 exported functions of one call of 100 values" => calls(20_000, 1, 100),
+        "48,000 exported functions of one call of 100 values" => calls(48_000, 1, 100),
         "one long body" => one(0, &sums(7_654_300)),
         "49,999 locals live at once" => one(49_999, &many_locals(49_999)),
         "100,000 nested blocks" => one(0, &nested_blocks(100_000)),

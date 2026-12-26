@@ -17,6 +17,9 @@
 //! trampolines for each function type and each function that can be reached from outside, one
 //! function that starts an instance, and images of memories and tables.
 //!
+//! What a function's compiled code leaves behind until the whole module is compiled counts as
+//! kept too.
+//!
 //! The factors are fitted to figures measured with shapes that are slow to compile. It is an
 //! estimate: a shape that nobody has found may pass it.
 
@@ -48,9 +51,13 @@ const ORDINARY: u64 = 128 << 10;
 /// small it is.
 const FUNCTIONS: u32 = 50_000;
 
-/// The most that may be estimated to stay until the whole module is compiled: the trampolines,
-/// and the images of memories and tables.
+/// The most that may be estimated to stay until the whole module is compiled: the compiled code
+/// of the functions, the trampolines, and the images of memories and tables.
 const KEPT: u64 = 256 << 20;
+
+/// The part of what a function's operators are estimated to take that stays when the function is
+/// done, as its code and what is kept with it: one in this many.
+const CODE_PART: u64 = 32;
 
 /// What a trampoline is estimated to leave behind: by itself, and for each of its values.
 const TRAMPOLINE: u64 = 6_000;
@@ -350,7 +357,7 @@ struct Outside {
     elements_in_code: bool,
     /// The estimate for the function that starts an instance.
     startup: u64,
-    /// The estimate for what stays of the trampolines and the memories' images.
+    /// The estimate for what stays of compiled code, trampolines and memories' images.
     kept: u64,
 }
 
@@ -627,12 +634,14 @@ pub(super) fn check(bytes: &[u8]) -> Result<(), Refusal> {
         let counted = count(&mut function, ty, &body).map_err(invalid)?;
         allocations = function.into_allocations();
         functions += 1;
+        outside.kept = outside.kept.saturating_add(counted.operators / CODE_PART);
         module = module.saturating_add(counted.all());
         branches = branches.saturating_add(counted.meeting().saturating_sub(ORDINARY));
         if functions > FUNCTIONS ||
             counted.all() > FUNCTION ||
             module.saturating_add(outside.startup) > MODULE ||
-            branches > BRANCHES
+            branches > BRANCHES ||
+            outside.all_kept() > KEPT
         {
             return Err(TOO_COMPLEX);
         }

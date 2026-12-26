@@ -450,7 +450,8 @@ mod tests {
         };
         for name in ["first", "second"] {
             for _ in 0..OWNER_BYTES / MODULE_BYTES {
-                ask(name, MODULE_BYTES);
+                // A little less: the jobs that hold the threads have bytes too.
+                ask(name, MODULE_BYTES - 1024);
             }
         }
         ask("third", 1 << 20);
