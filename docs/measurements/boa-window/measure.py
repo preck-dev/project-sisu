@@ -16,7 +16,7 @@ what they show on SpiderMonkey (docs/measurements/boa-sites.md), named by positi
 
 use     `--check-smooth ADDRESS` with PRECK_SMOOTH_USE_PAGE: when the page had loaded, scrolling, a tab,
         the window's menu, typing into the page's first text field and pressing its menu button. The
-        collector's pauses are read from what the engines print (JS_GC_PROFILE; BOA_GC_LOG, see boa_gc_log.py).
+        collector's pauses are read from what the engines print (JS_GC_PROFILE; BOA_GC_LOG, see gc_log.py).
 memory  one tab on a site, then ten tabs on ten sites (second starts of the program hand it the addresses).
         Memory is counted as `process-split/measure.py` counts it, over all processes.
 

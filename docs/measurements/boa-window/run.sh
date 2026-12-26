@@ -47,9 +47,10 @@ build() {
     if [[ ${engine} == boa ]]; then
         features=(--no-default-features --features window,boa)
         cargo fetch --locked
-        "${python[@]}" "${here}/boa_gc_log.py" on
-        trap '"${python[@]}" "${here}/boa_gc_log.py" off' EXIT
     fi
+    # The collectors' variables reach content processes, and Boa prints its pauses: for this build only.
+    "${python[@]}" "${here}/gc_log.py" on "${engine}"
+    trap "uv run --frozen python '${here}/gc_log.py' off ${engine}" EXIT
     rm -rf "${out}/pgo-${engine}"
     local display=()
     if [[ -z "${exe}" && -z "${DISPLAY:-}" ]]; then
@@ -62,6 +63,8 @@ build() {
     if [[ -n "${exe}" ]]; then
         cp target/release/*.dll "${out}/bin/"
     fi
+    "${python[@]}" "${here}/gc_log.py" off "${engine}"
+    trap - EXIT
 }
 
 measure() {
