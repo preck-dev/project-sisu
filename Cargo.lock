@@ -11635,6 +11635,7 @@ dependencies = [
  "ohos-vsync",
  "ohos-window-manager-sys",
  "ohos-window-sys",
+ "psm",
  "raw-window-handle",
  "rfd",
  "rustls",
