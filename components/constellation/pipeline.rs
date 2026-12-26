@@ -110,7 +110,8 @@ pub struct Pipeline {
     pub children: Vec<BrowsingContextId>,
 
     /// Those of [`Self::children`] whose `<iframe>`s are in the document tree, in insertion order,
-    /// as the page's script thread said. One that was removed since may still be listed.
+    /// as the page's script thread said. What another page finds in this one by `length` and by
+    /// number: HTML's "document-tree child navigables".
     pub document_tree_children: Vec<BrowsingContextId>,
 
     /// The Load Data used to create this pipeline.
@@ -381,15 +382,6 @@ impl Pipeline {
         }
     }
 
-    /// What another page finds in this one by `length` and by number: HTML's "document-tree
-    /// child navigables".
-    pub fn document_tree_children(&self) -> impl Iterator<Item = BrowsingContextId> {
-        self.document_tree_children
-            .iter()
-            .copied()
-            .filter(|id| self.children.contains(id))
-    }
-
     /// Add a new child browsing context.
     pub fn add_child(&mut self, browsing_context_id: BrowsingContextId) {
         self.children.push(browsing_context_id);
@@ -397,6 +389,8 @@ impl Pipeline {
 
     /// Remove a child browsing context.
     pub fn remove_child(&mut self, browsing_context_id: BrowsingContextId) {
+        self.document_tree_children
+            .retain(|id| *id != browsing_context_id);
         match self
             .children
             .iter()
