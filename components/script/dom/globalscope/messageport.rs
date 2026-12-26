@@ -338,7 +338,11 @@ impl MessagePortMethods<crate::DomTypeHolder> for MessagePort {
     /// <https://html.spec.whatwg.org/multipage/#dom-messageport-close>
     fn Close(&self, cx: &mut JSContext) {
         // Set this's [[Detached]] internal slot value to true.
-        self.detached.set(true);
+        // A port that was detached already is closed, or was sent on: it is entangled with
+        // nothing, and what has its number now is not this object.
+        if self.detached.replace(true) {
+            return;
+        }
 
         let global = self.global();
         global.close_message_port(self.message_port_id());

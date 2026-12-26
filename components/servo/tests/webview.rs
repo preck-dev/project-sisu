@@ -2053,6 +2053,22 @@ impl HeldServer {
         }
     }
 
+    /// Answer the requests for `path` that are still open with 204, which leaves the document
+    /// that asked where it is.
+    fn answer_no_content(&self, path: &str) {
+        for (requested, stream) in self.requests.lock().unwrap().iter_mut() {
+            if requested == path &&
+                let Some(mut stream) = stream.take()
+            {
+                // The browser may have given the request up.
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+                );
+            }
+        }
+    }
+
     /// Answer the requests for `path` that are still open.
     fn answer(&self, path: &str, body: &str) {
         for (requested, stream) in self.requests.lock().unwrap().iter_mut() {
@@ -6338,5 +6354,161 @@ fn test_a_new_body_does_not_make_a_stopped_page_load_again() {
     run_script(&servo_test, &webview, NEW_BODY);
     spin_a_while(&servo_test);
     assert_eq!(webview.load_status(), LoadStatus::Stopped);
+    server.close();
+}
+
+/// When a window that waits for `/no-content` is sent to `/next` (issue #1944).
+#[derive(Clone, Copy, PartialEq)]
+enum SentOn {
+    /// In the same script, while the embedder has not said whether `/no-content` may be loaded.
+    BeforeTheEmbedderAnswers,
+    /// While the server has not answered `/no-content`.
+    BeforeTheNoContent,
+    /// Once the 204 has arrived.
+    AfterTheNoContent,
+}
+
+/// A delegate for a page that opens a window: it keeps the window, and can keep back the answer
+/// about one address.
+struct Opener {
+    rendering_context: Rc<dyn RenderingContext>,
+    window: RefCell<Option<WebView>>,
+    /// The path of the address whose answer is kept back.
+    hold: Option<&'static str>,
+    held: RefCell<Option<NavigationRequest>>,
+    /// The paths of the addresses that were asked about.
+    asked: RefCell<Vec<String>>,
+}
+
+impl Opener {
+    fn new(servo_test: &ServoTest, hold: Option<&'static str>) -> Rc<Self> {
+        Rc::new(Self {
+            rendering_context: servo_test.rendering_context.clone(),
+            window: Default::default(),
+            hold,
+            held: Default::default(),
+            asked: Default::default(),
+        })
+    }
+}
+
+impl WebViewDelegate for Opener {
+    fn request_create_new(&self, parent_webview: WebView, request: CreateNewWebViewRequest) {
+        let webview = request
+            .builder(self.rendering_context.clone())
+            .delegate(parent_webview.delegate())
+            .build();
+        self.window.borrow_mut().replace(webview);
+    }
+
+    fn request_navigation(&self, _webview: WebView, request: NavigationRequest) {
+        self.asked.borrow_mut().push(request.url.path().into());
+        if self.hold == Some(request.url.path()) {
+            self.held.borrow_mut().replace(request);
+        } else {
+            request.allow();
+        }
+    }
+}
+
+/// A page opens a window whose address is answered with 204, so that the window stays on its
+/// first empty document, and sends it to another address, which has to load there.
+fn a_window_without_content_is_sent_on(when: SentOn) {
+    let servo_test = ServoTest::new();
+    let slow = HeldServer::new();
+    let (server, url, _) = page_server();
+
+    let delegate = Opener::new(
+        &servo_test,
+        (when == SentOn::BeforeTheEmbedderAnswers).then_some("/no-content"),
+    );
+    let first = url.join("/opener").unwrap();
+    let opener = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(first.clone())
+        .build();
+    wait_for_page(&servo_test, &opener, &first);
+
+    let open = format!("window.w = window.open('{}')", slow.url("/no-content"));
+    let send_on = format!("window.w.location.assign('{}')", slow.url("/next"));
+    if when == SentOn::BeforeTheEmbedderAnswers {
+        run_script(&servo_test, &opener, &format!("{open}; {send_on}"));
+    } else {
+        run_script(&servo_test, &opener, &open);
+        slow.wait_for_requests(&servo_test, "/no-content", 1);
+        if when == SentOn::AfterTheNoContent {
+            slow.answer_no_content("/no-content");
+            let window = delegate.window.borrow().clone().unwrap();
+            spin_for(&servo_test, "the end of the load without content", || {
+                window.pending_load_url().is_none()
+            });
+            spin_a_while(&servo_test);
+        }
+        run_script(&servo_test, &opener, &send_on);
+    }
+
+    slow.wait_for_requests(&servo_test, "/next", 1);
+    // The answers for the address that was given up come late, and change nothing.
+    delegate.held.borrow_mut().take();
+    slow.answer_no_content("/no-content");
+    slow.answer("/next", "<!DOCTYPE html><title>next</title>");
+
+    let window = delegate.window.borrow().clone().unwrap();
+    wait_for_page(&servo_test, &window, &slow.url("/next"));
+    assert_eq!(
+        shown_and_history_length(&servo_test, &window),
+        ("/next".to_owned(), 1.0)
+    );
+
+    // Ensure that the window's WebView is released before the end of the test.
+    delegate.window.borrow_mut().take();
+    server.close();
+}
+
+#[test]
+fn test_a_window_is_sent_on_before_the_embedder_has_answered() {
+    a_window_without_content_is_sent_on(SentOn::BeforeTheEmbedderAnswers);
+}
+
+#[test]
+fn test_a_window_is_sent_on_before_its_204_arrives() {
+    a_window_without_content_is_sent_on(SentOn::BeforeTheNoContent);
+}
+
+#[test]
+fn test_a_window_is_sent_on_after_its_204_has_arrived() {
+    a_window_without_content_is_sent_on(SentOn::AfterTheNoContent);
+}
+
+/// What another page asked for stays: a window's own request does not take the place of one
+/// that its opener made and the embedder has not answered (issue #1944).
+#[test]
+fn test_a_window_does_not_replace_what_its_opener_asked_for() {
+    let servo_test = ServoTest::new();
+    let (server, url, _) = page_server();
+
+    let delegate = Opener::new(&servo_test, Some("/a"));
+    let first = url.join("/opener").unwrap();
+    let opener = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(first.clone())
+        .build();
+    wait_for_page(&servo_test, &opener, &first);
+    run_script(&servo_test, &opener, "window.w = window.open('/window')");
+    let window = delegate.window.borrow().clone().unwrap();
+    wait_for_page(&servo_test, &window, &url.join("/window").unwrap());
+
+    run_script(&servo_test, &opener, "window.w.location.assign('/a')");
+    spin_for(&servo_test, "the question about /a", || {
+        delegate.held.borrow().is_some()
+    });
+    run_script(&servo_test, &window, "location.assign('/b')");
+    spin_a_while(&servo_test);
+    assert!(!delegate.asked.borrow().iter().any(|path| path == "/b"));
+
+    delegate.held.borrow_mut().take().unwrap().allow();
+    wait_for_page(&servo_test, &window, &url.join("/a").unwrap());
+
+    delegate.window.borrow_mut().take();
     server.close();
 }

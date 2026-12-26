@@ -333,8 +333,12 @@ pub fn create_proxy_handler(cx: &mut JSContext, id: PrototypeList::ID, traps: &'
 
 /// Makes the handler of the interface `id` in the current realm, whose objects refuse a realm that may not reach
 /// the window that they are of (`Location`): every object of the interface that is made after it is a proxy.
-pub fn create_window_checked_handler(cx: &mut JSContext, id: PrototypeList::ID) {
-    create_window_checked_handler_object(cx, id as u16);
+pub fn create_window_checked_handler(
+    cx: &mut JSContext,
+    id: PrototypeList::ID,
+    properties: &'static [js::dom::CrossOriginProperty],
+) {
+    create_window_checked_handler_object(cx, id as u16, properties);
 }
 
 /// Makes the global object of a global interface: SpiderMonkey's `create_global_object` and what the generated `Wrap`

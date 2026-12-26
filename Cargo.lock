@@ -1103,7 +1103,7 @@ dependencies = [
 [[package]]
 name = "boa_ast"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=81109a9fdb4b76fffe532b06ec6c6b8ef7badea3#81109a9fdb4b76fffe532b06ec6c6b8ef7badea3"
+source = "git+https://github.com/Preckster/boa?rev=094557b86a95f984d42f415dc075c5243826a2cb#094557b86a95f984d42f415dc075c5243826a2cb"
 dependencies = [
  "bitflags 2.13.2",
  "boa_interner",
@@ -1120,7 +1120,7 @@ dependencies = [
 [[package]]
 name = "boa_engine"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=81109a9fdb4b76fffe532b06ec6c6b8ef7badea3#81109a9fdb4b76fffe532b06ec6c6b8ef7badea3"
+source = "git+https://github.com/Preckster/boa?rev=094557b86a95f984d42f415dc075c5243826a2cb#094557b86a95f984d42f415dc075c5243826a2cb"
 dependencies = [
  "aligned-vec",
  "arrayvec",
@@ -1193,7 +1193,7 @@ dependencies = [
 [[package]]
 name = "boa_gc"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=81109a9fdb4b76fffe532b06ec6c6b8ef7badea3#81109a9fdb4b76fffe532b06ec6c6b8ef7badea3"
+source = "git+https://github.com/Preckster/boa?rev=094557b86a95f984d42f415dc075c5243826a2cb#094557b86a95f984d42f415dc075c5243826a2cb"
 dependencies = [
  "arrayvec",
  "boa_macros",
@@ -1207,7 +1207,7 @@ dependencies = [
 [[package]]
 name = "boa_icu_provider"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=81109a9fdb4b76fffe532b06ec6c6b8ef7badea3#81109a9fdb4b76fffe532b06ec6c6b8ef7badea3"
+source = "git+https://github.com/Preckster/boa?rev=094557b86a95f984d42f415dc075c5243826a2cb#094557b86a95f984d42f415dc075c5243826a2cb"
 dependencies = [
  "icu_calendar",
  "icu_casemap",
@@ -1232,7 +1232,7 @@ dependencies = [
 [[package]]
 name = "boa_interner"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=81109a9fdb4b76fffe532b06ec6c6b8ef7badea3#81109a9fdb4b76fffe532b06ec6c6b8ef7badea3"
+source = "git+https://github.com/Preckster/boa?rev=094557b86a95f984d42f415dc075c5243826a2cb#094557b86a95f984d42f415dc075c5243826a2cb"
 dependencies = [
  "boa_gc",
  "boa_macros",
@@ -1248,7 +1248,7 @@ dependencies = [
 [[package]]
 name = "boa_macros"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=81109a9fdb4b76fffe532b06ec6c6b8ef7badea3#81109a9fdb4b76fffe532b06ec6c6b8ef7badea3"
+source = "git+https://github.com/Preckster/boa?rev=094557b86a95f984d42f415dc075c5243826a2cb#094557b86a95f984d42f415dc075c5243826a2cb"
 dependencies = [
  "cfg-if",
  "cow-utils",
@@ -1261,7 +1261,7 @@ dependencies = [
 [[package]]
 name = "boa_parser"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=81109a9fdb4b76fffe532b06ec6c6b8ef7badea3#81109a9fdb4b76fffe532b06ec6c6b8ef7badea3"
+source = "git+https://github.com/Preckster/boa?rev=094557b86a95f984d42f415dc075c5243826a2cb#094557b86a95f984d42f415dc075c5243826a2cb"
 dependencies = [
  "bitflags 2.13.2",
  "boa_ast",
@@ -1279,7 +1279,7 @@ dependencies = [
 [[package]]
 name = "boa_string"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=81109a9fdb4b76fffe532b06ec6c6b8ef7badea3#81109a9fdb4b76fffe532b06ec6c6b8ef7badea3"
+source = "git+https://github.com/Preckster/boa?rev=094557b86a95f984d42f415dc075c5243826a2cb#094557b86a95f984d42f415dc075c5243826a2cb"
 dependencies = [
  "fast-float2",
  "itoa",
@@ -8378,6 +8378,7 @@ dependencies = [
  "mozjs",
  "servo-jstraceable-derive",
  "stacker",
+ "timezone_provider",
  "wasmparser 0.254.2",
  "wasmtime",
 ]
@@ -9067,7 +9068,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "regress"
 version = "0.12.0"
-source = "git+https://github.com/Preckster/boa?rev=81109a9fdb4b76fffe532b06ec6c6b8ef7badea3#81109a9fdb4b76fffe532b06ec6c6b8ef7badea3"
+source = "git+https://github.com/Preckster/boa?rev=094557b86a95f984d42f415dc075c5243826a2cb#094557b86a95f984d42f415dc075c5243826a2cb"
 dependencies = [
  "memchr",
 ]
@@ -9771,6 +9772,7 @@ dependencies = [
  "http",
  "http-body-util",
  "hyper",
+ "iana-time-zone",
  "image",
  "inventory",
  "ipc-channel",
@@ -11875,7 +11877,7 @@ dependencies = [
 [[package]]
 name = "small_btree"
 version = "0.1.0"
-source = "git+https://github.com/Preckster/boa?rev=81109a9fdb4b76fffe532b06ec6c6b8ef7badea3#81109a9fdb4b76fffe532b06ec6c6b8ef7badea3"
+source = "git+https://github.com/Preckster/boa?rev=094557b86a95f984d42f415dc075c5243826a2cb#094557b86a95f984d42f415dc075c5243826a2cb"
 dependencies = [
  "arrayvec",
 ]
@@ -12443,7 +12445,7 @@ dependencies = [
 [[package]]
 name = "tag_ptr"
 version = "0.1.0"
-source = "git+https://github.com/Preckster/boa?rev=81109a9fdb4b76fffe532b06ec6c6b8ef7badea3#81109a9fdb4b76fffe532b06ec6c6b8ef7badea3"
+source = "git+https://github.com/Preckster/boa?rev=094557b86a95f984d42f415dc075c5243826a2cb#094557b86a95f984d42f415dc075c5243826a2cb"
 
 [[package]]
 name = "tap"

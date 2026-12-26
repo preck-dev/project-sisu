@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     The frames of navigation.html. Asked by message, one navigates another frame of its parent, or the top. -->
+<meta charset="utf-8">
+<script>
+addEventListener("message", ({ data }) => {
+  if (!data.what) return;
+  let tried = "no error", mine = false;
+  try {
+    const target = data.what === "top" ? top : parent[data.index];
+    target.location.replace(data.url);
+  } catch (error) {
+    tried = error.name;
+    mine = error instanceof DOMException;
+  }
+  parent.postMessage({ tried, mine }, "*");
+});
+addEventListener("load", () => parent.postMessage({ ready: location.search || "plain" }, "*"));
+</script>

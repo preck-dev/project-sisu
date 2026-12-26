@@ -170,9 +170,9 @@ use crate::messaging::{CommonScriptMsg, ScriptEventLoopReceiver, ScriptEventLoop
 use crate::realms::enter_auto_realm;
 use crate::runtime::job_queue::MicrotaskRunnable;
 use crate::runtime::script_runtime::{ParentOfWorker, ThreadSafeJSContext};
-use crate::scripting::fetching_options::ScriptFetchOptions;
 #[cfg(feature = "boa")]
-use crate::scripting::fetching_options::{BaseScript, while_running};
+use crate::scripting::fetching_options::BaseScript;
+use crate::scripting::fetching_options::ScriptFetchOptions;
 use crate::scripting::import_map::ImportMap;
 use crate::scripting::module_loading::LoadState;
 #[cfg(feature = "spidermonkey")]
@@ -712,13 +712,18 @@ impl GlobalScope {
                 warn!("Failed to forward service worker update found from globalscope to worker.");
             }
         }
-        let registration_objects = self.registration_map.borrow();
+        // The map is not borrowed while the event is fired: a listener may look a registration up.
+        let Some(registration) = self
+            .registration_map
+            .borrow()
+            .get(&registration_id)
+            .map(|registration| DomRoot::from_ref(&**registration))
+        else {
+            return;
+        };
 
         // Step 8.2. For each registrationObject of registrationObjects,
         // fire an event on registrationObject named updatefound.
-        let Some(registration) = registration_objects.get(&registration_id) else {
-            return;
-        };
         registration
             .upcast::<EventTarget>()
             .fire_event(cx, atom!("updatefound"));
@@ -873,6 +878,20 @@ impl GlobalScope {
         // Fire an event named close at otherPort.
         dom_port.upcast().fire_event(cx, atom!("close"));
 
+        self.finish_disentanglement(port_id);
+    }
+
+    /// Tell the constellation that the disentanglement of `port_id` is done, unless the
+    /// `close` handler has sent the port on: then it is no longer this global's to name.
+    fn finish_disentanglement(&self, port_id: MessagePortId) {
+        let is_still_here = matches!(
+            &*self.message_port_state.borrow(),
+            MessagePortState::Managed(_, message_ports)
+                if message_ports.get(&port_id).is_some_and(|port| !port.pending)
+        );
+        if !is_still_here {
+            return;
+        }
         let res = self.script_to_constellation_chan().send(
             ScriptToConstellationMessage::DisentanglePorts(port_id, None),
         );
@@ -1001,6 +1020,11 @@ impl GlobalScope {
             // because the streams spec seems to disentangle ports that are disentangled already.
             return;
         };
+
+        // The port has been sent on: its entanglement went with it, and is not this global's to end.
+        if !self.is_managing_port(initiator_port) {
+            return;
+        }
 
         // Disentangle initiatorPort and otherPort, so that they are no longer entangled or associated with each other.
         // Note: this is done in part here, and in part at the constellation(if otherPort is in another global).
@@ -1138,12 +1162,7 @@ impl GlobalScope {
                 // Fire an event named close at otherPort.
                 dom_port.upcast().fire_event(cx, atom!("close"));
 
-                let res = self.script_to_constellation_chan().send(
-                    ScriptToConstellationMessage::DisentanglePorts(*port_id, None),
-                );
-                if res.is_err() {
-                    warn!("Sending DisentanglePorts failed");
-                }
+                self.finish_disentanglement(*port_id);
             }
         }
     }
@@ -3113,7 +3132,8 @@ impl GlobalScope {
                 self.api_base_url(),
                 ScriptFetchOptions::default(),
             ));
-            if while_running(script, || js::rust::execute_script(cx, &compiled, rval)).is_err() {
+            compiled.set_host_data(script);
+            if js::rust::execute_script(cx, &compiled, rval).is_err() {
                 let error_info = take_and_report_pending_exception_for_api(cx);
                 return Err(JavaScriptEvaluationError::EvaluationFailure(error_info));
             }

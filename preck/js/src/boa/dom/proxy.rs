@@ -162,7 +162,7 @@ fn set_proxy_data(proxy: &JsObject, held: &JsObject) {
 /// A proxy for `target` with the interface's handler, with the one property that finds the target again.
 pub(super) fn make_proxy(context: &mut Context, target: &JsObject, handler: &JsObject) -> JsObject {
     // An interface that is checked like a window (`Location`) has no `Proxy`.
-    if let Some(object) = window_checked_object(handler, target) {
+    if let Some(object) = window_checked_object(context, handler, target) {
         return object;
     }
     let constructor = context.intrinsics().constructors().proxy().constructor();

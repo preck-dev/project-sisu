@@ -17,6 +17,7 @@ compile_error!(
 );
 
 mod ancestors;
+mod animation_providers;
 mod broadcastchannel;
 mod browsingcontext;
 mod constellation;

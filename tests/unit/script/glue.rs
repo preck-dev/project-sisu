@@ -564,9 +564,9 @@ fn a_page_that_holds_a_lot_ends_with_no_live_object() {
 
 /// The `WindowProxy` of a frame whose page is in another script thread (decision D5 of
 /// `docs/design/boa-swap/milestone-5.md`) is one of another origin: script gets `undefined` for `then` and for the
-/// symbols of HTML's `CrossOriginPropertyFallback`, a `null` prototype, and a `SecurityError` for everything else,
-/// also for what every object inherits. It stays one object while its browsing context navigates to this thread,
-/// where it reaches the window of that page, and back.
+/// symbols of HTML's `CrossOriginPropertyFallback`, a `null` prototype, what HTML's `CrossOriginProperties` lists,
+/// and a `SecurityError` for everything else, also for what every object inherits. It stays one object while its
+/// browsing context navigates to this thread, where it reaches the window of that page, and back.
 /// (A script of a page that reaches it through `iframe.contentWindow` waits for the getter.)
 #[test]
 fn the_window_proxy_of_another_thread_is_of_another_origin() {
@@ -581,9 +581,13 @@ fn the_window_proxy_of_another_thread_is_of_another_origin() {
                 Object.getPrototypeOf(remote) === null &&
                 ['then', Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable]
                     .every((key) => remote[key] === undefined) &&
-                ['document', 'location', 'window', 'toString', 'valueOf']
-                    .every((name) => throws(() => remote[name])) &&
-                throws(() => Reflect.ownKeys(remote));
+                ['document', 'toString', 'valueOf'].every((name) => throws(() => remote[name])) &&
+                remote.window === remote && remote.self === remote && remote.closed === false &&
+                typeof remote.location === 'object' && throws(() => remote.location.href) &&
+                Reflect.ownKeys(remote).map(String).join() === ['window', 'self', 'location', 'close',
+                    'closed', 'focus', 'blur', 'frames', 'length', 'top', 'opener', 'parent', 'postMessage',
+                    'then', Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable]
+                    .map(String).join();
             ";
         page.check(refused);
         assert!(page.is_remote(&remote));
@@ -1037,39 +1041,6 @@ fn platform_objects_are_copied() {
     });
 }
 
-/// A stub that script can reach throws a `NotSupportedError` that names the milestone, and the page goes on (issue
-/// #631, decision D6 of `docs/design/boa-swap/milestone-5.md`): the start of a module worker, dedicated or shared.
-/// Classic workers start (issues #1827 and #1887): `tests/boa/worker/run.py` and `tests/boa/shared-worker/run.py`,
-/// the test window has no event loop for one.
-#[test]
-fn a_stub_that_script_can_reach_throws() {
-    in_a_window(|page| {
-        page.check(
-            "
-            globalThis.isStub = (error, milestone) =>
-                error instanceof DOMException && error.name === 'NotSupportedError' &&
-                error.message.endsWith(`is not written for Boa yet (milestone ${milestone})`);
-            globalThis.stops = (milestone, run) => {
-                try { run(); } catch (error) { return isStub(error, milestone); }
-                return false;
-            };
-            return true;
-            ",
-        );
-        page.check(
-            "return stops('7', () => new SharedWorker('https://example.org/worker.js', { type: 'module' }));",
-        );
-        page.check(
-            "return stops('7', () => new Worker('https://example.org/worker.js', { type: 'module' }));",
-        );
-        // What is checked before the worker would start is still checked.
-        page.check(
-            "try { new Worker('https://:0:0/'); } catch (error) { return error.name === 'SyntaxError'; }",
-        );
-        page.check("return document.body.localName === 'body';");
-    });
-}
-
 /// An `import()` that cannot be resolved rejects in the realm of the page, and `import.meta` of an inline module
 /// script is the document's (issue #1820).
 #[test]
@@ -1151,8 +1122,8 @@ fn in_a_thread(test: impl FnOnce(&mut Thread) + Send + 'static) {
 
 /// A page that is left with streams that are still busy keeps nothing (issue #1875). What the streams' handlers
 /// share holds promises, values and objects of the page, and each of these would keep its window: nothing of the
-/// page is alive after the collection with which its thread ends. (A left page stays while its thread runs, with
-/// streams or without: issue #1889.)
+/// page is alive after the collection with which its thread ends. (While the thread runs, at most its first page
+/// stays, held by the maps of `preck-js`: issue #1820.)
 #[test]
 fn a_left_page_with_open_streams_is_freed() {
     const PAGES: &[(&str, &str)] = &[

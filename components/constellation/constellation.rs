@@ -205,6 +205,7 @@ use webgpu_traits::{WebGPU, WebGPURequest};
 
 use super::embedder::ConstellationToEmbedderMsg;
 use crate::ancestors::{OriginDetails, details_to_tell, list_fits, pages_above};
+use crate::animation_providers::AnimationProviders;
 use crate::broadcastchannel::BroadcastChannels;
 use crate::browsingcontext::{
     BrowsingContext, FullyActiveBrowsingContextsIterator, NewBrowsingContextInfo,
@@ -224,7 +225,7 @@ use crate::media_processes::{MediaProcessSetup, MediaProcesses, web_view_of_page
 use crate::orphaned_ports::OrphanedPorts;
 use crate::pipeline::{Pipeline, TabPage};
 use crate::port_backlog::{MOST_SHARED_IN_ONE_MESSAGE, PortBacklog, PortSender, what_goes_after};
-use crate::port_transfer::{Asker, MessagePortInfo, TransferState};
+use crate::port_transfer::{Asker, MessagePortInfo, TransferState, may_disentangle};
 use crate::private_session::{NewPrivateSessionThreads, PrivateSessionThreads};
 #[cfg(feature = "multiprocess")]
 use crate::redirect::{Redirected, follow_redirect, redirected_load};
@@ -270,6 +271,23 @@ struct AskedFrameLoad {
     /// place of, and the redirect.
     #[cfg(feature = "multiprocess")]
     redirected: Option<(PipelineId, PendingRedirect)>,
+}
+
+/// The process of `record` is about to be sent a message that carries `port`: it holds the port
+/// from now on, and may post to its other end (check 65).
+#[cfg(feature = "multiprocess")]
+fn hand_port_to(
+    message_ports: &FxHashMap<MessagePortId, MessagePortInfo>,
+    record: &preck_broker::ProcessRecord,
+    port: MessagePortId,
+) {
+    record.hand_port(port);
+    if let Some(other) = message_ports
+        .get(&port)
+        .and_then(|info| info.entangled_with)
+    {
+        record.hand_other_end(port, other);
+    }
 }
 
 /// Send the messages that did not go with the transfer of `port_id`, as ones that came after it,
@@ -357,7 +375,6 @@ impl Drop for BrowsingContextGroup {
 
 struct WorkerAnimationFrameProvider {
     webview_id: WebViewId,
-    pipeline_id: PipelineId,
     sender: GenericSender<WorkerAnimationFrameTick>,
     tick_pending: bool,
 }
@@ -637,7 +654,7 @@ pub struct Constellation<STF, SWF> {
     /// for more details.)
     pipelines: FxHashMap<PipelineId, Pipeline>,
 
-    worker_animation_frame_providers: FxHashMap<WorkerId, WorkerAnimationFrameProvider>,
+    worker_animation_frame_providers: AnimationProviders<WorkerAnimationFrameProvider>,
 
     /// The set of all the browsing contexts in the browser.
     browsing_contexts: FxHashMap<BrowsingContextId, BrowsingContext>,
@@ -2430,11 +2447,7 @@ where
                 succeeded,
                 failed,
             ) => {
-                self.handle_message_port_transfer_completed(
-                    router_id,
-                    succeeded,
-                    source_pipeline_id,
-                );
+                self.handle_message_port_transfer_completed(router_id, succeeded);
                 self.handle_message_port_transfer_failed(router_id, failed, source_pipeline_id);
             },
             ScriptToConstellationMessage::RerouteMessagePort(port_id, task) => {
@@ -2601,9 +2614,8 @@ where
                 worker_id,
                 sender,
             ),
-            ScriptToConstellationMessage::UnregisterWorkerAnimationFrameProvider(worker_id) => {
-                self.handle_unregister_worker_animation_frame_provider(worker_id)
-            },
+            ScriptToConstellationMessage::UnregisterWorkerAnimationFrameProvider(worker_id) => self
+                .handle_unregister_worker_animation_frame_provider(source_pipeline_id, worker_id),
             ScriptToConstellationMessage::ChangeWorkerAnimationFrameProviderState(
                 worker_id,
                 active,
@@ -3240,9 +3252,9 @@ where
         // The manager's process holds the port that the page gives the worker (check 65).
         #[cfg(feature = "multiprocess")]
         if let Some(channels) = self.shared_worker_channels.get(&key) {
-            request
-                .port
-                .for_each_port(&mut |port| channels.admitted.record.hand_port(port));
+            request.port.for_each_port(&mut |port| {
+                hand_port_to(&self.message_ports, &channels.admitted.record, port)
+            });
         }
         let failure_reply = request.reply.clone();
         let port_id = *request.port.message_port_id();
@@ -3639,18 +3651,34 @@ where
     }
 
     /// Say that an answer about a transfer is not taken: its router was not sent the port's
-    /// messages, as far as the port's record says.
-    fn refuse_port_transfer_result(&self, source_pipeline_id: PipelineId, port_id: MessagePortId) {
+    /// messages. It counts against the process that was given the router's namespace, which
+    /// for a shared worker is not that of the page the message names.
+    fn refuse_port_transfer_result(&self, router_id: MessagePortRouterId, port_id: MessagePortId) {
         #[cfg(feature = "multiprocess")]
-        if let Some(event_loop) = self.event_loop_of_sender(source_pipeline_id) &&
-            let Some(record) = event_loop.process_record()
+        if let Some(record) = self
+            .process_records()
+            .find(|record| record.was_given_namespace(router_id.namespace_id))
         {
-            return crate::port_transfer::refuse_answer(record, port_id);
+            return crate::port_transfer::refuse_answer(&record, port_id);
         }
         warn!(
-            "MessagePortTransferResult from {source_pipeline_id:?} not taken for {port_id:?}, \
-             which it was not sent"
+            "MessagePortTransferResult of {router_id:?} not taken for {port_id:?}, which it was \
+             not sent"
         );
+    }
+
+    /// The records of the processes of pages and of shared workers.
+    #[cfg(feature = "multiprocess")]
+    fn process_records(&self) -> impl Iterator<Item = Arc<preck_broker::ProcessRecord>> {
+        let pages = self
+            .event_loops()
+            .into_iter()
+            .filter_map(|event_loop| event_loop.process_record().cloned());
+        let managers = self
+            .shared_worker_channels
+            .values()
+            .map(|channels| channels.admitted.record.clone());
+        pages.chain(managers)
     }
 
     #[servo_tracing::instrument(skip_all)]
@@ -3658,13 +3686,12 @@ where
         &mut self,
         router_id: MessagePortRouterId,
         ports: Vec<MessagePortId>,
-        source_pipeline_id: PipelineId,
     ) {
         for port_id in ports.into_iter() {
             if let Some(info) = self.message_ports.get(&port_id) &&
                 !info.state.may_answer(router_id)
             {
-                self.refuse_port_transfer_result(source_pipeline_id, port_id);
+                self.refuse_port_transfer_result(router_id, port_id);
                 continue;
             }
             let mut entry = match self.message_ports.entry(port_id) {
@@ -3712,7 +3739,7 @@ where
             if let Some(info) = self.message_ports.get(&port_id) &&
                 !info.state.may_answer(router_id)
             {
-                self.refuse_port_transfer_result(source_pipeline_id, port_id);
+                self.refuse_port_transfer_result(router_id, port_id);
                 continue;
             }
             let Some(entry) = self.message_ports.remove(&port_id) else {
@@ -3812,17 +3839,11 @@ where
             if ports.is_empty() {
                 return;
             }
-            let pages = self
-                .event_loops()
-                .into_iter()
-                .filter_map(|event_loop| event_loop.process_record().cloned());
-            let managers = self
-                .shared_worker_channels
-                .values()
-                .map(|channels| channels.admitted.record.clone());
-            for record in pages.chain(managers) {
+            for record in self.process_records() {
                 if record.may_name_as_its_own(router.namespace_id) {
-                    ports.iter().for_each(|port| record.hand_port(*port));
+                    ports
+                        .iter()
+                        .for_each(|port| hand_port_to(&self.message_ports, &record, *port));
                 }
             }
         }
@@ -4217,13 +4238,19 @@ where
         // Note: If `port2` is some, then this is the first message
         // and `port1` is the initiatorPort, `port2` is the otherPort.
         // We can immediately remove the initiator.
-        let _ = self.message_ports.remove(&port1);
+        let initiator = self.message_ports.remove(&port1);
 
         // Note: the none case is when otherPort sent this message
         // in response to completing its own local disentanglement.
         let Some(port2) = port2 else {
             return;
         };
+
+        // The sender holds `port1` (check 65) and may name any port as the other one: only
+        // the port that is entangled with `port1` is its to disentangle.
+        if !may_disentangle(initiator.as_ref(), port2) {
+            return warn!("Constellation asked to disentangle {port2:?} from a port not its own");
+        }
 
         // Start disentanglement of the other port.
         if let Some(info) = self.message_ports.get_mut(&port2) {
@@ -7071,47 +7098,48 @@ where
         debug!(
             "Registering worker animation frame provider: worker={worker_id:?}, pipeline={pipeline_id:?}---->",
         );
-        self.worker_animation_frame_providers.insert(
-            worker_id,
-            WorkerAnimationFrameProvider {
-                webview_id,
-                pipeline_id,
-                sender,
-                tick_pending: false,
-            },
-        );
+        let provider = WorkerAnimationFrameProvider {
+            webview_id,
+            sender,
+            tick_pending: false,
+        };
+        if !self
+            .worker_animation_frame_providers
+            .register(worker_id, pipeline_id, provider)
+        {
+            warn!("{pipeline_id:?} registered a worker of another page: {worker_id:?}");
+        }
     }
 
-    fn handle_unregister_worker_animation_frame_provider(&mut self, worker_id: WorkerId) {
-        let Some(provider) = self.worker_animation_frame_providers.remove(&worker_id) else {
+    fn handle_unregister_worker_animation_frame_provider(
+        &mut self,
+        pipeline_id: PipelineId,
+        worker_id: WorkerId,
+    ) {
+        if self
+            .worker_animation_frame_providers
+            .unregister(worker_id, pipeline_id)
+            .is_none()
+        {
             return;
-        };
+        }
 
         debug!(
-            "Unregistering worker animation frame provider: worker={worker_id:?}, pipeline={:?}",
-            provider.pipeline_id,
+            "Unregistering worker animation frame provider: worker={worker_id:?}, pipeline={pipeline_id:?}",
         );
-        if let Some(pipeline) = self.pipelines.get_mut(&provider.pipeline_id) {
+        if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
             pipeline.worker_callbacks_active.remove(&worker_id);
         }
-        self.send_animation_frame_callbacks_state_if_changed(provider.pipeline_id);
+        self.send_animation_frame_callbacks_state_if_changed(pipeline_id);
     }
 
     fn remove_worker_animation_frame_providers_for_pipeline(&mut self, pipeline_id: PipelineId) {
         let worker_ids = self
             .worker_animation_frame_providers
-            .iter()
-            .filter_map(|(worker_id, provider)| {
-                (provider.pipeline_id == pipeline_id).then_some(*worker_id)
-            })
-            .collect::<Vec<_>>();
+            .remove_page(pipeline_id);
 
         if worker_ids.is_empty() {
             return;
-        }
-
-        for worker_id in &worker_ids {
-            self.worker_animation_frame_providers.remove(worker_id);
         }
 
         if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
@@ -7131,22 +7159,26 @@ where
         worker_id: WorkerId,
         active: bool,
     ) {
-        let Some(provider) = self.worker_animation_frame_providers.get_mut(&worker_id) else {
-            return;
-        };
-        let provider_pipeline_id = provider.pipeline_id;
-        let provider_webview_id = provider.webview_id;
-        if provider_pipeline_id != pipeline_id {
+        if self
+            .worker_animation_frame_providers
+            .page_of(worker_id)
+            .is_some_and(|registered_by| registered_by != pipeline_id)
+        {
             warn!("Worker animation frame state arrived for an unexpected pipeline --->");
             return;
         }
+        let Some(provider) = self.worker_animation_frame_providers.get_mut(worker_id) else {
+            return;
+        };
+        let provider_webview_id = provider.webview_id;
         let tick_was_pending = std::mem::take(&mut provider.tick_pending);
 
         if !self.pipelines.contains_key(&pipeline_id) {
             debug!(
                 "Removing worker animation frame provider for closed pipeline: worker={worker_id:?}, pipeline={pipeline_id:?}",
             );
-            self.worker_animation_frame_providers.remove(&worker_id);
+            self.worker_animation_frame_providers
+                .unregister(worker_id, pipeline_id);
             return;
         }
 
@@ -7177,7 +7209,7 @@ where
     fn deliver_rendering_opportunity_to_worker(&mut self, worker_id: WorkerId) {
         let mut send_failed = false;
         {
-            let Some(provider) = self.worker_animation_frame_providers.get_mut(&worker_id) else {
+            let Some(provider) = self.worker_animation_frame_providers.get_mut(worker_id) else {
                 return;
             };
             if provider.tick_pending {
@@ -7192,8 +7224,10 @@ where
             }
         }
 
-        if send_failed {
-            self.handle_unregister_worker_animation_frame_provider(worker_id);
+        if send_failed &&
+            let Some(pipeline_id) = self.worker_animation_frame_providers.page_of(worker_id)
+        {
+            self.handle_unregister_worker_animation_frame_provider(pipeline_id, worker_id);
         }
     }
 
@@ -7228,7 +7262,7 @@ where
         // Step 6.1.2 runs on the worker event loop; constellation only sends
         // tick messages for workers active on this refresh tick.
         for worker_id in animating_workers {
-            let Some(provider) = self.worker_animation_frame_providers.get(&worker_id) else {
+            let Some(provider) = self.worker_animation_frame_providers.get(worker_id) else {
                 error!(
                     "No animation frame provider found for active worker: worker={worker_id:?}, webviews={webview_ids:?}",
                 );
@@ -7317,13 +7351,16 @@ where
             target_snapshot_params,
             asked_by,
         };
+        // A newer request takes the place of one that the embedder has not answered yet, by the
+        // same rule as for a page that is on its way (issue #1944). The answer to the older one
+        // is then not taken.
         match self.pending_approval_navigations.entry(source_id) {
-            Entry::Occupied(mut entry) if asked_by == LoadAskedBy::Person => {
+            Entry::Occupied(mut entry) if asked_by.may_replace(entry.get().asked_by) => {
                 entry.insert(navigation);
             },
             Entry::Occupied(_) => {
                 return warn!(
-                    "{}: Tried to schedule a navigation while one is already pending",
+                    "{}: Tried to schedule a navigation while another's is pending",
                     source_id
                 );
             },
@@ -9855,7 +9892,7 @@ where
             let Some(pipeline) = self.pipelines.get(&pipeline_id) &&
             let Some(record) = pipeline.event_loop.process_record()
         {
-            data.for_each_port(&mut |port| record.hand_port(port));
+            data.for_each_port(&mut |port| hand_port_to(&self.message_ports, record, port));
         }
         self.send_message_to_pipeline(pipeline_id, msg, "PostMessage to closed pipeline");
     }
