@@ -1516,6 +1516,12 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x1024x24" target/debug/preck-shell --check-private-look --size 600x700 --screenshot "$RUNNER_TEMP/preck-boa-private-look.png" 2>&1 | tee "$log"
           grep -q 'preck-shell: the check passed' "$log"
 
+      # Issue #1890: a module is compiled off the page's thread, and the page goes on meanwhile.
+      - name: WebAssembly is compiled off the page's thread on the Boa build (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/wasm-compile/run.py target/debug/servoshell
+
       # Issue #627 (milestone 5, D7): console/, the timers, dom/events/ and dom/nodes/ of the web platform tests, run
       # through WebDriver by the program that the build step made. tests/boa/wpt/failures/ lists what fails; the
       # step fails on a new failure, a new crash, a listed line that passes and a run that did not end (docs/checks.md,

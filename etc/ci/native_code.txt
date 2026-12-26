@@ -25,10 +25,10 @@ libsqlite3-sys | compiled | window servoshell boa | SQLite (C).
 libz-sys | compiled | window/windows servoshell/windows boa/windows | zlib (C), for ANGLE's DLL. What else needs zlib takes zlib-rs, which is Rust.
 mozangle | compiled | window servoshell boa | ANGLE (C++): the translator of WebGL shaders and, on Windows, the two DLLs.
 mozjs_sys | compiled | window servoshell | SpiderMonkey (C++), with ICU and what else is in its source tree.
+psm | compiled | servoshell/linux boa | One small file of assembly that reads and switches the stack, for servoshell's crash handler and, on Boa, for `stacker`.
 tikv-jemalloc-sys | compiled | servoshell/linux boa/linux | jemalloc (C), the allocator of servoshell on Linux.
 
 # With Boa only.
-psm | compiled | boa | One small file of assembly that reads and switches the stack, for `stacker`.
 stacker | compiled | boa | One small file of C on Windows, which reads the limits of the stack. Used by Boa's syntax tree.
 wasmtime | compiled | boa | One function of C on Linux (which unwinder is linked). On Windows its build script compiles nothing.
 

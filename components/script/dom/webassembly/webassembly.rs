@@ -16,14 +16,38 @@ use crate::dom::bindings::codegen::Bindings::WebAssemblyBinding::{
 };
 use crate::dom::bindings::codegen::UnionTypes::ArrayBufferViewOrArrayBuffer;
 use crate::dom::bindings::error::{Error, Fallible};
-use crate::dom::bindings::root::{Dom, DomRoot};
+use crate::dom::bindings::reflector::DomGlobal;
+use crate::dom::bindings::root::Dom;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::instance::Instance;
 use crate::dom::module::{self, Module};
 use crate::dom::promise::{Promise, RootedPromise};
+use crate::dom::streaming::{self, Wanted};
 
 /// <https://webassembly.github.io/spec/js-api/#webassembly-namespace>
 pub(crate) struct WebAssembly;
+
+/// The promise of an instance of the module that `slot` holds once `compiled` is resolved.
+fn instantiate_compiled(
+    cx: &mut JSContext,
+    global: &GlobalScope,
+    compiled: &Promise,
+    slot: wasm::Compiled,
+    imports: Option<*mut JSObject>,
+) -> Fallible<RootedPromise> {
+    let instantiated = wasm::instantiate_after(
+        cx,
+        compiled.promise_obj().get(),
+        slot,
+        imports,
+        instantiated_source,
+    )
+    .map_err(|()| Error::JSFailed)?;
+    rooted!(&in(cx) let instantiated = js::jsval::ObjectValue(instantiated));
+    let promise = Promise::new(cx, global);
+    promise.resolve(cx, instantiated.handle());
+    Ok(promise)
+}
 
 /// What `instantiate(bytes, …)` resolves with, made in the job that has read the imports.
 fn instantiated_source(
@@ -60,11 +84,10 @@ impl WebAssemblyMethods<crate::DomTypeHolder> for WebAssembly {
         global: &GlobalScope,
         bytes: ArrayBufferViewOrArrayBuffer,
     ) -> Fallible<RootedPromise> {
-        let compiled = module::compile(cx, global, &bytes)?;
-        let module: DomRoot<Module> = Module::new(cx, global, None, compiled);
-        let promise = Promise::new(cx, global);
-        promise.resolve_native(cx, &module);
-        Ok(promise)
+        module::compile_to_promise(cx, global, &bytes, |cx, promise, compiled| {
+            let module = Module::new(cx, &promise.global(), None, compiled);
+            promise.resolve_native(cx, &module);
+        })
     }
 
     /// <https://webassembly.github.io/spec/js-api/#dom-webassembly-instantiate>
@@ -74,13 +97,22 @@ impl WebAssemblyMethods<crate::DomTypeHolder> for WebAssembly {
         bytes: ArrayBufferViewOrArrayBuffer,
         import_object: Option<*mut JSObject>,
     ) -> Fallible<RootedPromise> {
-        let compiled = module::compile(cx, global, &bytes)?;
-        let job = wasm::instantiate_in_a_job(cx, &compiled, import_object, instantiated_source)
-            .map_err(|()| Error::JSFailed)?;
-        rooted!(&in(cx) let job = js::jsval::ObjectValue(job));
-        let promise = Promise::new(cx, global);
-        promise.resolve(cx, job.handle());
-        Ok(promise)
+        // The imports are read once the module is compiled.
+        rooted!(&in(cx) let imports = import_object.unwrap_or(std::ptr::null_mut()));
+        let slot = wasm::Compiled::default();
+        let filled = slot.clone();
+        let compiled =
+            module::compile_to_promise(cx, global, &bytes, move |cx, promise, module| {
+                let _ = filled.set(module);
+                promise.resolve_native(cx, &());
+            })?;
+        instantiate_compiled(
+            cx,
+            global,
+            &compiled,
+            slot,
+            (!imports.get().is_null()).then(|| imports.get()),
+        )
     }
 
     /// <https://webassembly.github.io/spec/js-api/#dom-webassembly-instantiate-moduleobject-importobject>
@@ -96,5 +128,33 @@ impl WebAssemblyMethods<crate::DomTypeHolder> for WebAssembly {
         let promise = Promise::new(cx, global);
         promise.resolve_native(cx, &instance);
         Ok(promise)
+    }
+
+    /// <https://webassembly.github.io/spec/web-api/#dom-webassembly-compilestreaming>
+    fn CompileStreaming(
+        cx: &mut JSContext,
+        global: &GlobalScope,
+        source: &Promise,
+    ) -> RootedPromise {
+        streaming::compile_response(cx, global, source, Wanted::Module)
+    }
+
+    /// <https://webassembly.github.io/spec/web-api/#dom-webassembly-instantiatestreaming>
+    fn InstantiateStreaming(
+        cx: &mut JSContext,
+        global: &GlobalScope,
+        source: &Promise,
+        import_object: Option<*mut JSObject>,
+    ) -> Fallible<RootedPromise> {
+        rooted!(&in(cx) let imports = import_object.unwrap_or(std::ptr::null_mut()));
+        let slot = wasm::Compiled::default();
+        let compiled = streaming::compile_response(cx, global, source, Wanted::Slot(slot.clone()));
+        instantiate_compiled(
+            cx,
+            global,
+            &compiled,
+            slot,
+            (!imports.get().is_null()).then(|| imports.get()),
+        )
     }
 }
