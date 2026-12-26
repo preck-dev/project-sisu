@@ -2,11 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-#[cfg(feature = "boa")]
-use std::cell::RefCell;
-#[cfg(feature = "boa")]
-use std::rc::Rc;
-
 use js::context::JSContext;
 #[cfg(feature = "spidermonkey")]
 use js::jsval::UndefinedValue;
@@ -158,33 +153,15 @@ fn kept_for_a_timer(initiating_script: &BaseScript) -> BaseScript {
     BaseScript::new(base_url, fetch_options)
 }
 
-// Boa has nothing like SpiderMonkey's private value of a script that a function can be asked for, so the classic
-// scripts that are running are listed here. A function that is called after its script has run (a listener, a
-// timer's function, a promise's reaction) therefore has no script: a timer that it sets gets the defaults.
-#[cfg(feature = "boa")]
-thread_local! {
-    static RUNNING_SCRIPTS: RefCell<Vec<Rc<BaseScript>>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Calls `run` with `script` as the script that is running.
-#[cfg(feature = "boa")]
-pub(crate) fn while_running<R>(script: Rc<BaseScript>, run: impl FnOnce() -> R) -> R {
-    struct Leave;
-    impl Drop for Leave {
-        fn drop(&mut self) {
-            RUNNING_SCRIPTS.with_borrow_mut(Vec::pop);
-        }
-    }
-    RUNNING_SCRIPTS.with_borrow_mut(|running| running.push(script));
-    let _leave = Leave;
-    run()
-}
-
 /// <https://html.spec.whatwg.org/multipage/#timer-initialisation-steps>
 #[cfg(feature = "boa")]
-pub(crate) fn active_script_fetch_info(_cx: &mut JSContext) -> Option<BaseScript> {
+pub(crate) fn active_script_fetch_info(cx: &mut JSContext) -> Option<BaseScript> {
     // Step 7. Let initiating script be the active script.
-    RUNNING_SCRIPTS.with_borrow(|running| running.last().map(|script| kept_for_a_timer(script)))
+    let initiating_script = js::modules::active_host_data(cx)?
+        .downcast::<BaseScript>()
+        .ok()?;
+
+    Some(kept_for_a_timer(&initiating_script))
 }
 
 #[cfg(feature = "spidermonkey")]
