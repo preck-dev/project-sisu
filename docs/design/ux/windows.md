@@ -152,7 +152,7 @@ Each is one pull request. 1 to 5 are the second window; 6 to 10 the private one.
 
 ### How a page moves (step 4)
 
-`WebView::move_to_rendering_context` moves a page to another window (not while the graphics device of either is lost and not yet replaced: it then answers `false` and the page stays): **the view moves between painters.** The page's id, its font and image keys and its content process stay as they are, and the page is told nothing but a viewport of another size. The window that it moves to gets a second painter of the same `PainterId`, with its own WebRender: it is given the fonts and images of the first, the page's display lists go with the page, and what is added or removed later is given to both (`components/paint/paint.rs`, `move_webview`).
+`WebView::move_to_rendering_context` moves a page to another window (not while the graphics device of the new place is lost, or either place waits for a new one: it then answers `false` and the page stays): **the view moves between painters.** The page's id, its font and image keys and its content process stay as they are, and the page is told nothing but a viewport of another size. The window that it moves to gets a second painter of the same `PainterId`, with its own WebRender: it is given the fonts and images of the first, the page's display lists go with the page, and what is added or removed later is given to both (`components/paint/paint.rs`, `move_webview`).
 
 **Why not a painter for each tab,** which needs no engine work. A trial on 25 December 2026 made 12 pages of 1280×800 pixels in one process (Linux, a debug build, drawn by the processor). Each page after the first added:
 

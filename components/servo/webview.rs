@@ -354,8 +354,8 @@ impl WebView {
     /// The embedder sets the scale factor and the screen size of the new place, if they differ,
     /// and asks for a picture as after a resize.
     ///
-    /// Says whether it moved: it stays where it is while the graphics device of either place is
-    /// lost and not yet replaced, and the embedder tries again later.
+    /// Says whether it moved: it stays where it is while the graphics device of the new place is
+    /// lost, or either place waits for a new one, and the embedder tries again later.
     pub fn move_to_rendering_context(&self, rendering_context: Rc<dyn RenderingContext>) -> bool {
         let id = self.id();
         let moved = self

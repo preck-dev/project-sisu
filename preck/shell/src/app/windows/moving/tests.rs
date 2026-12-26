@@ -5,6 +5,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::*;
+use crate::group_row::{Entry, Hit};
 use crate::tab_menu::Stop;
 use crate::window_kind::WindowKind;
 
@@ -236,26 +237,124 @@ fn the_menu_names_the_other_windows_and_a_window_with_one_tab_offers_no_new_one(
     assert!(menu.stops().contains(&Stop::MoveToNew));
 }
 
-/// What a press and a drag do in the window: let go out of the row, a tab is asked to leave.
+/// Where the row of a window begins, in the window's coordinates: a private one has its mark
+/// before it.
+fn row_left(app: &App) -> f32 {
+    look::GAP + app.mark_room()
+}
+
+/// The place and width of a tab or a label in the row's coordinates.
+fn placed(app: &App, hit: Hit) -> (f32, f32) {
+    app.strip_now()
+        .items
+        .iter()
+        .find(|placed| match placed.entry {
+            Entry::Tab { index, .. } => hit == Hit::Tab(index),
+            Entry::Label { group, .. } => hit == Hit::Label(group),
+        })
+        .map(|placed| (placed.x, placed.width))
+        .expect("in sight")
+}
+
+/// Presses the left button at `x` of the row, as the row tells it.
+fn press(app: &mut App, x: f32) {
+    let _ = app.update(Message::TabsMoved(Point::new(x, 10.0)));
+    let _ = app.update(Message::TabsPressed);
+}
+
+const BOTH_KINDS: [WindowKind; 2] = [WindowKind::Ordinary, WindowKind::Private];
+
+/// What a press and a drag do in the window: pulled straight down out of the row and let go, a
+/// tab is asked to leave; Escape ends such a drag too.
 #[test]
-fn a_tab_let_go_out_of_the_row_is_asked_to_leave() {
-    for (at, leaves) in [
-        (Point::new(300.0, 300.0), true),
-        (Point::new(300.0, 10.0), false),
-    ] {
-        let mut windows = windows(&["a", "b"], &["c"]);
-        let app = &mut windows.open[0].1;
-        let moving = app.tabs.get(1).expect("the tab").id;
-        app.hold_tab(1, 200.0);
-        app.pointer_at(at);
-        app.let_go_outside();
-        assert!(!app.hand.is_down());
-        match &app.tab_move {
-            Some(moved::Request::Drag { tab, place, .. }) => {
-                assert!(leaves, "{at:?}");
-                assert_eq!((*tab, *place), (moving, 1));
-            },
-            _ => assert!(!leaves, "{at:?}"),
+fn a_tab_pulled_straight_down_is_asked_to_leave() {
+    for kind in BOTH_KINDS {
+        for (y, escape, leaves) in [
+            (300.0, false, true),
+            (300.0, true, false),
+            (11.0, false, false),
+        ] {
+            let mut windows = windows_of([kind; 2], &["a", "b"], &["c"]);
+            let app = &mut windows.open[0].1;
+            let moving = app.tabs.get(1).expect("the tab").id;
+            let (x, width) = placed(app, Hit::Tab(1));
+            let x = x + width / 2.0;
+            press(app, x);
+            let _ = app.update(Message::PointerAt(Point::new(row_left(app) + x, y)));
+            if escape {
+                assert!(app.cancel_drag().is_some(), "{kind:?}");
+            }
+            let _ = app.update(Message::PointerReleased);
+            assert!(!app.hand.is_down());
+            match &app.tab_move {
+                Some(moved::Request::Drag { tab, place, .. }) => {
+                    assert!(leaves, "{kind:?}, {y}, escape: {escape}");
+                    assert_eq!((*tab, *place), (moving, 1));
+                },
+                _ => assert!(!leaves, "{kind:?}, {y}, escape: {escape}"),
+            }
+        }
+    }
+}
+
+/// A press that the pointer hardly moves in is a press (rule TB7), also with the window's own
+/// report of where the pointer is: on a label it folds the group.
+#[test]
+fn a_press_on_a_label_that_jitters_still_folds() {
+    for kind in BOTH_KINDS {
+        for by in [-1.0, 1.0] {
+            let mut windows = windows_of([kind; 2], &["a", "b"], &["c"]);
+            let app = &mut windows.open[0].1;
+            let (group, _) = app.tabs.new_group(0).expect("a group");
+            let (x, width) = placed(app, Hit::Label(group));
+            let x = x + width / 2.0;
+            press(app, x);
+            let _ = app.update(Message::PointerAt(Point::new(row_left(app) + x + by, 10.0)));
+            assert!(!app.hand.is_moving(), "{kind:?} {by}");
+            let _ = app.update(Message::TabsReleased);
+            let _ = app.update(Message::PointerReleased);
+            assert!(
+                app.tabs.group(group).expect("stays").folded,
+                "{kind:?} {by}"
+            );
+            assert!(app.tab_move.is_none());
+        }
+    }
+}
+
+/// A tab that is dropped on another window's row lands at the tab under the pointer, up to
+/// that tab's edges.
+#[test]
+fn a_dropped_tab_lands_where_the_pointer_is() {
+    for kind in BOTH_KINDS {
+        for target in 0..2 {
+            for from_left in [true, false] {
+                let mut windows = windows_of([kind; 2], &["a", "b"], &["c", "d", "e"]);
+                let ids = [windows.open[0].0, windows.open[1].0];
+                let moving = tab(&windows, 0, 0);
+                let onto = &windows.open[1].1;
+                let (x, width) = placed(onto, Hit::Tab(target));
+                let x = row_left(onto) + x + if from_left { 1.0 } else { width - 1.0 };
+                let scale = onto.text_scale;
+                let _ = windows.dropped(
+                    ids[0],
+                    moved::Request::Drag {
+                        tab: moving,
+                        at: Point::new(3000.0 / scale + x, 10.0),
+                        place: 0,
+                        group: None,
+                    },
+                    &[
+                        (ids[0], Some(Point::ORIGIN)),
+                        (ids[1], Some(Point::new(3000.0, 0.0))),
+                    ],
+                );
+                assert_eq!(
+                    addresses(&windows.open[1].1)[target],
+                    "a",
+                    "{kind:?}, tab {target}, from the left: {from_left}"
+                );
+            }
         }
     }
 }

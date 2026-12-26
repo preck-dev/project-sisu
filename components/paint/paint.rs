@@ -918,8 +918,9 @@ impl Paint {
     /// they are and are told nothing but a new viewport size, if the context's differs. The
     /// `WebView` is drawn into `rendering_context` from now on.
     ///
-    /// Says whether it is. It is not moved while the device of either context is lost and not
-    /// yet replaced, when no WebRender can be made or called there.
+    /// Says whether it is. It is not moved into a context whose device is lost, nor while the
+    /// painter of either place waits for a new device, when no WebRender can be made or called
+    /// there. A loss of the old place that has not been noticed yet does not hold it back.
     pub fn move_webview(
         &mut self,
         webview_id: WebViewId,
