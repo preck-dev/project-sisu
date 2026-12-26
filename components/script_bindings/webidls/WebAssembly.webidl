@@ -34,6 +34,9 @@ namespace WebAssembly {
   [NewObject] Promise<Module> compileStreaming(Promise<Response> source);
   [NewObject, Throws] Promise<WebAssemblyInstantiatedSource> instantiateStreaming(
       Promise<Response> source, optional object importObject);
+
+  // `Tag` in the standard: an object that `js::wasm` keeps.
+  [Throws] readonly attribute object JSTag;
 };
 
 enum ImportExportKind {
@@ -130,4 +133,27 @@ interface Global {
   [Throws] constructor(GlobalDescriptor descriptor, optional any v);
   [Throws] any valueOf();
   [Throws] attribute any value;
+};
+
+dictionary TagType {
+  required sequence<ValueType> parameters;
+};
+
+[Exposed=(Window,Worker), Pref="dom_webassembly_boa_enabled"]
+interface Tag {
+  [Throws] constructor(TagType type);
+};
+
+dictionary ExceptionOptions {
+  boolean traceStack = false;
+};
+
+[Exposed=(Window,Worker), Pref="dom_webassembly_boa_enabled"]
+interface Exception {
+  [Throws] constructor(Tag exceptionTag, sequence<any> payload,
+                       optional ExceptionOptions options = {});
+  [Throws] any getArg(Tag exceptionTag, [EnforceRange] unsigned long index);
+  [Throws] boolean is(Tag exceptionTag);
+  // `(DOMString or undefined)` in the standard.
+  readonly attribute any stack;
 };

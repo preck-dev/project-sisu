@@ -399,7 +399,7 @@ pub(super) fn take(state: &State, store: StoreContextMut<'_, Limits>) -> Option<
 impl Left {
     /// What script catches.
     pub(super) fn into_error(self, state: &Gc<State>, context: &mut Context) -> JsError {
-        let error = (|| {
+        let error = (|| -> JsResult<JsError> {
             Ok(match self {
                 Left::Same(error) => error,
                 Left::Value(value) => JsError::from_opaque(value.into_js(state, context)?),
