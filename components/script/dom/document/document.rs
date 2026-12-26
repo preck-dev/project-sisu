@@ -3508,6 +3508,9 @@ impl Document {
         self.interactive_time
             .borrow_mut()
             .set_navigation_start(navigation_start);
+        self.navigation_timing
+            .navigation_start
+            .set(Some(navigation_start));
     }
 
     pub(crate) fn get_interactive_metrics(&self) -> Ref<'_, ProgressiveWebMetrics> {
