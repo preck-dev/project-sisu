@@ -59,6 +59,7 @@ mod responders;
 mod servo;
 mod servo_delegate;
 mod site_data_manager;
+mod time_zone;
 mod unbuilt_gates;
 mod user_content_manager;
 mod webview;
