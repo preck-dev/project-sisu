@@ -140,7 +140,7 @@ fn another_realm_is_refused_a_window_and_a_location_and_nothing_else() {
             set_world_prototype(context, LOCATION_ID, &location_prototype);
             let list_prototype = ObjectInitializer::new(context).build();
             set_world_prototype(context, LIST_ID, &list_prototype);
-            create_window_checked_handler(context, LOCATION_ID);
+            create_window_checked_handler(context, LOCATION_ID, &[]);
             proxy::create_proxy_handler(
                 context,
                 LIST_ID,

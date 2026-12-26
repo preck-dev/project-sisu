@@ -42,7 +42,8 @@ use crate::dom::bindings::codegen::GenericBindings::{
     DOMTokenListBinding::DOMTokenList_Binding::DOMTokenListMethods,
     EventBinding::Event_Binding::EventMethods,
     EventTargetBinding::EventTarget_Binding::EventTargetMethods,
-    HeadersBinding::Headers_Binding::HeadersMethods, NodeBinding::Node_Binding::NodeMethods,
+    HeadersBinding::Headers_Binding::HeadersMethods,
+    LocationBinding::Location_Binding::LocationMethods, NodeBinding::Node_Binding::NodeMethods,
     StorageBinding::Storage_Binding::StorageMethods,
     TestArgumentsBinding::TestArguments_Binding::TestArgumentsMethods,
     TestAttributeExtrasBinding::TestAttributeExtras_Binding::TestAttributeExtrasMethods,
@@ -741,6 +742,23 @@ impl URLMethods<DomTypeHolder> for URL {
     ) -> DomRoot<URL> {
         unused()
     }
+}
+
+impl LocationMethods<DomTypeHolder> for Location {
+    fn Href(&self) -> DOMString {
+        DOMString::from("about:blank")
+    }
+    fn SetHref(&self, url: DOMString) {
+        record(self, format!("href {}", String::from(url)));
+    }
+    fn Replace(&self, url: DOMString) {
+        record(self, format!("replace {}", String::from(url)));
+    }
+}
+
+/// Adds to [`POSTED`] that `object` was called with `what`.
+fn record<T>(object: &T, what: String) {
+    POSTED.with_borrow_mut(|posted| posted.push((object as *const T as usize, what)));
 }
 
 impl WindowMethods<DomTypeHolder> for Window {

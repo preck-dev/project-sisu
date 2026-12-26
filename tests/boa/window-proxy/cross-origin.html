@@ -1,0 +1,120 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     HTML's CrossOriginProperties of a window and a Location (issue #1821), with a frame of another port, whose
+     page runs in this one's thread, and with a frame of another site, whose page does not. -->
+<meta charset="utf-8">
+<body>
+<script>
+function say(name, ok) { console.log("W1821 " + (ok ? "PASS " : "FAIL ") + name); }
+function refused(f) { try { f(); return false; } catch (e) { return e instanceof DOMException && e.name === "SecurityError"; } }
+function attempt(name, f) { try { say(name, f()); } catch (e) { console.log(String(e)); say(name, false); } }
+const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+const mine = f => typeof f === "function" && Object.getPrototypeOf(f) === Function.prototype;
+const fallback = ["then", Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable];
+
+// run.py gives the address of this folder on a second port of 127.0.0.1.
+const otherPort = location.search.slice(1);
+const otherSite = location.origin.replace("127.0.0.1", "localhost") + "/";
+
+function load(element, address) {
+  return new Promise(resolve => {
+    addEventListener("message", function listen(event) {
+      if (event.source !== element.contentWindow) return;
+      removeEventListener("message", listen);
+      resolve(event.data);
+    });
+    if (address) address();
+  });
+}
+
+async function look(label, address, oneThread) {
+  const element = document.createElement("iframe");
+  await load(element, () => {
+    element.src = address + "cross-origin-child.html";
+    document.body.appendChild(element);
+  });
+  const w = element.contentWindow;
+
+  attempt(label + ": the keys of the window", () => same(Reflect.ownKeys(w), [
+    ...(oneThread ? ["0", "1"] : []), "window", "self", "location", "close", "closed", "focus", "blur", "frames",
+    "length", "top", "opener", "parent", "postMessage", ...fallback]) && Object.keys(w).length === (oneThread ? 2 : 0));
+  attempt(label + ": window, self and frames", () => w.window === w && w.self === w && w.frames === w);
+  attempt(label + ": parent and top", () => w.parent === window && w.top === window);
+  attempt(label + ": closed, length and opener", () => w.closed === false && w.length === 2 && w.opener == null);
+  attempt(label + ": close, focus and blur", () => {
+    const found = [w.close, w.focus, w.blur];
+    // A frame cannot be closed.
+    w.focus(); w.blur(); w.close();
+    return found.every(mine) && w.close === found[0] && w.closed === false;
+  });
+  attempt(label + ": attributes are accessors of this realm", () => {
+    const closed = Object.getOwnPropertyDescriptor(w, "closed");
+    const place = Object.getOwnPropertyDescriptor(w, "location");
+    return mine(closed.get) && closed.set === undefined && !closed.enumerable && closed.configurable &&
+      mine(place.get) && mine(place.set);
+  });
+  attempt(label + ": what is readonly is not written", () =>
+    refused(() => { w.closed = 1; }) && refused(() => { w.parent = 1; }) && refused(() => { w.opener = null; }) &&
+    refused(() => { w.postMessage = 1; }) && refused(() => { delete w.close; }) &&
+    refused(() => Object.defineProperty(w, "location", { value: 1 })));
+  attempt(label + ": the rest of the window", () =>
+    refused(() => w.document) && refused(() => w.name) && refused(() => w.navigator) && refused(() => "document" in w) &&
+    refused(() => w[2]) && refused(() => w.nobody) && w.then === undefined && Object.getPrototypeOf(w) === null);
+  if (oneThread) {
+    attempt(label + ": a child frame by index and name", () => {
+      const at = Object.getOwnPropertyDescriptor(w, "0");
+      const named = Object.getOwnPropertyDescriptor(w, "kid");
+      return w[0] === w.kid && at.enumerable && !at.writable && !named.enumerable && !named.writable &&
+        // A frame of another origin than the window's has no name here.
+        refused(() => w.stranger) && w[1] !== w.kid;
+    });
+    await load(element, () => { element.src = address + "cross-origin-child.html?shadow"; });
+    // `length` and the indices count the frame of the shadow tree too, as on SpiderMonkey; only its name is refused.
+    attempt(label + ": a frame in a shadow tree has no name", () =>
+      w.length === 3 && w.kid === w[0] && refused(() => w.shadowed) && refused(() => "shadowed" in w));
+  }
+
+  const there = w.location;
+  attempt(label + ": the keys of the Location", () =>
+    same(Reflect.ownKeys(there), ["href", "replace", ...fallback]) && Object.keys(there).length === 0);
+  attempt(label + ": href and replace of the Location", () => {
+    const href = Object.getOwnPropertyDescriptor(there, "href");
+    return href.get === undefined && mine(href.set) && mine(there.replace) && there.replace === there.replace &&
+      w.location === there;
+  });
+  attempt(label + ": the rest of the Location", () =>
+    refused(() => there.href) && refused(() => there.assign) && refused(() => there.toString) &&
+    refused(() => there.valueOf) && refused(() => { there.hash = "#x"; }) && there.then === undefined &&
+    Object.getPrototypeOf(there) === null);
+
+  // Another script thread's Location does not navigate yet, on SpiderMonkey either.
+  if (oneThread) {
+    for (const [how, go] of [
+      ["location.replace", url => w.location.replace(url)],
+      ["location.href", url => { w.location.href = url; }],
+      ["location", url => { w.location = url; }],
+    ]) {
+      const heard = await load(element, () => go(address + "cross-origin-child.html?" + how));
+      say(label + ": setting " + how + " navigates the frame", heard === "?" + how);
+    }
+  }
+  element.remove();
+}
+
+(async () => {
+  await look("another port", otherPort, true);
+  await look("another site", otherSite, false);
+  attempt("a Location's own default properties", () => {
+    const value = Object.getOwnPropertyDescriptor(location, "valueOf");
+    const primitive = Object.getOwnPropertyDescriptor(location, Symbol.toPrimitive);
+    return value.value === Object.prototype.valueOf && primitive.value === undefined && !value.configurable &&
+      String(location) === location.href;
+  });
+  console.log("W1821 DONE");
+})();
+</script>

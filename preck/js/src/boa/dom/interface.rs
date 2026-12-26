@@ -55,8 +55,8 @@ use boa_engine::object::FunctionObjectBuilder;
 pub use boa_engine::object::JsObject;
 use boa_engine::property::{PropertyDescriptor, PropertyKey};
 use boa_engine::realm::Realm;
-pub use boa_engine::{Context, JsResult, JsValue};
-use boa_engine::{JsNativeError, JsString, JsSymbol};
+pub use boa_engine::{Context, JsResult, JsString, JsValue};
+use boa_engine::{JsNativeError, JsSymbol};
 
 use super::reflector::DomObject;
 use super::world::{
