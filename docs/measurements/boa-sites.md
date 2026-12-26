@@ -210,13 +210,13 @@ Ten sites of the 100 are held up: 22, 35, 38, 56, 57, 61, 64, 82, 90, 92 (61 for
 
 | Cause | Where it stands | Sites |
 | --- | --- | --- |
-| `new Function(…)` run inside `with` crashes the page (below) | no issue yet; the line is unchanged in pin `21beefed` | 61 |
-| The page stops answering after it has loaded | no issue yet, not reduced | 22, 82 |
-| The screenshot of a human-check page times out | no issue yet, not reduced | 38, 57, 64 (and 37 in one visit of two) |
-| The human check's box is broken | [#1920](https://github.com/preck-dev/project-sisu/issues/1920) or a new one, not looked into | 35 |
-| The site's own error page; the console has `not a callable function` and a React error | no issue yet, not reduced | 56 |
-| Rows of offers are missing, in two visits of two; the console does not say why | no issue yet, not looked into | 90 |
-| The posts behind the consent dialogue are missing, in two visits of two; the console names `formatted date cannot be NaN` | [#1919](https://github.com/preck-dev/project-sisu/issues/1919) was mended after the measured commit; not measured again, and the date is not proven to be the cause | 92 |
+| `new Function(…)` run inside `with` crashes the page (below) | [#1986](https://github.com/preck-dev/project-sisu/issues/1986); the line is unchanged in pin `21beefed` | 61 |
+| The page stops answering after it has loaded | [#1987](https://github.com/preck-dev/project-sisu/issues/1987), not reduced | 22, 82 |
+| The screenshot of a human-check page times out | [#1987](https://github.com/preck-dev/project-sisu/issues/1987), not reduced | 38, 57, 64 (and 37 in one visit of two) |
+| The human check's box is broken | [#1988](https://github.com/preck-dev/project-sisu/issues/1988) | 35 |
+| The site's own error page; the console has `not a callable function` and a React error | [#1988](https://github.com/preck-dev/project-sisu/issues/1988), not reduced | 56 |
+| Rows of offers are missing, in two visits of two; the console does not say why | [#1988](https://github.com/preck-dev/project-sisu/issues/1988), not reduced | 90 |
+| The posts behind the consent dialogue are missing, in two visits of two; the console names `formatted date cannot be NaN` | [#1988](https://github.com/preck-dev/project-sisu/issues/1988); [#1919](https://github.com/preck-dev/project-sisu/issues/1919) was mended after the measured commit; not measured again, and the date is not proven to be the cause | 92 |
 
 - **The crash**, smallest script: `with ({}) { new Function("var g = () => 1; return g()")() }`. SpiderMonkey returns 1. On Boa the page dies with `with binding cannot be local`. A `Function` made while a `with` is running is compiled as if its body were inside the `with` (`builtins/function/mod.rs`, `in_with`), and a call of one of its own variables then reaches that `unreachable!`. The same was tried with `eval` and did not fail.
 - **Dates:** 22 and 92, both held up, print `formatted date cannot be NaN`. [#1919](https://github.com/preck-dev/project-sisu/issues/1919) is mended after the measured commit; whether it helps these two was not measured.
