@@ -39,22 +39,20 @@
 //! `Location` stands for after a navigation is its members' own question (`location.rs` of `script`, which asks
 //! for the entry settings object's origin).
 //!
-//! **What another origin gets** is what HTML says of a window it may not reach, without the members:
+//! **What another origin gets** is what HTML says of a window or `Location` it may not reach:
 //! `[[GetPrototypeOf]]` gives `null`, `[[SetPrototypeOf]]` is `SetImmutablePrototype`, `[[IsExtensible]]` gives
-//! `true` and `[[PreventExtensions]]` `false`; `then`, `@@toStringTag`, `@@hasInstance` and
-//! `@@isConcatSpreadable` are `undefined` (`CrossOriginPropertyFallback`). The operations that the host names for
-//! the window ([`set_cross_origin_methods`]: `postMessage`) are read and called. Everything else is a
-//! `SecurityError`.
+//! `true` and `[[PreventExtensions]]` `false`; the members that the host names ([`set_cross_origin_properties`]
+//! for a window, [`create_window_checked_handler`] for a `Location`: HTML's `CrossOriginProperties`) are read,
+//! written and called; a window's child frames are found by index, and by name where the child is of the window's
+//! own origin ([`set_window_named_child_hook`]); `then`, `@@toStringTag`, `@@hasInstance` and
+//! `@@isConcatSpreadable` are `undefined` (`CrossOriginPropertyFallback`). `ownKeys` names these and no other.
+//! Everything else is a `SecurityError`.
 //!
-//! **Such an operation is a function of the realm that asks**, never of the asked one, so that what it converts and
-//! throws is of the asking realm. The window keeps one for each pair of (asking realm, name), so that
+//! **Each such function is a function of the realm that asks**, never of the asked one, so that what it converts
+//! and throws is of the asking realm. The object asked keeps one for each pair of (asking realm, name), so that
 //! `other.postMessage === other.postMessage`; the asking realm is held weakly (a `WeakMap`), so that a window does
-//! not keep alive every page that has asked it. What is kept is the `Window`'s and not the proxy's: after a
-//! navigation the new window makes new ones.
-//!
-//! The other members of HTML's `CrossOriginProperties` (`closed`, `location` and so on), a `Location`'s, the frames
-//! of another origin by index and name, and `ownKeys` stay 6e's. `ownKeys` is to be
-//! `CrossOriginOwnPropertyKeys` (the frame indices, the members, the four fallback keys).
+//! not keep alive every page that has asked it. What is kept for a window is the `Window`'s and not the proxy's:
+//! after a navigation the new window makes new ones.
 //!
 //! **Child frames.** An array index is the name of a child frame, which the host's [`set_window_child_hook`]
 //! gives: `window[0]` is read-only and enumerable, and no index can be set or defined on a window.
@@ -104,11 +102,18 @@ pub(super) struct WindowProxyData {
 pub(super) struct LocationData {
     /// The ordinary wrapper, with the DOM object and the object's own properties.
     wrapper: JsObject,
+    /// What realms of other origins reach.
+    cross_origin: CrossOriginMembers,
 }
 
 /// What a world keeps as the "handler" of an interface whose objects are checked like a window (`Location`).
 #[derive(Trace, Finalize, boa_engine::JsData)]
-struct WindowChecked;
+struct WindowChecked {
+    #[unsafe_ignore_trace]
+    properties: &'static [CrossOriginProperty],
+    /// `%Object.prototype.valueOf%`, taken before script ran in the realm.
+    value_of: JsValue,
+}
 
 /// What an object that stands in front of a window holds.
 pub(super) enum HostWindow {
@@ -142,15 +147,44 @@ fn window_object(target: Option<JsObject>, realm_this: bool) -> JsObject {
 }
 
 /// The `Location` object in front of `wrapper`, if `handler` is that of an interface that is checked like a window.
-pub(super) fn window_checked_object(handler: &JsObject, wrapper: &JsObject) -> Option<JsObject> {
-    handler.is::<WindowChecked>().then(|| {
-        Exotic::object(
-            None,
-            LocationData {
-                wrapper: wrapper.clone(),
+/// The current realm is the wrapper's: what is made here has its prototypes.
+pub(super) fn window_checked_object(
+    ctx: &mut Context,
+    handler: &JsObject,
+    wrapper: &JsObject,
+) -> Option<JsObject> {
+    let (properties, value_of) = {
+        let checked = handler.downcast_ref::<WindowChecked>()?;
+        (checked.properties, checked.value_of.clone())
+    };
+    // HTML's `[[DefaultProperties]]`, so that script cannot make a `Location` a primitive by a way of its own.
+    for (key, value) in [
+        (PropertyKey::from(js_string!("valueOf")), value_of),
+        (
+            PropertyKey::from(JsSymbol::to_primitive()),
+            JsValue::undefined(),
+        ),
+    ] {
+        wrapper.insert_property(
+            key,
+            PropertyDescriptor::builder()
+                .value(value)
+                .writable(false)
+                .enumerable(false)
+                .configurable(false)
+                .build(),
+        );
+    }
+    Some(Exotic::object(
+        None,
+        LocationData {
+            wrapper: wrapper.clone(),
+            cross_origin: CrossOriginMembers {
+                properties,
+                made: JsWeakMap::new(ctx),
             },
-        )
-    })
+        },
+    ))
 }
 
 /// What a realm that `reflect_as_window_global` made has in its host data: its global object and the proxy that
@@ -288,12 +322,32 @@ pub(crate) fn is_window_guarded(object: &JsObject) -> bool {
 
 /// Says that the objects of the interface `proto_id` in the current world are ones that only a realm that may
 /// reach their window may use (`Location`): each that [`wrap`](super::wrap) makes after this is checked as a
-/// window proxy is. Call it before an object of the interface can be wrapped.
+/// window proxy is. `properties` are what a realm of another origin reaches all the same. Call it before an object
+/// of the interface can be wrapped, and before script has run in the realm.
 ///
 /// # Panics
 /// If the realm is not a world.
-pub fn create_window_checked_handler(cx: &mut impl ContextAccess, proto_id: u16) {
-    let handler = JsObject::from_proto_and_data(None::<JsObject>, WindowChecked).upcast();
+pub fn create_window_checked_handler(
+    cx: &mut impl ContextAccess,
+    proto_id: u16,
+    properties: &'static [CrossOriginProperty],
+) {
+    let ctx = cx.boa_context();
+    let value_of = ctx
+        .intrinsics()
+        .constructors()
+        .object()
+        .prototype()
+        .get(js_string!("valueOf"), ctx)
+        .expect("`Object.prototype` of a realm that no script has run in");
+    let handler = JsObject::from_proto_and_data(
+        None::<JsObject>,
+        WindowChecked {
+            properties,
+            value_of,
+        },
+    )
+    .upcast();
     set_world_proxy_handler(cx, proto_id, &handler);
 }
 
@@ -340,35 +394,47 @@ fn reach(object: &JsObject, ctx: &mut Context) -> JsResult<JsObject> {
     }
 }
 
-/// An operation of a window that a realm of another origin may read and call (HTML's `CrossOriginProperties`).
-pub struct CrossOriginMethod {
-    /// The name of the property and of the function.
+/// A member of a window or a `Location` that a realm of another origin reaches (HTML's `CrossOriginProperties`).
+pub struct CrossOriginProperty {
+    /// The name of the property.
     pub name: &'static str,
-    /// The function's `length`.
-    pub length: usize,
-    /// What it runs. It refuses a `this` that is no window, but not one of another origin.
-    pub function: NativeFunctionPointer,
+    /// What it is.
+    pub kind: CrossOriginKind,
 }
 
-/// What the realm of a window's global object keeps for realms of other origins (HTML's
-/// `[[CrossOriginPropertyDescriptorMap]]`).
-#[derive(Trace, Finalize, boa_engine::JsData)]
+/// What a [`CrossOriginProperty`] is. None of its functions refuses a `this` of another origin.
+pub enum CrossOriginKind {
+    /// An operation, with its `length`.
+    Operation {
+        length: usize,
+        function: NativeFunctionPointer,
+    },
+    /// An attribute: the getter and the setter that another origin is given.
+    Attribute {
+        get: Option<NativeFunctionPointer>,
+        set: Option<NativeFunctionPointer>,
+    },
+}
+
+/// What an object keeps for realms of other origins (HTML's `[[CrossOriginPropertyDescriptorMap]]`): a window's in
+/// the realm of its global object, a `Location`'s in itself.
+#[derive(Clone, Trace, Finalize, boa_engine::JsData)]
 struct CrossOriginMembers {
     #[unsafe_ignore_trace]
-    methods: &'static [CrossOriginMethod],
-    /// From the global object of an asking realm to an object, which script never holds, with the functions that
+    properties: &'static [CrossOriginProperty],
+    /// From the global object of an asking realm to an object, which script never holds, with the descriptors that
     /// were made for that realm.
     made: JsWeakMap,
 }
 
-/// Says which operations of the window whose global object is `global` a realm of another origin may call.
+/// Says which members of the window whose global object is `global` a realm of another origin reaches.
 ///
 /// # Panics
 /// If `global` is not the global object of a realm that was made for a DOM object.
-pub fn set_cross_origin_methods(
+pub fn set_cross_origin_properties(
     cx: &mut impl ContextAccess,
     global: HandleObject<'_>,
-    methods: &'static [CrossOriginMethod],
+    properties: &'static [CrossOriginProperty],
 ) {
     let global = std::ptr::NonNull::new(global.get()).expect("the global is not null");
     // SAFETY: the handle holds a live object.
@@ -377,75 +443,205 @@ pub fn set_cross_origin_methods(
     let made = JsWeakMap::new(cx.boa_context());
     realm
         .host_defined_mut()
-        .insert(CrossOriginMembers { methods, made });
+        .insert(CrossOriginMembers { properties, made });
 }
 
-/// The function that the current realm, which may not reach the window of `object`, gets for `key`, if `object` is
-/// a window proxy and `key` names an operation that other origins may call.
-fn cross_origin_method(
+/// The `WeakMap` of what the window whose global object is `global` made for realms of other origins, for a test:
+/// null if [`set_cross_origin_properties`] was not called for it. Script never holds it.
+///
+/// # Panics
+/// If `global` is not the global object of a window.
+pub(super) fn cross_origin_map(global: HandleObject<'_>) -> *mut JSObject {
+    let global = std::ptr::NonNull::new(global.get()).expect("the global is not null");
+    // SAFETY: the handle holds a live object.
+    let global = unsafe { object_from_raw(global) };
+    let realm = own_wrapper_realm(&global).expect("the global object of a window has a realm");
+    let host = realm.host_defined();
+    host.get::<CrossOriginMembers>()
+        .and_then(|members| JsValue::from(members.made.clone()).as_object())
+        .map_or(std::ptr::null_mut(), |map| object_to_raw(&map))
+}
+
+/// What `object`, a window proxy or a `Location`, keeps for other origins.
+fn cross_origin_members(object: &JsObject) -> Option<CrossOriginMembers> {
+    if let Some(data) = object.downcast_ref::<Exotic<LocationData>>() {
+        return Some(data.host().cross_origin.clone());
+    }
+    // Also the window of another script thread, which has no `WindowRealm`.
+    let realm = own_wrapper_realm(&proxied_global(object)?)?;
+    let host = realm.host_defined();
+    host.get::<CrossOriginMembers>().cloned()
+}
+
+/// A function of the current realm for a member of another origin's object.
+fn asking_function(
+    ctx: &mut Context,
+    name: &str,
+    length: usize,
+    function: NativeFunctionPointer,
+) -> JsObject {
+    FunctionObjectBuilder::new(ctx.realm(), NativeFunction::from_fn_ptr(function))
+        .name(JsString::from(name))
+        .length(length)
+        .build()
+        .into()
+}
+
+/// The descriptor that the current realm, which may not reach `object`, gets for `key`, if `key` names a member
+/// that other origins reach.
+fn cross_origin_member(
     object: &JsObject,
     key: &PropertyKey,
     ctx: &mut Context,
-) -> JsResult<Option<JsValue>> {
-    let (Some(HostWindow::Proxy(Some(target))), PropertyKey::String(name)) =
-        (host_window(object), key)
+) -> JsResult<Option<PropertyDescriptor>> {
+    let PropertyKey::String(name) = key else {
+        return Ok(None);
+    };
+    let Some(members) = cross_origin_members(object) else {
+        return Ok(None);
+    };
+    let Some(property) = members
+        .properties
+        .iter()
+        .find(|property| *name == property.name)
     else {
         return Ok(None);
     };
-    // Also the window of another script thread, which has no `WindowRealm`.
-    let Some(realm) = own_wrapper_realm(&target) else {
-        return Ok(None);
-    };
-    let (method, made) = {
-        let host = realm.host_defined();
-        let Some(members) = host.get::<CrossOriginMembers>() else {
-            return Ok(None);
-        };
-        let Some(method) = members.methods.iter().find(|method| *name == method.name) else {
-            return Ok(None);
-        };
-        (method, members.made.clone())
-    };
 
     let asking = ctx.global_object();
-    let functions = match made.get(&asking, ctx)?.as_object() {
-        Some(functions) => functions,
+    let descriptors = match members.made.get(&asking, ctx)?.as_object() {
+        Some(descriptors) => descriptors,
         None => {
-            let functions = JsObject::with_null_proto();
-            made.set(&asking, functions.clone().into(), ctx)?;
-            functions
+            let descriptors = JsObject::with_null_proto();
+            members.made.set(&asking, descriptors.clone().into(), ctx)?;
+            descriptors
         },
     };
-    let found = functions.get(name.clone(), ctx)?;
-    if !found.is_undefined() {
+    if let Some(found) = descriptors.borrow().properties().get(key) {
         return Ok(Some(found));
     }
-    let function =
-        FunctionObjectBuilder::new(ctx.realm(), NativeFunction::from_fn_ptr(method.function))
-            .name(JsString::from(method.name))
-            .length(method.length)
-            .build();
-    functions.create_data_property_or_throw(name.clone(), function.clone(), ctx)?;
-    Ok(Some(function.into()))
+    let builder = PropertyDescriptor::builder()
+        .enumerable(false)
+        .configurable(true);
+    let descriptor = match property.kind {
+        CrossOriginKind::Operation { length, function } => builder
+            .value(asking_function(ctx, property.name, length, function))
+            .writable(false)
+            .build(),
+        CrossOriginKind::Attribute { get, set } => {
+            let get =
+                get.map(|get| asking_function(ctx, &format!("get {}", property.name), 0, get));
+            let set =
+                set.map(|set| asking_function(ctx, &format!("set {}", property.name), 1, set));
+            builder
+                .get(get.map_or_else(JsValue::undefined, JsValue::from))
+                .set(set.map_or_else(JsValue::undefined, JsValue::from))
+                .build()
+        },
+    };
+    descriptors.insert_property(key.clone(), descriptor.clone());
+    Ok(Some(descriptor))
 }
 
-/// What a window of another origin has as its own property `key`: an operation for other origins, or what
-/// [`cross_origin_fallback`] says.
+/// A read-only property whose value is a child's window proxy.
+fn child_descriptor(child: JsValue, enumerable: bool) -> PropertyDescriptor {
+    PropertyDescriptor::builder()
+        .value(child)
+        .writable(false)
+        .enumerable(enumerable)
+        .configurable(true)
+        .build()
+}
+
+/// What a window or `Location` of another origin has as its own property `key`: a child frame by its index, a
+/// member for other origins, a child frame by its name, or what [`cross_origin_fallback`] says.
 fn cross_origin_property(
     object: &JsObject,
     key: &PropertyKey,
-    denied: JsError,
+    denied: &JsError,
     ctx: &mut Context,
 ) -> JsResult<PropertyDescriptor> {
-    let Some(function) = cross_origin_method(object, key, ctx)? else {
-        return cross_origin_fallback(key, denied);
-    };
-    Ok(PropertyDescriptor::builder()
-        .value(function)
-        .writable(false)
-        .enumerable(false)
-        .configurable(true)
-        .build())
+    let window = proxied_global(object);
+    if let (Some(window), Some(index)) = (&window, array_index(key)) {
+        return match child_window(ctx, window, index)? {
+            Some(child) => Ok(child_descriptor(child, true)),
+            None => Err(denied.clone()),
+        };
+    }
+    if let Some(descriptor) = cross_origin_member(object, key, ctx)? {
+        return Ok(descriptor);
+    }
+    if let (Some(window), PropertyKey::String(name)) = (&window, key) &&
+        let Some(child) = named_child_window(ctx, window, name)?
+    {
+        return Ok(child_descriptor(child, false));
+    }
+    cross_origin_fallback(key, denied)
+}
+
+/// HTML's `CrossOriginGet`.
+fn cross_origin_get(
+    object: &JsObject,
+    key: &PropertyKey,
+    receiver: &JsValue,
+    denied: &JsError,
+    ctx: &mut Context,
+) -> JsResult<JsValue> {
+    let descriptor = cross_origin_property(object, key, denied, ctx)?;
+    if let Some(value) = descriptor.value() {
+        return Ok(value.clone());
+    }
+    match descriptor.get().and_then(JsValue::as_object) {
+        Some(getter) => getter.call(receiver, &[], ctx),
+        None => Err(denied.clone()),
+    }
+}
+
+/// HTML's `CrossOriginSet`.
+fn cross_origin_set(
+    object: &JsObject,
+    key: &PropertyKey,
+    value: JsValue,
+    receiver: &JsValue,
+    denied: JsError,
+    ctx: &mut Context,
+) -> JsResult<bool> {
+    let descriptor = cross_origin_property(object, key, &denied, ctx)?;
+    match descriptor.set().and_then(JsValue::as_object) {
+        Some(setter) => setter.call(receiver, &[value], ctx).map(|_| true),
+        None => Err(denied),
+    }
+}
+
+/// HTML's `CrossOriginOwnPropertyKeys`, after a window's child frame indices.
+fn cross_origin_own_keys(object: &JsObject, ctx: &mut Context) -> JsResult<Vec<PropertyKey>> {
+    let mut keys = Vec::new();
+    if let Some(window) = proxied_global(object) {
+        for index in 0..u32::MAX {
+            if child_window(ctx, &window, index)?.is_none() {
+                break;
+            }
+            keys.push(PropertyKey::from(index));
+        }
+    }
+    if let Some(members) = cross_origin_members(object) {
+        keys.extend(
+            members
+                .properties
+                .iter()
+                .map(|property| PropertyKey::from(JsString::from(property.name))),
+        );
+    }
+    keys.push(PropertyKey::from(js_string!("then")));
+    keys.extend(
+        [
+            JsSymbol::to_string_tag(),
+            JsSymbol::has_instance(),
+            JsSymbol::is_concat_spreadable(),
+        ]
+        .map(PropertyKey::from),
+    );
+    Ok(keys)
 }
 
 /// HTML's `CrossOriginPropertyFallback`: whether `key` is one that reads as `undefined` on a window of another
@@ -463,9 +659,9 @@ fn is_cross_origin_fallback(key: &PropertyKey) -> bool {
     }
 }
 
-fn cross_origin_fallback(key: &PropertyKey, denied: JsError) -> JsResult<PropertyDescriptor> {
+fn cross_origin_fallback(key: &PropertyKey, denied: &JsError) -> JsResult<PropertyDescriptor> {
     if !is_cross_origin_fallback(key) {
-        return Err(denied);
+        return Err(denied.clone());
     }
     Ok(PropertyDescriptor::builder()
         .value(JsValue::undefined())
@@ -534,7 +730,7 @@ impl HostExotic for WindowProxyData {
     ) -> JsResult<Option<PropertyDescriptor>> {
         let window = match reach(object, ctx) {
             Ok(window) => window,
-            Err(denied) => return cross_origin_property(object, key, denied, ctx).map(Some),
+            Err(denied) => return cross_origin_property(object, key, &denied, ctx).map(Some),
         };
         let Some(index) = array_index(key) else {
             return host::get_own_property(&window, key, ctx);
@@ -565,7 +761,7 @@ impl HostExotic for WindowProxyData {
     fn has_property(object: &JsObject, key: &PropertyKey, ctx: &mut Context) -> JsResult<bool> {
         let window = match reach(object, ctx) {
             Ok(window) => window,
-            Err(denied) => return cross_origin_property(object, key, denied, ctx).map(|_| true),
+            Err(denied) => return cross_origin_property(object, key, &denied, ctx).map(|_| true),
         };
         if let Some(index) = array_index(key) &&
             child_window(ctx, &window, index)?.is_some()
@@ -583,10 +779,7 @@ impl HostExotic for WindowProxyData {
     ) -> JsResult<JsValue> {
         let window = match reach(object, ctx) {
             Ok(window) => window,
-            Err(denied) => {
-                let found = cross_origin_property(object, key, denied, ctx)?;
-                return Ok(found.value().cloned().unwrap_or_default());
-            },
+            Err(denied) => return cross_origin_get(object, key, &receiver, &denied, ctx),
         };
         if let Some(index) = array_index(key) &&
             let Some(child) = child_window(ctx, &window, index)?
@@ -603,7 +796,12 @@ impl HostExotic for WindowProxyData {
         receiver: JsValue,
         ctx: &mut Context,
     ) -> JsResult<bool> {
-        let window = reach(object, ctx)?;
+        let window = match reach(object, ctx) {
+            Ok(window) => window,
+            Err(denied) => {
+                return cross_origin_set(object, &key, value, &receiver, denied, ctx);
+            },
+        };
         if array_index(&key).is_some() {
             return Ok(false);
         }
@@ -620,7 +818,10 @@ impl HostExotic for WindowProxyData {
 
     /// The indices of the child frames, then the global object's own keys.
     fn own_property_keys(object: &JsObject, ctx: &mut Context) -> JsResult<Vec<PropertyKey>> {
-        let window = reach(object, ctx)?;
+        let window = match reach(object, ctx) {
+            Ok(window) => window,
+            Err(_) => return cross_origin_own_keys(object, ctx),
+        };
         let mut keys = Vec::new();
         for index in 0..u32::MAX {
             if child_window(ctx, &window, index)?.is_none() {
@@ -643,7 +844,7 @@ impl HostExotic for LocationData {
     ) -> JsResult<Option<PropertyDescriptor>> {
         match reach(object, ctx) {
             Ok(wrapper) => host::get_own_property(&wrapper, key, ctx),
-            Err(denied) => cross_origin_fallback(key, denied).map(Some),
+            Err(denied) => cross_origin_property(object, key, &denied, ctx).map(Some),
         }
     }
 
@@ -660,7 +861,7 @@ impl HostExotic for LocationData {
     fn has_property(object: &JsObject, key: &PropertyKey, ctx: &mut Context) -> JsResult<bool> {
         match reach(object, ctx) {
             Ok(wrapper) => host::has_property(&wrapper, key, ctx),
-            Err(denied) => cross_origin_fallback(key, denied).map(|_| true),
+            Err(denied) => cross_origin_property(object, key, &denied, ctx).map(|_| true),
         }
     }
 
@@ -672,7 +873,7 @@ impl HostExotic for LocationData {
     ) -> JsResult<JsValue> {
         match reach(object, ctx) {
             Ok(wrapper) => host::get(&wrapper, key, receiver, ctx),
-            Err(denied) => cross_origin_fallback(key, denied).map(|_| JsValue::undefined()),
+            Err(denied) => cross_origin_get(object, key, &receiver, &denied, ctx),
         }
     }
 
@@ -683,8 +884,10 @@ impl HostExotic for LocationData {
         receiver: JsValue,
         ctx: &mut Context,
     ) -> JsResult<bool> {
-        let wrapper = reach(object, ctx)?;
-        host::set(&wrapper, key, value, receiver, ctx)
+        match reach(object, ctx) {
+            Ok(wrapper) => host::set(&wrapper, key, value, receiver, ctx),
+            Err(denied) => cross_origin_set(object, &key, value, &receiver, denied, ctx),
+        }
     }
 
     fn delete(object: &JsObject, key: &PropertyKey, ctx: &mut Context) -> JsResult<bool> {
@@ -693,8 +896,10 @@ impl HostExotic for LocationData {
     }
 
     fn own_property_keys(object: &JsObject, ctx: &mut Context) -> JsResult<Vec<PropertyKey>> {
-        let wrapper = reach(object, ctx)?;
-        host::own_property_keys(&wrapper, ctx)
+        match reach(object, ctx) {
+            Ok(wrapper) => host::own_property_keys(&wrapper, ctx),
+            Err(_) => cross_origin_own_keys(object, ctx),
+        }
     }
 }
 
@@ -716,6 +921,35 @@ fn child_window(ctx: &mut Context, global: &JsObject, index: u32) -> JsResult<Op
         return Ok(None);
     };
     Ok(hook(ctx, global, index)?
+        .and_then(std::ptr::NonNull::new)
+        // SAFETY: the host gives a live object, and no script has run since.
+        .map(|child| unsafe { object_from_raw(child) }.into()))
+}
+
+/// The host's answer to which child frame of the window whose global object is `target` another origin finds by
+/// `name` (HTML's "document-tree child navigable target name property set"): the object of its `WindowProxy`, or
+/// `None`.
+pub type WindowNamedChildHook =
+    fn(&mut Context, &JsObject, &JsString) -> JsResult<Option<*mut JSObject>>;
+
+thread_local! {
+    static NAMED_CHILD_HOOK: Cell<Option<WindowNamedChildHook>> = const { Cell::new(None) };
+}
+
+/// Sets the host's answer for this thread. Until it is called, no child frame is found by name.
+pub fn set_window_named_child_hook(hook: WindowNamedChildHook) {
+    NAMED_CHILD_HOOK.set(Some(hook));
+}
+
+fn named_child_window(
+    ctx: &mut Context,
+    global: &JsObject,
+    name: &JsString,
+) -> JsResult<Option<JsValue>> {
+    let Some(hook) = NAMED_CHILD_HOOK.get() else {
+        return Ok(None);
+    };
+    Ok(hook(ctx, global, name)?
         .and_then(std::ptr::NonNull::new)
         // SAFETY: the host gives a live object, and no script has run since.
         .map(|child| unsafe { object_from_raw(child) }.into()))

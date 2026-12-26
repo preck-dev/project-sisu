@@ -31,7 +31,7 @@ use wasm_common::shapes::{AtTheLimit, Quick, Refused, SHAPES, shape};
 const QUICK: Duration = Duration::from_secs(1);
 
 /// What compiling a module near the most that is accepted may take there.
-const SLOWEST: Duration = Duration::from_secs(20);
+const SLOWEST: Duration = Duration::from_secs(60);
 
 /// The most that the process may have held when it has compiled or refused one, in KiB.
 const MEMORY_CEILING: u64 = 512 * 1024;

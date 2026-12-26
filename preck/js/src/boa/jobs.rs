@@ -52,7 +52,7 @@ use boa_engine::job::{
 };
 use boa_engine::module::{DynamicImport, Module, ModuleLoader, ModuleRequest, Referrer};
 use boa_engine::object::JsObject;
-use boa_engine::object::builtins::{JsFunction, JsPromise};
+use boa_engine::object::builtins::{JsFunction, JsPromise, JsWeakMap};
 use boa_engine::realm::Realm;
 use boa_engine::vm::ActiveRunnable;
 use boa_engine::{
@@ -430,6 +430,8 @@ pub struct Hooks {
     /// The proxy that the next window's realm is to have again (`js::dom::reuse_window_proxy`).
     #[cfg(target_pointer_width = "64")]
     pub(crate) reused_window_this: RefCell<Option<JsObject>>,
+    /// The time zone that the host chose before the context was made, for `Date`.
+    zone: Option<super::intl::HostZone>,
 }
 
 impl Hooks {
@@ -486,6 +488,14 @@ pub fn unhandled(log: &[Rejection]) -> Vec<String> {
 }
 
 impl HostHooks for Hooks {
+    /// The offset of `Date`, in the zone that the host chose and that `Intl` uses; UTC, as `Intl`, if it chose
+    /// none. Boa's own would read the system's zone files.
+    fn local_timezone_offset_seconds(&self, unix_time_seconds: i64) -> i32 {
+        self.zone
+            .as_ref()
+            .map_or(0, |zone| zone.offset_seconds(unix_time_seconds))
+    }
+
     /// A window proxy and a `Location` are given no private element (HTML's `HostEnsureCanAddPrivateElement`):
     /// their internal methods, and so the check between origins, would not see it.
     fn ensure_can_add_private_element(
@@ -793,7 +803,10 @@ impl RuntimeJobs {
     /// A context with a new executor and new hooks, which it keeps in its host data, and with no modules.
     pub(crate) fn context() -> Context {
         let jobs = Rc::new(Jobs::default());
-        let hooks = Rc::new(Hooks::default());
+        let hooks = Rc::new(Hooks {
+            zone: super::intl::HostZone::chosen(),
+            ..Hooks::default()
+        });
         let (locale, time_zone) = super::intl::intl_defaults();
         let mut context = Context::builder()
             .default_locale(locale)
@@ -825,6 +838,18 @@ fn runtime_jobs(cx: &mut JSContext) -> &RuntimeJobs {
 /// The host hooks of a context that a runtime made, if it is one.
 pub(crate) fn hooks_of(ctx: &Context) -> Option<Rc<Hooks>> {
     ctx.get_data::<RuntimeJobs>().map(|jobs| jobs.hooks.clone())
+}
+
+/// A `WeakMap` for the context's data. It belongs to the first realm, so that it keeps no window alive.
+pub(crate) fn weak_map(ctx: &mut Context) -> JsWeakMap {
+    let first = hooks_of(ctx).and_then(|hooks| hooks.first_realm.borrow().clone());
+    let Some(first) = first else {
+        return JsWeakMap::new(ctx);
+    };
+    let current = ctx.enter_realm(first);
+    let map = JsWeakMap::new(ctx);
+    ctx.enter_realm(current);
+    map
 }
 
 /// Runs the jobs that are queued, and the jobs that they queue, in order, as the page's microtask

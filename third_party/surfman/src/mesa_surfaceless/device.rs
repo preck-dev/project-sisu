@@ -170,13 +170,13 @@ impl Device {
         share_with: Option<&Context>,
     ) -> Result<Context, Error> {
         unsafe {
-            let context = EGLBackedContext::new(
+            let mut context = EGLBackedContext::new(
                 self.native_connection.egl_display,
                 descriptor,
                 share_with.map(|ctx| &ctx.0),
                 self.gl_api(),
             )?;
-            context.make_current(self.native_connection.egl_display)?;
+            context.make_new_current(self.native_connection.egl_display)?;
             Ok(Context(
                 context,
                 Gl::from_loader_function(context::get_proc_address),
@@ -382,14 +382,15 @@ impl Device {
         let context_descriptor = self.context_descriptor(context);
         let context_attributes = self.context_descriptor_attributes(&context_descriptor);
 
-        Ok(Surface(EGLBackedSurface::new_generic(
+        EGLBackedSurface::new_generic(
             &context.1,
             self.native_connection.egl_display,
             context.0.egl_context,
             context.0.id,
             &context_attributes,
             size,
-        )))
+        )
+        .map(Surface)
     }
 
     /// Creates a surface texture from an existing generic surface for use with the given context.

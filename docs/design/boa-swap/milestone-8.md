@@ -125,7 +125,7 @@ A `ResourceLimiter` on every store counts, and the counts of a process are share
 
 - A limit that is met, and a reservation that fails, is a `RangeError` from `instantiate` or `Memory`, and -1 from `memory.grow`. Never a panic.
 - **The counts of the process are given back.** Wasmtime does not tell a `ResourceLimiter` that a memory or a store was freed. So the limiter is the store's data: when a realm's state is collected, its store drops it, and it takes the realm's bytes and memories off the process's counts. An instantiation that is refused gives back what it took: its instance, memories and tables. Wasmtime counts those three itself and never takes them back, so its own limits on them are out of reach, and the counts are ours. An instantiation that traps, or whose import throws in the start function, keeps them: the store holds the instance. A growth that was allowed and then failed (`memory_grow_failed`) gives its bytes back; Wasmtime calls that also for a growth over the limits of the memory's type, which it never asked about, and then nothing is given back. The counts are atomic: workers have stores on other threads.
-- **Boa frees no realm while its context lives** (issue 1889). Until it does, the counts of a process come back only when a context goes, with its thread, which is why the test makes a context each round.
+- **When the counts come back.** A realm that nothing uses is freed while its context lives, so its counts can come back then; the rest come back when the context goes, with its thread. The test makes a context each round.
 - **What compiling may take** is below. A module of more than 16 MiB is refused with a `RangeError` before Cranelift sees it (`validate` still answers). The limits of the JavaScript interface on what is inside a module (a function body of 7,654,321 bytes, 1,000 parameters, 50,000 locals) are wasmparser's and are part of validation.
 
 Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_limit` (the `RangeError`, and a smaller module then works), `a_module_over_the_size_limit_is_a_range_error`, and `the_counts_of_the_process_are_given_back` (1,100 rounds of a new context with a 64 MiB memory, dropped and collected: every round succeeds, and the counts end where they began). In `wasm/limits.rs`, on the limiter itself: `a_growth_that_failed_gives_its_bytes_back`, `a_growth_over_the_type_gives_nothing_back`, `what_a_refused_instantiation_took_is_given_back`. In `wasm_limits.rs` too: `a_refused_instantiation_takes_no_instance_and_no_table` and `a_start_function_whose_import_throws_keeps_the_instance`.
@@ -137,28 +137,31 @@ Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_
 - `compile` and `instantiate` of bytes resolve their promise by a task of the networking task source. The page goes on meanwhile. `instantiate` reads the imports when the module is there, as the standard orders it.
 - `new WebAssembly.Module` waits where it stands, and looks at the interrupt flag every 10 ms. Set (the thread is told to end, a worker is terminated, the last handlers of a closed tab have had their time), the wait ends with Boa's interrupt, which no `catch` sees. The flag is looked at before a compile starts, too.
 - A compile that nobody waits for is not started: after an interrupt, and when the global's tasks are cancelled (the page is left, the worker closed). One that has started runs to its end on its thread, within the limits below.
-- The copies of the modules that wait or are compiled are at most 128 MiB for the process, 64 MiB for one script thread; over that, a `RangeError`. The threads that compile take from each script thread in turn.
+- The copies of the modules that wait or are compiled are at most 128 MiB for the process, 64 MiB for one tab, with its frames and workers (a shared worker counts for the tab that started it); over that, a `RangeError`. A tab that has nothing waiting is given one module even when the 128 MiB are taken. The threads that compile take from each tab in turn.
 - The streaming forms compile here too. They read the whole body first, then check the policy and compile: nothing is compiled while the response still arrives. `tests/boa/wasm-compile/run.py` holds what they refuse.
 
-**Limits** (`wasm/cost.rs`). Before Cranelift sees a module, each function is read once, and what was measured to be large is added up, in bytes:
+**Limits** (`wasm/cost.rs`). Before Cranelift sees a module, its sections are read, each function once, and what was measured to be large is added up, in bytes:
 
 - **What meets at branches:** `150 · b · v + 680 · min(b, v)²`, with the branches `b` (`br`, `br_if`, `if`, each target of a `br_table`) and the values `v` (the locals that are written and the most on the operand stack).
 - **What blocks pass on:** `5 · N · J`, over the `block`s, `if`s and `loop`s that take or give values: `N` counts them and `J` their values, an `if` twice and a `loop` three times. It grows with the square.
 - **What each operator takes by itself:** from 200 for an `i32.add`, over 3,000 for a load or store and 14,000 for a `loop`, to 128,000 for `table.copy`; 6,000 for what is not named. A call: 4,000, and 1,000 for each value that it passes or returns (`call_indirect`: 24,000).
 - 400 for each declared local, 1,500 for each block and branch, 25 for each byte, 10,000 for the function.
+- **What stays until the module is compiled:** a 32nd part of what each function's operators take, for its code; a trampoline for each function type and each function that can be reached from outside (6,000, and 200 for each value); and images of memories and tables (twice the bytes that data segments span, 16 for each element of a table).
+- **The function that starts an instance,** which counts as a function: 10,500 for each element of an element segment that it applies, 5,000 for a passive one, 36,000 for each data segment that it copies, and its constant expressions.
 
 | | Limit | What it bounds |
 | --- | --- | --- |
 | One function | 512 MiB | The memory of compiling one function |
 | All functions of a module | 12 GiB | The time of one compile |
 | The first term of all functions, less 128 KiB for each | 2 GiB | The same, for the shapes that are slowest |
+| What stays of all of them | 256 MiB | The memory beside the function that is compiled |
 | Functions of a module | 50,000 | What stays behind for each function |
 
 The largest modules that were measured near these limits took 90 s and 800 MiB to compile (32 cores, a busy machine). A process has two threads, so about 1.6 GiB at the most.
 
-A module over a limit is a `RangeError`; `validate` answers as for any other. **It is an estimate,** fitted to the shapes that were measured (the table below and the shapes of `wasm_common/shapes.rs`), not a proof: a shape that nobody has found may take more than it says. It also refuses some code that would compile: of the large programs looked at, one has such a function (the SIMD build of onnxruntime-web, with 4,548 branches and 1,067 locals in one function).
+A module over a limit is a `RangeError`; `validate` answers as for any other. **It is an estimate,** fitted to the shapes that were measured (the table below and the shapes of `wasm_common/shapes.rs`), not a proof: a shape that nobody has found may take more than it says. Holding a compile to a limit takes a process of its own (issue 1990), which is a condition for switching `WebAssembly` on. It also refuses some code that would compile: of the large programs looked at, one has such a function (the SIMD build of onnxruntime-web, with 4,548 branches and 1,067 locals in one function).
 
-`preck/js/tests/wasm_compile_time.rs`, run by hand in a release build on the CI runner, compiles the shapes, each in a process of its own: an accepted one within 1 s (near the limit, 20 s) and a peak of 512 MiB for the whole process, a refused one with a `RangeError`.
+`preck/js/tests/wasm_compile_time.rs`, run by hand in a release build on Linux, compiles the shapes, each in a process of its own: an accepted one within 1 s (near the limit, 60 s) and a peak of 512 MiB for the whole process, a refused one with a `RangeError`. None of the shapes is at two limits at once, so the 800 MiB above are more than the test holds them to.
 
 Before the limits, measured on the CI runner (Linux, release build, `OptLevel::None`, cap of 16 MiB):
 
@@ -176,7 +179,7 @@ Before the limits, measured on the CI runner (Linux, release build, `OptLevel::N
 
 Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a real program has take over 1 s on a 32-core machine.
 
-- **What one page can still do:** keep the threads busy. The script threads whose compiles wait are served in turn and one has at most half of the 128 MiB, so another page waits for the compiles that run, up to a minute and a half, not for all that are queued. Workers are script threads of their own, so a page with many of them has as many turns. A `new WebAssembly.Module` of a closed tab whose thread another page shares (`window.open`) is not interrupted and waits until the compile ends.
+- **What one page can still do:** keep the threads busy. The tabs whose compiles wait are served in turn and one has at most half of the 128 MiB, so another tab waits for the compiles that run, up to a minute and a half, not for all that are queued. Each tab has its turn, so many tabs that all compile make the wait longer. A `new WebAssembly.Module` of a closed tab whose thread another page shares (`window.open`) is not interrupted and waits until the compile ends.
 
 **`WebAssembly` stays off by default** until `Memory`, `Table` and `Global` are there (8-3). Whether it is switched on then is decided with these limits in view.
 

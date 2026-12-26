@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 #![expect(unsafe_code)]
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::num::NonZeroU32;
@@ -35,7 +36,7 @@ use servo_base::generic_channel::{
     GenericReceiver, GenericSender, GenericSharedMemory, RoutedReceiver,
     RoutedReceiverReceiveResult,
 };
-use servo_base::gpu_name::coarse_gpu_name;
+use servo_base::gpu_name::{CoarseGpuName, coarse_gpu_name};
 use servo_base::id::{PainterId, WebViewId};
 use servo_canvas_traits::webgl;
 #[cfg(feature = "webxr")]
@@ -96,6 +97,12 @@ pub(crate) struct GLContextData {
     /// WebRender to finish rendering to the context in order to delete it.
     marked_for_deletion: bool,
     webview_id: WebViewId,
+    /// `None` where the context was not asked to report resets.
+    reset_status: Option<ResetStatus>,
+    /// When the reset status was last read. `None`: read it at the next use.
+    status_read: Cell<Option<Instant>>,
+    /// When this GL context was made, which tells one reset from the next.
+    made: Instant,
 }
 
 /// The syncs of one context, by numbers that this thread hands out. GL's own name of a sync is a
@@ -109,13 +116,11 @@ struct Syncs {
 }
 
 impl Syncs {
-    /// The number of a new sync. If GL made none (a null pointer), the number stands for nothing.
+    /// The number of a new sync.
     fn add(&mut self, fence: NativeFence) -> WebGLSyncId {
         self.last += 1;
         let id = WebGLSyncId::maybe_new(self.last).expect("counted from 1");
-        if !fence.0.is_null() {
-            self.fences.insert(id, fence);
-        }
+        self.fences.insert(id, fence);
         id
     }
 
@@ -235,6 +240,12 @@ enum FillError {
 
 #[derive(Debug)]
 pub struct GLState {
+    /// A call that creates an object, and has no way to answer with none, gave none: the
+    /// context is lost.
+    driver_gave_nothing: bool,
+    /// What the page may know of the card. Kept from when the context was made: after a reset
+    /// `glGetString` gives null, and glow panics on that.
+    gpu_name: CoarseGpuName,
     webgl_version: WebGLVersion,
     _gl_version: GLVersion,
     requested_flags: ContextAttributeFlags,
@@ -372,6 +383,8 @@ impl Default for GLState {
     fn default() -> GLState {
         GLState {
             _gl_version: GLVersion { major: 1, minor: 0 },
+            driver_gave_nothing: false,
+            gpu_name: coarse_gpu_name("", ""),
             webgl_version: WebGLVersion::WebGL1,
             requested_flags: ContextAttributeFlags::empty(),
             color_write_mask: [true, true, true, true],
@@ -411,6 +424,16 @@ enum SetUpStep {
     SurfaceInfo,
 }
 
+/// The steps of a swap that can fail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SwapStep {
+    Swap,
+    Clear,
+}
+
+/// Tells the pages of these contexts, each with the `WebView` of its page, that they are lost.
+pub(crate) type TellOfLost = Box<dyn Fn(Vec<(WebViewId, u64)>) + Send>;
+
 /// Makes the GL context of a WebGL context: on Linux one that is told of a reset of the
 /// graphics device, where the driver can make it. Mesa's AMD driver ends the process when a
 /// context that did not ask for that meets a reset, and this thread is in the first process
@@ -419,7 +442,7 @@ fn create_gl_context(
     device: &Device,
     version: GLVersion,
     flags: ContextAttributeFlags,
-) -> Result<Context, String> {
+) -> Result<(Context, bool), String> {
     let create = |flags| {
         let descriptor = device
             .create_context_descriptor(&ContextAttributes { version, flags })
@@ -430,12 +453,61 @@ fn create_gl_context(
     };
     if cfg!(any(target_os = "linux", target_os = "freebsd")) {
         match create(flags | ContextAttributeFlags::RESET_NOTIFICATION) {
-            Ok(context) => return Ok(context),
+            Ok(context) => return Ok((context, true)),
             // A driver that cannot report them draws as well without.
             Err(error) => warn!("No WebGL context that reports resets: {error}"),
         }
     }
-    create(flags)
+    create(flags).map(|context| (context, false))
+}
+
+/// The signature of `glGetGraphicsResetStatus`.
+type ResetStatus = unsafe extern "system" fn() -> u32;
+
+/// `glGetGraphicsResetStatus` of a context that was asked to report resets.
+fn reset_status_function(device: &Device, ctx: &Context, api_type: GlType) -> Option<ResetStatus> {
+    let name = match api_type {
+        GlType::Gl => "glGetGraphicsResetStatusARB",
+        GlType::Gles => "glGetGraphicsResetStatusEXT",
+    };
+    let address = device.get_proc_address(ctx, name);
+    if address.is_null() {
+        warn!("No {name}: a reset of a WebGL context may go unnoticed");
+        return None;
+    }
+    // SAFETY: the signature of `GL_ARB_robustness` and `GL_EXT_robustness`.
+    Some(unsafe { std::mem::transmute::<*const std::ffi::c_void, ResetStatus>(address) })
+}
+
+/// How long a context that stays current goes on before its reset status is read again: the
+/// driver may ask the kernel for it, which is too much for each command.
+const RESET_STATUS_INTERVAL: Duration = Duration::from_millis(100);
+
+/// More resets than this within [`RESETS_COUNTED_FOR`] and no context is made or restored any
+/// more. The values are those of the painter's count of losses (docs/design/device-loss.md).
+const MOST_RESETS: usize = 3;
+const RESETS_COUNTED_FOR: Duration = Duration::from_secs(120);
+
+/// `GL_CONTEXT_LOST`, what `glGetError` gives after a reset.
+const CONTEXT_LOST: u32 = 0x0507;
+
+/// A reset can come between any two calls, so a lost context is no fault here.
+fn assert_no_gl_error(gl: &Gl) {
+    if cfg!(debug_assertions) {
+        let error = unsafe { gl.get_error() };
+        debug_assert!(
+            error == gl::NO_ERROR || error == CONTEXT_LOST,
+            "GL error {error:#x}"
+        );
+    }
+}
+
+/// The calls of the driver under a context that the thread goes on after, if they fail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DriverCall {
+    MakeCurrent,
+    DestroySwapChain,
+    DestroyContext,
 }
 
 /// Before a surface of `ctx` is destroyed: surfman deletes its GL objects by name in whatever
@@ -468,8 +540,8 @@ pub(crate) struct WebGLThread {
     contexts: FxHashMap<WebGLContextId, GLContextData>,
     /// Cached information for WebGLContexts.
     cached_context_info: FxHashMap<WebGLContextId, WebGLContextInfo>,
-    /// The contexts whose graphics device is lost and that the page has not removed: what it
-    /// takes to make each anew.
+    /// The contexts that are lost, with their graphics device or by a failed call of the driver, and that
+    /// the page has not removed: what it takes to make each anew.
     lost_contexts: FxHashMap<WebGLContextId, LostContext>,
     /// Set by the painters once losses come back too often: no context is made or restored
     /// for the rest of the run.
@@ -490,11 +562,24 @@ pub(crate) struct WebGLThread {
     /// A usage map used to delay the deletion of WebGL contexts until all WebRender
     /// rendering is finished, so that any existing `Surface`s can be properly released.
     busy_webgl_context_map: WebGLContextBusyMap,
+    /// Lost contexts whose picture WebRender holds: each keeps its context and swap chain
+    /// until WebRender gives the picture back.
+    held_contexts: FxHashMap<WebGLContextId, GLContextData>,
     /// The contexts that wait for the translation of a shader. The thread itself does not.
     waiting: Waiting,
     /// For the tests: the step at which making a context fails.
     #[cfg(test)]
     failing_step: Option<SetUpStep>,
+    /// For the tests: the call of the driver that fails, once.
+    #[cfg(test)]
+    failing_call: std::cell::Cell<Option<DriverCall>>,
+    /// For the tests: the step at which a swap fails.
+    #[cfg(test)]
+    failing_swap: Option<SwapStep>,
+    /// For a context that is lost other than with its painter.
+    tell_of_lost: TellOfLost,
+    /// The resets that the thread has seen in the last [`RESETS_COUNTED_FOR`].
+    resets: Vec<Instant>,
 
     #[cfg(feature = "webxr")]
     /// The bridge to WebXR
@@ -508,6 +593,9 @@ struct LostContext {
     attributes: GLContextAttributes,
     /// The last size asked for while it was lost.
     resized_to: Option<Size2D<u32>>,
+    /// Whether its page has been told: by the answer to a loss of the painter, or by the
+    /// thread itself (a failed call of the driver, a reset of the context).
+    told: bool,
 }
 
 /// What the thread has received.
@@ -526,6 +614,7 @@ pub(crate) struct WebGLThreadInit {
     pub painter_surfman_details_map: PainterSurfmanDetailsMap,
     pub busy_webgl_context_map: WebGLContextBusyMap,
     pub no_more_contexts: Arc<AtomicBool>,
+    pub tell_of_lost: TellOfLost,
     #[cfg(feature = "webxr")]
     pub webxr_init: WebXRBridgeInit,
 }
@@ -539,6 +628,18 @@ const TOO_MANY_LOSSES: &str = "the graphics device has been lost too often";
 /// the channel, which costs this process nothing; see `GenericReceiver::route_bounded`).
 const MOST_QUEUED_WEBGL_MESSAGES: usize = 256;
 
+impl LostContext {
+    fn of(data: &GLContextData) -> LostContext {
+        LostContext {
+            webview_id: data.webview_id,
+            webgl_version: data.state.webgl_version,
+            attributes: data.attributes,
+            resized_to: None,
+            told: false,
+        }
+    }
+}
+
 impl WebGLThread {
     /// Create a new instance of WebGLThread.
     pub(crate) fn new(
@@ -551,6 +652,7 @@ impl WebGLThread {
             painter_surfman_details_map,
             busy_webgl_context_map,
             no_more_contexts,
+            tell_of_lost,
             #[cfg(feature = "webxr")]
             webxr_init,
         }: WebGLThreadInit,
@@ -561,6 +663,8 @@ impl WebGLThread {
             contexts: Default::default(),
             cached_context_info: Default::default(),
             lost_contexts: Default::default(),
+            resets: Default::default(),
+            held_contexts: Default::default(),
             no_more_contexts,
             bound_context_id: None,
             external_image_id_manager: external_images,
@@ -575,6 +679,11 @@ impl WebGLThread {
             waiting: Waiting::new(STACK_SIZE),
             #[cfg(test)]
             failing_step: None,
+            #[cfg(test)]
+            failing_call: Default::default(),
+            #[cfg(test)]
+            failing_swap: None,
+            tell_of_lost,
             #[cfg(feature = "webxr")]
             webxr_bridge: Some(WebXRBridge::new(webxr_init)),
         }
@@ -739,7 +848,7 @@ impl WebGLThread {
         shader_id: WebGLShaderId,
         translated: Option<String>,
     ) {
-        if let Some(data) = self.make_current_if_needed(context_id) {
+        if let Ok(data) = self.make_current_if_needed(context_id) {
             WebGLImpl::compile_shader(&data.gl, shader_id, translated.as_deref());
         }
     }
@@ -782,10 +891,8 @@ impl WebGLThread {
                     self.create_webgl_context(None, webview_id, version, size, attributes)
                 };
 
-                result_sender.send_or_warn(result.map(|(id, limits, size)| {
-                    let data = self
-                        .make_current_if_needed(id)
-                        .expect("WebGLContext not found");
+                result_sender.send_or_warn(result.and_then(|(id, limits, size)| {
+                    let data = self.make_current_if_needed(id)?;
 
                     let glsl_version = Self::get_glsl_version(&data.gl);
                     let api_type = if data.gl.version().is_embedded {
@@ -794,13 +901,13 @@ impl WebGLThread {
                         GlType::Gl
                     };
 
-                    WebGLCreateContextResult {
+                    Ok(WebGLCreateContextResult {
                         sender: WebGLMsgSender::new(id, webgl_chan.clone()),
                         limits,
                         glsl_version,
                         api_type,
                         size,
-                    }
+                    })
                 }));
             },
             WebGLMsg::SetImageKey(ctx_id, image_key) => {
@@ -815,7 +922,7 @@ impl WebGLThread {
             WebGLMsg::RemoveContext(ctx_id) => {
                 // Nobody sees what would still be drawn.
                 self.waiting.stop_waiting(ctx_id);
-                self.remove_webgl_context(ctx_id);
+                let _ = self.remove_webgl_context(ctx_id);
             },
             WebGLMsg::WebGLCommand(
                 ctx_id,
@@ -853,7 +960,11 @@ impl WebGLThread {
                 // Call remove_context functions in order to correctly delete WebRender image keys.
                 let context_ids: Vec<WebGLContextId> = self.contexts.keys().copied().collect();
                 for id in context_ids {
-                    self.remove_webgl_context(id);
+                    let _ = self.remove_webgl_context(id);
+                }
+                // Nobody takes a picture any more.
+                for (id, data) in std::mem::take(&mut self.held_contexts) {
+                    let _ = self.destroy_context_data(id, data);
                 }
                 return true;
             },
@@ -864,46 +975,52 @@ impl WebGLThread {
 
     /// The graphics device under the contexts of this painter is lost. They go, and what is
     /// known of their pictures stays until the page removes or restores them: a command for
-    /// one of them is dropped, with the sender of its answer.
+    /// one of them is dropped, with the sender of its answer. The answer also names those
+    /// that a failed call of the driver lost before and whose page was not told of, as
+    /// WebRender held their picture. Each is named once: news that arrive after a restore
+    /// would mark the context as lost again.
     fn lose_contexts(
         &mut self,
         painter_id: PainterId,
         webgl_chan: &WebGLChan,
     ) -> Vec<(WebViewId, u64)> {
+        let of_painter = |webview_id: WebViewId| PainterId::from(webview_id) == painter_id;
+        // The painter's WebRender is down before this, so it holds no picture any more.
+        let held: Vec<WebGLContextId> = self
+            .held_contexts
+            .iter()
+            .filter(|(_, data)| of_painter(data.webview_id))
+            .map(|(id, _)| *id)
+            .collect();
+        for context_id in self
+            .contexts
+            .iter()
+            .filter(|(_, data)| of_painter(data.webview_id))
+            .map(|(id, _)| id)
+            .chain(&held)
+        {
+            self.busy_webgl_context_map.write().remove(context_id);
+        }
+        for context_id in held {
+            self.free_held_context(context_id);
+        }
         let lost: Vec<(WebViewId, WebGLContextId)> = self
             .contexts
             .iter()
-            .filter(|(_, data)| PainterId::from(data.webview_id) == painter_id)
             .map(|(id, data)| (data.webview_id, *id))
+            .chain(
+                self.lost_contexts
+                    .iter()
+                    .filter(|(_, lost)| !lost.told)
+                    .map(|(id, lost)| (lost.webview_id, *id)),
+            )
+            .filter(|(webview_id, _)| of_painter(*webview_id))
             .collect();
         for (_, context_id) in &lost {
             let held = self.waiting.stop_waiting(*context_id);
-            self.bound_context_id = None;
-            let mut marked_for_deletion = false;
-            if let Some(mut data) = self.contexts.remove(context_id) {
-                marked_for_deletion = data.marked_for_deletion;
-                self.lost_contexts.insert(
-                    *context_id,
-                    LostContext {
-                        webview_id: data.webview_id,
-                        webgl_version: data.state.webgl_version,
-                        attributes: data.attributes,
-                        resized_to: None,
-                    },
-                );
-                // Nothing may be deleted in another context.
-                if data.device.make_context_current(&data.ctx).is_err() {
-                    let _ = data.device.make_no_context_current();
-                }
-                let destroyed = self
-                    .webrender_swap_chains
-                    .destroy(*context_id, &data.device, &mut data.ctx)
-                    .and_then(|()| data.device.destroy_context(&mut data.ctx));
-                if let Err(error) = destroyed {
-                    warn!("Could not free a lost WebGL context: {error:?}");
-                    // surfman panics on the drop of a context that was not destroyed.
-                    std::mem::forget(data);
-                }
+            let marked_for_deletion = self.lose_context(*context_id);
+            if let Some(lost) = self.lost_contexts.get_mut(context_id) {
+                lost.told = true;
             }
             // What waited for a shader: a swap among it still has to be answered.
             if let Some(GoesOn { queue, .. }) = held {
@@ -911,12 +1028,102 @@ impl WebGLThread {
             }
             // The page had removed it, and it waited for WebRender.
             if marked_for_deletion {
-                self.remove_webgl_context(*context_id);
+                let _ = self.remove_webgl_context(*context_id);
             }
         }
         lost.into_iter()
             .map(|(webview, id)| (webview, id.0))
             .collect()
+    }
+
+    /// The context is lost, and what it takes to make it anew is kept. It is destroyed now, or
+    /// when WebRender gives its picture back. The answer is whether the page had removed it
+    /// already, so that the caller has to forget it.
+    fn lose_context(&mut self, context_id: WebGLContextId) -> bool {
+        let Some(data) = self.contexts.remove(&context_id) else {
+            return false;
+        };
+        let marked_for_deletion = data.marked_for_deletion;
+        // A restore that fails here keeps what is known of the loss before it.
+        self.lost_contexts
+            .entry(context_id)
+            .or_insert_with(|| LostContext::of(&data));
+        // A restored context has the same id, and has to be made current.
+        self.bound_context_id = None;
+        self.held_contexts.insert(context_id, data);
+        self.free_held_context(context_id);
+        marked_for_deletion
+    }
+
+    /// Tells the page of a lost context, once, and only when the context is freed: a restore
+    /// is refused before that. One that the page has removed is not told of.
+    fn tell_of_lost_context(&mut self, context_id: WebGLContextId) {
+        if self.held_contexts.contains_key(&context_id) {
+            return;
+        }
+        let Some(lost) = self.lost_contexts.get_mut(&context_id) else {
+            return;
+        };
+        if !lost.told {
+            lost.told = true;
+            (self.tell_of_lost)(vec![(lost.webview_id, context_id.0)]);
+        }
+    }
+
+    /// Destroys a lost context and its swap chain, unless WebRender holds its picture.
+    fn free_held_context(&mut self, context_id: WebGLContextId) {
+        let busy = self.busy_webgl_context_map.clone();
+        // Locked until the end: WebRender takes no picture from a chain that is going.
+        let busy = busy.read();
+        if busy.get(&context_id).is_some_and(|count| *count > 0) {
+            return;
+        }
+        let Some(data) = self.held_contexts.remove(&context_id) else {
+            return;
+        };
+        // Nothing may be deleted in another context.
+        make_current_or_none(&data.device, &data.ctx);
+        let _ = self.destroy_context_data(context_id, data);
+    }
+
+    /// Destroys a context that is no longer in `contexts`, with its swap chain.
+    fn destroy_context_data(
+        &mut self,
+        context_id: WebGLContextId,
+        mut data: GLContextData,
+    ) -> Result<(), String> {
+        let swap_chain = self.driver_call(DriverCall::DestroySwapChain, || {
+            self.webrender_swap_chains
+                .destroy(context_id, &data.device, &mut data.ctx)
+        });
+        // Also after a failure above: the context takes its bound surface with it.
+        let context = self.driver_call(DriverCall::DestroyContext, || {
+            data.device.destroy_context(&mut data.ctx)
+        });
+        if context.is_err() {
+            // surfman panics on the drop of a context that was not destroyed.
+            std::mem::forget(data);
+        }
+        // Destroying a context may make the current bound context_id dirty.
+        self.bound_context_id = None;
+        swap_chain.and(context).map_err(|error| {
+            warn!("Could not free a WebGL context: {error}");
+            error
+        })
+    }
+
+    /// Makes a call of the driver, which a test can let fail.
+    fn driver_call(
+        &self,
+        call: DriverCall,
+        make: impl FnOnce() -> Result<(), surfman::Error>,
+    ) -> Result<(), String> {
+        #[cfg(test)]
+        if self.failing_call.get() == Some(call) {
+            self.failing_call.set(None);
+            return Err(format!("A test lets {call:?} fail"));
+        }
+        make().map_err(|error| format!("{call:?} failed: {error:?}"))
     }
 
     pub(crate) fn get_or_create_device_for_painter(
@@ -983,6 +1190,7 @@ impl WebGLThread {
 
     /// The device of a context, or `None` if the context is gone. WebXR might ask after it has
     /// been cleaned up.
+    #[cfg(feature = "webxr")]
     pub(crate) fn maybe_device_for_context(
         &self,
         context_id: WebGLContextId,
@@ -1002,8 +1210,7 @@ impl WebGLThread {
         if self.cached_context_info.get_mut(&context_id).is_none() {
             return;
         }
-        let data = self.make_current_if_needed_mut(context_id);
-        if let Some(data) = data {
+        if let Ok(data) = self.make_current_if_needed_mut(context_id) {
             WebGLImpl::apply(
                 &data.device,
                 &data.ctx,
@@ -1013,6 +1220,53 @@ impl WebGLThread {
                 command,
                 backtrace,
             );
+            if std::mem::take(&mut data.state.driver_gave_nothing) {
+                let made = data.made;
+                warn!("A WebGL context is lost: the driver creates nothing in it");
+                // A reset that the status names is counted as that says, and only once.
+                if self.look_for_a_reset(context_id).is_ok() {
+                    self.note_reset(made, false);
+                }
+                self.lose_and_tell(context_id);
+            }
+        }
+    }
+
+    /// A context that the thread itself finds lost: it goes, and its page is told.
+    fn lose_and_tell(&mut self, context_id: WebGLContextId) {
+        self.bound_context_id = None;
+        if self.lose_context(context_id) {
+            let _ = self.remove_webgl_context(context_id);
+        }
+        self.tell_of_lost_context(context_id);
+    }
+
+    /// Reads the reset status anew, after a call that a reset may have failed. The context is
+    /// lost if it met one.
+    fn look_for_a_reset(&mut self, context_id: WebGLContextId) -> Result<(), String> {
+        if let Some(data) = self.contexts.get(&context_id) {
+            data.status_read.set(None);
+        }
+        // The failed call may have left another context current.
+        self.bound_context_id = None;
+        self.bind_if_needed(context_id)
+    }
+
+    /// Counts a reset that a context made at `made` has met. A page can bring one about, restore
+    /// its context and do it again, and the engine need not see any of it: after too many, no
+    /// context is made or restored. One that the driver blames on this context (`guilty`) counts
+    /// each time, as a page may have made many contexts beforehand. Of the others, contexts that
+    /// were there at the last one counted met that one.
+    fn note_reset(&mut self, made: Instant, guilty: bool) {
+        let now = Instant::now();
+        self.resets
+            .retain(|reset| now.duration_since(*reset) < RESETS_COUNTED_FOR);
+        if guilty || self.resets.iter().all(|reset| *reset <= made) {
+            self.resets.push(now);
+        }
+        if self.resets.len() > MOST_RESETS {
+            warn!("The graphics device was reset too often: no more WebGL contexts");
+            self.no_more_contexts.store(true, Ordering::Relaxed);
         }
     }
 
@@ -1035,6 +1289,11 @@ impl WebGLThread {
             return Err("the context is gone".to_owned());
         };
         let (size, alpha) = (resized_to.unwrap_or(info.size.to_u32()), info.alpha);
+        // The new swap chain has the id of the old one.
+        self.free_held_context(context_id);
+        if self.held_contexts.contains_key(&context_id) {
+            return Err("WebRender still holds the picture of the lost context".to_owned());
+        }
         let (_, _, size) = self.create_webgl_context(
             Some(context_id),
             webview_id,
@@ -1099,7 +1358,7 @@ impl WebGLThread {
             requested_size.height.min(SAFE_VIEWPORT_DIMS[1]).max(1),
         );
 
-        let mut ctx = create_gl_context(&device, version, flags)?;
+        let (mut ctx, reports_resets) = create_gl_context(&device, version, flags)?;
         let context_id = restored.unwrap_or_else(|| {
             WebGLContextId(
                 self.external_image_id_manager
@@ -1144,7 +1403,7 @@ impl WebGLThread {
             gl.clear_stencil(0);
             gl.clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT | gl::STENCIL_BUFFER_BIT);
             gl.clear_color(0., 0., 0., 0.);
-            debug_assert_eq!(gl.get_error(), gl::NO_ERROR);
+            assert_no_gl_error(&gl);
         }
 
         let default_vao = if let Some(vao) = WebGLImpl::create_vertex_array(&gl) {
@@ -1153,10 +1412,17 @@ impl WebGLThread {
         } else {
             None
         };
-        debug_assert_eq!(unsafe { gl.get_error() }, gl::NO_ERROR);
+        assert_no_gl_error(&gl);
 
         let state = GLState {
             _gl_version: gl_version,
+            // The driver's own words stay here: the page gets a coarse name (issue #1735).
+            gpu_name: unsafe {
+                coarse_gpu_name(
+                    &gl.get_parameter_string(gl::VENDOR),
+                    &gl.get_parameter_string(gl::RENDERER),
+                )
+            },
             webgl_version,
             requested_flags,
             draws: DrawState::new(
@@ -1177,7 +1443,7 @@ impl WebGLThread {
         debug!("Created state {:?}", state);
 
         state.restore_invariant(&gl);
-        debug_assert_eq!(unsafe { gl.get_error() }, gl::NO_ERROR);
+        assert_no_gl_error(&gl);
 
         // Kept, as the image of a lost context is described when its device is gone.
         let image_buffer_kind = match device.surface_gl_texture_target() {
@@ -1185,9 +1451,16 @@ impl WebGLThread {
             _ => ImageBufferKind::Texture2D,
         };
 
+        let reset_status = reports_resets
+            .then(|| reset_status_function(&device, &ctx, api_type))
+            .flatten();
+
         self.contexts.insert(
             context_id,
             GLContextData {
+                reset_status,
+                status_read: Cell::new(None),
+                made: Instant::now(),
                 ctx,
                 device,
                 gl,
@@ -1213,7 +1486,14 @@ impl WebGLThread {
             },
         );
 
-        if let Some(data) = self.make_current_if_needed(context_id) {
+        if let Err(error) = self.bind(context_id) {
+            // The page never gets a new context. A restored one stays lost.
+            if restored.is_none() {
+                let _ = self.remove_webgl_context(context_id);
+            }
+            return Err(error);
+        }
+        if let Some(data) = self.contexts.get(&context_id) {
             Self::ensure_point_sprite_and_program_point_size_enabled(data);
         }
 
@@ -1305,7 +1585,7 @@ impl WebGLThread {
         let limits = GLLimits::detect(&gl, webgl_version);
 
         let size = clamp_viewport(&gl, requested_size);
-        debug_assert_eq!(unsafe { gl.get_error() }, gl::NO_ERROR);
+        assert_no_gl_error(&gl);
 
         if safe_size != size {
             debug!("Resizing swap chain from {:?} to {:?}", safe_size, size);
@@ -1374,7 +1654,8 @@ impl WebGLThread {
         requested_size: Size2D<u32>,
         size_returner: GenericSender<Size2D<u32>>,
     ) -> Result<(), String> {
-        self.make_current_if_needed(context_id);
+        // A context that cannot be made current is lost by this.
+        let _ = self.make_current_if_needed(context_id);
 
         let Some(data) = self.contexts.get_mut(&context_id) else {
             // The process's record has this size from now on, so a restore has to use it.
@@ -1385,7 +1666,7 @@ impl WebGLThread {
         };
 
         let size = clamp_viewport(&data.gl, requested_size);
-        debug_assert_eq!(unsafe { data.gl.get_error() }, gl::NO_ERROR);
+        assert_no_gl_error(&data.gl);
 
         let _ = size_returner.send(size);
 
@@ -1401,19 +1682,28 @@ impl WebGLThread {
                 .requested_flags
                 .contains(ContextAttributeFlags::ALPHA);
             let clear_color = [0.0, 0.0, 0.0, !alpha as i32 as f32];
-            swap_chain
+            let resized = swap_chain
                 .resize(&data.device, &mut data.ctx, size.to_i32())
-                .map_err(|err| format!("Failed to resize swap chain: {:?}", err))?;
-            swap_chain
-                .clear_surface(&data.device, &mut data.ctx, &data.gl, clear_color)
-                .map_err(|err| format!("Failed to clear resized swap chain: {:?}", err))?;
+                .and_then(|()| {
+                    swap_chain.clear_surface(&data.device, &mut data.ctx, &data.gl, clear_color)
+                });
+            if let Err(error) = resized {
+                framebuffer_rebinding_info.apply(&data.device, &data.ctx, &data.gl);
+                // A reset may be why.
+                if self.look_for_a_reset(context_id).is_err() &&
+                    let Some(lost) = self.lost_contexts.get_mut(&context_id)
+                {
+                    lost.resized_to = Some(requested_size);
+                }
+                return Err(format!("Failed to resize swap chain: {error:?}"));
+            }
         } else {
             error!("Failed to find swap chain");
         }
 
         // Reset framebuffer bindings as appropriate.
         framebuffer_rebinding_info.apply(&data.device, &data.ctx, &data.gl);
-        debug_assert_eq!(unsafe { data.gl.get_error() }, gl::NO_ERROR);
+        assert_no_gl_error(&data.gl);
 
         let has_alpha = data
             .state
@@ -1427,17 +1717,21 @@ impl WebGLThread {
     /// Note that rendering has finished in WebRender for this context. If the context
     /// is marked for deletion, it will now be deleted.
     fn handle_finished_rendering_to_context(&mut self, context_id: WebGLContextId) {
+        self.free_held_context(context_id);
+        self.tell_of_lost_context(context_id);
         let marked_for_deletion = self
             .contexts
             .get(&context_id)
             .is_some_and(|context_data| context_data.marked_for_deletion);
         if marked_for_deletion {
-            self.remove_webgl_context(context_id);
+            let _ = self.remove_webgl_context(context_id);
         }
     }
 
     /// Removes a WebGLContext and releases attached resources.
-    fn remove_webgl_context(&mut self, context_id: WebGLContextId) {
+    ///
+    /// An error says that the driver failed a call. The context is gone all the same.
+    fn remove_webgl_context(&mut self, context_id: WebGLContextId) -> Result<(), String> {
         {
             let mut busy_webgl_context_map = self.busy_webgl_context_map.write();
             let entry = busy_webgl_context_map.entry(context_id);
@@ -1452,13 +1746,26 @@ impl WebGLThread {
                     if let Some(context_data) = self.contexts.get_mut(&context_id) {
                         context_data.marked_for_deletion = true;
                     }
-                    return;
+                    return Ok(());
                 },
+                // Its swap chain stays until WebRender has given the picture back, which the
+                // count says.
+                Entry::Occupied(occupied_entry)
+                    if *occupied_entry.get() > 0 &&
+                        self.held_contexts.contains_key(&context_id) => {},
                 Entry::Occupied(occupied_entry) => {
                     occupied_entry.remove();
                 },
             }
         }
+
+        // We need to make the context current so its resources can be disposed of. One that
+        // cannot be is lost by this, and then forgotten like any lost context.
+        let made_current = if self.contexts.contains_key(&context_id) {
+            self.bind(context_id)
+        } else {
+            Ok(())
+        };
 
         self.lost_contexts.remove(&context_id);
 
@@ -1472,11 +1779,8 @@ impl WebGLThread {
         }
 
         if !self.contexts.contains_key(&context_id) {
-            return;
+            return made_current;
         };
-
-        // We need to make the context current so its resources can be disposed of.
-        self.make_current_if_needed(context_id);
 
         // Destroy WebXR layers associated with this context
         #[cfg(feature = "webxr")]
@@ -1491,20 +1795,10 @@ impl WebGLThread {
         }
 
         // Release GL context.
-        let Some(mut data) = self.contexts.remove(&context_id) else {
-            return;
+        let Some(data) = self.contexts.remove(&context_id) else {
+            return made_current;
         };
-
-        // Destroy the swap chains
-        self.webrender_swap_chains
-            .destroy(context_id, &data.device, &mut data.ctx)
-            .unwrap();
-
-        // Destroy the context
-        data.device.destroy_context(&mut data.ctx).unwrap();
-
-        // Removing a GLContext may make the current bound context_id dirty.
-        self.bound_context_id = None;
+        made_current.and(self.destroy_context_data(context_id, data))
     }
 
     fn handle_swap_buffers(
@@ -1515,126 +1809,164 @@ impl WebGLThread {
     ) {
         debug!("handle_swap_buffers()");
         for context_id in context_ids {
-            // Lost, and the page has not heard of it yet. A display list may wait for the
-            // canvas of this epoch, which is given its image as it is.
-            if !self.contexts.contains_key(&context_id) {
-                if let Some(info) = self.cached_context_info.get(&context_id) {
-                    let (size, alpha) = (info.size, info.alpha);
-                    self.update_webrender_image_for_context(context_id, size, alpha, canvas_epoch);
-                }
+            // Lost: a display list may wait for the canvas of this epoch, which is given its
+            // image as it is. A context that cannot be made current is lost by this.
+            if self.make_current_if_needed(context_id).is_err() {
+                self.keep_webrender_image(context_id, canvas_epoch);
                 continue;
             }
-            self.make_current_if_needed(context_id)
-                .expect("Where's the GL data?");
-
-            let data = self
-                .contexts
-                .get_mut(&context_id)
-                .expect("Missing WebGL context");
-
-            // Some surfman backends fail to create the next surface while a GL error is pending.
-            let pending_error = unsafe { data.gl.get_error() };
-            debug_assert_eq!(pending_error, gl::NO_ERROR);
-            if pending_error != gl::NO_ERROR {
-                warn!("Discarding GL error {pending_error:#x} before swapping {context_id:?}");
+            match self.swap_context(context_id) {
+                Ok((size, has_alpha)) => {
+                    self.update_webrender_image_for_context(
+                        context_id,
+                        size,
+                        has_alpha,
+                        canvas_epoch,
+                    );
+                },
+                Err(error) => {
+                    warn!("A WebGL context is lost, as its swap failed: {error:?}");
+                    // A reset may be why, and then it has to be counted.
+                    let _ = self.look_for_a_reset(context_id);
+                    self.keep_webrender_image(context_id, canvas_epoch);
+                    self.lose_and_tell(context_id);
+                },
             }
+        }
+    }
 
-            // Check to see if any of the current framebuffer bindings are the surface we're about
-            // to swap out. If so, we'll have to reset them after destroying the surface.
-            let framebuffer_rebinding_info =
-                FramebufferRebindingInfo::detect(&data.device, &data.ctx, &data.gl);
-            debug_assert_eq!(unsafe { data.gl.get_error() }, gl::NO_ERROR);
+    /// Gives a canvas of this epoch its image as it is: a display list may wait for it.
+    fn keep_webrender_image(&mut self, context_id: WebGLContextId, canvas_epoch: Option<Epoch>) {
+        if let Some(info) = self.cached_context_info.get(&context_id) {
+            let (size, alpha) = (info.size, info.alpha);
+            self.update_webrender_image_for_context(context_id, size, alpha, canvas_epoch);
+        }
+    }
 
-            debug!("Getting swap chain for {:?}", context_id);
-            let swap_chain = self
-                .webrender_swap_chains
-                .get(context_id)
-                .expect("Where's the swap chain?");
+    /// Whether a test lets this step of a swap fail.
+    fn swap_fails(&self, step: SwapStep) -> bool {
+        #[cfg(test)]
+        if self.failing_swap == Some(step) {
+            return true;
+        }
+        let _ = step;
+        false
+    }
 
-            // The page's renderbuffer, which is put back below: making a surface and making the
-            // buffers that keep a drawing both bind others.
-            let page_renderbuffer =
-                NonZeroU32::new(
-                    unsafe { data.gl.get_parameter_i32(gl::RENDERBUFFER_BINDING) } as u32,
-                )
+    /// Shows what was drawn in one context, which is current, and gives it a cleared surface.
+    /// Answers with the size and whether it has alpha.
+    fn swap_context(
+        &mut self,
+        context_id: WebGLContextId,
+    ) -> Result<(Size2D<i32>, bool), surfman::Error> {
+        let (swap_fails, clear_fails) = (
+            self.swap_fails(SwapStep::Swap),
+            self.swap_fails(SwapStep::Clear),
+        );
+        let data = self
+            .contexts
+            .get_mut(&context_id)
+            .ok_or(surfman::Error::Failed)?;
+        // Some surfman backends fail to create the next surface while a GL error is pending.
+        let pending_error = unsafe { data.gl.get_error() };
+        debug_assert!(pending_error == gl::NO_ERROR || pending_error == CONTEXT_LOST);
+        if pending_error != gl::NO_ERROR {
+            warn!("Discarding GL error {pending_error:#x} before swapping {context_id:?}");
+        }
+
+        // Check to see if any of the current framebuffer bindings are the surface we're about
+        // to swap out. If so, we'll have to reset them after destroying the surface.
+        let framebuffer_rebinding_info =
+            FramebufferRebindingInfo::detect(&data.device, &data.ctx, &data.gl);
+        assert_no_gl_error(&data.gl);
+
+        debug!("Getting swap chain for {:?}", context_id);
+        let swap_chain = self
+            .webrender_swap_chains
+            .get(context_id)
+            .ok_or(surfman::Error::Failed)?;
+
+        // The page's renderbuffer, which is put back below: making a surface and making the
+        // buffers that keep a drawing both bind others.
+        let page_renderbuffer =
+            NonZeroU32::new(unsafe { data.gl.get_parameter_i32(gl::RENDERBUFFER_BINDING) } as u32)
                 .map(glow::NativeRenderbuffer);
 
-            // Not surfman's `PreserveBuffer::Yes`: see `preserved_drawing`.
-            if data.attributes.preserve_drawing_buffer {
-                let surface = data
-                    .device
-                    .context_surface_info(&data.ctx)
-                    .unwrap()
-                    .unwrap();
-                HeldDrawing::hold(
-                    &mut data.held_drawing,
-                    &data.gl,
-                    surface.framebuffer_object,
-                    surface.size,
-                );
-            }
-
-            debug!("Swapping {:?}", context_id);
-            swap_chain
-                .swap_buffers(&data.device, &mut data.ctx, PreserveBuffer::No)
-                .unwrap();
-            debug_assert_eq!(unsafe { data.gl.get_error() }, gl::NO_ERROR);
-
-            // Also for a drawing that is put back: the copy may fail. A surface that was used
-            // before may have a `drawBuffers` of `NONE`, with which its colours are not cleared.
-            debug!("Clearing {:?}", context_id);
-            let alpha = data
-                .state
-                .requested_flags
-                .contains(ContextAttributeFlags::ALPHA);
-            let clear_color = [0.0, 0.0, 0.0, !alpha as i32 as f32];
+        // Not surfman's `PreserveBuffer::Yes`: see `preserved_drawing`.
+        if data.attributes.preserve_drawing_buffer {
             let surface = data
                 .device
-                .context_surface_info(&data.ctx)
-                .unwrap()
-                .unwrap()
-                .framebuffer_object;
-            with_surface_color(&data.gl, gl::DRAW_FRAMEBUFFER, surface, None, || {
-                swap_chain.clear_surface(&data.device, &mut data.ctx, &data.gl, clear_color)
-            })
-            .0
-            .unwrap();
-            debug_assert_eq!(unsafe { data.gl.get_error() }, gl::NO_ERROR);
-
-            if let Some(drawing) = &data.held_drawing {
-                drawing.put_back(&data.gl, surface);
-            }
-
-            // Rebind framebuffers as appropriate.
-            debug!("Rebinding {:?}", context_id);
-            framebuffer_rebinding_info.apply(&data.device, &data.ctx, &data.gl);
-            unsafe {
-                data.gl
-                    .bind_renderbuffer(gl::RENDERBUFFER, page_renderbuffer);
-            }
-            debug_assert_eq!(unsafe { data.gl.get_error() }, gl::NO_ERROR);
-
-            let SurfaceInfo {
-                size,
-                framebuffer_object,
-                id,
-                ..
-            } = data
-                .device
-                .context_surface_info(&data.ctx)
-                .unwrap()
-                .unwrap();
-            debug!(
-                "... rebound framebuffer {:?}, new back buffer surface is {:?}",
-                framebuffer_object, id
+                .context_surface_info(&data.ctx)?
+                .ok_or(surfman::Error::Failed)?;
+            HeldDrawing::hold(
+                &mut data.held_drawing,
+                &data.gl,
+                surface.framebuffer_object,
+                surface.size,
             );
-
-            let has_alpha = data
-                .state
-                .requested_flags
-                .contains(ContextAttributeFlags::ALPHA);
-            self.update_webrender_image_for_context(context_id, size, has_alpha, canvas_epoch);
         }
+
+        debug!("Swapping {:?}", context_id);
+        if swap_fails {
+            return Err(surfman::Error::Failed);
+        }
+        swap_chain.swap_buffers(&data.device, &mut data.ctx, PreserveBuffer::No)?;
+        assert_no_gl_error(&data.gl);
+
+        // Also for a drawing that is put back: the copy may fail. A surface that was used
+        // before may have a `drawBuffers` of `NONE`, with which its colours are not cleared.
+        debug!("Clearing {:?}", context_id);
+        let alpha = data
+            .state
+            .requested_flags
+            .contains(ContextAttributeFlags::ALPHA);
+        let clear_color = [0.0, 0.0, 0.0, !alpha as i32 as f32];
+        let surface = data
+            .device
+            .context_surface_info(&data.ctx)?
+            .ok_or(surfman::Error::Failed)?
+            .framebuffer_object;
+        with_surface_color(&data.gl, gl::DRAW_FRAMEBUFFER, surface, None, || {
+            if clear_fails {
+                return Err(surfman::Error::Failed);
+            }
+            swap_chain.clear_surface(&data.device, &mut data.ctx, &data.gl, clear_color)
+        })
+        .0?;
+        assert_no_gl_error(&data.gl);
+
+        if let Some(drawing) = &data.held_drawing {
+            drawing.put_back(&data.gl, surface);
+        }
+
+        // Rebind framebuffers as appropriate.
+        debug!("Rebinding {:?}", context_id);
+        framebuffer_rebinding_info.apply(&data.device, &data.ctx, &data.gl);
+        unsafe {
+            data.gl
+                .bind_renderbuffer(gl::RENDERBUFFER, page_renderbuffer);
+        }
+        assert_no_gl_error(&data.gl);
+
+        let SurfaceInfo {
+            size,
+            framebuffer_object,
+            id,
+            ..
+        } = data
+            .device
+            .context_surface_info(&data.ctx)?
+            .ok_or(surfman::Error::Failed)?;
+        debug!(
+            "... rebound framebuffer {:?}, new back buffer surface is {:?}",
+            framebuffer_object, id
+        );
+
+        let has_alpha = data
+            .state
+            .requested_flags
+            .contains(ContextAttributeFlags::ALPHA);
+        Ok((size, has_alpha))
     }
 
     /// Which access mode to use
@@ -1643,36 +1975,88 @@ impl WebGLThread {
     }
 
     /// Gets a reference to a Context for a given WebGLContextId and makes it current if required.
+    /// The error says that there is none: it is gone, or lost, also by this very call.
     pub(crate) fn make_current_if_needed(
         &mut self,
         context_id: WebGLContextId,
-    ) -> Option<&GLContextData> {
-        let data = self.contexts.get(&context_id);
-
-        if let Some(data) = data &&
-            Some(context_id) != self.bound_context_id
-        {
-            data.device.make_context_current(&data.ctx).unwrap();
-            self.bound_context_id = Some(context_id);
-        }
-
-        data
+    ) -> Result<&GLContextData, String> {
+        self.bind_if_needed(context_id)?;
+        self.contexts
+            .get(&context_id)
+            .ok_or_else(|| "there is no such context".to_owned())
     }
 
     /// Gets a mutable reference to a GLContextWrapper for a WebGLContextId and makes it current if required.
     pub(crate) fn make_current_if_needed_mut(
         &mut self,
         context_id: WebGLContextId,
-    ) -> Option<&mut GLContextData> {
-        let data = self.contexts.get_mut(&context_id);
-        if let Some(ref data) = data &&
-            Some(context_id) != self.bound_context_id
-        {
-            data.device.make_context_current(&data.ctx).unwrap();
-            self.bound_context_id = Some(context_id);
-        }
+    ) -> Result<&mut GLContextData, String> {
+        self.bind_if_needed(context_id)?;
+        self.contexts
+            .get_mut(&context_id)
+            .ok_or_else(|| "there is no such context".to_owned())
+    }
 
-        data
+    /// [`Self::bind`], and the page is told if the context is lost by it.
+    fn bind_if_needed(&mut self, context_id: WebGLContextId) -> Result<(), String> {
+        self.bind(context_id)
+            .inspect_err(|_| self.tell_of_lost_context(context_id))
+    }
+
+    /// Makes the context current if it is there and is not, and reads its reset status, also
+    /// of one that stays current once [`RESET_STATUS_INTERVAL`] has passed. One that the driver
+    /// does not make current, or that has met a reset, is lost. A reset may have hit this
+    /// context alone, of which the engine's own context shows nothing.
+    fn bind(&mut self, context_id: WebGLContextId) -> Result<(), String> {
+        let Some(data) = self.contexts.get(&context_id) else {
+            return Ok(());
+        };
+        let current = Some(context_id) == self.bound_context_id;
+        if current &&
+            data.status_read
+                .get()
+                .is_some_and(|read| read.elapsed() < RESET_STATUS_INTERVAL)
+        {
+            return Ok(());
+        }
+        let made_current = if current {
+            Ok(())
+        } else {
+            self.driver_call(DriverCall::MakeCurrent, || {
+                data.device.make_context_current(&data.ctx)
+            })
+        };
+        let mut reset = None;
+        if made_current.is_ok() &&
+            let Some(reset_status) = data.reset_status
+        {
+            // SAFETY: the context that the function was taken from is current.
+            let status = unsafe { reset_status() };
+            data.status_read.set(Some(Instant::now()));
+            if status != gl::NO_ERROR {
+                reset = Some((status, data.made));
+            }
+        }
+        let made = match reset {
+            Some((status, made)) => {
+                self.note_reset(made, status == gl::GUILTY_CONTEXT_RESET);
+                Err(format!(
+                    "the graphics device was reset (status {status:#x})"
+                ))
+            },
+            None => made_current,
+        };
+        if let Err(error) = made {
+            warn!("A WebGL context is lost: {error}");
+            // The driver may have left any context current, or none.
+            self.bound_context_id = None;
+            if self.lose_context(context_id) {
+                let _ = self.remove_webgl_context(context_id);
+            }
+            return Err(error);
+        }
+        self.bound_context_id = Some(context_id);
+        Ok(())
     }
 
     /// Tell WebRender to invalidate any cached tiles for a given `WebGLContextId`
@@ -1790,7 +2174,7 @@ impl WebGLImpl {
         _backtrace: WebGLCommandBacktrace,
     ) {
         // Ensure there are no pending GL errors from other parts of the pipeline.
-        debug_assert_eq!(unsafe { gl.get_error() }, gl::NO_ERROR);
+        assert_no_gl_error(gl);
 
         match command {
             WebGLCommand::GetContextAttributes(ref sender) => sender.send_or_warn(*attributes),
@@ -2125,11 +2509,13 @@ impl WebGLImpl {
                     .change_transform_feedback(gl, || unsafe { gl.resume_transform_feedback() });
             },
             WebGLCommand::GetTransformFeedbackVarying(program, index, ref sender) => {
-                let ActiveTransformFeedback { size, tftype, name } =
-                    unsafe { gl.get_transform_feedback_varying(program.glow(), index) }.unwrap();
-                // We need to split, because the name starts with '_u' prefix.
-                let name = from_name_in_compiled_shader(&name);
-                sender.send_or_warn((size, tftype, name));
+                if let Some(ActiveTransformFeedback { size, tftype, name }) =
+                    unsafe { gl.get_transform_feedback_varying(program.glow(), index) }
+                {
+                    // We need to split, because the name starts with '_u' prefix.
+                    let name = from_name_in_compiled_shader(&name);
+                    sender.send_or_warn((size, tftype, name));
+                }
             },
             WebGLCommand::TransformFeedbackVaryings(program, ref varyings, buffer_mode) => {
                 let varyings: Vec<String> = varyings
@@ -2710,8 +3096,12 @@ impl WebGLImpl {
                 sender.send_or_warn(value)
             },
             WebGLCommand::FenceSync(ref sender) => {
-                let fence = unsafe { gl.fence_sync(gl::SYNC_GPU_COMMANDS_COMPLETE, 0).unwrap() };
-                sender.send_or_warn(state.syncs.add(fence));
+                // With no answer the script takes the context as lost, and so does the thread.
+                match unsafe { gl.fence_sync(gl::SYNC_GPU_COMMANDS_COMPLETE, 0) } {
+                    Ok(fence) if !fence.0.is_null() => sender.send_or_warn(state.syncs.add(fence)),
+                    // glow answers `Ok` also for a fence that GL did not make.
+                    _ => state.driver_gave_nothing = true,
+                }
             },
             WebGLCommand::IsSync(sync_id, ref sender) => {
                 let value = match state.syncs.get(sync_id) {
@@ -2842,16 +3232,9 @@ impl WebGLImpl {
                 sender.send_or_warn(value)
             },
             WebGLCommand::GetParameterString(param, ref sender) => {
-                // The driver's own words stay here: the page gets a coarse name (issue #1735).
-                let name = unsafe {
-                    coarse_gpu_name(
-                        &gl.get_parameter_string(gl::VENDOR),
-                        &gl.get_parameter_string(gl::RENDERER),
-                    )
-                };
                 let value = match param {
-                    webgl::ParameterString::UnmaskedVendor => name.vendor,
-                    webgl::ParameterString::UnmaskedRenderer => name.renderer,
+                    webgl::ParameterString::UnmaskedVendor => state.gpu_name.vendor,
+                    webgl::ParameterString::UnmaskedRenderer => state.gpu_name.renderer,
                 };
                 sender.send_or_warn(value.to_owned())
             },
@@ -3145,16 +3528,18 @@ impl WebGLImpl {
             },
             WebGLCommand::GenerateQuery(ref sender) => {
                 // TODO(#34300): use Option<WebGLQueryId>
-                let id = unsafe { gl.create_query().unwrap() };
-                sender.send_or_warn(WebGLQueryId::from_glow(id))
+                match unsafe { gl.create_query() } {
+                    Ok(id) => sender.send_or_warn(WebGLQueryId::from_glow(id)),
+                    Err(_) => state.driver_gave_nothing = true,
+                }
             },
             WebGLCommand::GetQueryState(ref sender, query_id, pname) => {
                 let value = unsafe { gl.get_query_parameter_u32(query_id.glow(), pname) };
                 sender.send_or_warn(value)
             },
-            WebGLCommand::GenerateSampler(ref sender) => {
-                let id = unsafe { gl.create_sampler().unwrap() };
-                sender.send_or_warn(WebGLSamplerId::from_glow(id))
+            WebGLCommand::GenerateSampler(ref sender) => match unsafe { gl.create_sampler() } {
+                Ok(id) => sender.send_or_warn(WebGLSamplerId::from_glow(id)),
+                Err(_) => state.driver_gave_nothing = true,
             },
             WebGLCommand::DeleteSampler(sampler_id) => {
                 unsafe { gl.delete_sampler(sampler_id.glow()) };
@@ -3968,21 +4353,20 @@ impl WebGLImpl {
         let num_active_attribs =
             unsafe { gl.get_program_parameter_i32(program.glow(), gl::ACTIVE_ATTRIBUTES) };
         let active_attribs = (0..num_active_attribs as u32)
-            .map(|i| {
-                let active_attribute =
-                    unsafe { gl.get_active_attribute(program.glow(), i) }.unwrap();
+            .filter_map(|i| {
+                let active_attribute = unsafe { gl.get_active_attribute(program.glow(), i) }?;
                 let name = &active_attribute.name;
                 let location = if name.starts_with("gl_") {
                     None
                 } else {
                     unsafe { gl.get_attrib_location(program.glow(), name) }
                 };
-                ActiveAttribInfo {
+                Some(ActiveAttribInfo {
                     name: from_name_in_compiled_shader(name),
                     size: active_attribute.size,
                     type_: active_attribute.atype,
                     location,
-                }
+                })
             })
             .collect::<Vec<_>>()
             .into();
@@ -3990,14 +4374,14 @@ impl WebGLImpl {
         let num_active_uniforms =
             unsafe { gl.get_program_parameter_i32(program.glow(), gl::ACTIVE_UNIFORMS) };
         let active_uniforms = (0..num_active_uniforms as u32)
-            .map(|i| {
-                let active_uniform = unsafe { gl.get_active_uniform(program.glow(), i) }.unwrap();
+            .filter_map(|i| {
+                let active_uniform = unsafe { gl.get_active_uniform(program.glow(), i) }?;
                 let is_array = active_uniform.name.ends_with("[0]");
                 let active_uniform_name = active_uniform
                     .name
                     .strip_suffix("[0]")
                     .unwrap_or_else(|| &active_uniform.name);
-                ActiveUniformInfo {
+                Some(ActiveUniformInfo {
                     base_name: from_name_in_compiled_shader(active_uniform_name).into(),
                     size: if is_array {
                         Some(active_uniform.size)
@@ -4005,7 +4389,7 @@ impl WebGLImpl {
                         None
                     },
                     type_: active_uniform.utype,
-                }
+                })
             })
             .collect::<Vec<_>>()
             .into();
@@ -5754,7 +6138,6 @@ mod tests {
     }
 
     /// A thread that the test calls directly, with one painter on the software renderer.
-    #[cfg(target_os = "linux")]
     fn thread_of_a_test() -> (
         WebGLThread,
         GenericSender<WebGLMsg>,
@@ -5790,6 +6173,7 @@ mod tests {
             webrender_swap_chains: swap_chains.clone(),
             painter_surfman_details_map: painters,
             busy_webgl_context_map: Default::default(),
+            tell_of_lost: Box::new(|_| {}),
             #[cfg(feature = "webxr")]
             webxr_init,
         });
@@ -5844,7 +6228,7 @@ mod tests {
                 LOSE_CONTEXT_ON_RESET,
                 "{version:?}, restored"
             );
-            thread.remove_webgl_context(context_id);
+            assert_eq!(thread.remove_webgl_context(context_id), Ok(()));
         }
     }
 
@@ -5924,7 +6308,7 @@ mod tests {
                 swap_chains.get(WebGLContextId(context_id.0 - 1)).is_none(),
                 "{step:?} left a swap chain"
             );
-            thread.remove_webgl_context(context_id);
+            assert_eq!(thread.remove_webgl_context(context_id), Ok(()));
         }
 
         // The same when a lost context is restored: it stays lost, and can be restored.
@@ -5936,7 +6320,744 @@ mod tests {
         assert!(swap_chains.get(lost_id).is_none(), "a swap chain stayed");
         thread.failing_step = None;
         assert_eq!(thread.restore_webgl_context(lost_id), Ok(()));
-        thread.remove_webgl_context(lost_id);
+        assert_eq!(thread.remove_webgl_context(lost_id), Ok(()));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    fn small_context(thread: &mut WebGLThread) -> Result<WebGLContextId, String> {
+        thread
+            .create_webgl_context(
+                None,
+                servo_base::id::TEST_WEBVIEW_ID,
+                WebGLVersion::WebGL1,
+                Size2D::new(4, 4),
+                GLContextAttributes {
+                    alpha: true,
+                    depth: false,
+                    stencil: false,
+                    antialias: false,
+                    premultiplied_alpha: true,
+                    preserve_drawing_buffer: false,
+                },
+            )
+            .map(|(id, ..)| id)
+    }
+
+    /// surfman destroys the context that it cannot make current: its drop would panic.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn a_new_context_that_cannot_be_made_current_ends_its_own_request_only() {
+        use surfman::test_failures::{DriverCall as SurfmanCall, fail_next};
+
+        let (mut thread, ..) = thread_of_a_test();
+        let other = small_context(&mut thread).expect("another context");
+        // On Linux the context is asked for again without reset notification: that answers
+        // one failure, and two end the request.
+        let asks = if cfg!(target_os = "linux") { 2 } else { 1 };
+        if asks == 2 {
+            fail_next(SurfmanCall::MakeNewContextCurrent, 1);
+            let second = small_context(&mut thread).expect("the second ask");
+            assert_eq!(thread.remove_webgl_context(second), Ok(()));
+        }
+        fail_next(SurfmanCall::MakeNewContextCurrent, asks);
+        let error = small_context(&mut thread).expect_err("the call failed");
+        assert!(error.contains("MakeCurrentFailed"), "{error}");
+        assert_eq!(thread.contexts.len(), 1);
+        assert!(thread.make_current_if_needed(other).is_ok());
+        let next = small_context(&mut thread).expect("the next context");
+        assert_eq!(thread.remove_webgl_context(next), Ok(()));
+        assert_eq!(thread.remove_webgl_context(other), Ok(()));
+    }
+
+    /// ANGLE's pbuffer that cannot be made is an error, not an assert.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_pbuffer_that_cannot_be_made_is_an_error() {
+        use surfman::test_failures::{DriverCall as SurfmanCall, fail_next};
+
+        let (mut thread, ..) = thread_of_a_test();
+        fail_next(SurfmanCall::CreatePbufferSurface, 1);
+        let error = small_context(&mut thread).expect_err("the call failed");
+        assert!(error.contains("SurfaceCreationFailed"), "{error}");
+        assert!(thread.contexts.is_empty());
+        let next = small_context(&mut thread).expect("the next context");
+        assert_eq!(thread.remove_webgl_context(next), Ok(()));
+    }
+
+    /// A reset status that is made up: `GL_GUILTY_CONTEXT_RESET`. Mesa's software renderer
+    /// has no reset of its own.
+    #[cfg(target_os = "linux")]
+    extern "system" fn a_reset() -> u32 {
+        0x8253
+    }
+
+    /// `GL_INNOCENT_CONTEXT_RESET`: a reset that another context brought about.
+    #[cfg(target_os = "linux")]
+    extern "system" fn a_reset_of_another() -> u32 {
+        0x8254
+    }
+
+    /// Has the next read of this context's reset status find a reset.
+    #[cfg(target_os = "linux")]
+    fn make_up_a_reset(thread: &mut WebGLThread, context_id: WebGLContextId) {
+        make_up_a_status(thread, context_id, a_reset);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn make_up_a_status(thread: &mut WebGLThread, context_id: WebGLContextId, status: ResetStatus) {
+        let data = thread.contexts.get_mut(&context_id).expect("the context");
+        assert!(data.reset_status.is_some(), "Mesa gives the function");
+        data.reset_status = Some(status);
+    }
+
+    /// Gives the context a GL in which the function `name` is `stub`.
+    #[cfg(target_os = "linux")]
+    fn replace_gl_function(
+        thread: &mut WebGLThread,
+        context_id: WebGLContextId,
+        name: &str,
+        stub: *const std::ffi::c_void,
+    ) {
+        // glow asks the current context for its version.
+        assert!(thread.make_current_if_needed(context_id).is_ok());
+        let data = thread.contexts.get_mut(&context_id).expect("the context");
+        // SAFETY: the functions of this context, and a stub with the signature of the call.
+        data.gl = Rc::new(unsafe {
+            Gl::from_loader_function(|symbol| {
+                if symbol == name {
+                    stub
+                } else {
+                    data.device.get_proc_address(&data.ctx, symbol)
+                }
+            })
+        });
+    }
+
+    /// A reset may hit one context of WebGL alone, of which the engine sees nothing. The thread
+    /// reads it: the context is lost, its page is told and may restore it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_context_that_met_a_reset_is_lost_and_can_be_restored() {
+        use servo_base::id::TEST_WEBVIEW_ID;
+
+        let (mut thread, _sender, swap_chains) = thread_of_a_test();
+        let told = record_told(&mut thread);
+        let other = small_context(&mut thread).expect("another context");
+
+        // One that stays current is asked again only after the interval.
+        let id = small_context(&mut thread).expect("a context");
+        make_up_a_reset(&mut thread, id);
+        let read = |thread: &WebGLThread, at| thread.contexts[&id].status_read.set(Some(at));
+        read(&thread, Instant::now() + Duration::from_secs(60));
+        assert!(thread.make_current_if_needed(id).is_ok(), "just read");
+        read(&thread, Instant::now() - RESET_STATUS_INTERVAL);
+        assert!(thread.make_current_if_needed(id).is_err());
+        assert!(thread.lost_contexts.contains_key(&id));
+        assert!(swap_chains.get(id).is_none(), "a swap chain stayed");
+        assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, id.0)]);
+        assert!(thread.make_current_if_needed(other).is_ok());
+        assert_eq!(thread.restore_webgl_context(id), Ok(()));
+        assert!(thread.make_current_if_needed(id).is_ok());
+
+        // One that is made current is asked at once, also by a swap.
+        told.lock().clear();
+        assert!(thread.make_current_if_needed(other).is_ok());
+        make_up_a_reset(&mut thread, id);
+        thread.handle_swap_buffers(None, vec![id], 0);
+        assert!(thread.lost_contexts.contains_key(&id));
+        assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, id.0)]);
+
+        assert_eq!(thread.remove_webgl_context(id), Ok(()));
+        assert_eq!(thread.remove_webgl_context(other), Ok(()));
+    }
+
+    /// A page can bring a reset about, restore its context and do it again, while the engine
+    /// sees nothing: the thread counts them. One reset that several contexts met counts once.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn resets_that_come_back_end_webgl() {
+        let (mut thread, ..) = thread_of_a_test();
+        let first = small_context(&mut thread).expect("a context");
+        let second = small_context(&mut thread).expect("another");
+        for id in [first, second] {
+            make_up_a_status(&mut thread, id, a_reset_of_another);
+            thread.bound_context_id = None;
+            assert!(thread.make_current_if_needed(id).is_err());
+        }
+        assert_eq!(thread.resets.len(), 1);
+
+        for reset in 2..=MOST_RESETS + 1 {
+            assert_eq!(thread.restore_webgl_context(first), Ok(()), "{reset}");
+            make_up_a_reset(&mut thread, first);
+            thread.bound_context_id = None;
+            assert!(thread.make_current_if_needed(first).is_err());
+            assert_eq!(thread.resets.len(), reset);
+        }
+        assert_eq!(
+            thread.restore_webgl_context(first),
+            Err(TOO_MANY_LOSSES.to_owned())
+        );
+    }
+
+    /// A page may have many contexts and bring a reset about with one after the other: each
+    /// that the driver blames counts, however long the context has been there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn each_context_that_is_blamed_for_a_reset_counts() {
+        let (mut thread, ..) = thread_of_a_test();
+        let first = small_context(&mut thread).expect("a context");
+        let second = small_context(&mut thread).expect("another");
+        for (id, resets) in [(first, 1), (second, 2)] {
+            make_up_a_reset(&mut thread, id);
+            thread.bound_context_id = None;
+            assert!(thread.make_current_if_needed(id).is_err());
+            assert_eq!(thread.resets.len(), resets);
+        }
+    }
+
+    /// A swap or a new object may fail because of a reset that has not been read yet: it is
+    /// read then, and counted.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reset_behind_a_failed_call_is_counted() {
+        use servo_base::generic_channel::channel;
+        use servo_base::id::TEST_WEBVIEW_ID;
+
+        let (mut thread, ..) = thread_of_a_test();
+        let told = record_told(&mut thread);
+        let swapping = small_context(&mut thread).expect("a context");
+        let creating = small_context(&mut thread).expect("another");
+        let just_read = |thread: &mut WebGLThread, id| {
+            assert!(thread.make_current_if_needed(id).is_ok());
+            make_up_a_reset(thread, id);
+            thread.contexts[&id]
+                .status_read
+                .set(Some(Instant::now() + Duration::from_secs(60)));
+        };
+
+        just_read(&mut thread, swapping);
+        thread.failing_swap = Some(SwapStep::Swap);
+        thread.handle_swap_buffers(None, vec![swapping], 0);
+        thread.failing_swap = None;
+        assert!(thread.lost_contexts.contains_key(&swapping));
+        assert_eq!(thread.resets.len(), 1);
+        assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, swapping.0)]);
+
+        told.lock().clear();
+        replace_gl_function(
+            &mut thread,
+            creating,
+            "glGenQueries",
+            gives_no_name as *const std::ffi::c_void,
+        );
+        just_read(&mut thread, creating);
+        let (sender, _receiver) = channel().expect("a channel");
+        let command = WebGLCommand::GenerateQuery(sender);
+        thread.handle_webgl_command(creating, command, WebGLCommandBacktrace {});
+        assert!(thread.lost_contexts.contains_key(&creating));
+        assert_eq!(thread.resets.len(), 2);
+        assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, creating.0)]);
+    }
+
+    /// `glGetString` as after a reset: nothing. The version is what glow asks for first.
+    #[cfg(target_os = "linux")]
+    extern "system" fn gives_no_string(name: u32) -> *const u8 {
+        match name {
+            gl::VERSION => c"3.3".as_ptr().cast(),
+            _ => std::ptr::null(),
+        }
+    }
+
+    /// A page may ask for the name of the card after a reset that has not been read yet.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_name_of_the_card_is_not_asked_of_the_driver_again() {
+        use servo_base::generic_channel::channel;
+
+        let (mut thread, ..) = thread_of_a_test();
+        let id = small_context(&mut thread).expect("a context");
+        let name = |thread: &mut WebGLThread| {
+            let (sender, receiver) = channel().expect("a channel");
+            let command =
+                WebGLCommand::GetParameterString(webgl::ParameterString::UnmaskedRenderer, sender);
+            thread.handle_webgl_command(id, command, WebGLCommandBacktrace {});
+            receiver.recv().expect("an answer")
+        };
+        assert_eq!(name(&mut thread), "Software Renderer");
+        replace_gl_function(
+            &mut thread,
+            id,
+            "glGetString",
+            gives_no_string as *const std::ffi::c_void,
+        );
+        assert_eq!(name(&mut thread), "Software Renderer");
+        assert_eq!(thread.remove_webgl_context(id), Ok(()));
+    }
+
+    /// `glFenceSync` as after a reset: no fence.
+    #[cfg(target_os = "linux")]
+    extern "system" fn gives_no_fence(_condition: u32, _flags: u32) -> *const std::ffi::c_void {
+        std::ptr::null()
+    }
+
+    /// `glGenQueries` and `glGenSamplers` as after a reset: no name is written.
+    #[cfg(target_os = "linux")]
+    extern "system" fn gives_no_name(_count: i32, _names: *mut u32) {}
+
+    /// After a reset the driver creates nothing. That ends neither the thread nor the answer to
+    /// another context, and the context that got nothing is lost.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_object_that_is_not_created_loses_its_context() {
+        use servo_base::generic_channel::channel;
+        use servo_base::id::TEST_WEBVIEW_ID;
+
+        let (mut thread, ..) = thread_of_a_test();
+        let told = record_told(&mut thread);
+        let id = thread
+            .create_webgl_context(
+                None,
+                TEST_WEBVIEW_ID,
+                WebGLVersion::WebGL2,
+                Size2D::new(4, 4),
+                GLContextAttributes {
+                    alpha: true,
+                    depth: false,
+                    stencil: false,
+                    antialias: false,
+                    premultiplied_alpha: true,
+                    preserve_drawing_buffer: false,
+                },
+            )
+            .expect("a context")
+            .0;
+        let no_name = gives_no_name as *const std::ffi::c_void;
+        let no_fence = gives_no_fence as *const std::ffi::c_void;
+        for (name, stub) in [
+            ("glGenQueries", no_name),
+            ("glGenSamplers", no_name),
+            ("glFenceSync", no_fence),
+        ] {
+            told.lock().clear();
+            replace_gl_function(&mut thread, id, name, stub);
+
+            let answered = if name == "glFenceSync" {
+                let (sender, receiver) = channel().expect("a channel");
+                let command = WebGLCommand::FenceSync(sender);
+                thread.handle_webgl_command(id, command, WebGLCommandBacktrace {});
+                receiver.try_recv().is_ok()
+            } else if name == "glGenQueries" {
+                let (sender, receiver) = channel().expect("a channel");
+                let command = WebGLCommand::GenerateQuery(sender);
+                thread.handle_webgl_command(id, command, WebGLCommandBacktrace {});
+                receiver.try_recv().is_ok()
+            } else {
+                let (sender, receiver) = channel().expect("a channel");
+                let command = WebGLCommand::GenerateSampler(sender);
+                thread.handle_webgl_command(id, command, WebGLCommandBacktrace {});
+                receiver.try_recv().is_ok()
+            };
+            assert!(!answered, "{name}");
+            assert!(thread.lost_contexts.contains_key(&id), "{name}");
+            assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, id.0)], "{name}");
+            assert_eq!(thread.restore_webgl_context(id), Ok(()), "{name}");
+        }
+        assert_eq!(thread.remove_webgl_context(id), Ok(()));
+    }
+
+    /// A surface that the driver does not create is an error, not a panic: of a new context,
+    /// of a swap and of a resize.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_surface_that_is_not_created_ends_nothing() {
+        use servo_base::generic_channel::channel;
+        use servo_base::id::TEST_WEBVIEW_ID;
+        use surfman::test_failures::{DriverCall as SurfmanCall, fail_next};
+
+        let (mut thread, ..) = thread_of_a_test();
+        let told = record_told(&mut thread);
+
+        fail_next(SurfmanCall::CreateSurfaceObjects, 1);
+        let error = small_context(&mut thread).expect_err("no surface");
+        assert!(error.contains("SurfaceCreationFailed"), "{error}");
+        assert!(thread.contexts.is_empty());
+
+        let id = small_context(&mut thread).expect("a context");
+        fail_next(SurfmanCall::CreateSurfaceObjects, 1);
+        thread.handle_swap_buffers(None, vec![id], 0);
+        assert!(thread.lost_contexts.contains_key(&id));
+        assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, id.0)]);
+        assert_eq!(thread.restore_webgl_context(id), Ok(()));
+
+        let resize = |thread: &mut WebGLThread, width| {
+            let (size, _receiver) = channel().expect("a channel");
+            thread.resize_webgl_context(id, Size2D::new(width, 4), size)
+        };
+        // Not a reset: the context stays.
+        fail_next(SurfmanCall::CreateSurfaceObjects, 1);
+        assert!(resize(&mut thread, 8).is_err());
+        assert!(thread.make_current_if_needed(id).is_ok());
+        assert_eq!(resize(&mut thread, 8), Ok(()));
+
+        // A reset: it is lost, and restored in the size that was asked for.
+        make_up_a_reset(&mut thread, id);
+        thread.contexts[&id]
+            .status_read
+            .set(Some(Instant::now() + Duration::from_secs(60)));
+        fail_next(SurfmanCall::CreateSurfaceObjects, 1);
+        assert!(resize(&mut thread, 16).is_err());
+        assert_eq!(
+            thread.lost_contexts[&id].resized_to,
+            Some(Size2D::new(16, 4))
+        );
+        assert_eq!(thread.restore_webgl_context(id), Ok(()));
+        assert_eq!(thread.cached_context_info[&id].size.width, 16);
+        assert_eq!(thread.remove_webgl_context(id), Ok(()));
+    }
+    /// Keeps what the thread tells the pages.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    fn record_told(thread: &mut WebGLThread) -> Arc<parking_lot::Mutex<Vec<(WebViewId, u64)>>> {
+        let told = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let record = told.clone();
+        thread.tell_of_lost = Box::new(move |lost| record.lock().extend(lost));
+        told
+    }
+
+    /// A context that the driver does not make current is lost: its page is told, and it can
+    /// be restored.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn a_context_that_cannot_be_made_current_is_lost() {
+        use servo_base::id::{TEST_PAINTER_ID, TEST_WEBVIEW_ID};
+
+        let (mut thread, thread_sender, swap_chains) = thread_of_a_test();
+        let webgl_chan = WebGLChan(thread_sender);
+        let told = record_told(&mut thread);
+        let other = small_context(&mut thread).expect("another context");
+        for mutably in [false, true] {
+            told.lock().clear();
+            let id = small_context(&mut thread).expect("a context");
+            thread.bound_context_id = None;
+            thread.failing_call.set(Some(DriverCall::MakeCurrent));
+            let failed = if mutably {
+                thread.make_current_if_needed_mut(id).is_err()
+            } else {
+                thread.make_current_if_needed(id).is_err()
+            };
+            assert!(failed, "mutably: {mutably}");
+            assert!(!thread.contexts.contains_key(&id));
+            assert!(thread.lost_contexts.contains_key(&id));
+            assert!(swap_chains.get(id).is_none(), "a swap chain stayed");
+            assert!(thread.make_current_if_needed(id).is_err(), "still lost");
+            assert!(thread.make_current_if_needed(other).is_ok());
+            assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, id.0)]);
+
+            assert_eq!(thread.restore_webgl_context(id), Ok(()));
+            assert!(thread.make_current_if_needed(id).is_ok());
+            assert_eq!(thread.remove_webgl_context(id), Ok(()));
+        }
+
+        // A swap, which asked for the context with `expect`.
+        let id = small_context(&mut thread).expect("a context");
+        thread.bound_context_id = None;
+        thread.failing_call.set(Some(DriverCall::MakeCurrent));
+        told.lock().clear();
+        thread.handle_swap_buffers(None, vec![id], 0);
+        assert!(thread.lost_contexts.contains_key(&id));
+        assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, id.0)]);
+        assert_eq!(
+            thread.lose_contexts(TEST_PAINTER_ID, &webgl_chan),
+            vec![(TEST_WEBVIEW_ID, other.0)]
+        );
+        told.lock().clear();
+
+        // The same call at the end of a restore leaves the context lost.
+        thread.failing_call.set(Some(DriverCall::MakeCurrent));
+        assert!(thread.restore_webgl_context(id).is_err());
+        assert!(thread.lost_contexts.contains_key(&id));
+        assert_eq!(thread.restore_webgl_context(id), Ok(()));
+
+        // And at the end of making a context, which the page then never gets.
+        thread.failing_call.set(Some(DriverCall::MakeCurrent));
+        assert!(small_context(&mut thread).is_err());
+        assert_eq!(thread.contexts.len(), 1);
+        assert_eq!(thread.lost_contexts.len(), 1, "only `other`");
+        assert_eq!(thread.cached_context_info.len(), 2);
+        assert!(told.lock().is_empty(), "of a restore or a new context");
+        // surfman panics on the drop of a context that is left.
+        assert_eq!(thread.remove_webgl_context(id), Ok(()));
+    }
+
+    /// WebRender gives a picture back to the swap chain that it took it from: a context that
+    /// is lost in between keeps its chain until then.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn a_context_lost_while_webrender_holds_its_picture_keeps_its_swap_chain() {
+        let (mut thread, thread_sender, swap_chains) = thread_of_a_test();
+        let webgl_chan = WebGLChan(thread_sender);
+        let busy = thread.busy_webgl_context_map.clone();
+        let told = record_told(&mut thread);
+        let lose_while_busy = |thread: &mut WebGLThread| {
+            let id = small_context(thread).expect("a context");
+            busy.write().insert(id, 1);
+            thread.bound_context_id = None;
+            thread.failing_call.set(Some(DriverCall::MakeCurrent));
+            assert!(thread.make_current_if_needed(id).is_err());
+            assert!(swap_chains.get(id).is_some(), "the chain is gone");
+            assert!(told.lock().is_empty(), "told while it is held");
+            id
+        };
+        let given_back = |thread: &mut WebGLThread, id| {
+            busy.write().insert(id, 0);
+            thread.handle_msg(WebGLMsg::FinishedRenderingToContext(id), &webgl_chan);
+            assert!(swap_chains.get(id).is_none(), "the chain stayed");
+            assert!(thread.held_contexts.is_empty());
+        };
+
+        let id = lose_while_busy(&mut thread);
+        assert!(thread.lost_contexts.contains_key(&id));
+        thread.handle_msg(WebGLMsg::FinishedRenderingToContext(id), &webgl_chan);
+        assert!(swap_chains.get(id).is_some(), "it is still busy");
+        assert!(thread.restore_webgl_context(id).is_err());
+        assert!(swap_chains.get(id).is_some(), "a refused restore took it");
+        given_back(&mut thread, id);
+        assert_eq!(*told.lock(), vec![(servo_base::id::TEST_WEBVIEW_ID, id.0)]);
+        told.lock().clear();
+        assert_eq!(thread.restore_webgl_context(id), Ok(()));
+        assert_eq!(thread.remove_webgl_context(id), Ok(()));
+
+        // The page removes it meanwhile.
+        let id = lose_while_busy(&mut thread);
+        assert_eq!(thread.remove_webgl_context(id), Ok(()));
+        assert!(thread.lost_contexts.is_empty());
+        assert!(thread.cached_context_info.is_empty());
+        assert!(swap_chains.get(id).is_some(), "the removal took it");
+        assert_eq!(busy.read().get(&id), Some(&1), "the count is gone");
+        given_back(&mut thread, id);
+        assert!(told.lock().is_empty(), "the page had removed it");
+
+        // Its painter is lost meanwhile.
+        let id = lose_while_busy(&mut thread);
+        thread.lose_contexts(servo_base::id::TEST_PAINTER_ID, &webgl_chan);
+        assert!(swap_chains.get(id).is_none(), "the chain stayed");
+        assert!(thread.held_contexts.is_empty());
+        assert_eq!(thread.remove_webgl_context(id), Ok(()));
+
+        // The thread ends meanwhile: surfman panics on the drop of a context that is left.
+        let id = lose_while_busy(&mut thread);
+        assert!(thread.handle_msg(WebGLMsg::Exit, &webgl_chan));
+        assert!(swap_chains.get(id).is_none(), "the chain stayed");
+    }
+
+    /// News of a loss that arrive after a restore would mark the context as lost for good.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn a_lost_context_is_named_once() {
+        use servo_base::id::{TEST_PAINTER_ID, TEST_WEBVIEW_ID};
+
+        let (mut thread, thread_sender, _) = thread_of_a_test();
+        let webgl_chan = WebGLChan(thread_sender);
+        let id = small_context(&mut thread).expect("a context");
+        assert_eq!(
+            thread.lose_contexts(TEST_PAINTER_ID, &webgl_chan),
+            vec![(TEST_WEBVIEW_ID, id.0)]
+        );
+        assert_eq!(thread.lose_contexts(TEST_PAINTER_ID, &webgl_chan), vec![]);
+        // Also not after a restore that fails.
+        thread.failing_call.set(Some(DriverCall::MakeCurrent));
+        assert!(thread.restore_webgl_context(id).is_err());
+        assert_eq!(thread.lose_contexts(TEST_PAINTER_ID, &webgl_chan), vec![]);
+        // A new loss is a new one.
+        assert_eq!(thread.restore_webgl_context(id), Ok(()));
+        assert_eq!(
+            thread.lose_contexts(TEST_PAINTER_ID, &webgl_chan),
+            vec![(TEST_WEBVIEW_ID, id.0)]
+        );
+        assert_eq!(thread.remove_webgl_context(id), Ok(()));
+    }
+
+    /// Removing a context does not end the thread when a call of the driver fails: the context
+    /// is forgotten, and the answer is an error.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn a_context_is_removed_when_a_call_of_the_driver_fails() {
+        let (mut thread, ..) = thread_of_a_test();
+        let told = record_told(&mut thread);
+        for call in [
+            DriverCall::MakeCurrent,
+            DriverCall::DestroySwapChain,
+            DriverCall::DestroyContext,
+        ] {
+            for marked_for_deletion in [false, true] {
+                let id = small_context(&mut thread).expect("a context");
+                thread
+                    .contexts
+                    .get_mut(&id)
+                    .expect("it")
+                    .marked_for_deletion = marked_for_deletion;
+                thread.bound_context_id = None;
+                thread.failing_call.set(Some(call));
+                let removed = thread.remove_webgl_context(id);
+                assert!(removed.is_err(), "{call:?}");
+                assert_eq!(thread.failing_call.get(), None, "{call:?}");
+                assert!(thread.contexts.is_empty(), "{call:?}");
+                assert!(thread.lost_contexts.is_empty(), "{call:?}");
+                assert!(thread.cached_context_info.is_empty(), "{call:?}");
+                assert!(told.lock().is_empty(), "{call:?}");
+            }
+        }
+        let next = small_context(&mut thread).expect("the next context");
+        assert_eq!(thread.remove_webgl_context(next), Ok(()));
+    }
+
+    /// A swap or a clearing that fails (made up here) loses that one context and tells its
+    /// page. A context whose picture WebRender holds is freed, and its page told, only when
+    /// WebRender gives the picture back.
+    #[test]
+    fn a_swap_that_fails_loses_its_context_only() {
+        use servo_base::generic_channel::channel;
+        use servo_base::id::TEST_WEBVIEW_ID;
+        use servo_canvas_traits::webgl::WebGLCommandBacktrace;
+
+        let (mut thread, thread_sender, swap_chains) = thread_of_a_test();
+        let webgl_chan = WebGLChan(thread_sender);
+        let told = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let record = told.clone();
+        thread.tell_of_lost = Box::new(move |lost| record.lock().extend(lost));
+        let create = |thread: &mut WebGLThread| {
+            thread
+                .create_webgl_context(
+                    None,
+                    TEST_WEBVIEW_ID,
+                    WebGLVersion::WebGL1,
+                    Size2D::new(4, 4),
+                    GLContextAttributes {
+                        alpha: true,
+                        depth: true,
+                        stencil: true,
+                        antialias: false,
+                        premultiplied_alpha: true,
+                        preserve_drawing_buffer: true,
+                    },
+                )
+                .expect("a context")
+                .0
+        };
+        let swap = |thread: &mut WebGLThread, id| {
+            thread.handle_swap_buffers(None, vec![id], 0);
+        };
+        let answers = |thread: &mut WebGLThread, id| {
+            let (sender, receiver) = channel().expect("a channel");
+            thread.handle_webgl_command(
+                id,
+                WebGLCommand::GetContextAttributes(sender),
+                WebGLCommandBacktrace {},
+            );
+            receiver.recv().is_ok()
+        };
+        let other = create(&mut thread);
+
+        for step in [SwapStep::Swap, SwapStep::Clear] {
+            for held_by_webrender in [false, true] {
+                let case = format!("{step:?}, held: {held_by_webrender}");
+                let failing = create(&mut thread);
+                if held_by_webrender {
+                    thread.busy_webgl_context_map.write().insert(failing, 1);
+                }
+                told.lock().clear();
+
+                thread.failing_swap = Some(step);
+                swap(&mut thread, failing);
+                thread.failing_swap = None;
+
+                assert!(!answers(&mut thread, failing), "{case}");
+                // A swap that was queued before the page heard of it.
+                swap(&mut thread, failing);
+                if held_by_webrender {
+                    assert!(told.lock().is_empty(), "{case}");
+                    assert!(thread.restore_webgl_context(failing).is_err(), "{case}");
+                    assert!(swap_chains.get(failing).is_some(), "{case}");
+                    thread.busy_webgl_context_map.write().insert(failing, 0);
+                    thread.handle_finished_rendering_to_context(failing);
+                }
+                assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, failing.0)], "{case}");
+                assert!(swap_chains.get(failing).is_none(), "{case}");
+                assert!(!thread.contexts.contains_key(&failing), "{case}");
+
+                swap(&mut thread, other);
+                assert!(answers(&mut thread, other), "{case}");
+                assert_eq!(told.lock().len(), 1, "{case}");
+
+                assert_eq!(thread.restore_webgl_context(failing), Ok(()), "{case}");
+                swap(&mut thread, failing);
+                assert!(answers(&mut thread, failing), "{case}");
+                assert_eq!(told.lock().len(), 1, "{case}");
+                assert_eq!(thread.remove_webgl_context(failing), Ok(()));
+            }
+        }
+
+        // Removed by the page while WebRender holds it: freed once, and nothing to restore.
+        let failing = create(&mut thread);
+        thread.busy_webgl_context_map.write().insert(failing, 1);
+        thread.failing_swap = Some(SwapStep::Swap);
+        swap(&mut thread, failing);
+        thread.failing_swap = None;
+        assert_eq!(thread.remove_webgl_context(failing), Ok(()));
+        thread.busy_webgl_context_map.write().insert(failing, 0);
+        thread.handle_finished_rendering_to_context(failing);
+        assert!(swap_chains.get(failing).is_none());
+        assert!(!thread.contexts.contains_key(&failing));
+        assert!(!thread.lost_contexts.contains_key(&failing));
+
+        // Told when it is freed, and not named again by a loss of its painter.
+        let failing = create(&mut thread);
+        thread.busy_webgl_context_map.write().insert(failing, 1);
+        thread.failing_swap = Some(SwapStep::Swap);
+        swap(&mut thread, failing);
+        thread.failing_swap = None;
+        thread.busy_webgl_context_map.write().insert(failing, 0);
+        told.lock().clear();
+        thread.handle_finished_rendering_to_context(failing);
+        assert_eq!(*told.lock(), vec![(TEST_WEBVIEW_ID, failing.0)]);
+        assert_eq!(
+            thread.lose_contexts(servo_base::id::TEST_PAINTER_ID, &webgl_chan),
+            vec![(TEST_WEBVIEW_ID, other.0)]
+        );
+        assert_eq!(told.lock().len(), 1);
+        assert_eq!(thread.remove_webgl_context(failing), Ok(()));
+        assert_eq!(thread.remove_webgl_context(other), Ok(()));
+    }
+
+    /// ANGLE refuses a surface larger than any device makes with an error, where surfman
+    /// asserted. A window surface is not tried here: ANGLE reads through a window pointer that
+    /// it is given, so a made-up one is not refused.
+    #[cfg(windows)]
+    #[test]
+    fn a_surface_that_angle_refuses_is_an_error() {
+        let connection = surfman::Connection::new().expect("a connection");
+        let adapter = connection
+            .create_software_adapter()
+            .expect("a software adapter");
+        let device = connection.create_device(&adapter).expect("a device");
+        // A build of this crate alone draws with WGL, which is not what Sisu ships.
+        let surfman::GLApi::GLES = connection.gl_api() else {
+            return;
+        };
+        let (mut context, _) = create_gl_context(
+            &device,
+            WebGLVersion::WebGL1.to_surfman_version(GlType::Gles),
+            ContextAttributeFlags::ALPHA,
+        )
+        .expect("a context");
+
+        let size = Size2D::new(1 << 20, 1 << 20);
+        let surface = device.create_surface(
+            &context,
+            SurfaceAccess::GPUOnly,
+            SurfaceType::Generic { size },
+        );
+        assert!(surface.is_err(), "a surface of {size:?}");
+        device.destroy_context(&mut context).expect("destroyed");
     }
 
     /// A swap and a new image for a context that is lost do not ask its device, which is gone:
@@ -5965,6 +7086,7 @@ mod tests {
             CrossProcessPaintApi::dummy(),
             WebRenderExternalImageIdManager::default(),
             painters,
+            |_| {},
         );
         let threads = comm.webgl_threads;
         let busy = comm.busy_webgl_context_map;

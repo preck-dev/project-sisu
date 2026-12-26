@@ -524,6 +524,15 @@ where
         }
     }
 
+    /// Whether part of a message from another process has arrived and not all of it: see
+    /// `IpcReceiver::has_begun_message`.
+    pub fn has_begun_message(&self) -> bool {
+        match &self.0 {
+            GenericReceiverVariants::Ipc(receiver) => receiver.has_begun_message(),
+            GenericReceiverVariants::Crossbeam(_) => false,
+        }
+    }
+
     /// Route to a crossbeam receiver, preserving any errors.
     ///
     /// For `Crossbeam` receivers this is a no-op, while for `Ipc` receivers

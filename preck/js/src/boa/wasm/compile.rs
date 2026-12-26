@@ -10,14 +10,16 @@
 //! the script's thread only waits: for `new WebAssembly.Module` where it stands, until the
 //! result or an interrupt, and for the forms with a promise not at all. A compile that nobody
 //! waits for any more is not started; one that has started runs to its end, which
-//! [`cost`](super::cost) bounds. The script threads whose compiles wait are served in turn.
+//! [`cost`](super::cost) bounds. Those whose compiles wait are served in turn: each an [`Owner`],
+//! which the engine takes to be a tab, with its workers.
 
 use std::collections::{HashMap, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
-use std::thread::{self, ThreadId};
+use std::thread;
 use std::time::Duration;
 
 use boa_engine::error::RuntimeLimitError;
@@ -34,8 +36,9 @@ pub(super) const THREADS: usize = 2;
 /// page's bytes.
 const WAITING_BYTES: usize = 8 * MODULE_BYTES;
 
-/// The most of [`WAITING_BYTES`] that one script thread may have, so that one page cannot have
-/// the modules of the others refused.
+/// The most of [`WAITING_BYTES`] that one owner may have. One that has nothing waiting is
+/// given one module even when all of them are taken, so that no page can have the module of
+/// another refused.
 const OWNER_BYTES: usize = WAITING_BYTES / 2;
 
 /// Cranelift is given what a script's thread has.
@@ -55,8 +58,24 @@ pub enum Refusal {
 
 type Job = Box<dyn FnOnce() + Send>;
 
-/// Who asked for a compile: the thread of a script, with its pages.
-type Owner = ThreadId;
+/// Who asks for a compile. Compiles wait in turn by owner, and an owner has a share of what
+/// may wait.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Owner(u64);
+
+impl Owner {
+    /// The owner that `key` names: the same for the same key.
+    pub fn of(key: impl Hash) -> Owner {
+        let mut hasher = DefaultHasher::new();
+        key.hash(&mut hasher);
+        Owner(hasher.finish())
+    }
+
+    /// The thread that asks, for a host that has no pages.
+    fn this_thread() -> Owner {
+        Owner::of(thread::current().id())
+    }
+}
 
 /// What waits for a thread.
 #[derive(Default)]
@@ -130,7 +149,7 @@ impl Waiting {
         let mut queue = queue();
         let all: usize = queue.bytes.values().sum();
         let own = queue.bytes.get(&owner).copied().unwrap_or(0);
-        if all + bytes > WAITING_BYTES || own + bytes > OWNER_BYTES {
+        if (own > 0 && all + bytes > WAITING_BYTES) || own + bytes > OWNER_BYTES {
             return None;
         }
         queue.bytes.insert(owner, own + bytes);
@@ -150,10 +169,11 @@ impl Drop for Waiting {
     }
 }
 
-/// Compiles `bytes` on a thread of its own and gives the result to `done`, on that thread, or on
-/// this one if the module is refused before it gets there. If `wanted` says no when a thread
-/// gets to it, nothing is compiled and `done` is dropped.
+/// Compiles `bytes` for `owner` on a thread of its own and gives the result to `done`, on that
+/// thread, or on this one if the module is refused before it gets there. If `wanted` says no
+/// when a thread gets to it, nothing is compiled and `done` is dropped.
 pub fn compile_off_thread(
+    owner: Owner,
     bytes: Vec<u8>,
     wanted: impl FnOnce() -> bool + Send + 'static,
     done: impl FnOnce(Result<Module, Refusal>) + Send + 'static,
@@ -163,7 +183,6 @@ pub fn compile_off_thread(
             "the module is too large to be compiled",
         )));
     }
-    let owner = thread::current().id();
     let Some(waiting) = Waiting::take(owner, bytes.len()) else {
         return done(Err(Refusal::Limit("too much is waiting to be compiled")));
     };
@@ -205,6 +224,18 @@ pub fn throw_refusal(cx: &mut JSContext, refusal: Refusal) {
     reason = "the exception is pending on the context"
 )]
 pub fn compile(cx: &mut JSContext, bytes: &[u8]) -> Result<Module, ()> {
+    compile_for(cx, Owner::this_thread(), bytes)
+}
+
+/// [`compile`](self::compile) for an owner that the host names.
+///
+/// # Errors
+/// As `compile`.
+#[expect(
+    clippy::result_unit_err,
+    reason = "the exception is pending on the context"
+)]
+pub fn compile_for(cx: &mut JSContext, owner: Owner, bytes: &[u8]) -> Result<Module, ()> {
     let interrupt = cx.boa_context().interrupt_flag();
     let interrupted = |cx: &mut JSContext| {
         cx.set_pending(JsError::from(RuntimeLimitError::Interrupted));
@@ -218,6 +249,7 @@ pub fn compile(cx: &mut JSContext, bytes: &[u8]) -> Result<Module, ()> {
     let (sender, receiver) = mpsc::channel();
     let wanted = abandoned.clone();
     compile_off_thread(
+        owner,
         bytes.to_vec(),
         move || !wanted.load(Ordering::Acquire),
         move |result| {
@@ -266,6 +298,7 @@ mod tests {
         for _ in 0..THREADS {
             let (released, started) = (released.clone(), started.clone());
             compile_off_thread(
+                Owner::of("held"),
                 EMPTY.to_vec(),
                 move || {
                     started.send(()).unwrap();
@@ -327,6 +360,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         let not_wanted = sender.clone();
         compile_off_thread(
+            Owner::this_thread(),
             EMPTY.to_vec(),
             || false,
             move |result| {
@@ -334,6 +368,7 @@ mod tests {
             },
         );
         compile_off_thread(
+            Owner::this_thread(),
             EMPTY.to_vec(),
             || true,
             move |result| {
@@ -362,6 +397,7 @@ mod tests {
         for _ in 0..=OWNER_BYTES / MODULE_BYTES {
             let sender = sender.clone();
             compile_off_thread(
+                Owner::this_thread(),
                 large.clone(),
                 || true,
                 move |result| {
@@ -380,6 +416,7 @@ mod tests {
         // Everything was given back: a module of the largest size is taken again.
         let (sender, receiver) = mpsc::channel();
         compile_off_thread(
+            Owner::this_thread(),
             large,
             || true,
             move |result| {
@@ -392,7 +429,43 @@ mod tests {
         ));
     }
 
-    /// One thread cannot take all that may wait, and its jobs do not all go before another's.
+    /// With all that may wait taken, one who has nothing waiting is still given a module.
+    #[test]
+    fn one_who_has_nothing_waiting_is_not_refused() {
+        let _alone = alone();
+        let release = hold_every_thread();
+        let (refusals, refused) = mpsc::channel();
+        let (done, all_gone) = mpsc::channel::<()>();
+        let ask = |name: &'static str, bytes: usize| {
+            let (refusals, done) = (refusals.clone(), done.clone());
+            compile_off_thread(
+                Owner::of(name),
+                vec![0; bytes],
+                || false,
+                move |_| {
+                    let _done = done;
+                    refusals.send(name).unwrap();
+                },
+            );
+        };
+        for name in ["first", "second"] {
+            for _ in 0..OWNER_BYTES / MODULE_BYTES {
+                // A little less: the jobs that hold the threads have bytes too.
+                ask(name, MODULE_BYTES - 1024);
+            }
+        }
+        ask("third", 1 << 20);
+        assert!(refused.try_recv().is_err());
+        // But only one: the next is over.
+        ask("third", 1 << 20);
+        assert_eq!(refused.try_recv(), Ok("third"));
+        drop(release);
+        // The jobs give their bytes back before the next test.
+        drop(done);
+        assert!(all_gone.recv_timeout(Duration::from_secs(10)).is_err());
+    }
+
+    /// One owner cannot take all that may wait, and its jobs do not all go before another's.
     #[test]
     fn owners_are_served_in_turn() {
         let _alone = alone();
@@ -402,6 +475,7 @@ mod tests {
         let ask = |name: &'static str| {
             let (order, refusals) = (order.clone(), refusals.clone());
             compile_off_thread(
+                Owner::of(name),
                 vec![0; OWNER_BYTES / 8],
                 move || {
                     order.send(name).unwrap();
@@ -412,17 +486,15 @@ mod tests {
                 move |_| refusals.send(name).unwrap(),
             );
         };
-        // This thread queues until it is refused.
+        // This owner queues until it is refused.
         let mut queued = 0;
         while refused.try_recv().is_err() {
             ask("first");
             queued += 1;
         }
         queued -= 1;
-        // Another thread is still taken, and comes before the rest of the first one's.
-        thread::scope(|scope| {
-            scope.spawn(|| ask("second"));
-        });
+        // Another is still taken, and comes before the rest of the first one's.
+        ask("second");
         assert!(refused.try_recv().is_err());
         drop(release);
         let served: Vec<_> = (0..=queued)

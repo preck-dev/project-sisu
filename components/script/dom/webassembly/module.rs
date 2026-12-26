@@ -66,6 +66,12 @@ fn check_allowed(cx: &mut JSContext, global: &GlobalScope) -> Fallible<()> {
     Ok(())
 }
 
+/// Who a compile is for: the tab, with its frames and workers. A shared worker counts for the
+/// tab that started it.
+fn owner(global: &GlobalScope) -> wasm::Owner {
+    wasm::Owner::of(global.webview_id())
+}
+
 /// Compiles the bytes of a buffer source off the script's thread. The promise is resolved by a
 /// task, after `then` has had the module; with a module that cannot be made, it is rejected.
 ///
@@ -97,6 +103,7 @@ pub(crate) fn compile_into(
     let source = global.task_manager().networking_task_source().to_sendable();
     let canceller = source.canceller.clone();
     wasm::compile_off_thread(
+        owner(global),
         bytes,
         move || !canceller.cancelled(),
         move |result| {
@@ -138,7 +145,7 @@ impl ModuleMethods<crate::DomTypeHolder> for Module {
         let bytes = get_buffer_source_copy((&bytes).into());
         check_allowed(cx, global)?;
         // The script waits where it stands, and an interrupt ends the wait.
-        let module = wasm::compile(cx, &bytes).map_err(|()| Error::JSFailed)?;
+        let module = wasm::compile_for(cx, owner(global), &bytes).map_err(|()| Error::JSFailed)?;
         Ok(Module::new(cx, global, proto, module))
     }
 

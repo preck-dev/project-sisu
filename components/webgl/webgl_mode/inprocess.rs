@@ -8,6 +8,7 @@ use std::thread::JoinHandle;
 
 use log::debug;
 use paint_api::{CrossProcessPaintApi, PainterSurfmanDetailsMap, WebRenderExternalImageIdManager};
+use servo_base::id::WebViewId;
 use servo_canvas_traits::webgl::{WebGLContextId, WebGLMsg, WebGLThreads, webgl_channel};
 use surfman::Device;
 use surfman::chains::SwapChains;
@@ -37,6 +38,7 @@ impl WebGLComm {
         paint_api: CrossProcessPaintApi,
         external_image_id_manager: WebRenderExternalImageIdManager,
         painter_surfman_details_map: PainterSurfmanDetailsMap,
+        tell_of_lost: impl Fn(Vec<(WebViewId, u64)>) + Send + 'static,
     ) -> WebGLComm {
         debug!("WebGLThreads::new()");
         let (sender, receiver) = webgl_channel::<WebGLMsg>().unwrap();
@@ -59,6 +61,7 @@ impl WebGLComm {
             painter_surfman_details_map,
             busy_webgl_context_map: busy_webgl_context_map.clone(),
             no_more_contexts: no_more_contexts.clone(),
+            tell_of_lost: Box::new(tell_of_lost),
             #[cfg(feature = "webxr")]
             webxr_init,
         };

@@ -22,14 +22,15 @@ use js::jobs::run_jobs;
 use js::jsapi::OnNewGlobalHookOption;
 use js::jsval::{Int32Value, UndefinedValue};
 use js::modules::{
-    DynamicImport, Evaluation, ModuleHooks, RequestedModule, compile_module, evaluate, link,
-    set_module_hooks,
+    DynamicImport, Evaluation, ModuleHooks, RequestedModule, active_host_data, compile_module,
+    evaluate, link, set_module_hooks,
 };
 use js::realm::AutoRealm;
 use js::rooted;
 use js::rust::wrappers2::JS_NewGlobalObject;
 use js::rust::{
-    JSEngine, RealmOptions, Runtime, SIMPLE_GLOBAL_CLASS, compile_script, execute_script,
+    JSEngine, RealmOptions, Runtime, SIMPLE_GLOBAL_CLASS, compile_script,
+    error_info_from_error_object, error_info_from_exception_stack, execute_script,
 };
 
 /// Runs `test` in the realm of a new global.
@@ -111,11 +112,16 @@ fn no_url(_: Option<Rc<dyn Any>>) -> String {
     String::from("test:module")
 }
 
-/// The data of the referrer, a `&str`, is put before the specifier. A specifier `no` is not resolved.
+/// The data of the referrer, a `&str`, is put before the specifier. A specifier `no` is not resolved, and `active`
+/// is answered with the data of the script or module whose code calls.
 fn resolve(cx: &mut JSContext, data: Option<Rc<dyn Any>>, specifier: String) -> Option<String> {
     if specifier == "no" {
         js::error::throw_range_error(cx, c"no such specifier");
         return None;
+    }
+    if specifier == "active" {
+        let active = active_host_data(cx).and_then(|data| data.downcast_ref::<&str>().copied());
+        return Some(active.unwrap_or("none").to_owned());
     }
     let data = data.and_then(|data| data.downcast_ref::<&str>().copied());
     Some(format!("{}/{specifier}", data.unwrap_or("?")))
@@ -196,5 +202,78 @@ fn import_meta_and_the_import_of_a_module() {
         ));
         assert!(is_true(cx, "thrown === 'RangeError'"));
         assert!(is_true(cx, "got === 'module ./c None false'"));
+    });
+}
+
+#[test]
+fn the_active_script_is_the_one_whose_code_runs() {
+    in_a_realm(|cx| {
+        set_module_hooks(cx, HOOKS);
+        let module = compile_module(
+            cx,
+            "globalThis.resolve = import.meta.resolve; \
+             globalThis.ask = () => resolve('active'); \
+             globalThis.own = ask();",
+            "test:module",
+            1,
+        )
+        .expect("the module parses");
+        module.set_host_data(Rc::new("module"));
+        assert!(link(cx, &module).is_ok());
+        assert!(matches!(evaluate(cx, &module), Evaluation::Done));
+        let script = compile_script(
+            cx,
+            "globalThis.direct = resolve('active'); globalThis.through = ask();",
+            "test.js",
+            1,
+        );
+        script.set_host_data(Rc::new("script"));
+        execute_script(cx, &script, None).expect("the script runs");
+        // A function's code belongs to the script that made it, also when another script calls it.
+        assert!(is_true(
+            cx,
+            "own === 'module' && direct === 'script' && through === 'module'"
+        ));
+    });
+}
+
+#[test]
+fn a_module_that_is_not_parsed_tells_the_place() {
+    in_a_realm(|cx| {
+        assert!(compile_module(cx, "export let a = 1;\n\n)", "test:broken", 1).is_err());
+        rooted!(&in(cx) let mut value = UndefinedValue());
+        let info = error_info_from_exception_stack(cx, value.handle_mut()).expect("an error");
+        assert_eq!((info.filename.as_str(), info.line), ("test:broken", 3));
+        // The message of an error object is its `message`, without the name.
+        assert!(
+            info.message.starts_with("unexpected token"),
+            "{}",
+            info.message
+        );
+        // The error keeps its place for whoever reports the same object later.
+        rooted!(&in(cx) let object = value.to_object());
+        let info = error_info_from_error_object(cx, object.handle()).expect("an error object");
+        assert_eq!((info.filename.as_str(), info.line), ("test:broken", 3));
+    });
+}
+
+/// A link error names the module and the place of the `import` that found no export, also when that is a
+/// dependency of the module that is linked.
+#[test]
+fn a_link_error_tells_the_place_of_the_import_in_a_dependency() {
+    in_a_realm(|cx| {
+        let main = compile_module(cx, "import './dep.js';", "test:main", 1).unwrap();
+        let dep = compile_module(cx, "\nimport { x } from './c.js';", "test:dep", 1).unwrap();
+        let c = compile_module(cx, "export let y = 1;", "test:c", 1).unwrap();
+        main.set_imported(&main.requests()[0], &dep);
+        dep.set_imported(&dep.requests()[0], &c);
+        assert!(link(cx, &main).is_err());
+        rooted!(&in(cx) let mut value = UndefinedValue());
+        let info = error_info_from_exception_stack(cx, value.handle_mut()).expect("an error");
+        assert_eq!(
+            (info.filename.as_str(), info.line, info.col),
+            ("test:dep", 2, 10)
+        );
+        assert!(!info.message.contains(" at line "), "{}", info.message);
     });
 }
