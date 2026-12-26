@@ -1427,6 +1427,18 @@ jobs:
         timeout-minutes: 15
         run: python3 tests/boa/shared-worker/run.py target/debug/servoshell --multiprocess
 
+      # Service workers, with their preference (issue #1957): one starts and answers, and unregistered ones, also one
+      # in an endless loop, leave no thread and no DOM object. In one process and with content processes.
+      - name: Service workers on the Boa build (tests/boa/service-worker)
+        if: ${{ !cancelled() && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/service-worker/run.py target/debug/servoshell
+
+      - name: Service workers on the Boa build with content processes (tests/boa/service-worker)
+        if: ${{ !cancelled() && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/service-worker/run.py target/debug/servoshell --multiprocess
+
       # Layout deep in a recursion through native code finds stack (issue #1872), with the pages in content
       # processes, where a process that ends can be told from the program.
       - name: Layout deep in a recursion on the Boa build (tests/boa/stack)
