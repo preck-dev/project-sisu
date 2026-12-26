@@ -41,6 +41,20 @@ pub const DEFAULT_TIME_ZONE: &str = "UTC";
 
 static DEFAULTS: Mutex<Option<(String, String)>> = Mutex::new(None);
 
+/// The name under which the time zone data knows what the system or `TZ` gave: without a leading `posix/` or
+/// `right/`, which are directories of the zone files. `None` for anything else, such as a rule of POSIX.
+#[must_use]
+pub fn known_time_zone(name: &str) -> Option<&str> {
+    let name = name
+        .strip_prefix("posix/")
+        .or_else(|| name.strip_prefix("right/"))
+        .unwrap_or(name);
+    ZeroCompiledTzdbProvider::default()
+        .get(name.as_bytes())
+        .ok()?;
+    Some(name)
+}
+
 /// Sets the locale (a language tag such as `"sv-SE"`) and the time zone (an IANA name such as
 /// `"Europe/Stockholm"`, or `"UTC"`) that `Intl` uses where a script names none, in every context that this
 /// crate makes after the call. A context that exists keeps what it was made with.

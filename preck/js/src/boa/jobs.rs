@@ -44,9 +44,7 @@ use std::task::{self, Poll, Waker};
 use boa_engine::builtins::promise::{OperationType, Promise, PromiseState};
 #[cfg(target_pointer_width = "64")]
 use boa_engine::context::intrinsics::Intrinsics;
-use boa_engine::context::{
-    CompilationType as BoaCompilationType, CompileStrings, DefaultHooks, HostHooks,
-};
+use boa_engine::context::{CompilationType as BoaCompilationType, CompileStrings, HostHooks};
 use boa_engine::error::ThrownBy;
 use boa_engine::job::{
     FinalizationRegistryCleanupJob, GenericJob, Job, JobCallback, JobExecutor, NativeAsyncJob,
@@ -490,12 +488,12 @@ pub fn unhandled(log: &[Rejection]) -> Vec<String> {
 }
 
 impl HostHooks for Hooks {
-    /// The offset of `Date`, in the zone that the host chose and that `Intl` uses.
+    /// The offset of `Date`, in the zone that the host chose and that `Intl` uses; UTC, as `Intl`, if it chose
+    /// none. Boa's own would read the system's zone files.
     fn local_timezone_offset_seconds(&self, unix_time_seconds: i64) -> i32 {
-        match &self.zone {
-            Some(zone) => zone.offset_seconds(unix_time_seconds),
-            None => DefaultHooks.local_timezone_offset_seconds(unix_time_seconds),
-        }
+        self.zone
+            .as_ref()
+            .map_or(0, |zone| zone.offset_seconds(unix_time_seconds))
     }
 
     /// A window proxy and a `Location` are given no private element (HTML's `HostEnsureCanAddPrivateElement`):

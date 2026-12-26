@@ -6,12 +6,13 @@
 
 """Fails unless `Date` and `Intl` of a page and of its worker show the system's time zone (issue #1932).
 
-    python3 tests/boa/time-zone/run.py target/debug/servoshell [--system-zone NAME] [--no-zone-files]
+    python3 tests/boa/time-zone/run.py target/debug/servoshell [--system-zone NAME | --rule] [--no-zone-files]
 
 The page runs on either engine, in one process, in content processes and in locked-down content processes. The zone
 is `Europe/Stockholm` by the variable `TZ`, or, with `--system-zone`, the one that the system is set to (which must
 have the rules of Central European Time). `--no-zone-files` points `TZDIR` at nothing: the offsets must then come
-from the data in the program.
+from the data in the program. `--rule`, for the Boa build only, sets `TZ` to a rule of POSIX, which names no zone:
+`Date` and `Intl` must then both be in UTC.
 """
 
 import argparse
@@ -57,6 +58,19 @@ worker.onmessage = event => fetch("/seen?" + encodeURIComponent(JSON.stringify({
 
 
 def expected(zone: str) -> dict[str, object]:
+    if zone == "UTC":
+        return {
+            "zone": zone,
+            "offsets": [0, 0],
+            "january": "Thu Jan 15 2026 12:00:00 GMT+0000 (Coordinated Universal Time)",
+            "july": "Wed Jul 15 2026 12:00:00 GMT+0000 (Coordinated Universal Time)",
+            "localeJanuary": "1/15/2026, 12:00:00 PM",
+            "localeJuly": "7/15/2026, 12:00:00 PM",
+            "namedJanuary": "1/15/2026, 12:00:00 PM",
+            "before": 3_600_000,
+            "skipped": 3_600_000,
+            "twice": 7_200_000,
+        }
     return {
         "zone": zone,
         "offsets": [-60, -120],
@@ -137,6 +151,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("program")
     parser.add_argument("--system-zone")
+    parser.add_argument("--rule", action="store_true")
     parser.add_argument("--no-zone-files", action="store_true")
     arguments = parser.parse_args()
 
@@ -144,6 +159,9 @@ def main() -> int:
     if arguments.system_zone:
         zone = arguments.system_zone
         environment.pop("TZ", None)
+    elif arguments.rule:
+        environment["TZ"] = "CET-1CEST,M3.5.0,M10.5.0/3"
+        zone = "UTC"
     else:
         zone = environment["TZ"] = "Europe/Stockholm"
     if arguments.no_zone_files:

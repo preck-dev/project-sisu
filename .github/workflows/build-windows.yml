@@ -1449,6 +1449,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python tests/boa/time-zone/run.py target/debug/servoshell.exe
           if ($LASTEXITCODE -ne 0) { throw 'the time zone of TZ is not shown' }
+          python tests/boa/time-zone/run.py target/debug/servoshell.exe --rule
+          if ($LASTEXITCODE -ne 0) { throw 'a TZ that names no zone does not show UTC' }
           $before = tzutil /g
           tzutil /s 'W. Europe Standard Time'
           try {

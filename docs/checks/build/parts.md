@@ -79,7 +79,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Shared workers (`python3 tests/boa/shared-worker/run.py target/debug/servoshell`, issue #1887): two pages share the worker of one name, each through a port of its own; it stays while one of them is open and is gone when the last is closed, also one in an endless loop; after 100 shared workers no thread and no DOM object of theirs is left; a shared worker whose thread panics leaves neither, and the next one starts; the same with `--multiprocess`
 - Store: the part has a [store of compiled crates of its own](../../checks.md#the-parts-own-stores-issue-592)
 - Tab close: a tab with an endless script is opened and closed through WebDriver, with one process and with several (`python3 tests/boa/tab-close/run.py target/debug/servoshell`, issue #855, and the same with `--multiprocess`, issue #1822), which fails unless the script ran and the program then stopped using the processor, and unless the same checks of two tabs on one script thread pass as in the build part
-- Time zone: `Date` and `Intl` show the system's time zone, by `TZ` without the zone files and then by the system's setting (`tests/boa/time-zone`, issue #1932)
+- Time zone: `Date` and `Intl` show the system's time zone, by `TZ` without the zone files, by a `TZ` that names no zone and then by the system's setting (`tests/boa/time-zone`, issue #1932)
 - Two origins: the pages of two origins and a navigation on the Boa build (`python3 tests/boa/window-proxy/run.py target/debug/servoshell`, issue #625, and `Location` on them, issue #626)
 - Web platform tests: the [web platform tests on Boa](../../checks.md#web-platform-tests-on-boa) against the list of what fails (issue #627)
 - WebGL objects: a page that lets go of many WebGL objects (`freed.html`, issue #1671, with one process and with several; `run.py` counts in the log of the WebGL thread what it is told to delete), which fails unless every line it logs says PASS
@@ -126,7 +126,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Build: `.\mach build --media-stack dummy --features boa`
 - Build-check pages: the build-check pages on that build (issue #633); their pictures are kept for 14 days as the artefact `build-check-boa-windows-<sha>`
 - Page tests on Boa: the window's page tests on Boa, in content processes under the ban on new machine code (issue #1870)
-- Time zone: `Date` and `Intl` show the system's time zone, by `TZ` and then by the system's setting (`tests/boa/time-zone`, issue #1932)
+- Time zone: `Date` and `Intl` show the system's time zone, by `TZ`, by a `TZ` that names no zone and then by the system's setting (`tests/boa/time-zone`, issue #1932)
 - Try build, for a push to `dev`: the collected folder of the window on Boa is kept for 14 days as `windows-try-build-boa-<sha>`
 - Window on Boa: the browser window on Boa (issue #1829): no `mozjs` crate, the licence page of its own build, the build, and a run from the collected folder
 - Window on Boa check, downloads: the check of downloads

@@ -19,6 +19,11 @@ pub(crate) fn of_the_system() -> Option<String> {
     Some(plain(name))
 }
 
+/// What the first process gives to the others: a name that the engine's zone data knows, or nothing.
+pub(crate) fn checked(name: Option<String>) -> Option<String> {
+    script::known_time_zone(&name?).map(plain)
+}
+
 /// The zone of a value of `TZ`: `Europe/Stockholm`, `:Europe/Stockholm` or the path of its file. An
 /// empty value is UTC. Another absolute path, such as `/etc/localtime`, names no zone: it stands for
 /// the system's setting, so the system is asked.
@@ -68,6 +73,11 @@ mod tests {
                 "{value}"
             );
         }
+        // `checked` takes `posix/` off.
+        assert_eq!(
+            from_variable("/usr/share/zoneinfo/posix/Europe/Stockholm").as_deref(),
+            Some("posix/Europe/Stockholm")
+        );
         assert_eq!(from_variable("").as_deref(), Some("UTC"));
         assert_eq!(plain("Etc/UTC".to_owned()), "UTC");
         assert_eq!(plain("Asia/Kathmandu".to_owned()), "Asia/Kathmandu");

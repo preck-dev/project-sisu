@@ -114,7 +114,7 @@ pub struct Opts {
 
     /// The system's time zone, as an IANA name such as `Europe/Stockholm`, which the first process
     /// finds out at its start. A content process is told it here: it is not to read a file or a
-    /// registry key for it. `Intl` and `Date` use it on Boa. `None` leaves the engine's own.
+    /// registry key for it. `Intl` and `Date` use it on Boa, and are in UTC with `None`.
     pub time_zone: Option<String>,
 }
 
@@ -514,6 +514,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
     };
     assert_eq!(told.parallelism(), Some(12345));
     assert_eq!(told.for_content_process().parallelism, Some(12345));
+    assert_eq!(told.for_content_process().time_zone, None);
     // The debugging aids work in a content process that is not locked down, as before.
     assert!(given.unminify_js && given.unminify_css);
     assert_eq!(

@@ -95,6 +95,34 @@ fn intl_tells_a_page_what_the_host_chose_and_nothing_of_the_system() {
     // SAFETY: nothing else in this process reads or writes the environment yet: the engine and the
     // threads of the checks are started after this.
     unsafe { std::env::set_var("LC_ALL", "de_DE.UTF-8") };
+    // And it is in Stockholm: Boa's own offset for `Date` would be that (on Windows the system's setting).
+    // SAFETY: as above.
+    unsafe { std::env::set_var("TZ", "Europe/Stockholm") };
+
+    // The names that the first process may give to the others (issue #1932).
+    let long = "a".repeat(64 * 1024);
+    for name in [
+        "",
+        "posix/",
+        "CET-1CEST,M3.5.0,M10.5.0/3",
+        "Nowhere/Nothing",
+        "../../etc/passwd",
+        "foo/../../bar",
+        &long,
+    ] {
+        assert_eq!(js::intl::known_time_zone(name), None, "{name:.40}");
+    }
+    for name in [
+        "Europe/Stockholm",
+        "posix/Europe/Stockholm",
+        "right/Europe/Stockholm",
+    ] {
+        assert_eq!(
+            js::intl::known_time_zone(name),
+            Some("Europe/Stockholm"),
+            "{name}"
+        );
+    }
 
     // 1. The host has chosen nothing.
     assert_eq!(js::intl::intl_defaults(), ("en-US".into(), "UTC".into()));
@@ -114,6 +142,11 @@ fn intl_tells_a_page_what_the_host_chose_and_nothing_of_the_system() {
         (
             "toLocaleString of a number",
             "(1234.5).toLocaleString() === '1,234.5'",
+        ),
+        (
+            "the offset of Date is UTC's in January and in July",
+            "new Date(Date.UTC(2026, 0, 15)).getTimezoneOffset() === 0 && \
+             new Date(Date.UTC(2026, 6, 15)).getTimezoneOffset() === 0",
         ),
         (
             "toLocaleString of a date, in UTC",

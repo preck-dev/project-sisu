@@ -1402,6 +1402,7 @@ jobs:
         timeout-minutes: 10
         run: |
           python3 tests/boa/time-zone/run.py target/debug/servoshell --no-zone-files
+          python3 tests/boa/time-zone/run.py target/debug/servoshell --rule --no-zone-files
           sudo ln -sfn /usr/share/zoneinfo/Europe/Berlin /etc/localtime
           python3 tests/boa/time-zone/run.py target/debug/servoshell --system-zone Europe/Berlin
           sudo ln -sfn /usr/share/zoneinfo/Etc/UTC /etc/localtime
