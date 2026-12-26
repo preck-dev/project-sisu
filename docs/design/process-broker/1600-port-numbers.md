@@ -26,7 +26,7 @@ registered a service worker and holds the site of the manager's origin.
 **Not covered here:** the ports that a message names and that the sender did not just make. Who
 may send one on, take it or pass it on is [check 65](1600-port-holders.md), and how a transfer ends
 is [held to the router that was sent the messages](1600-port-returns.md). Who may send into a port,
-entangle or disentangle it is not held yet.
+entangle or disentangle it is check 65's as well.
 
 Code: `constellation::its_own_port_numbers`, `ProcessRecord::note_namespace`. Tests:
 `preck/broker/tests/port_numbers.rs` (the rule), and
