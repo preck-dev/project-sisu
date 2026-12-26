@@ -191,7 +191,7 @@ fn a_window_whose_last_tab_leaves_is_closed() {
     assert_eq!(windows.open[0].1.tabs.active().address, "a");
     assert_eq!(windows.front, windows.open[0].0);
     // The window's event of closing comes afterwards and changes nothing.
-    let _ = windows.closed(id);
+    let _ = windows.closed(id, address::after);
     assert_eq!(windows.open.len(), 1);
     assert!(!windows.ended);
 }
