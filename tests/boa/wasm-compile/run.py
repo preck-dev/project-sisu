@@ -4,12 +4,14 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-"""WebAssembly is compiled off the page's thread (issue #1890). For a build on Boa.
+"""WebAssembly is compiled off the page's thread (issue #1890), also from a `Response` (issue #1953). For a
+build on Boa.
 
     python3 tests/boa/wasm-compile/run.py target/debug/servoshell
 
 The page compiles a module that takes long, and its timer must fire meanwhile. It also sees the ways a compile can
-end through the promise forms and through `new WebAssembly.Module`, and leaves a frame and closes a tab while they
+end through the promise forms, the streaming forms and `new WebAssembly.Module`, asks a page whose content
+security policy forbids WebAssembly, and leaves a frame and closes a tab while they
 compile.
 """
 
@@ -97,6 +99,42 @@ const rejects = async (promise, type) => {
         if (!(error instanceof RangeError)) fail("the constructor threw " + error);
     }
 
+    // The streaming forms.
+    const streamed = await WebAssembly.instantiateStreaming(fetch("/wasm/ok"), { m: { f: () => called++ } });
+    streamed.instance.exports.g();
+    if (called !== 2 || !(streamed.module instanceof WebAssembly.Module)) fail("instantiateStreaming");
+    for (const source of [
+        fetch("/wasm/ok"),
+        fetch("/wasm/capitals"),
+        new Response(small, { headers: { "Content-Type": "application/wasm" } }),
+    ]) {
+        if (!(await WebAssembly.compileStreaming(source) instanceof WebAssembly.Module)) fail("compileStreaming");
+    }
+    const used = await fetch("/wasm/ok");
+    await used.arrayBuffer();
+    for (const source of [
+        fetch("/wasm/parameter"),
+        fetch("/wasm/text"),
+        fetch("/wasm/untyped"),
+        fetch("/wasm/missing"),
+        used,
+        small,
+    ]) {
+        await rejects(WebAssembly.compileStreaming(source), TypeError);
+    }
+    await rejects(WebAssembly.instantiateStreaming(fetch("/wasm/ok")), TypeError);
+    await rejects(WebAssembly.instantiateStreaming(fetch("/wasm/ok"), 1), TypeError);
+    await rejects(WebAssembly.instantiateStreaming(fetch("/wasm/bad")), WebAssembly.CompileError);
+    const reason = {};
+    for (const call of ["compileStreaming", "instantiateStreaming"]) {
+        try {
+            await WebAssembly[call](Promise.reject(reason));
+            fail(call + " took a rejected source");
+        } catch (error) {
+            if (error !== reason) fail(call + " rejected with " + error);
+        }
+    }
+
     // A frame that is removed while its module is compiled: nothing comes of its promise, and nothing breaks.
     const frame = document.body.appendChild(document.createElement("iframe"));
     frame.contentWindow.WebAssembly.compile(table(300)).then(() => fail("the removed frame was told"));
@@ -137,15 +175,69 @@ setTimeout(() => {
 """
 ).encode()
 
+# Its content security policy does not let it compile.
+FORBIDDEN = b"""<!doctype html>
+<title>running</title>
+<script>
+const small = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+(async () => {
+    for (const compile of [
+        () => WebAssembly.compile(small),
+        () => WebAssembly.compileStreaming(fetch("/wasm/ok")),
+        () => WebAssembly.instantiateStreaming(fetch("/wasm/ok")),
+    ]) {
+        try {
+            await compile();
+            document.title = "FAIL compiled by " + compile;
+            return;
+        } catch (error) {
+            if (!(error instanceof WebAssembly.CompileError)) {
+                document.title = "FAIL " + compile + " rejected with " + error;
+                return;
+            }
+        }
+    }
+    document.title = "PASS";
+})();
+</script>
+"""
+
+# (module (import "m" "f" (func)) (func (export "g") call 0))
+SMALL = bytes.fromhex(
+    "0061736d01000000"  # header
+    "010401600000"  # one type: no arguments, no results
+    "020701016d01660000"  # import m.f
+    "03020100"  # one function
+    "070501016700 01"  # export it as g
+    "0a0601040010000b"  # which calls the import
+)
+
+# What `/wasm/<name>` answers with: status, `Content-Type`, body.
+RESPONSES = {
+    "ok": (200, "application/wasm", SMALL),
+    "capitals": (200, "Application/WASM", SMALL),
+    "parameter": (200, "application/wasm;charset=utf-8", SMALL),
+    "text": (200, "text/plain", SMALL),
+    "untyped": (200, None, SMALL),
+    "missing": (404, "application/wasm", SMALL),
+    "bad": (200, "application/wasm", b"\x01\x02\x03"),
+}
+
 # Set when the page above has begun to compile.
 STARTED = threading.Event()
 
 
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        body = WAITING if self.path == "/waiting" else PAGE
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html")
+        status, kind = 200, "text/html"
+        body = {"/waiting": WAITING, "/forbidden": FORBIDDEN}.get(self.path, PAGE)
+        if self.path.startswith("/wasm/"):
+            status, kind, body = RESPONSES[self.path.removeprefix("/wasm/")]
+        self.send_response(status)
+        if kind is not None:
+            self.send_header("Content-Type", kind)
+        if self.path == "/forbidden":
+            self.send_header("Content-Security-Policy", "script-src 'unsafe-inline'")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -190,6 +282,11 @@ def check(driver: str, page: str) -> str:
     title = title_of(base)
     if title != "PASS":
         return f"the page says {title!r}"
+
+    call(f"{base}/url", "POST", {"url": f"{page}forbidden"})
+    title = title_of(base)
+    if title != "PASS":
+        return f"the page that may not compile says {title!r}"
 
     tab = call(f"{base}/window/new", "POST", {"type": "tab"})["handle"]
     call(f"{base}/window", "POST", {"handle": tab})

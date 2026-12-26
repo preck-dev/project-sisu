@@ -55,8 +55,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "094557b86a95f984d42f415dc075c5243826a2cb", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "094557b86a95f984d42f415dc075c5243826a2cb", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "c10dd0831010dedf6b4c8f8c378826dc2cc5e7a5", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "c10dd0831010dedf6b4c8f8c378826dc2cc5e7a5", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -234,6 +234,7 @@ precis-profiles = "0.2.0"
 prettyplease = "0.2.32"
 proc-macro2 = "1"
 psl = "2"
+psm = "0.1"
 quick_cache = { version = "0.7.0", default-features = false, features = ["custom-hasher"] }
 quickcheck = "1"
 quote = "1"
