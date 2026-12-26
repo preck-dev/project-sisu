@@ -508,7 +508,7 @@ fn a_window_that_has_no_principals_is_reached_from_its_own_realm_only() {
         page.define_object("other", proxy);
         // The page has no principals either, so no `DOMException` is made for it: it is a `TypeError`.
         page.check(
-            "try { other.window; } catch (error) { return error instanceof TypeError; } return false;",
+            "try { other.document; } catch (error) { return error instanceof TypeError; } return false;",
         );
         page.check("window.mine = 1; return window.mine === 1;");
     });

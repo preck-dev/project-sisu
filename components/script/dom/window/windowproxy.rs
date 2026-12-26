@@ -62,7 +62,6 @@ use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::DissimilarOriginWindowBinding::{
     self, DissimilarOriginWindowMethods,
 };
-#[cfg(feature = "spidermonkey")]
 use script_bindings::codegen::GenericBindings::HTMLIFrameElementBinding::HTMLIFrameElementMethods;
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 #[cfg(feature = "spidermonkey")]
