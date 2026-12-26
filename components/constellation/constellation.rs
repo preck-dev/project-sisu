@@ -1256,7 +1256,7 @@ where
         if browsing_context_group
             .borrow_mut()
             .event_loops
-            .insert(host.clone(), Rc::downgrade(event_loop))
+            .insert(host, Rc::downgrade(event_loop))
             .is_some_and(|old_event_loop| old_event_loop.strong_count() != 0)
         {
             warn!("Double-setting an event loop for a site in {webview_id:?}");

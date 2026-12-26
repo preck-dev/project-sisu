@@ -1,3 +1,9 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
 # Addresses in the first process's lines (#2018)
 
 What the first process writes to standard error is kept by terminals, logs and bug reports. So no line that it writes by default holds an address, a host or an origin of a page, from any window.
