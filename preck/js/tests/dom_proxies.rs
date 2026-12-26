@@ -585,6 +585,9 @@ fn an_indexed_setter_sets_and_a_missing_one_refuses() {
         "const b = makeBoth('a'); b[0] = 'z'; b[0] === 'a'",
         "const b = makeBoth('a'); try { (function () { 'use strict'; b[0] = 'z'; })(); false } catch (e) { e instanceof TypeError }",
         "const b = makeBoth('a'); b[7] = 'z'; b[7] === undefined && !(7 in b)",
+        // The setter is for the object itself: with another receiver, the property is made on that one.
+        "const l = makeList('a'), o = {}; Reflect.set(l, 0, 'r', o) === true && l[0] === 'a' && o[0] === 'r'",
+        "const l = makeList('a'), o = Object.create(l); o[0] = 'r'; l[0] === 'a' && Object.hasOwn(o, 0) && o[0] === 'r'",
     ]);
 }
 
@@ -648,6 +651,7 @@ fn a_named_setter_sets_and_a_named_deleter_deletes() {
         "const n = makeNames('a=1'); n['c'] = 3; n.c === '3' && !Object.hasOwn(n, 'toString')",
         "const n = makeNames('a=1', 'b=2'); delete n.a === true && n.a === undefined && !('a' in n) && Object.keys(n).join() === 'b'",
         "const n = makeNames('a=1'); delete n.zzz === true",
+        "const n = makeNames('a=1'), o = {}; Reflect.set(n, 'a', 'r', o) === true && n.a === '1' && o.a === 'r'",
         // Without a setter: refused, and `Object.defineProperty` throws.
         "const b = makeBoth('x', 'a=1'); b.a = 'q'; b.a === '1'",
         "const b = makeBoth('x', 'a=1'); try { Object.defineProperty(b, 'a', { value: 'q' }); false } catch (e) { e instanceof TypeError }",
