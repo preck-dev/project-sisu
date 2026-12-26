@@ -191,8 +191,8 @@ Besides the rows, the model puts 108,000 paths together from their pieces: a beg
 | --- | --- |
 | `Script#3` | script |
 | `StyleThread#2` | style |
-| `WW:https://www.example.org/worker.js` | worker |
-| `SWW:https://www.example.org/shared.js` | worker |
+| `WW:dedicated` | worker |
+| `SWW:shared` | worker |
 | `SharedWorkerManager` | worker |
 | `ResourceManager` | network |
 | `FetchThread` | network |
