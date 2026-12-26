@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use wasmtime::ResourceLimiter;
 
-/// Bytes of one module. Compiling runs on the script's thread and nothing can interrupt it.
+/// Bytes of one module. A compile cannot be stopped; `cost` bounds it further.
 pub const MODULE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Bytes of all linear memories of a realm, and of the process.

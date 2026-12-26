@@ -24,6 +24,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Proxy: the leak test of the proxy
 - Smoke test: Servo's smoke test
 - Tab close: a tab with an endless script is closed (`python3 tests/boa/tab-close/run.py target/debug/servoshell`, issue #855), and before that, in the same run, a tab whose last handlers never end (issue #1391), which also fails unless a tab that opened and then lost a second tab on its own thread still runs script, or if the tab that opened a second one with an endless handler loses its mutation observer's notifications (issue #1243)
+- Time zone: the page of `Date` and `Intl` in the system's time zone on the SpiderMonkey build (`python3 tests/boa/time-zone/run.py target/debug/servoshell`, issue #1932)
 - Window: the browser window (`-p preck-shell`) and every check that runs it
 - Window check, downloads: the check of downloads
 - Window check, place: the check of the place
@@ -75,11 +76,14 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Prototypes: a page on the prototypes of the window (issue #1011)
 - Scripts and the document: a page of scripts whose results come before or after the document waits for them (`scripts.html`, issue #1866)
 - Settings objects: a page of the incumbent and entry settings objects (`settings.html`, issue #854, with the preference `dom_testbinding_enabled`)
-- Shared workers (`python3 tests/boa/shared-worker/run.py target/debug/servoshell`, issue #1887): two pages share the worker of one name, each through a port of its own; it stays while one of them is open and is gone when the last is closed, also one in an endless loop; after 100 shared workers no thread and no DOM object of theirs is left; a shared worker whose thread panics leaves neither, and the next one starts; the same with `--multiprocess`
+- Shared workers (`python3 tests/boa/shared-worker/run.py target/debug/servoshell`, issue #1887): two pages share the worker of one name, each through a port of its own; it stays while one of them is open and is gone when the last is closed, also one in an endless loop; after 100 shared workers no thread and no DOM object of theirs is left; a shared worker whose thread panics leaves neither, and the next one starts; a module worker is shared and ends the same way, with its imports (issue #1951), a connection of the other type and a script or import that fails get an `error` event, and one whose import is on its way or loops is gone with its page; the same with `--multiprocess`
+- Service workers (`python3 tests/boa/service-worker/run.py target/debug/servoshell`, issue #1957), with their preference on: one is registered, starts and answers a message; unregistered ones, also one in an endless loop and one whose thread panicked, leave no thread and no DOM object; the same with `--multiprocess`
 - Store: the part has a [store of compiled crates of its own](../../checks.md#the-parts-own-stores-issue-592)
 - Tab close: a tab with an endless script is opened and closed through WebDriver, with one process and with several (`python3 tests/boa/tab-close/run.py target/debug/servoshell`, issue #855, and the same with `--multiprocess`, issue #1822), which fails unless the script ran and the program then stopped using the processor, and unless the same checks of two tabs on one script thread pass as in the build part
+- Time zone: `Date` and `Intl` show the system's time zone, by `TZ` without the zone files, by a `TZ` that names no zone and then by the system's setting (`tests/boa/time-zone`, issue #1932)
 - Two origins: the pages of two origins and a navigation on the Boa build (`python3 tests/boa/window-proxy/run.py target/debug/servoshell`, issue #625, and `Location` on them, issue #626)
 - Web platform tests: the [web platform tests on Boa](../../checks.md#web-platform-tests-on-boa) against the list of what fails (issue #627)
+- WebAssembly: a page compiles a module that takes long (`python3 tests/boa/wasm-compile/run.py target/debug/servoshell`, issue #1890), which fails unless its timer fires meanwhile and each way of compiling ends as it should, or if the program panics when a frame is removed or a tab closed while it compiles
 - WebGL objects: a page that lets go of many WebGL objects (`freed.html`, issue #1671, with one process and with several; `run.py` counts in the log of the WebGL thread what it is told to delete), which fails unless every line it logs says PASS
 - Window on Boa: the browser window is built on Boa too, with no `mozjs` crate in it ([Building with Boa](../../building.md#building-with-boa-the-experimental-engine), issue #1829)
 - Window on Boa check, downloads: the check of downloads
@@ -87,7 +91,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Window on Boa check, self-check: the window's self-check
 - Window on Boa check, tabs: the check of tabs
 - `window.open`: a page of `window.open` and the other members that give a window (`open.html`, issue #1243)
-- Workers: dedicated workers (`python3 tests/boa/worker/run.py target/debug/servoshell`, issue #1827): a worker runs what `importScripts` brings; a worker in an endless loop is gone within a second of `terminate()` and of its page being closed; after 1,000 workers no thread of theirs is left, and no worker ends with a DOM object alive; a worker that panics takes down its page and not the program; a module worker runs what it imports; the same with `--multiprocess`
+- Workers: dedicated workers (`python3 tests/boa/worker/run.py target/debug/servoshell`, issue #1827): a worker runs what `importScripts` brings; a worker in an endless loop is gone within a second of `terminate()` and of its page being closed; after 1,000 workers no thread of theirs is left, and no worker ends with a DOM object alive; a worker that panics takes down its page and not the program; a module worker runs what it imports, and one in an endless loop is gone within a second of `terminate()`; the same with `--multiprocess`
 
 ## `Windows part (build, smoke tests, crates)`
 
@@ -124,6 +128,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Build: `.\mach build --media-stack dummy --features boa`
 - Build-check pages: the build-check pages on that build (issue #633); their pictures are kept for 14 days as the artefact `build-check-boa-windows-<sha>`
 - Page tests on Boa: the window's page tests on Boa, in content processes under the ban on new machine code (issue #1870)
+- Time zone: `Date` and `Intl` show the system's time zone, by `TZ`, by a `TZ` that names no zone and then by the system's setting (`tests/boa/time-zone`, issue #1932)
 - Try build, for a push to `dev`: the collected folder of the window on Boa is kept for 14 days as `windows-try-build-boa-<sha>`
 - Window on Boa: the browser window on Boa (issue #1829): no `mozjs` crate, the licence page of its own build, the build, and a run from the collected folder
 - Window on Boa check, downloads: the check of downloads

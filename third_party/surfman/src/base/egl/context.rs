@@ -9,8 +9,9 @@ use crate::context::{self, CREATE_CONTEXT_MUTEX};
 use crate::egl;
 use crate::egl::types::{EGLConfig, EGLContext, EGLDisplay, EGLSurface, EGLint};
 use crate::surface::Framebuffer;
+use crate::test_failures::{self, DriverCall};
 use crate::{ContextAttributeFlags, ContextAttributes, ContextID, Error, GLApi, GLVersion};
-use crate::{Gl, SurfaceInfo};
+use crate::{Gl, SurfaceInfo, WindowingApiError};
 use euclid::default::Size2D;
 use glow::HasContext;
 
@@ -167,8 +168,10 @@ impl EGLBackedContext {
     pub(crate) unsafe fn destroy(&mut self, egl_display: EGLDisplay) {
         EGL_FUNCTIONS.with(|egl| {
             if self.pbuffer != egl::NO_SURFACE {
-                let result = egl.DestroySurface(egl_display, self.pbuffer);
-                assert_ne!(result, egl::FALSE);
+                // A failure leaks the surface. Nothing else can be done with it.
+                if egl.DestroySurface(egl_display, self.pbuffer) == egl::FALSE {
+                    log::warn!("eglDestroySurface failed: {:#x}", egl.GetError());
+                }
                 self.pbuffer = egl::NO_SURFACE;
             }
 
@@ -180,8 +183,10 @@ impl EGLBackedContext {
             );
 
             if self.context_is_owned {
-                let result = egl.DestroyContext(egl_display, self.egl_context);
-                assert_ne!(result, egl::FALSE);
+                // A failure leaks the context. Nothing else can be done with it.
+                if egl.DestroyContext(egl_display, self.egl_context) == egl::FALSE {
+                    log::warn!("eglDestroyContext failed: {:#x}", egl.GetError());
+                }
             }
 
             self.egl_context = egl::NO_CONTEXT;
@@ -200,6 +205,23 @@ impl EGLBackedContext {
             egl_draw_surface: egl_surfaces.draw,
             egl_read_surface: egl_surfaces.read,
         }
+    }
+
+    /// Makes a context current that has just been made. If that fails, the context is
+    /// destroyed: its drop would panic, and the caller never gets it.
+    pub(crate) unsafe fn make_new_current(
+        &mut self,
+        egl_display: EGLDisplay,
+    ) -> Result<(), Error> {
+        let made = if test_failures::fails(DriverCall::MakeNewContextCurrent) {
+            Err(Error::MakeCurrentFailed(WindowingApiError::Failed))
+        } else {
+            self.make_current(egl_display)
+        };
+        if made.is_err() {
+            self.destroy(egl_display);
+        }
+        made
     }
 
     pub(crate) unsafe fn make_current(&self, egl_display: EGLDisplay) -> Result<(), Error> {

@@ -399,7 +399,13 @@ pub fn execute_script(
 ) -> Result<(), ()> {
     let result = match &script.0 {
         Ok(script) => script.evaluate(&mut cx.state().ctx),
-        Err(error) => Err(error.error.clone()),
+        // The place goes with the error: a caller can rethrow it into another script, as `importScripts` does,
+        // and it is reported from there, with the calls of that script.
+        Err(error) => Err(super::modules::keep_parse_place(
+            &mut cx.state().ctx,
+            error.error.clone(),
+            error.info.clone(),
+        )),
     };
     // A Rust panic that a native function of the DOM caught (`js::panic::wrap_panic`) stopped the script as an
     // error that script cannot catch: it goes on here, on the Rust side of the call, as it does after

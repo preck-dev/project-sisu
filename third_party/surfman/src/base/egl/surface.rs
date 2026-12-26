@@ -12,8 +12,9 @@ use crate::egl::types::{EGLAttrib, EGLConfig, EGLContext, EGLDisplay, EGLSurface
 use crate::gl;
 use crate::gl_utils;
 use crate::renderbuffers::Renderbuffers;
+use crate::test_failures;
 use crate::Gl;
-use crate::{ContextAttributes, ContextID, Error, SurfaceID, SurfaceInfo};
+use crate::{ContextAttributes, ContextID, Error, SurfaceID, SurfaceInfo, WindowingApiError};
 
 use euclid::default::Size2D;
 use glow::{Framebuffer, HasContext, PixelUnpackData, Texture};
@@ -79,7 +80,9 @@ impl EGLBackedSurface {
         context_id: ContextID,
         context_attributes: &ContextAttributes,
         size: &Size2D<i32>,
-    ) -> EGLBackedSurface {
+    ) -> Result<EGLBackedSurface, Error> {
+        // After a reset of the device the driver creates nothing (a change of ours).
+        let failed = || Error::SurfaceCreationFailed(WindowingApiError::Failed);
         let egl_image_attribs = [
             EGL_IMAGE_PRESERVED_KHR as EGLint,
             egl::FALSE as EGLint,
@@ -88,6 +91,11 @@ impl EGLBackedSurface {
         ];
 
         unsafe {
+            if test_failures::fails(test_failures::DriverCall::CreateSurfaceObjects) {
+                return Err(failed());
+            }
+            let framebuffer_object = gl.create_framebuffer().map_err(|_| failed())?;
+
             // Create our texture.
             let texture_object = gl.create_texture().ok();
             // Save the current texture binding
@@ -129,19 +137,22 @@ impl EGLBackedSurface {
             );
 
             // Create the framebuffer, and bind the texture to it.
-            let framebuffer_object =
-                gl_utils::create_and_bind_framebuffer(gl, gl::TEXTURE_2D, texture_object);
+            gl_utils::bind_framebuffer_with_texture(
+                gl,
+                framebuffer_object,
+                gl::TEXTURE_2D,
+                texture_object,
+            );
 
             // Bind renderbuffers as appropriate.
             let renderbuffers = Renderbuffers::new(gl, size, context_attributes);
             renderbuffers.bind_to_current_framebuffer(gl);
 
-            debug_assert_eq!(
-                gl.check_framebuffer_status(gl::FRAMEBUFFER),
-                gl::FRAMEBUFFER_COMPLETE
-            );
+            // 0 is no status: the call itself failed, as on a lost context.
+            let status = gl.check_framebuffer_status(gl::FRAMEBUFFER);
+            debug_assert!(status == gl::FRAMEBUFFER_COMPLETE || status == 0);
 
-            EGLBackedSurface {
+            let mut surface = EGLBackedSurface {
                 context_id,
                 size: *size,
                 objects: EGLSurfaceObjects::TextureImage {
@@ -151,7 +162,12 @@ impl EGLBackedSurface {
                     renderbuffers,
                 },
                 destroyed: false,
+            };
+            if status == 0 || texture_object.is_none() {
+                let _ = surface.destroy(gl, egl_display, context_id);
+                return Err(failed());
             }
+            Ok(surface)
         }
     }
 
@@ -226,8 +242,11 @@ impl EGLBackedSurface {
                     }
                     renderbuffers.destroy(gl);
 
-                    let result = (EGL_EXTENSION_FUNCTIONS.DestroyImageKHR)(egl_display, *egl_image);
-                    assert_ne!(result, egl::FALSE);
+                    if *egl_image != EGL_NO_IMAGE_KHR {
+                        let result =
+                            (EGL_EXTENSION_FUNCTIONS.DestroyImageKHR)(egl_display, *egl_image);
+                        assert_ne!(result, egl::FALSE);
+                    }
                     *egl_image = EGL_NO_IMAGE_KHR;
 
                     if let Some(texture) = texture_object.take() {

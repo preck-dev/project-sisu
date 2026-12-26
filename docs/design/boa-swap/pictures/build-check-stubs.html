@@ -119,7 +119,6 @@ function collected() {
     await attempt("Worker with importScripts", () => new Worker(source));
     await attempt("module Worker", () => new Worker(source, { type: "module" }));
     await attempt("module SharedWorker", () => new SharedWorker(source, { type: "module" }));
-    await attempt("serviceWorker.register", () => navigator.serviceWorker.register("build-check-scripts.js"));
     await attempt("CSS.paintWorklet", () => CSS.paintWorklet);
     log("Atomics: " + typeof Atomics + ", SharedArrayBuffer: " + typeof SharedArrayBuffer);
     log("the callback of a FinalizationRegistry: " + await collected());

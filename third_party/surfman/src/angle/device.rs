@@ -17,8 +17,10 @@ use crate::base::egl::surface::ExternalEGLSurfaces;
 use crate::context::{ContextID, CREATE_CONTEXT_MUTEX};
 use crate::egl::types::{EGLAttrib, EGLConfig, EGLDeviceEXT, EGLDisplay, EGLSurface, EGLint};
 use crate::surface::Framebuffer;
+use crate::test_failures::{self, DriverCall};
 use crate::{
     egl, gl, ContextAttributes, Error, GLApi, Gl, SurfaceAccess, SurfaceInfo, SurfaceType,
+    WindowingApiError,
 };
 use euclid::default::Size2D;
 use glow::HasContext;
@@ -389,23 +391,32 @@ impl Device {
             (egl_context, *next_context_id_lock)
         };
 
-        unsafe {
-            EGL_FUNCTIONS.with(|egl| {
-                let result = egl.MakeCurrent(
-                    self.egl_display,
-                    egl::NO_SURFACE,
-                    egl::NO_SURFACE,
-                    egl_context,
-                );
-                if result == egl::FALSE {
-                    return Err(Error::MakeCurrentFailed(
-                        egl.GetError().to_windowing_api_error(),
-                    ));
-                }
-                Ok(())
-            })?;
-        }
+        EGL_FUNCTIONS.with(|egl| unsafe {
+            let error = if test_failures::fails(DriverCall::MakeNewContextCurrent) {
+                WindowingApiError::Failed
+            } else if egl.MakeCurrent(
+                self.egl_display,
+                egl::NO_SURFACE,
+                egl::NO_SURFACE,
+                egl_context,
+            ) == egl::FALSE
+            {
+                egl.GetError().to_windowing_api_error()
+            } else {
+                return Ok(());
+            };
+            // The caller never gets the context, so it is destroyed here.
+            egl.MakeCurrent(
+                self.egl_display,
+                egl::NO_SURFACE,
+                egl::NO_SURFACE,
+                egl::NO_CONTEXT,
+            );
+            egl.DestroyContext(self.egl_display, egl_context);
+            Err(Error::MakeCurrentFailed(error))
+        })?;
 
+        // Loading the functions asks for `GL_VERSION`, so the context has to be current.
         let context = Context {
             egl_context,
             id,
@@ -464,8 +475,10 @@ impl Device {
             );
 
             if context.context_is_owned {
-                let result = egl.DestroyContext(self.egl_display, context.egl_context);
-                assert_ne!(result, egl::FALSE);
+                // A failure leaks the context. Nothing else can be done with it.
+                if egl.DestroyContext(self.egl_display, context.egl_context) == egl::FALSE {
+                    log::warn!("eglDestroyContext failed: {:#x}", egl.GetError());
+                }
             }
 
             context.egl_context = egl::NO_CONTEXT;
@@ -753,22 +766,23 @@ impl Device {
             ];
 
             EGL_FUNCTIONS.with(|egl| {
-                let egl_surface = if let Some(ref texture) = texture {
-                    let surface = egl.CreatePbufferFromClientBuffer(
+                let egl_surface = if test_failures::fails(DriverCall::CreatePbufferSurface) {
+                    egl::NO_SURFACE
+                } else if let Some(ref texture) = texture {
+                    egl.CreatePbufferFromClientBuffer(
                         self.egl_display,
                         EGL_D3D_TEXTURE_ANGLE,
                         texture.as_raw() as *const _,
                         egl_config,
                         attributes.as_ptr(),
-                    );
-                    assert_ne!(surface, egl::NO_SURFACE);
-                    surface
+                    )
                 } else {
-                    let surface =
-                        egl.CreatePbufferSurface(self.egl_display, egl_config, attributes.as_ptr());
-                    assert_ne!(surface, egl::NO_SURFACE);
-                    surface
+                    egl.CreatePbufferSurface(self.egl_display, egl_config, attributes.as_ptr())
                 };
+                if egl_surface == egl::NO_SURFACE {
+                    let error = egl.GetError().to_windowing_api_error();
+                    return Err(Error::SurfaceCreationFailed(error));
+                }
 
                 let eglQuerySurfacePointerANGLE =
                     EGL_EXTENSION_FUNCTIONS.QuerySurfacePointerANGLE.expect(
@@ -783,8 +797,11 @@ impl Device {
                     EGL_D3D_TEXTURE_2D_SHARE_HANDLE_ANGLE as EGLint,
                     &mut share_handle,
                 );
-                assert_ne!(result, egl::FALSE);
-                assert_ne!(share_handle, INVALID_HANDLE_VALUE);
+                if result == egl::FALSE || share_handle == INVALID_HANDLE_VALUE {
+                    let error = egl.GetError().to_windowing_api_error();
+                    egl.DestroySurface(self.egl_display, egl_surface);
+                    return Err(Error::SurfaceCreationFailed(error));
+                }
 
                 // `mozangle` builds ANGLE with keyed mutexes for sharing. Use the
                 // `EGL_ANGLE_keyed_mutex` extension to fetch the keyed mutex so we can grab it.
@@ -848,7 +865,10 @@ impl Device {
                     native_widget.egl_native_window,
                     attributes.as_ptr(),
                 );
-                assert_ne!(egl_surface, egl::NO_SURFACE);
+                if egl_surface == egl::NO_SURFACE {
+                    let error = egl.GetError().to_windowing_api_error();
+                    return Err(Error::SurfaceCreationFailed(error));
+                }
 
                 let mut width = 0;
                 let mut height = 0;
@@ -864,8 +884,12 @@ impl Device {
                     egl::HEIGHT as EGLint,
                     &mut height,
                 );
-                assert_ne!(width, 0);
-                assert_ne!(height, 0);
+                // A query that fails leaves them as they were.
+                if width == 0 || height == 0 {
+                    let error = egl.GetError().to_windowing_api_error();
+                    egl.DestroySurface(self.egl_display, egl_surface);
+                    return Err(Error::SurfaceCreationFailed(error));
+                }
 
                 Ok(Surface {
                     egl_surface,

@@ -271,11 +271,18 @@ jobs:
         timeout-minutes: 10
         run: python3 tests/boa/tab-close/run.py target/debug/servoshell
 
-      # Named access on window and document (issue #1012) on SpiderMonkey; the Boa part runs the same page.
+      # Named access on window and document (issue #1012) and what both engines share in it, on SpiderMonkey; the Boa
+      # part runs the same pages.
       - name: Named access on window and document (tests/boa/window-proxy/run.py)
         if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
         timeout-minutes: 10
-        run: python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html open.html
+        run: python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html dictionaries.html open.html
+
+      # The page that the Boa part runs, on SpiderMonkey: both engines show the same (issue #1932).
+      - name: The time zone (tests/boa/time-zone)
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
+        timeout-minutes: 10
+        run: python3 tests/boa/time-zone/run.py target/debug/servoshell
 
       # The build-check page of docs/building.md, rendered to a PNG by this build, for the part "boa" to
       # compare the Boa build's with (issue 15 of milestone 4, docs/design/boa-swap/milestone-4.md, and issue #614).
@@ -1389,6 +1396,18 @@ jobs:
         timeout-minutes: 10
         run: python3 tests/boa/window-proxy/run.py target/debug/servoshell
 
+      # `Date` and `Intl` show the system's time zone (issue #1932), by `TZ` without the zone files and then by the
+      # system's setting, in one process, in content processes and in locked-down ones. A few seconds.
+      - name: The time zone on the Boa build (tests/boa/time-zone)
+        if: ${{ !cancelled() && github.job == 'boa' }}
+        timeout-minutes: 10
+        run: |
+          python3 tests/boa/time-zone/run.py target/debug/servoshell --no-zone-files
+          python3 tests/boa/time-zone/run.py target/debug/servoshell --rule --no-zone-files
+          sudo ln -sfn /usr/share/zoneinfo/Europe/Berlin /etc/localtime
+          python3 tests/boa/time-zone/run.py target/debug/servoshell --system-zone Europe/Berlin
+          sudo ln -sfn /usr/share/zoneinfo/Etc/UTC /etc/localtime
+
       # Closing a tab ends its endless script (issue #855). It takes a few seconds.
       - name: A tab with an endless script is closed on the Boa build (tests/boa/tab-close)
         if: ${{ !cancelled() && github.job == 'boa' }}
@@ -1425,6 +1444,18 @@ jobs:
         if: ${{ !cancelled() && github.job == 'boa' }}
         timeout-minutes: 15
         run: python3 tests/boa/shared-worker/run.py target/debug/servoshell --multiprocess
+
+      # Service workers, with their preference (issue #1957): one starts and answers, and unregistered ones, also one
+      # in an endless loop, leave no thread and no DOM object. In one process and with content processes.
+      - name: Service workers on the Boa build (tests/boa/service-worker)
+        if: ${{ !cancelled() && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/service-worker/run.py target/debug/servoshell
+
+      - name: Service workers on the Boa build with content processes (tests/boa/service-worker)
+        if: ${{ !cancelled() && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/service-worker/run.py target/debug/servoshell --multiprocess
 
       # Layout deep in a recursion through native code finds stack (issue #1872), with the pages in content
       # processes, where a process that ends can be told from the program.
@@ -1484,6 +1515,12 @@ jobs:
           log="$RUNNER_TEMP/preck-boa-private-look.log"
           xvfb-run -a -s "-screen 0 1280x1024x24" target/debug/preck-shell --check-private-look --size 600x700 --screenshot "$RUNNER_TEMP/preck-boa-private-look.png" 2>&1 | tee "$log"
           grep -q 'preck-shell: the check passed' "$log"
+
+      # Issue #1890: a module is compiled off the page's thread, and the page goes on meanwhile.
+      - name: WebAssembly is compiled off the page's thread on the Boa build (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/wasm-compile/run.py target/debug/servoshell
 
       # Issue #627 (milestone 5, D7): console/, the timers, dom/events/ and dom/nodes/ of the web platform tests, run
       # through WebDriver by the program that the build step made. tests/boa/wpt/failures/ lists what fails; the

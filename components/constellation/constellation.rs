@@ -205,6 +205,7 @@ use webgpu_traits::{WebGPU, WebGPURequest};
 
 use super::embedder::ConstellationToEmbedderMsg;
 use crate::ancestors::{OriginDetails, details_to_tell, list_fits, pages_above};
+use crate::animation_providers::AnimationProviders;
 use crate::broadcastchannel::BroadcastChannels;
 use crate::browsingcontext::{
     BrowsingContext, FullyActiveBrowsingContextsIterator, NewBrowsingContextInfo,
@@ -374,7 +375,6 @@ impl Drop for BrowsingContextGroup {
 
 struct WorkerAnimationFrameProvider {
     webview_id: WebViewId,
-    pipeline_id: PipelineId,
     sender: GenericSender<WorkerAnimationFrameTick>,
     tick_pending: bool,
 }
@@ -654,7 +654,7 @@ pub struct Constellation<STF, SWF> {
     /// for more details.)
     pipelines: FxHashMap<PipelineId, Pipeline>,
 
-    worker_animation_frame_providers: FxHashMap<WorkerId, WorkerAnimationFrameProvider>,
+    worker_animation_frame_providers: AnimationProviders<WorkerAnimationFrameProvider>,
 
     /// The set of all the browsing contexts in the browser.
     browsing_contexts: FxHashMap<BrowsingContextId, BrowsingContext>,
@@ -2614,9 +2614,8 @@ where
                 worker_id,
                 sender,
             ),
-            ScriptToConstellationMessage::UnregisterWorkerAnimationFrameProvider(worker_id) => {
-                self.handle_unregister_worker_animation_frame_provider(worker_id)
-            },
+            ScriptToConstellationMessage::UnregisterWorkerAnimationFrameProvider(worker_id) => self
+                .handle_unregister_worker_animation_frame_provider(source_pipeline_id, worker_id),
             ScriptToConstellationMessage::ChangeWorkerAnimationFrameProviderState(
                 worker_id,
                 active,
@@ -7099,47 +7098,48 @@ where
         debug!(
             "Registering worker animation frame provider: worker={worker_id:?}, pipeline={pipeline_id:?}---->",
         );
-        self.worker_animation_frame_providers.insert(
-            worker_id,
-            WorkerAnimationFrameProvider {
-                webview_id,
-                pipeline_id,
-                sender,
-                tick_pending: false,
-            },
-        );
+        let provider = WorkerAnimationFrameProvider {
+            webview_id,
+            sender,
+            tick_pending: false,
+        };
+        if !self
+            .worker_animation_frame_providers
+            .register(worker_id, pipeline_id, provider)
+        {
+            warn!("{pipeline_id:?} registered a worker of another page: {worker_id:?}");
+        }
     }
 
-    fn handle_unregister_worker_animation_frame_provider(&mut self, worker_id: WorkerId) {
-        let Some(provider) = self.worker_animation_frame_providers.remove(&worker_id) else {
+    fn handle_unregister_worker_animation_frame_provider(
+        &mut self,
+        pipeline_id: PipelineId,
+        worker_id: WorkerId,
+    ) {
+        if self
+            .worker_animation_frame_providers
+            .unregister(worker_id, pipeline_id)
+            .is_none()
+        {
             return;
-        };
+        }
 
         debug!(
-            "Unregistering worker animation frame provider: worker={worker_id:?}, pipeline={:?}",
-            provider.pipeline_id,
+            "Unregistering worker animation frame provider: worker={worker_id:?}, pipeline={pipeline_id:?}",
         );
-        if let Some(pipeline) = self.pipelines.get_mut(&provider.pipeline_id) {
+        if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
             pipeline.worker_callbacks_active.remove(&worker_id);
         }
-        self.send_animation_frame_callbacks_state_if_changed(provider.pipeline_id);
+        self.send_animation_frame_callbacks_state_if_changed(pipeline_id);
     }
 
     fn remove_worker_animation_frame_providers_for_pipeline(&mut self, pipeline_id: PipelineId) {
         let worker_ids = self
             .worker_animation_frame_providers
-            .iter()
-            .filter_map(|(worker_id, provider)| {
-                (provider.pipeline_id == pipeline_id).then_some(*worker_id)
-            })
-            .collect::<Vec<_>>();
+            .remove_page(pipeline_id);
 
         if worker_ids.is_empty() {
             return;
-        }
-
-        for worker_id in &worker_ids {
-            self.worker_animation_frame_providers.remove(worker_id);
         }
 
         if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
@@ -7159,22 +7159,26 @@ where
         worker_id: WorkerId,
         active: bool,
     ) {
-        let Some(provider) = self.worker_animation_frame_providers.get_mut(&worker_id) else {
-            return;
-        };
-        let provider_pipeline_id = provider.pipeline_id;
-        let provider_webview_id = provider.webview_id;
-        if provider_pipeline_id != pipeline_id {
+        if self
+            .worker_animation_frame_providers
+            .page_of(worker_id)
+            .is_some_and(|registered_by| registered_by != pipeline_id)
+        {
             warn!("Worker animation frame state arrived for an unexpected pipeline --->");
             return;
         }
+        let Some(provider) = self.worker_animation_frame_providers.get_mut(worker_id) else {
+            return;
+        };
+        let provider_webview_id = provider.webview_id;
         let tick_was_pending = std::mem::take(&mut provider.tick_pending);
 
         if !self.pipelines.contains_key(&pipeline_id) {
             debug!(
                 "Removing worker animation frame provider for closed pipeline: worker={worker_id:?}, pipeline={pipeline_id:?}",
             );
-            self.worker_animation_frame_providers.remove(&worker_id);
+            self.worker_animation_frame_providers
+                .unregister(worker_id, pipeline_id);
             return;
         }
 
@@ -7205,7 +7209,7 @@ where
     fn deliver_rendering_opportunity_to_worker(&mut self, worker_id: WorkerId) {
         let mut send_failed = false;
         {
-            let Some(provider) = self.worker_animation_frame_providers.get_mut(&worker_id) else {
+            let Some(provider) = self.worker_animation_frame_providers.get_mut(worker_id) else {
                 return;
             };
             if provider.tick_pending {
@@ -7220,8 +7224,10 @@ where
             }
         }
 
-        if send_failed {
-            self.handle_unregister_worker_animation_frame_provider(worker_id);
+        if send_failed &&
+            let Some(pipeline_id) = self.worker_animation_frame_providers.page_of(worker_id)
+        {
+            self.handle_unregister_worker_animation_frame_provider(pipeline_id, worker_id);
         }
     }
 
@@ -7256,7 +7262,7 @@ where
         // Step 6.1.2 runs on the worker event loop; constellation only sends
         // tick messages for workers active on this refresh tick.
         for worker_id in animating_workers {
-            let Some(provider) = self.worker_animation_frame_providers.get(&worker_id) else {
+            let Some(provider) = self.worker_animation_frame_providers.get(worker_id) else {
                 error!(
                     "No animation frame provider found for active worker: worker={worker_id:?}, webviews={webview_ids:?}",
                 );
@@ -7345,13 +7351,16 @@ where
             target_snapshot_params,
             asked_by,
         };
+        // A newer request takes the place of one that the embedder has not answered yet, by the
+        // same rule as for a page that is on its way (issue #1944). The answer to the older one
+        // is then not taken.
         match self.pending_approval_navigations.entry(source_id) {
-            Entry::Occupied(mut entry) if asked_by == LoadAskedBy::Person => {
+            Entry::Occupied(mut entry) if asked_by.may_replace(entry.get().asked_by) => {
                 entry.insert(navigation);
             },
             Entry::Occupied(_) => {
                 return warn!(
-                    "{}: Tried to schedule a navigation while one is already pending",
+                    "{}: Tried to schedule a navigation while another's is pending",
                     source_id
                 );
             },

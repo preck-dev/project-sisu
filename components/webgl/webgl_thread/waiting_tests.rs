@@ -62,6 +62,7 @@ impl Fixture {
             painter_surfman_details_map,
             busy_webgl_context_map: Default::default(),
             no_more_contexts: Default::default(),
+            tell_of_lost: Box::new(|_| {}),
             #[cfg(feature = "webxr")]
             webxr_init: WebXRBridgeInit::new(sender.clone()),
         });
@@ -361,6 +362,38 @@ fn check_34_a_swap_of_buffers_waits_with_its_context() {
     assert!(!fixture.has_a_picture(slow));
     fixture.translated();
     assert!(fixture.has_a_picture(slow));
+}
+
+/// A context whose swap failed does not come to wait for a shader, also while WebRender holds
+/// its picture and it is not freed yet: what would be queued behind the shader would be
+/// dropped with it.
+#[test]
+fn a_context_whose_swap_failed_does_not_wait_for_a_shader() {
+    let mut fixture = Fixture::new(LIMITS);
+    let context = fixture.context(tab(1));
+    let shader = fixture.shader(context, gl::VERTEX_SHADER);
+    fixture
+        .thread
+        .busy_webgl_context_map
+        .write()
+        .insert(context, 1);
+    fixture.thread.failing_swap = Some(SwapStep::Swap);
+    fixture.take(WebGLMsg::SwapBuffers(vec![context], None, 0));
+    assert!(
+        fixture.thread.held_contexts.contains_key(&context),
+        "it is held"
+    );
+
+    fixture.compile(context, shader, VERTEX);
+    assert!(!fixture.thread.waiting.is_waiting(context));
+
+    fixture
+        .thread
+        .busy_webgl_context_map
+        .write()
+        .insert(context, 0);
+    fixture.take(WebGLMsg::FinishedRenderingToContext(context));
+    assert!(!fixture.thread.held_contexts.contains_key(&context));
 }
 
 /// A translation that panics is a shader that is not valid, and the next one is made.

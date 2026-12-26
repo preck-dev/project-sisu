@@ -15,6 +15,8 @@ use js::context::in_native_function;
 use js::interop::{object_to_pointer, pointer_to_object};
 use js::wasm;
 
+pub mod shapes;
+
 pub const I32: u8 = 0x7f;
 pub const I64: u8 = 0x7e;
 pub const F32: u8 = 0x7d;
@@ -87,6 +89,10 @@ impl Builder {
         ty.extend_from_slice(params);
         ty.extend(number(results.len()));
         ty.extend_from_slice(results);
+        // Each type once, as a toolchain writes it.
+        if let Some(index) = self.types.iter().position(|other| *other == ty) {
+            return index;
+        }
         self.types.push(ty);
         self.types.len() - 1
     }

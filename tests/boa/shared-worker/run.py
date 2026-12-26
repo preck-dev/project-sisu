@@ -4,7 +4,8 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-"""Starts and ends shared workers, and fails unless they are shared and end (issue #1887). Linux only, a debug build.
+"""Starts and ends shared workers, classic and module, and fails unless they are shared and end (issues #1887 and
+#1951). Linux only, a debug build.
 
     python3 tests/boa/shared-worker/run.py target/debug/servoshell [servoshell options]
 
@@ -22,6 +23,18 @@ names of the threads of the program and of the processes it started (a shared wo
    is left, and each of them says that no DOM object of its heap was left (a debug build's count).
 6. A shared worker whose thread panics: its thread is gone, the program goes on and starts another shared worker.
    That worker too says that no DOM object was left, although the panic came out of its running script.
+7. Two pages connect to a module worker of one name: it is one worker, with what its static import brings, in which
+   `importScripts` throws a `TypeError`, and it ends with the last of its pages.
+8. A connection of the other type than the running worker's, classic or module, gets an `error` event.
+9. A module worker whose script is missing, is not JavaScript, does not parse or imports what is missing gets an
+   `error` event, and its thread is gone while the page is open.
+10. The page of a module worker is closed while an import of the worker is still on its way, and the page of one that
+    is in an endless loop: the threads are gone.
+
+No worker here calls `import()`: on Boa the count of step 5 finds the heap of a worker that did, classic or module,
+not freed. The web platform tests run `import()` in module shared workers.
+
+Steps 1 to 4 and 7 to 10 hold on SpiderMonkey's build too, which says nothing about heaps and so fails at the end.
 """
 
 import collections
@@ -41,9 +54,11 @@ END_LIMIT = 10.0
 # The seconds for which the workers of a page that is still open must stay.
 STAY = 2.0
 MANY = 100
+# The scripts that make a module worker fail: missing, not JavaScript, a syntax error and a missing import.
+BROKEN = ("/missing.js", "/text.js", "/syntax.js", "/no-import.js")
 # Every worker that the program starts: two shared by name, the endless one, the many, the one that panics and the
-# one after it.
-STARTED = 3 + MANY + 2
+# one after it; then the module worker, the classic one of step 8, the broken ones and the two of step 10.
+STARTED = 3 + MANY + 2 + 2 + len(BROKEN) + 2
 
 # A page does what the test's server tells it to, one command after the other, and says that it has.
 PAGE = """<!doctype html>
@@ -56,6 +71,13 @@ function connect(script, name) {
     const port = new SharedWorker(script, name).port;
     port.onmessage = message => say(location.search.slice(1) + " heard " + message.data);
     ports.set(name, port);
+}
+// A connection whose `error` event the server hears of.
+function start(script, name, type) {
+    const worker = new SharedWorker(script, { name, type });
+    worker.onerror = () => say(location.search.slice(1) + " failed " + name);
+    worker.port.onmessage = message => say(location.search.slice(1) + " heard " + message.data);
+    ports.set(name, worker.port);
 }
 async function obey() {
     for (let next = 0;; ) {
@@ -83,7 +105,30 @@ onconnect = event => {
 };
 """
 
+# As SHARED, and each connection is told what the imports brought and what `importScripts` threw.
+MODULE = """
+import { fixed } from "/library.js";
+let connections = 0, refused = "nothing";
+try { importScripts("/library.js"); } catch (error) { refused = error.name; }
+onconnect = event => {
+    const port = event.ports[0], number = ++connections;
+    port.postMessage(`${name} connection ${number} ${fixed} ${refused}`);
+};
+"""
+
 FILES = {
+    "/module.js": ("text/javascript", MODULE),
+    "/library.js": ("text/javascript", "export const fixed = 'fixed';"),
+    "/text.js": ("text/plain", "onconnect = () => {};"),
+    "/syntax.js": ("text/javascript", "export const = ;"),
+    "/no-import.js": ("text/javascript", 'import "/missing.js";'),
+    "/waits.js": ("text/javascript", 'import "/never.js";'),
+    "/loops.js": ("text/javascript", 'import "/loop-library.js";'),
+    "/loop-library.js": (
+        "text/javascript",
+        'const request = new XMLHttpRequest(); request.open("GET", "/said/module-looping", false); '
+        "request.send(); for (;;) {}",
+    ),
     "/shared.js": ("text/javascript", SHARED),
     "/endless.js": ("text/javascript", 'importScripts("/said/looping"); for (;;) {}'),
     "/panics.js": ("text/javascript", 'importScripts("/said/panicking"); ServoTestUtils.panic();'),
@@ -109,6 +154,11 @@ class Server(http.server.BaseHTTPRequestHandler):
             page, _, number = query.partition("&")
             commands = COMMANDS[page]
             kind, body = "text/plain", commands[int(number)] if int(number) < len(commands) else ""
+        elif path == "/never.js":
+            with LOCK:
+                SAID["never asked"] += 1
+            time.sleep(TIMEOUT)
+            return
         elif path == "/":
             kind, body = "text/html", PAGE
         elif path in FILES:
@@ -247,6 +297,44 @@ def check(program: subprocess.Popen[bytes]) -> None:
     threads(1, "for the worker after the panic")
     close_page("e")
     threads(0, "after the page of the worker after the panic was closed")
+
+    open_page("f")
+    tell("f", "start('/module.js', 'm', 'module')")
+    heard("f heard m connection 1 fixed TypeError")
+    open_page("g")
+    tell("g", "start('/module.js', 'm', 'module')")
+    heard("g heard m connection 2 fixed TypeError")
+    threads(1, "for the module worker of two pages")
+    tell("f", "start('/module.js', 'm', 'classic')")
+    heard("f failed m")
+    tell("g", "start('/many.js', 'k stays', 'classic')")
+    heard("g heard k stays")
+    tell("g", "start('/many.js', 'k stays', 'module')")
+    heard("g failed k stays")
+    threads(2, "after a connection of the other type to each")
+    close_page("f")
+    time.sleep(STAY)
+    threads(2, "after one of the two pages of the module worker was closed")
+    close_page("g")
+    threads(0, "after the last page of the module worker was closed")
+
+    open_page("h")
+    for script in BROKEN:
+        tell("h", f"start('{script}', '{script}', 'module')")
+        heard(f"h failed {script}")
+    threads(0, "after the module workers failed, while their page is open")
+    tell("h", "start('/waits.js', 'waits', 'module')")
+    heard("never asked")
+    threads(1, "for the worker whose import is on its way")
+    close_page("h")
+    threads(0, "after the page of the worker that waits was closed")
+
+    open_page("i")
+    tell("i", "start('/loops.js', 'loops', 'module')")
+    heard("module-looping")
+    threads(1, "for the endless module")
+    close_page("i")
+    threads(0, "after the page of the endless module worker was closed")
 
 
 def heaps(output: str) -> str:

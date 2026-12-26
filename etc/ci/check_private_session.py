@@ -25,6 +25,7 @@ unless that one is found: a search that finds nothing anywhere would pass anythi
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,17 @@ def check_the_search(folder: Path) -> None:
         raise SystemExit("error: the search of the trace does not find a word in UTF-16")
 
 
+def is_junction(path: str) -> bool:
+    """Whether a folder of Windows is only a name for another one. The account has one that leads to the
+    folder it is in (`AppData/Local/Application Data`), and `os.walk` goes round in it."""
+    if sys.platform == "win32":
+        try:
+            return os.lstat(path).st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+        except OSError:
+            return False
+    return False
+
+
 def found_in_changed_files(folder: Path, since: float, word: str) -> list[str]:
     """The files under `folder` that were made or written since `since` and hold the word in
     their name or content. What another program holds open cannot be read, and is counted."""
@@ -96,6 +108,7 @@ def found_in_changed_files(folder: Path, since: float, word: str) -> list[str]:
         for name in [*directories, *files]:
             if word in name:
                 found.append(f"the name of a file under the account's {folder.name}")
+        directories[:] = [name for name in directories if not is_junction(os.path.join(root, name))]
         for name in files:
             path = Path(root) / name
             try:
@@ -110,6 +123,19 @@ def found_in_changed_files(folder: Path, since: float, word: str) -> list[str]:
                 found.append(f"the account's {folder.name}: {path.relative_to(folder)}".replace(word, "<word>"))
     print(f"{searched} changed files of the account searched, {unread} could not be read", flush=True)
     return found
+
+
+def check_the_walk(folder: Path) -> None:
+    """Windows: fails if the search enters a folder that leads to the one it is in, or misses the
+    file beside it."""
+    word = "pv7" + secrets.token_hex(12)
+    walked = folder / "walk"
+    walked.mkdir()
+    (walked / "file").write_text(word, encoding="utf-8")
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(walked / "again"), str(walked)], check=True, capture_output=True)
+    found = found_in_changed_files(walked, 0, word)
+    if len(found) != 1:
+        raise SystemExit(f"error: beside a folder that leads to itself, the search finds one file {len(found)} times")
 
 
 def run(shell: str, option: str, extra: list[str], folder: Path) -> tuple[str, list[str]]:
@@ -164,7 +190,9 @@ def run(shell: str, option: str, extra: list[str], folder: Path) -> tuple[str, l
 def main() -> int:
     shell, extra = sys.argv[1], sys.argv[2:]
     with tempfile.TemporaryDirectory(prefix="pv7-", ignore_cleanup_errors=True) as folder:
-        if not WINDOWS:
+        if WINDOWS:
+            check_the_walk(Path(folder))
+        else:
             check_the_search(Path(folder))
         _, control = run(shell, "--check-private-control", extra, Path(folder) / "control")
         in_files = [place for place in control if place.startswith("profile")]

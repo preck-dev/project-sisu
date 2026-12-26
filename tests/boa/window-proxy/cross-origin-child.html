@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     The frame of another origin than cross-origin.html. Its own frames are one of its origin, "kid", and one of
+     another, "stranger". It tells the parent when they are there. -->
+<meta charset="utf-8">
+<body>
+<iframe name="kid"></iframe>
+<iframe name="stranger" src="data:,x"></iframe>
+<div></div>
+<script>
+// With ?shadow, a third frame of this origin, "shadowed", in a closed shadow tree.
+if (location.search === "?shadow") {
+  document.querySelector("div").attachShadow({ mode: "closed" }).innerHTML = '<iframe name="shadowed"></iframe>';
+}
+</script>
+<script>addEventListener("load", () => parent.postMessage(location.search, "*"));</script>

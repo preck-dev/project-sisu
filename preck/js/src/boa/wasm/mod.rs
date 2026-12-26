@@ -14,10 +14,12 @@
 //! Functions that take a `JSContext` leave an exception pending on it when they give `Err(())`.
 
 mod bridge;
+mod compile;
+mod cost;
 mod limits;
 mod sections;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use boa_engine::object::builtins::{JsArray, JsArrayBuffer, JsPromise};
 use boa_engine::{
@@ -29,6 +31,7 @@ pub use bridge::{
     memory_new, memory_size, set_wrapper, table_get, table_grow, table_length, table_new,
     table_set,
 };
+pub use compile::{Owner, Refusal, compile, compile_for, compile_off_thread, throw_refusal};
 pub use limits::{MODULE_BYTES, in_use};
 use wasmparser::{Operator, Parser, Payload, Validator};
 use wasmtime::{Collector, Config, Engine, ExternType, OptLevel, WasmFeatures};
@@ -113,8 +116,8 @@ fn engine() -> &'static Engine {
         config.gc_heap_may_move(false);
         config.gc_heap_guard_size(0);
         config.gc_heap_reservation_for_growth(0);
-        // Compiling runs on the script's thread. With Cranelift's optimisations one body of the
-        // largest size, or a module of many functions, takes over a second.
+        // With Cranelift's optimisations one body of the largest size, or a module of many
+        // functions, takes over a second.
         config.cranelift_opt_level(OptLevel::None);
         // Every feature is named, on or off: Wasmtime turns on by default more than its
         // switches suggest, and the set changes between versions.
@@ -139,7 +142,7 @@ pub(crate) fn interrupt() {
 #[derive(Clone)]
 pub struct Module {
     inner: wasmtime::Module,
-    sections: std::sync::Arc<sections::Sections>,
+    sections: Arc<sections::Sections>,
 }
 
 /// The kind of an import or export, as `WebAssembly.Module.imports` names it.
@@ -262,32 +265,17 @@ fn wasmtime_refuses(bytes: &[u8]) -> bool {
         })
 }
 
-/// Compiles a module. A `CompileError` is pending if it cannot be.
-///
-/// # Errors
-/// If the bytes are not a module that can be compiled.
-#[expect(
-    clippy::result_unit_err,
-    reason = "the exception is pending on the context"
-)]
-pub fn compile(cx: &mut JSContext, bytes: &[u8]) -> Result<Module, ()> {
-    if bytes.len() > MODULE_BYTES {
-        let error = JsNativeError::range()
-            .with_message("the module is too large to be compiled")
-            .into();
-        cx.set_pending(error);
-        return Err(());
-    }
+/// Compiles a module on the thread that asks: only the threads of [`compile`](self::compile)
+/// do.
+fn build(bytes: &[u8]) -> Result<Module, Refusal> {
+    cost::check(bytes)?;
     // `from_binary`, not `new`: `new` would read the text format too, where it is built in.
     match wasmtime::Module::from_binary(engine(), bytes) {
         Ok(inner) => Ok(Module {
             inner,
-            sections: std::sync::Arc::new(sections::read(bytes)),
+            sections: Arc::new(sections::read(bytes)),
         }),
-        Err(error) => {
-            throw_compile_error(cx, &format!("{error:#}"));
-            Err(())
-        },
+        Err(error) => Err(Refusal::Invalid(format!("{error:#}"))),
     }
 }
 
@@ -327,27 +315,30 @@ pub fn instantiate(
     }
 }
 
-/// A promise that is resolved, in a job after this call, with what `then` makes of the imports:
-/// `instantiate(bytes, imports)` reads the imports after the call, not in it.
-///
-/// `then` is given the exports object; what it gives is what the promise is resolved with.
+/// Where `instantiate(bytes, …)` finds the module once it is compiled.
+pub type Compiled = Arc<OnceLock<Module>>;
+
+/// The promise of `instantiate(bytes, imports)`: when `compiled` is resolved, the imports are
+/// read, the module in `module` is instantiated, and `then` is given the exports object; what it
+/// gives is what the promise is resolved with. If `compiled` is rejected, so is this one.
 ///
 /// # Errors
-/// If a job cannot be queued.
+/// If `compiled` cannot be listened to.
 #[expect(
     clippy::result_unit_err,
     reason = "the exception is pending on the context"
 )]
-pub fn instantiate_in_a_job(
+pub fn instantiate_after(
     cx: &mut JSContext,
-    module: &Module,
+    compiled: *mut JSObject,
+    module: Compiled,
     imports: Option<*mut JSObject>,
     then: fn(&mut JSContext, &Module, *mut JSObject) -> Option<*mut JSObject>,
 ) -> Result<*mut JSObject, ()> {
     #[derive(Trace, Finalize)]
     struct Captures {
         #[unsafe_ignore_trace]
-        module: Module,
+        module: Compiled,
         imports: Option<JsObject>,
         #[unsafe_ignore_trace]
         then: fn(&mut JSContext, &Module, *mut JSObject) -> Option<*mut JSObject>,
@@ -360,9 +351,13 @@ pub fn instantiate_in_a_job(
         context: &mut Context,
     ) -> JsResult<JsValue> {
         let imports = captures.imports.as_ref().map(object_to_raw);
+        let module = captures
+            .module
+            .get()
+            .expect("the module is there before the promise is resolved");
         let result = super::context::in_native_function(context, |cx| {
-            let exports = instantiate(cx, &captures.module, imports)?;
-            (captures.then)(cx, &captures.module, exports).ok_or(())
+            let exports = instantiate(cx, module, imports)?;
+            (captures.then)(cx, module, exports).ok_or(())
         })?;
         match result {
             // SAFETY: `then` has just made the object, and nothing has collected since.
@@ -376,8 +371,13 @@ pub fn instantiate_in_a_job(
         }
     }
 
+    let compiled = std::ptr::NonNull::new(compiled)
+        // SAFETY: the pointer is one that the caller holds rooted.
+        .map(|object| unsafe { object_from_raw(object) })
+        .and_then(|object| JsPromise::from_object(object).ok())
+        .expect("a promise");
     let captures = Captures {
-        module: module.clone(),
+        module,
         imports: imports
             .and_then(std::ptr::NonNull::new)
             // SAFETY: the pointer is one that the caller holds rooted.
@@ -391,8 +391,7 @@ pub fn instantiate_in_a_job(
             NativeFunction::from_copy_closure_with_captures(job, captures),
         )
         .build();
-        let promise = JsPromise::resolve(JsValue::undefined(), ctx)?;
-        Ok(promise.then(Some(function), None, ctx)?.into())
+        Ok(compiled.then(Some(function), None, ctx)?.into())
     })();
     match queued {
         Ok(promise) => Ok(object_to_raw(&promise)),

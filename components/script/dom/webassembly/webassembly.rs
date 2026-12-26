@@ -17,7 +17,8 @@ use crate::dom::bindings::codegen::Bindings::WebAssemblyBinding::{
 };
 use crate::dom::bindings::codegen::UnionTypes::ArrayBufferViewOrArrayBuffer;
 use crate::dom::bindings::error::{Error, Fallible};
-use crate::dom::bindings::root::{Dom, DomRoot};
+use crate::dom::bindings::reflector::DomGlobal;
+use crate::dom::bindings::root::Dom;
 use crate::dom::global::Global;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::instance::Instance;
@@ -94,11 +95,10 @@ impl WebAssemblyMethods<crate::DomTypeHolder> for WebAssembly {
         global: &GlobalScope,
         bytes: ArrayBufferViewOrArrayBuffer,
     ) -> Fallible<RootedPromise> {
-        let compiled = module::compile(cx, global, &bytes)?;
-        let module: DomRoot<Module> = Module::new(cx, global, None, compiled);
-        let promise = Promise::new(cx, global);
-        promise.resolve_native(cx, &module);
-        Ok(promise)
+        module::compile_to_promise(cx, global, &bytes, |cx, promise, compiled| {
+            let module = Module::new(cx, &promise.global(), None, compiled);
+            promise.resolve_native(cx, &module);
+        })
     }
 
     /// <https://webassembly.github.io/spec/js-api/#dom-webassembly-instantiate>
@@ -109,12 +109,26 @@ impl WebAssemblyMethods<crate::DomTypeHolder> for WebAssembly {
         import_object: Option<*mut JSObject>,
     ) -> Fallible<RootedPromise> {
         set_up();
-        let compiled = module::compile(cx, global, &bytes)?;
-        let job = wasm::instantiate_in_a_job(cx, &compiled, import_object, instantiated_source)
-            .map_err(|()| Error::JSFailed)?;
-        rooted!(&in(cx) let job = js::jsval::ObjectValue(job));
+        // The imports are read once the module is compiled.
+        rooted!(&in(cx) let imports = import_object.unwrap_or(std::ptr::null_mut()));
+        let slot = wasm::Compiled::default();
+        let filled = slot.clone();
+        let compiled =
+            module::compile_to_promise(cx, global, &bytes, move |cx, promise, module| {
+                let _ = filled.set(module);
+                promise.resolve_native(cx, &());
+            })?;
+        let instantiated = wasm::instantiate_after(
+            cx,
+            compiled.promise_obj().get(),
+            slot,
+            (!imports.get().is_null()).then(|| imports.get()),
+            instantiated_source,
+        )
+        .map_err(|()| Error::JSFailed)?;
+        rooted!(&in(cx) let instantiated = js::jsval::ObjectValue(instantiated));
         let promise = Promise::new(cx, global);
-        promise.resolve(cx, job.handle());
+        promise.resolve(cx, instantiated.handle());
         Ok(promise)
     }
 

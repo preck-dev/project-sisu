@@ -346,6 +346,51 @@ pub fn generic_cross_origin_method<T: DomObject + HasPrototype>(
     })
 }
 
+/// [`generic_getter`] for an attribute that a window of another origin is given (`[CrossOriginReadable]`):
+/// `this` is not asked whether it may be reached.
+pub fn generic_cross_origin_getter<T: DomObject + HasPrototype>(
+    this: &JsValue,
+    _args: &[JsValue],
+    context: &mut Context,
+    body: impl FnOnce(&mut JSContext, &T, MutableHandleValue) -> bool,
+) -> JsResult<JsValue> {
+    native_call(context, |cx| {
+        let this = this_or_global(cx, this);
+        let Some(this) = unwrap_dom_value::<T>(&this) else {
+            throw_invalid_this(cx, T::PROTOTYPE_ID);
+            return JsValue::undefined();
+        };
+        rooted!(&in(cx) let mut rval = UndefinedValue());
+        if body(cx, &this, rval.handle_mut()) {
+            value_of(rval.handle())
+        } else {
+            JsValue::undefined()
+        }
+    })
+}
+
+/// [`generic_setter`] for an attribute that a window of another origin may set (`[CrossOriginWritable]`): `this`
+/// is not asked whether it may be reached.
+pub fn generic_cross_origin_setter<T: DomObject + HasPrototype>(
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+    body: impl FnOnce(&mut JSContext, &T, &Arguments) -> bool,
+) -> JsResult<JsValue> {
+    native_call(context, |cx| {
+        let this = this_or_global(cx, this);
+        let Some(this) = unwrap_dom_value::<T>(&this) else {
+            throw_invalid_this(cx, T::PROTOTYPE_ID);
+            return;
+        };
+        let Some(args) = Arguments::new(cx, args, 1) else {
+            return;
+        };
+        body(cx, &this, &args);
+    })
+    .map(|()| JsValue::undefined())
+}
+
 /// The generic constructor of an interface, which every generated constructor and legacy factory function goes
 /// through. Boa passes `new.target` as the `this` of a native function that is called with `new` (which
 /// `interface_object` and the factory functions make constructors) and `undefined` as the `this` of one that is
