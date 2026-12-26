@@ -24,9 +24,14 @@ use boa_engine::{
     Context, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue, NativeFunction,
 };
 use boa_gc::{Finalize, Trace};
+pub use bridge::{
+    ValueKind, Wrap, bind, global_get, global_new, global_set, memory_buffer, memory_grow,
+    memory_new, memory_size, set_wrapper, table_get, table_grow, table_length, table_new,
+    table_set,
+};
 pub use limits::{MODULE_BYTES, in_use};
 use wasmparser::{Operator, Parser, Payload, Validator};
-use wasmtime::{Config, Engine, ExternType, OptLevel, WasmFeatures};
+use wasmtime::{Collector, Config, Engine, ExternType, OptLevel, WasmFeatures};
 
 use super::context::JSContext;
 use super::dom::interface::{Attributes, InterfaceObjects, define_to_string_tag, define_value};
@@ -36,7 +41,8 @@ use super::object::{object_from_raw, object_to_raw};
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
 
-/// What a module may use. `v128` cannot cross into script.
+/// What a module may use. `v128` cannot cross into script. `GC_TYPES` is what `externref` needs:
+/// it is not the garbage collection proposal (`GC`), which stays off.
 const FEATURES_ON: WasmFeatures = WasmFeatures::FLOATS
     .union(WasmFeatures::MUTABLE_GLOBAL)
     .union(WasmFeatures::SIGN_EXTENSION)
@@ -45,6 +51,8 @@ const FEATURES_ON: WasmFeatures = WasmFeatures::FLOATS
     .union(WasmFeatures::BULK_MEMORY)
     .union(WasmFeatures::BULK_MEMORY_OPT)
     .union(WasmFeatures::REFERENCE_TYPES)
+    .union(WasmFeatures::GC_TYPES)
+    .union(WasmFeatures::FUNCTION_REFERENCES)
     .union(WasmFeatures::CALL_INDIRECT_OVERLONG)
     .union(WasmFeatures::MULTI_MEMORY)
     .union(WasmFeatures::TAIL_CALL)
@@ -52,10 +60,8 @@ const FEATURES_ON: WasmFeatures = WasmFeatures::FLOATS
     .union(WasmFeatures::SIMD)
     .union(WasmFeatures::RELAXED_SIMD);
 
-/// What a module may not use. `GC_TYPES` is what `externref` needs.
-const FEATURES_OFF: WasmFeatures = WasmFeatures::FUNCTION_REFERENCES
-    .union(WasmFeatures::GC)
-    .union(WasmFeatures::GC_TYPES)
+/// What a module may not use.
+const FEATURES_OFF: WasmFeatures = WasmFeatures::GC
     .union(WasmFeatures::EXCEPTIONS)
     .union(WasmFeatures::LEGACY_EXCEPTIONS)
     .union(WasmFeatures::THREADS)
@@ -100,6 +106,13 @@ fn engine() -> &'static Engine {
         config.memory_may_move(false);
         config.memory_guard_size(0);
         config.max_wasm_stack(512 * 1024);
+        // The heap of references, one for each store. It never moves, so it cannot grow over
+        // its reservation.
+        config.collector(Collector::DeferredReferenceCounting);
+        config.gc_heap_reservation(limits::REFERENCE_HEAP);
+        config.gc_heap_may_move(false);
+        config.gc_heap_guard_size(0);
+        config.gc_heap_reservation_for_growth(0);
         // Compiling runs on the script's thread. With Cranelift's optimisations one body of the
         // largest size, or a module of many functions, takes over a second.
         config.cranelift_opt_level(OptLevel::None);
@@ -130,7 +143,7 @@ pub struct Module {
 }
 
 /// The kind of an import or export, as `WebAssembly.Module.imports` names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     /// A function.
     Function,

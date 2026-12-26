@@ -205,6 +205,12 @@ fn features_on() -> Vec<(&'static str, Vec<u8>)> {
             of_sections(&[(6, &[1, I32, 1, 0x41, 0, 0x0b]), (7, &[1, 1, b'g', 3, 0])]),
         ),
         ("reference types", of_code(&[0xd0, 0x70, 0x1a])),
+        ("externref", of_sections(&[(4, &[1, 0x6f, 0x00, 0])])),
+        ("call_ref", of_code(&[0xd0, 0x00, 0x14, 0x00])),
+        (
+            "a typed reference",
+            of_sections(&[(1, &[2, 0x60, 0, 0, 0x60, 1, 0x64, 0, 0])]),
+        ),
         (
             "bulk memory",
             of_code(&[0x41, 0, 0x41, 0, 0x41, 0, 0xfc, 0x0b, 0x00]),
@@ -228,7 +234,6 @@ fn features_off() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         ("memory64", of_sections(&[(5, &[1, 0x04, 1])])),
         ("custom page sizes", of_sections(&[(5, &[1, 0x08, 1, 0])])),
-        ("externref", of_sections(&[(4, &[1, 0x6f, 0x00, 0])])),
         ("shared memory", of_sections(&[(5, &[1, 0x03, 1, 1])])),
         (
             "a shared global",
@@ -237,11 +242,8 @@ fn features_off() -> Vec<(&'static str, Vec<u8>)> {
         ("try_table", of_code(&[0x1f, 0x40, 0x00, 0x0b])),
         ("legacy exceptions", of_code(&[0x06, 0x40, 0x19, 0x0b])),
         ("a struct type", of_sections(&[(1, &[1, 0x5f, 0])])),
-        ("call_ref", of_code(&[0xd0, 0x00, 0x14, 0x00])),
-        (
-            "a typed reference",
-            of_sections(&[(1, &[2, 0x60, 0, 0, 0x60, 1, 0x64, 0, 0])]),
-        ),
+        ("an i31 reference", of_code(&[0x41, 0, 0xfb, 0x1c, 0x1a])),
+        ("an array type", of_sections(&[(1, &[1, 0x5e, I32, 0])])),
         (
             "stack switching",
             of_sections(&[(1, &[2, 0x60, 0, 0, 0x5d, 0])]),

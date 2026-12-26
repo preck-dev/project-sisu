@@ -10,6 +10,7 @@ use js::jsapi::JSObject;
 use js::jsval::UndefinedValue;
 use js::{rooted, wasm};
 use script_bindings::buffer_source::get_buffer_source_copy;
+use script_bindings::reflector::DomObject;
 
 use crate::dom::bindings::codegen::Bindings::WebAssemblyBinding::{
     WebAssemblyInstantiatedSource, WebAssemblyMethods,
@@ -17,13 +18,46 @@ use crate::dom::bindings::codegen::Bindings::WebAssemblyBinding::{
 use crate::dom::bindings::codegen::UnionTypes::ArrayBufferViewOrArrayBuffer;
 use crate::dom::bindings::error::{Error, Fallible};
 use crate::dom::bindings::root::{Dom, DomRoot};
+use crate::dom::global::Global;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::instance::Instance;
+use crate::dom::memory::Memory;
 use crate::dom::module::{self, Module};
 use crate::dom::promise::{Promise, RootedPromise};
+use crate::dom::table::Table;
 
 /// <https://webassembly.github.io/spec/js-api/#webassembly-namespace>
 pub(crate) struct WebAssembly;
+
+/// The object of the interface that `js::wasm` asks for, for a memory, table or global that an
+/// instance exports.
+fn wrap_export(cx: &mut JSContext, kind: wasm::Kind, handle: *mut JSObject) -> *mut JSObject {
+    rooted!(&in(cx) let handle = handle);
+    let global = {
+        let mut realm = js::realm::CurrentRealm::assert(cx);
+        GlobalScope::from_current_realm(&mut realm)
+    };
+    match kind {
+        wasm::Kind::Memory => Memory::new(cx, &global, None, handle.get())
+            .reflector()
+            .get_jsobject()
+            .get(),
+        wasm::Kind::Table => Table::new(cx, &global, None, handle.get())
+            .reflector()
+            .get_jsobject()
+            .get(),
+        wasm::Kind::Global => Global::new(cx, &global, None, handle.get())
+            .reflector()
+            .get_jsobject()
+            .get(),
+        wasm::Kind::Function | wasm::Kind::Tag => unreachable!("not made by the interfaces"),
+    }
+}
+
+/// Tells `js::wasm` how to make the objects of exports, before a module is instantiated.
+pub(crate) fn set_up() {
+    wasm::set_wrapper(wrap_export);
+}
 
 /// What `instantiate(bytes, …)` resolves with, made in the job that has read the imports.
 fn instantiated_source(
@@ -74,6 +108,7 @@ impl WebAssemblyMethods<crate::DomTypeHolder> for WebAssembly {
         bytes: ArrayBufferViewOrArrayBuffer,
         import_object: Option<*mut JSObject>,
     ) -> Fallible<RootedPromise> {
+        set_up();
         let compiled = module::compile(cx, global, &bytes)?;
         let job = wasm::instantiate_in_a_job(cx, &compiled, import_object, instantiated_source)
             .map_err(|()| Error::JSFailed)?;
@@ -90,6 +125,7 @@ impl WebAssemblyMethods<crate::DomTypeHolder> for WebAssembly {
         module_object: &Module,
         import_object: Option<*mut JSObject>,
     ) -> Fallible<RootedPromise> {
+        set_up();
         let exports = wasm::instantiate(cx, module_object.compiled(), import_object)
             .map_err(|()| Error::JSFailed)?;
         let instance = Instance::new(cx, global, None, exports);

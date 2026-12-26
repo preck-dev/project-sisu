@@ -21,8 +21,13 @@ const PROCESS_MEMORY: usize = 4 << 30;
 const REALM_MEMORIES: usize = 100;
 const PROCESS_MEMORIES: usize = 1_000;
 const TABLES: usize = 100;
+/// Bytes of the heap of references of a store, which is a realm's. Each reference that Wasm
+/// holds to a value of script takes some of it, and it counts as bytes of memory too.
+pub(super) const REFERENCE_HEAP: u64 = 16 << 20;
 const TABLE_ELEMENTS: usize = 10_000_000;
 const INSTANCES: usize = 1_000;
+/// Globals that are not a module's own: each stays in the store.
+const GLOBALS: usize = 100_000;
 
 static MEMORY_IN_USE: AtomicUsize = AtomicUsize::new(0);
 static MEMORIES_IN_USE: AtomicUsize = AtomicUsize::new(0);
@@ -44,6 +49,7 @@ pub(super) struct Taken {
     memories: usize,
     tables: usize,
     table_elements: usize,
+    globals: usize,
 }
 
 /// The bytes and the memories that the stores of the process have taken. For tests.
@@ -71,14 +77,24 @@ impl Limits {
     /// Takes an instance, and the memories and tables that its module defines, before it is
     /// instantiated: `false`, and nothing is taken, if there are too many of one of them.
     pub(super) fn take_instance(&mut self, memories: usize, tables: usize) -> bool {
+        let fits = self.taken.instances < INSTANCES && self.take_objects(memories, tables, 0);
+        if fits {
+            self.taken.instances += 1;
+        }
+        fits
+    }
+
+    /// Takes memories, tables and globals before they are made: `false`, and nothing is taken,
+    /// if there are too many of one of them.
+    pub(super) fn take_objects(&mut self, memories: usize, tables: usize, globals: usize) -> bool {
         // The process's count comes last: it is the one that would have to be given back.
-        let fits = self.taken.instances < INSTANCES &&
-            self.taken.tables.saturating_add(tables) <= TABLES &&
+        let fits = self.taken.tables.saturating_add(tables) <= TABLES &&
+            self.taken.globals.saturating_add(globals) <= GLOBALS &&
             self.taken.memories.saturating_add(memories) <= REALM_MEMORIES &&
             take(&MEMORIES_IN_USE, memories, PROCESS_MEMORIES);
         if fits {
-            self.taken.instances += 1;
             self.taken.tables += tables;
+            self.taken.globals += globals;
             self.taken.memories += memories;
         }
         fits

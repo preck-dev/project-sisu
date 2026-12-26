@@ -317,7 +317,7 @@ walkdir = "2.5"
 warp = "0.4.2"
 # The version that `wasmtime` uses: `preck-js` validates with its parser.
 wasmparser = { version = "=0.254.2", default-features = false, features = ["features", "std", "validate"] }
-wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "pulley", "runtime", "std"] }
+wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "gc", "gc-drc", "pulley", "runtime", "std"] }
 web_atoms = "0.3.0"
 webdriver = "0.54.0"
 webpki-roots = "1.0"
