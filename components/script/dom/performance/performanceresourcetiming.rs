@@ -62,15 +62,12 @@ pub(crate) struct PerformanceResourceTiming {
     initiator_type: InitiatorType,
     timing: TimingSource,
     next_hop: Option<TracedDOMString>,
-    #[no_trace]
-    domain_lookup_end: Option<CrossProcessInstant>,
     transfer_size: u64,     // size in octets
     encoded_body_size: u64, // size in octets
     decoded_body_size: u64, // size in octets
 }
 
 // TODO(#21269): next_hop
-// TODO(#21260): domain_lookup_end
 impl PerformanceResourceTiming {
     pub(super) fn new_inherited(
         url: ServoUrl,
@@ -101,7 +98,6 @@ impl PerformanceResourceTiming {
                 },
             },
             next_hop: None,
-            domain_lookup_end: None,
             transfer_size: 0,
             encoded_body_size: 0,
             decoded_body_size: 0,
@@ -192,7 +188,8 @@ impl PerformanceResourceTimingMethods<crate::DomTypeHolder> for PerformanceResou
 
     /// <https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-domainlookupend>
     fn DomainLookupEnd(&self, cx: &mut JSContext) -> DOMHighResTimeStamp {
-        self.to_dom_high_res_time_stamp(cx, self.domain_lookup_end)
+        // The connector does not time the lookup by itself: it ends where it starts.
+        self.DomainLookupStart(cx)
     }
 
     /// <https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-secureconnectionstart>

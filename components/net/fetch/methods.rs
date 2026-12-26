@@ -1102,6 +1102,19 @@ pub async fn main_fetch(
         response
     };
 
+    let navigation = request.mode == RequestMode::Navigate && !response.is_network_error();
+    if navigation {
+        let fetch_start = fetch_params.timing_info.inner().fetch_start;
+        response
+            .get_resource_timing()
+            .inner()
+            .fill_times_of_navigation(
+                fetch_start,
+                matches!(current_scheme, "http" | "https"),
+                current_scheme == "https",
+            );
+    }
+
     // Step 20.
     if request.synchronous {
         // process_response is not supposed to be used
@@ -1133,6 +1146,14 @@ pub async fn main_fetch(
     // Step 23.
     if !response_loaded {
         wait_for_response(request, &mut response, target, done_chan, context).await;
+    }
+
+    // Only a body from the network ends its own time.
+    if navigation {
+        let mut timing = response.get_resource_timing().inner();
+        if timing.response_end.is_none() {
+            timing.set_attribute(ResourceAttribute::ResponseEnd);
+        }
     }
 
     // Step 24.

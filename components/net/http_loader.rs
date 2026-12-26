@@ -1395,15 +1395,11 @@ pub(crate) async fn http_fetch(
         // Step 4.5. If the TAO check for request and response returns failure,
         // then set request’s timing allow failed flag.
         if let Err(()) = tao_check(&fetch_params.request, &fetch_result) {
-            let request = &fetch_params.request;
-            let is_the_tabs_own_page = request.destination == Destination::Document &&
-                request
-                    .client
-                    .as_ref()
-                    .is_some_and(|client| !client.is_nested_browsing_context);
             let mut timing = fetch_params.timing_info.inner();
-            timing.mark_timing_check_failed();
-            if !is_the_tabs_own_page {
+            if fetch_params.request.mode == RequestMode::Navigate {
+                timing.mark_navigation_timing_check_failed();
+            } else {
+                timing.mark_timing_check_failed();
                 timing.clear_secure_connection_start();
             }
         }
@@ -2825,6 +2821,11 @@ async fn http_network_fetch(
         }
     }
 
+    // The head of the answer is here.
+    fetch_params
+        .timing_info
+        .set_attribute(ResourceAttribute::ResponseStart);
+
     // Step 8: Run these steps, but abort when fetchParams is canceled:
     // Step 8.2: Set timingInfo's final connection timing info to the result of
     // calling clamp and coarsen connection timing info with connection's timing
@@ -2843,16 +2844,21 @@ async fn http_network_fetch(
                 .final_connection_timing_info
                 .clone()
                 .unwrap_or_default();
-            // Use the connection's recorded start time for the reuse check.
+            // Use the connection's recorded times, also for the reuse check.
             if let Some(connection_timing_info) =
                 response_stream.extensions().get::<ConnectionTimingInfo>()
             {
                 timing_info.connection_start_time = connection_timing_info.connection_start_time;
+                timing_info.connection_end_time = connection_timing_info.connection_end_time;
+                // TODO: The connector does not tell when the TLS handshake began.
+                timing_info.secure_connection_start_time = timing_info
+                    .secure_connection_start_time
+                    .and(connection_timing_info.connection_start_time);
             }
-            timing.final_connection_timing_info = Some(clamp_and_coarsen_connection_timing_info(
-                &timing_info,
-                fetch_start,
-            ));
+            let timing_info = clamp_and_coarsen_connection_timing_info(&timing_info, fetch_start);
+            // The request is sent on a connection that is there.
+            timing.request_start = timing.request_start.max(timing_info.connection_end_time);
+            timing.final_connection_timing_info = Some(timing_info);
         }
         timing.clone()
     };

@@ -57,7 +57,7 @@ use crate::fetch::headers::determine_nosniff;
 use crate::filemanager_thread::{FileManagerThreadMsg, ReadFileProgress, RelativePos};
 use crate::http_status::HttpStatus;
 use crate::mime_classifier::{ApacheBugFlag, MimeClassifier};
-use crate::request::{Request, RequestBuilder};
+use crate::request::{Request, RequestBuilder, RequestMode};
 use crate::response::{
     OpaqueResponseBody, OpaqueResponseBodySender, Response, ResponseInit, opaque_response_body,
 };
@@ -448,6 +448,14 @@ impl FetchTaskTarget for ChannelFetchTaskTarget {
     /// <https://fetch.spec.whatwg.org/#fetch-finale>
     fn process_response(&mut self, request: &Request, response: &Response) {
         let metadata = response.metadata().and_then(|mut metadata| {
+            // A new document has the times of its request while it is being parsed.
+            if request.mode == RequestMode::Navigate {
+                let timing = Some(response.get_resource_timing().inner().clone());
+                match &mut metadata {
+                    FetchMetadata::Unfiltered(metadata) => metadata.timing = timing,
+                    FetchMetadata::Filtered { unsafe_, .. } => unsafe_.timing = timing,
+                }
+            }
             if !self.retain_response_for_cache {
                 return Ok(metadata);
             }
