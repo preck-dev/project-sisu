@@ -888,6 +888,65 @@ The slow WebGL conformance tests of issue #1893 stand in the interpreter, in loo
 ### Tried and not merged
 
 - **`further-prototypes`: not measured alone on real pages.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. It was measured on positions 12, 13 and 23, three rounds with the old and the new build in turn. The load took 71.6 s of the script threads before and 59.6 s after, 17 % less, and less in each round (23.5, 23.9 and 24.2 s before; 20.4, 18.8 and 20.5 s after); the interpreter's part went from 42.2 to 32.8 s. **But the new build had three changes**, `typed-elements` and a first form of `text-search` too, and this comparison cannot tell them apart. Visits differ much as well: position 13 took 4.5 to 8.2 s with the old build alone. The reads that no cache answers, which this change is about, went from 5.1 to 4.5 s, less than 1 % of the load; the estimate was a few percent. So a gain of its own is not shown, and not ruled out. A run with only this change would settle it. The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
+- **Less work in a call and a return: below 1 % on the sites.** The next section.
+
+### Calls and returns, step by step (issue 1961), 26 December 2026
+
+On the seven real sites where Boa is late, calls and returns took 8 % of the script time. This is what a call does, and what mending its two largest steps gave. The fork's `preck-0.22` at `c4a14b6d`; `preck-js-measure` built with the settings of the release, with jemalloc, under Callgrind on a shared Linux machine with 32 processors. The raw figures are in [`calls-1961.tsv`](../measurements/boa-speed/calls-1961.tsv).
+
+**What a call does.**
+
+1. The caller pushes `this`, the function and the arguments on the value stack.
+2. The interrupt flag, the depth of calls and the size of the value stack are checked.
+3. The frame is made: the code, the realm, the environments and the script of the function are taken (a count of references each), the frame is moved into the list of frames and its registers are pushed.
+4. `this` is bound: in sloppy code a missing one becomes the global object.
+5. Where a variable or `this` must outlive the call, its environment is made (the scope).
+6. The function reads its arguments into registers and runs.
+7. At the return the stack is cut back to where the call began, one value at a time, the result is pushed and the frame is dropped.
+
+A function of the engine (`Math.abs`) has no frame: its arguments are taken off the stack, its realm is entered, its name is noted for backtraces, and all of that is undone afterwards.
+
+**Instructions for one call**, and the share of each step. Each kernel is a loop of a million turns, less the empty loop, so "the rest" holds the machine's loop and the body too. The steps are told apart by Callgrind's count for each instruction and the chain of functions that the compiler put together there:
+
+| Step | `add(i, 1)` | `o.m(i)` | a call with an environment | `abs(i)` |
+| --- | ---: | ---: | ---: | ---: |
+| Checks (depth, value stack, interrupt) | 21 (2%) | 21 (1%) | 21 (1%) | 17 (3%) |
+| Scope (environments, names) | 26 (2%) | 42 (3%) | 582 (30%) | 0 |
+| `this` | 103 (8%) | 82 (5%) | 132 (7%) | 0 |
+| Arguments and callee: pushed, read, taken off | 134 (11%) | 84 (5%) | 95 (5%) | 161 (25%) |
+| Values dropped at the return (arguments and registers) | 110 (9%) | 101 (6%) | 88 (5%) | 0 |
+| Frame: made, pushed, popped, dropped | 390 (31%) | 386 (24%) | 452 (24%) | 282 (43%) |
+| The wrapper of a function of the engine | 0 | 0 | 0 | 22 (3%) |
+| The rest | 479 (38%) | 873 (55%) | 543 (28%) | 168 (26%) |
+| All | 1,263 | 1,589 | 1,913 | 650 |
+
+The two largest are the frame and the arguments. **What was mended** (branch `topic/leaner-calls` of the fork, `ced7fb50`): a function of the engine in the caller's own realm no longer enters and leaves it; up to four arguments are moved off the stack without a draining iterator; the registers are pushed in one step; `this` of sloppy code is read once.
+
+| Instructions | Before | After | Less |
+| --- | ---: | ---: | ---: |
+| `add(i, 1)`, for one call | 1,263 | 1,234 | 2.3% |
+| `o.m(i)` | 1,589 | 1,589 | 0.0% |
+| A call with an environment | 1,913 | 1,888 | 1.3% |
+| `abs(i)` | 650 | 615 | 5.4% |
+| `new P(i)` | 4,356 | 4,349 | 0.2% |
+| The six kernels of `kernels.js`, millions | 23,370 | 23,348 | 0.10% |
+| Recorded site at position 012, millions | 5,800 | 5,770 | 0.53% |
+| Position 021 | 5,399 | 5,384 | 0.29% |
+| Position 023 | 301.9 | 301.8 | 0.03% |
+
+The kernels, 30 runs of each build in turns, milliseconds on the clock, median (lowest to highest). The differences are far inside the spread:
+
+| Kernel | Before | After |
+| --- | ---: | ---: |
+| `fib(27)` | 72 (65 to 96) | 73 (67 to 78) |
+| `sieve(2e6)` | 318 (289 to 420) | 322 (296 to 409) |
+| `objects(3e5)` | 715 (643 to 846) | 724 (654 to 802) |
+| `arrays(2e5)` | 388 (353 to 503) | 390 (353 to 493) |
+| `strings(4e4)` | 131 (117 to 166) | 132 (117 to 161) |
+| `json(2e4 x5)` | 452 (405 to 531) | 450 (398 to 525) |
+| All | 2,080 (1,875 to 2,345) | 2,096 (1,896 to 2,297) |
+
+**Not merged: every site gains less than 1 %.** So Test262 was not run for it. Before it could be merged, a function of the engine that enters another realm and does not leave it would have to be handled: it was put back after the call, and now is not. The estimate of 2 to 4 % does not hold for mends of this kind: calls are 8 % of the script time, so 1 % of a site needs an eighth of all that a call does. What is left of the frame is the four counts of references and the writing and dropping of the frame itself, which would need another layout of the frame (an estimate, not measured).
 - **`object-literal-walk`: 0.3% fewer instructions.** The check for `({ a = 1 })` goes through every function once more for each function around it. Stopping it at function bodies is right and small, and does not show on the three sites that were counted. The branch `topic/object-literal-walk` of the fork keeps it, for a page with deeper nesting.
 - **`simple-opcodes-2`: 0.3% fewer instructions.** `this`, texts of the source and elements of arrays, read within the loop of the machine like the other simple opcodes. They are among the most frequent opcodes that still go to a handler (68, 48 and 36 million on the nine sites), and the estimate was 5%. It was wrong: the handlers of these opcodes cost little, and the loop took over what they did (949 million instructions more in the loop, about 1,200 million fewer elsewhere). Position 173 gained 3.0%, position 175 lost 1.2%. The branch `topic/simple-opcodes-2` of the fork keeps it.
 - **The check on another thread (step 6): the load is about 5% shorter, the first paint is not.** The script came from the network, another thread checked its syntax, and the page's thread then parsed and ran it. Measured on 24 December 2026 on the clock, with 23 pages made from the recorded scripts with their `async` and `defer`, seven runs in turns. Each run's sum over the pages against the same run without it, median (smallest to largest):
