@@ -913,6 +913,26 @@ fn prevent_extensions_seal_and_freeze_throw() {
 }
 
 #[test]
+fn a_circle_of_prototypes_through_the_object_is_refused() {
+    all_true(&[
+        // Itself, and itself behind an ordinary object: refused in each of the three ways, and nothing has changed.
+        "globalThis.list = makeList('a'); globalThis.first = Object.getPrototypeOf(list); true",
+        "!Reflect.setPrototypeOf(list, list) && !Reflect.setPrototypeOf(list, Object.create(Object.create(list)))",
+        "(() => { try { Object.setPrototypeOf(list, list); } catch (e) { return e instanceof TypeError; } })()",
+        "(() => { try { list.__proto__ = list; } catch (e) { return e instanceof TypeError; } })()",
+        "Object.getPrototypeOf(list) === first && list.unknown === undefined && !('unknown' in list)",
+        // An ordinary object, and another such object, with the list on the way.
+        "globalThis.plain = {}; Reflect.setPrototypeOf(list, plain) && !Reflect.setPrototypeOf(plain, list)",
+        "!Reflect.setPrototypeOf(plain, Object.create(list)) && plain.unknown === undefined",
+        "globalThis.names = makeNames('x=1'); Reflect.setPrototypeOf(names, list) && !Reflect.setPrototypeOf(plain, names)",
+        "!Reflect.setPrototypeOf(list, names) && names.unknown === undefined && names[0] === 'a' && names.x === '1'",
+        // What makes no circle is taken as before, and a chain that is taken apart is none.
+        "Reflect.setPrototypeOf(list, null) && Reflect.setPrototypeOf(plain, names) && plain.x === '1'",
+        "Reflect.setPrototypeOf(plain, null) && Reflect.setPrototypeOf(list, first) && list.size === 1",
+    ]);
+}
+
+#[test]
 fn a_property_that_is_not_configurable_on_the_target_is_listed_kept_and_cannot_be_deleted() {
     // The unforgeable members of issue 16 are such properties; here one is put on the target by hand.
     in_a_page(|worlds, cx| {

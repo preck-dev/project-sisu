@@ -20,7 +20,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - `crown`: installed here, and the build runs with it
 - GStreamer: the check that it fetches nothing by itself
 - Headless: `preck-headless` and its three smoke runs
-- Named access: the page of named access on `window` and `document` on the SpiderMonkey build (`python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html open.html`, issues #1012 and #1243, and with it the page of scripts whose results come before or after the document waits for them, issue #1866; it also reads members of `document` often enough for them to be cached and then gives an element their name, issue #1147)
+- Named access: the page of named access on `window` and `document` on the SpiderMonkey build (`python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html dictionaries.html open.html circles.html`, issues #1012 and #1243, the page of circles of prototypes, issue #2030, and with it the page of scripts whose results come before or after the document waits for them, issue #1866; it also reads members of `document` often enough for them to be cached and then gives an element their name, issue #1147)
 - Proxy: the leak test of the proxy
 - Smoke test: Servo's smoke test
 - Tab close: a tab with an endless script is closed (`python3 tests/boa/tab-close/run.py target/debug/servoshell`, issue #855), and before that, in the same run, a tab whose last handlers never end (issue #1391), which also fails unless a tab that opened and then lost a second tab on its own thread still runs script, or if the tab that opened a second one with an endless handler loses its mutation observer's notifications (issue #1243)

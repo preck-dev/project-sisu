@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     A circle of prototypes through an object of the DOM is refused (issue #2030). run.py loads this page. Every line
+     "W2030 ..." that it logs must say PASS, and the last one DONE. It passes on both engines. -->
+<meta charset="utf-8">
+<title>circles</title>
+<body>
+<form><input name="field"></form>
+<select><option>one</option></select>
+<script>
+function say(name, ok) { console.log("W2030 " + (ok ? "PASS " : "FAIL ") + name); }
+function tried(name, f) {
+  try { say(name, f() === true); } catch (e) { say(name + " threw " + e, false); }
+}
+function typeError(f) {
+  try { f(); } catch (e) { return e.name === "TypeError"; }
+  return false;
+}
+// Called as a function, because `dataset.__proto__ = ...` sets an attribute.
+const setter = Object.getOwnPropertyDescriptor(Object.prototype, "__proto__").set;
+const sheet = document.head.appendChild(document.createElement("style"));
+sheet.textContent = "p { color: red }";
+const objects = {
+  "a NodeList": document.querySelectorAll("form"),
+  "childNodes": document.body.childNodes,
+  "an HTMLCollection": document.body.children,
+  "a DOMTokenList": document.body.classList,
+  "a NamedNodeMap": document.body.attributes,
+  "a DOMStringMap": document.body.dataset,
+  "a form": document.querySelector("form"),
+  "a select": document.querySelector("select"),
+  "a style declaration": document.body.style,
+  "a CSSRuleList": sheet.sheet.cssRules,
+  "document": document,
+  "a node without such properties": document.body,
+};
+for (const [name, object] of Object.entries(objects)) {
+  const prototype = Object.getPrototypeOf(object);
+  const kept = () => Object.getPrototypeOf(object) === prototype && object.nothingHasThis === undefined;
+  tried(name + ": refuses itself", () =>
+    !Reflect.setPrototypeOf(object, object) && typeError(() => Object.setPrototypeOf(object, object)) &&
+    typeError(() => setter.call(object, object)) && kept());
+  tried(name + ": refuses an object that has it as its prototype", () =>
+    !Reflect.setPrototypeOf(object, Object.create(Object.create(object))) && kept());
+  tried(name + ": its interface's prototype object refuses it", () =>
+    !Reflect.setPrototypeOf(prototype, object) && !Reflect.setPrototypeOf(prototype, Object.create(object)) && kept());
+  tried(name + ": takes what makes no circle", () => {
+    const between = Object.create(prototype);
+    return Reflect.setPrototypeOf(object, between) && !Reflect.setPrototypeOf(between, object) &&
+      Reflect.setPrototypeOf(object, prototype) && kept();
+  });
+}
+// The window's chain: Window.prototype, the named properties object, EventTarget.prototype.
+const properties = Object.getPrototypeOf(Window.prototype);
+const above = Object.getPrototypeOf(EventTarget.prototype);
+for (const [name, object] of [["Window.prototype", Window.prototype], ["the named properties object", properties]]) {
+  tried("EventTarget.prototype refuses " + name, () =>
+    !Reflect.setPrototypeOf(EventTarget.prototype, object) &&
+    !Reflect.setPrototypeOf(EventTarget.prototype, Object.create(object)) &&
+    typeError(() => Object.setPrototypeOf(EventTarget.prototype, object)) &&
+    Object.getPrototypeOf(EventTarget.prototype) === above && typeof nothingHasThis === "undefined");
+}
+console.log("W2030 DONE");
+</script>
+</body>

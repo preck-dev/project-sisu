@@ -1,0 +1,58 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!doctype html><meta charset="utf-8"><body><script>
+"use strict";
+// Each step of the two tests of issue 1955 by itself, the large one at a quarter, a half and its full size.
+function time(name, f) {
+    const t = performance.now();
+    const value = f();
+    console.log(`COST ${name}: ${(performance.now() - t).toFixed(1)} ms`);
+    return value;
+}
+for (let i = 0; i < 8; i++) {
+    const frame = document.createElement("iframe");
+    time(`frame ${i}, insert`, () => document.body.append(frame));
+    time(`frame ${i}, its window`, () => { frame.contentWindow.mark = 1; });
+}
+function markup(patches, padding, unmatched) {
+    const parts = ['<main style="display:none">'];
+    for (let i = 0; i < patches; ++i) parts.push(`<section><?start name="p${i}"><i>wait</i><?end></section>`);
+    for (let i = 0; i < padding; ++i) parts.push("<span>.</span>");
+    parts.push("</main>");
+    for (let i = patches - 1; i >= 0; --i) parts.push(`<template for="p${i}"><b>done ${i}</b></template>`);
+    for (let i = 0; i < unmatched; ++i) parts.push(`<template for="unmatched-${i}"><b>unused</b></template>`);
+    return parts.join("");
+}
+function sizes(name, patches, padding, unmatched, f) {
+    for (const part of [4, 2, 1]) {
+        const text = time(`${name} 1/${part}, text`, () => markup(patches / part, padding / part, unmatched / part));
+        f(`${name} 1/${part}`, text);
+    }
+}
+function inDiv(name, text) {
+    const div = document.createElement("div");
+    document.body.append(div);
+    time(`${name}, setHTMLUnsafe`, () => div.setHTMLUnsafe(text));
+    time(`${name}, querySelectorAll`, () => div.querySelectorAll("main > section > b").length);
+    time(`${name}, remove`, () => div.remove());
+}
+sizes("spans only", 0, 40000, 0, inDiv);
+sizes("templates only", 0, 0, 5000, inDiv);
+sizes("sections only", 5000, 0, 0, inDiv);
+sizes("second subtest", 5000, 40000, 5000, inDiv);
+sizes("first subtest", 8000, 50000, 8000, (name, text) => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const inner = frame.contentDocument;
+    inner.open();
+    time(`${name}, write`, () => inner.write(`<!doctype html><body>${text}</body>`));
+    time(`${name}, close`, () => inner.close());
+    time(`${name}, querySelectorAll`, () => inner.querySelectorAll("main > section > b").length);
+    time(`${name}, querySelectorAll of templates`, () => inner.querySelectorAll("template").length);
+    time(`${name}, remove`, () => frame.remove());
+});
+console.log("COST end");
+</script></body>
