@@ -169,7 +169,16 @@ use crate::tasks::task_source::TaskSourceName;
 /// The stack of every thread that runs scripts: 8 MiB, to be consistent with other browsers. Boa checks
 /// the stack that is left before it parses a text, and with less than 2 MiB it maps a new piece each time,
 /// so the 2 MiB that a thread has by default make each `eval` and each first call of a function slower.
+#[cfg(feature = "spidermonkey")]
 pub(crate) const SCRIPT_STACK_SIZE: usize = 8 * 1024 * 1024;
+
+/// The same on Boa: 64 MiB of address space, of which only what is used takes memory. Boa stops a script by
+/// the number of nested calls (`limits::RECURSION_LIMIT` in `preck-js`), not by the stack that is left, so the
+/// stack has to hold the deepest recursion through native code that the number allows (about 28 MiB for event
+/// listeners in a release build) and, below that, the browser's own work that the script asks for, as layout.
+/// `tests/boa/stack` fails with too little.
+#[cfg(not(feature = "spidermonkey"))]
+pub(crate) const SCRIPT_STACK_SIZE: usize = 64 * 1024 * 1024;
 
 #[cfg(feature = "spidermonkey")]
 static SECURITY_CALLBACKS: JSSecurityCallbacks = JSSecurityCallbacks {
