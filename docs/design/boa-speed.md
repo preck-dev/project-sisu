@@ -889,6 +889,19 @@ The slow WebGL conformance tests of issue #1893 stand in the interpreter, in loo
 
 - **`further-prototypes`: not measured alone on real pages.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. It was measured on positions 12, 13 and 23, three rounds with the old and the new build in turn. The load took 71.6 s of the script threads before and 59.6 s after, 17 % less, and less in each round (23.5, 23.9 and 24.2 s before; 20.4, 18.8 and 20.5 s after); the interpreter's part went from 42.2 to 32.8 s. **But the new build had three changes**, `typed-elements` and a first form of `text-search` too, and this comparison cannot tell them apart. Visits differ much as well: position 13 took 4.5 to 8.2 s with the old build alone. The reads that no cache answers, which this change is about, went from 5.1 to 4.5 s, less than 1 % of the load; the estimate was a few percent. So a gain of its own is not shown, and not ruled out. A run with only this change would settle it. The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
 - **Less work in a call and a return: below 1 % on the sites.** The next section.
+- **`object-literal-walk`: 0.3% fewer instructions.** The check for `({ a = 1 })` goes through every function once more for each function around it. Stopping it at function bodies is right and small, and does not show on the three sites that were counted. The branch `topic/object-literal-walk` of the fork keeps it, for a page with deeper nesting.
+- **`simple-opcodes-2`: 0.3% fewer instructions.** `this`, texts of the source and elements of arrays, read within the loop of the machine like the other simple opcodes. They are among the most frequent opcodes that still go to a handler (68, 48 and 36 million on the nine sites), and the estimate was 5%. It was wrong: the handlers of these opcodes cost little, and the loop took over what they did (949 million instructions more in the loop, about 1,200 million fewer elsewhere). Position 173 gained 3.0%, position 175 lost 1.2%. The branch `topic/simple-opcodes-2` of the fork keeps it.
+- **The check on another thread (step 6): the load is about 5% shorter, the first paint is not.** The script came from the network, another thread checked its syntax, and the page's thread then parsed and ran it. Measured on 24 December 2026 on the clock, with 23 pages made from the recorded scripts with their `async` and `defer`, seven runs in turns. Each run's sum over the pages against the same run without it, median (smallest to largest):
+
+  | Cores | First contentful paint | DOMContentLoaded | Load |
+  | --- | ---: | ---: | ---: |
+  | 8 | 1.04 (1.00 to 1.18) | 0.95 (0.91 to 1.02) | 0.95 (0.92 to 1.01) |
+  | 2 | 1.08 (1.00 to 1.19) | 0.95 (0.93 to 1.09) | 0.96 (0.92 to 1.11) |
+
+  The rule was set before: with 8 cores shorter by more than the runs differ, and with 2 cores not longer. The runs without it took 51 to 84 s with 8 cores, so 5% is far inside that, and with 2 cores the first paint is later. It is no better with only scripts from 50,000 bytes on. The run began with 24 sites; position 009 gave no times and is left out. The pages do not have the elements of the real ones, the machine did other work, and two runs without it were not compared with each other. Not tried: only `async` and `defer` scripts. The branch `topic/check-elsewhere` of the fork keeps it (fork pull request 101), but only the half of the engine. The other half, in the browser, is not in the repository. It had a fault when a page is stopped (`window.stop()`, `document.open()`) while a script is checked: the task that ends the check must be cancelled with the load, or it takes a script from an empty list. The mend, with the task on the networking task source, was written and never tested. The files are `check-elsewhere-clock.tsv` and `clock.py`.
+- **`fewer-passes`: 0.4% fewer instructions.** The search for a direct `eval` takes what blocks, loops and arrow functions know already, and private names are looked for only if one was read. Counted on all 99 sites on top of `plain-define`: 0.37% in the sum and 0.47% in the mean. The limit, set before, was a mean of 0.5%. The branch `topic/fewer-passes` of the fork keeps it; its tests and Test262 are clean.
+- **A shorter `realloc` in jemalloc: 1.2% fewer instructions on the 99 sites, dropped.** jemalloc's own takes 530 instructions for a small block, and vectors that grow call it 19 million times; a new block, a copy and a free take about 130. These counts come from profiles that are not in the repository. But the published browser does not have jemalloc (section 1), so nobody would have gained by it.
+- **mimalloc in place of jemalloc: not a result.** The first table had it 2 times faster than the C library's allocator. That was wrong: four of the ten sites had stopped early (why is not known: the first three scripts of one of them run to their end under the benchmark's cap on address space), and a program that stops early looks fast. Over the six sites that finished, it takes about 1.2 times less than the C library's allocator, which is what jemalloc brings there too. `bench.py` now leaves a site that one build does not finish out of every row and says so.
 
 ### Calls and returns, step by step (issue 1961), 26 December 2026
 
@@ -904,62 +917,56 @@ On the seven real sites where Boa is late, calls and returns took 8 % of the scr
 6. The function reads its arguments into registers and runs.
 7. At the return the stack is cut back to where the call began, one value at a time, the result is pushed and the frame is dropped.
 
-A function of the engine (`Math.abs`) has no frame: its arguments are taken off the stack, its realm is entered, its name is noted for backtraces, and all of that is undone afterwards.
+A function of the engine (`Math.abs`) gets no frame of its own: its arguments are taken off the stack, its realm is entered, its name is noted for backtraces, and all of that is undone afterwards.
 
-**Instructions for one call**, and the share of each step. Each kernel is a loop of a million turns, less the empty loop, so "the rest" holds the machine's loop and the body too. The steps are told apart by Callgrind's count for each instruction and the chain of functions that the compiler put together there:
+**The two largest steps** of a script call are the frame and the arguments. Both were mended (branch `topic/leaner-calls` of the fork, `9f088a04`):
+
+- **Frame:** the functions that push the frame, drop it, return from it and make the call are compiled into their callers, so that less is moved and saved between them; the registers are pushed in one step.
+- **Arguments:** up to four are moved off the stack without a draining iterator. Only a function of the engine takes its arguments off; a script function reads them where the caller pushed them.
+- Beside them: a function of the engine in the caller's own realm no longer enters and leaves it, and `this` of sloppy code is read once.
+
+**Instructions for one call**, before → after. Each kernel is a loop of a million turns, less the empty loop, so "the rest" holds the machine's loop and the body too. The steps are told apart by Callgrind's count for each instruction and the chain of functions that the compiler put together there:
 
 | Step | `add(i, 1)` | `o.m(i)` | a call with an environment | `abs(i)` |
 | --- | ---: | ---: | ---: | ---: |
-| Checks (depth, value stack, interrupt) | 21 (2%) | 21 (1%) | 21 (1%) | 17 (3%) |
-| Scope (environments, names) | 26 (2%) | 42 (3%) | 582 (30%) | 0 |
-| `this` | 103 (8%) | 82 (5%) | 132 (7%) | 0 |
-| Arguments and callee: pushed, read, taken off | 134 (11%) | 84 (5%) | 95 (5%) | 161 (25%) |
-| Values dropped at the return (arguments and registers) | 110 (9%) | 101 (6%) | 88 (5%) | 0 |
-| Frame: made, pushed, popped, dropped | 390 (31%) | 386 (24%) | 452 (24%) | 282 (43%) |
-| The wrapper of a function of the engine | 0 | 0 | 0 | 22 (3%) |
-| The rest | 479 (38%) | 873 (55%) | 543 (28%) | 168 (26%) |
-| All | 1,263 | 1,589 | 1,913 | 650 |
+| Checks (depth, value stack, interrupt) | 21 → 21 | 21 → 21 | 21 → 21 | 17 → 17 |
+| Scope (environments, names) | 26 → 26 | 42 → 42 | 582 → 592 | 0 |
+| `this` | 103 → 79 | 82 → 87 | 132 → 108 | 0 |
+| Values dropped at return (arguments and registers) | 110 → 110 | 101 → 101 | 88 → 88 | 0 |
+| Arguments and callee: pushed, read, taken off | 134 → 134 | 84 → 84 | 95 → 95 | 161 → 144 |
+| Frame: made, pushed, popped, dropped | 390 → 345 | 386 → 341 | 452 → 412 | 81 → 71 |
+| The wrapper of a function of the engine | 0 | 0 | 0 | 223 → 215 |
+| The rest | 479 → 479 | 873 → 873 | 543 → 543 | 168 → 168 |
+| All | 1,263 → 1,194 | 1,589 → 1,549 | 1,913 → 1,859 | 650 → 615 |
 
-The two largest are the frame and the arguments. **What was mended** (branch `topic/leaner-calls` of the fork, `ced7fb50`): a function of the engine in the caller's own realm no longer enters and leaves it; up to four arguments are moved off the stack without a draining iterator; the registers are pushed in one step; `this` of sloppy code is read once.
+The frame got 45 instructions cheaper in a plain call. The arguments of `abs(i)` got cheaper, those of a script call did not: their cost is that of the instructions that push and read them, and I see nothing to take out there without other bytecode. Of the 345 that are left in the frame of `add(i, 1)`, roughly 43 drop the frame's fields, 30 count references, 30 move the frame into the list and 25 push the registers; the other 217 are spread over the call and the return.
 
 | Instructions | Before | After | Less |
 | --- | ---: | ---: | ---: |
-| `add(i, 1)`, for one call | 1,263 | 1,234 | 2.3% |
-| `o.m(i)` | 1,589 | 1,589 | 0.0% |
-| A call with an environment | 1,913 | 1,888 | 1.3% |
-| `abs(i)` | 650 | 615 | 5.4% |
-| `new P(i)` | 4,356 | 4,349 | 0.2% |
-| The six kernels of `kernels.js`, millions | 23,370 | 23,348 | 0.10% |
-| Recorded site at position 012, millions | 5,800 | 5,770 | 0.53% |
-| Position 021 | 5,399 | 5,384 | 0.29% |
-| Position 023 | 301.9 | 301.8 | 0.03% |
+| `new P(i)`, whole process, millions | 4,695 | 4,649 | 0.96% |
+| The six kernels of `kernels.js`, millions | 23,370 | 23,152 | 0.93% |
+| Recorded site at position 012, millions | 5,800 | 5,761 | 0.68% |
+| Position 021 | 5,399 | 5,369 | 0.56% |
+| Position 023 | 301.9 | 301.6 | 0.09% |
 
-The kernels, 30 runs of each build in turns, milliseconds on the clock, median (lowest to highest). The differences are far inside the spread:
+On each of positions 021 and 023, two of the 15 scripts threw, in both builds; their instructions are counted like the others.
+
+The kernels, 30 runs of each build in turns, milliseconds on the clock, median (lowest to highest). The differences are inside the spread; in the total the new build was slower in 12 of the 30 pairs, faster in 17 and equal in one:
 
 | Kernel | Before | After |
 | --- | ---: | ---: |
-| `fib(27)` | 72 (65 to 96) | 73 (67 to 78) |
-| `sieve(2e6)` | 318 (289 to 420) | 322 (296 to 409) |
-| `objects(3e5)` | 715 (643 to 846) | 724 (654 to 802) |
-| `arrays(2e5)` | 388 (353 to 503) | 390 (353 to 493) |
-| `strings(4e4)` | 131 (117 to 166) | 132 (117 to 161) |
-| `json(2e4 x5)` | 452 (405 to 531) | 450 (398 to 525) |
-| All | 2,080 (1,875 to 2,345) | 2,096 (1,896 to 2,297) |
+| `fib(27)` | 66 (65 to 70) | 65 (64 to 70) |
+| `sieve(2e6)` | 294 (290 to 310) | 294 (289 to 297) |
+| `objects(3e5)` | 657 (650 to 704) | 659 (648 to 684) |
+| `arrays(2e5)` | 356 (351 to 366) | 353 (350 to 427) |
+| `strings(4e4)` | 120 (116 to 127) | 122 (119 to 125) |
+| `json(2e4 x5)` | 417 (408 to 430) | 417 (407 to 427) |
+| All | 1,908 (1,899 to 1,990) | 1,907 (1,889 to 2,005) |
 
-**Not merged: every site gains less than 1 %.** So Test262 was not run for it. Before it could be merged, a function of the engine that enters another realm and does not leave it would have to be handled: it was put back after the call, and now is not. The estimate of 2 to 4 % does not hold for mends of this kind: calls are 8 % of the script time, so 1 % of a site needs an eighth of all that a call does. What is left of the frame is the four counts of references and the writing and dropping of the frame itself, which would need another layout of the frame (an estimate, not measured).
-- **`object-literal-walk`: 0.3% fewer instructions.** The check for `({ a = 1 })` goes through every function once more for each function around it. Stopping it at function bodies is right and small, and does not show on the three sites that were counted. The branch `topic/object-literal-walk` of the fork keeps it, for a page with deeper nesting.
-- **`simple-opcodes-2`: 0.3% fewer instructions.** `this`, texts of the source and elements of arrays, read within the loop of the machine like the other simple opcodes. They are among the most frequent opcodes that still go to a handler (68, 48 and 36 million on the nine sites), and the estimate was 5%. It was wrong: the handlers of these opcodes cost little, and the loop took over what they did (949 million instructions more in the loop, about 1,200 million fewer elsewhere). Position 173 gained 3.0%, position 175 lost 1.2%. The branch `topic/simple-opcodes-2` of the fork keeps it.
-- **The check on another thread (step 6): the load is about 5% shorter, the first paint is not.** The script came from the network, another thread checked its syntax, and the page's thread then parsed and ran it. Measured on 24 December 2026 on the clock, with 23 pages made from the recorded scripts with their `async` and `defer`, seven runs in turns. Each run's sum over the pages against the same run without it, median (smallest to largest):
+**Not merged: every site gains less than 1 %.** So Test262, the fork's tests, the limit of depth and the stopping of a script were not run on the branch; `preck-0.22` and the pin are as they were. Position 012 makes about 331,000 script calls and position 021 about 365,000. For 1 %, each of those calls would have to be 56 and 64 instructions cheaper than the mended build makes it. That is a sixth to a fifth of what is left of the frame of a plain call. It is not shown to be impossible; my judgement is that it needs another layout of the frame, not more mends of this kind. The estimate of 2 to 4 % does not hold for these mends.
 
-  | Cores | First contentful paint | DOMContentLoaded | Load |
-  | --- | ---: | ---: | ---: |
-  | 8 | 1.04 (1.00 to 1.18) | 0.95 (0.91 to 1.02) | 0.95 (0.92 to 1.01) |
-  | 2 | 1.08 (1.00 to 1.19) | 0.95 (0.93 to 1.09) | 0.96 (0.92 to 1.11) |
+Before the branch could be merged: a function of the engine that enters another realm and does not leave it is no longer put back, if its own realm is the caller's. And the inlining may make each nested call take more of the machine's stack, which the limit of depth would have to be measured against.
 
-  The rule was set before: with 8 cores shorter by more than the runs differ, and with 2 cores not longer. The runs without it took 51 to 84 s with 8 cores, so 5% is far inside that, and with 2 cores the first paint is later. It is no better with only scripts from 50,000 bytes on. The run began with 24 sites; position 009 gave no times and is left out. The pages do not have the elements of the real ones, the machine did other work, and two runs without it were not compared with each other. Not tried: only `async` and `defer` scripts. The branch `topic/check-elsewhere` of the fork keeps it (fork pull request 101), but only the half of the engine. The other half, in the browser, is not in the repository. It had a fault when a page is stopped (`window.stop()`, `document.open()`) while a script is checked: the task that ends the check must be cancelled with the load, or it takes a script from an empty list. The mend, with the task on the networking task source, was written and never tested. The files are `check-elsewhere-clock.tsv` and `clock.py`.
-- **`fewer-passes`: 0.4% fewer instructions.** The search for a direct `eval` takes what blocks, loops and arrow functions know already, and private names are looked for only if one was read. Counted on all 99 sites on top of `plain-define`: 0.37% in the sum and 0.47% in the mean. The limit, set before, was a mean of 0.5%. The branch `topic/fewer-passes` of the fork keeps it; its tests and Test262 are clean.
-- **A shorter `realloc` in jemalloc: 1.2% fewer instructions on the 99 sites, dropped.** jemalloc's own takes 530 instructions for a small block, and vectors that grow call it 19 million times; a new block, a copy and a free take about 130. These counts come from profiles that are not in the repository. But the published browser does not have jemalloc (section 1), so nobody would have gained by it.
-- **mimalloc in place of jemalloc: not a result.** The first table had it 2 times faster than the C library's allocator. That was wrong: four of the ten sites had stopped early (why is not known: the first three scripts of one of them run to their end under the benchmark's cap on address space), and a program that stops early looks fast. Over the six sites that finished, it takes about 1.2 times less than the C library's allocator, which is what jemalloc brings there too. `bench.py` now leaves a site that one build does not finish out of every row and says so.
 
 ## 6. The plan
 

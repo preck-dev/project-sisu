@@ -1,443 +1,519 @@
 kind	run	build	name	value
 instructions	1	before	empty	338904031
-instructions	1	after	empty	338906029
+instructions	1	after	empty	338904078
 instructions	1	before	plain	1601981296
-instructions	1	after	plain	1572979416
+instructions	1	after	plain	1532979317
 instructions	1	before	method	1928017731
-instructions	1	after	method	1928001460
+instructions	1	after	method	1888001519
 instructions	1	before	scope	2252013883
-instructions	1	after	scope	2227004085
+instructions	1	after	scope	2198013386
 instructions	1	before	native	988956253
-instructions	1	after	native	953937561
+instructions	1	after	native	953951632
 instructions	1	before	nativem	1551936233
-instructions	1	after	nativem	1516940392
+instructions	1	after	nativem	1516936352
 instructions	1	before	construct	4694673714
-instructions	1	after	construct	4687169829
-instructions	1	after	site 012	5769588474
-instructions	1	after	site 021	5383703203
-instructions	1	after	site 023	301834552
+instructions	1	after	construct	4649397146
 instructions	1	before	site 012	5800051338
 instructions	1	before	site 021	5399335088
 instructions	1	before	site 023	301921123
-ms	1	before	fib(27)	66
-ms	1	before	sieve(2e6)	291
-ms	1	before	objects(3e5)	653
-ms	1	before	arrays(2e5)	355
-ms	1	before	strings(4e4)	122
-ms	1	before	json(2e4 x5)	417
-ms	1	before	total	1904
-ms	1	after	fib(27)	71
-ms	1	after	sieve(2e6)	298
-ms	1	after	objects(3e5)	657
-ms	1	after	arrays(2e5)	357
-ms	1	after	strings(4e4)	121
-ms	1	after	json(2e4 x5)	407
-ms	1	after	total	1911
-ms	2	before	fib(27)	67
-ms	2	before	sieve(2e6)	313
-ms	2	before	objects(3e5)	658
-ms	2	before	arrays(2e5)	384
-ms	2	before	strings(4e4)	166
-ms	2	before	json(2e4 x5)	461
-ms	2	before	total	2049
-ms	2	after	fib(27)	67
-ms	2	after	sieve(2e6)	310
-ms	2	after	objects(3e5)	696
-ms	2	after	arrays(2e5)	355
-ms	2	after	strings(4e4)	118
-ms	2	after	json(2e4 x5)	407
-ms	2	after	total	1953
-ms	3	before	fib(27)	66
-ms	3	before	sieve(2e6)	304
-ms	3	before	objects(3e5)	678
-ms	3	before	arrays(2e5)	407
-ms	3	before	strings(4e4)	130
-ms	3	before	json(2e4 x5)	412
-ms	3	before	total	1997
-ms	3	after	fib(27)	67
-ms	3	after	sieve(2e6)	302
-ms	3	after	objects(3e5)	705
-ms	3	after	arrays(2e5)	389
-ms	3	after	strings(4e4)	137
-ms	3	after	json(2e4 x5)	451
-ms	3	after	total	2051
-ms	4	before	fib(27)	96
-ms	4	before	sieve(2e6)	299
-ms	4	before	objects(3e5)	643
-ms	4	before	arrays(2e5)	355
-ms	4	before	strings(4e4)	124
-ms	4	before	json(2e4 x5)	413
-ms	4	before	total	1930
-ms	4	after	fib(27)	68
-ms	4	after	sieve(2e6)	299
-ms	4	after	objects(3e5)	687
-ms	4	after	arrays(2e5)	353
-ms	4	after	strings(4e4)	117
-ms	4	after	json(2e4 x5)	398
-ms	4	after	total	1922
-ms	5	before	fib(27)	66
-ms	5	before	sieve(2e6)	289
-ms	5	before	objects(3e5)	645
-ms	5	before	arrays(2e5)	353
-ms	5	before	strings(4e4)	117
-ms	5	before	json(2e4 x5)	405
-ms	5	before	total	1875
-ms	5	after	fib(27)	67
-ms	5	after	sieve(2e6)	297
-ms	5	after	objects(3e5)	654
-ms	5	after	arrays(2e5)	356
-ms	5	after	strings(4e4)	120
-ms	5	after	json(2e4 x5)	402
-ms	5	after	total	1896
-ms	6	before	fib(27)	65
-ms	6	before	sieve(2e6)	291
-ms	6	before	objects(3e5)	643
-ms	6	before	arrays(2e5)	353
-ms	6	before	strings(4e4)	119
-ms	6	before	json(2e4 x5)	413
-ms	6	before	total	1884
-ms	6	after	fib(27)	68
-ms	6	after	sieve(2e6)	296
-ms	6	after	objects(3e5)	657
-ms	6	after	arrays(2e5)	356
-ms	6	after	strings(4e4)	122
-ms	6	after	json(2e4 x5)	452
-ms	6	after	total	1951
-ms	7	before	fib(27)	66
-ms	7	before	sieve(2e6)	294
-ms	7	before	objects(3e5)	658
-ms	7	before	arrays(2e5)	355
-ms	7	before	strings(4e4)	121
-ms	7	before	json(2e4 x5)	409
-ms	7	before	total	1903
-ms	7	after	fib(27)	68
-ms	7	after	sieve(2e6)	299
-ms	7	after	objects(3e5)	664
-ms	7	after	arrays(2e5)	364
-ms	7	after	strings(4e4)	123
-ms	7	after	json(2e4 x5)	408
-ms	7	after	total	1926
-ms	8	before	fib(27)	74
-ms	8	before	sieve(2e6)	313
-ms	8	before	objects(3e5)	728
-ms	8	before	arrays(2e5)	355
-ms	8	before	strings(4e4)	117
-ms	8	before	json(2e4 x5)	413
-ms	8	before	total	2000
-ms	8	after	fib(27)	69
-ms	8	after	sieve(2e6)	307
-ms	8	after	objects(3e5)	694
-ms	8	after	arrays(2e5)	397
-ms	8	after	strings(4e4)	130
-ms	8	after	json(2e4 x5)	423
-ms	8	after	total	2020
-ms	9	before	fib(27)	72
-ms	9	before	sieve(2e6)	372
-ms	9	before	objects(3e5)	789
-ms	9	before	arrays(2e5)	503
-ms	9	before	strings(4e4)	133
-ms	9	before	json(2e4 x5)	453
-ms	9	before	total	2322
-ms	9	after	fib(27)	73
-ms	9	after	sieve(2e6)	318
-ms	9	after	objects(3e5)	732
-ms	9	after	arrays(2e5)	483
-ms	9	after	strings(4e4)	153
-ms	9	after	json(2e4 x5)	457
-ms	9	after	total	2216
-ms	10	before	fib(27)	78
-ms	10	before	sieve(2e6)	346
-ms	10	before	objects(3e5)	758
-ms	10	before	arrays(2e5)	419
-ms	10	before	strings(4e4)	133
-ms	10	before	json(2e4 x5)	531
-ms	10	before	total	2265
-ms	10	after	fib(27)	77
-ms	10	after	sieve(2e6)	341
-ms	10	after	objects(3e5)	743
-ms	10	after	arrays(2e5)	399
-ms	10	after	strings(4e4)	132
-ms	10	after	json(2e4 x5)	444
-ms	10	after	total	2136
-ms	11	before	fib(27)	74
-ms	11	before	sieve(2e6)	322
-ms	11	before	objects(3e5)	731
-ms	11	before	arrays(2e5)	396
-ms	11	before	strings(4e4)	132
-ms	11	before	json(2e4 x5)	455
-ms	11	before	total	2110
-ms	11	after	fib(27)	73
-ms	11	after	sieve(2e6)	321
-ms	11	after	objects(3e5)	725
-ms	11	after	arrays(2e5)	393
-ms	11	after	strings(4e4)	133
-ms	11	after	json(2e4 x5)	455
-ms	11	after	total	2100
-ms	12	before	fib(27)	72
-ms	12	before	sieve(2e6)	319
-ms	12	before	objects(3e5)	708
-ms	12	before	arrays(2e5)	384
-ms	12	before	strings(4e4)	137
-ms	12	before	json(2e4 x5)	460
-ms	12	before	total	2080
-ms	12	after	fib(27)	73
-ms	12	after	sieve(2e6)	324
-ms	12	after	objects(3e5)	740
-ms	12	after	arrays(2e5)	393
-ms	12	after	strings(4e4)	134
-ms	12	after	json(2e4 x5)	465
-ms	12	after	total	2129
-ms	13	before	fib(27)	71
-ms	13	before	sieve(2e6)	318
-ms	13	before	objects(3e5)	755
-ms	13	before	arrays(2e5)	398
-ms	13	before	strings(4e4)	136
-ms	13	before	json(2e4 x5)	466
-ms	13	before	total	2144
-ms	13	after	fib(27)	78
-ms	13	after	sieve(2e6)	333
-ms	13	after	objects(3e5)	744
-ms	13	after	arrays(2e5)	398
-ms	13	after	strings(4e4)	136
-ms	13	after	json(2e4 x5)	463
-ms	13	after	total	2152
-ms	14	before	fib(27)	72
-ms	14	before	sieve(2e6)	321
-ms	14	before	objects(3e5)	736
-ms	14	before	arrays(2e5)	398
-ms	14	before	strings(4e4)	134
-ms	14	before	json(2e4 x5)	475
-ms	14	before	total	2136
-ms	14	after	fib(27)	75
-ms	14	after	sieve(2e6)	326
-ms	14	after	objects(3e5)	723
-ms	14	after	arrays(2e5)	388
-ms	14	after	strings(4e4)	132
-ms	14	after	json(2e4 x5)	474
-ms	14	after	total	2118
-ms	15	before	fib(27)	74
-ms	15	before	sieve(2e6)	329
-ms	15	before	objects(3e5)	730
-ms	15	before	arrays(2e5)	391
-ms	15	before	strings(4e4)	134
-ms	15	before	json(2e4 x5)	468
-ms	15	before	total	2126
-ms	15	after	fib(27)	77
-ms	15	after	sieve(2e6)	333
-ms	15	after	objects(3e5)	761
-ms	15	after	arrays(2e5)	400
-ms	15	after	strings(4e4)	135
-ms	15	after	json(2e4 x5)	493
-ms	15	after	total	2199
-ms	16	before	fib(27)	94
-ms	16	before	sieve(2e6)	420
-ms	16	before	objects(3e5)	716
-ms	16	before	arrays(2e5)	395
-ms	16	before	strings(4e4)	132
-ms	16	before	json(2e4 x5)	446
-ms	16	before	total	2203
-ms	16	after	fib(27)	74
-ms	16	after	sieve(2e6)	323
-ms	16	after	objects(3e5)	735
-ms	16	after	arrays(2e5)	398
-ms	16	after	strings(4e4)	161
-ms	16	after	json(2e4 x5)	455
-ms	16	after	total	2146
-ms	17	before	fib(27)	73
-ms	17	before	sieve(2e6)	317
-ms	17	before	objects(3e5)	737
-ms	17	before	arrays(2e5)	386
-ms	17	before	strings(4e4)	132
-ms	17	before	json(2e4 x5)	458
-ms	17	before	total	2103
-ms	17	after	fib(27)	75
-ms	17	after	sieve(2e6)	327
-ms	17	after	objects(3e5)	724
-ms	17	after	arrays(2e5)	407
-ms	17	after	strings(4e4)	135
-ms	17	after	json(2e4 x5)	466
-ms	17	after	total	2134
-ms	18	before	fib(27)	78
-ms	18	before	sieve(2e6)	331
-ms	18	before	objects(3e5)	768
-ms	18	before	arrays(2e5)	390
-ms	18	before	strings(4e4)	134
-ms	18	before	json(2e4 x5)	449
-ms	18	before	total	2150
-ms	18	after	fib(27)	74
-ms	18	after	sieve(2e6)	319
-ms	18	after	objects(3e5)	729
-ms	18	after	arrays(2e5)	390
-ms	18	after	strings(4e4)	136
-ms	18	after	json(2e4 x5)	525
-ms	18	after	total	2173
-ms	19	before	fib(27)	93
-ms	19	before	sieve(2e6)	390
-ms	19	before	objects(3e5)	846
-ms	19	before	arrays(2e5)	401
-ms	19	before	strings(4e4)	139
-ms	19	before	json(2e4 x5)	476
-ms	19	before	total	2345
-ms	19	after	fib(27)	73
-ms	19	after	sieve(2e6)	330
-ms	19	after	objects(3e5)	736
-ms	19	after	arrays(2e5)	397
-ms	19	after	strings(4e4)	133
-ms	19	after	json(2e4 x5)	449
-ms	19	after	total	2118
-ms	20	before	fib(27)	79
-ms	20	before	sieve(2e6)	322
-ms	20	before	objects(3e5)	742
-ms	20	before	arrays(2e5)	389
-ms	20	before	strings(4e4)	135
-ms	20	before	json(2e4 x5)	461
-ms	20	before	total	2128
-ms	20	after	fib(27)	73
-ms	20	after	sieve(2e6)	326
-ms	20	after	objects(3e5)	733
-ms	20	after	arrays(2e5)	397
-ms	20	after	strings(4e4)	131
-ms	20	after	json(2e4 x5)	472
-ms	20	after	total	2132
-ms	21	before	fib(27)	74
-ms	21	before	sieve(2e6)	326
-ms	21	before	objects(3e5)	736
-ms	21	before	arrays(2e5)	396
-ms	21	before	strings(4e4)	134
-ms	21	before	json(2e4 x5)	466
-ms	21	before	total	2132
-ms	21	after	fib(27)	75
-ms	21	after	sieve(2e6)	381
-ms	21	after	objects(3e5)	765
-ms	21	after	arrays(2e5)	493
-ms	21	after	strings(4e4)	136
-ms	21	after	json(2e4 x5)	447
-ms	21	after	total	2297
-ms	22	before	fib(27)	73
-ms	22	before	sieve(2e6)	317
-ms	22	before	objects(3e5)	705
-ms	22	before	arrays(2e5)	383
-ms	22	before	strings(4e4)	129
-ms	22	before	json(2e4 x5)	458
-ms	22	before	total	2065
-ms	22	after	fib(27)	75
-ms	22	after	sieve(2e6)	317
-ms	22	after	objects(3e5)	713
-ms	22	after	arrays(2e5)	387
-ms	22	after	strings(4e4)	136
-ms	22	after	json(2e4 x5)	444
-ms	22	after	total	2072
-ms	23	before	fib(27)	71
-ms	23	before	sieve(2e6)	320
-ms	23	before	objects(3e5)	720
-ms	23	before	arrays(2e5)	390
-ms	23	before	strings(4e4)	127
-ms	23	before	json(2e4 x5)	452
-ms	23	before	total	2080
-ms	23	after	fib(27)	73
-ms	23	after	sieve(2e6)	323
-ms	23	after	objects(3e5)	725
-ms	23	after	arrays(2e5)	389
-ms	23	after	strings(4e4)	131
-ms	23	after	json(2e4 x5)	450
-ms	23	after	total	2091
-ms	24	before	fib(27)	71
-ms	24	before	sieve(2e6)	317
-ms	24	before	objects(3e5)	711
-ms	24	before	arrays(2e5)	380
-ms	24	before	strings(4e4)	128
-ms	24	before	json(2e4 x5)	447
-ms	24	before	total	2054
-ms	24	after	fib(27)	73
-ms	24	after	sieve(2e6)	322
-ms	24	after	objects(3e5)	712
-ms	24	after	arrays(2e5)	384
-ms	24	after	strings(4e4)	129
-ms	24	after	json(2e4 x5)	439
-ms	24	after	total	2059
-ms	25	before	fib(27)	71
-ms	25	before	sieve(2e6)	314
-ms	25	before	objects(3e5)	709
-ms	25	before	arrays(2e5)	382
-ms	25	before	strings(4e4)	129
-ms	25	before	json(2e4 x5)	446
-ms	25	before	total	2051
-ms	25	after	fib(27)	73
-ms	25	after	sieve(2e6)	318
-ms	25	after	objects(3e5)	716
-ms	25	after	arrays(2e5)	383
-ms	25	after	strings(4e4)	130
-ms	25	after	json(2e4 x5)	455
-ms	25	after	total	2075
-ms	26	before	fib(27)	73
-ms	26	before	sieve(2e6)	318
-ms	26	before	objects(3e5)	705
-ms	26	before	arrays(2e5)	398
-ms	26	before	strings(4e4)	136
-ms	26	before	json(2e4 x5)	462
-ms	26	before	total	2092
-ms	26	after	fib(27)	73
-ms	26	after	sieve(2e6)	320
-ms	26	after	objects(3e5)	710
-ms	26	after	arrays(2e5)	382
-ms	26	after	strings(4e4)	127
-ms	26	after	json(2e4 x5)	439
-ms	26	after	total	2051
-ms	27	before	fib(27)	70
-ms	27	before	sieve(2e6)	318
-ms	27	before	objects(3e5)	714
-ms	27	before	arrays(2e5)	381
-ms	27	before	strings(4e4)	130
-ms	27	before	json(2e4 x5)	452
-ms	27	before	total	2065
-ms	27	after	fib(27)	73
-ms	27	after	sieve(2e6)	409
-ms	27	after	objects(3e5)	802
-ms	27	after	arrays(2e5)	387
-ms	27	after	strings(4e4)	128
-ms	27	after	json(2e4 x5)	438
-ms	27	after	total	2237
-ms	28	before	fib(27)	71
-ms	28	before	sieve(2e6)	314
-ms	28	before	objects(3e5)	708
-ms	28	before	arrays(2e5)	386
-ms	28	before	strings(4e4)	129
-ms	28	before	json(2e4 x5)	450
-ms	28	before	total	2058
-ms	28	after	fib(27)	73
-ms	28	after	sieve(2e6)	320
-ms	28	after	objects(3e5)	717
-ms	28	after	arrays(2e5)	389
-ms	28	after	strings(4e4)	131
-ms	28	after	json(2e4 x5)	446
-ms	28	after	total	2076
-ms	29	before	fib(27)	72
-ms	29	before	sieve(2e6)	317
-ms	29	before	objects(3e5)	720
-ms	29	before	arrays(2e5)	390
-ms	29	before	strings(4e4)	130
-ms	29	before	json(2e4 x5)	450
-ms	29	before	total	2079
-ms	29	after	fib(27)	75
-ms	29	after	sieve(2e6)	325
-ms	29	after	objects(3e5)	724
-ms	29	after	arrays(2e5)	390
-ms	29	after	strings(4e4)	130
-ms	29	after	json(2e4 x5)	441
-ms	29	after	total	2085
-ms	30	before	fib(27)	82
-ms	30	before	sieve(2e6)	313
-ms	30	before	objects(3e5)	692
-ms	30	before	arrays(2e5)	377
-ms	30	before	strings(4e4)	130
-ms	30	before	json(2e4 x5)	450
-ms	30	before	total	2044
-ms	30	after	fib(27)	76
-ms	30	after	sieve(2e6)	322
-ms	30	after	objects(3e5)	735
-ms	30	after	arrays(2e5)	398
-ms	30	after	strings(4e4)	136
-ms	30	after	json(2e4 x5)	458
-ms	30	after	total	2125
 instructions	1	before	kernels.js	23370035613
-instructions	1	after	kernels.js	23347715722
+instructions	1	after	site 012	5760500963
+instructions	1	after	site 021	5368834292
+instructions	1	after	site 023	301642722
+calls	1	before	site 012 function_construct	506
+calls	1	before	site 012 native_function_construct	68538
+calls	1	before	site 012 function_call	330992
+calls	1	before	site 012 native_function_call	580506
+calls	1	before	site 021 native_function_construct	5715
+calls	1	before	site 021 native_function_call	310752
+calls	1	before	site 021 function_call	364836
+calls	1	before	site 021 function_construct	2675
+calls	1	before	site 023 native_function_call	3557
+calls	1	before	site 023 function_call	2174
+calls	1	before	site 023 function_construct	262
+calls	1	before	site 023 native_function_construct	608
+ms	1	before	fib(27)	66
+ms	1	before	sieve(2e6)	294
+ms	1	before	objects(3e5)	662
+ms	1	before	arrays(2e5)	355
+ms	1	before	strings(4e4)	116
+ms	1	before	json(2e4 x5)	417
+ms	1	before	total	1910
+ms	1	after	fib(27)	64
+ms	1	after	sieve(2e6)	293
+ms	1	after	objects(3e5)	677
+ms	1	after	arrays(2e5)	427
+ms	1	after	strings(4e4)	120
+ms	1	after	json(2e4 x5)	424
+ms	1	after	total	2005
+ms	2	before	fib(27)	67
+ms	2	before	sieve(2e6)	300
+ms	2	before	objects(3e5)	704
+ms	2	before	arrays(2e5)	366
+ms	2	before	strings(4e4)	126
+ms	2	before	json(2e4 x5)	427
+ms	2	before	total	1990
+ms	2	after	fib(27)	64
+ms	2	after	sieve(2e6)	293
+ms	2	after	objects(3e5)	660
+ms	2	after	arrays(2e5)	353
+ms	2	after	strings(4e4)	122
+ms	2	after	json(2e4 x5)	414
+ms	2	after	total	1906
+ms	3	before	fib(27)	66
+ms	3	before	sieve(2e6)	292
+ms	3	before	objects(3e5)	665
+ms	3	before	arrays(2e5)	352
+ms	3	before	strings(4e4)	117
+ms	3	before	json(2e4 x5)	408
+ms	3	before	total	1900
+ms	3	after	fib(27)	65
+ms	3	after	sieve(2e6)	294
+ms	3	after	objects(3e5)	684
+ms	3	after	arrays(2e5)	366
+ms	3	after	strings(4e4)	125
+ms	3	after	json(2e4 x5)	427
+ms	3	after	total	1961
+ms	4	before	fib(27)	66
+ms	4	before	sieve(2e6)	295
+ms	4	before	objects(3e5)	657
+ms	4	before	arrays(2e5)	359
+ms	4	before	strings(4e4)	120
+ms	4	before	json(2e4 x5)	413
+ms	4	before	total	1910
+ms	4	after	fib(27)	65
+ms	4	after	sieve(2e6)	292
+ms	4	after	objects(3e5)	651
+ms	4	after	arrays(2e5)	358
+ms	4	after	strings(4e4)	120
+ms	4	after	json(2e4 x5)	415
+ms	4	after	total	1901
+ms	5	before	fib(27)	67
+ms	5	before	sieve(2e6)	295
+ms	5	before	objects(3e5)	663
+ms	5	before	arrays(2e5)	359
+ms	5	before	strings(4e4)	120
+ms	5	before	json(2e4 x5)	425
+ms	5	before	total	1929
+ms	5	after	fib(27)	65
+ms	5	after	sieve(2e6)	294
+ms	5	after	objects(3e5)	661
+ms	5	after	arrays(2e5)	361
+ms	5	after	strings(4e4)	122
+ms	5	after	json(2e4 x5)	420
+ms	5	after	total	1923
+ms	6	before	fib(27)	67
+ms	6	before	sieve(2e6)	295
+ms	6	before	objects(3e5)	659
+ms	6	before	arrays(2e5)	354
+ms	6	before	strings(4e4)	127
+ms	6	before	json(2e4 x5)	430
+ms	6	before	total	1932
+ms	6	after	fib(27)	64
+ms	6	after	sieve(2e6)	294
+ms	6	after	objects(3e5)	659
+ms	6	after	arrays(2e5)	352
+ms	6	after	strings(4e4)	121
+ms	6	after	json(2e4 x5)	410
+ms	6	after	total	1900
+ms	7	before	fib(27)	67
+ms	7	before	sieve(2e6)	306
+ms	7	before	objects(3e5)	663
+ms	7	before	arrays(2e5)	357
+ms	7	before	strings(4e4)	119
+ms	7	before	json(2e4 x5)	420
+ms	7	before	total	1932
+ms	7	after	fib(27)	64
+ms	7	after	sieve(2e6)	290
+ms	7	after	objects(3e5)	661
+ms	7	after	arrays(2e5)	354
+ms	7	after	strings(4e4)	122
+ms	7	after	json(2e4 x5)	410
+ms	7	after	total	1901
+ms	8	before	fib(27)	66
+ms	8	before	sieve(2e6)	293
+ms	8	before	objects(3e5)	654
+ms	8	before	arrays(2e5)	351
+ms	8	before	strings(4e4)	118
+ms	8	before	json(2e4 x5)	417
+ms	8	before	total	1899
+ms	8	after	fib(27)	65
+ms	8	after	sieve(2e6)	294
+ms	8	after	objects(3e5)	664
+ms	8	after	arrays(2e5)	355
+ms	8	after	strings(4e4)	123
+ms	8	after	json(2e4 x5)	417
+ms	8	after	total	1918
+ms	9	before	fib(27)	67
+ms	9	before	sieve(2e6)	295
+ms	9	before	objects(3e5)	651
+ms	9	before	arrays(2e5)	354
+ms	9	before	strings(4e4)	120
+ms	9	before	json(2e4 x5)	418
+ms	9	before	total	1905
+ms	9	after	fib(27)	65
+ms	9	after	sieve(2e6)	291
+ms	9	after	objects(3e5)	663
+ms	9	after	arrays(2e5)	351
+ms	9	after	strings(4e4)	122
+ms	9	after	json(2e4 x5)	414
+ms	9	after	total	1906
+ms	10	before	fib(27)	67
+ms	10	before	sieve(2e6)	294
+ms	10	before	objects(3e5)	655
+ms	10	before	arrays(2e5)	357
+ms	10	before	strings(4e4)	119
+ms	10	before	json(2e4 x5)	418
+ms	10	before	total	1910
+ms	10	after	fib(27)	65
+ms	10	after	sieve(2e6)	296
+ms	10	after	objects(3e5)	658
+ms	10	after	arrays(2e5)	351
+ms	10	after	strings(4e4)	121
+ms	10	after	json(2e4 x5)	411
+ms	10	after	total	1902
+ms	11	before	fib(27)	66
+ms	11	before	sieve(2e6)	292
+ms	11	before	objects(3e5)	654
+ms	11	before	arrays(2e5)	356
+ms	11	before	strings(4e4)	119
+ms	11	before	json(2e4 x5)	414
+ms	11	before	total	1901
+ms	11	after	fib(27)	66
+ms	11	after	sieve(2e6)	297
+ms	11	after	objects(3e5)	659
+ms	11	after	arrays(2e5)	353
+ms	11	after	strings(4e4)	123
+ms	11	after	json(2e4 x5)	412
+ms	11	after	total	1910
+ms	12	before	fib(27)	66
+ms	12	before	sieve(2e6)	292
+ms	12	before	objects(3e5)	661
+ms	12	before	arrays(2e5)	354
+ms	12	before	strings(4e4)	121
+ms	12	before	json(2e4 x5)	419
+ms	12	before	total	1913
+ms	12	after	fib(27)	64
+ms	12	after	sieve(2e6)	291
+ms	12	after	objects(3e5)	652
+ms	12	after	arrays(2e5)	351
+ms	12	after	strings(4e4)	119
+ms	12	after	json(2e4 x5)	419
+ms	12	after	total	1896
+ms	13	before	fib(27)	70
+ms	13	before	sieve(2e6)	310
+ms	13	before	objects(3e5)	668
+ms	13	before	arrays(2e5)	355
+ms	13	before	strings(4e4)	120
+ms	13	before	json(2e4 x5)	417
+ms	13	before	total	1940
+ms	13	after	fib(27)	65
+ms	13	after	sieve(2e6)	293
+ms	13	after	objects(3e5)	661
+ms	13	after	arrays(2e5)	355
+ms	13	after	strings(4e4)	122
+ms	13	after	json(2e4 x5)	418
+ms	13	after	total	1914
+ms	14	before	fib(27)	67
+ms	14	before	sieve(2e6)	295
+ms	14	before	objects(3e5)	653
+ms	14	before	arrays(2e5)	355
+ms	14	before	strings(4e4)	121
+ms	14	before	json(2e4 x5)	417
+ms	14	before	total	1908
+ms	14	after	fib(27)	65
+ms	14	after	sieve(2e6)	291
+ms	14	after	objects(3e5)	648
+ms	14	after	arrays(2e5)	350
+ms	14	after	strings(4e4)	120
+ms	14	after	json(2e4 x5)	418
+ms	14	after	total	1892
+ms	15	before	fib(27)	67
+ms	15	before	sieve(2e6)	295
+ms	15	before	objects(3e5)	663
+ms	15	before	arrays(2e5)	357
+ms	15	before	strings(4e4)	118
+ms	15	before	json(2e4 x5)	415
+ms	15	before	total	1915
+ms	15	after	fib(27)	64
+ms	15	after	sieve(2e6)	296
+ms	15	after	objects(3e5)	659
+ms	15	after	arrays(2e5)	356
+ms	15	after	strings(4e4)	125
+ms	15	after	json(2e4 x5)	417
+ms	15	after	total	1917
+ms	16	before	fib(27)	65
+ms	16	before	sieve(2e6)	291
+ms	16	before	objects(3e5)	653
+ms	16	before	arrays(2e5)	362
+ms	16	before	strings(4e4)	119
+ms	16	before	json(2e4 x5)	417
+ms	16	before	total	1907
+ms	16	after	fib(27)	70
+ms	16	after	sieve(2e6)	289
+ms	16	after	objects(3e5)	654
+ms	16	after	arrays(2e5)	351
+ms	16	after	strings(4e4)	120
+ms	16	after	json(2e4 x5)	412
+ms	16	after	total	1896
+ms	17	before	fib(27)	66
+ms	17	before	sieve(2e6)	290
+ms	17	before	objects(3e5)	661
+ms	17	before	arrays(2e5)	354
+ms	17	before	strings(4e4)	120
+ms	17	before	json(2e4 x5)	412
+ms	17	before	total	1903
+ms	17	after	fib(27)	64
+ms	17	after	sieve(2e6)	292
+ms	17	after	objects(3e5)	655
+ms	17	after	arrays(2e5)	355
+ms	17	after	strings(4e4)	120
+ms	17	after	json(2e4 x5)	423
+ms	17	after	total	1909
+ms	18	before	fib(27)	66
+ms	18	before	sieve(2e6)	291
+ms	18	before	objects(3e5)	653
+ms	18	before	arrays(2e5)	359
+ms	18	before	strings(4e4)	121
+ms	18	before	json(2e4 x5)	423
+ms	18	before	total	1913
+ms	18	after	fib(27)	66
+ms	18	after	sieve(2e6)	295
+ms	18	after	objects(3e5)	662
+ms	18	after	arrays(2e5)	354
+ms	18	after	strings(4e4)	123
+ms	18	after	json(2e4 x5)	422
+ms	18	after	total	1922
+ms	19	before	fib(27)	67
+ms	19	before	sieve(2e6)	294
+ms	19	before	objects(3e5)	655
+ms	19	before	arrays(2e5)	353
+ms	19	before	strings(4e4)	120
+ms	19	before	json(2e4 x5)	414
+ms	19	before	total	1903
+ms	19	after	fib(27)	65
+ms	19	after	sieve(2e6)	295
+ms	19	after	objects(3e5)	664
+ms	19	after	arrays(2e5)	354
+ms	19	after	strings(4e4)	122
+ms	19	after	json(2e4 x5)	418
+ms	19	after	total	1918
+ms	20	before	fib(27)	67
+ms	20	before	sieve(2e6)	295
+ms	20	before	objects(3e5)	677
+ms	20	before	arrays(2e5)	360
+ms	20	before	strings(4e4)	122
+ms	20	before	json(2e4 x5)	417
+ms	20	before	total	1938
+ms	20	after	fib(27)	65
+ms	20	after	sieve(2e6)	292
+ms	20	after	objects(3e5)	658
+ms	20	after	arrays(2e5)	350
+ms	20	after	strings(4e4)	121
+ms	20	after	json(2e4 x5)	417
+ms	20	after	total	1903
+ms	21	before	fib(27)	66
+ms	21	before	sieve(2e6)	296
+ms	21	before	objects(3e5)	658
+ms	21	before	arrays(2e5)	358
+ms	21	before	strings(4e4)	120
+ms	21	before	json(2e4 x5)	410
+ms	21	before	total	1908
+ms	21	after	fib(27)	65
+ms	21	after	sieve(2e6)	295
+ms	21	after	objects(3e5)	662
+ms	21	after	arrays(2e5)	356
+ms	21	after	strings(4e4)	121
+ms	21	after	json(2e4 x5)	418
+ms	21	after	total	1917
+ms	22	before	fib(27)	66
+ms	22	before	sieve(2e6)	295
+ms	22	before	objects(3e5)	658
+ms	22	before	arrays(2e5)	356
+ms	22	before	strings(4e4)	120
+ms	22	before	json(2e4 x5)	413
+ms	22	before	total	1908
+ms	22	after	fib(27)	64
+ms	22	after	sieve(2e6)	295
+ms	22	after	objects(3e5)	658
+ms	22	after	arrays(2e5)	353
+ms	22	after	strings(4e4)	120
+ms	22	after	json(2e4 x5)	407
+ms	22	after	total	1897
+ms	23	before	fib(27)	66
+ms	23	before	sieve(2e6)	293
+ms	23	before	objects(3e5)	659
+ms	23	before	arrays(2e5)	355
+ms	23	before	strings(4e4)	121
+ms	23	before	json(2e4 x5)	418
+ms	23	before	total	1912
+ms	23	after	fib(27)	64
+ms	23	after	sieve(2e6)	294
+ms	23	after	objects(3e5)	649
+ms	23	after	arrays(2e5)	351
+ms	23	after	strings(4e4)	121
+ms	23	after	json(2e4 x5)	410
+ms	23	after	total	1889
+ms	24	before	fib(27)	65
+ms	24	before	sieve(2e6)	292
+ms	24	before	objects(3e5)	650
+ms	24	before	arrays(2e5)	353
+ms	24	before	strings(4e4)	122
+ms	24	before	json(2e4 x5)	423
+ms	24	before	total	1905
+ms	24	after	fib(27)	64
+ms	24	after	sieve(2e6)	292
+ms	24	after	objects(3e5)	653
+ms	24	after	arrays(2e5)	352
+ms	24	after	strings(4e4)	124
+ms	24	after	json(2e4 x5)	415
+ms	24	after	total	1900
+ms	25	before	fib(27)	66
+ms	25	before	sieve(2e6)	290
+ms	25	before	objects(3e5)	656
+ms	25	before	arrays(2e5)	360
+ms	25	before	strings(4e4)	120
+ms	25	before	json(2e4 x5)	416
+ms	25	before	total	1908
+ms	25	after	fib(27)	64
+ms	25	after	sieve(2e6)	294
+ms	25	after	objects(3e5)	660
+ms	25	after	arrays(2e5)	358
+ms	25	after	strings(4e4)	121
+ms	25	after	json(2e4 x5)	411
+ms	25	after	total	1908
+ms	26	before	fib(27)	66
+ms	26	before	sieve(2e6)	290
+ms	26	before	objects(3e5)	655
+ms	26	before	arrays(2e5)	356
+ms	26	before	strings(4e4)	122
+ms	26	before	json(2e4 x5)	412
+ms	26	before	total	1901
+ms	26	after	fib(27)	65
+ms	26	after	sieve(2e6)	296
+ms	26	after	objects(3e5)	663
+ms	26	after	arrays(2e5)	353
+ms	26	after	strings(4e4)	121
+ms	26	after	json(2e4 x5)	415
+ms	26	after	total	1913
+ms	27	before	fib(27)	66
+ms	27	before	sieve(2e6)	296
+ms	27	before	objects(3e5)	655
+ms	27	before	arrays(2e5)	354
+ms	27	before	strings(4e4)	119
+ms	27	before	json(2e4 x5)	412
+ms	27	before	total	1902
+ms	27	after	fib(27)	65
+ms	27	after	sieve(2e6)	294
+ms	27	after	objects(3e5)	660
+ms	27	after	arrays(2e5)	350
+ms	27	after	strings(4e4)	119
+ms	27	after	json(2e4 x5)	409
+ms	27	after	total	1897
+ms	28	before	fib(27)	67
+ms	28	before	sieve(2e6)	293
+ms	28	before	objects(3e5)	654
+ms	28	before	arrays(2e5)	357
+ms	28	before	strings(4e4)	122
+ms	28	before	json(2e4 x5)	416
+ms	28	before	total	1909
+ms	28	after	fib(27)	64
+ms	28	after	sieve(2e6)	294
+ms	28	after	objects(3e5)	658
+ms	28	after	arrays(2e5)	353
+ms	28	after	strings(4e4)	122
+ms	28	after	json(2e4 x5)	416
+ms	28	after	total	1907
+ms	29	before	fib(27)	67
+ms	29	before	sieve(2e6)	295
+ms	29	before	objects(3e5)	655
+ms	29	before	arrays(2e5)	357
+ms	29	before	strings(4e4)	120
+ms	29	before	json(2e4 x5)	412
+ms	29	before	total	1906
+ms	29	after	fib(27)	64
+ms	29	after	sieve(2e6)	294
+ms	29	after	objects(3e5)	657
+ms	29	after	arrays(2e5)	353
+ms	29	after	strings(4e4)	122
+ms	29	after	json(2e4 x5)	424
+ms	29	after	total	1914
+ms	30	before	fib(27)	66
+ms	30	before	sieve(2e6)	292
+ms	30	before	objects(3e5)	654
+ms	30	before	arrays(2e5)	353
+ms	30	before	strings(4e4)	120
+ms	30	before	json(2e4 x5)	418
+ms	30	before	total	1903
+ms	30	after	fib(27)	65
+ms	30	after	sieve(2e6)	293
+ms	30	after	objects(3e5)	654
+ms	30	after	arrays(2e5)	350
+ms	30	after	strings(4e4)	122
+ms	30	after	json(2e4 x5)	417
+ms	30	after	total	1901
+instructions	1	after	kernels.js	23152012363
+step	1	before	plain: The rest	479077090
+step	1	before	plain: Values dropped at return (arguments and registers)	110000013
+step	1	before	plain: Arguments and callee: pushed, read, taken off	134000000
+step	1	before	plain: Frame: made, pushed, popped, dropped	390000112
+step	1	before	plain: Scope (environments, names)	26000050
+step	1	before	plain: this	103000000
+step	1	before	plain: Checks (depth, value stack, interrupt)	21000000
+step	1	before	plain: The wrapper of a function of the engine	0
+step	1	after	plain: The rest	479075064
+step	1	after	plain: Values dropped at return (arguments and registers)	110000013
+step	1	after	plain: Arguments and callee: pushed, read, taken off	134000000
+step	1	after	plain: Frame: made, pushed, popped, dropped	345000112
+step	1	after	plain: Scope (environments, names)	26000050
+step	1	after	plain: this	79000000
+step	1	after	plain: Checks (depth, value stack, interrupt)	21000000
+step	1	after	plain: The wrapper of a function of the engine	0
+step	1	before	method: The rest	873112988
+step	1	before	method: Values dropped at return (arguments and registers)	101000024
+step	1	before	method: Frame: made, pushed, popped, dropped	386000520
+step	1	before	method: Arguments and callee: pushed, read, taken off	84000094
+step	1	before	method: this	82000000
+step	1	before	method: Scope (environments, names)	42000074
+step	1	before	method: Checks (depth, value stack, interrupt)	21000000
+step	1	before	method: The wrapper of a function of the engine	0
+step	1	after	method: The rest	873097104
+step	1	after	method: Values dropped at return (arguments and registers)	101000024
+step	1	after	method: Frame: made, pushed, popped, dropped	341000145
+step	1	after	method: Arguments and callee: pushed, read, taken off	84000094
+step	1	after	method: Scope (environments, names)	42000074
+step	1	after	method: this	87000000
+step	1	after	method: Checks (depth, value stack, interrupt)	21000000
+step	1	after	method: The wrapper of a function of the engine	0
+step	1	before	scope: The rest	543109354
+step	1	before	scope: Values dropped at return (arguments and registers)	88000013
+step	1	before	scope: Frame: made, pushed, popped, dropped	452000225
+step	1	before	scope: Arguments and callee: pushed, read, taken off	95000002
+step	1	before	scope: this	132000000
+step	1	before	scope: Scope (environments, names)	582000258
+step	1	before	scope: Checks (depth, value stack, interrupt)	21000000
+step	1	before	scope: The wrapper of a function of the engine	0
+step	1	after	scope: The rest	543108810
+step	1	after	scope: Values dropped at return (arguments and registers)	88000013
+step	1	after	scope: Frame: made, pushed, popped, dropped	412000225
+step	1	after	scope: Arguments and callee: pushed, read, taken off	95000002
+step	1	after	scope: Scope (environments, names)	592000258
+step	1	after	scope: this	108000000
+step	1	after	scope: Checks (depth, value stack, interrupt)	21000000
+step	1	after	scope: The wrapper of a function of the engine	0
+step	1	before	native: The rest	168051617
+step	1	before	native: Arguments and callee: pushed, read, taken off	161000101
+step	1	before	native: Frame: made, pushed, popped, dropped	81000120
+step	1	before	native: Checks (depth, value stack, interrupt)	17000000
+step	1	before	native: The wrapper of a function of the engine	223000056
+step	1	before	native: Scope (environments, names)	315
+step	1	before	native: Values dropped at return (arguments and registers)	13
+step	1	before	native: this	0
+step	1	after	native: The rest	168046970
+step	1	after	native: Arguments and callee: pushed, read, taken off	144000101
+step	1	after	native: Frame: made, pushed, popped, dropped	71000099
+step	1	after	native: Checks (depth, value stack, interrupt)	17000000
+step	1	after	native: The wrapper of a function of the engine	215000056
+step	1	after	native: Scope (environments, names)	315
+step	1	after	native: Values dropped at return (arguments and registers)	13
+step	1	after	native: this	0
