@@ -234,6 +234,7 @@ precis-profiles = "0.2.0"
 prettyplease = "0.2.32"
 proc-macro2 = "1"
 psl = "2"
+psm = "0.1"
 quick_cache = { version = "0.7.0", default-features = false, features = ["custom-hasher"] }
 quickcheck = "1"
 quote = "1"
