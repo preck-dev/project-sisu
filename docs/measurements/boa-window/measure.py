@@ -92,7 +92,11 @@ def parse_report(text: str) -> dict[str, Any]:
 
 
 def pauses(engine: str, text: str) -> tuple[list[float], list[str]]:
-    """The milliseconds of each collection (each slice on SpiderMonkey), and SpiderMonkey's own lines."""
+    """The milliseconds of each collection (each slice on SpiderMonkey), and SpiderMonkey's own lines.
+
+    Not counted on SpiderMonkey: the line that sums up a runtime's slices (TOTALS), and the clean-up as a
+    runtime ends (DESTROY_RUNTIME, ROOTS_REMOVED), which is no pause in the use of a page.
+    """
     if engine == "boa":
         return [float(value) for value in re.findall(r"BOAGC ([\d.]+)", text)], []
     lines = [line for line in text.splitlines() if "MajorGC:" in line]
@@ -103,6 +107,8 @@ def pauses(engine: str, text: str) -> tuple[list[float], list[str]]:
         if "total" in words:
             # Columns are counted from the end: the reason and the states before them can hold spaces.
             column = words.index("total") - len(words)
+        elif {"TOTALS:", "DESTROY_RUNTIME", "ROOTS_REMOVED"} & set(words):
+            continue
         elif column is not None and words and len(words) >= -column:
             try:
                 found.append(float(words[column]))
