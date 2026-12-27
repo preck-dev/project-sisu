@@ -59,6 +59,7 @@ Release checklist (docs/releasing.md) for <tag>
 - [ ] 15. The program calls itself by the number of the tag
 - [ ] 16. `SECURITY.md` is right for this release
 - [ ] 17. Windows: a packet capture shows that with a proxy set nothing goes past it
+- [ ] 18. Every shape of WebAssembly module ends within the compiler's limits, on Linux and Windows
 ```
 
 ## The licence steps
@@ -334,6 +335,21 @@ If the statement itself has been revised since the last release, the note follow
 
 **Shown by.** The script `etc/ci/check-proxy-windows.ps1` on the commit of the release, as a [job started by hand](checks.md#jobs-by-hand) with `system=windows`: it builds the window and runs `etc/ci/check_proxy_windows.py`, which records the firewall's log, the log of the DNS client, a packet capture (`pktmon`) and Windows' trace of calls between processes, without a proxy as the control, with an HTTP proxy and with SOCKS5. The job is green and its `report.txt` ends with `every run is ok`; write the run down with the tick. A job's log and results are public: for a change that may open a way past the proxy, run the script on a Windows of your own, as an administrator. The job builds the debug build, so it shows what the code does, not what the package holds. It also has the dummy media player, so the rows `video.invalid` and `audio.invalid` may not reach the proxy and nothing is required of them; a lookup or a direct connection for them still fails the run. Windows' logs can miss a connection or a lookup of the runner's own programs: what the capture holds and no log of that run names passes only if a log of another run of the same job names it for one of a fixed list of those programs (`RUNNER_PROGRAMS` and `provjobd` in the script; never `svchost.exe` or `system`), as an outbound connection or a lookup, and never for a name of the pages, an address that the browser or the proxy used, ports 139 and 445 or UDP to 443; the report shows each as `passed:`, with the program and the run. Windows also searches for a proxy by itself now and then (it looks up the name `wpad`), with no browser running too. A service makes that lookup, so the script goes by the programs that had it search, which the trace of calls names: if the browser is one of them in a run with a proxy, the run fails, with a lookup or without. It also fails if the trace lost events, does not say whether it did, or holds no call of the browser. A lookup of `wpad`, in the log of the DNS client or in the capture, passes only if no program but the runner's own had Windows search in that run, and is shown as `passed:` too. The control must show the browser having it search, or the trace proves nothing. Not covered: the system's location service, which is not asked while a proxy is set (XP15) but which the job does not drive through a site's question.
 
+## The compiler of WebAssembly
+
+### 18. Every shape of module ends within the limits
+
+**Rule.** The builds on Boa compile a WebAssembly module in a process of its own, which has limits on its memory and its time. Every shape of module that is known to be slow or large (`preck/wasm-compiler/tests/shapes/`) is compiled, or ends at a limit, in a release build on Linux and on Windows (issue #2121). The step applies to every release, so that the test cannot rot before a release is built on Boa.
+
+**Shown by.** The two jobs of the workflow [`Release checks`](../.github/workflows/release-checks.yml) on the release pull request, which starts them. Each prints a line for every shape: its name, the time and how it ended. Run this before the release pull request is merged:
+
+```sh
+run=$(gh run list --repo "$repo" --workflow release-checks.yml --commit "$(git rev-parse "$release")" --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run view "$run" --repo "$repo" --json jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'   # must print: two jobs, each success
+```
+
+A run takes about half an hour or more. The times of the first run are in [measurements/wasm-module-shapes.md](measurements/wasm-module-shapes.md).
+
 ## What cannot be ticked today
 
 As of 11 December 2026; step 6 as of 25 December 2026.
@@ -344,7 +360,7 @@ As of 11 December 2026; step 6 as of 25 December 2026.
 | 7 | The files that came with Servo and travel in the package have not been gone through one by one | A person's reading |
 | 10 to 13 | The browser window has the blocker, and there is no list that may be shipped, no lists file, no job that builds one, no release check, no store and no component list | The follow-ups of the lists' specification, and the component list that the roadmap asks for |
 
-Steps 1 to 5, 8, 9, 14, 15, 16 and 17 can be ticked today (step 3 for `preck-shell`, the only program in a package; step 2 once the release build has filled in the tag, which it does by itself).
+Steps 1 to 5, 8, 9, 14, 15, 16, 17 and 18 can be ticked today (step 3 for `preck-shell`, the only program in a package; step 2 once the release build has filled in the tag, which it does by itself).
 
 ## Tried
 

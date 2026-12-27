@@ -176,7 +176,7 @@ Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_
 
 At a limit the compiler is gone and the page gets a `RangeError`; nothing else ends. There is no other way to compile: on a system where no compiler can be locked down (macOS among them) every module is a `RangeError`.
 
-`preck/wasm-compiler/tests/process.rs` compiles the slow and large shapes of the reviews of issue 1890 (`tests/shapes/`), each in a compiler process under these limits: every one is compiled or ends at a limit. It is run by hand in a release build.
+`preck/wasm-compiler/tests/process.rs` compiles the slow and large shapes of the reviews of issue 1890 (`tests/shapes/`), each in a compiler process under these limits: every one is compiled or ends at a limit. It runs in a release build on Linux and Windows for a release pull request (the workflow `Release checks`, issue #2121; [the times](../../measurements/wasm-module-shapes.md)).
 
 **Times,** on a shared Linux x86-64 build machine, release build, one run each. Before: the same compile in the asking process. After: from the start of a compiler process to the loaded module.
 

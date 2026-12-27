@@ -54,6 +54,7 @@ jobs:
       # The times and how each shape ended are the lines that the test prints. A filter that
       # names no test passes in Cargo, so the step also asks for the one test to have run.
       - name: Every shape of module ends within the limits (cargo test --release)
+        timeout-minutes: 60
         run: |
           set -o pipefail
           cargo test --release --locked -p preck-wasm-compiler --features compile --test process \
@@ -86,6 +87,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'cargo fetch failed' }
 
       - name: Every shape of module ends within the limits (cargo test --release)
+        timeout-minutes: 60
         run: |
           cargo test --release --locked -p preck-wasm-compiler --features compile --test process `
             -- --ignored --exact every_shape_ends_within_the_limits --nocapture 2>&1 | Tee-Object -FilePath shapes.log
