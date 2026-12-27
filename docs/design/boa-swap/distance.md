@@ -283,7 +283,7 @@ The two tables of the 14 sites cannot be set against each other to say what youn
 | The collector | both systems | **Boa collects more often than SpiderMonkey, and for longer;** it marks and sweeps the whole heap in one stop. Young collections ([#1942](https://github.com/preck-dev/project-sisu/issues/1942)) are in and make most of them small, but not the whole one. [#2013](https://github.com/preck-dev/project-sisu/issues/2013) |
 | Loading | positions 13, 19, 41, 50; with content processes also 1 (Linux); 7 (Windows, one process, two of three rounds) | **[Measured again](#the-six-slow-sites-again-27-december):** position 7 is no longer above 1.5. The interpreter is the largest part at positions 1, 13, 19 and 41, the parser and the scope analysis at 50 ([#561](https://github.com/preck-dev/project-sisu/issues/561)); the collector adds to it ([#2013](https://github.com/preck-dev/project-sisu/issues/2013)) |
 | The page's menu button, the wheel, a tab | position 43 (menu 6 to 10 times as long) | **A press costs Boa's script threads about 7 times the processor time** in the page's heavier state: running scripts, the collector, memory calls and the engine's own code all take more ([below](#the-menu-at-position-43)). Running and compiling scripts: [#561](https://github.com/preck-dev/project-sisu/issues/561). The collector: [#2013](https://github.com/preck-dev/project-sisu/issues/2013), [#1942](https://github.com/preck-dev/project-sisu/issues/1942) |
-| The window's own menu | Windows: positions 43 (40 against 25 ms, one process) and 17 (23 against 14 ms, with content processes) | Both are a frame or two. Position 43 showed it again in ten later visits (42 against 26 ms). **The cause is not known**, and position 17 was not visited again. Measured again [on Linux](#the-six-slow-sites-again-27-december), where it is not above 1.5; not on Windows |
+| The window's own menu | Windows: positions 43 (40 against 25 ms, one process) and 17 (23 against 14 ms, with content processes) | Both are a frame or two. Position 43 showed it again in ten later visits (42 against 26 ms). **The cause is not known**, and position 17 was not visited again. [Measured again](#the-six-slow-sites-again-27-december) on Linux and Windows: not above 1.5 at either position |
 
 ### The menu at position 43
 
@@ -359,7 +359,7 @@ Not measured: a profile on Windows, a profile of the wheel, and which code asks 
 | 41 | 3,322, 6,329, **1.91** | 3,408, 6,843, **2.01** |
 | 50 | 1,843, 2,753, 1.49 | 2,463, 3,829, **1.55** |
 
-The sites are live and three rounds are few: SpiderMonkey's loads of position 7 on Windows run from 478 to 2,524 ms. Position 7 is not above 1.5 on either system. Each site above 1.5 on Windows is also above it on Linux, where the profiles below were taken; Windows was not profiled.
+The sites are live and three rounds are few: SpiderMonkey's loads of position 7 on Windows run from 478 to 2,524 ms. Position 7 is not above 1.5 on either system (one Boa load on Linux, `split`, ended after 92 ms, as a failed one does; without it the ratio is 1.02). Each site above 1.5 on Windows is also above it on Linux, where the profiles below were taken; Windows was not profiled.
 
 **Where the time goes.** One sampled load of each site, engine and way of the processes; the script thread on Boa, in ms (`one` / `split`). The sample of position 19 with content processes failed (its load ended after 100 ms).
 
@@ -373,10 +373,12 @@ The sites are live and three rounds are few: SpiderMonkey's loads of position 7 
 
 - **The interpreter is the largest part at positions 1, 13, 19 and 41.** No single function stands out. [#561](https://github.com/preck-dev/project-sisu/issues/561)
 - **At position 50 the parser and the scope analysis take as long as the interpreter or longer.** [#561](https://github.com/preck-dev/project-sisu/issues/561)
-- **The collector is second at positions 19 and 41, and a smaller part at 13.** It collects 67 to 88 times at 19 and 41, with a longest pause of 200 to 245 ms; SpiderMonkey does so at most once. [#2013](https://github.com/preck-dev/project-sisu/issues/2013)
+- **The collector is second at position 19, and at 41 with one process; it is a smaller part at 13.** At 41 with content processes the parser and the scope analysis take more (387 against 362 ms). Over a whole visit, not the load alone, Boa collects 44 and 43 times at position 19 (`one` / `split`; 7 and 6 of them the whole heap), with a longest pause of 189 and 188 ms, and 64 and 62 times at 41 (10 and 10), with 196 and 167 ms: medians of three rounds on Linux, same commit, [another run](https://github.com/preck-dev/project-sisu/actions/runs/52048134342). SpiderMonkey collects at most once. [#2013](https://github.com/preck-dev/project-sisu/issues/2013)
 - Against [#1991](https://github.com/preck-dev/project-sisu/issues/1991), four sites that take three to five times as long: like positions 36 and 100 there, these have no large function of their own.
 
 **The window on Linux, from [#2015](https://github.com/preck-dev/project-sisu/issues/2015)** (positions 43 and 17, three rounds, Boa / SpiderMonkey, `one` and `split`): a change of tab 1.30 and 1.23 at position 43, 1.13 and 1.04 at 17; the window's own menu 1.06 and 1.09 at 43, 1.00 and 1.03 at 17. The page's own menu button at position 43 still takes 427 and 385 ms against 92 and 113.
+
+**The same on Windows** ([run](https://github.com/preck-dev/project-sisu/actions/runs/52068718432), the builds of the Windows loads above, three rounds, Boa / SpiderMonkey, `one` and `split`): the window's own menu 9.5 against 8.4 ms (1.13) and 8.6 against 8.6 (1.00) at position 43, 8.5 against 7.7 (1.10) and 9.6 against 8.8 (1.09) at 17; a change of tab 1.22 and 1.26 at 43, 0.97 and 0.95 at 17. The page's own menu button at position 43 takes 323 and 424 ms against 91 and 101.
 
 ### How to repeat it
 
