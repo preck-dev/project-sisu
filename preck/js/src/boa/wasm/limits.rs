@@ -82,6 +82,13 @@ pub fn in_use() -> (usize, usize) {
     )
 }
 
+/// Writes to the log that a page met one of the limits, so that a run over real sites finds
+/// every one, also where the page catches the `RangeError` or only sees -1 from `memory.grow`
+/// (issue #2120). `what` names the limit, never anything of the page.
+pub(super) fn met(what: &str) {
+    log::warn!("WebAssembly limit: {what}");
+}
+
 /// Adds `more` to `used` if the sum stays within `limit`.
 #[expect(
     clippy::incompatible_msrv,
@@ -101,6 +108,8 @@ impl Limits {
         let fits = self.taken.instances < INSTANCES && self.take_objects(memories, tables, 0);
         if fits {
             self.taken.instances += 1;
+        } else if self.taken.instances >= INSTANCES {
+            met("instances of a realm");
         }
         fits
     }
@@ -117,6 +126,8 @@ impl Limits {
             self.taken.tables += tables;
             self.taken.globals += globals;
             self.taken.memories += memories;
+        } else {
+            met("memories, tables or globals");
         }
         fits
     }
@@ -151,12 +162,17 @@ impl ResourceLimiter for Limits {
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
         let more = desired.saturating_sub(current);
-        let fits = maximum.is_none_or(|maximum| desired <= maximum) &&
-            self.taken.memory.saturating_add(more) <= REALM_MEMORY &&
+        // Over the maximum that the module or script named is no limit of ours.
+        if maximum.is_some_and(|maximum| desired > maximum) {
+            return Ok(false);
+        }
+        let fits = self.taken.memory.saturating_add(more) <= REALM_MEMORY &&
             take(&MEMORY_IN_USE, more, PROCESS_MEMORY);
         if fits {
             self.taken.memory += more;
             self.growing = more;
+        } else {
+            met("bytes of memory");
         }
         Ok(fits)
     }
@@ -179,10 +195,14 @@ impl ResourceLimiter for Limits {
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
         let more = desired.saturating_sub(current);
-        let fits = maximum.is_none_or(|maximum| desired <= maximum) &&
-            self.taken.table_elements.saturating_add(more) <= TABLE_ELEMENTS;
+        if maximum.is_some_and(|maximum| desired > maximum) {
+            return Ok(false);
+        }
+        let fits = self.taken.table_elements.saturating_add(more) <= TABLE_ELEMENTS;
         if fits {
             self.taken.table_elements += more;
+        } else {
+            met("elements of tables");
         }
         Ok(fits)
     }

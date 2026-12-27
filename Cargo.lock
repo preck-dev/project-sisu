@@ -8376,6 +8376,7 @@ dependencies = [
  "boa_engine",
  "boa_gc",
  "libc",
+ "log",
  "mozjs",
  "preck-wasm-compiler",
  "servo-jstraceable-derive",

@@ -31,6 +31,7 @@ boa = [
     "dep:boa_engine",
     "dep:boa_gc",
     "dep:jstraceable_derive",
+    "dep:log",
     "dep:timezone_provider",
     "dep:stacker",
     "dep:preck-wasm-compiler",
@@ -65,6 +66,7 @@ boa_engine = { workspace = true, optional = true }
 boa_gc = { workspace = true, optional = true }
 timezone_provider = { workspace = true, features = ["experimental_tzif"], optional = true }
 jstraceable_derive = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
 mozjs = { workspace = true, optional = true }
 preck-wasm-compiler = { workspace = true, features = ["engine"], optional = true }
 stacker = { workspace = true, optional = true }
