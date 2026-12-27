@@ -187,4 +187,14 @@ fn every_page_and_frame_is_told_of_less_motion_only_while_the_setting_is_on() {
     );
     engine.set_system_less_motion(false);
     assert_eq!(read(&engine, smooth), "0", "the system asks for nothing");
+
+    // Not about motion, but a process has only one engine and this test has one: the window
+    // switches the FontFace API on, without which a site's page stays empty (issue #2078).
+    assert_eq!(
+        read(
+            &engine,
+            "typeof FontFace + ' ' + typeof document.fonts.load"
+        ),
+        "function function"
+    );
 }
