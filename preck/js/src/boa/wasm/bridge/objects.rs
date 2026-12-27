@@ -529,7 +529,7 @@ fn resize_memory(key: &JsValue, length: u64, _: &mut Context) -> JsResult<()> {
     let (state, index, memory, _) = memory_of(object_to_raw(&handle))?;
     State::with_store(&state, |mut store| {
         let size = memory.data_size(&store) as u64;
-        if length < size || length % PAGE != 0 {
+        if length < size || !length.is_multiple_of(PAGE) {
             return Err(range_error("a memory only grows, by whole pages"));
         }
         memory
