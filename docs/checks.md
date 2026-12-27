@@ -52,6 +52,7 @@ A draft runs only part of the two builds, and its first jobs have other names, s
 These other workflows are **not** among the six and make no required check:
 
 - `.github/workflows/release-build.yml`: it does not run for pull requests or pushes, only when a release is published (or by hand), and it attaches a Windows zip of the browser window to that release ([Releases](#releases)).
+- `.github/workflows/release-checks.yml` (issue #2121): what a release has to pass and takes too long for every pull request: every shape of WebAssembly module ends within the compiler's limits, in a release build on Linux and Windows. It runs for a pull request into `main`, which is a release, and by hand (from the Actions page, or by pushing a branch whose name begins with `release-checks/`). [releasing.md](releasing.md), step 18.
 - `.github/workflows/codeql.yml`: it scans the code once a week ([Code scanning](checks/code-scanning.md#code-scanning)).
 - `.github/workflows/windows-start-loop.yml`: it is started by hand ("The start loop" under [What every workflow has in common](checks/workflows.md#what-every-workflow-has-in-common)).
 - `.github/workflows/job.yml`: it is started by hand too and runs one script of a branch ([Jobs by hand](#jobs-by-hand)).
@@ -184,7 +185,7 @@ A push to `dev` offers the programs of the Windows build as a download, for test
 
 #### Web platform tests on Boa
 
-The Linux part `servoshell on Boa` runs four directories of them and compares with a list of what fails: [Web platform tests on Boa](checks/web-platform-tests.md).
+The Linux part `servoshell on Boa` runs five directories of them and compares with a list of what fails: [Web platform tests on Boa](checks/web-platform-tests.md).
 
 ## The window with pages in content processes
 
@@ -199,7 +200,7 @@ What the checks run on every pull request, why, and what each leaves out: [What 
 The checks do **not** run:
 
 - a release build (`--release`);
-- the Web Platform Tests, but for four directories on the Boa build;
+- the Web Platform Tests, but for five directories on the Boa build;
 - Servo's `test-devtools`, its C API tests, and the build of `libservo` with the oldest supported Rust version;
 - macOS, Linux on ARM, Android and OpenHarmony;
 - code coverage and benchmarks;

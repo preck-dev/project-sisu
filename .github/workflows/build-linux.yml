@@ -1533,6 +1533,20 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x1024x24" target/debug/preck-shell --check-private-look --size 600x700 --screenshot "$RUNNER_TEMP/preck-boa-private-look.png" 2>&1 | tee "$log"
           grep -q 'preck-shell: the check passed' "$log"
 
+      # Issue #2131: a release on Boa has `WebAssembly` only with content processes and the lockdown. The window is built a second time
+      # as a release is, with `PRECK_RELEASE_TAG` set, so this step is after all that uses the first one.
+      - name: WebAssembly in the window on Boa, built as usual and as a release (tests/boa/wasm-release)
+        if: ${{ !cancelled() && steps.boa-shell.outcome == 'success' }}
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          page() { xvfb-run -a -s "-screen 0 1280x1024x24" python3 tests/boa/wasm-release/run.py target/debug/preck-shell "$@"; }
+          page present
+          PRECK_RELEASE_TAG=check ./mach build --locked -p preck-shell --no-default-features --features window,boa
+          page absent
+          page absent --multiprocess
+          page present --multiprocess --sandbox
+
       # Issue #1990: only the compiler's program has a compiler in it. The browser, which runs the
       # pages, is built without Cranelift.
       - name: Cranelift is not in servoshell on Boa (cargo tree)
@@ -1550,7 +1564,23 @@ jobs:
         timeout-minutes: 15
         run: python3 tests/boa/wasm-compile/run.py target/debug/servoshell
 
-      # Issue #627 (milestone 5, D7): console/, the timers, dom/events/ and dom/nodes/ of the web platform tests, run
+      # Issue #2070: the windows that a page opens have no share of the compilers of their own.
+      - name: Whose turn a WebAssembly compile is, on the Boa build with content processes (tests/boa/wasm-shares)
+        if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/wasm-shares/run.py target/debug/servoshell
+
+      - name: WebAssembly on the Boa build with content processes (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/wasm-compile/run.py target/debug/servoshell --multiprocess
+
+      - name: WebAssembly on the Boa build with content processes and the lockdown (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/wasm-compile/run.py target/debug/servoshell --multiprocess --sandbox
+
+      # Issue #627 (milestone 5, D7): the directories of etc/ci/boa_wpt.py of the web platform tests, run
       # through WebDriver by the program that the build step made. tests/boa/wpt/failures/ lists what fails; the
       # step fails on a new failure, a new crash, a listed line that passes and a run that did not end (docs/checks.md,
       # "Web platform tests on Boa"). It writes nothing to the build cache.

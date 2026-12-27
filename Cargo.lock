@@ -1103,7 +1103,7 @@ dependencies = [
 [[package]]
 name = "boa_ast"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=b01426dce1b27a51c86440168245715e3b275087#b01426dce1b27a51c86440168245715e3b275087"
+source = "git+https://github.com/Preckster/boa?rev=0861acbff991fa95299fdc280be116ff308a19f2#0861acbff991fa95299fdc280be116ff308a19f2"
 dependencies = [
  "bitflags 2.13.2",
  "boa_interner",
@@ -1120,7 +1120,7 @@ dependencies = [
 [[package]]
 name = "boa_engine"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=b01426dce1b27a51c86440168245715e3b275087#b01426dce1b27a51c86440168245715e3b275087"
+source = "git+https://github.com/Preckster/boa?rev=0861acbff991fa95299fdc280be116ff308a19f2#0861acbff991fa95299fdc280be116ff308a19f2"
 dependencies = [
  "aligned-vec",
  "arrayvec",
@@ -1193,7 +1193,7 @@ dependencies = [
 [[package]]
 name = "boa_gc"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=b01426dce1b27a51c86440168245715e3b275087#b01426dce1b27a51c86440168245715e3b275087"
+source = "git+https://github.com/Preckster/boa?rev=0861acbff991fa95299fdc280be116ff308a19f2#0861acbff991fa95299fdc280be116ff308a19f2"
 dependencies = [
  "arrayvec",
  "boa_macros",
@@ -1207,7 +1207,7 @@ dependencies = [
 [[package]]
 name = "boa_icu_provider"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=b01426dce1b27a51c86440168245715e3b275087#b01426dce1b27a51c86440168245715e3b275087"
+source = "git+https://github.com/Preckster/boa?rev=0861acbff991fa95299fdc280be116ff308a19f2#0861acbff991fa95299fdc280be116ff308a19f2"
 dependencies = [
  "icu_calendar",
  "icu_casemap",
@@ -1232,7 +1232,7 @@ dependencies = [
 [[package]]
 name = "boa_interner"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=b01426dce1b27a51c86440168245715e3b275087#b01426dce1b27a51c86440168245715e3b275087"
+source = "git+https://github.com/Preckster/boa?rev=0861acbff991fa95299fdc280be116ff308a19f2#0861acbff991fa95299fdc280be116ff308a19f2"
 dependencies = [
  "boa_gc",
  "boa_macros",
@@ -1248,7 +1248,7 @@ dependencies = [
 [[package]]
 name = "boa_macros"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=b01426dce1b27a51c86440168245715e3b275087#b01426dce1b27a51c86440168245715e3b275087"
+source = "git+https://github.com/Preckster/boa?rev=0861acbff991fa95299fdc280be116ff308a19f2#0861acbff991fa95299fdc280be116ff308a19f2"
 dependencies = [
  "cfg-if",
  "cow-utils",
@@ -1261,7 +1261,7 @@ dependencies = [
 [[package]]
 name = "boa_parser"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=b01426dce1b27a51c86440168245715e3b275087#b01426dce1b27a51c86440168245715e3b275087"
+source = "git+https://github.com/Preckster/boa?rev=0861acbff991fa95299fdc280be116ff308a19f2#0861acbff991fa95299fdc280be116ff308a19f2"
 dependencies = [
  "bitflags 2.13.2",
  "boa_ast",
@@ -1279,7 +1279,7 @@ dependencies = [
 [[package]]
 name = "boa_string"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=b01426dce1b27a51c86440168245715e3b275087#b01426dce1b27a51c86440168245715e3b275087"
+source = "git+https://github.com/Preckster/boa?rev=0861acbff991fa95299fdc280be116ff308a19f2#0861acbff991fa95299fdc280be116ff308a19f2"
 dependencies = [
  "fast-float2",
  "itoa",
@@ -9096,7 +9096,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "regress"
 version = "0.12.0"
-source = "git+https://github.com/Preckster/boa?rev=b01426dce1b27a51c86440168245715e3b275087#b01426dce1b27a51c86440168245715e3b275087"
+source = "git+https://github.com/Preckster/boa?rev=0861acbff991fa95299fdc280be116ff308a19f2#0861acbff991fa95299fdc280be116ff308a19f2"
 dependencies = [
  "memchr",
 ]
@@ -9594,7 +9594,7 @@ dependencies = [
 [[package]]
 name = "selectors"
 version = "0.44.0"
-source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
+source = "git+https://github.com/Preckster/stylo?rev=5d9c8eef56b184423e99d83de609942bf2ae5ec2#5d9c8eef56b184423e99d83de609942bf2ae5ec2"
 dependencies = [
  "bitflags 2.13.2",
  "cssparser",
@@ -11615,7 +11615,7 @@ dependencies = [
 [[package]]
 name = "servo_arc"
 version = "0.7.0"
-source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
+source = "git+https://github.com/Preckster/stylo?rev=5d9c8eef56b184423e99d83de609942bf2ae5ec2#5d9c8eef56b184423e99d83de609942bf2ae5ec2"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -11908,7 +11908,7 @@ dependencies = [
 [[package]]
 name = "small_btree"
 version = "0.1.0"
-source = "git+https://github.com/Preckster/boa?rev=b01426dce1b27a51c86440168245715e3b275087#b01426dce1b27a51c86440168245715e3b275087"
+source = "git+https://github.com/Preckster/boa?rev=0861acbff991fa95299fdc280be116ff308a19f2#0861acbff991fa95299fdc280be116ff308a19f2"
 dependencies = [
  "arrayvec",
 ]
@@ -12189,7 +12189,7 @@ dependencies = [
 [[package]]
 name = "stylo"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
+source = "git+https://github.com/Preckster/stylo?rev=5d9c8eef56b184423e99d83de609942bf2ae5ec2#5d9c8eef56b184423e99d83de609942bf2ae5ec2"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -12248,7 +12248,7 @@ dependencies = [
 [[package]]
 name = "stylo_atoms"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
+source = "git+https://github.com/Preckster/stylo?rev=5d9c8eef56b184423e99d83de609942bf2ae5ec2#5d9c8eef56b184423e99d83de609942bf2ae5ec2"
 dependencies = [
  "string_cache",
  "string_cache_codegen",
@@ -12257,7 +12257,7 @@ dependencies = [
 [[package]]
 name = "stylo_derive"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
+source = "git+https://github.com/Preckster/stylo?rev=5d9c8eef56b184423e99d83de609942bf2ae5ec2#5d9c8eef56b184423e99d83de609942bf2ae5ec2"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -12269,7 +12269,7 @@ dependencies = [
 [[package]]
 name = "stylo_dom"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
+source = "git+https://github.com/Preckster/stylo?rev=5d9c8eef56b184423e99d83de609942bf2ae5ec2#5d9c8eef56b184423e99d83de609942bf2ae5ec2"
 dependencies = [
  "bitflags 2.13.2",
  "stylo_malloc_size_of",
@@ -12278,7 +12278,7 @@ dependencies = [
 [[package]]
 name = "stylo_malloc_size_of"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
+source = "git+https://github.com/Preckster/stylo?rev=5d9c8eef56b184423e99d83de609942bf2ae5ec2#5d9c8eef56b184423e99d83de609942bf2ae5ec2"
 dependencies = [
  "app_units",
  "cssparser",
@@ -12297,7 +12297,7 @@ dependencies = [
 [[package]]
 name = "stylo_static_prefs"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
+source = "git+https://github.com/Preckster/stylo?rev=5d9c8eef56b184423e99d83de609942bf2ae5ec2#5d9c8eef56b184423e99d83de609942bf2ae5ec2"
 dependencies = [
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -12305,7 +12305,7 @@ dependencies = [
 [[package]]
 name = "stylo_traits"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
+source = "git+https://github.com/Preckster/stylo?rev=5d9c8eef56b184423e99d83de609942bf2ae5ec2#5d9c8eef56b184423e99d83de609942bf2ae5ec2"
 dependencies = [
  "app_units",
  "bitflags 2.13.2",
@@ -12476,7 +12476,7 @@ dependencies = [
 [[package]]
 name = "tag_ptr"
 version = "0.1.0"
-source = "git+https://github.com/Preckster/boa?rev=b01426dce1b27a51c86440168245715e3b275087#b01426dce1b27a51c86440168245715e3b275087"
+source = "git+https://github.com/Preckster/boa?rev=0861acbff991fa95299fdc280be116ff308a19f2#0861acbff991fa95299fdc280be116ff308a19f2"
 
 [[package]]
 name = "tap"
@@ -12780,7 +12780,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 [[package]]
 name = "to_shmem"
 version = "0.9.0"
-source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
+source = "git+https://github.com/Preckster/stylo?rev=5d9c8eef56b184423e99d83de609942bf2ae5ec2#5d9c8eef56b184423e99d83de609942bf2ae5ec2"
 dependencies = [
  "cssparser",
  "hashbrown 0.17.2",
@@ -12794,7 +12794,7 @@ dependencies = [
 [[package]]
 name = "to_shmem_derive"
 version = "0.3.0"
-source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
+source = "git+https://github.com/Preckster/stylo?rev=5d9c8eef56b184423e99d83de609942bf2ae5ec2#5d9c8eef56b184423e99d83de609942bf2ae5ec2"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",

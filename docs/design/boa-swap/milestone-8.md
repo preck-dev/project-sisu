@@ -21,7 +21,7 @@
 | How does a call cross with `Send + Sync`? | A host function holds only a number and types. What it needs of script is in a thread-local stack of entered calls. There is no `unsafe impl Send` |
 | What does a trap become? | `WebAssembly.RuntimeError`; a full stack, `RangeError` |
 | What does an interrupt become? | The same end as a script's: Boa's interrupt error, which no `catch` sees |
-| Is it on? | No: the preference `dom_webassembly_boa_enabled` is off. Whether it is switched on is decided in issue 1953, after what section 7 ends with |
+| Is it on? | Yes, since issue 1953: the preference `dom_webassembly_boa_enabled` is on by default. A release of the window has it only with content processes and the lockdown (`--sandbox`) (issue 2131, [download.md](download.md)). What is accepted with that is at the end of section 7 |
 
 ## 1. What is built in which part
 
@@ -33,7 +33,7 @@
 
 ## 2. The interfaces
 
-**Off by default:** the namespace and both interfaces are behind the preference `dom_webassembly_boa_enabled`, until `Memory`, `Table` and `Global` are there (section 7). `js_wasm_enabled` stays SpiderMonkey's alone.
+**On by default:** the namespace and its interfaces are behind the preference `dom_webassembly_boa_enabled`, which is on since issue 1953. `js_wasm_enabled` stays SpiderMonkey's alone.
 
 They are written as WebIDL and go through the generator, in a file that begins `skip-unless ENGINE_BOA`. `run.py` sets `ENGINE_BOA` from its `--engine`, not from the Cargo features: with both features on, SpiderMonkey wins, and its build must not get a second `WebAssembly`. SpiderMonkey's generated code does not change.
 
@@ -176,7 +176,7 @@ Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_
 
 At a limit the compiler is gone and the page gets a `RangeError`; nothing else ends. There is no other way to compile: on a system where no compiler can be locked down (macOS among them) every module is a `RangeError`.
 
-`preck/wasm-compiler/tests/process.rs` compiles the slow and large shapes of the reviews of issue 1890 (`tests/shapes/`), each in a compiler process under these limits: every one is compiled or ends at a limit. It is run by hand in a release build.
+`preck/wasm-compiler/tests/process.rs` compiles the slow and large shapes of the reviews of issue 1890 (`tests/shapes/`), each in a compiler process under these limits: every one is compiled or ends at a limit. It runs in a release build on Linux and Windows for a release pull request (the workflow `Release checks`, issue #2121; [the times](../../measurements/wasm-module-shapes.md)).
 
 **Times,** on a shared Linux x86-64 build machine, release build, one run each. Before: the same compile in the asking process. After: from the start of a compiler process to the loaded module.
 
@@ -190,10 +190,13 @@ Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a rea
 
 - **What one page can still do:** keep the threads busy. The tabs whose compiles wait are served in turn and one has at most half of the 128 MiB, so another tab waits for the compiles that run, up to a minute and a half, not for all that are queued. Each tab has its turn, so many tabs that all compile make the wait longer. A `new WebAssembly.Module` of a closed tab whose thread another page shares (`window.open`) is not interrupted and waits until the compile ends.
 
-**`WebAssembly` stays off by default.** `Memory`, `Table` and `Global` are there (8-3). Whether it is switched on is decided in issue 1953, and before that:
+**`WebAssembly` is on by default** (issue 1953). Accepted with that:
 
-- A window that a page opened counts towards its opener's share of the compile threads (issue 2070).
-- It is decided knowing that **with the process split off, today's default, the compiler gives limits and no isolation**.
+- **With the process split off, today's default, the compiler gives limits on time and memory and no isolation:** the compiled code is loaded into the one process that runs the pages.
+- **With the process split off the shares of issue 2070 do not apply:** a compile waits in turn by window, so every window that a page opens has a turn of its own, and its own half of the 128 MiB of waiting modules.
+- **With content processes, a worker manager's share can lag:** a shared or service worker manager moves to the share of a tab of its own site only when such a tab's pages connect to it or ask for a job or match; until then its compiles wait in the share of the tab that started it. Likewise, when the tab whose share it has is closed or leaves the site, it keeps that share until a page of another tab of the site does one of these; if the person had opened that tab, only another tab that the person opened counts.
+
+A window that a page opened counts towards its opener's share of the compilers (done, issue 2070; [check 68](../process-broker/1990-compiler.md)).
 
 ## 8. Compiling, and what a page may run
 
@@ -208,6 +211,7 @@ Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a rea
 
 - `preck-js`: the tests named above, and the check of the ban (`tests/no_new_machine_code.rs`) runs the same API under `PR_SET_MDWE`.
 - `wasm/jsapi/` on both builds, with the Boa run under the ban and the preference on; the figures are in the pull request. SpiderMonkey's run has its compilers ([`boa-swap.md`](../boa-swap.md), 4.5: without them it has no WebAssembly).
+- Since `WebAssembly` is on by default (issue 1953): `tests/boa/wasm-compile/run.py` in one process, with `--multiprocess` and with `--multiprocess --sandbox`, on Linux and Windows; `content-security-policy/wasm-unsafe-eval/` against the list of failures on the Boa build, on Linux; `wasm_limits.rs` and the tests of `preck-wasm-compiler` on Linux and Windows.
 
 **What the gate counts** (decided on 27 December 2026): 95% of what SpiderMonkey's default build passes in `wasm/jsapi/`, `wasm/webapi/` and `wasm/serialization/`. Measured that day, with the preference on:
 
@@ -229,7 +233,7 @@ Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a rea
 | `Error.isError`, which Boa has behind its `experimental` feature | 12 |
 | Wasm as an ES module (source phase, under a content security policy) | 2 |
 
-Without the 125 that are off it is 3,463 of 3,563 (97.2%). `wasm/core/` is not in the figure: its harness first makes a `memory64` table, and checks results with modules that use garbage collection types. [#2092](https://github.com/preck-dev/project-sisu/issues/2092) has to show that the features that are on are right with a harness that needs neither, and says what must come before the switch: [the features that are off](wasm-features.md).
+Without the 125 that are off it is 3,463 of 3,563 (97.2%). `wasm/core/` is not in the figure: its harness first makes a `memory64` table, and checks results with modules that use garbage collection types. With a harness that needs neither ([#2092](https://github.com/preck-dev/project-sisu/issues/2092)), Boa passes 99.89% of what SpiderMonkey's build passes in `wasm/core/` with the features that are on, and none of those that are off has to come before the switch: [the features that are off](wasm-features.md).
 
 ## 10. What can go wrong
 
@@ -241,5 +245,4 @@ Without the 125 that are off it is 3,463 of 3,563 (97.2%). `wasm/core/` is not i
 | Boa frees no realm (section 7): a page that makes many frames with memories reaches the process's limit | A `RangeError` after much navigation in frames |
 | Tables and instances have a limit for a realm and none for the process | Memory of a page with many frames |
 | Pulley is too slow for a site | The runs of the target sites |
-| A module that the estimate of section 7 lets through takes much more than it says | The browser ends for lack of memory while a module is compiled |
-| The estimate refuses a module that a site needs | A `RangeError` on the target sites |
+| A module takes more to compile than a compiler process is given (section 7) | A `RangeError` on the target sites |
