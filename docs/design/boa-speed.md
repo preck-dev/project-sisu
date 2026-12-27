@@ -975,7 +975,9 @@ SpiderMonkey (the nightly shell of that day) ran in one round only. The raw outp
 - Parsing and scopes, 17 to 19 % at position 82: issue [#561](https://github.com/preck-dev/project-sisu/issues/561), whose steps are in this document.
 - The interpreter's own work on plain numbers, calls and environments. Calls were looked at in issue 1961 (below); the slowest sites are issue [#1991](https://github.com/preck-dev/project-sisu/issues/1991).
 
-**A trap for the next measurement:** Boa's command line and its Test262 runner leave the optimiser off unless they are given `-O`; the browser has it on. The first run of the small script was without it and showed no gain.
+**Two traps for the next measurement.** Boa's command line is built with the feature `trace`, which leaves out the short loop that the browser runs for simple opcodes (`Context::run_simple`). So the milliseconds of the small script above, and the 14 scripts of "The collector looks at new objects first", are those of the command line, not of the browser: what a change gains there may be a different share in the browser. Both are to be run again without `trace`. The profiles and the visits to sites are of the browser itself and are not touched by this.
+
+And Boa's command line and its Test262 runner leave the optimiser off unless they are given `-O`; the browser has it on. The first run of the small script was without it and showed no gain.
 
 ### Tried and not merged
 
