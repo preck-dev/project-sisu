@@ -1579,8 +1579,6 @@ impl LayoutThread {
                 return Default::default();
             }
 
-            // Styles are about to change, also some that need no new tree.
-            self.last_hit_test.take();
             dirty_root = driver::traverse_dom(&recalc_style_traversal, token, rayon_pool).as_node();
         }
 
@@ -1613,6 +1611,10 @@ impl LayoutThread {
             }
         };
 
+        // Without damage no box or fragment has a new style, so a hit test would answer the same.
+        if !damage.is_empty() {
+            self.last_hit_test.take();
+        }
         if damage.contains(LayoutDamage::RebuildStackingContextTree) {
             self.need_new_stacking_context_tree.set(true);
         }

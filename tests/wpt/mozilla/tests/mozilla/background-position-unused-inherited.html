@@ -1,0 +1,39 @@
+<!-- Copyright (c) Preck.Dev
+   - This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!DOCTYPE html>
+<html class="reftest-wait">
+<title>A background-position value that only a child uses is repainted there</title>
+<link rel="match" href="background-position-unused-inherited-ref.html">
+<style>
+body { margin: 0; }
+#parent {
+    position: relative;
+    width: 200px;
+    height: 200px;
+    background-image: linear-gradient(blue, blue);
+    background-size: 50px 100px;
+    background-repeat: no-repeat;
+    background-position: 0px 0px, 0px 0px;
+}
+#child {
+    position: absolute;
+    top: 100px;
+    width: 200px;
+    height: 100px;
+    background-image: linear-gradient(transparent, transparent), linear-gradient(green, green);
+    background-size: 50px 100px;
+    background-repeat: no-repeat;
+    background-position: inherit;
+}
+</style>
+<div id="parent"><div id="child"></div></div>
+<script>
+// The parent has one image, so it does not use its second position. The child does.
+requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.getElementById("parent").style.backgroundPosition = "0px 0px, 50px 0px";
+    requestAnimationFrame(() => document.documentElement.classList.remove("reftest-wait"));
+}));
+</script>
+</html>
