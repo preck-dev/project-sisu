@@ -1218,7 +1218,7 @@ At 64 the steady picture comes after 18.5 s (14.1 to 21.3) in place of 24.2 (22.
 
 Every visit is in [`human-check-visits-2.tsv`](../measurements/boa-speed/human-check-visits-2.tsv).
 
-### Adding a property is cached: small loops up to 3.6 times as fast, no gain on the sites, not merged
+### Adding a property is cached: small loops up to 3.4 times as fast, no gain on the sites, not merged
 
 Issue 2132, 27 December 2026. In a loop that makes, reads and writes small objects, 28.8% of the time was in adding properties ([weighed-again.md](boa-machine-code/weighed-again.md), section 2). An inline cache for such writes, and object literals that start with their last shape, were written and measured. **None of the target sites 26, 57, 64 and 89 gains the 3% of script time that was set before, so it is not merged.** The fork's branch `topic/added-properties` (`57cf38f0`) keeps it. `cached-additions` (above) was an earlier form of the same idea, measured on other sites.
 
