@@ -1460,6 +1460,15 @@ jobs:
             tzutil /s $before
           }
 
+      # Issue #2070: the windows that a page opens have no share of the WebAssembly compilers of their own.
+      - name: Whose turn a WebAssembly compile is, on the Boa build with content processes (tests/boa/wasm-shares)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tests/boa/wasm-shares/run.py target/debug/servoshell.exe
+          if ($LASTEXITCODE -ne 0) { throw 'the share of a WebAssembly compile is wrong' }
+
       # The browser window on Boa (issue #1829), as on Linux, and a build of it that a person can try:
       # it holds the licence page of its own build (etc/ci/licence_pages.py boa), which is written over
       # the checked-in one before the program is built. servoshell.exe

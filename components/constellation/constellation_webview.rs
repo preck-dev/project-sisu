@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use embedder_traits::user_contents::UserContentManagerId;
 use embedder_traits::{InputEvent, LoadStatus, MouseLeftViewportEvent, Theme, ViewportDetails};
@@ -31,6 +32,9 @@ use crate::session_history::{
     JointSessionHistory, LoadAskedBy, NeedsToReload, SessionHistoryChange, SessionHistoryDiff,
 };
 
+/// The next share of the WebAssembly compilers. 0 is the first process.
+static NEXT_COMPILE_SHARE: AtomicU64 = AtomicU64::new(1);
+
 /// The `Constellation`'s view of a `WebView` in the embedding layer. This tracks all of the
 /// `Constellation` state for this `WebView`.
 pub(crate) struct ConstellationWebView {
@@ -39,6 +43,10 @@ pub(crate) struct ConstellationWebView {
 
     /// Whether this is a private web view. The last one to close ends the private session.
     pub is_private: bool,
+
+    /// Whose turn the WebAssembly compiles of its pages are (issue #2070): its own for a
+    /// window that the person opened, and its opener's for one that a page opened.
+    pub compile_share: u64,
 
     /// The last load status sent to the embedder. This is initialized to `LoadStatus::Started` to
     /// match the embedder.
@@ -187,6 +195,7 @@ impl ConstellationWebView {
         Self {
             webview_id,
             is_private,
+            compile_share: NEXT_COMPILE_SHARE.fetch_add(1, Ordering::Relaxed),
             load_status: LoadStatus::Started,
             user_content_manager_id,
             active_top_level_pipeline_id: None,

@@ -96,6 +96,8 @@ impl EventLoop {
     pub(crate) fn spawn<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory>(
         constellation: &mut Constellation<STF, SWF>,
         is_private: bool,
+        // Whose turn the WebAssembly compiles of its pages are (issue #2070).
+        #[cfg_attr(not(feature = "multiprocess"), expect(unused_variables))] compile_share: u64,
     ) -> Result<Rc<Self>, SendError> {
         let (script_chan, script_port) =
             servo_base::generic_channel::channel().ok_or_else(|| {
@@ -316,6 +318,7 @@ impl EventLoop {
                 constellation,
                 initial_script_state,
                 is_private,
+                compile_share,
                 process_record,
             )
             // Whatever failed: the record holds its own gates, and only closing it ends them
@@ -378,6 +381,7 @@ impl EventLoop {
         constellation: &mut Constellation<STF, SWF>,
         initial_script_state: InitialScriptState,
         is_private: bool,
+        compile_share: u64,
         process_record: Option<Arc<preck_broker::ProcessRecord>>,
     ) -> Result<Self, SendError> {
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
@@ -415,7 +419,9 @@ impl EventLoop {
                 .wasm_compiler
                 .clone()
                 .zip(process_record.as_ref())
-                .map(|(target, record)| preck_broker::admit_wasm_compiler(record, target)),
+                .map(|(target, record)| {
+                    preck_broker::admit_wasm_compiler(record, compile_share, target)
+                }),
             // Only a process that a gate watches can be given a media process (check 19).
             media: constellation
                 .media_process

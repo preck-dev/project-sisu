@@ -22,14 +22,17 @@ pub mod service;
 /// The asker's ends of the two channels to its compiler.
 pub type CompilerChannels = (IpcSender<Vec<u8>>, IpcReceiver<Reply>);
 
-/// What the first process is asked. `requester` is written by the first process's gate (or is
-/// 0, the first process itself), never taken from a process.
+/// What the first process is asked. `requester` and `share` are written by the first process's
+/// gate (or are 0, the first process itself), never taken from a process.
 #[derive(Debug, Deserialize, Serialize)]
 pub enum CompilerRequest {
     /// Start a compiler. `number` is the asker's own name for the compile. The answer is `None`
     /// if there will be no compiler.
     Start {
         requester: u64,
+        /// Whose turn the compile is: one for a window that the person opened, with its frames
+        /// and workers and every window that its pages open, however many processes they are in.
+        share: u64,
         number: u64,
         reply: GenericSender<Option<CompilerChannels>>,
     },
@@ -80,6 +83,7 @@ impl Compiler for Client {
         let (reply, answer) = generic_channel::channel()?;
         self.send(CompilerRequest::Start {
             requester: 0,
+            share: 0,
             number,
             reply,
         })?;

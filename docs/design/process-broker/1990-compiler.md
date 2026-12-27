@@ -13,9 +13,11 @@ A content process may not start a program, so it asks the first process for a co
 **What the first process lets through.**
 
 - At most two compiles of one process that run or wait. A third is answered with no compiler.
-- The first process names the asker itself. A `Stop` ends a compile only if its sender has one with that number.
+- The first process names the asker itself, and says whose turn its compiles are (its share, #2070). A `Stop` ends a compile only if its sender has one with that number.
 - That the asker is gone is said by the first process only, when the last sender of the channel is gone; it ends what the asker still had.
 
-Two compilers run at once in the whole browser. An asker is given a second only while no other asker waits for its first.
+Two compilers run at once in the whole browser. A share is given a second only while no other share waits for its first, and however many of its compiles wait, another share comes before the second of them.
+
+**A share** (#2070) is a window that the person opened, with its frames and workers and every window that its pages open, in whatever process, also over several steps and after the first is closed. Without it a page would have a turn for each window that it opened in another process. The constellation keeps it for each web view. A shared or service worker manager has the share of the tab that it was started for. The limit of two compiles is still each process's: the others of a share wait, none is refused.
 
 **What it does not do.** With the process split off, the pages run in the first process, and a compiler gives limits on time and memory but no isolation.

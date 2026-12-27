@@ -84,6 +84,8 @@ impl SharedWorkerUnprivilegedContent {
         resource_threads: ResourceThreads,
         id: ScriptEventLoopId,
         exit_sender: Sender<ScriptEventLoopId>,
+        // Whose turn the manager's WebAssembly compiles are: the tab's that started it.
+        #[cfg_attr(not(feature = "multiprocess"), expect(unused_variables))] compile_share: u64,
         admit: impl FnOnce(&mut SharedWorkerManagerSenders) -> Option<SharedWorkerRecord>,
     ) -> Result<
         (
@@ -140,7 +142,9 @@ impl SharedWorkerUnprivilegedContent {
                 .wasm_compiler
                 .clone()
                 .zip(record.as_ref())
-                .map(|(target, record)| preck_broker::admit_wasm_compiler(record, target));
+                .map(|(target, record)| {
+                    preck_broker::admit_wasm_compiler(record, compile_share, target)
+                });
         }
         #[cfg(feature = "multiprocess")]
         if let Some(lifeline_receiver) = lifeline_receiver {

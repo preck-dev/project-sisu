@@ -23,9 +23,13 @@ struct Process {
 }
 
 fn process() -> Process {
+    process_of_share(7)
+}
+
+fn process_of_share(share: u64) -> Process {
     let record = ProcessRecord::quiet("test");
     let (target, compilers) = channel().unwrap();
-    let gate = admit_wasm_compiler(&record, target);
+    let gate = admit_wasm_compiler(&record, share, target);
     Process {
         record,
         gate,
@@ -34,12 +38,13 @@ fn process() -> Process {
 }
 
 impl Process {
-    /// Asks for a compiler, naming an asker that is not its own.
+    /// Asks for a compiler, naming an asker and a share that are not its own.
     fn ask(&self, number: u64) -> GenericReceiver<Option<CompilerChannels>> {
         let (reply, answer) = channel().unwrap();
         self.gate
             .send(CompilerRequest::Start {
                 requester: 0,
+                share: 1_000,
                 number,
                 reply,
             })
@@ -114,6 +119,16 @@ fn check_68_a_process_stops_only_its_own() {
     let (second, number) = other.started();
     assert_eq!(number, 6);
     assert_ne!(first, second);
+}
+
+#[test]
+fn check_68_the_share_of_a_compile_is_the_first_process_s_to_say() {
+    let process = process_of_share(3);
+    let _answer = process.ask(1);
+    match process.passed() {
+        CompilerRequest::Start { share, .. } => assert_eq!(share, 3),
+        other => panic!("expected a start, got {other:?}"),
+    }
 }
 
 #[test]

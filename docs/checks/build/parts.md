@@ -87,6 +87,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Web platform tests: the [web platform tests on Boa](../../checks.md#web-platform-tests-on-boa) against the list of what fails (issue #627)
 - Cranelift: servoshell on Boa is built without it (`cargo tree`, issue #1990)
 - WebAssembly: a page compiles a module that takes long (`python3 tests/boa/wasm-compile/run.py target/debug/servoshell`, issue #1890), which fails unless its timer fires meanwhile and each way of compiling ends as it should, or if the program panics when a frame is removed or a tab closed while it compiles; and unless a small module of one tab is compiled while the workers of another compile without end (issue #1990)
+- WebAssembly shares: with content processes, the windows that pages open, also over two steps and after the first is closed, compile in the share of the window that the person opened, and that window's other tab has a share of its own and gets its module beside windows that compile without end (`python3 tests/boa/wasm-shares/run.py target/debug/servoshell`, issue #2070)
 - WebGL objects: a page that lets go of many WebGL objects (`freed.html`, issue #1671, with one process and with several; `run.py` counts in the log of the WebGL thread what it is told to delete), which fails unless every line it logs says PASS
 - Window on Boa: the browser window is built on Boa too, with no `mozjs` crate in it ([Building with Boa](../../building.md#building-with-boa-the-experimental-engine), issue #1829)
 - Window on Boa check, downloads: the check of downloads
@@ -135,6 +136,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Page tests on Boa: the window's page tests on Boa, in content processes under the ban on new machine code (issue #1870)
 - Time zone: `Date` and `Intl` show the system's time zone, by `TZ`, by a `TZ` that names no zone and then by the system's setting (`tests/boa/time-zone`, issue #1932)
 - Try build, for a push to `dev`: the collected folder of the window on Boa is kept for 14 days as `windows-try-build-boa-<sha>`
+- WebAssembly shares: the check of the Linux part (`python tests/boa/wasm-shares/run.py target/debug/servoshell.exe`, issue #2070)
 - Window on Boa: the browser window on Boa (issue #1829): no `mozjs` crate, the licence page of its own build, the build, and a run from the collected folder
 - Window on Boa check, downloads: the check of downloads
 - Window on Boa check, private window: the checks of a private window

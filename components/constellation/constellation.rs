@@ -1339,11 +1339,19 @@ where
             return Ok(event_loop);
         }
 
-        let event_loop = EventLoop::spawn(self, is_private)?;
+        let share = self.compile_share_of(webview_id);
+        let event_loop = EventLoop::spawn(self, is_private, share)?;
         if let Some(registered_domain_name) = registered_domain_name {
             self.set_event_loop(&event_loop, registered_domain_name, &webview_id);
         }
         Ok(event_loop)
+    }
+
+    /// Whose turn the WebAssembly compiles of the pages of `webview_id` are (issue #2070).
+    fn compile_share_of(&self, webview_id: WebViewId) -> u64 {
+        self.webviews
+            .get(&webview_id)
+            .map_or(0, |webview| webview.compile_share)
     }
 
     /// Helper function for creating a pipeline
@@ -1402,10 +1410,13 @@ where
         }
         let sandboxing_flags = target_snapshot_params.sandboxing_flags;
 
+        let compile_share = self.compile_share_of(webview_id);
         let event_loop = match other_group {
-            Some(group) => EventLoop::spawn(self, is_private).inspect(|event_loop| {
-                group.borrow_mut().add_event_loop(event_loop, &load_data);
-            }),
+            Some(group) => {
+                EventLoop::spawn(self, is_private, compile_share).inspect(|event_loop| {
+                    group.borrow_mut().add_event_loop(event_loop, &load_data);
+                })
+            },
             None => {
                 self.get_or_create_event_loop_for_new_pipeline(webview_id, &load_data, is_private)
             },
@@ -3227,6 +3238,7 @@ where
                 resource_threads,
                 manager_id,
                 self.shared_worker_exit_sender.clone(),
+                self.compile_share_of(webview_id),
                 |senders| self.admit_shared_worker_manager(&key, senders),
             ) {
                 Ok(manager) => manager,
@@ -4357,6 +4369,13 @@ where
             );
         };
 
+        // A manager's compiles count for the tab that it is started for.
+        #[cfg(feature = "multiprocess")]
+        let compile_share = self
+            .pipelines
+            .get(&pipeline_id)
+            .map_or(0, |pipeline| self.compile_share_of(pipeline.webview_id));
+
         // This match is equivalent to Entry.or_insert_with but allows for early return.
         let sw_manager = match self.sw_managers.entry((origin.clone(), is_private)) {
             Entry::Occupied(entry) => entry.into_mut(),
@@ -4447,7 +4466,9 @@ where
                         ServiceWorkerUnprivilegedContent::new(sw_senders, origin, Some(sender));
                     content.wasm_compiler =
                         self.wasm_compiler.clone().zip(manager_record.as_ref()).map(
-                            |(target, record)| preck_broker::admit_wasm_compiler(record, target),
+                            |(target, record)| {
+                                preck_broker::admit_wasm_compiler(record, compile_share, target)
+                            },
                         );
 
                     if let Ok(process) = content.spawn_multiprocess() {
@@ -6981,6 +7002,9 @@ where
             user_content_manager_id,
             is_opener_private,
         );
+
+        // Kept by the window: its opener may close, and it may open windows of its own.
+        new_webview.compile_share = self.compile_share_of(opener_webview_id);
 
         // Inherit the opener's theme, which is also what script does. This
         // ensures that the two states are in sync.

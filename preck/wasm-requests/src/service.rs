@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
 use ipc_channel::ipc;
-use log::warn;
+use log::{debug, warn};
 use preck_process::{ChildKind, Confinement, Launcher, Lockdown};
 use preck_wasm_compiler::{Reply, Task};
 use servo_base::generic_channel::{self, GenericReceiver, GenericSender};
@@ -56,6 +56,7 @@ impl Setup {
 
 struct Waiting {
     requester: u64,
+    share: u64,
     number: u64,
     reply: GenericSender<Option<CompilerChannels>>,
 }
@@ -65,6 +66,7 @@ struct Running {
     /// it has said `Stop`, which may be before the process is gone.
     serial: u64,
     requester: u64,
+    share: u64,
     number: u64,
     /// Taking this away ends the compiler. The entry stays until the process is gone.
     end: Option<Sender<()>>,
@@ -79,8 +81,10 @@ struct State {
 }
 
 impl State {
-    /// The next compile to start: that of the first asker who has none running, and else the
-    /// first. So an asker gets a second compiler only while no other waits for its first.
+    /// The next compile to start: the first one whose share has none running, and else the
+    /// first. So a share gets a second compiler only while no other waits for its first. What
+    /// else waits of its share then goes behind the others: a share has one turn, however many
+    /// processes and compiles of it wait.
     fn next(&mut self) -> Option<Waiting> {
         if self.running.len() >= MOST_RUNNING {
             return None;
@@ -92,19 +96,26 @@ impl State {
                 !self
                     .running
                     .iter()
-                    .any(|running| running.requester == waiting.requester)
+                    .any(|running| running.share == waiting.share)
             })
             .unwrap_or(0);
-        self.waiting.remove(place)
+        let next = self.waiting.remove(place)?;
+        let (same, mut others): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|waiting| waiting.share == next.share);
+        others.extend(same);
+        self.waiting = others;
+        Some(next)
     }
 
     /// Counts a compiler that was started, and returns what to say when it is gone.
-    fn started(&mut self, requester: u64, number: u64, end: Sender<()>) -> u64 {
+    fn started(&mut self, requester: u64, share: u64, number: u64, end: Sender<()>) -> u64 {
         let serial = self.started;
         self.started += 1;
         self.running.push(Running {
             serial,
             requester,
+            share,
             number,
             end: Some(end),
         });
@@ -160,13 +171,18 @@ fn serve(setup: Setup, requests: GenericReceiver<CompilerRequest>) {
         match request {
             CompilerRequest::Start {
                 requester,
+                share,
                 number,
                 reply,
-            } => state.waiting.push_back(Waiting {
-                requester,
-                number,
-                reply,
-            }),
+            } => {
+                debug!("A compile is asked for: process {requester}, share {share}");
+                state.waiting.push_back(Waiting {
+                    requester,
+                    share,
+                    number,
+                    reply,
+                });
+            },
             CompilerRequest::Stop { requester, number } => {
                 state.end(|of, numbered| of == requester && numbered == number)
             },
@@ -183,6 +199,7 @@ fn fill(shared: &Arc<Shared>) {
     let mut state = shared.state();
     while let Some(Waiting {
         requester,
+        share,
         number,
         reply,
     }) = state.next()
@@ -204,7 +221,7 @@ fn fill(shared: &Arc<Shared>) {
             });
         match spawned {
             Ok(_) => {
-                let _ = serial_sender.send(state.started(requester, number, end));
+                let _ = serial_sender.send(state.started(requester, share, number, end));
             },
             Err(error) => {
                 warn!("No thread to start a WebAssembly compiler with: {error}");
@@ -296,21 +313,24 @@ fn run(setup: &Setup, reply: GenericSender<Option<CompilerChannels>>, ended: Rec
 mod tests {
     use super::*;
 
-    fn state(running: &[u64], waiting: &[u64]) -> State {
+    /// Each asker is given as its share and its process.
+    fn state(running: &[(u64, u64)], waiting: &[(u64, u64)]) -> State {
         State {
             running: running
                 .iter()
-                .map(|&requester| Running {
+                .map(|&(share, requester)| Running {
                     serial: 0,
                     requester,
+                    share,
                     number: 0,
                     end: None,
                 })
                 .collect(),
             waiting: waiting
                 .iter()
-                .map(|&requester| Waiting {
+                .map(|&(share, requester)| Waiting {
                     requester,
+                    share,
                     number: 1,
                     reply: generic_channel::channel().unwrap().0,
                 })
@@ -324,23 +344,43 @@ mod tests {
     #[test]
     fn one_of_two_compilers_with_the_same_number_ends() {
         let mut state = State::default();
-        let first = state.started(1, 1, unbounded().0);
+        let first = state.started(1, 1, 1, unbounded().0);
         state.end(|requester, number| (requester, number) == (1, 1));
-        state.started(1, 1, unbounded().0);
+        state.started(1, 1, 1, unbounded().0);
         state.ended(first);
         assert_eq!(state.running.len(), 1);
     }
 
     #[test]
-    fn a_second_compiler_only_while_no_other_asker_waits() {
+    fn a_second_compiler_only_while_no_other_share_waits() {
         let next = |running: &[u64], waiting: &[u64]| {
-            state(running, waiting)
+            let alone =
+                |shares: &[u64]| -> Vec<_> { shares.iter().map(|&share| (share, share)).collect() };
+            state(&alone(running), &alone(waiting))
                 .next()
-                .map(|waiting| waiting.requester)
+                .map(|waiting| waiting.share)
         };
         assert_eq!(next(&[1], &[1, 2]), Some(2));
         assert_eq!(next(&[1], &[1, 1]), Some(1));
         assert_eq!(next(&[], &[3, 4]), Some(3));
         assert_eq!(next(&[1, 1], &[2]), None);
+    }
+
+    /// Issue #2070: the processes of one share are one asker.
+    #[test]
+    fn a_share_of_several_processes_is_one_asker() {
+        // Another process of the share that has a compiler is not a new asker.
+        let mut held = state(&[(1, 1)], &[(1, 2), (9, 3)]);
+        assert_eq!(held.next().map(|waiting| waiting.requester), Some(3));
+
+        // Share 1 asked from three processes before share 9 did: 9 comes after one of them.
+        let mut state = state(&[], &[(1, 1), (1, 2), (1, 4), (9, 3)]);
+        let mut order = Vec::new();
+        while let Some(waiting) = state.next() {
+            order.push(waiting.requester);
+            // Each compile ends before the next, so none of its share is running.
+            state.running.clear();
+        }
+        assert_eq!(order, [1, 3, 2, 4]);
     }
 }
