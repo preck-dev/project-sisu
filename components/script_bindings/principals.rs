@@ -9,8 +9,8 @@
 //! (`js::dom::set_world_principals`; issue 5 of `docs/design/boa-swap/milestone-4.md`): [`ServoJSPrincipals`] is a
 //! shared handle to the origin, [`set_realm_principals`] puts one in the current realm and [`realm_principals`]
 //! reads it back. The realm drops it with the realm, so nothing has to count references or free the value, and
-//! Boa has no engine callback that asks for it (the checks that read principals across realms are 6e's, and
-//! writing them into a structured clone is 6d's).
+//! Boa has no engine callback that asks for it (the checks that read principals across realms are the host's,
+//! `boa/window_access.rs`, and writing them into a structured clone is 6d's).
 
 #[cfg(feature = "spidermonkey")]
 use std::marker::PhantomData;
