@@ -9,9 +9,9 @@
 //! The picture is drawn by a library that knows nothing of HTML. One shape needs no layout: a
 //! single empty `<div>` without margins, borders or padding, filled with a color, a conic gradient
 //! or both. Drawing programs write conic gradients that way, because SVG has none. It goes into the
-//! picture as a `<rect>` and an `<image>` in a `<g>` that takes the place of the `<foreignObject>`,
-//! so its transform, clip, mask and filter apply. Anything else is left out: the picture's parser
-//! does not know `<foreignObject>`.
+//! picture as a `<rect>` and an `<image>` in a `<g>` with the box's opacity, in a `<g>` that takes
+//! the place of the `<foreignObject>`, so its transform, clip, mask and filter apply. Anything else
+//! is left out: the picture's parser does not know `<foreignObject>`.
 
 use app_units::Au;
 use base64::Engine as _;
@@ -22,12 +22,20 @@ use pixels::ConicGradient;
 use style::Zero;
 use style::attr::AttrValue;
 use style::color::ColorSpace;
+use style::computed_values::background_attachment::SingleComputedValue as BackgroundAttachment;
+use style::computed_values::background_clip::single_value::T as BackgroundClip;
+use style::computed_values::mix_blend_mode::T as ComputedMixBlendMode;
 use style::computed_values::position::T as ComputedPosition;
 use style::properties::{ComputedValues, PropertyDeclarationBlock};
 use style::values::computed::background::BackgroundSize;
+use style::values::computed::basic_shape::ClipPath;
 use style::values::computed::image::{Gradient, Image};
-use style::values::computed::{AngleOrPercentage, LengthPercentage, Margin, Size, Visibility};
+use style::values::computed::{
+    AngleOrPercentage, LengthPercentage, Margin, MaxSize, Size, Visibility,
+};
 use style::values::generics::image::{GradientFlags, GradientItem};
+use style::values::generics::position::AspectRatio;
+use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
 use style::values::specified::box_::DisplayOutside;
 
 use crate::dom::bindings::codegen::Bindings::NodeBinding::NodeMethods;
@@ -61,7 +69,11 @@ impl ForeignObjectFill {
         if *element.namespace() != ns!(svg) || &**element.local_name() != "foreignObject" {
             return None;
         }
+        // A missing attribute is 0. `None` for one that needs more than a number in user units.
         let number = |name: LocalName| {
+            if !element.has_attribute(&name) {
+                return Some(0.);
+            }
             let value = element.get_attribute_string_value(&name)?;
             let value = value.trim();
             let value = value.strip_suffix("px").unwrap_or(value);
@@ -78,7 +90,9 @@ impl ForeignObjectFill {
             return None;
         }
         let style = content.style_without_reflow()?;
-        if !is_plain_block(&style) {
+        // Where lines go from right to left or from top to bottom, a small box is elsewhere.
+        let writing_mode = element.style_without_reflow()?.writing_mode;
+        if !writing_mode.is_horizontal() || !writing_mode.is_bidi_ltr() || !is_plain_block(&style) {
             return None;
         }
 
@@ -97,7 +111,8 @@ impl ForeignObjectFill {
             // Nothing is in it, so it has no height.
             _ => return None,
         };
-        if box_width <= 0. || box_height <= 0. {
+        // A larger box would be cut off at the edges of the `<foreignObject>`.
+        if box_width <= 0. || box_height <= 0. || box_width > width || box_height > height {
             return None;
         }
 
@@ -120,8 +135,8 @@ impl ForeignObjectFill {
 
         Some(Self {
             index,
-            x: number(local_name!("x")).unwrap_or_default(),
-            y: number(local_name!("y")).unwrap_or_default(),
+            x: number(local_name!("x"))?,
+            y: number(local_name!("y"))?,
             width: box_width,
             height: box_height,
             opacity: style.get_effects().opacity,
@@ -168,12 +183,18 @@ impl ForeignObjectFill {
             }
         }
 
+        // The opacity is that of the whole box, not of each of its layers. It and the paint are
+        // written into `style`, which wins against a `<style>` inside the SVG.
+        let layers = new_svg_element(cx, element, local_name!("g"));
+        set_style(cx, &layers, format!("opacity:{}", self.opacity));
+        let _ = group.upcast::<Node>().AppendChild(cx, layers.upcast());
+
         if let Some(color) = &self.color {
             let rect = self.new_shape(cx, element, local_name!("rect"));
-            set(cx, &rect, local_name!("fill"), color.clone());
-            // The `<div>` has no outline, whatever the SVG around it says.
-            set(cx, &rect, local_name!("stroke"), "none".to_owned());
-            let _ = group.upcast::<Node>().AppendChild(cx, rect.upcast());
+            // Nor has the `<div>` an outline, whatever the SVG around it says.
+            let paint = format!("fill:{color};fill-opacity:1;stroke:none;opacity:1");
+            set_style(cx, &rect, paint);
+            let _ = layers.upcast::<Node>().AppendChild(cx, rect.upcast());
         }
         if let Some(png) = self.gradient.as_ref().and_then(ConicGradient::to_png) {
             let image = self.new_shape(cx, element, local_name!("image"));
@@ -190,7 +211,8 @@ impl ForeignObjectFill {
                 LocalName::from("preserveAspectRatio"),
                 "none".to_owned(),
             );
-            let _ = group.upcast::<Node>().AppendChild(cx, image.upcast());
+            set_style(cx, &image, "opacity:1".to_owned());
+            let _ = layers.upcast::<Node>().AppendChild(cx, image.upcast());
         }
 
         let _ = parent.InsertBefore(cx, group.upcast(), Some(node));
@@ -210,7 +232,6 @@ impl ForeignObjectFill {
             (local_name!("y"), self.y),
             (local_name!("width"), self.width),
             (local_name!("height"), self.height),
-            (local_name!("opacity"), self.opacity),
         ] {
             set(cx, &shape, name, value.to_string());
         }
@@ -228,6 +249,11 @@ fn new_svg_element(cx: &mut JSContext, context: &Element, name: LocalName) -> Do
         CustomElementCreationMode::Asynchronous,
         None,
     )
+}
+
+/// Set the `style` attribute of an element of the picture.
+fn set_style(cx: &mut JSContext, element: &Element, text: String) {
+    set_style_attribute(cx, element, text, PropertyDeclarationBlock::new());
 }
 
 /// Set an attribute without a namespace. Unlike `Element::set_attribute`, this takes the names of
@@ -270,6 +296,52 @@ fn is_blank(node: &Node) -> bool {
 
 /// Whether the box is a visible block whose background fills all of it and nothing more.
 fn is_plain_block(style: &ComputedValues) -> bool {
+    has_plain_box(style) && has_no_effects(style) && has_plain_background(style)
+}
+
+/// Whether nothing moves, cuts, mixes or adds to what the box shows. Its opacity is not asked for,
+/// because the picture has it.
+fn has_no_effects(style: &ComputedValues) -> bool {
+    let box_style = style.get_box();
+    let effects = style.get_effects();
+    let svg = style.get_svg();
+    box_style.transform.0.is_empty() &&
+        box_style.rotate == GenericRotate::None &&
+        box_style.scale == GenericScale::None &&
+        box_style.translate == GenericTranslate::None &&
+        effects.filter.0.is_empty() &&
+        effects.box_shadow.0.is_empty() &&
+        effects.mix_blend_mode == ComputedMixBlendMode::Normal &&
+        svg.clip_path == ClipPath::None &&
+        svg.mask_image
+            .0
+            .iter()
+            .all(|image| matches!(image, Image::None)) &&
+        style.get_outline().outline_style.none_or_hidden() &&
+        matches!(style.get_border().border_image_source, Image::None)
+}
+
+/// Whether the background starts at the box's corner and is cut at its edges.
+fn has_plain_background(style: &ComputedValues) -> bool {
+    let background = style.get_background();
+    let is_zero = |value: &LengthPercentage| value.to_used_value(Au::from_px(100)) == Au::zero();
+    background.background_position_x.0.iter().all(is_zero) &&
+        background.background_position_y.0.iter().all(is_zero) &&
+        background
+            .background_clip
+            .0
+            .iter()
+            .all(|clip| *clip != BackgroundClip::Text) &&
+        background
+            .background_attachment
+            .0
+            .iter()
+            .all(|attachment| *attachment != BackgroundAttachment::Fixed)
+}
+
+/// Whether the box is a block that is as large as its width and height say.
+fn has_plain_box(style: &ComputedValues) -> bool {
+    let position = style.get_position();
     let display = style.get_box().display;
     let is_zero_margin = |margin: &Margin| match margin {
         Margin::LengthPercentage(value) => value.to_used_value(Au::from_px(100)) == Au::zero(),
@@ -282,7 +354,12 @@ fn is_plain_block(style: &ComputedValues) -> bool {
         display.outside() == DisplayOutside::Block &&
         style.get_inherited_box().visibility == Visibility::Visible &&
         style.get_box().position == ComputedPosition::Static &&
-        style.get_box().transform.0.is_empty() &&
+        !style.get_box().float.is_floating() &&
+        position.min_width == Size::Auto &&
+        position.min_height == Size::Auto &&
+        position.max_width == MaxSize::None &&
+        position.max_height == MaxSize::None &&
+        position.aspect_ratio == AspectRatio::auto() &&
         [
             &margin.margin_top,
             &margin.margin_right,

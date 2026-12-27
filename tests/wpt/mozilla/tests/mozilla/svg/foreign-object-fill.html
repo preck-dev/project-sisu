@@ -19,6 +19,8 @@
   .halves { background: conic-gradient(#00aa00 0.5turn, blue 0); }
   .turned { background: conic-gradient(from 90deg, #00aa00 180deg, blue 0); }
   .red { background: red; }
+  .layers { background: conic-gradient(#00aa00, #00aa00) red; }
+  #styled rect { fill: red; }
 </style>
 
 <!-- A color, and a conic gradient with its start angle. -->
@@ -40,6 +42,23 @@
 <svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="green" style="width: 50%; height: 5px"></div></foreignObject></svg>
 <!-- A change of the box's style shows. -->
 <svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="red" id="changed"></div></foreignObject></svg>
+<br>
+
+<!-- The opacity is that of the whole box: the color under the gradient does not shine through. -->
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="layers" style="opacity: 0.5"></div></foreignObject></svg>
+<!-- The paint around the box and a style sheet in the SVG do not change it. -->
+<svg viewBox="0 0 10 10"><g fill-opacity="0" stroke="red"><foreignObject width="10" height="10"><div class="green"></div></foreignObject></g></svg>
+<svg viewBox="0 0 10 10" id="styled"><foreignObject width="10" height="10"><div class="green"></div></foreignObject></svg>
+<br>
+
+<!-- What would be drawn wrongly is left out: a larger box, a place that is not a number, and
+     properties that the picture does not have. -->
+<svg viewBox="0 0 10 10"><foreignObject width="5" height="10"><div class="red" style="width: 200%"></div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="5"><div class="red" style="height: 10px"></div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><foreignObject x="50%" width="10" height="10"><div class="red"></div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><foreignObject y="1em" width="10" height="10"><div class="red"></div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="red" style="rotate: 45deg"></div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="red" style="max-width: 5px"></div></foreignObject></svg>
 <br>
 
 <!-- What would need layout is left out: text, a border, an inline box, a box without height. -->
