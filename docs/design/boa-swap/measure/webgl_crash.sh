@@ -68,7 +68,7 @@ for test in conformance/rendering/multisample-corruption.html conformance2/rende
     run "${name}-${short}-long-1" "${test}" 30
     run "${name}-${short}-long-2" "${test}" 30
     if "${profile}"; then
-        # Not under `sudo`: `./mach` does not run as root. `perf` follows the processes that `./mach` starts.
+        # Not under sudo: mach does not run as root. perf follows the processes that mach starts.
         data="${scratch}/${short}.perf"
         run "${name}-${short}-perf" "${test}" 30 perf record -F 199 -o "${data}" --
         perf script -i "${data}" -F comm,ip,sym,dso 2>/dev/null |
