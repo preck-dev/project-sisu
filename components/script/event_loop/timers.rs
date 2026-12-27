@@ -283,6 +283,33 @@ impl PartialEq for OneshotTimer {
     }
 }
 
+/// Moves the timers that are due at `now` from `timers`, the soonest at its back, to `due`, and
+/// says whether to go on and run them.
+///
+/// An event for a timer can arrive where no timer is left: the list is cleared when a document
+/// is unloaded for good, which does not take back an event that was asked for before.
+pub(crate) fn take_due_timers<T>(
+    timers: &mut VecDeque<T>,
+    due: &mut VecDeque<T>,
+    now: Instant,
+    scheduled_for: impl Fn(&T) -> Instant,
+) -> bool {
+    let Some(next) = timers.back() else {
+        return false;
+    };
+    if now < scheduled_for(next) {
+        warn!("Unexpected timing!");
+        return false;
+    }
+    while timers
+        .back()
+        .is_some_and(|timer| scheduled_for(timer) <= now)
+    {
+        due.extend(timers.pop_back());
+    }
+    true
+}
+
 impl OneshotTimers {
     pub(crate) fn new(global_scope: &GlobalScope) -> OneshotTimers {
         OneshotTimers {
@@ -489,24 +516,15 @@ impl OneshotTimers {
 
         let base_time = self.base_time();
 
-        // Since the event id was the expected one, at least one timer should be due.
-        if base_time < self.timers.borrow().back().unwrap().data.scheduled_for {
-            warn!("Unexpected timing!");
+        // Select timers to run to prevent firing timers
+        // that were installed during fire of another timer.
+        if !take_due_timers(
+            &mut self.timers.borrow_mut(),
+            &mut self.due_timers.borrow_mut(),
+            base_time,
+            |timer| timer.data.scheduled_for,
+        ) {
             return;
-        }
-
-        // select timers to run to prevent firing timers
-        // that were installed during fire of another timer
-        {
-            let mut timers = self.timers.borrow_mut();
-            let mut due_timers = self.due_timers.borrow_mut();
-            loop {
-                if timers.is_empty() || timers.back().unwrap().data.scheduled_for > base_time {
-                    break;
-                }
-
-                due_timers.push_back(timers.pop_back().unwrap());
-            }
         }
 
         // A callback can cancel a timer from the same batch, so we take one at

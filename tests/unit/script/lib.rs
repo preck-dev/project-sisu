@@ -36,6 +36,8 @@ mod textinput;
 #[cfg(test)]
 mod timeranges;
 #[cfg(test)]
+mod timers;
+#[cfg(test)]
 mod unminify;
 #[cfg(test)]
 mod webgl_extensions;
