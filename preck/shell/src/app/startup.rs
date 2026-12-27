@@ -464,12 +464,18 @@ impl App {
             EXIT_CODE.store(1, Ordering::Relaxed);
         }
         if self.options.check {
-            match write_test_pages() {
+            let wasm = compiles_wasm(
+                BOA,
+                option_env!("PRECK_RELEASE_TAG").is_some(),
+                self.options.sandbox,
+            );
+            match write_test_pages(wasm) {
                 Ok((directory, one, two)) => {
                     self.script = Some(Script::check(
                         one.to_string(),
                         two.to_string(),
                         self.options.screenshot.clone(),
+                        wasm,
                     ));
                     self._pages = Some(directory);
                     let tab = self.tabs.active_mut();
