@@ -668,6 +668,8 @@ pub(crate) struct Document {
     dirty_canvases: DomRefCell<Vec<Dom<HTMLCanvasElement>>>,
     /// Whether or not animated images need to have their contents updated.
     has_pending_animated_image_update: Cell<bool>,
+    /// Whether a video has a new picture that needs no layout, only a new frame.
+    has_pending_video_frame: Cell<bool>,
     /// <https://w3c.github.io/slection-api/#dfn-selection>
     selection: MutNullableDom<Selection>,
     /// A timeline for animations which is used for synchronizing animations.
@@ -3674,6 +3676,9 @@ impl Document {
         {
             return true;
         }
+        if self.has_pending_video_frame.get() {
+            return true;
+        }
         if self.window().has_pending_media_query_evaluation() {
             return true;
         }
@@ -3721,6 +3726,11 @@ impl Document {
                 self.current_animation_timeline_value(),
             );
             self.has_pending_animated_image_update.set(false);
+            phases.insert(ReflowPhasesRun::UpdatedImageData);
+        }
+
+        // Painting has the new pixels already, but draws them only when asked for a frame.
+        if self.has_pending_video_frame.take() {
             phases.insert(ReflowPhasesRun::UpdatedImageData);
         }
 
@@ -4929,6 +4939,7 @@ impl Document {
             media_controls: DomRefCell::new(HashMap::new()),
             dirty_canvases: DomRefCell::new(Default::default()),
             has_pending_animated_image_update: Cell::new(false),
+            has_pending_video_frame: Cell::new(false),
             selection: MutNullableDom::new(None),
             timeline: Dom::from_ref(timeline),
             animation_manager: AnimationManager::new(),
@@ -5898,6 +5909,10 @@ impl Document {
 
     pub(crate) fn set_has_pending_animated_image_update(&self) {
         self.has_pending_animated_image_update.set(true);
+    }
+
+    pub(crate) fn set_has_pending_video_frame(&self) {
+        self.has_pending_video_frame.set(true);
     }
 
     /// <https://html.spec.whatwg.org/multipage/#shared-declarative-refresh-steps>

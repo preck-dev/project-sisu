@@ -3028,6 +3028,8 @@ impl HTMLMediaElement {
             .is_some_and(|frame| frame.is_gl_texture());
         if is_texture || laid_out != presented {
             self.upcast::<Node>().dirty(no_gc, NodeDamage::Other);
+        } else {
+            self.owner_document().set_has_pending_video_frame();
         }
     }
 
