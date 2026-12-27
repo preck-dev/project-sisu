@@ -16,7 +16,7 @@ a build needs no cargo-about. This script is what keeps them true:
     python3 etc/ci/licence_pages.py write          # writes the pages again, after Cargo.lock changed
     python3 etc/ci/licence_pages.py fill TAG       # puts the tag of a release into the pages; no cargo-about
     python3 etc/ci/licence_pages.py boa            # the browser window's page as its Boa build has it
-    python3 etc/ci/licence_pages.py boa-compiler FILE  # the page of preck-wasm-compiler, into FILE
+    python3 etc/ci/licence_pages.py boa-compiler FILE [REF]  # the page of preck-wasm-compiler, into FILE; REF: a release's tag
     python3 etc/ci/licence_pages.py --self-test
 
 `boa` writes that page over preck/shell/LICENCES.html, so that a Boa build of the window that is handed
@@ -668,21 +668,28 @@ def write_boa() -> int:
     return 0
 
 
-def write_boa_compiler(out: str) -> int:
+def write_boa_compiler(out: str, ref: str) -> int:
     check_version()
     check_copies()
     text, problems = variant_page(BOA_COMPILER)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
+    # The page is in no program, so a release puts its tag here and not with `fill`.
+    text = text.replace(LEAD + CHECKED_IN_REF + ".", LEAD + ref + ".")
     Path(out).write_text(text, encoding="utf-8", newline="")
     print(f"wrote {out}, the page of the compiler of WebAssembly ({len(text)} bytes)")
     return 0
 
 
+def is_ref(ref: str) -> bool:
+    """Whether `ref` can be a tag or a commit."""
+    return re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]{0,99}", ref) is not None
+
+
 def fill(tag: str) -> int:
     """Put the tag of a release (or a commit) into the pages that are checked in. Needs no cargo-about."""
-    if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]{0,99}", tag):
+    if not is_ref(tag):
         print(f"'{tag}' is not a tag or a commit: letters, digits, '.', '_' and '-' only.", file=sys.stderr)
         return 1
     old = LEAD + CHECKED_IN_REF + "."
@@ -873,6 +880,7 @@ def main() -> int:
     parser.add_argument(
         "tag", nargs="?", help="for `fill`: the tag of the release, or a commit; for `boa-compiler`: the file to write"
     )
+    parser.add_argument("ref", nargs="?", help="for `boa-compiler`: the tag of the release that the page names")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     try:
@@ -885,7 +893,9 @@ def main() -> int:
         if args.command == "boa-compiler":
             if not args.tag:
                 parser.error("boa-compiler needs the file to write")
-            return write_boa_compiler(args.tag)
+            if args.ref and not is_ref(args.ref):
+                parser.error(f"'{args.ref}' is not a tag or a commit")
+            return write_boa_compiler(args.tag, args.ref or CHECKED_IN_REF)
         if args.command == "boa":
             return write_boa()
         return write() if args.command == "write" else check()

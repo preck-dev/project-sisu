@@ -590,8 +590,8 @@ Three topics of the fork, `gc-second-marking`, `gc-young` (fork pull request 158
 - **What this rests on:** the three functions that report the handles of a value (`trace`, `trace_non_roots`, `run_finalizer`) report the same ones, each at most once. An owner that is shared (`Rc`, `Arc`, `ServoArc`) reports what it holds only while it is the sole owner; for `ServoArc` that was a change in the browser (pull request 2020). A build with debug assertions checks this at every collection, with one gap: a handle that two owners report is noticed only if its target has fewer handles than reports.
 - **Weak maps and weak references:** an entry whose key is freed is emptied in the same collection. An old entry has an old key, so a young collection need not look at it.
 - **Finalizers:** what a finalizer keeps alive stays. The handles in the dead values are counted once more after the finalizers, and only if something came back is there a second marking.
-- **Memory outside the heap** is charged to what survives, by its share, and blocks of 16 KiB and more whole. After 256 MiB of reports the next collection is a full one.
-- When more than three quarters survive a young collection, there is no other before the next full one.
+- **Memory outside the heap** is charged to what survives, by its share, and blocks of 16 KiB and more whole. After 256 MiB of reports the next collection is a full one. **Since 27 December (fork pull request 182):** a text of 16 KiB or more is taken out again when it is freed, and the bound holds for smaller blocks only and is 64 MiB.
+- When more than three quarters survive a young collection, there is no other before the next full one. Since 182 not after a collection that had less than 2 MiB of new objects to look at.
 
 **Real pages.** `servoshell`, release build, load and a minute of use as in "Real pages in the browser" and on the same machine, which did other work too; both builds in turns, three visits each to the first five sites, five to position 36 and two to the last three. Before is the fork at `c4a14b6d`, after is `gc-young` on it (`58f33b91`), so without `gc-unwind-and-revival`. The share is the collector's part of the processor time of scripts, median. The last column is worked out from the two shares: how much less script time the same work takes. It is not the time of the visits, which do not do the same work twice.
 
@@ -1218,6 +1218,35 @@ At 64 the steady picture comes after 18.5 s (14.1 to 21.3) in place of 24.2 (22.
 
 Every visit is in [`human-check-visits-2.tsv`](../measurements/boa-speed/human-check-visits-2.tsv).
 
+### Members found further up the prototypes, without a walk (issue 2130), 27 December 2026
+
+An element of a page has most of its methods and accessors two to five prototypes up (`Element`, `Node`, `EventTarget`), and our inline caches stop at the first prototype, so each such read is searched for by hash. **A cache for these places was written and measured. No target site gains the 3% of script time that was set as the limit, so it is not merged.** The fork's branch `topic/cached-further-up` keeps it, to be measured again together with other changes of the inline caches.
+
+**How far up.** A build that counts every read by name from an object that has `addEventListener`, itself or on its prototypes; one load of each of three target sites, one script thread in each row, counted to the last full thousand reads. "Up" is the number of prototypes between the object and the one that has the member.
+
+| Site and thread | Reads | Own | 1 up | 2 up | 3 up | 4 up | 5 or more up | Not found |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 26 | 49,000 | 0.1% | 12.1% | 2.2% | 35.3% | 46.3% | 3.0% | 1.1% |
+| 57, first | 10,000 | 0.0% | 99.8% | 0.2% | 0.0% | 0.0% | 0.0% | 0.0% |
+| 57, second | 1,000 | 0.0% | 14.6% | 14.1% | 24.2% | 47.1% | 0.0% | 0.0% |
+| 64, first | 10,000 | 0.0% | 100.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| 64, second | 2,000 | 0.0% | 10.3% | 10.9% | 29.0% | 49.7% | 0.2% | 0.0% |
+
+**The cache.** Each object between the one that is read and the one that has the member gets a shape of its own with a note. When such a shape is replaced (a property is added or removed, a data property becomes an accessor, the prototype changes), a count of the thread goes up. An entry keeps the object that has the member and the count, so a hit does not walk the prototypes. A hit also compares the object's internal methods, and no entry is made if an object on the way finds names by other means than its shape, as a proxy does, or a typed array for a name like `NaN`.
+
+**The sites.** `servoshell`, release builds of `dev` without a window, on the fork before the change (`73e486c6`) and with it (`330d9b78`), visited in turns on one Linux machine. Processor time of the script thread, in seconds, median; for positions 57 and 64, a check for a human, of its first busy stretch. Two series, one after the other, with the same two builds; the changes are from the medians before rounding:
+
+| Position | 5 visits: before | after | change | 10 visits: before | after | change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 26 | 18.3 | 17.3 | -5.5% | 18.6 | 19.1 | +2.1% |
+| 57 | 25.8 | 24.6 | -4.7% | 26.2 | 26.1 | -0.6% |
+| 64 | 25.0 | 24.4 | -2.4% | 25.8 | 25.4 | -1.6% |
+| 89 | 32.1 | 33.0 | +2.8% | 32.8 | 33.1 | +0.9% |
+
+**The first series looked like a gain on two sites, and the second does not repeat it.** Visits of one build differ by more than 3%, so read a single series of five with care. These times alone cannot show or rule out a gain of 1%, but the count above says more. On 26 about 42,500 of the counted reads are two or more prototypes up, in about 18 s of script time. Even if the cache saved 1 µs on each (assumed, not measured), that is 0.04 s, or 0.2%; on 57 and 64 the reads are far fewer. **So reads of DOM members cannot bring 1% here.** The count has limits: one load of each site, and no writes, no `o[key]` and no plain objects. Instructions were not counted, and the 14 scripts, which have no DOM, were not run with this form. The visits are in [`further-up-visits.tsv`](../measurements/boa-speed/further-up-visits.tsv).
+
+**Correctness.** With `preck-0.22` at `b66d35d5` merged in (`e42dfaef`), the tests of `boa_engine` and `boa_gc` pass and Clippy of `boa_engine` is clean. Test262 with `-O`, run before that merge and the last check on the way (`65996ee6` against `4531a822`), gave the same counts with and without the change: 44,973 passed, 7,128 failed, no panic. There are no tests with objects of the DOM, since the change is not in the browser.
+
 ### Adding a property is cached: small loops up to 3.4 times as fast, no gain on the sites, not merged
 
 Issue 2132, 27 December 2026. In a loop that makes, reads and writes small objects, 28.8% of the time was in adding properties ([weighed-again.md](boa-machine-code/weighed-again.md), section 2). An inline cache for such writes, and object literals that start with their last shape, were written and measured. **None of the target sites 26, 57, 64 and 89 gains the 3% of script time that was set before, so it is not merged.** The fork's branch `topic/added-properties` (`57cf38f0`) keeps it. `cached-additions` (above) was an earlier form of the same idea, measured on other sites.
@@ -1257,6 +1286,65 @@ Issue 2132, 27 December 2026. In a loop that makes, reads and writes small objec
 **When to take it up again:** a page that spends its time in making small objects, or a compiler, for which such an entry is one comparison and one write. Before a merge the branch needs the newest `preck-0.22` and Test262 again.
 
 The files are `added-properties-scripts.tsv` and `added-properties-visits.tsv`.
+
+### Small arrays made by one opcode: loops up to 26% shorter, no gain that shows on the sites, not merged
+
+Issue 2133, 27 December 2026. In a loop that calls through small arrays, 28% of the time was in making and filling them ([weighed-again.md](boa-machine-code/weighed-again.md), section 2). Two changes were written and measured. **Neither reaches the 3% of script time on a target site that the issue asks for, so neither is merged.** The fork keeps them as `topic/small-arrays` (`fa19106e`) and, on top of it, `topic/small-storage` (`e470a119`).
+
+**What one array of two to four elements needs today:** three blocks of memory. The object takes 104 bytes, its `length` 8, its elements 32. If the elements are of different kinds, as in `[1, {}]`, a fourth block of 48 bytes comes when they change from integers to values. The shape is shared by all arrays, and the collector's list takes no block for each object.
+
+- **"Opcode":** a literal of one to four elements, without holes and spreads, is made by one opcode that gets all its elements at once. They take one block of just their size, also when they are mixed. No new `unsafe`.
+- **"Inside":** two named properties are stored in the object itself, which stays 104 bytes large. So `length` needs no block, and neither do the `value` and `done` of an iterator's result. The object of `arguments` has more than two and gains nothing. One new `unsafe impl Trace`, which has had no second review, because it is not merged.
+
+**Small loops** (`small-arrays.js`, 2,000,000 rounds, `entries` 200,000; the last row is `calls` of [`shapes.js`](boa-machine-code/again/shapes.js)): median of nine runs in turns, of five for `calls`; instructions with Callgrind, a tenth of the rounds, start of the engine included. Settings of the release, without the feature `trace`, on the fork at `4531a822`.
+
+| Loop | Before, ms | Opcode | Opcode and inside | Instructions, opcode | Opcode and inside |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `four`: four integers | 418 | -17.0% | -26.3% | -22.0% | -28.7% |
+| `mixed`: an integer and an object | 424 | -13.2% | -21.2% | -17.6% | -24.0% |
+| `pair`: two integers | 348 | +1.4% | -1.7% | -12.3% | -20.2% |
+| `box`: one function | 482 | -0.6% | -4.6% | -7.6% | -12.9% |
+| `entries`: the entries of a `Map` | 1,364 | -0.4% | -4.1% | 0.0% | -3.8% |
+| `argumentsStrict`: reads `arguments` | 689 | -1.9% | -2.0% | 0.0% | +1.8% |
+| `five`: an object with five properties | 935 | +1.4% | +6.3% | 0.0% | +2.7% |
+| `reads`: only reads of properties | 164 | +1.8% | +1.2% | 0.0% | +2.7% |
+| `calls` | 44 | -2.3% | -9.1% | not counted | not counted |
+
+The machine did other work. Times of loops whose instructions stay the same differ by up to 6%, so smaller differences in the times say nothing.
+
+**With both changes, four other loops of `shapes.js` take longer** (medians of five runs): `loop` 37 ms in place of 35 (+5.7%; 37 in each run, against 34 to 35 before), `mixing` 14 in place of 13 (+7.7%), `sha256` 32 in place of 30 (+6.7%) and `steps` 51 in place of 50 (+2.0%). The other two take less: `decode` 67 in place of 69, `objects` 96 in place of 99. With the opcode alone the medians of the first four stay the same. These times are whole milliseconds and the instructions of these loops were not counted, so the cause is open.
+
+**Which sites could gain.** Share of the samples in scripts, from a profile of one visit each. Giving the memory back is not in it:
+
+| Position | Array literals | Arrays of built-ins, `arguments` and results of iterators |
+| --- | ---: | ---: |
+| 26 | 0.1% | 2.2% |
+| 57 | 9.6% | 0.3% |
+| 64 | 10.8% | 0.2% |
+| 89 | 0.5% | 1.9% |
+
+At 26 and 89 the two columns together are 2.3% and 2.4%. Giving the memory back comes on top, so the whole cost may reach 3%. But the changes take away only a part of it: some of the blocks go, the object itself stays. So a gain of 3% is out of reach there in practice, and they were not visited. At 57 and 64 a change has to take away about a third of what the literals cost.
+
+**The two sites in the browser.** 15 visits with each build in turns, `visits.py` of [boa-machine-code/again](boa-machine-code/again/README.md), on a shared machine (Ryzen 7 5800X, 16 threads, Linux, a load of 2 to 10). Processor time of the first human check in seconds. The rule was written before the first visit: kept if the median of the rounds' ratios is 0.97 or less at 57 or 64, and the 90% range of that median ends below 1.
+
+| Position | Build | Median, s | Each round's ratio: median (smallest to largest) | Where that median lies, 90% | Highest private memory, MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 57 | before | 17.9 | | | 598 |
+| 57 | opcode | 17.4 | 1.006 (0.84 to 1.20) | 0.93 to 1.01 | 601 |
+| 57 | opcode and inside | 18.0 | 1.028 (0.71 to 1.24) | 0.96 to 1.04 | 598 |
+| 64 | before | 18.0 | | | 398 |
+| 64 | opcode | 17.4 | 0.975 (0.72 to 1.14) | 0.93 to 1.05 | 400 |
+| 64 | opcode and inside | 18.4 | 1.002 (0.69 to 1.27) | 0.96 to 1.08 | 395 |
+
+- **No gain shows, but the visits are too rough to rule out 3%.** Every range goes from below 0.97 to above 1. No rounds were added after the result was known.
+- The first change may cost a little memory at 57: its peak is 0.6% higher in the middle of the rounds (90%: 0.3 to 1.1%).
+- Why the gain of the loops does not show was not measured.
+
+**Correctness.** The browsers of the visits are built on the fork at `4531a822`. The tests, Test262, the address sanitizer and the mutants ran after `c7ab233d` of `preck-0.22` was merged into both branches. The engine's tests pass with both, and Test262 with the optimiser on gives the same result for each of its 53,578 tests before and after (45,174 passed). The address sanitizer finds nothing in 1,564 tests of the library; one test of deeply nested regular expressions was left out, because it overflows the stack under the sanitizer. With a collection at every allocation 241 of 243 tests of arrays, spreads, iterators and `arguments` pass; the other two did not end within the limit of 15 minutes, with either change. Nine of nine mutants of the first change are caught; the second has had none. Clippy is clean for the first; for the second it named one unused import, which is gone, and was not run again.
+
+**When to take it up again:** a page that makes most of its small arrays from four elements or of mixed kinds, or a quieter way to measure these two sites. The first change stands alone and is the one to begin with. Before a merge the branches need the newest `preck-0.22` and the tests again.
+
+The files are `small-arrays.js`, `small-arrays-scripts.tsv` and `small-arrays-visits.tsv`.
 
 ### Tried and not merged
 

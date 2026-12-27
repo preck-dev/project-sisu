@@ -7,8 +7,8 @@
 //! What a page may make WebAssembly take (`docs/design/boa-swap/milestone-8.md`, section 7).
 //! The numbers are fixed until a content process has a memory budget of its own.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use wasmtime::ResourceLimiter;
 
@@ -82,6 +82,24 @@ pub fn in_use() -> (usize, usize) {
     )
 }
 
+/// The limits that [`met`] has written.
+static WRITTEN: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+
+/// Writes to the log that a page met one of the limits, so that a run over real sites finds
+/// every one, also where the page catches the `RangeError` or only sees -1 from `memory.grow`
+/// (issue #2120). `what` names the limit, never anything of the page.
+///
+/// An error, because a content process of a release build logs nothing below that. Each limit
+/// is written once per process: a page can meet one in a loop, and every line is also a
+/// message to the constellation.
+pub(super) fn met(what: &'static str) {
+    let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if !written.contains(&what) {
+        written.push(what);
+        log::error!("WebAssembly limit: {what}");
+    }
+}
+
 /// Adds `more` to `used` if the sum stays within `limit`.
 #[expect(
     clippy::incompatible_msrv,
@@ -101,6 +119,8 @@ impl Limits {
         let fits = self.taken.instances < INSTANCES && self.take_objects(memories, tables, 0);
         if fits {
             self.taken.instances += 1;
+        } else if self.taken.instances >= INSTANCES {
+            met("instances of a realm");
         }
         fits
     }
@@ -117,6 +137,8 @@ impl Limits {
             self.taken.tables += tables;
             self.taken.globals += globals;
             self.taken.memories += memories;
+        } else {
+            met("memories, tables or globals");
         }
         fits
     }
@@ -151,12 +173,17 @@ impl ResourceLimiter for Limits {
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
         let more = desired.saturating_sub(current);
-        let fits = maximum.is_none_or(|maximum| desired <= maximum) &&
-            self.taken.memory.saturating_add(more) <= REALM_MEMORY &&
+        // Over the maximum that the module or script named is no limit of ours.
+        if maximum.is_some_and(|maximum| desired > maximum) {
+            return Ok(false);
+        }
+        let fits = self.taken.memory.saturating_add(more) <= REALM_MEMORY &&
             take(&MEMORY_IN_USE, more, PROCESS_MEMORY);
         if fits {
             self.taken.memory += more;
             self.growing = more;
+        } else {
+            met("bytes of memory");
         }
         Ok(fits)
     }
@@ -179,10 +206,14 @@ impl ResourceLimiter for Limits {
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
         let more = desired.saturating_sub(current);
-        let fits = maximum.is_none_or(|maximum| desired <= maximum) &&
-            self.taken.table_elements.saturating_add(more) <= TABLE_ELEMENTS;
+        if maximum.is_some_and(|maximum| desired > maximum) {
+            return Ok(false);
+        }
+        let fits = self.taken.table_elements.saturating_add(more) <= TABLE_ELEMENTS;
         if fits {
             self.taken.table_elements += more;
+        } else {
+            met("elements of tables");
         }
         Ok(fits)
     }

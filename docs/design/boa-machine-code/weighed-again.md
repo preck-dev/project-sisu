@@ -86,7 +86,7 @@ What the profiles of these loops name, each a topic of its own in the fork:
 
 1. **Adding a property to an object is not cached.** The inline cache of `o.x = v` only knows properties that the object has. In `objects`, where each constructor adds two, 29 % of the time is in that opcode, most of it on the slow way with its look-ups in tables. Tried since in [#2132](https://github.com/preck-dev/project-sisu/issues/2132): `objects` takes 48 ms in place of 65, the four sites gain nothing that shows, so it is not merged ([boa-speed.md](../boa-speed.md), section 5).
 2. **Methods of a text** (`charCodeAt`, `fromCharCode`) and **calls:** [#2099](https://github.com/preck-dev/project-sisu/issues/2099) has both.
-3. **Short-lived small arrays:** making and filling them is 28 % of `calls`. Young collections are 14 % of the loop. No issue has this yet.
+3. **Short-lived small arrays:** making and filling them is 28 % of `calls`. Young collections are 14 % of the loop. Tried since in [#2133](https://github.com/preck-dev/project-sisu/issues/2133): `calls` takes 9 % less time, positions 57 and 64 show no gain, so it is not merged ([boa-speed.md](../boa-speed.md), section 5).
 4. **Writes to elements of an array,** at 89: [#2101](https://github.com/preck-dev/project-sisu/issues/2101).
 
 How much of V8's lead Boa can reach is not known. V8's interpreter does not count references, moves young objects instead of freeing them one by one, and has most built-ins in the same generated code; Boa would keep its own ways there. Half of the way to V8 would be about 13 s at 57, in place of 17.
