@@ -52,7 +52,29 @@ The scheduled job uses `--state`. The file holds what has been reported; delete 
 
 1. Read what the fault is and whether a page can reach the code in a published build. The report sorts by names and versions; it does not know what we build. Our WebRender, for one, is built without `swgl`.
 2. If it counts for the goal, open an issue that names the day the clock started, and go on with [a single fix between merges](decisions/0001-servo-fork-layout.md#a-single-fix-between-merges) or a new pin, and then a [release](releasing.md).
-3. If it does not, say why in one line where the report is kept. It is not reported again.
+3. If it does not, say why in one line where the report is kept. It is not reported again. A patch release of Wasmtime is taken all the same (next section).
+
+### A patch release of Wasmtime
+
+Issue [#2123](https://github.com/preck-dev/project-sisu/issues/2123). The builds on Boa run `WebAssembly` on Pulley, Wasmtime's interpreter. Pulley is a tier 2 target there, so a fault in it [need not get an advisory](decisions/0003-boa-and-wasmtime.md#pulley-is-tier-2-and-wasmtimes-security-promise-is-for-tier-1). The check still reports the new release, by its version. **We take every patch release of the line that we pin (48 now), with or without an advisory, and none waits for the monthly merge of Servo.**
+
+**Who reads it:** the maintainer who merges Servo, or whoever stands in for them, within a day of the release. They read the release notes and also what changed in the code. The notes are not enough: those of 48.0.0 to 48.0.12 never name Pulley, and 48.0.11 changed Cranelift's back end for it.
+
+```sh
+git clone --bare --filter=blob:none https://github.com/bytecodealliance/wasmtime.git
+git -C wasmtime.git diff v48.0.11 v48.0.12 -- pulley cranelift/codegen crates/cranelift crates/environ crates/wasmtime/src
+```
+
+**How fast,** counted from the day the release is published:
+
+| What the release mends | The pin is moved on `dev` | Our release |
+| --- | --- | --- |
+| A fault in Pulley, in Cranelift's back end for it, or in another part of Wasmtime that a page's module can reach in the builds on Boa | Within 2 days | Within 3 days, the goal above, if a published build runs `WebAssembly` on Wasmtime. Otherwise with the next release |
+| Anything else (WASI, the component model, Winch, other processors) | Within 7 days | With the next release |
+
+- **Nobody else rates a fault in Pulley for us,** so it counts as one of high impact unless the reader can say why it is not. When in doubt, the first row holds.
+- **An advisory never makes it slower.** If the `Dependencies` check is red because of one, the move comes before other work.
+- **The move is a pull request of its own,** as [decision record 0003, section 4](decisions/0003-boa-and-wasmtime.md#4-who-may-move-a-pin-and-how) says. Its text says what was read, which row holds and why.
 
 ### What it does not see
 
