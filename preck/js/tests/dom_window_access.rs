@@ -16,7 +16,8 @@ use std::ptr::NonNull;
 
 use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::prelude::{Finalize, Trace};
-use boa_engine::{Context, JsNativeError, JsResult, Source};
+use boa_engine::property::Attribute;
+use boa_engine::{Context, JsNativeError, JsResult, Source, js_string};
 use js::context::JSContext;
 use js::dom::proxy::{self, ProxyOperations};
 use js::dom::{
@@ -138,6 +139,7 @@ fn another_realm_is_refused_a_window_and_a_location_and_nothing_else() {
         let engine = JSEngine::init().expect("the engine starts once in a process");
         let mut runtime = Runtime::new(engine.handle());
         let cx = runtime.cx();
+        a_place_that_has_seen_other_objects_asks_the_window(cx);
         let asked = new_window(cx);
         let asking = new_window(cx);
 
@@ -230,4 +232,103 @@ fn another_realm_is_refused_a_window_and_a_location_and_nothing_else() {
         Some(0),
         "the test leaves a wrapper alive"
     );
+}
+
+/// The engine keeps what a place in a script finds by the shape of the object. Neither an ordinary object nor the
+/// page's own window that a place has seen answers there for a window or a `Location` that the page may not reach
+/// (issue #2139). (Part of the test above: the engine starts once in a process.)
+fn a_place_that_has_seen_other_objects_asks_the_window(cx: &mut JSContext) {
+    let asked = new_window(cx);
+    let asking = new_window(cx);
+    let (window, location) = in_realm(cx, &asked, |cx| {
+        let context = js::interop::context(cx);
+        let prototype = ObjectInitializer::new(context).build();
+        set_world_prototype(context, LOCATION_ID, &prototype);
+        create_window_checked_handler(context, LOCATION_ID, &[]);
+        let location = wrap_object(&*thing(LOCATION_ID), context);
+        eval(cx, "globalThis.x = 'theirs'; ({})");
+        (eval(cx, "this"), location)
+    });
+    in_realm(cx, &asking, |cx| {
+        let context = js::interop::context(cx);
+        for (name, object) in [("other", window), ("place", location)] {
+            context
+                .register_global_property(js_string!(name), object, Attribute::all())
+                .expect("the name is free");
+        }
+        let seen = eval(
+            cx,
+            "Object.defineProperty(Object.prototype, 'y', { get() { return 1; }, set(v) {}, configurable: true });
+             const uses = [
+                 'o.x', 'o.y', 'o.toString', 'o.toString()', 'o.x = 1', 'o.y = 1', '\"x\" in o', 'delete o.x',
+             ];
+             const before = {
+                 empty: () => ({}),
+                 ordinary: () => ({ x: 1 }),
+                 none: () => Object.create(null),
+                 both: () => ({ __proto__: null, x: 1 }),
+                 own: () => { globalThis.x = 'ours'; return globalThis; },
+             };
+             const refused = (use, o) => { try { use(o); return false; } catch (e) { return true; } };
+             const wrong = [];
+             let count = 0;
+             for (const use of uses)
+                 for (const [kind, make] of Object.entries(before))
+                     for (const [name, o] of [['window', other], ['Location', place]]) {
+                         // A place of its own for each.
+                         const f = new Function('o', `return ${use};`);
+                         for (let i = 0; i < 3; i++) refused(f, make());
+                         for (let i = 0; i < 2; i++) {
+                             count++;
+                             if (!refused(f, o)) wrong.push(`${use} of the ${name} after ${kind}`);
+                         }
+                         // And the page's own objects are answered afterwards.
+                         if (kind === 'own' && use === 'o.x' && f(make()) !== 'ours') wrong.push('the own window');
+                     }
+             ({ wrong: count + wrong.join() })",
+        );
+        let context = js::interop::context(cx);
+        let wrong = seen
+            .get(js_string!("wrong"), context)
+            .expect("an ordinary property");
+        assert_eq!(wrong.display().to_string(), "\"160\"");
+    });
+
+    // The same object can be reached at first and not later: a window's proxy stays when the window goes to another
+    // origin. A place that was answered before is refused then.
+    set_window_access_check(yes_to_a_window_that_is_there);
+    in_realm(cx, &asking, |cx| {
+        let answered = eval(
+            cx,
+            "globalThis.places = [];
+             for (const use of ['o.x', 'o.x = \"new\"', 'Object.create(o).x', '\"x\" in o'])
+                 for (const [name, o] of [['window', other], ['Location', place]])
+                     places.push({ what: `${use} of the ${name}`, o, f: new Function('o', `return ${use};`) });
+             const first = other.x;
+             for (const { f, o } of places) for (let i = 0; i < 3; i++) f(o);
+             ({ all: [first, other.x, places.length].join() })",
+        );
+        let context = js::interop::context(cx);
+        let all = answered
+            .get(js_string!("all"), context)
+            .expect("an ordinary property");
+        assert_eq!(all.display().to_string(), "\"theirs,new,8\"");
+    });
+    set_window_access_check(no_to_every_window);
+    in_realm(cx, &asking, |cx| {
+        let seen = eval(
+            cx,
+            "const kept = places.filter(({ f, o }) => { try { f(o); return true; } catch (e) { return false; } });
+             ({ kept: kept.map(place => place.what).join() })",
+        );
+        let context = js::interop::context(cx);
+        let kept = seen
+            .get(js_string!("kept"), context)
+            .expect("an ordinary property");
+        assert_eq!(kept.display().to_string(), "\"\"");
+    });
+}
+
+fn no_to_every_window(_: &mut Context, _: Option<&JsObject>) -> JsResult<()> {
+    Err(JsNativeError::typ().into())
 }

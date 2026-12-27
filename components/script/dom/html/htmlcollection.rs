@@ -16,7 +16,6 @@ use stylo_atoms::Atom;
 
 use crate::dom::bindings::codegen::Bindings::HTMLCollectionBinding::HTMLCollectionMethods;
 use crate::dom::bindings::domname::namespace_from_domstring;
-use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::bindings::trace::JSTraceable;
@@ -48,6 +47,8 @@ enum CollectionKind {
     Filter(Box<dyn CollectionFilter>),
     /// Provide elements directly via a custom iterator.
     Source(Box<dyn CollectionSource>),
+    /// The element children of the root node, which are found from sibling to sibling.
+    Children,
 }
 
 /// An optional `u32`, using `u32::MAX` to represent None.  It would be nicer
@@ -363,9 +364,14 @@ impl HTMLCollection {
         window: &Window,
         root: &Node,
     ) -> DomRoot<HTMLCollection> {
-        HTMLCollection::new_with_filter_fn(cx, window, root, |element, root| {
-            root.is_parent_of(element.upcast())
-        })
+        reflect_dom_object(
+            cx,
+            Box::new(Self::new_inherited_with_kind(
+                root,
+                CollectionKind::Children,
+            )),
+            window,
+        )
     }
 
     /// Iterate forwards from a node, filtering by a [`CollectionFilter`].
@@ -408,6 +414,52 @@ impl HTMLCollection {
                 Box::new(self.filter_iter_after(no_gc, &self.root, filter.as_ref()))
             },
             CollectionKind::Source(source) => source.iter(no_gc, &self.root),
+            CollectionKind::Children => Box::new(self.root.child_elements_unrooted(no_gc)),
+        }
+    }
+
+    /// The elements of the collection after `cursor`, in order. `None` if they cannot be found from there.
+    fn elements_after<'b>(
+        &'b self,
+        no_gc: &'b NoGC,
+        cursor: &'b Node,
+    ) -> Option<Box<dyn Iterator<Item = UnrootedDom<'b, Element>> + 'b>> {
+        match &self.kind {
+            CollectionKind::Filter(filter) => Some(Box::new(self.filter_iter_after(
+                no_gc,
+                cursor,
+                filter.as_ref(),
+            ))),
+            CollectionKind::Source(_) => None,
+            CollectionKind::Children => Some(Box::new(
+                cursor
+                    .inclusively_following_siblings_unrooted(no_gc)
+                    .skip(1)
+                    .filter_map(UnrootedDom::downcast),
+            )),
+        }
+    }
+
+    /// The elements of the collection before `cursor`, from the last to the first. `None` if they cannot be found
+    /// from there.
+    fn elements_before<'b>(
+        &'b self,
+        no_gc: &'b NoGC,
+        cursor: &'b Node,
+    ) -> Option<Box<dyn Iterator<Item = UnrootedDom<'b, Element>> + 'b>> {
+        match &self.kind {
+            CollectionKind::Filter(filter) => Some(Box::new(self.filter_iter_before(
+                no_gc,
+                cursor,
+                filter.as_ref(),
+            ))),
+            CollectionKind::Source(_) => None,
+            CollectionKind::Children => Some(Box::new(
+                cursor
+                    .inclusively_preceding_siblings_unrooted(no_gc)
+                    .skip(1)
+                    .filter_map(UnrootedDom::downcast),
+            )),
         }
     }
 
@@ -444,34 +496,37 @@ impl HTMLCollectionMethods<crate::DomTypeHolder> for HTMLCollection {
                     return Some(element.as_rooted());
                 }
 
-                // Cursor-relative traversal is only possible for filter-based
-                // collections, where elements follow tree order.
-                if let CollectionKind::Filter(ref filter) = self.kind {
-                    let node: UnrootedDom<'_, Node> = UnrootedDom::upcast(element);
-                    return if cached_index < index {
-                        // Iterate forwards from the cursor.
-                        let offset = index - (cached_index + 1);
-                        self.set_cached_cursor(
-                            index,
-                            self.filter_iter_after(cx.no_gc(), &node, filter.as_ref())
-                                .nth(offset as usize)
-                                .map(|node| node.as_rooted()),
-                        )
-                    } else {
-                        // Iterate backwards from the cursor.
-                        let offset = cached_index - (index + 1);
-                        self.set_cached_cursor(
-                            index,
-                            self.filter_iter_before(cx.no_gc(), &node, filter.as_ref())
-                                .nth(offset as usize)
-                                .map(|node| node.as_rooted()),
-                        )
-                    };
+                let node: UnrootedDom<'_, Node> = UnrootedDom::upcast(element);
+                let (from_cursor, offset) = if cached_index < index {
+                    // Iterate forwards from the cursor.
+                    (
+                        self.elements_after(cx.no_gc(), &node),
+                        index - (cached_index + 1),
+                    )
+                } else if !matches!(self.kind, CollectionKind::Children) ||
+                    cached_index - index <= index
+                {
+                    // Iterate backwards from the cursor. A filter always does: many nodes that do not match may
+                    // lie before its first element, so the index does not say how far the beginning is.
+                    (
+                        self.elements_before(cx.no_gc(), &node),
+                        cached_index - (index + 1),
+                    )
+                } else {
+                    // The first child is nearer: a loop that starts again asks for it with the cursor at the
+                    // last one.
+                    (None, 0)
+                };
+                if let Some(mut elements) = from_cursor {
+                    return self.set_cached_cursor(
+                        index,
+                        elements.nth(offset as usize).map(|node| node.as_rooted()),
+                    );
                 }
             }
         }
 
-        // Cache miss or source-based collection: iterate from the beginning.
+        // Cache miss, source-based collection or a child nearer to the first one: iterate from the beginning.
         self.set_cached_cursor(
             index,
             self.elements_iter(cx.no_gc())

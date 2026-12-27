@@ -342,7 +342,13 @@ jobs:
           if ($gst.Count -gt 0) { throw "The zip holds files of GStreamer or FFmpeg, which a published build must not (issue #269): $(($gst | ForEach-Object { $_.Name }) -join ', ')" }
           "{0} files in the zip" -f (Get-ChildItem $unzipped -Recurse -File).Count
 
+          $python = (Get-Command python).Source
           $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          # Issue #2131: a release built on Boa has no `WebAssembly` unless its content processes are on and locked down.
+          if (Select-String -Path preck\shell\Cargo.toml -Pattern '^default = .*"boa"') {
+            & $python tests\boa\wasm-release\run.py "$unzipped\preck-shell.exe" absent
+            if ($LASTEXITCODE -ne 0) { throw 'the release built on Boa has WebAssembly, or the check could not be made' }
+          }
           # The program that goes out calls itself by the number of the tag, and by nothing more.
           $said = Join-Path $work 'version.txt'
           $v = Start-Process -FilePath "$unzipped\preck-shell.exe" -ArgumentList '--version' -WorkingDirectory $work -PassThru -NoNewWindow -RedirectStandardOutput $said
