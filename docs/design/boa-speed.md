@@ -1218,6 +1218,46 @@ At 64 the steady picture comes after 18.5 s (14.1 to 21.3) in place of 24.2 (22.
 
 Every visit is in [`human-check-visits-2.tsv`](../measurements/boa-speed/human-check-visits-2.tsv).
 
+### Adding a property is cached: small loops up to 3.6 times as fast, no gain on the sites, not merged
+
+Issue 2132, 27 December 2026. In a loop that makes, reads and writes small objects, 28.8% of the time was in adding properties ([weighed-again.md](boa-machine-code/weighed-again.md), section 2). An inline cache for such writes, and object literals that start with their last shape, were written and measured. **None of the target sites 26, 57, 64 and 89 gains the 3% of script time that was set before, so it is not merged.** The fork's branch `topic/added-properties` (`57cf38f0`) keeps it. `cached-additions` (above) was an earlier form of the same idea, measured on other sites.
+
+**What it does.** An entry leads from the shape before the write to the shape after it. It is made only if no object further up can have a say (a setter, a read-only property, a proxy, an object of the browser that answers for itself). When an object that serves as a prototype changes, the objects further up are looked at again. Whether the object may be extended is asked at each write. A literal with fixed names takes its last shape at once and only fills in the values.
+
+**Small scripts**, 100,000 rounds each, `once` 5,000 (`added-properties.py` writes them): median of seven runs in turns on a runner of GitHub, and one run counted with Callgrind. Built with the settings of the release and without the feature `trace`; the fork at `4531a822` against `dfab2bdb`, a first form of the branch.
+
+| Script | Before, ms | After, ms | Before, million instructions | After |
+| --- | ---: | ---: | ---: | ---: |
+| `literal10`: a literal with ten names | 55 | 16 | 1,001 | 296 |
+| `constructor8`: a constructor that sets eight | 112 | 44 | 1,936 | 828 |
+| `changing`: the prototype gets a new property each round | 217 | 95 | 3,270 | 1,689 |
+| `literals`: a literal with four names | 28 | 13 | 486 | 221 |
+| `objects`: the loop named above | 65 | 48 | 1,119 | 847 |
+| `ownwrites`: only writes to properties that are there | 8 | 5 | 172 | 126 |
+| `manykinds`: more shapes than a place has entries for | 41 | 38 | 692 | 613 |
+| `ownparent`: each object has a prototype of its own | 172 | 168 | 1,991 | 1,933 |
+| `once`: literals that run once | 43 | 43 | 431 | 424 |
+
+**The four sites in the browser.** Eight visits with each build in turns, loading only, `visits.py` of [boa-machine-code/again](boa-machine-code/again/README.md), on a shared machine (Ryzen 7 5800X, 16 threads, Linux). Processor time of the script threads and workers in seconds; the fork at `4531a822` against `93c63722`:
+
+| Position | Before, median | After, median | After / before | Each round's ratio: median (smallest to largest) | Where that median lies, 95% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 26 | 15.66 | 15.83 | 1.010 | 1.033 (0.93 to 1.29) | 1.00 to 1.16 |
+| 57 | 43.26 | 43.61 | 1.008 | 1.006 (0.94 to 1.13) | 0.95 to 1.09 |
+| 64 | 24.22 | 24.49 | 1.011 | 1.053 (0.89 to 1.25) | 0.96 to 1.11 |
+| 89 (six rounds) | 27.60 | 27.95 | 1.012 | 0.995 (0.93 to 1.08) | 0.96 to 1.04 |
+
+- **No site shows a gain, but the visits are too rough to rule out 3% on 57, 64 and 89.** The last column draws the rounds again 20,000 times. On 26 a gain of 3% lies outside it, and the rounds lean towards a small loss.
+- Position 89 is without its first two rounds: the page did not start its check there, with either build (5.1 to 5.2 s). With them its medians are 26.36 and 27.18 s.
+- The later build also has the mend for proxies (issue 2139), which is merged on its own. The two cannot be told apart here.
+- Why so little: not measured. The additions on these four sites were not counted. On positions 12, 13 and 23 they were, and the estimate was 0.75% (above).
+
+**Correctness.** The engine's tests, Clippy and all 21 mutants (each check taken out in turn makes a test fail) are clean on `57cf38f0`. Of 1,000 random programs run on `a90f64a3`, an earlier commit of the branch, all give V8's values, apart from how deep an endless recursion goes. Test262 with the optimiser on passed the same 44,973 tests before and after, on `93c63722`; it was not run again after the last merges. **The random programs also found a wrong value that the engine had before:** a proxy shared the shape of `{}`, so an inline cache answered for it without asking its handler. That is mended and merged (fork pull request 185).
+
+**When to take it up again:** a page that spends its time in making small objects, or a compiler, for which such an entry is one comparison and one write. Before a merge the branch needs the newest `preck-0.22` and Test262 again.
+
+The files are `added-properties-scripts.tsv` and `added-properties-visits.tsv`.
+
 ### Tried and not merged
 
 - **`further-prototypes`: no gain that shows.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. It was measured on positions 12, 13 and 23, three rounds with the old and the new build in turn. The load took 71.6 s of the script threads before and 59.6 s after, 17 % less, and less in each round (23.5, 23.9 and 24.2 s before; 20.4, 18.8 and 20.5 s after); the interpreter's part went from 42.2 to 32.8 s. **But the new build had three changes**, `typed-elements` and a first form of `text-search` too, and this comparison cannot tell them apart. Visits differ much as well: position 13 took 4.5 to 8.2 s with the old build alone. The reads that no cache answers, which this change is about, went from 5.1 to 4.5 s, less than 1 % of the load; the estimate was a few percent. So a gain of its own is not shown, and not ruled out. **Measured alone since (the section before this one): no round showed more than 2% less until loaded, so the 17% were not this change's.** The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
