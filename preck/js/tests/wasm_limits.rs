@@ -174,6 +174,48 @@ fn a_start_function_whose_import_throws_keeps_the_instance() {
     assert_eq!(wasm::in_use(), before);
 }
 
+/// Wasm's own `throw` takes room in the heap of references too.
+#[test]
+fn a_start_function_that_fills_the_heap_of_references_keeps_the_instance() {
+    let _alone = ALONE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let before = wasm::in_use();
+    let mut context = context();
+    const V128: u8 = 0x7b;
+    // The function 0 throws the tag with 1,000 zeros: `v128.const 0` each, then `throw 0`.
+    let mut throws = [[0xfd, 0x0c].as_slice(), &[0; 16]].concat().repeat(1_000);
+    throws.extend([0x08, 0]);
+    // The function 1 keeps what it catches on its stack while it calls itself:
+    // `block (result exnref) try_table (catch_all_ref 0) call 0 end unreachable end
+    // call 1 throw_ref`.
+    let keeps = [
+        0x02, 0x69, 0x1f, 0x40, 1, 0x03, 0, 0x10, 0, 0x0b, 0x00, 0x0b, 0x10, 1, 0x0a,
+    ];
+    let module = Builder::default()
+        .tag(&[V128; 1_000])
+        .function("throws", &[], &[], &throws)
+        .function("keeps", &[], &[], &keeps)
+        .memory(1_024)
+        .start(1);
+    declare(&mut context, "M", &module);
+    assert_eq!(
+        eval(
+            &mut context,
+            "try { instantiate(M); 'none' } catch (e) { e.name + ': ' + e.message }"
+        ),
+        "RangeError: too many references to values of script"
+    );
+    // The store keeps the instance until it goes, and with it the memory.
+    let kept = wasm::in_use();
+    assert!(kept.0 >= before.0 + (64 << 20), "{kept:?}");
+    assert_eq!(kept.1, before.1 + 1);
+
+    drop(context);
+    boa_gc::force_collect();
+    assert_eq!(wasm::in_use(), before);
+}
+
 /// The shapes that take too much are refused, with a module that is small beside the cap, and
 /// the ordinary ones are not. What each takes is measured in `wasm_compile_time.rs`.
 #[test]

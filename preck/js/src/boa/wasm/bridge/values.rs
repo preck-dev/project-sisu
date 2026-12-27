@@ -205,9 +205,10 @@ pub(super) fn to_crossing(
 
 /// The error of a reference that the heap of references has no room for.
 pub(super) fn no_room(error: &wasmtime::Error) -> Option<boa_engine::JsError> {
-    error
-        .is::<wasmtime::GcHeapOutOfMemory<Held>>()
-        .then(|| range_error("too many references to values of script"))
+    // With a value of script to hold, or with none: Wasm's own `throw`.
+    (error.is::<wasmtime::GcHeapOutOfMemory<Held>>() ||
+        error.is::<wasmtime::GcHeapOutOfMemory<()>>())
+    .then(|| range_error("too many references to values of script"))
 }
 
 #[cfg(test)]

@@ -262,6 +262,19 @@ fn a_start_function_may_throw() {
 }
 
 #[test]
+fn a_tag_has_at_most_a_thousand_values() {
+    let mut context = with_functions();
+    assert_eq!(
+        eval(
+            &mut context,
+            "tag(...Array(1000).fill('i32'));
+             caught(() => tag(...Array(1001).fill('i32'))).name"
+        ),
+        "TypeError"
+    );
+}
+
+#[test]
 fn a_tag_of_another_type_does_not_link() {
     let mut context = with_functions();
     declare(&mut context, "M", &catching());

@@ -34,6 +34,10 @@ use crate::boa::wasm::{ValueKind, engine};
 /// catch any number of them.
 const CARRIED: usize = 16;
 
+/// The values that a tag of script's may have, as many as a type of a module's may. Each tag
+/// stays in the store.
+const TAG_PARAMETERS: usize = 1_000;
+
 /// What an exception object of script's stands for.
 #[derive(Trace, Finalize, JsData)]
 struct Exception {
@@ -105,7 +109,8 @@ pub fn js_tag(cx: &mut JSContext) -> Result<*mut JSObject, ()> {
 /// `new WebAssembly.Tag`: a handle.
 ///
 /// # Errors
-/// A `RangeError` if the realm has too many objects in its store.
+/// A `TypeError` for more than 1,000 values, a `RangeError` if the realm has too many objects
+/// in its store.
 #[expect(
     clippy::result_unit_err,
     reason = "the exception is pending on the context"
@@ -113,6 +118,9 @@ pub fn js_tag(cx: &mut JSContext) -> Result<*mut JSObject, ()> {
 pub fn tag_new(cx: &mut JSContext, parameters: &[ValueKind]) -> Result<*mut JSObject, ()> {
     let context = cx.boa_context();
     let made = (|| {
+        if parameters.len() > TAG_PARAMETERS {
+            return Err(type_error("a tag has at most 1,000 values"));
+        }
         let parameters: Vec<ValType> = parameters
             .iter()
             .map(|kind| match kind {

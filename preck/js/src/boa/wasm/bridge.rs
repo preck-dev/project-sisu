@@ -51,9 +51,9 @@ pub use exceptions::{
 };
 pub use objects::*;
 use wasmtime::{
-    AsContext, AsContextMut, Caller, Extern, ExternType, Func, FuncType, GlobalType, HeapType,
-    Instance, Mutability, RootScope, Store, StoreContextMut, ThrownException, Trap, UpdateDeadline,
-    Val, ValType,
+    AsContext, AsContextMut, Caller, Extern, ExternType, Func, FuncType, GcHeapOutOfMemory,
+    GlobalType, HeapType, Instance, Mutability, RootScope, Store, StoreContextMut, ThrownException,
+    Trap, UpdateDeadline, Val, ValType,
 };
 
 use self::objects::{Buffer, Item, type_error};
@@ -905,10 +905,13 @@ pub(super) fn instantiate(
             return Ok(None);
         }
         match Instance::new(&mut store, &module.inner, &externs) {
+            // These end a start function that ran, and the store keeps its instance. The last
+            // is a `throw` of Wasm's own that the heap of references had no room for.
             Err(error)
                 if !error.is::<Trap>() &&
                     !error.is::<Thrown>() &&
-                    !error.is::<ThrownException>() =>
+                    !error.is::<ThrownException>() &&
+                    !error.is::<GcHeapOutOfMemory<()>>() =>
             {
                 store.data_mut().give_back(before);
                 refused = Some(format!("{error:#}"));
