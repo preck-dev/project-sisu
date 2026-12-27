@@ -246,8 +246,39 @@ So about 2 to 5 times; position 42, with the shortest pauses, differs. All of Sp
 | --- | --- | --- |
 | The collector | both systems | **Boa collects far more often than SpiderMonkey, and for longer;** it marks and sweeps the whole heap in one stop. [#1942](https://github.com/preck-dev/project-sisu/issues/1942) makes most collections small, but not the whole one. [#2013](https://github.com/preck-dev/project-sisu/issues/2013) |
 | Loading | positions 13, 19, 41, 50; with content processes also 1 (Linux); 7 (Windows, one process, two of three rounds) | Positions 13 and 50 spend their scripts' time in the interpreter, the collector and the parser ([`boa-speed.md`](../boa-speed.md), "Real pages in the browser"); the search in a text that held up position 50 is mended in a newer Boa than was measured. For 1, 7, 19 and 41 **the cause is not known**. [#2014](https://github.com/preck-dev/project-sisu/issues/2014) |
-| The page's menu button, the wheel, a tab | position 43 (menu 6 to 10 times as long) | **Not known.** A later visit from another machine did not show it: the menu took 18 to 40 ms in both builds, two visits each. A lead, not proven: Boa collects 143 to 187 times there and 21 to 42 times at the other sites, with pauses up to 457 ms. [#2015](https://github.com/preck-dev/project-sisu/issues/2015) |
-| The window's own menu | Windows: positions 43 (40 against 25 ms, one process) and 17 (23 against 14 ms, with content processes) | **Not known.** Both are a frame or two. [#2015](https://github.com/preck-dev/project-sisu/issues/2015) |
+| The page's menu button, the wheel, a tab | position 43 (menu 6 to 10 times as long) | **Boa's script threads have no time to spare** while the page is in its heavier state, so a press waits behind the page's scripts and Boa's collections ([below](#the-menu-at-position-43)). Running and compiling scripts: [#561](https://github.com/preck-dev/project-sisu/issues/561). The collector: [#2013](https://github.com/preck-dev/project-sisu/issues/2013), [#1942](https://github.com/preck-dev/project-sisu/issues/1942) |
+| The window's own menu | Windows: positions 43 (40 against 25 ms, one process) and 17 (23 against 14 ms, with content processes) | Both are a frame or two. Position 43 showed it again in ten later visits (42 against 26 ms). **The cause is not known**, and position 17 was not visited again |
+
+### The menu at position 43
+
+27 December 2026, the two Linux and the two Windows builds measured above, on GitHub's machines. The site is live, and it was met in two states.
+
+**When it happens.** It goes with the state of the page, not with the machine's system: in the heavier state Boa collects about 140 to 180 times in a visit, in the lighter one 26 or 27 times. Ten visits with each build in each state, medians of a visit's ten presses:
+
+| State, system, processes | Menu, SpiderMonkey | Menu, Boa | Boa's collections in a visit |
+| --- | ---: | ---: | ---: |
+| heavier, Windows, one ([run](https://github.com/preck-dev/project-sisu/actions/runs/52013901513)) | 136 ms | 1,325 ms | 158 |
+| heavier, Windows, content processes (same run) | 189 ms | 1,383 ms | 150 |
+| lighter, Linux, one ([run](https://github.com/preck-dev/project-sisu/actions/runs/52011441106)) | 62 ms | 62 ms | 26 |
+
+In the heavier state on Windows, a step of the wheel also took longer on Boa (about 207 ms against 84 and 91), and a tab did not (about the same). Linux met the heavier state too, with fewer visits: the menu took about 390 to 450 ms on Boa and 60 to 70 ms on SpiderMonkey.
+
+**Where the time goes.** Three profiled visits with each build on Linux in the heavier state ([run](https://github.com/preck-dev/project-sisu/actions/runs/52029319995)), all script threads of a visit, seconds of processor time, means. `perf` gets no stacks out of these builds, so a sample counts by the function it was in; the whole visit is counted, not the presses alone.
+
+| What | SpiderMonkey | Boa |
+| --- | ---: | ---: |
+| running scripts (for SpiderMonkey with its parser and its compiled code) | 2.8 | 5.9 |
+| parsing and compiling (Boa) | | 1.0 |
+| the collector | 0.2 | 3.6 |
+| `malloc`, `free` and copies in the C library, not told apart by who asked | 0.5 | 3.0 |
+| the engine's own script code | 1.4 | 2.4 |
+| style and layout | 1.5 | 1.5 |
+| the rest | 1.3 | 1.5 |
+| **all** | **7.7** | **19.0** |
+
+The menu is pressed at the end of a visit. In the six seconds before the last one of each visit, Boa's script threads were busy 88 to 113% of every second (more than 100%: more than one thread); SpiderMonkey's were mostly below half. Boa's collections themselves, timed in the same visits, stopped the page for 7.1 to 7.6 s in all, the longest for 280 to 340 ms (under the profiler; without it 5.3 to 6.6 s in other visits). So a mended collector alone would not close the gap: without all of its samples Boa would still use about twice SpiderMonkey's processor time.
+
+Not measured: a profile on Windows, a profile of the wheel, and which code asks for the memory.
 
 ### How to repeat it
 
