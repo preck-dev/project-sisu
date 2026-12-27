@@ -14,7 +14,7 @@
 **In short.**
 
 - **Recommendation: no compiler before the switch to Boa. First the interpreter; after the switch, decide again.** The gate for the switch does not need a compiler: its two lines on speed compare with SpiderMonkey *without* its compilers, and are met ([gate.md](../boa-swap/gate.md), lines 4 and 5).
-- **On these sites a compiler would be worth more than the note said: about 1.5 to 2.2 times** for a simple one on Boa as it is, against 1.2 to 1.3 on a first visit to all heavy sites. Here nearly all the time is running.
+- **On these sites a compiler would be worth more than the note said: about 1.5 to 1.7 times** for a simple one on Boa as it is, against 1.2 to 1.3 on a first visit to all heavy sites, reckoned the same way. Here nearly all the time is running.
 - **But the interpreter can still win as much, and needs no new process and no new permission.** V8 with every compiler off makes no machine code at run time, and needs half of Boa's time at one of these sites and a third at another.
 - **Machine code of the usual libraries, made with the browser, is not worth it.** The human check has new text at every visit, and the shared library that runs most had 0.2 % of its functions' text left after four days.
 - **If a compiler comes, it is the small one in a process of its own,** as the note designed it. The ban on new machine code stays on in the content process, but the compiler becomes a part of what the ban rests on.
@@ -25,7 +25,7 @@
 
 SpiderMonkey and V8 can switch their compilers off one at a time. That shows what each step is worth on the real scripts, without building anything. Seconds of processor time of the page's script thread, median (lowest to highest), the engines in turn on one shared machine (AMD Ryzen 7 5800X, 16 threads, a load of 2 to 14). Five visits each at 57, 64 and 26:
 
-| | 57, one human check | 64, one human check | 26 | 89, up to its check |
+| | 57, one human check | 64, one human check | 26 | 89, its check alone |
 | --- | ---: | ---: | ---: | ---: |
 | **Boa,** with fork pull requests 179 and 180 | **17.2** (16.7 to 18.6) | **21.9** (19.9 to 23.4) | **14.8** (12.0 to 15.9) | **40.8** (one visit) |
 | SpiderMonkey, interpreter in C++ only | 17.6 (16.1 to 18.8) | 18.2 (17.7 to 19.9) | 11.7 (10.7 to 13.1) | 30.3 (one visit) |
@@ -40,7 +40,7 @@ SpiderMonkey and V8 can switch their compilers off one at a time. That shows wha
 - **The good interpreter is worth as much:** 1.8 to 2.1 times over SpiderMonkey's plain one.
 - **Together they are SpiderMonkey's 4.0 to 4.5 times,** and it takes both. The optimising compilers bring another 2.7 to 5 times on three of the sites. A simple compiler does not bring that.
 - **What this does not show.** These are other engines, with other objects, texts and collectors. V8's rows are another browser, which a site may give other work. The pages looked alike at 57 and 26, and the two engines with all their compilers need about the same there. **At 89 V8 needs less than half of SpiderMonkey's time even with all compilers, so its rows there may be less work** and are used for nothing below. At 64 the site refused Chromium at once.
-- **Position 89** shows its check, or lets the visitor in, and then there is more to run. The table has the visits that stopped at the check: three for each of the lower rows of SpiderMonkey, five for V8. In eight visits that got in, Boa took 45.5 s and SpiderMonkey's C++ interpreter 33.7 s. Its workers are left out: they search for a number by chance, and took 0 to 37 s with Boa alone.
+- **Position 89** shows its check alone, or the same check over the site's page, and then there is more to run. The table has the visits with the check alone: three for each of the lower rows of SpiderMonkey, five for V8. In eight visits each with the site's page under the check, Boa took 45.5 s and SpiderMonkey's C++ interpreter 33.7 s. Its workers are left out: they search for a number by chance, and took 0 to 37 s with Boa alone.
 - **Position 38** shows no check to this machine.
 
 ### The same question asked of Boa's own profile
@@ -58,12 +58,13 @@ Samples of the script threads, in the groups of the note's section 1. Positions 
 | The collector | 10.6 % | 11.3 % | 7.4 % | 6.3 % |
 | The rest: memory, texts, built-ins, parser, the browser | 21.9 % | 22.1 % | 26.0 % | 18.7 % |
 | **Times shorter, 1 to 3 as machine code: a simple compiler** | **1.62** | **1.57** | **1.55** | **1.51** |
-| **1 to 6 as machine code: with inline caches for everything** | **1.97** | **1.94** | **1.95** | **2.21** |
+| **1 to 4 as machine code: with inline caches** | **1.69** | **1.66** | **1.70** | **1.61** |
+| 1 to 6 as machine code: a limit and no estimate | 1.97 | 1.94 | 1.95 | 2.21 |
 | 1 to 6 cost nothing (not possible) | 3.1 | 3.0 | 3.0 | 4.0 |
 
 "As machine code" means at the speed of the note's experiment, where the code took 3.5 ns for a round that took the interpreter 12.9: 1 / 3.7. That was a loop of simple opcodes. For calls and properties it is a guess, and a kind one.
 
-**So a compiler on today's Boa would bring about 1.5 to 2.2 times, not SpiderMonkey's 4 and more,** because the collector, the memory, the texts and the built-ins stay as they are. The human check would still take 9 to 11 s where SpiderMonkey needs under 2.
+**So a simple compiler on today's Boa would bring about 1.5 to 1.7 times, not SpiderMonkey's 4 and more,** because the collector, the memory, the texts and the built-ins stay as they are. The human check would still take about 10 to 14 s where SpiderMonkey needs under 2.
 
 ## 2. What the interpreter can still win
 
@@ -83,9 +84,9 @@ Seven small loops of our own in the shapes of these sites ([`shapes.js`](again/s
 
 What the profiles of these loops name, each a topic of its own in the fork:
 
-1. **Adding a property to an object is not cached.** The inline cache of `o.x = v` only knows properties that the object has. In `objects`, where each constructor adds two, 28 % of the time is in that opcode, most of it on the slow way with its look-ups in tables. No issue has this yet.
+1. **Adding a property to an object is not cached.** The inline cache of `o.x = v` only knows properties that the object has. In `objects`, where each constructor adds two, 29 % of the time is in that opcode, most of it on the slow way with its look-ups in tables. No issue has this yet.
 2. **Methods of a text** (`charCodeAt`, `fromCharCode`) and **calls:** [#2099](https://github.com/preck-dev/project-sisu/issues/2099) has both.
-3. **Short-lived small arrays,** 24 % of `calls`, half of it in young collections. No issue has this yet.
+3. **Short-lived small arrays:** making and filling them is 28 % of `calls`. Young collections are 14 % of the loop. No issue has this yet.
 4. **Writes to elements of an array,** at 89: [#2101](https://github.com/preck-dev/project-sisu/issues/2101).
 
 How much of V8's lead Boa can reach is not known. V8's interpreter does not count references, moves young objects instead of freeing them one by one, and has most built-ins in the same generated code; Boa would keep its own ways there. Half of the way to V8 would be about 13 s at 57, in place of 17.
@@ -95,13 +96,13 @@ How much of V8's lead Boa can reach is not known. V8's interpreter does not coun
 | | A compiler in a process of its own | Machine code made when the browser is built |
 | --- | --- | --- |
 | What it can speed up | Every script that gets hot | Only what is known at the build: the interpreter itself, and libraries whose text is exactly the same |
-| On the human check (57, 64) | 1.5 to 2 times (section 1) | **Libraries: nothing.** Two visits had 1 of 1,033 functions in common |
-| On a first visit to all heavy sites | 1.2 to 1.3 times (the note) | **Libraries: 1.06 times at most,** and only on the day of the build (below) |
+| On the human check (57, 64) | 1.5 to 1.7 times (section 1) | **Libraries: nothing.** Two visits had 1 of 1,033 functions in common |
+| On a first visit to all heavy sites | 1.2 to 1.3 times (the note) | **Libraries: about 1.1 times at most,** and only on the day of the build (below) |
 | New process, new permission | A process for each content process; memory for code that is mapped once | None |
 | New risk | Section 4 | Section 4 |
 | Work | 6,000 to 10,000 lines for x86-64, a third more for aarch64 (the note), and the lockdown's part | For the interpreter: the topics of section 2, and no new machinery. For libraries: the same compiler as on the left, and also a store, a look-up and a collection to keep fresh |
 
-**The usual libraries, counted.** The scripts of 98 heavy sites of the recording of 23 December ran in V8, which says how often each piece ran ([`shared.py`](again/shared.py)). Work is characters of source times runs. One company's pages in several countries count as one site.
+**The usual libraries, counted.** The scripts of 98 of the 99 heavy sites of the recording of 23 December ran in V8, which says how often each piece ran ([`shared.py`](again/shared.py)). Position 90 is left out, because its scripts do not end there. Work is characters of source times runs. One company's pages in several countries count as one site.
 
 | A function whose exact text is on | Share of all work | Mean of the sites | Middle site |
 | --- | ---: | ---: | ---: |
@@ -109,8 +110,8 @@ How much of V8's lead Boa can reach is not known. V8's interpreter does not coun
 | 3 or more | 23.4 % | 25.9 % | 7.3 % |
 | 5 or more | 20.1 % | 18.6 % | 2.5 % |
 
-- **It would be 1.06 times.** A simple compiler takes about 21 % off a first visit (1.26 times in the note). For the 26 % of the work that three or more sites share, that is 5 %.
-- **And it is stale within days.** Over half of the 32.6 % is one library, reCAPTCHA, on seven sites. Its release of today has 21 of 2,764 functions in common with the one of four days before, 0.2 % of the text: each release gets new short names. A browser is weeks old when it is used.
+- **It would be about 1.1 times at most.** A simple compiler takes about 21 % off a first visit (1.26 times in the note), one with inline caches about 25 % (1.34). If the browser knew every function that two or more sites share, 40 % of the work, that would be 1.09 and 1.11 times. With those of three or more sites it is 1.06 and 1.07.
+- **And it is stale within days.** Over half of the 32.6 % is one library, reCAPTCHA, on seven sites. Of the 2,764 functions in its release of four days before, today's has 21, 0.2 % of the text: each release gets new short names. A browser is weeks old when it is used.
 
 **The interpreter's hot parts, made at the build.** This is what V8's `--jitless` is: its handlers and built-ins are machine code inside the signed program [1][2]. Boa's are too, since Rust compiles them. The difference is in what they do (section 2), not in when they are made. Handlers written in assembler would be a next step, for each processor, in unsafe code; with 7 % between the opcodes they are not where to begin.
 

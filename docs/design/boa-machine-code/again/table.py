@@ -15,8 +15,9 @@ Positions 57 and 64 are the human check: the processor time of the first stretch
 script thread that worked most, and that of the workers beside it: at position 89 they look for a number by chance, so
 their time differs by tens of seconds between two visits with one engine.
 
-Position 89 stops at its check or lets the visitor in, and then there is more to run. The picture tells which: the
-check's is under 100 kB. Chromium, of which there is no picture, always stopped at the check, by the title of the page.
+Position 89 shows its check alone ("check"), or the site's page ("site"), nearly always with the same check over it, and
+then there is more to run. The picture tells which: that of the check alone is under 100 kB. Chromium, of which there is
+no picture, always had the check alone, by the title of the page.
 """
 
 import json

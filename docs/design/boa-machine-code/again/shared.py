@@ -76,6 +76,13 @@ for p, r in good.items():
         on[key].add(owner(p))
 total = sum(r["all"] for r in good.values())
 print("functions that ran, different texts:", len(on))
+groups = collections.Counter()
+for key, where in on.items():
+    if len(where) >= 2:
+        having = [p for p, r in good.items() if key in r["functions"]]
+        groups[" ".join(having)] += sum(good[p]["functions"][key] for p in having)
+having, work = groups.most_common(1)[0]
+print(f"most work in functions that the same sites share: {100 * work / total:.1f}%, positions {having}")
 for least in (2, 3, 5, 10):
     texts = [k for k, where in on.items() if len(where) >= least]
     # Each site counts what it runs of functions that at least `least` sites have, itself among them.

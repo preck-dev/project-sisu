@@ -1,0 +1,48 @@
+objects 1500000, 1266 samples
+own  18.7%  <boa_engine::context::Context>::run
+own   8.9%  <hashbrown::map::HashMap<boa_engine::property::PropertyKey, (u32, boa_engine::object::shape::slot::Slot), rustc_hash::F
+own   5.8%  boa_engine::vm::opcode::handle_get_property_by_name
+own   3.2%  <boa_engine::vm::inline_cache::InlineCache>::get
+own   3.1%  boa_engine::vm::opcode::set::property::set_by_name
+own   2.8%  <boa_engine::context::Context>::handle_return
+own   2.8%  boa_engine::vm::opcode::handle_set_property_by_name
+own   2.6%  <boa_engine::object::shape::shared_shape::forward_transition::ForwardTransition>::get_property
+own   2.6%  <boa_engine::value::inner::nan_boxed::NanBoxedValue>::drop_pointer
+own   2.4%  <boa_engine::environments::runtime::EnvironmentStack>::push_function
+own   1.9%  <boa_engine::object::shape::shared_shape::SharedShape>::change_prototype_transition
+own   1.9%  boa_engine::object::internal_methods::ordinary_set
+all  28.8%  boa_engine::vm::opcode::handle_set_property_by_name
+all  25.8%  boa_engine::vm::opcode::set::property::set_by_name
+all  22.6%  boa_engine::vm::opcode::handle_new
+all  21.2%  boa_engine::builtins::function::function_construct
+all  14.6%  boa_engine::vm::opcode::handle_get_property_by_name
+all   7.7%  boa_engine::vm::opcode::handle_return
+all   6.8%  <boa_engine::object::jsobject::JsObject>::from_proto_and_data_with_shared_shape::<boa_engine::object::jsobject::JsObjec
+all   6.5%  <boa_engine::vm::opcode::get::property::GetPropertyByName>::not_cached
+all   5.8%  boa_engine::vm::opcode::get::property::get_by_name::<false: bool>
+all   4.8%  <std::thread::local::LocalKey<core::cell::RefCell<boa_gc::BoaGc>>>::with::<<boa_gc::Allocator>::alloc_gc<boa_engine::ob
+
+calls 1500000, 492 samples
+own  43.3%  <boa_engine::context::Context>::run
+own   6.7%  <boa_engine::vm::Vm>::push_frame
+own   5.7%  <boa_engine::context::Context>::handle_return
+own   5.3%  boa_engine::builtins::function::function_call
+own   3.3%  _rjem_je_arena_ptr_array_flush
+own   3.0%  boa_engine::vm::opcode::handle_call
+own   2.6%  <boa_engine::object::property_map::IndexedProperties>::push_dense
+own   2.6%  <boa_engine::value::inner::nan_boxed::NanBoxedValue>::drop_pointer
+own   2.4%  <boa_engine::object::shape::shared_shape::template::ObjectTemplate>::create::<boa_engine::builtins::array::Array>
+own   2.2%  <boa_gc::Collector>::mark_heap
+own   2.0%  <boa_engine::context::Context>::unchanged_binding
+own   1.6%  boa_engine::vm::opcode::handle_return
+all  22.4%  boa_engine::vm::opcode::handle_store_new_array
+all  18.5%  <boa_engine::object::shape::shared_shape::template::ObjectTemplate>::create::<boa_engine::builtins::array::Array>
+all  16.1%  <std::thread::local::LocalKey<core::cell::RefCell<boa_gc::BoaGc>>>::with::<<boa_gc::Allocator>::alloc_gc<boa_engine::ob
+all  15.0%  boa_engine::vm::opcode::handle_call
+all  14.2%  <boa_gc::Collector>::collect_new
+all  12.0%  boa_engine::builtins::function::function_call
+all   9.6%  boa_engine::vm::opcode::handle_return
+all   6.9%  <boa_engine::object::jsobject::VTableObject<boa_engine::builtins::json::RawJson> as boa_gc::internals::vtable::vtable_o
+all   6.1%  boa_engine::vm::opcode::handle_push_value_to_array
+all   3.0%  _rjem_je_malloc_default
+all   2.2%  <boa_gc::Collector>::mark_heap
