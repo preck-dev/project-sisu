@@ -21,7 +21,7 @@
 | What helps the most? | **Workers (7) and the window of another origin (6e).** Structured cloning, which held up most at `fbfedb3397`, is in. |
 | And over all directories? | **53 of 96 meet the gate, 43 do not** ([the whole run](whole-run.md)). Of the 53, 47 have 95 % and 6 pass by the floor for small directories. Those 43 wait for the same missing parts; none needs an issue of its own. |
 | Does Boa's build crash more? | Not in total: 37 tests end as `CRASH` on it and 44 on SpiderMonkey's. But **5 do so on Boa only**, and the gate allows none. |
-| And speed? | **The kernels meet the gate:** 1.8 times SpiderMonkey without compilers, where 3 are allowed (section 3). In the window on 14 real sites, a page has loaded after 1.1 times SpiderMonkey's time in one process and 1.3 times with content processes. **Boa's collector stops more often and for longer:** with young collections the middle site's longest pause is 31 to 34 ms on Linux, but four of the 14 sites are above 50 ms ([measured again](#the-collector-with-young-collections)). And single sites are above 1.5 times ([section 6](#6-the-window-on-real-sites)). |
+| And speed? | **The kernels meet the gate:** 1.8 times SpiderMonkey without compilers, where 3 are allowed (section 3). In the window on 14 real sites, a page has loaded after 1.1 times SpiderMonkey's time in one process and 1.3 times with content processes. **Boa's collector stops more often and for longer:** with young collections the middle site's longest pause is 31 to 39 ms, but four of the 14 sites are above 50 ms on Linux and five or six on Windows ([measured again](#the-collector-with-young-collections)). And single sites are above 1.5 times ([section 6](#6-the-window-on-real-sites)). |
 
 ## 1. The gate, line by line
 
@@ -217,7 +217,7 @@ All 168 runs ended with their report and none panicked. Typing was measured on t
 
 ### The collector
 
-**These figures are from before young collections, and Boa's longest pauses in them are too high.** They also count the collections with which Boa empties its heap as a thread or the program ends. No page is in use then, and SpiderMonkey's were left out. That goes for the ratios too, and for the longest pauses given for [position 43](#the-menu-at-position-43). The [next part](#the-collector-with-young-collections) has the right count, for Linux so far.
+**These figures are from before young collections, and Boa's longest pauses in them are too high.** They also count the collections with which Boa empties its heap as a thread or the program ends. No page is in use then, and SpiderMonkey's were left out. That goes for the ratios too, and for the longest pauses given for [position 43](#the-menu-at-position-43). The [next part](#the-collector-with-young-collections) has the right count.
 
 A pause is one slice of a collection on SpiderMonkey and a whole collection on Boa. A site's longest pause is the greatest of its three rounds. Not counted on SpiderMonkey: the clean-up as a runtime ends, which is no pause in the use of a page, and its minor collections, which the lines that were read do not have.
 
@@ -246,33 +246,36 @@ So about 2 to 5 times; position 42, with the shortest pauses, differs. All of Sp
 
 ### The collector with young collections
 
-27 December 2026, Linux only ([run](https://github.com/preck-dev/project-sisu/actions/runs/52048134342)); Windows is still to be measured. Both builds of `dev` at `782eaaa6bc`, which has young collections ([#1942](https://github.com/preck-dev/project-sisu/issues/1942)), Boa at `86c7a95531`. Three rounds. Only collections while the page is in use count. A site's longest pause is here the **median** of its three rounds, as [#2013](https://github.com/preck-dev/project-sisu/issues/2013) asks, not the greatest as above.
+27 December 2026, [Linux](https://github.com/preck-dev/project-sisu/actions/runs/52048134342) and [Windows](https://github.com/preck-dev/project-sisu/actions/runs/52086504146), on GitHub's machines. Both builds of `dev` at `782eaaa6bc`, which has young collections ([#1942](https://github.com/preck-dev/project-sisu/issues/1942)), Boa at `86c7a95531`. Three rounds. Only collections while the page is in use count. A site's longest pause is here the **median** of its three rounds, as [#2013](https://github.com/preck-dev/project-sisu/issues/2013) asks, not the greatest as above.
 
-| The 14 sites, Boa | One process | Content processes |
-| --- | ---: | ---: |
-| The longest pause, ms: the middle site | 31 | 34 |
-| Sites above 50 ms, the goal of #2013 | 17 (82), 19 (189), 41 (196), 50 (80) | 17 (68), 19 (188), 41 (167), 50 (76) |
-| The longest pause of all runs, ms | 196 | 191 |
-| The longest young collection of all runs, ms | 34 | 27 |
-| Whole collections in a visit, median; young ones | 3; 11 | 3; 12 |
-| Runs with a collection: Boa; SpiderMonkey | 39 of 42; 9 of 42 | 36 of 42; 9 of 42 |
+| The 14 sites, Boa | Linux, one | Linux, split | Windows, one | Windows, split |
+| --- | ---: | ---: | ---: | ---: |
+| The longest pause, ms: the middle site | 31 | 34 | 37 | 39 |
+| Sites above 50 ms, the goal of #2013 | 17 (82), 19 (189), 41 (196), 50 (80) | 17 (68), 19 (188), 41 (167), 50 (76) | 13 (57), 17 (79), 19 (148), 41 (193), 43 (277), 50 (73) | 17 (81), 19 (144), 41 (176), 43 (336), 50 (54) |
+| The longest pause of all runs, ms | 196 | 191 | 283 | 490 |
+| The longest young collection of all runs, ms | 34 | 27 | 79 | 178 |
+| Whole collections in a visit, median; young ones | 3; 11 | 3; 12 | 4; 12 | 4; 12 |
+| Runs with a collection: Boa; SpiderMonkey | 39 of 42; 9 of 42 | 36 of 42; 9 of 42 | 39 of 42; 12 of 42 | 36 of 42; 12 of 42 |
 
-**Ten of the 14 sites meet the goal, four do not.** Above 50 ms it is always a whole collection.
+**On Linux ten of the 14 sites meet the goal; on Windows eight do in one process and nine with content processes.** Each site's longest pause above 50 ms is a whole collection.
+
+Position 43 is not a difference between the systems: the live site was met in its lighter state on Linux and in its [heavier one](#the-menu-at-position-43) on Windows (3 against 13 or 14 whole collections in a visit, about 13 against 260 to 290 young ones). All young collections above 50 ms on these sites are there.
 
 Five heavier target sites were measured with them. The longest pause, Boa / SpiderMonkey in ms, for all sites where SpiderMonkey collected:
 
-| Position | One process | Content processes |
-| --- | --- | --- |
-| 19 | 189 / 59 = 3.2 | 188 / 60 = 3.1 |
-| 42 | 6 / 5 = 1.2 | Boa did not collect / 3 |
-| 50 | 80 / 34 = 2.4 | 76 / 35 = 2.2 |
-| 12 (heavy) | 522 / 46 = 11.4 | 515 / 61 = 8.4 |
-| 36 (heavy) | 211 / 109 = 1.9 | 190 / 108 = 1.8 |
-| 40 (heavy) | 404 / 92 = 4.4 | 403 / 102 = 4.0 |
-| 44 (heavy) | 456 / 99 = 4.6 | 547 / 84 = 6.5 |
-| 100 (heavy) | 375 / 66 = 5.7 | 360 / 65 = 5.5 |
+| Position | Linux, one | Linux, split | Windows, one | Windows, split |
+| --- | --- | --- | --- | --- |
+| 19 | 189 / 59 = 3.2 | 188 / 60 = 3.1 | 148 / 54 = 2.7 | 144 / 57 = 2.5 |
+| 42 | 6 / 5 = 1.2 | Boa did not collect / 3 | 8 / 10 = 0.8 | Boa did not collect / 10 |
+| 43 | SM did not collect | SM did not collect | 277 / 94 = 2.9 | 336 / 93 = 3.6 |
+| 50 | 80 / 34 = 2.4 | 76 / 35 = 2.2 | 73 / 36 = 2.0 | 54 / 38 = 1.4 |
+| 12 (heavy) | 522 / 46 = 11.4 | 515 / 61 = 8.4 | 573 / 89 = 6.4 | 568 / 175 = 3.2 |
+| 36 (heavy) | 211 / 109 = 1.9 | 190 / 108 = 1.8 | 190 / 102 = 1.9 | 192 / 99 = 1.9 |
+| 40 (heavy) | 404 / 92 = 4.4 | 403 / 102 = 4.0 | 321 / 73 = 4.4 | 283 / 106 = 2.7 |
+| 44 (heavy) | 456 / 99 = 4.6 | 547 / 84 = 6.5 | 744 / 89 = 8.4 | 1,248 / 162 = 7.7 |
+| 100 (heavy) | 375 / 66 = 5.7 | 360 / 65 = 5.5 | 486 / 136 = 3.6 | 493 / 131 = 3.8 |
 
-On the heavy sites a young collection took up to 167 ms, and a visit had 7 to 239 whole ones.
+On the heavy sites a young collection took up to 167 ms on Linux and 190 on Windows, and a visit had 7 to 250 whole ones.
 
 The two tables of the 14 sites cannot be set against each other to say what young collections gained: the count, the median and the state of the live sites all differ.
 
