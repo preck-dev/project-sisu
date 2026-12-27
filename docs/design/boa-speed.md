@@ -1428,6 +1428,142 @@ The kernels, 30 runs of each build in turns, milliseconds on the clock, median (
 
 Before the branch could be merged: a function of the engine that enters another realm and does not leave it is no longer put back, if its own realm is the caller's. And the inlining may make each nested call take more of the machine's stack, which the limit of depth would have to be measured against.
 
+### Calls, methods of texts and outer variables (issue 2099), 27 December 2026, not merged
+
+The script that builds style sheets in the page (issue #2071) left three costs: calls of the page's own functions, methods of a string and variables of an outer scope. Two changes were written and measured. **Neither shows what was asked for (1% on the 14 scripts or 3% on a target site), so `preck-0.22` and the pin are as they were.** The fork's `preck-0.22` at `b01426dc`; `preck-js-measure` without the feature `trace`, on a shared Linux virtual machine.
+
+**The three costs alone.** Each case of the script below, the best of five times within a run, median of five runs (smallest to largest), in milliseconds. SpiderMonkey runs without its compilers.
+
+| Case | Boa | SpiderMonkey | Boa, texts changed | Boa, outer changed |
+| --- | ---: | ---: | ---: | ---: |
+| calls | 122 (118 to 122) | 130 (127 to 145) | 120 (119 to 122) | 123 (120 to 124) |
+| strings | 62 (61 to 65) | 105 (105 to 112) | 55 (54 to 55) | 59 (58 to 60) |
+| outer | 80 (78 to 82) | 58 (57 to 60) | 81 (79 to 84) | 65 (64 to 72) |
+
+Calls and methods of texts already take Boa less time than SpiderMonkey's interpreter. Only the variables of an outer scope take more.
+
+<details>
+<summary>The script (run with <code>--prelude ../boa-vs-spidermonkey/print.js --after "__flush()"</code>)</summary>
+
+```js
+function time(name, f) {
+    let best = Infinity, result;
+    for (let round = 0; round < 5; round++) {
+        const start = Date.now();
+        result = f();
+        best = Math.min(best, Date.now() - start);
+    }
+    print(name + " " + best + " ms " + result);
+}
+
+(function () {
+    function add(a, b) {
+        return a + b | 0;
+    }
+    function twice(a) {
+        return add(a, a);
+    }
+    const object = { get(a) { return a; } };
+    time("calls", () => {
+        let sum = 0;
+        for (let i = 0; i < 300000; i++) sum = add(sum, object.get(twice(i)));
+        return sum;
+    });
+})();
+
+(function () {
+    const text = ".button .label { font-weight: 600; padding: 4px 8px; }";
+    time("strings", () => {
+        let sum = 0;
+        for (let i = 0; i < 100000; i++) {
+            const at = i % 40;
+            sum += text.charCodeAt(at) + text.charAt(at).length;
+            sum += text.slice(at, at + 3).length + text.indexOf("{", at);
+        }
+        return sum;
+    });
+})();
+
+(function () {
+    var position = 0, total = 0, step = 3;
+    let kept = 1;
+    function inner() {
+        return function () {
+            position++;
+            total += step + kept;
+            step = step ^ (position & 1);
+            return total;
+        };
+    }
+    const next = inner();
+    time("outer", () => {
+        position = 0;
+        total = 0;
+        step = 3;
+        let last = 0;
+        for (let i = 0; i < 300000; i++) last = next();
+        return last + " " + position;
+    });
+})();
+```
+
+</details>
+
+**Methods of texts** (`charCodeAt`, `charAt`, `slice`, `indexOf`). The lookup goes through an inline cache already: `get_by_name` starts at `String.prototype` and keys the entry by its shape, as for an object, so a changed prototype is seen. What was missing is only the short way within the loop of the machine, which answered objects alone. Branch `topic/string-methods` of the fork adds texts to it, with a test of a changed `String.prototype`.
+
+**Variables of an outer scope.** The compiler knows the place of a variable; what is left is to follow the parents of the environments up to it. A count of those steps over the recorded scripts of 20 sites (at `55bc4bb2`): of 115 million reads, 81.7% take no step, 17.8% take one and 0.4% take two or more. The sites differ widely: position 100 alone has 78% of the reads, and at position 95 25% of them take two steps or more. **The walk was left as it is:** where it is one step, it follows one pointer, and a cache would have to load and check a place of its own, which is not less. What the small script shows is another cost: `x += y` and `x++` on an outer `var` make a locator (a copy of the binding with its name) and look the scopes through with it. Branch `topic/outer-variables` leaves it out where no `with` and no `eval` can bring another variable of the name in between.
+
+**Calls.** Nothing new was tried. "Calls and returns, step by step" (issue 1961, above) has what a call does; its two mends gave less than 1% on every site. A call from a built-in back into the page (issue #2082) is another place: it starts the function from outside the loop of the machine, and has its own change, which is in the base measured here.
+
+**The 14 scripts**, instructions of the whole process under Callgrind (a plain runner without `trace`):
+
+| Script | Boa, millions | Texts changed | Outer changed |
+| --- | ---: | ---: | ---: |
+| garbage | 16,381 | +0.81% | -0.07% |
+| held | 18,615 | +0.73% | -0.06% |
+| tree | 8,223 | +0.84% | -0.03% |
+| queue | 12,393 | +0.37% | +0.05% |
+| closures | 15,161 | 0.00% | +0.07% |
+| weak | 8,637 | +0.93% | +0.04% |
+| buffers 1 MiB | 3,216 | 0.00% | 0.00% |
+| buffers 4 KiB | 4,067 | 0.00% | +0.02% |
+| kept buffers | 4,690 | +0.67% | -0.10% |
+| strings | 4,967 | -3.22% | +0.02% |
+| named properties | 8,850 | 0.00% | 0.00% |
+| promises | 9,639 | +0.09% | +0.01% |
+| small arrays | 7,507 | +0.42% | 0.00% |
+| kernels | 21,111 | +0.45% | -0.06% |
+| All 14 | 143,458 | +0.33% | -0.01% |
+
+The change for texts gains 3.2% on the one script that calls a method of a text, and costs up to 0.9% on scripts that do not (probably because the loop of the machine holds more code).
+
+**Sites**, instructions of the recorded scripts under Callgrind:
+
+| Sites | Texts changed | Outer changed |
+| --- | ---: | ---: |
+| 20 sites in one sum (82,294 million) | -0.05% | -0.06% |
+| the best of the 20 | -1.6% (position 95) | -0.2% (position 106) |
+| the worst of the 20 | +1.1% (position 106); +1.0% at position 47 | +0.2% (position 150) |
+| position 57 | -0.03% | 0.00% |
+| position 64 | 0.00% | +0.04% |
+| position 89 | -0.51% | -0.14% |
+
+Position 26, the fourth target site named for this, did not end under Callgrind within 29 minutes and was not counted.
+
+The 20 are positions 1, 2, 3, 9, 12, 21, 29, 36, 47, 53, 95, 96, 100, 106, 116, 135, 136, 150, 173 and 175. At 57 and 64 some scripts throw, in every build alike; their instructions are counted like the others. **These counts say nothing about the time of the check at 57 and 64:** the recorded scripts of both stop before the human check (about 0.34 billion instructions each, where a visit's script runs for 17 to 22 seconds).
+
+**Position 57 with the check.** The measurement of issue [#2161](https://github.com/preck-dev/project-sisu/issues/2161), of the same day, repeats a visit without a network and counts the script thread. Both changes together against their base, three runs each in turn:
+
+| Position 57, medians | Without | With both changes |
+| --- | ---: | ---: |
+| Instructions, billions | 173.2 | 172.9 (-0.2%) |
+| Processor seconds (smallest to largest) | 18.17 (17.97 to 18.37) | 18.48 (18.33 to 19.09), +1.7% |
+| Jumps guessed wrong, billions | 0.473 | 0.563 (+19%) |
+
+So **measured and not merged: no gain is shown.** Position 26, the other site named for visits, was not replayed with these two changes alone, and no visits were made to compare them.
+
+**Not run**, since nothing is merged: Test262 and Clippy on the two branches, and mutants of their tests. The tests of `boa_engine` and `boa_ast` passed with both changes together.
+
 ## 6. The plan
 
 In the order of expected gain for the work. An estimate is an estimate until its row is in section 5.
