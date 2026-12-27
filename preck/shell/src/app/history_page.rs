@@ -322,10 +322,7 @@ impl App {
             return Task::none();
         };
         self.history_clock();
-        eprintln!(
-            "preck-shell: an assistive tool asked {:?} of {stop:?} on the history page",
-            request.action
-        );
+        eprintln!("{}", node_action_line(request.action, &stop));
         match request.action {
             AccessAction::Click => self.history_act(stop),
             _ => {
@@ -340,10 +337,46 @@ impl App {
     }
 }
 
+/// What the window writes to its output when an assistive tool acts on an item of the page: the
+/// kind of item, never the address or the site that its stop holds (issue #2029).
+fn node_action_line(action: AccessAction, stop: &HistoryStop) -> String {
+    let item = match stop {
+        HistoryStop::Open(_) => "the name of a page",
+        HistoryStop::Delete(_) => "the button that deletes a page",
+        HistoryStop::DeleteSite(_) => "the button that deletes a site",
+        HistoryStop::More(_) => "the menu button of a row",
+        HistoryStop::NewTab(_) => "\"Open in a new tab\"",
+        HistoryStop::Search => "the search field",
+        HistoryStop::Undo => "\"Undo\"",
+        HistoryStop::ClearOpen |
+        HistoryStop::Range(_) |
+        HistoryStop::Box(_) |
+        HistoryStop::ClearYes |
+        HistoryStop::ClearCancel => "a control of the form that clears browsing data",
+    };
+    format!("preck-shell: an assistive tool asked {action:?} of {item} on the history page")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cli;
+
+    #[test]
+    fn the_line_of_an_assistive_tool_names_no_address_and_no_site() {
+        let kept = || "https://madeupword.example/madeupword?q=madeupword".to_owned();
+        for stop in [
+            HistoryStop::Open(kept()),
+            HistoryStop::Delete(kept()),
+            HistoryStop::DeleteSite("madeupword.example".to_owned()),
+            HistoryStop::More(kept()),
+            HistoryStop::NewTab(kept()),
+        ] {
+            let line = node_action_line(AccessAction::Click, &stop);
+            assert!(line.contains("Click"), "{line}");
+            assert!(!line.contains("madeupword"), "{line}");
+        }
+    }
 
     /// The window with its engine, as `preck-shell` with no arguments starts it.
     fn window() -> App {

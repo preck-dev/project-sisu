@@ -174,6 +174,15 @@ impl App {
         (app, Task::none())
     }
 
+    /// The window that a tab moves to from this one, with one new tab, which the caller closes
+    /// once the moved one is there (rule WN5).
+    pub(super) fn for_moved_tab(&self) -> App {
+        self.window_beside(
+            Url::parse("about:blank").expect("a fixed address"),
+            self.kind,
+        )
+    }
+
     /// One more window of this window's size, over the same profile and the same Servo, whose
     /// first page loads `url`. The caller says what its one tab is.
     fn window_beside(&self, url: Url, kind: WindowKind) -> App {
@@ -270,6 +279,8 @@ impl App {
             focused: true,
             shown: false,
             wants_window: None,
+            tab_move: None,
+            other_windows: Vec::new(),
             applied,
             bookmarks,
             bookmarks_items: Vec::new(),
@@ -631,7 +642,7 @@ impl App {
                 url
             },
             Err(error) => {
-                eprintln!("preck-shell: {typed:?}: {error}");
+                eprintln!("{}", refused_line(&error));
                 if let AddressError::CannotOpen(_) = error {
                     // NM8: an address of a kind that the browser cannot open, given to a tab
                     // that had no page. The tab shows the new tab page, and the line says so.

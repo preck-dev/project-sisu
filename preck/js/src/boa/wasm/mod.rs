@@ -28,9 +28,9 @@ use boa_engine::{
 use boa_gc::{Finalize, Trace};
 pub use bridge::{
     ValueKind, Wrap, WrapException, bind, exception_bind, exception_get_arg, exception_is,
-    exception_new, global_get, global_new, global_set, js_tag, memory_buffer, memory_grow,
-    memory_new, memory_size, set_wrapper, table_get, table_grow, table_length, table_new,
-    table_set, tag_new,
+    exception_new, global_get, global_new, global_set, js_tag, memory_buffer, memory_fixed_buffer,
+    memory_grow, memory_new, memory_resizable_buffer, memory_size, set_wrapper, table_get,
+    table_grow, table_length, table_new, table_set, tag_new,
 };
 pub use compile::{Owner, Refusal, compile, compile_for, compile_off_thread, throw_refusal};
 pub use limits::{MODULE_BYTES, in_use};

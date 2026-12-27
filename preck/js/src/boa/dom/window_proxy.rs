@@ -62,7 +62,7 @@
 //! kind that is no realm's `this` ([`new_window_proxy_object`]): it points at the global object of a
 //! `DissimilarOriginWindow`, which every realm is another origin to. It stays that object when its browsing context
 //! navigates to a page of this thread: the realm of that page has an object of its own for its `this`, so that
-//! another page's `WindowProxy` of the frame and the frame's `window` are two objects until 6e.
+//! another page's `WindowProxy` of the frame and the frame's `window` are two objects (not joined yet).
 
 use std::cell::Cell;
 
@@ -672,7 +672,7 @@ fn cross_origin_fallback(key: &PropertyKey, denied: &JsError) -> JsResult<Proper
 }
 
 /// HTML's `SetImmutablePrototype`: only the prototype that the object has.
-fn set_immutable_prototype(
+pub(super) fn set_immutable_prototype(
     current: Option<JsObject>,
     prototype: Option<JsObject>,
 ) -> JsResult<bool> {

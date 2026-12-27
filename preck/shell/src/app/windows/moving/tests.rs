@@ -1,0 +1,392 @@
+// Copyright (c) Preck.Dev
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use super::*;
+use crate::group_row::{Entry, Hit};
+use crate::tab_menu::Stop;
+use crate::window_kind::WindowKind;
+
+const SYSTEM: look::System = look::System {
+    dark: false,
+    contrast: None,
+};
+
+fn show(app: &mut App, address: &str) {
+    let tab = app.tabs.active_mut();
+    tab.content = Content::Web;
+    tab.address = address.to_owned();
+    tab.page.url = Some(address.to_owned());
+}
+
+/// Two windows without an engine: the first with a tab for each of `first`, the second with one
+/// for each of `second`, the last of each shown.
+fn windows(first: &[&str], second: &[&str]) -> Windows {
+    windows_of([WindowKind::Ordinary; 2], first, second)
+}
+
+/// [`windows`] with windows of these kinds.
+fn windows_of(kinds: [WindowKind; 2], first: &[&str], second: &[&str]) -> Windows {
+    let (mut a, _) = App::without_engine_as(Options::default(), SYSTEM, kinds[0]);
+    let mut b = App::window_as(a.program.clone(), Options::default(), SYSTEM, kinds[1]);
+    for (app, addresses) in [(&mut a, first), (&mut b, second)] {
+        for (number, address) in addresses.iter().enumerate() {
+            if number > 0 {
+                let place = app.tabs.open(Tab::default());
+                let id = app.tabs.get(place).expect("the tab").id;
+                app.permissions.open_tab(id);
+                let _ = app.show_tab(place);
+            }
+            show(app, address);
+        }
+    }
+    let ids = [window::Id::unique(), window::Id::unique()];
+    Windows {
+        open: vec![(ids[0], a), (ids[1], b)],
+        front: ids[0],
+        ended: false,
+        check: None,
+        tabs_check: None,
+        private_check: None,
+    }
+}
+
+fn addresses(app: &App) -> Vec<String> {
+    app.tabs.iter().map(|tab| tab.address.clone()).collect()
+}
+
+fn tab(windows: &Windows, window: usize, place: usize) -> TabId {
+    windows.open[window].1.tabs.get(place).expect("the tab").id
+}
+
+/// Rule WN6: a tab never crosses between an ordinary and a private window, by the menu or by a
+/// drag; a drop there puts it back.
+#[test]
+fn a_tab_moves_only_between_windows_of_one_kind() {
+    use WindowKind::{Ordinary, Private};
+    for (from, to, goes) in [
+        (Ordinary, Ordinary, true),
+        (Private, Private, true),
+        (Ordinary, Private, false),
+        (Private, Ordinary, false),
+    ] {
+        let mut windows = windows_of([from, to], &["a", "b"], &["c"]);
+        let number = windows.open[1].1.number;
+        let moving = tab(&windows, 0, 0);
+        windows.tell_of_others(0);
+        assert_eq!(
+            !windows.open[0].1.other_windows.is_empty(),
+            goes,
+            "{from:?} to {to:?}: what the menu offers"
+        );
+        // The menu, also when it was open before the kinds were known.
+        windows.open[0].1.tab_move = Some(moved::Request::Menu {
+            tab: moving,
+            to: moved::To::Window(number),
+        });
+        let _ = windows.move_asked();
+        let expected: &[&[&str]] = if goes {
+            &[&["b"], &["c", "a"]]
+        } else {
+            &[&["a", "b"], &["c"]]
+        };
+        assert_eq!(
+            addresses(&windows.open[0].1),
+            expected[0],
+            "{from:?} {to:?}"
+        );
+        assert_eq!(
+            addresses(&windows.open[1].1),
+            expected[1],
+            "{from:?} {to:?}"
+        );
+
+        // A drag: the tab was first put after "b" on the row, then let go on the other window.
+        let mut windows = windows_of([from, to], &["a", "b"], &["c"]);
+        let ids = [windows.open[0].0, windows.open[1].0];
+        let moving = tab(&windows, 0, 0);
+        let _ = windows.open[0].1.move_tab(0, 1);
+        // Just inside the first tab of the other row, which in a private window begins after
+        // the mark.
+        let x = row_left(&windows.open[1].1) + 4.0;
+        let scale = windows.open[1].1.text_scale;
+        let _ = windows.dropped(
+            ids[0],
+            moved::Request::Drag {
+                tab: moving,
+                at: Point::new(3000.0 / scale + x, 10.0),
+                place: 0,
+                group: None,
+            },
+            &[
+                (ids[0], Some(Point::ORIGIN)),
+                (ids[1], Some(Point::new(3000.0, 0.0))),
+            ],
+        );
+        let expected: &[&[&str]] = if goes {
+            &[&["b"], &["a", "c"]]
+        } else {
+            &[&["a", "b"], &["c"]]
+        };
+        assert_eq!(
+            addresses(&windows.open[0].1),
+            expected[0],
+            "{from:?} {to:?}"
+        );
+        assert_eq!(
+            addresses(&windows.open[1].1),
+            expected[1],
+            "{from:?} {to:?}"
+        );
+    }
+}
+
+/// The window that a tab gets of its own is of the kind of the one that it left, by the menu
+/// and by a drag (rule WN6).
+#[test]
+fn a_new_window_for_a_tab_is_of_the_same_kind() {
+    for kind in [WindowKind::Ordinary, WindowKind::Private] {
+        for by_drag in [false, true] {
+            let mut windows = windows_of([kind; 2], &["a", "b"], &["c"]);
+            let id = windows.open[0].0;
+            let moving = tab(&windows, 0, 0);
+            if by_drag {
+                let _ = windows.dropped(
+                    id,
+                    moved::Request::Drag {
+                        tab: moving,
+                        at: Point::new(300.0, 300.0),
+                        place: 0,
+                        group: None,
+                    },
+                    &[],
+                );
+            } else {
+                windows.open[0].1.tab_move = Some(moved::Request::Menu {
+                    tab: moving,
+                    to: moved::To::New,
+                });
+                let _ = windows.move_asked();
+            }
+            assert_eq!(windows.open.len(), 3, "{kind:?}, drag: {by_drag}");
+            assert_eq!(windows.open[2].1.kind, kind, "drag: {by_drag}");
+            assert_eq!(addresses(&windows.open[2].1), ["a"], "{kind:?}");
+            assert_eq!(addresses(&windows.open[0].1), ["b"], "{kind:?}");
+        }
+    }
+}
+
+/// The tab is shown where it arrives, and a window whose last tab leaves is closed, with what
+/// it kept of the tab gone with it.
+#[test]
+fn a_window_whose_last_tab_leaves_is_closed() {
+    let mut windows = windows(&["a"], &["c"]);
+    let number = windows.open[1].1.number;
+    let id = windows.open[0].0;
+    let moving = tab(&windows, 0, 0);
+    windows.open[0].1.tab_move = Some(moved::Request::Menu {
+        tab: moving,
+        to: moved::To::Window(number),
+    });
+    let _ = windows.move_asked();
+    assert_eq!(windows.open.len(), 1);
+    assert_eq!(addresses(&windows.open[0].1), ["c", "a"]);
+    assert_eq!(windows.open[0].1.tabs.active().address, "a");
+    assert_eq!(windows.front, windows.open[0].0);
+    // The window's event of closing comes afterwards and changes nothing.
+    let _ = windows.closed(id, address::after);
+    assert_eq!(windows.open.len(), 1);
+    assert!(!windows.ended);
+}
+
+/// A tab that is behind leaves, and the shown one stays shown. The moved tab is not offered to
+/// be opened again in the window it left.
+#[test]
+fn a_tab_behind_leaves_the_shown_one_shown() {
+    let mut windows = windows(&["a", "b", "c"], &["d"]);
+    let number = windows.open[1].1.number;
+    let moving = tab(&windows, 0, 0);
+    windows.open[0].1.tab_move = Some(moved::Request::Menu {
+        tab: moving,
+        to: moved::To::Window(number),
+    });
+    let _ = windows.move_asked();
+    assert_eq!(addresses(&windows.open[0].1), ["b", "c"]);
+    assert_eq!(windows.open[0].1.tabs.active().address, "c");
+    assert_eq!(windows.open[0].1.tabs.closed_count(), 0);
+    assert_eq!(windows.open[1].1.tabs.active().address, "a");
+}
+
+#[test]
+fn the_menu_names_the_other_windows_and_a_window_with_one_tab_offers_no_new_one() {
+    let mut windows = windows(&["a"], &["c"]);
+    let number = windows.open[1].1.number;
+    windows.open[1].1.tabs.active_mut().page.title = Some("Title".to_owned());
+    windows.tell_of_others(0);
+    let _ = windows.open[0].1.open_tab_menu(0, true);
+    let menu = windows.open[0].1.tab_menu_data().expect("the menu");
+    let labels: Vec<&str> = menu.items().map(|item| item.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["Add to new group", "Move to window: Title", "Close tab"]
+    );
+    let _ = windows.open[0].1.tab_menu_press(Stop::MoveTo(number));
+    assert!(windows.open[0].1.tab_move.is_some());
+
+    let windows = self::windows(&["a", "b"], &["c"]);
+    let app = &windows.open[0].1;
+    let menu = crate::tab_menu::TabMenu::new(&app.tabs, app.tabs.active().id).expect("a menu");
+    assert!(menu.stops().contains(&Stop::MoveToNew));
+}
+
+/// Where the row of a window begins, in the window's coordinates: a private one has its mark
+/// before it.
+fn row_left(app: &App) -> f32 {
+    look::GAP + app.mark_room()
+}
+
+/// The place and width of a tab or a label in the row's coordinates.
+fn placed(app: &App, hit: Hit) -> (f32, f32) {
+    app.strip_now()
+        .items
+        .iter()
+        .find(|placed| match placed.entry {
+            Entry::Tab { index, .. } => hit == Hit::Tab(index),
+            Entry::Label { group, .. } => hit == Hit::Label(group),
+        })
+        .map(|placed| (placed.x, placed.width))
+        .expect("in sight")
+}
+
+/// Presses the left button at `x` of the row, as the row tells it.
+fn press(app: &mut App, x: f32) {
+    let _ = app.update(Message::TabsMoved(Point::new(x, 10.0)));
+    let _ = app.update(Message::TabsPressed);
+}
+
+const BOTH_KINDS: [WindowKind; 2] = [WindowKind::Ordinary, WindowKind::Private];
+
+/// What a press and a drag do in the window: pulled straight down out of the row and let go, a
+/// tab is asked to leave; Escape ends such a drag too.
+#[test]
+fn a_tab_pulled_straight_down_is_asked_to_leave() {
+    for kind in BOTH_KINDS {
+        for (y, escape, leaves) in [
+            (300.0, false, true),
+            (300.0, true, false),
+            (11.0, false, false),
+        ] {
+            let mut windows = windows_of([kind; 2], &["a", "b"], &["c"]);
+            let app = &mut windows.open[0].1;
+            let moving = app.tabs.get(1).expect("the tab").id;
+            let (x, width) = placed(app, Hit::Tab(1));
+            let x = x + width / 2.0;
+            press(app, x);
+            let _ = app.update(Message::PointerAt(Point::new(row_left(app) + x, y)));
+            if escape {
+                assert!(app.cancel_drag().is_some(), "{kind:?}");
+            }
+            let _ = app.update(Message::PointerReleased);
+            assert!(!app.hand.is_down());
+            match &app.tab_move {
+                Some(moved::Request::Drag { tab, place, .. }) => {
+                    assert!(leaves, "{kind:?}, {y}, escape: {escape}");
+                    assert_eq!((*tab, *place), (moving, 1));
+                },
+                _ => assert!(!leaves, "{kind:?}, {y}, escape: {escape}"),
+            }
+        }
+    }
+}
+
+/// A press that the pointer hardly moves in is a press (rule TB7), also with the window's own
+/// report of where the pointer is: on a label it folds the group.
+#[test]
+fn a_press_on_a_label_that_jitters_still_folds() {
+    for kind in BOTH_KINDS {
+        for by in [-1.0, 1.0] {
+            let mut windows = windows_of([kind; 2], &["a", "b"], &["c"]);
+            let app = &mut windows.open[0].1;
+            let (group, _) = app.tabs.new_group(0).expect("a group");
+            let (x, width) = placed(app, Hit::Label(group));
+            let x = x + width / 2.0;
+            press(app, x);
+            let _ = app.update(Message::PointerAt(Point::new(row_left(app) + x + by, 10.0)));
+            assert!(!app.hand.is_moving(), "{kind:?} {by}");
+            let _ = app.update(Message::TabsReleased);
+            let _ = app.update(Message::PointerReleased);
+            assert!(
+                app.tabs.group(group).expect("stays").folded,
+                "{kind:?} {by}"
+            );
+            assert!(app.tab_move.is_none());
+        }
+    }
+}
+
+/// A tab that is dropped on another window's row lands at the tab under the pointer, up to
+/// that tab's edges.
+#[test]
+fn a_dropped_tab_lands_where_the_pointer_is() {
+    for kind in BOTH_KINDS {
+        for target in 0..2 {
+            for from_left in [true, false] {
+                let mut windows = windows_of([kind; 2], &["a", "b"], &["c", "d", "e"]);
+                let ids = [windows.open[0].0, windows.open[1].0];
+                let moving = tab(&windows, 0, 0);
+                let onto = &windows.open[1].1;
+                let (x, width) = placed(onto, Hit::Tab(target));
+                let x = row_left(onto) + x + if from_left { 1.0 } else { width - 1.0 };
+                let scale = onto.text_scale;
+                let _ = windows.dropped(
+                    ids[0],
+                    moved::Request::Drag {
+                        tab: moving,
+                        at: Point::new(3000.0 / scale + x, 10.0),
+                        place: 0,
+                        group: None,
+                    },
+                    &[
+                        (ids[0], Some(Point::ORIGIN)),
+                        (ids[1], Some(Point::new(3000.0, 0.0))),
+                    ],
+                );
+                assert_eq!(
+                    addresses(&windows.open[1].1)[target],
+                    "a",
+                    "{kind:?}, tab {target}, from the left: {from_left}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tab_let_go_is_on_a_row_only_outside_its_own_window() {
+    let pane = |number, x| Pane {
+        number,
+        corner: Some(Point::new(x, 100.0)),
+        size: Size::new(800.0, 600.0),
+        scale: 2.0,
+    };
+    let source = pane(1, 0.0);
+    let others = [pane(2, 1700.0), pane(3, 1700.0), pane(4, 100.0)];
+    let at = |x, y| dropped_on(source, &others, Point::new(x, y));
+    // Screen pixels are the window's times its scale: the first of the two that lie there.
+    assert_eq!(at(855.0, 5.0), Drop::Row(2, 5.0));
+    assert_eq!(at(855.0, moved::row_height() + 1.0), Drop::Elsewhere);
+    // Over its own window, also where another lies under it.
+    assert_eq!(at(60.0, 5.0), Drop::Elsewhere);
+    // On no window.
+    assert_eq!(at(855.0, -200.0), Drop::Elsewhere);
+    let unplaced = Pane {
+        corner: None,
+        ..source
+    };
+    assert_eq!(
+        dropped_on(unplaced, &others, Point::new(855.0, 5.0)),
+        Drop::Elsewhere
+    );
+}

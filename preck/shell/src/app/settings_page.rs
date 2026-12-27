@@ -216,10 +216,7 @@ impl App {
         else {
             return Task::none();
         };
-        eprintln!(
-            "preck-shell: an assistive tool asked {:?} of {:?} on the settings page",
-            request.action, item.name
-        );
+        eprintln!("{}", node_action_line(request.action, &item));
         match request.action {
             AccessAction::Click if item.act != SettingsAct::None => self.settings_act(item.act),
             AccessAction::Focus => {
@@ -555,6 +552,16 @@ impl App {
     }
 }
 
+/// What the window writes to its output when an assistive tool acts on an item of the page. A
+/// name of an item can hold a site, a town or a folder, so it is told by its kind and its stop,
+/// which are words of the program (issue #2029).
+fn node_action_line(action: AccessAction, item: &SettingsItem) -> String {
+    format!(
+        "preck-shell: an assistive tool asked {action:?} of {:?} at {:?} on the settings page",
+        item.kind, item.stop
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -600,6 +607,20 @@ mod tests {
     fn server_on_disk(folder: &Path) -> String {
         let loaded = crate::settings::window::load(Some(folder), None, &BTreeSet::new());
         server_of(&loaded.profile)
+    }
+
+    #[test]
+    fn the_line_of_an_assistive_tool_names_no_item_by_its_name() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let app = typing_a_server(folder.path());
+        let mut item = app.settings_items[0].clone();
+        item.name = "Remove madeupword.example".to_owned();
+        item.label = "madeupword".to_owned();
+        item.value = "madeupword".to_owned();
+        item.description = vec!["madeupword".to_owned()];
+        let line = node_action_line(AccessAction::Click, &item);
+        assert!(line.contains("Click"), "{line}");
+        assert!(!line.contains("madeupword"), "{line}");
     }
 
     const SITE: &str = "https://example.org/";

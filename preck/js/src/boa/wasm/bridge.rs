@@ -451,7 +451,7 @@ impl State {
         })??;
         if !this.buffers.borrow().is_empty() {
             State::with_store(this, |store| {
-                objects::detach_grown(this, store.as_context());
+                objects::refresh_grown(this, store.as_context());
             })?;
         }
         match result {
@@ -545,7 +545,7 @@ fn host_function(
         (frame.context, frame.state.clone())
     });
     let function = state.imports.borrow()[number].clone();
-    objects::detach_grown(&state, caller.as_context());
+    objects::refresh_grown(&state, caller.as_context());
     let arguments = params
         .iter()
         .map(|value| Crossing::of(&state, caller.as_context(), value))

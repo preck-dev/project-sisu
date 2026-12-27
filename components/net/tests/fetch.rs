@@ -2251,9 +2251,11 @@ fn a_failed_timing_allow_check_hides_the_secure_connection_start() {
     let cases = [
         ("/", Destination::Image, false, false),
         ("/allowed", Destination::Image, false, true),
-        ("/", Destination::IFrame, false, false),
+        // A new document is told of its own connection; the page around a frame is not,
+        // which the script sees to.
+        ("/", Destination::IFrame, false, true),
         // A link followed inside a frame.
-        ("/", Destination::Document, true, false),
+        ("/", Destination::Document, true, true),
         // The tab's own page.
         ("/", Destination::Document, false, true),
     ];
@@ -2297,12 +2299,29 @@ fn a_failed_timing_allow_check_hides_the_secure_connection_start() {
             "{:?}",
             response.get_network_error()
         );
-        let secure_connection_start = response
-            .resource_timing
-            .inner()
+        let timing = response.resource_timing.inner().clone();
+        let secure_connection_start = timing
             .final_connection_timing_info
             .as_ref()
             .and_then(|info| info.secure_connection_start_time);
+        // Whoever may be told has every time of the answer, in order.
+        if shown {
+            let info = timing.final_connection_timing_info.clone().unwrap();
+            let times = [
+                timing.fetch_start,
+                info.domain_lookup_start_time,
+                info.connection_start_time,
+                info.secure_connection_start_time,
+                info.connection_end_time,
+                timing.request_start,
+                timing.response_start,
+                timing.response_end,
+            ];
+            assert!(
+                times.iter().all(Option::is_some) && times.is_sorted(),
+                "{path} {destination:?}: {timing:?}"
+            );
+        }
         assert_eq!(
             secure_connection_start.is_some(),
             shown,
@@ -2310,6 +2329,81 @@ fn a_failed_timing_allow_check_hides_the_secure_connection_start() {
         );
     }
     server.close();
+}
+
+#[test]
+fn a_navigation_redirected_across_origins_fails_the_timing_allow_check() {
+    let handler = |request: HyperRequest<Incoming>,
+                   response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+        // This answer allows every origin, the others none.
+        if request.uri().path() == "/allowed" {
+            response
+                .headers_mut()
+                .insert("Timing-Allow-Origin", HeaderValue::from_static("*"));
+        }
+        *response.body_mut() = make_body(b"Yay!".to_vec());
+    };
+    let (server, url) = make_server(handler);
+    // Another port is another origin.
+    let (other_server, other_url) = make_server(handler);
+    let allowed =
+        UrlWithBlobClaim::from_url_without_having_claimed_blob(url.join("/allowed").unwrap());
+    let other_allowed =
+        UrlWithBlobClaim::from_url_without_having_claimed_blob(other_url.join("/allowed").unwrap());
+
+    // The addresses that a navigation which `url` started has come to, and whether it passes.
+    let cases = [
+        (vec![url.clone(), url.clone()], true),
+        (vec![url.clone(), other_url.clone(), url.clone()], false),
+        (vec![url.clone(), other_url.clone(), allowed], false),
+        (vec![other_url, other_allowed], false),
+    ];
+    for (addresses, passes) in cases {
+        let mut context = new_fetch_context(None, None, None);
+        let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
+            .url_list(addresses.clone())
+            .destination(Destination::IFrame)
+            .mode(RequestMode::Navigate)
+            .origin(url.origin())
+            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .policy_container(Default::default())
+            .build();
+        let response = fetch_with_context(request, &mut context);
+
+        assert!(
+            response.get_network_error().is_none(),
+            "{:?}",
+            response.get_network_error()
+        );
+        let passed = response.resource_timing.inner().timing_check_passed;
+        assert_eq!(passed, passes, "{addresses:?}");
+    }
+    server.close();
+    other_server.close();
+}
+
+#[test]
+fn a_navigation_without_the_network_has_its_times() {
+    let mut context = new_fetch_context(None, None, None);
+    let url = ServoUrl::parse("data:text/html,Yay!").unwrap();
+    let request = RequestBuilder::new(
+        Some(TEST_WEBVIEW_ID),
+        UrlWithBlobClaim::from_url_without_having_claimed_blob(url),
+        Referrer::NoReferrer,
+    )
+    .destination(Destination::Document)
+    .mode(RequestMode::Navigate)
+    .origin(mock_origin())
+    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .policy_container(Default::default())
+    .build();
+    let response = fetch_with_context(request, &mut context);
+
+    let timing = response.resource_timing.inner().clone();
+    assert!(timing.fetch_start.is_some(), "{timing:?}");
+    assert!(timing.response_end >= timing.fetch_start, "{timing:?}");
+    // There was no connection, and `data:` is not told of one.
+    assert!(timing.final_connection_timing_info.is_none(), "{timing:?}");
 }
 
 #[test]

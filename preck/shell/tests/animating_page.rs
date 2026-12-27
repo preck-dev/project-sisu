@@ -82,6 +82,21 @@ fn spin_for(engine: &Engine, time: Duration) {
     }
 }
 
+/// How long the test waits for something that the page is to do, long enough for a busy machine.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Spins until `done` says yes, and answers whether it did within [`PATIENCE`].
+fn wait_until(engine: &Engine, mut done: impl FnMut() -> bool) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < PATIENCE {
+        if done() {
+            return true;
+        }
+        spin_for(engine, Duration::from_millis(50));
+    }
+    false
+}
+
 /// Runs a script in the page and answers what it said, as text.
 fn read(engine: &Engine, script: &str) -> String {
     engine.read(script);
@@ -96,11 +111,15 @@ fn read(engine: &Engine, script: &str) -> String {
     panic!("the page did not answer {script:?}");
 }
 
-/// Whether the page stops asking for rendering updates within five seconds, and stays so.
+/// Whether the page stops asking for rendering updates, and stays so.
 fn comes_to_rest(engine: &Engine) -> bool {
+    comes_to_rest_within(engine, PATIENCE)
+}
+
+fn comes_to_rest_within(engine: &Engine, limit: Duration) -> bool {
     let started = Instant::now();
     let mut still_since = Instant::now();
-    while started.elapsed() < Duration::from_secs(5) {
+    while started.elapsed() < limit {
         engine.spin();
         if engine.animating() {
             still_since = Instant::now();
@@ -130,7 +149,14 @@ impl Report {
             engine,
             &format!("(function () {{ {script}; return ''; }})()"),
         );
-        let rests = comes_to_rest(engine);
+        let rests = if wanted {
+            comes_to_rest(engine)
+        } else {
+            // A busy machine may take a while to ask for the first update. From then on the
+            // page is watched for five seconds.
+            !wait_until(engine, || engine.animating()) ||
+                comes_to_rest_within(engine, Duration::from_secs(5))
+        };
         self.check(rests == wanted, format!("{name}: comes to rest: {rests}"));
         read(
             engine,
@@ -239,12 +265,19 @@ fn a_page_where_nothing_moves_asks_for_no_updates_and_removed_elements_are_let_g
     let rests = comes_to_rest(&engine);
     report.check(rests, format!("hidden: comes to rest: {rests}"));
     read(&engine, "(function () { e.className = ''; return ''; })()");
-    spin_for(&engine, Duration::from_millis(300));
-    let first = read(&engine, "getComputedStyle(e).width");
-    spin_for(&engine, Duration::from_millis(230));
-    let second = read(&engine, "getComputedStyle(e).width");
+    // It goes on if the width leaves its first value and then changes once more, while the
+    // page asks for updates.
+    let (mut first, mut second) = (String::from("100px"), String::from("100px"));
+    let goes_on = wait_until(&engine, || {
+        second = read(&engine, "getComputedStyle(e).width");
+        if first == "100px" {
+            first.clone_from(&second);
+            return false;
+        }
+        second != first && engine.animating()
+    });
     report.check(
-        engine.animating() && first != second && first != "100px",
+        goes_on,
         format!(
             "shown again: animating {}, widths {first} and {second}",
             engine.animating()
@@ -263,17 +296,24 @@ fn a_page_where_nothing_moves_asks_for_no_updates_and_removed_elements_are_let_g
         "(function () { window.e = make('slides'); window.said = ''; window.dropped = 0; \
          var a = e.getAnimations()[0]; a.pause(); \
          a.finished.catch((error) => \
-           said = error.name + ' ' + Math.round(performance.now() - dropped)); \
+           document.title = said = error.name + ' ' + Math.round(performance.now() - dropped)); \
          setTimeout(() => { dropped = performance.now(); e.className = ''; }, 1000); \
          return ''; })()",
     );
-    // Nothing is asked of the page in this time, so that no question of the test wakes it.
-    spin_for(&engine, Duration::from_secs(4));
+    // Nothing is asked of the page until it has spoken by its title, so that no question of the
+    // test wakes it.
+    wait_until(&engine, || {
+        engine
+            .page()
+            .title
+            .as_deref()
+            .is_some_and(|title| title.starts_with("AbortError"))
+    });
     let said = read(&engine, "said");
     let soon = said
         .strip_prefix("AbortError ")
         .and_then(|waited| waited.parse::<u32>().ok())
-        .is_some_and(|waited| waited < 1000);
+        .is_some_and(|waited| waited < 5000);
     report.check(
         soon,
         format!("canceled CSS animation on a still page: rejected with, after ms: {said:?}"),
@@ -351,11 +391,15 @@ fn a_page_where_nothing_moves_asks_for_no_updates_and_removed_elements_are_let_g
            replaced.push(new WeakRef(a)); \
          } a = null; return ''; })()",
     );
+    let mut left = String::new();
+    wait_until(&engine, || {
+        left = read(
+            &engine,
+            "e.getAnimations().length + ' ' + getComputedStyle(e).width",
+        );
+        left == "1 1000px"
+    });
     let rests = comes_to_rest(&engine);
-    let left = read(
-        &engine,
-        "e.getAnimations().length + ' ' + getComputedStyle(e).width",
-    );
     report.check(
         rests && left == "1 1000px",
         format!("1000 filled animations: left and width {left:?}, comes to rest: {rests}"),

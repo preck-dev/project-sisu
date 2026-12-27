@@ -98,6 +98,12 @@ pub const TAB_MENU: &str = "Tab menu";
 pub const TAB_MENU_NEW_GROUP: &str = "Add to new group";
 pub const TAB_MENU_REMOVE: &str = "Remove from group";
 pub const TAB_MENU_CLOSE: &str = "Close tab";
+pub const TAB_MENU_MOVE_TO_NEW: &str = "Move to a new window";
+
+/// "Move to window: ...", with the name of that window's shown tab.
+pub fn tab_menu_move_to(shown: &str) -> String {
+    format!("Move to window: {shown}")
+}
 
 pub fn tab_menu_add_to(group: &str) -> String {
     format!("Add to group \u{201c}{group}\u{201d}")

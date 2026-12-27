@@ -29,7 +29,6 @@ use markup5ever::TokenizerResult;
 use mime::{self, Mime};
 use net_traits::mime_classifier::{ApacheBugFlag, MediaType, MimeClassifier, NoSniffFlag};
 use net_traits::policy_container::PolicyContainer;
-use net_traits::response::RedirectTaint;
 use net_traits::{
     FetchMetadata, LoadContext, Metadata, NetworkError, ReferrerPolicy, ResourceFetchTiming,
 };
@@ -41,9 +40,10 @@ use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use script_bindings::script_runtime::temp_cx;
 use script_traits::DocumentActivity;
+use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::id::{PipelineId, WebViewId};
 use servo_config::pref;
-use servo_constellation_traits::TargetSnapshotParams;
+use servo_constellation_traits::{TargetSnapshotParams, determine_the_origin};
 use servo_url::{ImmutableOrigin, MutableOrigin, ServoUrl};
 use style::context::QuirksMode as ServoQuirksMode;
 use tendril::stream::LossyDecoder;
@@ -101,7 +101,6 @@ use crate::dom::text::Text;
 use crate::dom::types::{HTMLElement, HTMLMediaElement, HTMLOptionElement};
 use crate::event_loop::document_loader::{DocumentLoader, LoadType};
 use crate::event_loop::script_thread::{ScriptThread, with_script_thread};
-use crate::navigation::determine_the_origin;
 use crate::realms::enter_auto_realm;
 use crate::runtime::script_runtime::IntroductionType;
 
@@ -962,8 +961,6 @@ struct NavigationParams {
     content_type: Option<Mime>,
     /// link headers from the response
     link_headers: Vec<LinkHeader>,
-    /// redirect taint from the response
-    redirect_taint: RedirectTaint,
     /// <https://html.spec.whatwg.org/multipage/#navigation-params-sandboxing>
     final_sandboxing_flag_set: SandboxingFlagSet,
     /// <https://mimesniff.spec.whatwg.org/#resource-header>
@@ -975,6 +972,27 @@ struct NavigationParams {
     inherited_cookie_url: Option<ServoUrl>,
     /// <https://html.spec.whatwg.org/multipage/#navigation-params-iframe-referrer-policy>
     iframe_element_referrer_policy: ReferrerPolicy,
+}
+
+/// The redirects that a navigation followed. Each hop is a fetch of its own, with timing of
+/// its own, so what the new document is told about them is collected here.
+#[derive(Default)]
+struct NavigationRedirects {
+    count: u16,
+    /// When the first fetch began.
+    start: Option<CrossProcessInstant>,
+    /// The origin of the address that the first redirect answered for.
+    origin: Option<ImmutableOrigin>,
+    /// A later redirect answered for another origin, or some are not known here.
+    across_origins: bool,
+}
+
+impl NavigationRedirects {
+    /// Whether a document of `origin`, at the end of the chain, may be told about the
+    /// redirects.
+    fn all_within(&self, origin: &ImmutableOrigin) -> bool {
+        !self.across_origins && self.origin.as_ref() == Some(origin)
+    }
 }
 
 /// The context required for asynchronously fetching a document
@@ -1004,6 +1022,7 @@ pub(crate) struct ParserContext {
     /// will be a non-aliased copy of the origin.
     source_origin: Option<MutableOrigin>,
     document: Option<Trusted<Document>>,
+    redirects: NavigationRedirects,
 }
 
 impl ParserContext {
@@ -1033,12 +1052,37 @@ impl ParserContext {
                 about_base_url: Default::default(),
                 inherited_cookie_url: Default::default(),
                 iframe_element_referrer_policy: Default::default(),
-                redirect_taint: Default::default(),
             },
             target_snapshot_params,
             source_origin,
             document: None,
+            redirects: Default::default(),
         }
+    }
+
+    /// The answer of `from` sent this navigation on. `fetch_start` is that of the fetch that
+    /// was answered.
+    pub(crate) fn note_redirect(
+        &mut self,
+        from: &ServoUrl,
+        fetch_start: Option<CrossProcessInstant>,
+    ) {
+        let redirects = &mut self.redirects;
+        let origin = redirects.origin.get_or_insert_with(|| from.origin());
+        redirects.across_origins |= from.origin() != *origin;
+        redirects.start = redirects.start.or(fetch_start);
+        redirects.count = redirects.count.saturating_add(1);
+    }
+
+    /// Another process was redirected here from another site, after redirects that this one
+    /// was not told of.
+    pub(crate) fn note_redirect_from_another_site(&mut self) {
+        self.redirects.across_origins = true;
+    }
+
+    /// The origin of whoever started this navigation.
+    pub(crate) fn source_origin(&self) -> Option<&MutableOrigin> {
+        self.source_origin.as_ref()
     }
 
     pub(crate) fn set_policy_container(&mut self, policy_container: Option<Arc<PolicyContainer>>) {
@@ -1376,6 +1420,37 @@ impl ParserContext {
         parser.parse_sync(cx);
     }
 
+    /// Step 15 of <https://html.spec.whatwg.org/multipage/#initialise-the-document-object>.
+    /// Called with the times known when the answer begins, and again when it ends.
+    fn set_navigation_timing(&self, document: &Document, timing: ResourceFetchTiming) {
+        // Step 15.1. Let fullTimingInfo be the result of extracting the full timing info
+        // from navigationParams's fetch controller.
+        let mut full_timing_info = timing;
+
+        // Steps 15.2 and 15.3: redirectCount, and with it redirectStart and redirectEnd, are
+        // those of the request only if the redirects were within the document's origin.
+        // <https://w3c.github.io/navigation-timing/#dom-performancetiming-redirectstart>
+        //
+        // TODO: Step 15.3 also counts redirects across origins that pass the navigation TAO
+        // check.
+        let redirects = &self.redirects;
+        if redirects.all_within(&document.url().origin()) {
+            full_timing_info.redirect_count = redirects.count;
+            full_timing_info.redirect_start = redirects.start;
+            // The last redirect ended when the last fetch began.
+            full_timing_info.redirect_end = redirects.start.and(full_timing_info.fetch_start);
+        } else {
+            full_timing_info.redirect_count = 0;
+            full_timing_info.redirect_start = None;
+            full_timing_info.redirect_end = None;
+        }
+
+        // Step 15.4. Create the navigation timing entry for document, given fullTimingInfo, redirectCount,
+        // navigationTimingType, navigationParams's response's service worker timing info,
+        // and navigationParams's response's body info.
+        document.set_resource_fetch_timing(full_timing_info);
+    }
+
     /// Add a PerformanceNavigationTiming entry to the globalscope's Performance buffer.
     fn submit_resource_timing(&mut self, cx: &mut JSContext) {
         let Some(parser) = self.parser.as_ref() else {
@@ -1450,6 +1525,9 @@ impl ParserContext {
         {
             metadata.set_content_type(Some(&mime::TEXT_PLAIN));
         }
+        let response_timing = metadata
+            .as_ref()
+            .and_then(|metadata| metadata.timing.clone());
         let content_type: Option<Mime> = metadata
             .clone()
             .and_then(|meta| meta.content_type)
@@ -1460,27 +1538,25 @@ impl ParserContext {
         // Step 21.9. Set responsePolicyContainer to the result of creating a
         // policy container from a fetch response given response and request's
         // reserved client.
-        let (policy_container, endpoints_list, link_headers, content_language, redirect_taint) =
-            metadata
-                .as_ref()
-                .map(|metadata| {
-                    (
-                        Self::create_policy_container_from_fetch_response(metadata),
-                        ReportingEndpoint::parse_reporting_endpoints_header(
-                            &self.url,
-                            &metadata.headers,
-                        ),
-                        extract_links_from_headers(&metadata.headers),
-                        metadata
-                            .headers
-                            .as_ref()
-                            .and_then(|headers| headers.get("Content-Language"))
-                            .and_then(|header| header.to_str().ok())
-                            .map(|string| string.to_owned()),
-                        metadata.redirect_taint,
-                    )
-                })
-                .unwrap_or_default();
+        let (policy_container, endpoints_list, link_headers, content_language) = metadata
+            .as_ref()
+            .map(|metadata| {
+                (
+                    Self::create_policy_container_from_fetch_response(metadata),
+                    ReportingEndpoint::parse_reporting_endpoints_header(
+                        &self.url,
+                        &metadata.headers,
+                    ),
+                    extract_links_from_headers(&metadata.headers),
+                    metadata
+                        .headers
+                        .as_ref()
+                        .and_then(|headers| headers.get("Content-Language"))
+                        .and_then(|header| header.to_str().ok())
+                        .map(|string| string.to_owned()),
+                )
+            })
+            .unwrap_or_default();
 
         // Step 21.10. Set finalSandboxFlags to the union of targetSnapshotParams's
         // sandboxing flags and responsePolicyContainer's CSP list's CSP-derived
@@ -1588,8 +1664,10 @@ impl ParserContext {
             iframe_element_referrer_policy: self
                 .target_snapshot_params
                 .iframe_element_referrer_policy,
-            redirect_taint,
         };
+        if let Some(timing) = response_timing {
+            self.set_navigation_timing(&document, timing);
+        }
         self.submit_resource_timing(cx);
 
         // Part of https://html.spec.whatwg.org/multipage/#loading-a-document
@@ -1735,27 +1813,7 @@ impl ParserContext {
 
             // Step 15.1. Let fullTimingInfo be the result of extracting the full timing info
             // from navigationParams's fetch controller.
-            let mut full_timing_info = timing;
-
-            // Step 15.3. If navigationParams's response's redirect taint is "same-origin", or all of the following are true:
-            //   * navigationParams's request's client is null, or navigationParams's request's referrer is not "no-referrer", and
-            //   * navigation TAO check given navigationParams's response and navigationParams's origin returns success,
-            // then set redirectCount to navigationParams's request's redirect count.
-            //
-            // TODO: Implement the two other bullet points
-            let redirect_count =
-                if self.navigation_params.redirect_taint == RedirectTaint::SameOrigin {
-                    full_timing_info.redirect_count
-                } else {
-                    // Step 15.2. Let redirectCount be 0.
-                    0
-                };
-
-            // Step 15.4. Create the navigation timing entry for document, given fullTimingInfo, redirectCount,
-            // navigationTimingType, navigationParams's response's service worker timing info,
-            // and navigationParams's response's body info.
-            full_timing_info.redirect_count = redirect_count;
-            document.set_resource_fetch_timing(full_timing_info);
+            self.set_navigation_timing(&document, timing);
         }
 
         if let Some(parser) = parser {

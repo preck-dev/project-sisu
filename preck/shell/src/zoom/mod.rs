@@ -251,6 +251,19 @@ impl Memory {
         }
     }
 
+    /// Takes the zoom that the tab's page with no host has, for a tab that goes to another
+    /// window.
+    pub fn take_page(&mut self, tab: TabId) -> Option<(String, f32)> {
+        self.pages.remove(&tab)
+    }
+
+    /// Keeps what [`Memory::take_page`] took, under the tab's number in this window.
+    pub fn put_page(&mut self, tab: TabId, page: Option<(String, f32)>) {
+        if let Some(page) = page {
+            self.pages.insert(tab, page);
+        }
+    }
+
     /// The tab was closed: what it kept goes.
     pub fn forget(&mut self, tab: TabId) {
         self.pages.remove(&tab);
