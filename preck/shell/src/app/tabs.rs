@@ -165,7 +165,7 @@ impl App {
 
     /// Takes what belongs to the tab that is shown out of the window's fields and puts `other` in
     /// their place; answers what was taken out.
-    fn exchange(&mut self, other: Parked) -> Parked {
+    pub(super) fn exchange(&mut self, other: Parked) -> Parked {
         Parked {
             site: self.site.swap_page(other.site),
             notice: self.notice.swap_page(other.notice),
@@ -200,7 +200,7 @@ impl App {
     }
 
     /// What has to be looked at again when another tab is on screen.
-    fn tab_shown(&mut self) -> Task<Message> {
+    pub(super) fn tab_shown(&mut self) -> Task<Message> {
         // The person has gone to a tab that was not loaded: it is loaded now (issue #1032).
         if let Some(address) = self.tabs.active_mut().unloaded.take() &&
             let Ok(url) = parse_address(&address) &&
@@ -228,7 +228,7 @@ impl App {
     }
 
     /// Scrolls the row, if it has to be, so that the tab that is shown is in sight.
-    fn reveal_active(&mut self) -> Task<Message> {
+    pub(super) fn reveal_active(&mut self) -> Task<Message> {
         self.reveal_in_row(Hit::Tab(self.tabs.active_index()))
     }
 

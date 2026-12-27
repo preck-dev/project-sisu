@@ -11,11 +11,14 @@
 //!
 //! It is an object whose internal methods are written here (our fork's topic `host-objects`, `Exotic`), with the
 //! parent's prototype object as its prototype and one property of its own, `@@toStringTag`. The host's getter is asked
-//! only for a name that is *visible*: one that neither the global object nor an object of its prototype chain has
-//! (`[LegacyOverrideBuiltIns]` is not `Window`'s). A named property is writable and configurable and not enumerable
-//! (`[LegacyUnenumerableNamedProperties]`), and is no own key: `Reflect.ownKeys` gives only `@@toStringTag`. Defining,
-//! deleting and `preventExtensions` give `false`, and the prototype cannot be changed. An assignment of a name goes on
-//! to the parent and so ends as a property of the receiver.
+//! only for a name that is *visible*: one that no object of the chain from this one upwards has
+//! (`[LegacyOverrideBuiltIns]` is not `Window`'s). What the global object and `Window.prototype` have hides a name only
+//! because a lookup that starts at the global finds it first; a lookup that starts at `Window.prototype` or here is
+//! given the named property all the same. WebIDL's text asks the global too; SpiderMonkey's build, the browsers and WPT
+//! do not. A named property is writable and configurable and not enumerable (`[LegacyUnenumerableNamedProperties]`),
+//! and is no own key: `Reflect.ownKeys` gives only `@@toStringTag`. Defining, deleting and `preventExtensions` give
+//! `false`, and the prototype cannot be changed. An assignment of a name goes on to the parent and so ends as a
+//! property of the receiver.
 //!
 //! It was a `Proxy` of ECMAScript until issue #2030. The look for a circle of prototypes ends at a `Proxy`, so
 //! `Object.setPrototypeOf(EventTarget.prototype, Window.prototype)` made one.
@@ -125,21 +128,6 @@ fn named_value(
         PropertyKey::Index(index) => JsString::from(index.get().to_string()),
         PropertyKey::Symbol(_) => return Ok(None),
     };
-    if global.has_own_property(key.clone(), ctx)? {
-        return Ok(None);
-    }
-    // The prototypes before this object, which a query of this object itself has not been through. This object is
-    // not asked (that would be this function again), and what is after it is its parent's chain.
-    let mut next = global.prototype();
-    while let Some(prototype) = next {
-        if JsObject::equals(&prototype, object) {
-            break;
-        }
-        if prototype.has_own_property(key.clone(), ctx)? {
-            return Ok(None);
-        }
-        next = prototype.prototype();
-    }
     if host::has_property(&parent_of(object), key, ctx)? {
         return Ok(None);
     }

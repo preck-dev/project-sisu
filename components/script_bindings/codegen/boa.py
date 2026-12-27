@@ -251,8 +251,6 @@ def glue_not_written(descriptor: Descriptor) -> list[tuple[str, str]]:
         *CROSS_ORIGIN_PROPERTIES,
     ):
         pieces.append(("members that other origins reach", "6e"))
-    if descriptor.proxy and descriptor.isMaybeCrossOriginObject() and descriptor.name != "Location":
-        pieces.append(("proxy handler", "6e"))
     return pieces
 
 
@@ -2619,7 +2617,7 @@ class CGBoaWrapGlobal(CGThing):
     (`define_all_exposed_interfaces`: the eager definition that replaces the resolve hook, D7), the global's
     prototype is its interface's prototype object, and the global's own properties are defined on it: the members
     of the interface, its constants and its `[LegacyUnforgeable]` members, which are not on the prototype object of
-    a global and not in a holder. `origin` is not kept (Boa has no principals; the checks that read them are 6e's)."""
+    a global and not in a holder. `origin` is not kept (Boa has no principals)."""
 
     def __init__(self, descriptor: Descriptor) -> None:
         CGThing.__init__(self)
