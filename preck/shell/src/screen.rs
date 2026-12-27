@@ -49,6 +49,20 @@ pub fn of(_window: &dyn Window) -> Option<Arc<dyn Screen>> {
     None
 }
 
+/// The handle of `window` as the drawing names it (`iced_wgpu`): Windows' own, and 0 elsewhere,
+/// where no picture is left out.
+pub fn handle(window: &dyn Window) -> isize {
+    #[cfg(windows)]
+    if let Ok(handle) = window.window_handle() &&
+        let RawWindowHandle::Win32(handle) = handle.as_raw()
+    {
+        return handle.hwnd.get();
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+    0
+}
+
 /// The redraws that are owed, and the thread that asks Windows for them.
 #[cfg(all(windows, feature = "window"))]
 mod redraw {
@@ -72,9 +86,9 @@ mod redraw {
         OWED.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Has `window` draw again at `at`, and again after that until it shows a picture.
-    pub fn draw_again(window: isize, at: Instant) {
-        owed().owe(window, at);
+    /// Has `window` draw again at `at`, and each `again` after that until it shows a picture.
+    pub fn draw_again(window: isize, at: Instant, again: Duration) {
+        owed().owe(window, at, again);
         WAKER
             .get_or_init(|| std::thread::spawn(wake).thread().clone())
             .unpark();
@@ -87,10 +101,9 @@ mod redraw {
 
     fn wake() {
         loop {
-            let again = crate::pace::redraw_again_after();
             let (due, next) = {
                 let mut owed = owed();
-                (owed.due(Instant::now(), again), owed.next())
+                (owed.due(Instant::now()), owed.next())
             };
             for window in due {
                 let window = HWND(window as *mut std::ffi::c_void);
@@ -114,7 +127,7 @@ pub use redraw::{draw_again, shown};
 
 /// Nothing: pictures are left out on Windows only (`drawing.rs`).
 #[cfg(not(windows))]
-pub fn draw_again(_window: isize, _at: std::time::Instant) {}
+pub fn draw_again(_window: isize, _at: std::time::Instant, _again: std::time::Duration) {}
 
 /// Nothing, as [`draw_again`].
 #[cfg(not(windows))]

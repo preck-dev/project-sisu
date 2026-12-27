@@ -87,6 +87,7 @@ mod mask;
 mod paint_timing_handler;
 mod paint_traversal;
 mod painted_region;
+mod sent;
 mod stacking_context;
 
 pub(crate) use hit_test::{ClosestFragmentSearch, HitTest};
@@ -95,6 +96,7 @@ pub(crate) use mask::MaskImages;
 pub(crate) use paint_timing_handler::{
     ContainerTimingRootChain, ContainerTimingRoots, PaintTimingHandler,
 };
+pub(crate) use sent::{DisplayListHash, LastSent};
 pub(crate) use stacking_context::*;
 
 const INSERTION_POINT_LOGICAL_WIDTH: Au = Au(AU_PER_PX);

@@ -375,6 +375,11 @@ impl AnimationManager {
         self.script_animations_present.get()
     }
 
+    /// Whether events wait for the next "update the rendering" to be sent.
+    pub(crate) fn has_pending_events(&self) -> bool {
+        !self.pending_events.borrow().is_empty()
+    }
+
     /// The node that a CSS animation or transition is on.
     pub(crate) fn animating_node(&self, node: OpaqueNode) -> Option<DomRoot<Node>> {
         self.rooted_animation_nodes

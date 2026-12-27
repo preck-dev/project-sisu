@@ -4,7 +4,7 @@
 
 <p align="center">
   A general-use web browser on an independent engine, with every part of the stack moving to Rust.<br>
-  <strong>In early development: it is not a browser for daily use yet. The newest release is <a href="https://github.com/preck-dev/project-sisu/releases/tag/v0.6.0">0.6.0</a>, with corrections for security and against crashes: if you have an older one, replace it.</strong>
+  <strong>In early development: it is not a browser for daily use yet. The newest release is <a href="https://github.com/preck-dev/project-sisu/releases/tag/v0.6.1">0.6.1</a>. If you have an older one, replace it: 0.6.0 brought corrections for security and against crashes, and 0.6.1 shows more pictures a second while a page scrolls, on Windows computers with a graphics card.</strong>
 </p>
 
 <p align="center">
@@ -53,7 +53,7 @@ The [roadmap](ROADMAP.md) commits it to no advertising, no paid features and no 
 
 **The project is in phase 1 of its [roadmap](ROADMAP.md#phases), the all-Rust prototype, and some of phase 2's work has begun.**
 
-**Releases.** The newest is [0.6.0](https://github.com/preck-dev/project-sisu/releases/tag/v0.6.0). It has private windows, more than one window at a time, and a user name and password for a proxy. It keeps bookmarks, history, settings and the sign-ins of websites from one start to the next, has groups of tabs, and brings corrections for security and against crashes. **If you have an older release, download 0.6.0 and use it instead:** older ones do not get security fixes. The browser does not update itself and does not tell you about new versions. A release has a Windows zip of the window with its licence texts and a checksum file ([docs/shell.md](docs/shell.md#download-a-windows-build)). It has no audio or video. One person has tried a test build from the days before 0.5.0 on a real Windows computer: scrolling is smoother than before, and not yet as smooth as in the large browsers.
+**Releases.** The newest is [0.6.1](https://github.com/preck-dev/project-sisu/releases/tag/v0.6.1). It is [0.6.0](https://github.com/preck-dev/project-sisu/releases/tag/v0.6.0) with one change: on Windows computers with a graphics card the window no longer waits for the screen after each picture, so that more pictures are shown while a page scrolls. It has private windows, more than one window at a time, and a user name and password for a proxy. It keeps bookmarks, history, settings and the sign-ins of websites from one start to the next, has groups of tabs, and brings corrections for security and against crashes. **If you have an older release, download 0.6.1 and use it instead:** older ones do not get security fixes. The browser does not update itself and does not tell you about new versions. A release has a Windows zip of the window with its licence texts and a checksum file ([docs/shell.md](docs/shell.md#download-a-windows-build)). It has no audio or video. One person has tried a test build from the days before 0.5.0 on a real Windows computer: scrolling is smoother than before, and not yet as smooth as in the large browsers.
 
 **On the `dev` branch** (the window is also in the release; the headless program is built from source):
 

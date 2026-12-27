@@ -89,14 +89,14 @@ use style::{Zero, driver};
 use style_traits::{CSSPixel, SpeculativePainter};
 use stylo_atoms::Atom;
 use url::Url;
-use webrender_api::ExternalScrollId;
 use webrender_api::units::{DevicePixel, LayoutPoint, LayoutRect, LayoutVector2D};
+use webrender_api::{BuiltDisplayList, ExternalScrollId};
 
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
 use crate::display_list::{
-    DisplayListBuilder, HitTest, MaskImages, PaintTimingHandler, StackingContextTree,
-    TopLayerContents,
+    DisplayListBuilder, DisplayListHash, HitTest, LastSent, MaskImages, PaintTimingHandler,
+    StackingContextTree, TopLayerContents,
 };
 use crate::dom::NodeExt;
 use crate::query::{
@@ -199,6 +199,9 @@ pub struct LayoutThread {
 
     /// Whether the last reflow stopped at its limit of passes for query containers.
     container_queries_pending: Cell<bool>,
+
+    /// What the last display list sent to `Paint` was.
+    last_display_list_hash: LastSent,
 
     /// Whether or not cumulative containing blocks offsets have been set into the
     /// [`FragmentTree`]. This typically happens during [`StackingContextTree`]
@@ -931,6 +934,10 @@ impl Layout for LayoutThread {
         self.need_new_display_list.set(true);
     }
 
+    fn forget_last_display_list(&self) {
+        self.last_display_list_hash.forget();
+    }
+
     /// <https://drafts.css-houdini.org/css-properties-values-api-1/#the-registerproperty-function>
     fn stylist_mut(&mut self) -> &mut Stylist {
         &mut self.stylist
@@ -1064,6 +1071,7 @@ impl LayoutThread {
             need_new_display_list: Cell::new(false),
             has_size_containers: Cell::new(false),
             container_queries_pending: Cell::new(false),
+            last_display_list_hash: Default::default(),
             need_new_stacking_context_tree: Cell::new(false),
             box_tree: Default::default(),
             fragment_tree: Default::default(),
@@ -1945,12 +1953,21 @@ impl LayoutThread {
             .collect();
         *self.pending_container_timing_records.borrow_mut() = container_timing_records;
 
+        let (payload, descriptor) = built_display_list.into_data();
+        let hash = DisplayListHash::new(&stacking_context_tree.paint_info, &payload);
+        let send = self
+            .last_display_list_hash
+            .offer(hash, &stacking_context_tree.paint_info);
         self.send_image_updates(mask_images.take_new_images());
-        self.paint_api.send_display_list(
-            self.webview_id,
-            &stacking_context_tree.paint_info,
-            built_display_list,
-        );
+        if send {
+            self.paint_api.send_display_list(
+                self.webview_id,
+                &stacking_context_tree.paint_info,
+                BuiltDisplayList::from_data(payload, descriptor),
+            );
+        } else {
+            debug!("The display list is not sent: it is the same as the last one");
+        }
         self.send_image_updates(mask_images.remove_unused());
 
         let (keys, instance_keys) = self
@@ -1963,7 +1980,7 @@ impl LayoutThread {
         self.need_new_display_list.set(false);
         self.previously_highlighted_dom_node
             .set(reflow_request.highlighted_dom_node);
-        true
+        send
     }
 
     fn set_scroll_offset_from_script(
@@ -2037,6 +2054,7 @@ impl LayoutThread {
         self.last_hit_test.take();
         self.need_new_stacking_context_tree.set(false);
         self.need_new_display_list.set(false);
+        self.last_display_list_hash.forget();
 
         // If the last display list was also empty a new one is not necessary.
         if self.last_display_list_was_empty.get() {
