@@ -89,7 +89,7 @@ use style_traits::{CSSPixel, SpeculativePainter};
 use stylo_atoms::Atom;
 use url::Url;
 use webrender_api::ExternalScrollId;
-use webrender_api::units::{DevicePixel, LayoutRect, LayoutVector2D};
+use webrender_api::units::{DevicePixel, LayoutPoint, LayoutRect, LayoutVector2D};
 
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
@@ -212,6 +212,11 @@ pub struct LayoutThread {
 
     /// The [`StackingContextTree`] cached from previous layouts.
     stacking_context_tree: RefCell<Option<StackingContextTree>>,
+
+    /// The latest hit test and its answer. The same point is often asked about several times
+    /// in a row, by one input event after another and by the page's script, and each hit test
+    /// walks the whole tree. Emptied whenever styles, the tree or a scroll offset may have changed.
+    last_hit_test: RefCell<Option<(HitTestFlags, LayoutPoint, HitTestResult)>>,
 
     // A cache that maps image resources specified in CSS (e.g as the `url()` value
     // for `background-image` or `content` properties) to either the final resolved
@@ -744,17 +749,22 @@ impl Layout for LayoutThread {
     }
 
     #[servo_tracing::instrument(skip_all)]
-    fn hit_test(
-        &self,
-        flags: HitTestFlags,
-        point: webrender_api::units::LayoutPoint,
-    ) -> HitTestResult {
+    fn hit_test(&self, flags: HitTestFlags, point: LayoutPoint) -> HitTestResult {
+        if let Some((last_flags, last_point, result)) = &*self.last_hit_test.borrow() &&
+            *last_flags == flags &&
+            *last_point == point
+        {
+            return result.clone();
+        }
         with_layout_state(|| {
-            self.stacking_context_tree
+            let result = self
+                .stacking_context_tree
                 .borrow_mut()
                 .as_mut()
                 .map(|tree| HitTest::run(flags, tree, point))
-                .unwrap_or_default()
+                .unwrap_or_default();
+            *self.last_hit_test.borrow_mut() = Some((flags, point, result.clone()));
+            result
         })
     }
 
@@ -865,6 +875,7 @@ impl Layout for LayoutThread {
             .paint_info
             .scroll_tree
             .set_all_scroll_offsets(scroll_states);
+        self.last_hit_test.take();
 
         // Accessibility node bounds are relative to the viewport origin, so a renderer scroll
         // makes every one of them stale without any reflow occurring. Requesting an accessibility
@@ -1047,6 +1058,7 @@ impl LayoutThread {
             box_tree: Default::default(),
             fragment_tree: Default::default(),
             stacking_context_tree: Default::default(),
+            last_hit_test: Default::default(),
             paint_api: config.paint_api,
             stylist: Stylist::new(device, QuirksMode::NoQuirks),
             resolved_images_cache: Default::default(),
@@ -1567,6 +1579,8 @@ impl LayoutThread {
                 return Default::default();
             }
 
+            // Styles are about to change, also some that need no new tree.
+            self.last_hit_test.take();
             dirty_root = driver::traverse_dom(&recalc_style_traversal, token, rayon_pool).as_node();
         }
 
@@ -1768,6 +1782,7 @@ impl LayoutThread {
         }
 
         *stacking_context_tree = Some(new_stacking_context_tree);
+        self.last_hit_test.take();
 
         // The stacking context tree is up-to-date again.
         self.need_new_stacking_context_tree.set(false);
@@ -1908,6 +1923,7 @@ impl LayoutThread {
                 ScrollType::Script,
             )
         {
+            self.last_hit_test.take();
             self.paint_api.scroll_node_by_delta(
                 self.webview_id,
                 self.id.into(),
@@ -1956,6 +1972,7 @@ impl LayoutThread {
         self.box_tree.borrow_mut().take();
         self.fragment_tree.borrow_mut().take();
         self.stacking_context_tree.borrow_mut().take();
+        self.last_hit_test.take();
         self.need_new_stacking_context_tree.set(false);
         self.need_new_display_list.set(false);
 

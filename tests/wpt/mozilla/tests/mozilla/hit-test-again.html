@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>A hit test at the point of the one before sees what has changed since</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<style>
+  body { margin: 0; height: 4000px; }
+  div { position: absolute; left: 0; top: 0; width: 100px; height: 100px; }
+  #below { top: 200px; }
+</style>
+<div id="first"></div>
+<div id="second"></div>
+<div id="below"></div>
+<script>
+const at = () => document.elementFromPoint(50, 50);
+
+test(() => {
+  assert_equals(at(), second);
+  assert_equals(at(), second, "the same answer again");
+}, "nothing has changed");
+
+test(t => {
+  t.add_cleanup(() => { second.style.pointerEvents = ""; });
+  assert_equals(at(), second);
+  second.style.pointerEvents = "none";
+  assert_equals(at(), first);
+}, "a style that needs no new stacking context tree");
+
+test(t => {
+  t.add_cleanup(() => { second.style.top = ""; });
+  assert_equals(at(), second);
+  second.style.top = "300px";
+  assert_equals(at(), first);
+}, "an element moved away");
+
+test(t => {
+  t.add_cleanup(() => { scrollTo(0, 0); });
+  assert_equals(at(), second);
+  scrollTo(0, 200);
+  assert_equals(at(), below);
+}, "a scroll by script");
+</script>
