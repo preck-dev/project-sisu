@@ -41,6 +41,14 @@ const PAGE: &str = "data:text/html,<!DOCTYPE html>\
 <div id=outer><div id=half><div id=inner></div></div></div>\
 <div id=shrink><div></div></div>";
 
+const LATE_PAGE: &str = "data:text/html,<!DOCTYPE html>\
+<style>\
+  %23outer { width: 300px }\
+  %23inner { height: 1px }\
+  @container (min-width: 200px) { %23inner { height: 2px } }\
+</style>\
+<div id=outer><div id=inner></div></div>";
+
 /// The column's left edge and width, the widths of `#half` and `#shrink`, and the height
 /// of `#inner`.
 const MEASURE: &str = "\
@@ -55,7 +63,6 @@ fn test_size_container_queries_follow_the_container() {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut preferences = Preferences::default();
         preferences.layout_css_container_queries_enabled = true;
-        preferences.layout_grid_enabled = true;
         builder.preferences(preferences)
     });
     let delegate = Rc::new(WebViewDelegateImpl::default());
@@ -80,4 +87,38 @@ fn test_size_container_queries_follow_the_container() {
     assert_eq!(run(MEASURE), string("0,499,10,1,6"));
     run("document.getElementById('outer').style.width = '600px'").unwrap();
     assert_eq!(run(MEASURE), string("0,499,300,2,6"));
+}
+
+/// The page has no query container at first, so layout does not look for one. A script
+/// that makes one must still get the answers.
+#[test]
+fn test_a_query_container_made_by_script() {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.layout_css_container_queries_enabled = true;
+        builder.preferences(preferences)
+    });
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview: WebView =
+        WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(Url::parse(LATE_PAGE).unwrap())
+            .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    let run = |script: &str| evaluate_javascript(&servo_test, webview.clone(), script);
+    let height = "String(document.getElementById('inner').getBoundingClientRect().height)";
+    let string = |value: &str| Ok(JSValue::String(value.into()));
+
+    assert_eq!(run(height), string("1"));
+    run("document.getElementById('outer').style.containerType = 'inline-size'").unwrap();
+    assert_eq!(run(height), string("2"));
+    // No container any more, and then one again with another width.
+    run("document.getElementById('outer').style.containerType = 'normal'").unwrap();
+    assert_eq!(run(height), string("1"));
+    run("document.getElementById('outer').style.width = '100px'").unwrap();
+    run("document.getElementById('outer').style.containerType = 'inline-size'").unwrap();
+    assert_eq!(run(height), string("1"));
+    run("document.getElementById('outer').style.width = '300px'").unwrap();
+    assert_eq!(run(height), string("2"));
 }

@@ -10,7 +10,7 @@
 use layout_api::{LayoutElement, LayoutNode};
 use rustc_hash::FxHashSet;
 use script::layout_dom::ServoLayoutNode;
-use style::dom::{OpaqueNode, TElement, TNode};
+use style::dom::{OpaqueNode, TElement};
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::values::computed::ContainerType;
 

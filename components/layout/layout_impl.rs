@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fmt::Debug;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use accesskit::{ActionRequest, Node};
@@ -191,6 +192,10 @@ pub struct LayoutThread {
     /// layout requests a display list, it is produced unconditionally, even when the
     /// layout trees remain the same.
     need_new_display_list: Cell<bool>,
+
+    /// Whether a style traversal of this document has ever met a query container. Only
+    /// then are the container sizes looked at after a layout.
+    has_size_containers: Cell<bool>,
 
     /// Whether or not cumulative containing blocks offsets have been set into the
     /// [`FragmentTree`]. This typically happens during [`StackingContextTree`]
@@ -1054,6 +1059,7 @@ impl LayoutThread {
             device_has_changed: false,
             need_containing_block_calculation: Cell::new(false),
             need_new_display_list: Cell::new(false),
+            has_size_containers: Cell::new(false),
             need_new_stacking_context_tree: Cell::new(false),
             box_tree: Default::default(),
             fragment_tree: Default::default(),
@@ -1299,7 +1305,7 @@ impl LayoutThread {
 
             // Query containers: style them with the sizes that layout found, and lay out
             // again, until no size differs from the one that was used.
-            if pref!(layout_css_container_queries_enabled) &&
+            if self.has_size_containers.get() &&
                 reflow_phases_run.contains(ReflowPhasesRun::RanLayout)
             {
                 let mut updated = FxHashSet::default();
@@ -1574,6 +1580,7 @@ impl LayoutThread {
             parallelism_job_count_minimum: pref!(layout_parallelism_job_count_minimum) as usize,
             parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
             device_size: reflow_request.viewport_details.device_size.cast_unit(),
+            met_size_container: AtomicBool::new(false),
         };
 
         let restyle = reflow_request
@@ -1614,6 +1621,9 @@ impl LayoutThread {
             }
 
             dirty_root = driver::traverse_dom(&recalc_style_traversal, token, rayon_pool).as_node();
+            if layout_context.met_size_container.load(Ordering::Relaxed) {
+                self.has_size_containers.set(true);
+            }
         }
 
         let root_node = root_element.as_node();
