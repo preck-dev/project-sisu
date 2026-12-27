@@ -1302,7 +1302,7 @@ Before the branch could be merged: a function of the engine that enters another 
 
 ### Calls, methods of texts and outer variables (issue 2099), 27 December 2026, not merged
 
-The script that builds style sheets in the page (issue #2071) left three costs: calls of the page's own functions, methods of a string and variables of an outer scope. Two changes were written and measured. **Neither gains what was asked for (1% on the 14 scripts or 3% on a target site), so `preck-0.22` and the pin are as they were.** The fork's `preck-0.22` at `b01426dc`; `preck-js-measure` without the feature `trace`, on a shared Linux virtual machine.
+The script that builds style sheets in the page (issue #2071) left three costs: calls of the page's own functions, methods of a string and variables of an outer scope. Two changes were written and measured. **Neither shows what was asked for (1% on the 14 scripts or 3% on a target site), so `preck-0.22` and the pin are as they were.** The fork's `preck-0.22` at `b01426dc`; `preck-js-measure` without the feature `trace`, on a shared Linux virtual machine.
 
 **The three costs alone.** Each case of the script below, the best of five times within a run, median of five runs (smallest to largest), in milliseconds. SpiderMonkey runs without its compilers.
 
@@ -1383,9 +1383,9 @@ function time(name, f) {
 
 **Methods of texts** (`charCodeAt`, `charAt`, `slice`, `indexOf`). The lookup goes through an inline cache already: `get_by_name` starts at `String.prototype` and keys the entry by its shape, as for an object, so a changed prototype is seen. What was missing is only the short way within the loop of the machine, which answered objects alone. Branch `topic/string-methods` of the fork adds texts to it, with a test of a changed `String.prototype`.
 
-**Variables of an outer scope.** The compiler knows the place of a variable; what is left is to follow the parents of the environments up to it. A count of those steps over the recorded scripts of 20 sites (at `55bc4bb2`): of 115 million reads, 81.7% take no step, 17.8% take one and 0.4% take two or more. **The walk was left as it is:** where it is one step, it follows one pointer, and a cache would have to load and check a place of its own, which is not less. What the small script shows is another cost: `x += y` and `x++` on an outer `var` make a locator (a copy of the binding with its name) and look the scopes through with it. Branch `topic/outer-variables` leaves it out where no `with` and no `eval` can bring another variable of the name in between.
+**Variables of an outer scope.** The compiler knows the place of a variable; what is left is to follow the parents of the environments up to it. A count of those steps over the recorded scripts of 20 sites (at `55bc4bb2`): of 115 million reads, 81.7% take no step, 17.8% take one and 0.4% take two or more. The sites differ widely: position 100 alone has 78% of the reads, and at position 95 25% of them take two steps or more. **The walk was left as it is:** where it is one step, it follows one pointer, and a cache would have to load and check a place of its own, which is not less. What the small script shows is another cost: `x += y` and `x++` on an outer `var` make a locator (a copy of the binding with its name) and look the scopes through with it. Branch `topic/outer-variables` leaves it out where no `with` and no `eval` can bring another variable of the name in between.
 
-**Calls.** Nothing new was tried. "Calls and returns, step by step" (issue 1961, below) has what a call does; its two mends gave less than 1% on every site. A call from a built-in back into the page (issue #2082) is another place: it starts the function from outside the loop of the machine, and has its own change, which is in the base measured here.
+**Calls.** Nothing new was tried. "Calls and returns, step by step" (issue 1961, above) has what a call does; its two mends gave less than 1% on every site. A call from a built-in back into the page (issue #2082) is another place: it starts the function from outside the loop of the machine, and has its own change, which is in the base measured here.
 
 **The 14 scripts**, instructions of the whole process under Callgrind (a plain runner without `trace`):
 
@@ -1415,13 +1415,24 @@ The change for texts gains 3.2% on the one script that calls a method of a text,
 | --- | ---: | ---: |
 | 20 sites in one sum (82,294 million) | -0.05% | -0.06% |
 | the best of the 20 | -1.6% (position 95) | -0.2% (position 106) |
+| the worst of the 20 | +1.1% (position 106); +1.0% at position 47 | +0.2% (position 150) |
 | position 57 | -0.03% | 0.00% |
 | position 64 | 0.00% | +0.04% |
 | position 89 | -0.51% | -0.14% |
 
 Position 26, the fourth target site named for this, did not end under Callgrind within 29 minutes and was not counted.
 
-The 20 are positions 1, 2, 3, 9, 12, 21, 29, 36, 47, 53, 95, 96, 100, 106, 116, 135, 136, 150, 173 and 175. At 57 and 64 some scripts throw, in every build alike; their instructions are counted like the others. No visits in the browser were made: with counts this far below 3% there is nothing for them to show.
+The 20 are positions 1, 2, 3, 9, 12, 21, 29, 36, 47, 53, 95, 96, 100, 106, 116, 135, 136, 150, 173 and 175. At 57 and 64 some scripts throw, in every build alike; their instructions are counted like the others. **These counts say nothing about the time of the check at 57 and 64:** the recorded scripts of both stop before the human check (about 0.34 billion instructions each, where a visit's script runs for 17 to 22 seconds).
+
+**Position 57 with the check.** The measurement of issue [#2161](https://github.com/preck-dev/project-sisu/issues/2161), of the same day, repeats a visit without a network and counts the script thread. Both changes together against their base, three runs each in turn:
+
+| Position 57, medians | Without | With both changes |
+| --- | ---: | ---: |
+| Instructions, billions | 173.2 | 172.9 (-0.2%) |
+| Processor seconds (smallest to largest) | 18.17 (17.97 to 18.37) | 18.48 (18.33 to 19.09), +1.7% |
+| Jumps guessed wrong, billions | 0.473 | 0.563 (+19%) |
+
+So **measured and not merged: no gain is shown.** Position 26, the other site named for visits, was not replayed with these two changes alone, and no visits were made to compare them.
 
 **Not run**, since nothing is merged: Test262 and Clippy on the two branches, and mutants of their tests. The tests of `boa_engine` and `boa_ast` passed with both changes together.
 
