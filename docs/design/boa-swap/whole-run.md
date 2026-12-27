@@ -166,7 +166,7 @@ The browser gave no answer within 22 seconds in each. All end without a `CRASH` 
 | --- | --- | ---: | --- |
 | `_webgl/conformance/rendering/multisample-corruption.html` | `OK` | 27 | [#561](https://github.com/preck-dev/project-sisu/issues/561): measured as slow (below) |
 | `_webgl/conformance2/rendering/vertex-id-large-count.html` | `OK` | 13 | [#561](https://github.com/preck-dev/project-sisu/issues/561): measured as slow (below) |
-| `html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html` | `OK` | 1 | [#1955](https://github.com/preck-dev/project-sisu/issues/1955): ends when run alone |
+| `html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html` | `OK` | 1 | [#1955](https://github.com/preck-dev/project-sisu/issues/1955): not a fault of this test or of Boa. The runner could not close a window that the test before had left loading ([`refused-reads.md`](../process-split/wpt-multiprocess/suite-sandbox/refused-reads.md)); on SpiderMonkey's build another test got the `CRASH`. Alone it ends in 0.4 s |
 | `html/semantics/scripting-1/the-template-element/template-for/template-for-complexity.html` | Runs out of time | 1 | [#1955](https://github.com/preck-dev/project-sisu/issues/1955): not measured; in the second run it crashed on both builds |
 | `import-maps/data-driven/resolving.html?scopes-exact-vs-prefix.json` | `OK` | 25 | [#2041](https://github.com/preck-dev/project-sisu/issues/2041): not known |
 

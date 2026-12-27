@@ -153,7 +153,7 @@ With the WebDriver server's log (`RUST_LOG=webdriver_server=debug`), from the se
 
 **`about-srcdoc.html` is a reading.** It is in `origin/inheritance`, which comes before `sandboxing`, so the window it met was left by another test, and which one was not found. That it is the same thing rests on this: the same 22.0 s with no subtest; a pass in every other run, alone and in its directory (run here with the lockdown: 18 `OK`, 7 `TIMEOUT`, `about-srcdoc.html` `OK` after 412 ms); a second test of the same directory hit once in one process (`document-write.https.window.html`); and, in the last run of the table, a third place where it happens, where the test before on the same servoshell had passed (`javascript-url-no-beforeunload.window.html`, `OK` after 582 ms), so a test need not time out to leave such a window. That run had no WebDriver log, so the command that got no answer there was not seen.
 
-**Not fixed here.** Both halves are Servo's: the wait before `CloseWindow`, and a runner that keeps a servoshell after a test that leaves a navigation pending. It is recorded as a follow-up, with the three tests that reproduce it in 100 s.
+**Not fixed here, but since then.** Both halves are Servo's: the wait before `CloseWindow`, and a runner that keeps a servoshell after a test that leaves a navigation pending. The first is mended since [#1955](https://github.com/preck-dev/project-sisu/issues/1955): `CloseWindow` does not wait for the page of the window it closes. The smoke test checks it (*webdriver: a window closes while its page is still loading*).
 
 ### `idbcursor_iterating.any.serviceworker.html`
 
