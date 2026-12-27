@@ -7,14 +7,15 @@
 # Boa: a full collection in slices, tried and not merged
 
 - **Issue:** [#2013](https://github.com/preck-dev/project-sisu/issues/2013). The goal: the longest pause on 14 sites is at most 50 ms, and scripts take no more than 2% longer.
-- **State, 27 December 2026:** built as two trials in our fork of Boa and measured. Nothing of it is in the browser.
+- **State, 28 December 2026:** built as two trials in our fork of Boa and measured. Nothing of it is in the browser.
 
 **In short.**
 
 - **It works, and the pauses get shorter.** With marking in slices, the middle one of the 12 sites that collected at all goes from 43 to 27 ms, and the middle one of five heavy sites from 406 to 150 ms.
 - **It costs too much where a script keeps a long queue.** That script takes about 14% longer or more in every version. The rule for the trial was 2% for this script and for `tree`, the two that slices made dearest. The mean of all 14 scripts stays within 2%.
 - **It does not reach the goal either.** Four of the 14 sites stay above 50 ms with marking in slices. Dropping in slices was tried on test heaps only, not on sites.
-- **Slices only where a full collection takes 100 ms or more do not help enough** (the second trial). On Linux only one of the five heavy sites gets shorter stops, and three of the 14 scripts are more than 2% slower. For most of these the loss is probably not the work of the slices.
+- **Slices only where a full collection takes 100 ms or more do not help enough** (the second trial). The middle one of the five heavy sites gets no shorter longest stop, on Linux or on Windows, and three of the 14 scripts are more than 2% slower on Linux. For most of these the loss is probably not the work of the slices.
+- **Most long stops on the heavy sites never ask for slices.** On Windows about 70% of them come from another limit, 64 MiB of memory reported outside the heap, which always collects in one stop.
 
 ## The idea
 
@@ -80,7 +81,7 @@ The second part of the same run prints each stop. The expected cause was wrong: 
 
 - **A cycle costs more than a full collection:** about 55 ms against 40. Our reading, not measured apart: much of what is old is dead here, and the last step still has to go through all of that.
 - **The rest, about 0.1 s, is outside the collector's stops.** Its cause is not known.
-- **Part of it is the allocator of glibc.** It joins small freed blocks later, all at once. With its fast bins off (`glibc.malloc.mxfast=0`, 5 rounds, all builds alike), `queue` is 7.4% dearer with marking in slices and 10.8% with dropping too. That is still far above 2%. Windows has another allocator; the slices were not measured there.
+- **Part of it is the allocator of glibc.** It joins small freed blocks later, all at once. With its fast bins off (`glibc.malloc.mxfast=0`, 5 rounds, all builds alike), `queue` is 7.4% dearer with marking in slices and 10.8% with dropping too. That is still far above 2%. Windows has another allocator; the scripts were not measured there.
 
 ### What dropping in slices would add
 
@@ -123,20 +124,41 @@ A second trial, 27 December 2026, on top of a newer pin (b66d35d5). A full colle
 
 ### Sites, second trial
 
-Part 3 of the same run, Linux: the five heavy sites, content processes, six visits with each build in turns. The longest stop of any kind, median of the six visits, ms:
+The five heavy sites, content processes, six visits with each build in turns: Linux in part 3 of the same run, Windows in [run 52156117079](https://github.com/preck-dev/project-sisu/actions/runs/52156117079). The longest stop of any kind, median of the six visits, ms:
 
-| | One stop | `rule` | `forecast` |
+| | Linux: one stop | `rule` | `forecast` | Windows: one stop | `rule` | `forecast` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Position 12 | 469 | 478 | 408 | 312 | 454 | 546 |
+| Position 36 | 215 | 238 | 251 | 224 | 205 | 217 |
+| Position 40 | 254 | **166** | **119** | 218 | 106 | 98 |
+| Position 44 | 435 | 471 | 472 | 1008 | 730 | 895 |
+| Position 100 | 365 | 441 | 424 | 469 | 481 | 450 |
+| The middle one | 365 | 441 | 408 | 312 | 454 | 450 |
+
+- **Only position 40 on Linux gains clearly.** There every visit with `forecast` (97 to 183 ms) is below every visit with one stop (201 to 342 ms). At the other positions on Linux, and at all five on Windows, the visits of the three builds overlap.
+- **Two gains on Windows are possible, not shown.** At position 40 the visits with one stop go from 71 to 375 ms, those with `rule` from 86 to 153. At position 44 they go from 850 to 1231 ms and from 608 to 928.
+- **At position 36 no slice ran at all**, in any visit on either system. So its difference is the site and the machine, not slices. On Linux the time of all its collections differs more still (2.6, 4.3 and 4.7 s), so differences of this size at the other sites say nothing either.
+- **Most long stops are not the first one.** The rule looks back, so the first long stop of a heap has to stay. But on Linux, with `rule`, there were 375 full collections of 100 ms or more in one stop, and only 76 of them came after a shorter one with no slice in between. 249 came after one that had taken 100 ms or more, and still no slice had run before them. In the other 50 a cycle had begun and was given up, often after one slice.
+
+### Why the long stops pass the slices by
+
+The builds for Windows also printed the collector's counts at the start of each full collection in one stop. They show which question of the collector led to it. With `rule`, 353 of these collections took 100 ms or more:
+
+| Why it ran in one stop | Stops | Median, ms | Longest, ms |
 | --- | ---: | ---: | ---: |
-| Position 12 | 469 | 478 | 408 |
-| Position 36 | 215 | 238 | 251 |
-| Position 40 | 254 | **166** | **119** |
-| Position 44 | 435 | 471 | 472 |
-| Position 100 | 365 | 441 | 424 |
-| The middle one | 365 | 441 | 408 |
+| More than 64 MiB reported outside the heap | 217 | 183 | 928 |
+| The same, and a running cycle was given up | 29 | 281 | 964 |
+| The heap jumped too far past the threshold for a cycle to start | 33 | 258 | 290 |
+| The last full collection was short, or there was none | 30 | 131 | 374 |
+| Neither limit was passed: something else asked for it | 22 | 125 | 305 |
+| Past the threshold, a running cycle was given up | 19 | 274 | 571 |
+| Not explained by the counts | 3 | 257 | 382 |
 
-- **Only position 40 gains.** There every visit with `forecast` (97 to 183 ms) is below every visit with one stop (201 to 342 ms). On the other four the visits of the three builds overlap.
-- **At position 36 no slice ran at all**, in any of the 12 visits. So its difference is the site and the machine, not slices. The time of all its collections differs more still (2.6, 4.3 and 4.7 s), so differences of this size at the other sites say nothing either.
-- **Most long stops are not the first one.** The rule looks back, so the first long stop of a heap has to stay. But with `rule` there were 375 full collections of 100 ms or more in one stop, and only 76 of them came after a shorter one with no slice in between. 249 came after one that had taken 100 ms or more, and still no slice had run before them. In the other 50 a cycle had begun and was given up, often after one slice.
+- **The limit of 64 MiB is the main cause** (`MOST_OUTSIDE`): 246 of the 353, about 70%. With one stop it is 256 of 392, with `forecast` 252 of 331. The limit bounds the error in the estimate of whose the memory outside is. It is asked apart from the threshold, and collects in one stop without asking either rule.
+- **It also makes the longest stops.** With `rule` it caused the longest stop in all 24 visits to positions 12, 36, 44 and 100. At position 36 it caused every long stop, which is why no slice ran there.
+- **The limit was 256 MiB in the first trial.** Fork pull request 182, in the base of the second, lowered it to 64. That is a likely part of why the first trial shortened the stops of the heavy sites and the second did not. It was not measured apart, and the first trial also sliced the short full collections, not only the long ones.
+- **So no rule at the threshold alone can mend these four sites,** however well it guesses the length.
+- On Linux the counts were not printed, so the causes there are not known.
 
 ### The rule depends on the speed of the machine
 
@@ -164,5 +186,6 @@ On a slower machine with other work on it, one round each, three of the 14 scrip
 
 - The code is in our fork of Boa: `topic/full-in-slices` (56761385) and, on top of it, `topic/dead-in-slices` (bcb5da85). The later start is on `trial/2013-start-at-threshold`, and with dropping on `trial/2013-late-dead`. The second trial is on `trial/2013-long-ones` (`rule`, d01b4417) and, on top of it, `trial/2013-forecast` (09a48ae1).
 - **The open question is a heap in which much of what is old is dead.** Marking in slices from the threshold on gained nothing on `queue`. With the earlier start, and glibc's fast bins off, its longest stop fell from 43 to 26 ms, for 13.9% more time. A rule that sees this and collects in one stop might be enough: on `queue` the longest such stop is about 48 ms. The second trial asked only how long the last full collection took, not how much of the heap was dead. On a fast machine that keeps `queue` in one stop, on a slow one it does not.
+- **On the heavy sites the limit of 64 MiB outside the heap comes first.** As long as it collects in one stop, slices at the threshold can't shorten most long stops there. It could start a cycle instead, or be higher; neither was tried. A cycle needs time to finish, and meanwhile more memory outside can pile up.
 - The rule of 2% was set for the two dearest scripts. By the mean of all 14 the trial would have passed, so whether shorter pauses on heavy sites are worth a dearer `queue` can be asked again.
-- Measure on Windows first, or on Linux with the fast bins off as well. Otherwise the figures for dropping show glibc.
+- Measure the scripts on Windows first, or on Linux with the fast bins off as well. Otherwise the figures for dropping show glibc.
