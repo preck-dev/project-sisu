@@ -17,12 +17,13 @@
 
 use std::fmt::Display;
 use std::io::{BufRead, BufReader, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
 use crate::check::Action;
+use crate::check_end;
 use crate::commands::{Key, Shortcut};
 use crate::focus::Focus;
 
@@ -57,7 +58,10 @@ pub fn serve() -> std::io::Result<Server> {
     let port = listener.local_addr()?.port();
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            thread::spawn(move || answer(stream));
+            thread::spawn(move || {
+                let ended = check_end::answer_and_end(stream, answer);
+                failed("the end", ended);
+            });
         }
     });
     Ok(Server {
@@ -81,7 +85,7 @@ fn failed(what: &str, result: std::io::Result<()>) -> bool {
         .is_err()
 }
 
-fn answer(mut stream: TcpStream) {
+fn answer(stream: &mut TcpStream) {
     let Ok(reader) = stream.try_clone() else {
         return;
     };
@@ -144,7 +148,6 @@ fn answer(mut stream: TcpStream) {
         );
     }
     failed("the flush", stream.flush());
-    failed("the shutdown", stream.shutdown(Shutdown::Write));
     seen(format_args!(
         "done with {request_line:?}, socket error {:?}",
         stream.take_error()
