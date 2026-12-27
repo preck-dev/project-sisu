@@ -39,6 +39,7 @@ use std::time::{Duration, Instant};
 use dpi::PhysicalSize;
 use url::Url;
 
+use crate::check_end;
 use crate::engine::Engine;
 use crate::permission::Feature;
 use crate::permission::location::Place;
@@ -84,11 +85,13 @@ const PATHS: [&str; 4] = ["/ask", "/watch", "/other", "/favicon.ico"];
 fn serve(listener: TcpListener, requests: Arc<Mutex<Vec<String>>>) {
     for stream in listener.incoming().flatten() {
         let requests = requests.clone();
-        thread::spawn(move || answer(stream, &requests));
+        thread::spawn(move || {
+            check_end::answer_and_end(stream, |stream| answer(stream, &requests))
+        });
     }
 }
 
-fn answer(mut stream: TcpStream, requests: &Mutex<Vec<String>>) {
+fn answer(stream: &mut TcpStream, requests: &Mutex<Vec<String>>) {
     let Ok(reader) = stream.try_clone() else {
         return;
     };

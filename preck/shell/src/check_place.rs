@@ -32,6 +32,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::thread;
 
 use crate::check::Action;
+use crate::check_end;
 use crate::commands::{Key, Shortcut};
 use crate::settings::place as place_settings;
 use crate::strings::location as words;
@@ -101,7 +102,7 @@ pub fn serve() -> std::io::Result<Server> {
     let port = listener.local_addr()?.port();
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            thread::spawn(move || answer(stream));
+            thread::spawn(move || check_end::answer_and_end(stream, answer));
         }
     });
     Ok(Server {
@@ -109,7 +110,7 @@ pub fn serve() -> std::io::Result<Server> {
     })
 }
 
-fn answer(mut stream: TcpStream) {
+fn answer(stream: &mut TcpStream) {
     let Ok(reader) = stream.try_clone() else {
         return;
     };
