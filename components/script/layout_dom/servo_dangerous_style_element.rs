@@ -491,9 +491,12 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
         self.element.namespace()
     }
 
-    fn query_container_size(&self, _display: &Display) -> Size2D<Option<app_units::Au>> {
+    fn query_container_size(&self, display: &Display) -> Size2D<Option<app_units::Au>> {
         // What layout said after its last pass. Where it said nothing, container units take
         // the small viewport, and a size query in `@container` does not match.
+        if display.is_contents() {
+            return Default::default();
+        }
         self.element
             .style_data()
             .map(|data| *data.container_size.borrow())

@@ -122,3 +122,161 @@ fn test_a_query_container_made_by_script() {
     run("document.getElementById('outer').style.width = '300px'").unwrap();
     assert_eq!(run(height), string("2"));
 }
+
+/// A page with the pref on, and a way to run a script that answers with a string.
+fn check(page: &str, steps: impl Fn(&ServoTest, &dyn Fn(&str) -> String)) {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.layout_css_container_queries_enabled = true;
+        builder.preferences(preferences)
+    });
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview: WebView =
+        WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(Url::parse(&format!("data:text/html,<!DOCTYPE html>{page}")).unwrap())
+            .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    let run = |script: &str| match evaluate_javascript(&servo_test, webview.clone(), script) {
+        Ok(JSValue::String(value)) => value,
+        other => panic!("{script}: {other:?}"),
+    };
+    steps(&servo_test, &run);
+}
+
+/// A reflow adds a limited number of passes; the reflows after it do the rest.
+#[test]
+fn test_nesting_deeper_than_the_limit_of_passes() {
+    let page = "<style>.c { container-type: inline-size } p { margin: 0; height: 1px }\
+        @container (min-width: 1px) { p { height: 2px } }</style><body></body>";
+    check(page, |servo_test, run| {
+        // One query only, so this is the answer of one reflow.
+        let first = run("(() => {\
+            let at = document.body;\
+            for (let i = 0; i < 40; i++) {\
+                at = at.appendChild(document.createElement('div'));\
+                at.className = 'c';\
+            }\
+            window.last = at.appendChild(document.createElement('p'));\
+            return String(last.getBoundingClientRect().height);\
+        })()");
+        assert_eq!(first, "1");
+        servo_test.spin(|| run("String(last.getBoundingClientRect().height)") != "2");
+    });
+}
+
+/// An element that stops being a container, for a while, is noticed again when it is one
+/// again with the size that it had before.
+#[test]
+fn test_a_container_switched_off_and_on() {
+    let page = "<style>%23outer { container-type: inline-size; width: 300px }\
+        %23mid { width: 100px; container-type: inline-size } %23inner { height: 1px }\
+        @container (min-width: 200px) { %23inner { height: 2px } }</style>\
+        <div id=outer><div id=mid><div id=inner></div></div></div>";
+    check(page, |_, run| {
+        let set = |property: &str, value: &str| {
+            run(&format!(
+                "mid.style.{property} = '{value}'; String(inner.getBoundingClientRect().height)"
+            ))
+        };
+        assert_eq!(set("containerType", "inline-size"), "1");
+        assert_eq!(set("containerType", "normal"), "2");
+        assert_eq!(set("containerType", "inline-size"), "1");
+        assert_eq!(set("display", "contents"), "2");
+        assert_eq!(set("display", "block"), "1");
+        assert_eq!(set("display", "none"), "0");
+        assert_eq!(set("display", "block"), "1");
+    });
+}
+
+/// Inline-size containment, where a box takes its width from its contents.
+#[test]
+fn test_containment_where_the_width_comes_from_the_contents() {
+    let page = "<style>.c { container-type: inline-size; padding: 0 3px }\
+        .c div { width: 70px; height: 1px } table { border-spacing: 0 } td { padding: 0 }</style>\
+        <div style='display: flex'><div class=c><div></div></div></div>\
+        <div style='display: grid; grid-template-columns: max-content'><div class=c><div></div></div></div>\
+        <table><tr><td><div class=c><div></div></div></td></tr></table>\
+        <div style='position: absolute'><div class=c><div></div></div></div>\
+        <div><span class=c style='display: inline-block'><div></div></span></div>";
+    check(page, |_, run| {
+        assert_eq!(
+            run("[...document.querySelectorAll('.c')]\
+                .map(e => e.getBoundingClientRect().width).join()"),
+            "6,6,6,6,6"
+        );
+    });
+}
+
+/// Script reads what follows from the container as it is now, also in a loop.
+#[test]
+fn test_computed_style_follows_the_container() {
+    let page = "<style>%23c { container-type: inline-size; width: 100px }\
+        %23t { color: rgb(0, 0, 0) }\
+        @container (min-width: 200px) { %23t { color: rgb(1, 2, 3) } }</style>\
+        <div id=c><div id=t></div></div>";
+    check(page, |_, run| {
+        let got = run("(() => {\
+            const got = [];\
+            for (const width of [300, 100, 300, 100]) {\
+                c.style.width = width + 'px';\
+                got.push(getComputedStyle(t).color);\
+            }\
+            return got.join(';');\
+        })()");
+        assert_eq!(got, "rgb(1, 2, 3);rgb(0, 0, 0);rgb(1, 2, 3);rgb(0, 0, 0)");
+    });
+}
+
+/// The query of one container changes the width of the one beside it. The reflow ends, and
+/// reading again without a change gives the same answer.
+#[test]
+fn test_sibling_containers_that_size_each_other() {
+    let page = "<style>body { margin: 0; width: 500px }\
+        %23a { float: left; width: 100px; container-type: inline-size }\
+        %23b { display: flow-root; container-type: inline-size }\
+        @container (min-width: 50px) { %23a1 { height: 50px } }\
+        %23b1 { height: 3px } @container (max-width: 450px) { %23b1 { height: 7px } }</style>\
+        <div id=a><div id=a1></div></div><div id=b><div id=b1></div></div>";
+    check(page, |_, run| {
+        let read = "[a1.getBoundingClientRect().height, b.getBoundingClientRect().width,\
+            b1.getBoundingClientRect().height].join()";
+        let first = run(read);
+        assert!(first.starts_with("50,400,"), "{first}");
+        assert_eq!(run(read), first);
+    });
+}
+
+/// The CSSOM of a `@container` rule.
+#[test]
+fn test_the_rule_as_script_sees_it() {
+    let page = "<style>@container card (min-width: 200px) { p { color: red } }</style>";
+    check(page, |_, run| {
+        let got = run("(() => {\
+            const rule = document.styleSheets[0].cssRules[0];\
+            return [rule.constructor.name, rule.type, rule.containerName, rule.containerQuery,\
+                rule.conditionText, rule.cssRules.length].join('|');\
+        })()");
+        assert_eq!(
+            got,
+            "CSSContainerRule|0|card|(min-width: 200px)|card (min-width: 200px)|1"
+        );
+    });
+}
+
+/// The first pass styles without the size of the container. That must not count as a
+/// style to make a transition from.
+#[test]
+fn test_no_transition_from_the_first_pass() {
+    let page = "<style>%23c { container-type: inline-size; width: 300px }\
+        %23t { color: rgb(0, 0, 0); transition: color 100s }\
+        @container (min-width: 200px) { %23t { color: rgb(1, 2, 3) } }</style>\
+        <div id=c><div id=t></div></div>";
+    check(page, |_, run| {
+        assert_eq!(
+            run("[getComputedStyle(t).color, document.getAnimations().length].join(';')"),
+            "rgb(1, 2, 3);0"
+        );
+    });
+}

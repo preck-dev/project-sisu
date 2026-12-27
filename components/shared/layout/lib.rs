@@ -734,6 +734,7 @@ bitflags! {
         const ViewportChanged = 1 << 5;
         const PaintWorkletLoaded = 1 << 6;
         const TopLayerChanged = 1 << 7;
+        const ContainerQueriesPending = 1 << 8;
     }
 }
 
@@ -768,6 +769,8 @@ pub struct ReflowResult {
     pub iframe_sizes: Option<IFrameSizes>,
     /// Enumerates web fonts that were added or removed as part of restyling.
     pub changed_web_fonts: WebFontSetDifference,
+    /// Layout stopped before every query container had its size: another reflow is needed.
+    pub container_queries_pending: bool,
     /// The LCP candidate during this layout pass, if any.
     pub lcp_candidate: Option<LCPCandidate>,
     /// Actions which have been requested by assistive technology, if any.

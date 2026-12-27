@@ -3252,6 +3252,9 @@ impl Window {
         };
 
         debug!("script: layout complete");
+        if reflow_result.container_queries_pending {
+            document.add_restyle_reason(RestyleReason::ContainerQueriesPending);
+        }
         #[cfg(feature = "devtools")]
         if let Some(marker) = marker {
             self.emit_timeline_marker(marker.end());

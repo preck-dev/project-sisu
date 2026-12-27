@@ -16,6 +16,10 @@ use style::values::computed::ContainerType;
 
 use crate::dom::NodeExt;
 
+/// The most passes of style and layout that one reflow adds for query containers. Each
+/// level of nested containers takes one pass, and each pass may lay out the whole page.
+pub(crate) const MAX_PASSES: usize = 16;
+
 /// Look at the query containers after a layout, the outer ones first. Each one whose size is
 /// not the one that its descendants were styled with gets the new size, and its subtree is
 /// marked to be styled again. A container is changed at most once for each reflow (it is
@@ -32,42 +36,50 @@ pub(crate) fn update_container_sizes(
     let Some(style_data) = element.style_data() else {
         return false;
     };
-    let (container_type, horizontal) = {
+    let (display_none, contents, container_type, horizontal) = {
         let data = style_data.element_data.borrow();
-        if data.styles.is_display_none() {
-            return false;
-        }
         let style = data.styles.primary();
         (
+            data.styles.is_display_none(),
+            style.get_box().display.is_contents(),
             style.get_box().container_type,
             style.writing_mode.is_horizontal(),
         )
     };
 
     // Only containers for the inline size: `container-type: size` needs size containment in
-    // both axes, which layout does not have yet.
-    if container_type.intersects(ContainerType::INLINE_SIZE) {
-        let size = node.with_fragments(|fragments| {
-            fragments.iter().find_map(|fragment| {
-                let fragment = fragment.retrieve_box_fragment()?;
-                (!fragment.with_style().is_inline_box()).then(|| fragment.content_rect().size)
+    // both axes, which layout does not have yet. An element that is no container, or has
+    // no box, has no size: a size from before must not stay, or the element would not be
+    // noticed when it becomes a container again with the same size.
+    let is_container =
+        !display_none && !contents && container_type.intersects(ContainerType::INLINE_SIZE);
+    let size = is_container
+        .then(|| {
+            node.with_fragments(|fragments| {
+                fragments.iter().find_map(|fragment| {
+                    let fragment = fragment.retrieve_box_fragment()?;
+                    (!fragment.with_style().is_inline_box()).then(|| fragment.content_rect().size)
+                })
             })
-        });
-        let size = euclid::default::Size2D::new(
-            size.filter(|_| horizontal).map(|size| size.width),
-            size.filter(|_| !horizontal).map(|size| size.height),
-        );
-        if *style_data.container_size.borrow() != size && updated.insert(node.opaque()) {
-            *style_data.container_size.borrow_mut() = size;
-            style_data
-                .element_data
-                .borrow_mut()
-                .hint
-                .insert(RestyleHint::restyle_subtree());
-            mark_ancestors_dirty(node);
-            // Inner containers wait until this subtree has its new style and layout.
-            return true;
-        }
+        })
+        .flatten();
+    let size = euclid::default::Size2D::new(
+        size.filter(|_| horizontal).map(|size| size.width),
+        size.filter(|_| !horizontal).map(|size| size.height),
+    );
+    if *style_data.container_size.borrow() != size && updated.insert(node.opaque()) {
+        *style_data.container_size.borrow_mut() = size;
+        style_data
+            .element_data
+            .borrow_mut()
+            .hint
+            .insert(RestyleHint::restyle_subtree());
+        mark_ancestors_dirty(node);
+        // Inner containers wait until this subtree has its new style and layout.
+        return true;
+    }
+    if display_none {
+        return false;
     }
 
     let mut changed = false;

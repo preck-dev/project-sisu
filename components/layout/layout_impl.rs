@@ -197,6 +197,9 @@ pub struct LayoutThread {
     /// then are the container sizes looked at after a layout.
     has_size_containers: Cell<bool>,
 
+    /// Whether the last reflow stopped at its limit of passes for query containers.
+    container_queries_pending: Cell<bool>,
+
     /// Whether or not cumulative containing blocks offsets have been set into the
     /// [`FragmentTree`]. This typically happens during [`StackingContextTree`]
     /// construction, but if a layout query needs these value beforehand, they are
@@ -1060,6 +1063,7 @@ impl LayoutThread {
             need_containing_block_calculation: Cell::new(false),
             need_new_display_list: Cell::new(false),
             has_size_containers: Cell::new(false),
+            container_queries_pending: Cell::new(false),
             need_new_stacking_context_tree: Cell::new(false),
             box_tree: Default::default(),
             fragment_tree: Default::default(),
@@ -1304,15 +1308,26 @@ impl LayoutThread {
             let mut iframe_sizes = iframe_sizes;
 
             // Query containers: style them with the sizes that layout found, and lay out
-            // again, until no size differs from the one that was used.
+            // again, until no size differs from the one that was used or the limit of
+            // passes is reached. What is then left is done by the next reflow.
+            let was_pending = self.container_queries_pending.replace(false);
             if self.has_size_containers.get() &&
-                reflow_phases_run.contains(ReflowPhasesRun::RanLayout)
+                reflow_request.restyle.is_some() &&
+                (was_pending || reflow_phases_run.contains(ReflowPhasesRun::RanLayout))
             {
                 let mut updated = FxHashSet::default();
-                while container_queries::update_container_sizes(
-                    root_element.as_node(),
-                    &mut updated,
-                ) {
+                for pass in 0.. {
+                    // Stop before the walk marks anything that no traversal would see.
+                    if pass == container_queries::MAX_PASSES {
+                        self.container_queries_pending.set(true);
+                        break;
+                    }
+                    if !container_queries::update_container_sizes(
+                        root_element.as_node(),
+                        &mut updated,
+                    ) {
+                        break;
+                    }
                     reflow_request.restyle =
                         reflow_request.restyle.map(|restyle| ReflowRequestRestyle {
                             dirty_root: None,
@@ -1367,6 +1382,7 @@ impl LayoutThread {
                 pending_svg_elements_for_serialization,
                 iframe_sizes: Some(iframe_sizes),
                 changed_web_fonts,
+                container_queries_pending: self.container_queries_pending.get(),
                 lcp_candidate: self.pending_lcp_candidate.take(),
                 container_timing_records: std::mem::take(
                     &mut *self.pending_container_timing_records.borrow_mut(),
