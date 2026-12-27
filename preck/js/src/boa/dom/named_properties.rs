@@ -10,8 +10,11 @@
 //! document or a frame, by its name.
 //!
 //! It is Boa's `Proxy` of an ordinary object whose prototype is the parent's prototype object and whose one own
-//! property is `@@toStringTag`. The host's getter is asked only for a name that is *visible*: one that neither the
-//! global object nor an object of its prototype chain has (`[LegacyOverrideBuiltIns]` is not `Window`'s). A named
+//! property is `@@toStringTag`. The host's getter is asked only for a name that is *visible*: one that no object
+//! of the chain from this one upwards has (`[LegacyOverrideBuiltIns]` is not `Window`'s). What the global object
+//! and `Window.prototype` have hides a name only because a lookup that starts at the global finds it first; a
+//! lookup that starts at `Window.prototype` or here is given the named property all the same. WebIDL's text asks
+//! the global too; SpiderMonkey's build, the browsers and WPT do not. A named
 //! property is writable and configurable and not enumerable (`[LegacyUnenumerableNamedProperties]`), and is no own
 //! key: `Reflect.ownKeys` gives the ordinary object's. Defining, deleting and `preventExtensions` give `false`,
 //! and the prototype cannot be changed. There is no `set` trap: the ordinary object's `[[Set]]` does the same, and
@@ -26,7 +29,7 @@ use boa_engine::property::{PropertyDescriptor, PropertyKey};
 use boa_engine::{Context, JsResult, JsString, JsSymbol, JsValue, js_string};
 use boa_gc::{Finalize, Trace};
 
-use super::proxy::{descriptor_object, key_value, make_proxy, proxy_data};
+use super::proxy::{descriptor_object, key_value, make_proxy};
 use super::world::ContextAccess;
 use crate::boa::gc::HandleObject;
 use crate::boa::jsapi::JSObject;
@@ -156,21 +159,6 @@ fn named_value(
         PropertyKey::Index(index) => JsString::from(index.get().to_string()),
         PropertyKey::Symbol(_) => return Ok(None),
     };
-    if named.global.has_own_property(key.clone(), ctx)? {
-        return Ok(None);
-    }
-    // The prototypes before this object, which a query of this object itself has not been through. This object is
-    // not asked (that would be this function again), and what is after it is its target's chain.
-    let mut next = named.global.prototype();
-    while let Some(prototype) = next {
-        if proxy_data(&prototype).is_some_and(|held| JsObject::equals(&held, target)) {
-            break;
-        }
-        if prototype.has_own_property(key.clone(), ctx)? {
-            return Ok(None);
-        }
-        next = prototype.prototype();
-    }
     if target.has_property(key.clone(), ctx)? {
         return Ok(None);
     }
