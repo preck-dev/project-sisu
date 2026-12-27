@@ -86,7 +86,39 @@ The six tests `dom/nodes/NodeList-static-length-getter-tampered-*.html` read a l
 | ---: | ---: | ---: | ---: | ---: |
 | 72 ns | 3,994 ns | 5,059 ns | 4,486 ns | 9,642 ns |
 
-`nodeType` of an element, which has no indexed properties, costs as much as the list. At 9.6 µs a turn, 76 million turns take about 12 minutes; in the release build the whole test takes 69.6 s, less than 1 µs a turn. A debug build optimises Boa and `preck-js` (`[profile.dev.package.*]` in `Cargo.toml`) but not `servo-script` and `servo-script-bindings`, where the generated glue is compiled. That this is where the time goes is a conclusion from these figures; no profile was taken. So the six tests stay in `tests/boa/wpt/failures/dom/nodes.txt`, whose runs use a debug build.
+`nodeType` of an element, which has no indexed properties, costs as much as the list. At 9.6 µs a turn, 76 million turns take about 12 minutes; in the release build the whole test takes 69.6 s, less than 1 µs a turn. A debug build optimises Boa and `preck-js` (`[profile.dev.package.*]` in `Cargo.toml`) but not `servo-script` and `servo-script-bindings`, where the generated glue is compiled. The next part tests whether the time goes there.
+
+### A profile of the debug build, and what optimising it gives
+
+For issue [#2030](https://github.com/preck-dev/project-sisu/issues/2030), on GitHub's Linux machines, with the list as a host object. `perf` with the system's clock, over 10 million turns of the test's loop (`length` and an index), by the names of the functions that the samples fell in:
+
+| part | share of the samples |
+| --- | ---: |
+| Boa's engine (`boa_*`) | 29 % |
+| the collector's question whether it is running finalizers (`finalizer_safe`, `GC_DROPPING`) | 16 % |
+| `preck-js`, other than rooting | 14 % |
+| the generated glue and the DOM (`script_bindings`, `script`) | 13 % |
+| hash maps | 7 % |
+| rooting and the count of live handles | 7 % |
+| small functions of `core`, `alloc` and `std` | 6 % |
+| other thread locals, and the rest | 5 % |
+
+The profile is flat: the largest single function has 8 %. Three settings were tried, each with a new build of `servo-script-bindings`, `servo-script` and what needs them, without a cache. The reads are the median of three runs of a million; each build was timed once. The first two columns come from one machine and the last two from another, on which the empty loop was up to 30 % slower.
+
+| | as it is | `servo-script-bindings` at 3 | that, and `servo-script` at 1 | that, and `servo-script` at 2 |
+| --- | ---: | ---: | ---: | ---: |
+| `list[7]` | 1,097 ns | 1,071 ns | 447 ns | 368 ns |
+| `list.length` | 939 ns | 891 ns | 690 ns | 659 ns |
+| `div.nodeType` | 1,004 ns | 944 ns | 713 ns | 651 ns |
+| a turn of the test | 2,129 ns | 2,090 ns | 1,273 ns | 1,140 ns |
+| build | 168 s (163 s on the other machine) | 163 s | 387 s | 468 s |
+| largest process of the build | 6.6 GB (7.2 GB) | 7.4 GB | 8.5 GB | 9.3 GB |
+| `-1`, `-2`, `-3` | `CRASH` at 72 s | `CRASH` at 72 s | `CRASH` at 72 s | `CRASH` at 72 s |
+| `-indexOf-1`, `-2`, `-3` | `CRASH` at 72 s | `CRASH` at 72 s | `TIMEOUT` at 64 s, the subtest passes | `OK` at 49 s |
+
+These reads cost a quarter to a fifth of those in the table before; why was not measured.
+
+**No setting was taken.** Optimising the crate of the generated glue alone gains 2 to 6 %, so it is not the cause. With `servo-script` optimised too, a read costs 27 to 66 % less, but a build after a change in the DOM takes 2.4 to 2.9 times as long, for everybody and not only on Boa, to mend three tests of six at most. The other three would need more: at 1.14 µs a turn, 76 million turns are 87 s, and the limit is 60 s. So the six tests stay in `tests/boa/wpt/failures/dom/nodes.txt`, whose runs use a debug build.
 
 ## 6. How it is tested
 
