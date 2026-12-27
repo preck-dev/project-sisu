@@ -14,7 +14,11 @@
 # A job by hand (docs/checks/jobs-by-hand.md), one part, on Linux or Windows. Debug builds. Each
 # trial is a line of summary.md; the script ends with 1 if one of them failed.
 
-set -uo pipefail
+set -o errexit
+set -o nounset
+set -o pipefail
+# A failed trial must not stop the ones after it: `try` records it and the script ends with 1.
+set +o errexit
 
 results=${JOB_RESULTS:-${1:?usage: window_on_boa.sh OUT_DIR}}
 mkdir -p "${results}"
@@ -120,8 +124,8 @@ storage() {
     window "${reader}" "$@" --profile "${profile}" --screenshot "${profile}-read.png" "${url}/read" || status=1
     kill "${server}"
     cat "${seen}"
-    grep -q '^/wrote?storage-ok$' "${seen}" || status=1
-    grep -q '^/got?storage-ok&kept=cookie-ok$' "${seen}" || status=1
+    grep -qxF '/wrote?storage-ok' "${seen}" || status=1
+    grep -qxF '/got?storage-ok&kept=cookie-ok' "${seen}" || status=1
     return "${status}"
 }
 
@@ -160,8 +164,8 @@ fi
 # tests/boa/wasm-compile with the pages in a content process under the test lockdown.
 wasm() {
     local run=tests/boa/wasm-compile/run.py banned=tests/boa/wasm-compile/run_banned.py
-    sed -e 's/^\( *\)"--headless",$/&\n\1"--multiprocess",\n\1"--sandbox",/' \
-        -e 's/^\( *\)output = log.read()$/&\n\1print(output)/' "${run}" >"${banned}"
+    sed -e 's/^\( *\)"--headless",/&\n\1"--multiprocess",\n\1"--sandbox",/' \
+        -e 's/^\( *\)output = log.read()/&\n\1print(output)/' "${run}" >"${banned}"
     local status=0
     "${python[@]}" "${banned}" "target/debug/servoshell${exe}" >"${results}/wasm-banned-output.log" 2>&1 || status=1
     cat "${results}/wasm-banned-output.log"

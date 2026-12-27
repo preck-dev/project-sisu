@@ -79,7 +79,7 @@ Tried on the window built on Boa. "Checks" means the steps of `Windows build and
 | Tried | Windows | Linux |
 | --- | --- | --- |
 | Find in page and zoom | Works: checks (`find_page`) | Works: job (`find_page`) |
-| Downloads | Works: checks (`downloads_page`) | Works: checks and job (`downloads_page`) |
+| Downloads | Works: checks (`downloads_page`) | Works: checks (`--check-downloads`) and job (`downloads_page`) |
 | Private windows | Works: checks (self-check of a private window) | Works: checks (`--check-private`) |
 | The blocker | Works: checks (`blocker_page`, `blocker_no_tab`) | Works: job (the same tests) |
 | A profile that the other engine's window wrote: tabs, `localStorage` and a cookie, both ways, in one process and with content processes | Works: job, all trials ([run 52043430925](https://github.com/preck-dev/project-sisu/actions/runs/52043430925), `65084a3d1a`) | Works: job, all trials |
