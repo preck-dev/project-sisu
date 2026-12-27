@@ -355,7 +355,7 @@ impl State {
     fn new(context: &mut Context) -> Gc<State> {
         let fallback = NativeFunction::from_fn_ptr(error_prototype).to_js_function(context.realm());
         let made = {
-            let mut unstopped = Unstopped::new(context);
+            let unstopped = Unstopped::new(context);
             let prelude = unstopped
                 .context
                 .eval(Source::from_bytes(PRELUDE))

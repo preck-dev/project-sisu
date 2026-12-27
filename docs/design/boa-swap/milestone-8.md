@@ -216,6 +216,28 @@ Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a rea
 - `preck-js`: the tests named above, and the check of the ban (`tests/no_new_machine_code.rs`) runs the same API under `PR_SET_MDWE`.
 - `wasm/jsapi/` on both builds, with the Boa run under the ban and the preference on; the figures are in the pull request. SpiderMonkey's run has its compilers ([`boa-swap.md`](../boa-swap.md), 4.5: without them it has no WebAssembly).
 
+**What the gate counts** (decided on 27 December 2026): 95% of what SpiderMonkey's default build passes in `wasm/jsapi/`, `wasm/webapi/` and `wasm/serialization/`. Measured that day, with the preference on:
+
+| Directory | Boa passes, of SpiderMonkey's passes |
+| --- | --- |
+| `wasm/jsapi/` | 2,294 of 2,517 |
+| `wasm/webapi/` | 1,117 of 1,119 |
+| `wasm/serialization/` | 52 of 52 |
+| All three | 3,463 of 3,688 (93.9%) |
+
+`serialization/` was run on `dev` (8d1d0b29b85), the other two with the realm of `new.target` on top of it. The 225 that do not pass:
+
+| Why | Number |
+| --- | --- |
+| Off: the garbage collection proposal (`jsapi/gc/`) | 76 |
+| Off: JavaScript promise integration (`jsapi/jspi/`) | 40 |
+| Off: the legacy instructions for exceptions | 9 |
+| Missing: the JavaScript string built-ins (`jsapi/js-string/`) | 86 |
+| `Error.isError`, which Boa has behind its `experimental` feature | 12 |
+| Wasm as an ES module (source phase, under a content security policy) | 2 |
+
+Without the 125 that are off it is 3,463 of 3,563 (97.2%). `wasm/core/` is not in the figure: its harness first makes a `memory64` table, and checks results with modules that use garbage collection types. [#2092](https://github.com/preck-dev/project-sisu/issues/2092) has to show that the features that are on are right with a harness that needs neither, and says what must come before the switch.
+
 ## 10. What can go wrong
 
 | Risk | What would show it |
