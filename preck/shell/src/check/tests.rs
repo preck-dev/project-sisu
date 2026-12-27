@@ -40,6 +40,7 @@ fn script() -> Script {
         ONE.to_string(),
         TWO.to_string(),
         Some(PathBuf::from("out/shot.png")),
+        false,
     )
 }
 
@@ -610,7 +611,7 @@ fn a_key_that_does_not_move_the_keyboard_to_the_right_control_fails() {
 
 #[test]
 fn without_a_screenshot_the_tour_still_checks_the_keys() {
-    let mut script = Script::check(ONE.to_string(), TWO.to_string(), None);
+    let mut script = Script::check(ONE.to_string(), TWO.to_string(), None, false);
     let mut redraws = to_the_tour(&mut script);
     let both = page(TWO, "Page two 0.7", true, 7, 20);
     let mut focus = Focus::Page;
@@ -684,6 +685,16 @@ fn only_the_first_page_on_boa_compiles_a_module() {
     assert!(boa.starts_with(PAGE_ONE));
     assert!(boa.contains("new WebAssembly.Module(bytes)"));
     assert!(boa.contains(WASM_RAN));
+}
+
+/// A release on Boa has `WebAssembly` only under the lockdown (issues #2119 and #2131).
+#[test]
+fn a_release_compiles_a_module_only_under_the_lockdown() {
+    assert!(compiles_wasm(true, false, false));
+    assert!(compiles_wasm(true, false, true));
+    assert!(!compiles_wasm(true, true, false));
+    assert!(compiles_wasm(true, true, true));
+    assert!(!compiles_wasm(false, false, true));
 }
 
 #[test]

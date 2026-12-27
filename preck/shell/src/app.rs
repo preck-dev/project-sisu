@@ -54,7 +54,7 @@ use crate::bookmarks::store::Store as BookmarkStore;
 use crate::bridge::{self, FromPlatform};
 use crate::broken::line;
 use crate::broken::report::{self as report_rules, Problem, Tick};
-use crate::check::{Action, BOA, Observed, PAGE_TWO, Script, page_one};
+use crate::check::{Action, BOA, Observed, PAGE_TWO, Script, compiles_wasm, page_one};
 use crate::cli::Options;
 use crate::commands::{Command, Key, Shortcut};
 use crate::download_manager::Manager as Downloads;
@@ -1719,7 +1719,7 @@ impl Drop for App {
 
 /// Writes the two test pages to a new temporary directory. Returns the directory (it is deleted
 /// when dropped) and the address of each page.
-fn write_test_pages() -> std::io::Result<(TempDir, Url, Url)> {
+fn write_test_pages(wasm: bool) -> std::io::Result<(TempDir, Url, Url)> {
     let directory = tempfile::Builder::new()
         .prefix("preck-shell-check")
         .tempdir()?;
@@ -1729,7 +1729,7 @@ fn write_test_pages() -> std::io::Result<(TempDir, Url, Url)> {
         Url::from_file_path(&path)
             .map_err(|()| std::io::Error::other("no file address for the path"))
     };
-    let one = write("one.html", &page_one(BOA))?;
+    let one = write("one.html", &page_one(wasm))?;
     let two = write("two.html", PAGE_TWO)?;
     Ok((directory, one, two))
 }

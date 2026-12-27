@@ -8,13 +8,18 @@
 .SYNOPSIS
   Tries the collected folder of a Windows build on Boa (issue #2119): `preck-shell --check`,
   which compiles and runs a WebAssembly module on Boa, must pass with and without the lockdown,
-  and must fail when preck-wasm-compiler.exe is missing or is another program.
+  and must fail when preck-wasm-compiler.exe is missing or is another program. With -Release, for
+  a release build, only the run under the lockdown compiles a module (issue #2131), so only that
+  one has to fail then.
 
 .DESCRIPTION
   -Folder is copied, so that nothing is changed in it. The programs are run from the copy with a
   PATH that holds only Windows' own folders.
 #>
-param([Parameter(Mandatory)][string]$Folder)
+param(
+  [Parameter(Mandatory)][string]$Folder,
+  [switch]$Release
+)
 
 $ErrorActionPreference = 'Stop'
 $away = Join-Path $env:RUNNER_TEMP 'boa-folder-run'
@@ -35,7 +40,10 @@ function Invoke-Check([string[]]$Arguments) {
   [pscustomobject]@{ Code = $p.ExitCode; Said = $text }
 }
 
-$ways = @(@('--check'), @('--multiprocess', '--sandbox', '--check'))
+$locked = @('--multiprocess', '--sandbox', '--check')
+$ways = @(@('--check'), $locked)
+# The ways in which --check compiles a module.
+$compiling = if ($Release) { , $locked } else { $ways }
 foreach ($way in $ways) {
   $result = Invoke-Check $way
   if ($result.Code -ne 0) { throw "preck-shell $way failed in the collected copy (exit code $($result.Code))" }
@@ -45,7 +53,7 @@ foreach ($way in $ways) {
 foreach ($broken in 'missing', 'another program') {
   Remove-Item preck-wasm-compiler.exe -ErrorAction SilentlyContinue
   if ($broken -eq 'another program') { Copy-Item "$env:SystemRoot\System32\where.exe" preck-wasm-compiler.exe }
-  foreach ($way in $ways) {
+  foreach ($way in $compiling) {
     $result = Invoke-Check $way
     if ($result.Code -eq 0 -or $result.Said -notmatch 'compiled no module') {
       throw "preck-shell $way did not fail for the module with the compiler $broken (exit code $($result.Code))"
