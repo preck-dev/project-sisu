@@ -416,10 +416,10 @@ const BLOCK_OF_TYPE: [u8; 3] = [0x02, 0x00, END];
 const LOOP_OF_TYPE: [u8; 3] = [0x03, 0x00, END];
 /// `i32.eqz`.
 const EQZ: [u8; 1] = [0x45];
-/// A module of one function of an `externref` whose results are `results`, with `body` as its
-/// locals and instructions, and with `elements` as its element segments.
-fn of_externref(results: &[u8], body: Vec<u8>, elements: &[Vec<u8>]) -> Vec<u8> {
-    let kind = [vec![0x60, 1, 0x6f], number(results.len()), results.to_vec()].concat();
+/// A module of one function of an `externref`, with `body` as its locals and instructions,
+/// and with `elements` as its element segments.
+fn of_externref(body: Vec<u8>, elements: &[Vec<u8>]) -> Vec<u8> {
+    let kind = vec![0x60, 1, 0x6f, 0];
     let mut sections = vec![(TYPES, vector(&[kind])), (FUNCTIONS, vector(&[vec![0x00]]))];
     if !elements.is_empty() {
         sections.push((ELEMENTS, vector(elements)));
@@ -446,22 +446,39 @@ fn references(count: usize, calls: usize) -> Vec<u8> {
         vec![END],
     ]
     .concat();
-    of_externref(&[], body, &[])
+    of_externref(body, &[])
 }
 
-/// `count` results of calls stay on the operand stack, under an `i32`, across `calls` more.
+/// `count` results of calls stay on the operand stack, each under an `i32`, across `calls`
+/// more calls that take and give that number. All of them are results of the function.
 fn references_under_a_number(count: usize, calls: usize) -> Vec<u8> {
+    let results = [vec![0x6f; count], vec![I32]].concat();
+    let types = [
+        [vec![0x60, 1, I32], number(results.len()), results].concat(),
+        // `g`: a number to a reference and a number.
+        vec![0x60, 1, I32, 2, 0x6f, I32],
+        // `h`: a number to a number.
+        vec![0x60, 1, I32, 1, I32],
+    ];
     let body = [
         vec![0x00],
-        CALL_WITH_REFERENCE.repeat(count),
-        vec![0x41, 0x00],
-        [&CALL_WITH_REFERENCE[..], &[DROP]].concat().repeat(calls),
-        // The number and all but one of the results: that one is the result.
-        vec![DROP; count],
+        local(GET, 0),
+        [0x10, 0x01].repeat(count),
+        [0x10, 0x02].repeat(calls),
         vec![END],
     ]
     .concat();
-    of_externref(&[0x6f], body, &[])
+    let functions = [
+        [number(body.len()), body].concat(),
+        // `ref.null extern`, `local.get 0`.
+        code(&[0xd0, 0x6f, 0x20, 0x00]),
+        code(&[0x20, 0x00]),
+    ];
+    module(&[
+        (TYPES, vector(&types)),
+        (FUNCTIONS, vector(&[vec![0x00], vec![0x01], vec![0x02]])),
+        (CODE, vector(&functions)),
+    ])
 }
 
 /// `count` locals of `externref`, each declared in a run of its own and never written, are
@@ -477,7 +494,7 @@ fn unwritten_across(count: usize, middle: Vec<u8>, elements: &[Vec<u8>]) -> Vec<
         vec![END],
     ]
     .concat();
-    of_externref(&[], body, elements)
+    of_externref(body, elements)
 }
 
 /// `count` references alive across `drops` of `elem.drop` of a passive segment.
@@ -560,7 +577,7 @@ pub const SHAPES: [&str; 63] = [
     "99,000 data segments spread over 16 MiB",
     "a large image beside 50 sparse memories",
     "10,000 externrefs alive across 20,000 calls",
-    "1,000 externrefs under a number across 250 calls",
+    "999 externrefs under a number across 60,000 calls",
     "1,000 externrefs never written across 12,500 calls",
     "1,000 externrefs alive at 40,000 of elem.drop",
     "1,000 externrefs alive at 27,000 of ref.func",
@@ -638,7 +655,9 @@ pub fn shape(what: &str) -> Vec<u8> {
         "99,000 data segments spread over 16 MiB" => spread_segments(99_000),
         "a large image beside 50 sparse memories" => image_beside_sparse(50),
         "10,000 externrefs alive across 20,000 calls" => references(10_000, 20_000),
-        "1,000 externrefs under a number across 250 calls" => references_under_a_number(1_000, 250),
+        "999 externrefs under a number across 60,000 calls" => {
+            references_under_a_number(999, 60_000)
+        },
         "1,000 externrefs never written across 12,500 calls" => {
             unwritten_across(1_000, CALL_WITH_REFERENCE.repeat(12_500), &[])
         },
