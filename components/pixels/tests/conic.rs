@@ -105,6 +105,9 @@ fn a_repeating_gradient_starts_again() {
 fn a_transparent_stop_lends_no_color() {
     let image = draw(gradient(vec![(None, RED), (None, [0, 0, 255, 0])]));
     assert_near(at(&image, 2.), [255, 0, 0, 128]);
+
+    let image = draw(gradient(vec![(None, [0, 0, 255, 0]), (None, RED)]));
+    assert_near(at(&image, 2.), [255, 0, 0, 128]);
 }
 
 #[test]
