@@ -12,7 +12,7 @@
 
 ## 1. In brief
 
-**One thing must come before the first release built on Boa: `WebAssembly` off in it, while content processes are off** ([#2131](https://github.com/preck-dev/project-sisu/issues/2131); decided 27 December 2026). Development builds keep it on. The cost: sites that use `WebAssembly` fail in that release, where 0.5.1 runs them. That is worse than today, and accepted.
+**One thing must come before the first release built on Boa: `WebAssembly` off in it, unless content processes and their lockdown are on** ([#2131](https://github.com/preck-dev/project-sisu/issues/2131); decided 27 December 2026). Development builds keep it on. The cost: sites that use `WebAssembly` fail in that release, where 0.5.1 runs them. That is worse than today, and accepted.
 
 **`WebAssembly` comes on in a later release, together with content processes and their lockdown on by default.** The audit of the lockdown comes first. With `WebAssembly` on in one process, four rows below would be worse than today (one process, Pulley, fuzzing, the packed folder) and three have not been looked at (the wait, memories, the module shapes on Windows). All seven are dealt with in that later step (section 3).
 
