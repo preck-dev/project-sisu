@@ -344,7 +344,7 @@ jobs:
 
           $python = (Get-Command python).Source
           $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
-          # Issue #2131: a release built on Boa has no `WebAssembly` while its content processes are off.
+          # Issue #2131: a release built on Boa has no `WebAssembly` unless its content processes are on and locked down.
           if (Select-String -Path preck\shell\Cargo.toml -Pattern '^default = .*"boa"') {
             & $python tests\boa\wasm-release\run.py "$unzipped\preck-shell.exe" absent
             if ($LASTEXITCODE -ne 0) { throw 'the release built on Boa has WebAssembly, or the check could not be made' }

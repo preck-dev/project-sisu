@@ -5,7 +5,8 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 """Whether a page of the browser window has `WebAssembly` (issue #2131). For a build of `preck-shell` on Boa. A release
-build (made with `PRECK_RELEASE_TAG` set) has it only with content processes; any other build has it.
+build (made with `PRECK_RELEASE_TAG` set) has it only with content processes
+and the lockdown (`--sandbox`); any other build has it.
 
     python3 tests/boa/wasm-release/run.py target/debug/preck-shell absent|present [--multiprocess --sandbox]
 

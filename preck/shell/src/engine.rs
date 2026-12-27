@@ -1454,11 +1454,12 @@ pub fn lock_down_content_processes() {
 }
 
 /// Whether pages may have `WebAssembly` on Boa (issue #2131,
-/// `docs/design/boa-swap/download.md`). A release has it only with content processes: without
-/// them the compiled code runs in the one process that holds every site. A release is a build
-/// with `PRECK_RELEASE_TAG` set, which only the release workflow does.
-fn webassembly_on_boa(release: bool, content_processes: bool) -> bool {
-    !release || content_processes
+/// `docs/design/boa-swap/download.md`). A release has it only with content processes and the
+/// lockdown (`--sandbox`): without content processes the compiled code runs in the one process
+/// that holds every site, and without the lockdown a content process can do what the user can.
+/// A release is a build with `PRECK_RELEASE_TAG` set, which only the release workflow does.
+fn webassembly_on_boa(release: bool, content_processes: bool, lockdown: bool) -> bool {
+    !release || (content_processes && lockdown)
 }
 
 /// The engine's options.
@@ -1657,6 +1658,7 @@ impl Engine {
         preferences.dom_webassembly_boa_enabled &= webassembly_on_boa(
             option_env!("PRECK_RELEASE_TAG").is_some(),
             CONTENT_PROCESSES.get().is_some(),
+            LOCKDOWN.get().is_some(),
         );
         let websites = storage.map(websites::Websites::open);
         let mut builder = ServoBuilder::default()
@@ -2937,11 +2939,16 @@ mod webassembly_tests {
     use super::webassembly_on_boa;
 
     #[test]
-    fn only_a_release_without_content_processes_goes_without() {
-        assert!(!webassembly_on_boa(true, false));
-        assert!(webassembly_on_boa(true, true));
-        assert!(webassembly_on_boa(false, false));
-        assert!(webassembly_on_boa(false, true));
+    fn a_release_has_it_only_with_content_processes_under_the_lockdown() {
+        for (content_processes, lockdown) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            assert_eq!(
+                webassembly_on_boa(true, content_processes, lockdown),
+                content_processes && lockdown
+            );
+            assert!(webassembly_on_boa(false, content_processes, lockdown));
+        }
     }
 }
 
