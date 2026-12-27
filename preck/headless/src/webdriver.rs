@@ -246,6 +246,38 @@ impl Client {
         Ok(base64::engine::general_purpose::STANDARD.decode(encoded.trim())?)
     }
 
+    /// The handle of the window that the session is on.
+    pub fn window(&mut self) -> Result<String> {
+        let path = self.session_path("/window")?;
+        Ok(as_string(self.command("GET", &path, None)?))
+    }
+
+    /// Opens a new tab and returns its handle. The session stays on the window it is on.
+    pub fn new_window(&mut self) -> Result<String> {
+        let path = self.session_path("/window/new")?;
+        let value = self.command("POST", &path, Some(json!({ "type": "tab" })))?;
+        value
+            .get("handle")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| Error::new("the answer to New Window has no handle"))
+    }
+
+    /// Puts the session on the window with this handle.
+    pub fn switch_to_window(&mut self, handle: &str) -> Result<()> {
+        let path = self.session_path("/window")?;
+        self.command("POST", &path, Some(json!({ "handle": handle })))?;
+        Ok(())
+    }
+
+    /// Closes the window that the session is on. The session is on no open window then, until
+    /// [`Client::switch_to_window`].
+    pub fn close_window(&mut self) -> Result<()> {
+        let path = self.session_path("/window")?;
+        self.command("DELETE", &path, None)?;
+        Ok(())
+    }
+
     /// Closes the session. The server keeps running and can open another one.
     pub fn delete_session(&mut self) -> Result<()> {
         let path = self.session_path("")?;
