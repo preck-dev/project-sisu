@@ -1289,7 +1289,7 @@ The files are `added-properties-scripts.tsv` and `added-properties-visits.tsv`.
 
 ### Small arrays made by one opcode: loops up to 26% shorter, no gain that shows on the sites, not merged
 
-Issue 2133, 27 December 2026. In a loop that calls through small arrays, 28% of the time was in making and filling them ([weighed-again.md](boa-machine-code/weighed-again.md), section 2). Two changes were written and measured. **Neither reaches the 3% of script time on a target site that the issue asks for, so neither is merged.** The fork keeps them as `topic/small-arrays` (`fa19106e`) and, on top of it, `topic/small-storage` (`e470a119`).
+Issue 2133, 27 December 2026. In a loop that calls through small arrays, 28% of the time was in making and filling them ([weighed-again.md](boa-machine-code/weighed-again.md), section 2). Two changes were written and measured. **Neither showed the 3% of script time on a target site that the issue asks for, so neither is merged.** (Since then, with visits repeated without a network, `small-arrays` took 2.9% off the instructions of position 57 and 4% off its time, and is recommended for the merge: [boa-speed-against-v8.md](boa-speed-against-v8.md), section 2.) The fork keeps them as `topic/small-arrays` (`fa19106e`) and, on top of it, `topic/small-storage` (`e470a119`).
 
 **What one array of two to four elements needs today:** three blocks of memory. The object takes 104 bytes, its `length` 8, its elements 32. If the elements are of different kinds, as in `[1, {}]`, a fourth block of 48 bytes comes when they change from integers to values. The shape is shared by all arrays, and the collector's list takes no block for each object.
 
@@ -1345,6 +1345,13 @@ At 26 and 89 the two columns together are 2.3% and 2.4%. Giving the memory back 
 **When to take it up again:** a page that makes most of its small arrays from four elements or of mixed kinds, or a quieter way to measure these two sites. The first change stands alone and is the one to begin with. Before a merge the branches need the newest `preck-0.22` and the tests again.
 
 The files are `small-arrays.js`, `small-arrays-scripts.tsv` and `small-arrays-visits.tsv`.
+
+### Where the distance to V8's interpreter comes from (issue 2161), 27 December 2026
+
+V8 without any compiler needs 2.2 times less time than Boa at position 57 and about 4 times less at 26. [boa-speed-against-v8.md](boa-speed-against-v8.md) says where that is, with visits that are repeated without a network and counted in instructions:
+
+- **Three forms of code are named and priced, and are to be built next:** texts and names in backticks, calls of functions that are one operator, and small arrays that never leave their function. By calculation 16 to 17% of the script time at 57 and 12% at 26.
+- **All topics of issues 2099, 2130, 2132 and 2133 together** take 3.6% off the instructions at 57 and nothing at 26. `small-arrays` alone gives 2.9% of it and is recommended for the merge; the others stay out.
 
 ### Tried and not merged
 
