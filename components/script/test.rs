@@ -270,6 +270,20 @@ pub mod media_players {
     };
 }
 
+pub mod timers {
+    use std::collections::VecDeque;
+    use std::time::Instant;
+
+    /// Takes what is due at `now` of timers that are only the times they are due at.
+    pub fn take_due_timers(
+        timers: &mut VecDeque<Instant>,
+        due: &mut VecDeque<Instant>,
+        now: Instant,
+    ) -> bool {
+        crate::event_loop::timers::take_due_timers(timers, due, now, |timer| *timer)
+    }
+}
+
 pub mod timeranges {
     pub use crate::dom::timeranges::TimeRangesContainer;
 }

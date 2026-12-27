@@ -4,8 +4,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Two things that must not end a page (issue #2088): asking a document that has no body yet, or
-//! never gets one, for its ancestors' origins, and a timer of a document that is unloaded for good.
+//! Asking a document that has no body yet, or never gets one, for its ancestors' origins must not
+//! end a page (issue #2088).
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -24,14 +24,7 @@ use crate::{spin_for_at_most, wait_for_title};
 tests![
     test_ancestor_origins_of_documents_without_a_body_in_one_process,
     test_ancestor_origins_of_documents_without_a_body_in_several_processes,
-    test_timer_of_an_unloaded_document_in_one_process,
-    test_timer_of_an_unloaded_document_in_several_processes,
 ];
-
-/// A page that is not kept when it is left, and asks for a timer as it goes.
-const LEAVING: &str = r#"<!DOCTYPE html><script>
-addEventListener('unload', () => setTimeout(() => {}, 0));
-</script>"#;
 
 /// A tab whose server answers `/held` with no body, `/refused` with a page that no frame may
 /// show, and `/font` with a font.
@@ -63,7 +56,6 @@ fn tab(multiprocess: bool) -> (ServoTest, net::test_util::Server, WebView) {
             }
             *response.body_mut() = match path {
                 "/held" => make_never_ending_body(),
-                "/leaving" => make_body(LEAVING.as_bytes().to_vec()),
                 _ => make_body(b"<!DOCTYPE html><title>page</title><body>".to_vec()),
             };
         },
@@ -112,46 +104,10 @@ fn test_ancestor_origins_of_documents_without_a_body(multiprocess: bool) {
     }
 }
 
-fn test_timer_of_an_unloaded_document(multiprocess: bool) {
-    let (servo_test, _server, webview) = tab(multiprocess);
-    text(
-        &servo_test,
-        &webview,
-        "window.loads = 0; \
-         window.frame = document.createElement('iframe'); \
-         frame.onload = () => loads++; \
-         frame.src = '/leaving'; \
-         document.body.append(frame); \
-         'run'",
-    );
-    for loads in 1..4 {
-        let loaded = format!("loads == {loads} ? 'yes' : ''");
-        assert_eq!(answer(&servo_test, &webview, &loaded), "yes");
-        // Leaves the document, and comes to another one like it.
-        text(
-            &servo_test,
-            &webview,
-            &format!("frame.src = '/leaving?{loads}'; 'run'"),
-        );
-    }
-    assert_eq!(
-        answer(&servo_test, &webview, "loads == 4 ? 'yes' : ''"),
-        "yes"
-    );
-}
-
 fn test_ancestor_origins_of_documents_without_a_body_in_one_process() {
     test_ancestor_origins_of_documents_without_a_body(false);
 }
 
 fn test_ancestor_origins_of_documents_without_a_body_in_several_processes() {
     test_ancestor_origins_of_documents_without_a_body(true);
-}
-
-fn test_timer_of_an_unloaded_document_in_one_process() {
-    test_timer_of_an_unloaded_document(false);
-}
-
-fn test_timer_of_an_unloaded_document_in_several_processes() {
-    test_timer_of_an_unloaded_document(true);
 }
