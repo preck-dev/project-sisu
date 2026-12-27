@@ -238,10 +238,7 @@ def visit(engine: str, position: int, url: str, folder: Path, number: int, follo
         browser = look.Browser("ours", scratch)
         notes["times"] = step("watch", lambda: watch(browser, url))
         steps["watch"] = "ok" if notes["times"] else steps["watch"]
-        if os.environ.get("VISIT_TIMES_ONLY"):
-            notes["loadavg"] = os.getloadavg()[0]
-            notes["crashedEarly"] = panicked(scratch)
-        else:
+        if not os.environ.get("VISIT_TIMES_ONLY"):
             time.sleep(SETTLE)
         figures("figures")
         notes["memory"] = step("memory", lambda: memory(browser.process.pid, scratch))
