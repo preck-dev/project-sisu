@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     A frame that goes to the site of another frame and back is one window to that frame and to itself (issue
+     #2057). The page is of 127.0.0.1 and the other site is the same server as localhost: two ports of one name are
+     one site, and would be in one script thread. It holds `x`, a frame of the other site, and then `m`, a frame of
+     its own site that it sends to the other site and back. -->
+<meta charset="utf-8">
+<body>
+<script>
+const say = (name, ok) => console.log("W2057 " + (ok ? "PASS " : "FAIL ") + name);
+const there = `http://localhost:${location.port}${location.pathname.replace(/[^/]*$/, "")}`;
+const child = "returning-frame.html";
+
+const said = new Map();
+const waiting = new Map();
+onmessage = event => {
+  const [name, ok] = event.data;
+  said.set(name, ok);
+  waiting.get(name)?.();
+};
+// Says what a frame said under `name`, or FAIL after 20 s without a word.
+async function hear(name) {
+  if (!said.has(name)) {
+    await new Promise(resolve => { waiting.set(name, resolve); setTimeout(resolve, 20000); });
+  }
+  say(name, said.get(name) === true);
+}
+function frame(address) {
+  const element = document.createElement("iframe");
+  const loaded = new Promise(resolve => { element.onload = resolve; });
+  element.src = address;
+  document.body.appendChild(element);
+  return [element, loaded];
+}
+
+(async () => {
+  await frame(there + child + "?x")[1];
+  const [m] = frame(child + "?first");
+  await hear("first: the frame is one object to itself");
+  await hear("first: the other frame");
+
+  m.src = there + child + "?there";
+  await hear("there: the frame is one object to itself");
+  await hear("there: the other frame");
+
+  m.src = child + "?back";
+  await hear("back: the frame is one object to itself");
+  await hear("back: the other frame");
+  await hear("back: postMessage taken before still works");
+  const w = m.contentWindow;
+  say("back: one object to the page", w === frames[1] && w.eval("globalThis") === w);
+
+  m.src = there + child + "?again";
+  await hear("again: the frame is one object to itself");
+  await hear("again: the other frame");
+  console.log("W2057 DONE");
+})();
+</script>
+</body>

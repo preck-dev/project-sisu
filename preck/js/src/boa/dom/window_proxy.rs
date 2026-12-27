@@ -59,10 +59,10 @@
 //!
 //! A realm's `this` is made for the realms of `Window`s only (`Globals::WINDOW`): a worker's global is its own
 //! `this`. The `WindowProxy` of a browsing context whose page is in another script thread is an object of the same
-//! kind that is no realm's `this` ([`new_window_proxy_object`]): it points at the global object of a
-//! `DissimilarOriginWindow`, which every realm is another origin to. It stays that object when its browsing context
-//! navigates to a page of this thread: the realm of that page has an object of its own for its `this`, so that
-//! another page's `WindowProxy` of the frame and the frame's `window` are two objects until 6e.
+//! kind ([`new_window_proxy_object`]): it points at the global object of a `DissimilarOriginWindow`, which every
+//! realm is another origin to. When its browsing context navigates to a page of this thread, the realm of that page
+//! takes it for its `this` ([`reuse_window_proxy`]): what another page holds and the frame's `window` are one
+//! object, whichever of the two came first.
 
 use std::cell::Cell;
 
@@ -92,9 +92,6 @@ pub(super) struct WindowProxyData {
     /// Whether a `WindowProxy` has taken the proxy (`window_proxy_object`).
     #[unsafe_ignore_trace]
     taken: Cell<bool>,
-    /// Whether the object is a realm's `this`, and so can be the next realm's.
-    #[unsafe_ignore_trace]
-    realm_this: bool,
 }
 
 /// The data of a `Location`'s object.
@@ -133,15 +130,13 @@ pub(super) fn host_window(object: &JsObject) -> Option<HostWindow> {
     Some(HostWindow::Location(data.host().wrapper.clone()))
 }
 
-/// A new window proxy's object.
-fn window_object(target: Option<JsObject>, realm_this: bool) -> JsObject {
+/// A new window proxy's object. `taken` says that a `WindowProxy` has it from the start.
+fn window_object(target: Option<JsObject>, taken: bool) -> JsObject {
     Exotic::object(
         None,
         WindowProxyData {
             target: GcRefCell::new(target),
-            // One that is no realm's `this` is its `WindowProxy`'s from the start.
-            taken: Cell::new(!realm_this),
-            realm_this,
+            taken: Cell::new(taken),
         },
     )
 }
@@ -207,19 +202,19 @@ pub(crate) struct WindowThis {
 /// ([`install_window_this`]).
 pub(super) fn new_window_this() -> WindowThis {
     WindowThis {
-        proxy: window_object(None, true),
+        proxy: window_object(None, false),
         new: true,
     }
 }
 
 /// The `this` for the next window's realm when it is an existing proxy (a browsing context that navigates keeps
-/// its `WindowProxy`, and the new `Window`'s realm has it as its `this`). `None` if `proxy` is not the object of
-/// a window proxy that was a realm's `this`.
+/// its `WindowProxy`, and the new `Window`'s realm has it as its `this`). Also the object of a `WindowProxy` that
+/// was made for a page of another script thread ([`new_window_proxy_object`]), when the browsing context comes to
+/// this one. `None` if `proxy` is not the object of a window proxy.
 pub(super) fn existing_window_this(proxy: JsObject) -> Option<WindowThis> {
-    let realm_this = proxy
-        .downcast_ref::<Exotic<WindowProxyData>>()
-        .is_some_and(|data| data.host().realm_this);
-    realm_this.then_some(WindowThis { proxy, new: false })
+    proxy
+        .is::<Exotic<WindowProxyData>>()
+        .then_some(WindowThis { proxy, new: false })
 }
 
 /// Records in the realm that is current (the new one, before any script has run in it) that `this.proxy` is its
@@ -983,9 +978,10 @@ pub fn window_proxy_object(cx: &mut impl ContextAccess) -> *mut JSObject {
     object_to_raw(&proxy)
 }
 
-/// A window proxy's object that is no realm's `this`, pointed at the global object `window`. It is what the `WindowProxy` of a browsing context of another script thread is
-/// (SpiderMonkey's `NewWindowProxy` over a `DissimilarOriginWindow`); [`set_window_proxy_target`] points it at a
-/// `Window` when the browsing context navigates to a page of this thread.
+/// A window proxy's object that is no realm's `this` yet, pointed at the global object `window`. It is what the
+/// `WindowProxy` of a browsing context of another script thread is (SpiderMonkey's `NewWindowProxy` over a
+/// `DissimilarOriginWindow`). When the browsing context navigates to a page of this thread, the new realm has it
+/// as its `this` ([`reuse_window_proxy`]) and [`set_window_proxy_target`] points it at the `Window`.
 ///
 /// # Panics
 /// If `window` is null.
@@ -993,7 +989,7 @@ pub fn new_window_proxy_object(window: HandleObject<'_>) -> *mut JSObject {
     let window = std::ptr::NonNull::new(window.get()).expect("the window is not null");
     // SAFETY: the handle holds a live object.
     let window = unsafe { object_from_raw(window) };
-    object_to_raw(&window_object(Some(window), false))
+    object_to_raw(&window_object(Some(window), true))
 }
 
 /// The global object that `object` points at, if it is a window proxy's object. `realm_of` asks it: the realm of a

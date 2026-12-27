@@ -1470,9 +1470,9 @@ impl WindowProxy {
         }
     }
 
-    /// Change the Window that this WindowProxy resolves to: the proxy keeps its identity, which is the one object
-    /// that the first window's realm was made with, and points at the new window's global object (the new window's
-    /// realm has an object of its own for its `this`, which is not this one: `js::dom::window_proxy_object`).
+    /// Change the Window that this WindowProxy resolves to: the proxy keeps its identity and points at the new
+    /// window's global object. The realm of a new `Window` was made with this object as its `this`
+    /// (`js::dom::reuse_window_proxy`).
     #[cfg(not(feature = "spidermonkey"))]
     #[expect(unsafe_code)]
     fn set_window(&self, _cx: &mut JSContext, window: &GlobalScope) {
