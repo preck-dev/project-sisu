@@ -174,7 +174,7 @@ pub enum LayoutElementType {
 
 /// Whether nothing inside of an SVG element with this name is shown where it is written: the
 /// [never-rendered elements] and other definitions, and `<foreignObject>`, which the pictures that
-/// inline SVGs are drawn from leave out. Their computed `display` does not tell.
+/// inline SVGs are drawn from hold at most the background of. Their computed `display` does not tell.
 ///
 /// [never-rendered elements]: https://w3c.github.io/svgwg/svg2-draft/render.html#TermNeverRenderedElement
 pub fn svg_element_hides_its_content(local_name: &str) -> bool {

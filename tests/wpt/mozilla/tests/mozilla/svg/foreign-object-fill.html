@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<html class="reftest-wait">
+<title>A filled box in a foreignObject of an inline SVG is drawn</title>
+<link rel="match" href="foreign-object-fill-ref.html">
+<!-- The gradient is an image that is scaled, and its edges may be soft by a pixel. -->
+<meta name="fuzzy" content="0-160;0-200">
+<style>
+  body { margin: 0; }
+  svg { display: block; float: left; width: 40px; height: 40px; margin: 5px; }
+  foreignObject div { width: 100%; height: 100%; }
+  br { clear: both; }
+  .green { background: #00aa00; }
+  .halves { background: conic-gradient(#00aa00 0.5turn, blue 0); }
+  .turned { background: conic-gradient(from 90deg, #00aa00 180deg, blue 0); }
+  .red { background: red; }
+</style>
+
+<!-- A color, and a conic gradient with its start angle. -->
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="green"></div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="halves"></div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="turned"></div></foreignObject></svg>
+<br>
+
+<!-- Its place and size, the transform, the clip and the mask, and what is drawn after it. -->
+<svg viewBox="0 0 10 10"><foreignObject x="4" y="2" width="6" height="6" transform="translate(-2 0)"><div class="green"></div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><clipPath id="clip"><rect width="10" height="5"/></clipPath><g style="clip-path: url(#clip)"><foreignObject width="10" height="10"><div class="halves"></div></foreignObject></g></svg>
+<svg viewBox="0 0 10 10"><mask id="mask"><rect width="5" height="10" fill="white"/></mask><foreignObject width="10" height="10" mask="url(#mask)"><div class="green"></div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="red"></div></foreignObject><rect width="10" height="10" fill="#00aa00"/></svg>
+<br>
+
+<!-- A box of half the size. -->
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="green" style="width: 50%; height: 5px"></div></foreignObject></svg>
+<!-- A change of the box's style shows. -->
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="red" id="changed"></div></foreignObject></svg>
+<br>
+
+<!-- What would need layout is left out: text, a border, an inline box, a box without height. -->
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="red">x</div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="red" style="border: 1px solid"></div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="red" style="display: inline"></div></foreignObject></svg>
+<svg viewBox="0 0 10 10"><foreignObject width="10" height="10"><div class="red" style="height: auto"></div></foreignObject></svg>
+
+<script>
+  // The first pictures have to be there before the change, or it would not be one.
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  window.addEventListener("load", async () => {
+    for (let i = 0; i < 3; i++) {
+      await frame();
+    }
+    document.getElementById("changed").className = "green";
+    await frame();
+    document.documentElement.classList.remove("reftest-wait");
+  });
+</script>
+</html>
