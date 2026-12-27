@@ -206,7 +206,7 @@ def compare(sm_path, boa_path):
         if not off:
             on = [a + b for a, b in zip(on, total)]
     print(f"| Features that are on | {on[0]} | {on[1]} | {on[2]} |\n")
-    print(f"Files of features that are on where Boa passes less or does not end:")
+    print("Files of features that are on where Boa passes less or does not end:")
     for test, status, passed, lost in short:
         parts = test.split("/wasm/core/")[1]
         if parts.split("/")[0] not in OFF:
