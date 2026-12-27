@@ -31,6 +31,8 @@ use boa_engine::object::JsObject;
 use boa_engine::value::raw_handles;
 use boa_engine::{JsBigInt, JsString, JsSymbol};
 pub use boa_gc::Trace;
+#[doc(hidden)]
+pub use boa_gc::empty_finalize as __boa_empty_finalize;
 // What `js::custom_trace!` and `js::impl_finalize!` name through `$crate::gc`. Not for other code.
 #[doc(hidden)]
 pub use boa_gc::{Finalize, Tracer, custom_trace as __boa_custom_trace};
@@ -194,7 +196,9 @@ impl Keep {
     }
 }
 
-impl Finalize for Keep {}
+impl Finalize for Keep {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: a `Keep` holds one handle, none, or a list of `Keep`s, and each method hands the call on to
 // the implementation of what it holds. That is what lets Boa's collector count the handle as owned by its heap
@@ -233,7 +237,7 @@ unsafe impl Trace for Keep {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         match &self.kept {
             KeepInner::Nothing => {},
             KeepInner::Object { held } => Trace::run_finalizer(held),
@@ -392,7 +396,9 @@ pub struct Rooted<T: RootKind> {
     keep: Keep,
 }
 
-impl<T: RootKind> Finalize for Rooted<T> {}
+impl<T: RootKind> Finalize for Rooted<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one handle that a slot holds is in `keep`. `value` is a pointer or a number and
 // keeps nothing alive.
@@ -408,7 +414,7 @@ unsafe impl<T: RootKind> Trace for Rooted<T> {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         Trace::run_finalizer(&self.keep);
     }
 }
@@ -845,7 +851,9 @@ impl<T: GCMethods + Copy + fmt::Debug> fmt::Debug for Heap<T> {
     }
 }
 
-impl<T: GCMethods + Copy> Finalize for Heap<T> {}
+impl<T: GCMethods + Copy> Finalize for Heap<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one handle that a `Heap` holds is the one in its slot, and it is reported. A `Heap`
 // inside an object of Boa's collector is then not a root: it keeps its target alive only while
@@ -863,13 +871,15 @@ unsafe impl<T: GCMethods + Copy> Trace for Heap<T> {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         // SAFETY: nothing else borrows the slot while the collector runs.
         Trace::run_finalizer(unsafe { &*self.slot.get() });
     }
 }
 
-impl<T: Trace + 'static> Finalize for RootedTraceableBox<T> {}
+impl<T: Trace + 'static> Finalize for RootedTraceableBox<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one thing that a `RootedTraceableBox` owns is its contents, and each method hands the
 // call on to them, as `Box<T>` does in Boa. So a box outside Boa's heap is traced by nothing and
@@ -889,7 +899,7 @@ unsafe impl<T: Trace + 'static> Trace for RootedTraceableBox<T> {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         Trace::run_finalizer(&**self);
     }
 }
