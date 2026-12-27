@@ -503,15 +503,18 @@ impl HTMLCollectionMethods<crate::DomTypeHolder> for HTMLCollection {
                         self.elements_after(cx.no_gc(), &node),
                         index - (cached_index + 1),
                     )
-                } else if cached_index - index <= index {
-                    // Iterate backwards from the cursor.
+                } else if !matches!(self.kind, CollectionKind::Children) ||
+                    cached_index - index <= index
+                {
+                    // Iterate backwards from the cursor. A filter always does: many nodes that do not match may
+                    // lie before its first element, so the index does not say how far the beginning is.
                     (
                         self.elements_before(cx.no_gc(), &node),
                         cached_index - (index + 1),
                     )
                 } else {
-                    // The beginning is nearer: a loop that starts again asks for the first element with the
-                    // cursor at the last.
+                    // The first child is nearer: a loop that starts again asks for it with the cursor at the
+                    // last one.
                     (None, 0)
                 };
                 if let Some(mut elements) = from_cursor {
@@ -523,7 +526,7 @@ impl HTMLCollectionMethods<crate::DomTypeHolder> for HTMLCollection {
             }
         }
 
-        // Cache miss, source-based collection or an index near the beginning: iterate from there.
+        // Cache miss, source-based collection or a child nearer to the first one: iterate from the beginning.
         self.set_cached_cursor(
             index,
             self.elements_iter(cx.no_gc())
