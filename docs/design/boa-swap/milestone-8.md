@@ -193,8 +193,10 @@ Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a rea
 **`WebAssembly` is on by default** (issue 1953). Accepted with that:
 
 - **With the process split off, today's default, the compiler gives limits on time and memory and no isolation:** the compiled code is loaded into the one process that runs the pages.
+- **With the process split off the shares of issue 2070 do not apply:** a compile waits in turn by window, so every window that a page opens has a turn of its own, and its own half of the 128 MiB of waiting modules.
+- **With content processes, a worker manager's share can lag:** a shared or service worker manager moves to the share of a tab of its own site only when such a tab's pages connect to it or ask for a job or match; until then its compiles wait in the share of the tab that started it.
 
-A window that a page opened counts towards its opener's share of the compilers (done, issue 2070; [check 68](../process-broker/1990-compiler.md)). What remains: a shared or service worker manager moves to the share of a tab of its own site only when such a tab's pages connect to it or ask for a job or match; until then its compiles wait in the share of the tab that started it.
+A window that a page opened counts towards its opener's share of the compilers (done, issue 2070; [check 68](../process-broker/1990-compiler.md)).
 
 ## 8. Compiling, and what a page may run
 
@@ -209,7 +211,7 @@ A window that a page opened counts towards its opener's share of the compilers (
 
 - `preck-js`: the tests named above, and the check of the ban (`tests/no_new_machine_code.rs`) runs the same API under `PR_SET_MDWE`.
 - `wasm/jsapi/` on both builds, with the Boa run under the ban and the preference on; the figures are in the pull request. SpiderMonkey's run has its compilers ([`boa-swap.md`](../boa-swap.md), 4.5: without them it has no WebAssembly).
-- Since `WebAssembly` is on by default (issue 1953): `tests/boa/wasm-compile/run.py` in one process and with `--multiprocess --sandbox`, on Linux and Windows; `content-security-policy/wasm-unsafe-eval/` against the list of failures on the Boa build, on Linux; `wasm_limits.rs` and the tests of `preck-wasm-compiler` on Linux and Windows.
+- Since `WebAssembly` is on by default (issue 1953): `tests/boa/wasm-compile/run.py` in one process, with `--multiprocess` and with `--multiprocess --sandbox`, on Linux and Windows; `content-security-policy/wasm-unsafe-eval/` against the list of failures on the Boa build, on Linux; `wasm_limits.rs` and the tests of `preck-wasm-compiler` on Linux and Windows.
 
 **What the gate counts** (decided on 27 December 2026): 95% of what SpiderMonkey's default build passes in `wasm/jsapi/`, `wasm/webapi/` and `wasm/serialization/`. Measured that day, with the preference on:
 

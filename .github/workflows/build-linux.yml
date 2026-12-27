@@ -1556,6 +1556,11 @@ jobs:
         timeout-minutes: 15
         run: python3 tests/boa/wasm-shares/run.py target/debug/servoshell
 
+      - name: WebAssembly on the Boa build with content processes (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/wasm-compile/run.py target/debug/servoshell --multiprocess
+
       - name: WebAssembly on the Boa build with content processes and the lockdown (tests/boa/wasm-compile)
         if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
         timeout-minutes: 15
