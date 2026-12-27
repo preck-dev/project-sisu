@@ -80,7 +80,6 @@ fn memories_and_tables_are_refused_at_the_limit() {
     boa_gc::force_collect();
 }
 
-/// A run over real sites finds the limits in the log, also where the page goes on (issue #2120).
 #[test]
 fn a_refused_instantiation_takes_no_instance_and_no_table() {
     let _alone = ALONE
