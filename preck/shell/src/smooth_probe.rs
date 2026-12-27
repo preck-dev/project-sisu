@@ -40,7 +40,7 @@ pub struct Drawn {
 
 impl Drawn {
     fn draw(&mut self, now: Instant) {
-        if self.changes == self.last {
+        if self.changes == self.last || crate::pace::would_leave_out() {
             return;
         }
         self.last = self.changes;

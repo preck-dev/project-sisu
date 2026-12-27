@@ -4,7 +4,7 @@
 
 <p align="center">
   A general-use web browser on an independent engine, with every part of the stack moving to Rust.<br>
-  <strong>In early development: it is not a browser for daily use yet. The newest release is <a href="https://github.com/preck-dev/project-sisu/releases/tag/v0.5.1">0.5.1</a>, with corrections against crashes: if you have an older one, replace it.</strong>
+  <strong>In early development: it is not a browser for daily use yet. The newest release is <a href="https://github.com/preck-dev/project-sisu/releases/tag/v0.6.0">0.6.0</a>, with corrections for security and against crashes: if you have an older one, replace it.</strong>
 </p>
 
 <p align="center">
@@ -53,7 +53,7 @@ The [roadmap](ROADMAP.md) commits it to no advertising, no paid features and no 
 
 **The project is in phase 1 of its [roadmap](ROADMAP.md#phases), the all-Rust prototype, and some of phase 2's work has begun.**
 
-**Releases.** The newest is [0.5.1](https://github.com/preck-dev/project-sisu/releases/tag/v0.5.1). It is [0.5.0](https://github.com/preck-dev/project-sisu/releases/tag/v0.5.0) with corrections, most of them against crashes. It keeps bookmarks, history, settings and the sign-ins of websites from one start to the next, has groups of tabs, a stop button and proxy settings, scrolls with a glide, and brings corrections for security and against crashes. **If you have an older release, download 0.5.1 and use it instead:** older ones do not get security fixes. The browser does not update itself and does not tell you about new versions. A release has a Windows zip of the window with its licence texts and a checksum file ([docs/shell.md](docs/shell.md#download-a-windows-build)). It has no audio or video. One person has tried a test build from the days before 0.5.0 on a real Windows computer: scrolling is smoother than before, and not yet as smooth as in the large browsers.
+**Releases.** The newest is [0.6.0](https://github.com/preck-dev/project-sisu/releases/tag/v0.6.0). It has private windows, more than one window at a time, and a user name and password for a proxy. It keeps bookmarks, history, settings and the sign-ins of websites from one start to the next, has groups of tabs, and brings corrections for security and against crashes. **If you have an older release, download 0.6.0 and use it instead:** older ones do not get security fixes. The browser does not update itself and does not tell you about new versions. A release has a Windows zip of the window with its licence texts and a checksum file ([docs/shell.md](docs/shell.md#download-a-windows-build)). It has no audio or video. One person has tried a test build from the days before 0.5.0 on a real Windows computer: scrolling is smoother than before, and not yet as smooth as in the large browsers.
 
 **On the `dev` branch** (the window is also in the release; the headless program is built from source):
 
@@ -148,7 +148,9 @@ Everything in this table is on `dev`, and each row links to where it is document
 | Open several pages in tabs, with the keys that Firefox and Chrome share, and have the tabs come back at the next start if you choose that | [docs/design/ux/tabs.md](docs/design/ux/tabs.md) |
 | Keep bookmarks, history, settings and the sign-ins that sites remember from one start to the next, in a folder of your own account that Settings shows and opens | [docs/shell.md, Where the window keeps things](docs/shell.md#where-the-window-keeps-things-issue-1126) |
 | Put tabs in groups with a name and a colour, by dragging or from the menu of a tab | [docs/design/ux/tab-groups.md](docs/design/ux/tab-groups.md) |
-| Use no proxy, the system's (from environment variables) or one that you set | [docs/design/proxy.md](docs/design/proxy.md) |
+| Open several windows, and have them come back with their tabs at the next start if you choose that | [docs/design/ux/windows.md](docs/design/ux/windows.md) |
+| Open a private window, which forgets the pages you visit, cookies and site data when the last one is closed. Its first page says what is kept and what it does not hide | [docs/design/ux/windows.md](docs/design/ux/windows.md#3-a-private-window) |
+| Use no proxy, the system's (from environment variables) or one that you set, with a user name and password | [docs/design/proxy.md](docs/design/proxy.md) |
 | Type into the fields of a page | [docs/shell.md, Typing into a page](docs/shell.md#typing-into-a-page-issue-331) |
 | Keep bookmarks with the star in the address field, put them in folders, search them, and bring them in from or write them to the HTML file that Firefox and Chrome use | [docs/design/ux/bookmarks.md](docs/design/ux/bookmarks.md) |
 | See the pages you visited in a page of history with a search, get them as suggestions in the address field, and clear what the browser has kept | [docs/design/ux/history.md](docs/design/ux/history.md) |
@@ -215,7 +217,7 @@ None of this exists yet, unless the row says otherwise. The phases are the [road
 
 The main ones. [docs/limitations.md](docs/limitations.md) has each in full.
 
-- **It is not a browser yet.** No dialogs, pickers or context menus of a page, no second or private window, and Tab does not go through a page's links.
+- **It is not a browser yet.** No dialogs, pickers or context menus of a page, no moving of a tab to another window, and Tab does not go through a page's links.
 - **What you do is kept unencrypted on your computer,** in a folder of your account that Settings shows. Whoever can read your files can read it.
 - **Nothing is blocked by default:** no blocker lists are shipped.
 - **No updates and no crash reports,** and the first-run screen is switched off. Watch the releases yourself.

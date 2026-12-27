@@ -8376,6 +8376,7 @@ dependencies = [
  "boa_engine",
  "boa_gc",
  "libc",
+ "log",
  "mozjs",
  "preck-wasm-compiler",
  "servo-jstraceable-derive",
@@ -8444,7 +8445,7 @@ dependencies = [
 
 [[package]]
 name = "preck-shell"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",

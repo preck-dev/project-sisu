@@ -58,7 +58,7 @@ use wasmtime::{
 
 use self::objects::{Buffer, Item, type_error};
 use self::values::{Crossing, Externals, to_crossing};
-use super::limits::Limits;
+use super::limits::{Limits, met};
 use super::{Kind, Module, engine, key};
 use crate::boa::object::object_to_raw;
 
@@ -313,6 +313,7 @@ fn stack_is_short() -> bool {
 }
 
 fn too_deep() -> JsError {
+    met("depth of calls");
     JsNativeError::range()
         .with_message("Maximum call stack size exceeded")
         .into()

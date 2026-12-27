@@ -35,7 +35,7 @@ pub use compile::{Owner, Refusal, compile, compile_for, compile_off_thread, thro
 pub use limits::{MODULE_BYTES, in_use};
 pub use preck_wasm_compiler::{Compiler, Reply};
 use preck_wasm_compiler::{FEATURES_ON, load};
-use wasmparser::{Operator, Parser, Payload, Validator};
+use wasmparser::{Operator, Parser, Payload, TypeRef, Validator};
 use wasmtime::{Engine, ExternType};
 
 use super::context::JSContext;
@@ -181,6 +181,11 @@ fn wasmtime_refuses(bytes: &[u8]) -> bool {
     Parser::new(0)
         .parse_all(bytes)
         .any(|payload| match payload.expect("a valid module") {
+            // An import of an exact function (`custom-descriptors`): wasmparser accepts it
+            // with the feature off.
+            Payload::ImportSection(section) => section
+                .into_imports()
+                .any(|import| matches!(import.expect("a valid import").ty, TypeRef::FuncExact(_))),
             // `wasmtime-environ` takes these two names for interface types.
             Payload::CustomSection(section) => {
                 matches!(section.name(), "webidl-bindings" | "wasm-interface-types")
