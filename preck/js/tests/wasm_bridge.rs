@@ -20,7 +20,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use boa_engine::{Context, JsResult, JsValue, NativeFunction, Script, Source, js_string};
+use boa_engine::{Context, JsResult, JsString, JsValue, NativeFunction, Script, Source, js_string};
 use js::context::in_native_function;
 use js::rust::ThreadSafeJSContext;
 use js::wasm;
@@ -636,4 +636,38 @@ fn an_interrupt_passes_every_level_uncaught() {
          try { outer.call(); } catch { log.push('catch'); } finally { log.push('finally'); }",
     );
     assert_eq!(eval(&mut context, "log.join()"), "");
+}
+
+#[test]
+fn an_error_type_takes_the_prototype_of_the_realm_of_new_target() {
+    let mut context = context();
+    // The types are reached through an error of each realm.
+    let types = "var type = bytes => { try { instantiate(bytes); } catch (error) { return error.constructor; } };
+         var CompileError = type([1]);";
+    let a = context.realm().clone();
+    eval(&mut context, types);
+    let b = context.create_realm().expect("a second realm");
+    context.enter_realm(b);
+    set_up(&mut context);
+    eval(&mut context, types);
+    let theirs = run(&mut context, "CompileError.prototype").expect("an object");
+    let foreign = run(
+        &mut context,
+        "var f = new Function(); f.prototype = 1; f.bind()",
+    )
+    .expect("a function");
+    context.enter_realm(a);
+    for (name, value) in [("theirs", theirs), ("foreign", foreign)] {
+        context
+            .global_object()
+            .set(JsString::from(name), value, true, &mut context)
+            .expect("a property of the global");
+    }
+    assert_eq!(
+        eval(
+            &mut context,
+            "Object.getPrototypeOf(Reflect.construct(CompileError, [], foreign)) === theirs"
+        ),
+        "true"
+    );
 }

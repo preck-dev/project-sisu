@@ -314,7 +314,10 @@ impl Shell {
             .arg("dom_intersection_observer_enabled")
             // Sites do not show dialogues and menus without it (issue #663).
             .arg("--pref")
-            .arg("dom_web_animations_enabled");
+            .arg("dom_web_animations_enabled")
+            // Without `document.fonts.load` a site's page stays empty (issue #2078).
+            .arg("--pref")
+            .arg("dom_fontface_enabled");
         for preference in &options.preferences {
             command.arg("--pref").arg(preference);
         }

@@ -45,7 +45,7 @@ The WebIDL parser does not know `[LegacyNamespace]`, and `Module` and `Instance`
 - **The engine names every feature, on or off,** and leaves none to Wasmtime's defaults: they turn on more than the switches suggest and change between versions.
   - On: mutable globals that are imported or exported, sign extension, saturating conversion from floating point, multi-value, bulk memory, reference types, `externref` (which Wasmtime calls the GC types, and takes only with its `gc` feature), typed function references (`call_ref`, `(ref $t)`), multiple memories, exceptions (`try_table`, not the legacy instructions), tail calls, extended constant expressions, SIMD and relaxed SIMD (`v128` cannot cross into script).
   - Off: the garbage collection proposal (struct, array and `i31` types), the legacy instructions for exceptions, threads and shared memory, `memory64`, custom page sizes, and the proposals beyond them (stack switching, wide arithmetic, memory control, custom descriptors, compact imports, shared-everything threads, the component model). Branch hints are not read.
-  - **What `gc` adds.** The features `gc` and `gc-drc` of Wasmtime: no new crate, and 242 KB (2.1 %) on a release program that holds Wasmtime 48.0.12 alone and little of its own (11,528,568 to 11,770,216 bytes, stripped, Linux x86-64). The collector is deferred reference counting: the objects in its heap are references to values of script, which refer to nothing in that heap, so there are no cycles for it to miss.
+  - **What `gc` adds.** The features `gc` and `gc-drc` of Wasmtime: no new crate, and 242 KB (2.1 %) on a release program that holds Wasmtime 48.0.12 alone and little of its own (11,528,568 to 11,770,216 bytes, stripped, Linux x86-64). The collector is deferred reference counting: the objects in its heap are references to values of script, which refer to nothing in that heap, and exceptions (section 6a), which cannot be changed and so refer only to older objects. So there are no cycles for it to miss.
   - Test: `preck/js/tests/wasm_bridge.rs`, `the_features_are_the_ones_written_down`, one small module for each: those for features that are off are refused by `validate` and by `compile`, those for features that are on pass `validate`, and in `validate_agrees_with_compile` also compile. `validate` checks against the same list itself: Wasmtime's `Module::validate` accepts compact imports, which compiling refuses. A feature that an update of Wasmtime adds fails `every_feature_is_on_or_off` until it is put on one of the two lists.
 - **One `Store` for each realm,** made at the first use. The realm's host data holds a counted handle to the realm's state, and the state **owns** the store. Nothing drops a store while something holds its state: not the teardown of its global, not the removal of its frame. It is freed by the collector when the last holder is gone. A buffer of another realm therefore keeps a whole store alive, which is accepted. **A limit:** Wasmtime frees no instance before its store, so a page that instantiates again and again grows until it is left or reaches the limits of section 7. The same holds for a `Memory`, `Table` or `Global` that script makes and drops.
 - **The store holds no JavaScript value.** The functions that are imported, and the function objects of exports, are in the realm's state, which Boa's collector traces; the store knows them by their index.
@@ -106,6 +106,7 @@ Tests, `wasm_bridge.rs`: `an_interrupt_ends_a_loop`, and `an_interrupt_passes_ev
 
 Tests, `preck/js/tests/wasm_memory.rs` unless said:
 
+- `a_constant_global_of_a_narrower_type_links`: an immutable global may be of a narrower type than the import asks for, a mutable one may not.
 - `a_memory_does_not_move_when_it_grows`: the address is the same up to the maximum, and beyond it `grow` gives -1.
 - `a_buffer_of_a_memory_cannot_be_detached_by_script`: each of the ways above.
 - `a_buffer_outlives_the_frame_of_its_memory`, a page test: the parent keeps an iframe's `memory.buffer`, removes the frame, collects, and reads and writes.
@@ -206,6 +207,28 @@ A window that a page opened counts towards its opener's share of the compilers (
 
 - `preck-js`: the tests named above, and the check of the ban (`tests/no_new_machine_code.rs`) runs the same API under `PR_SET_MDWE`.
 - `wasm/jsapi/` on both builds, with the Boa run under the ban and the preference on; the figures are in the pull request. SpiderMonkey's run has its compilers ([`boa-swap.md`](../boa-swap.md), 4.5: without them it has no WebAssembly).
+
+**What the gate counts** (decided on 27 December 2026): 95% of what SpiderMonkey's default build passes in `wasm/jsapi/`, `wasm/webapi/` and `wasm/serialization/`. Measured that day, with the preference on:
+
+| Directory | Boa passes, of SpiderMonkey's passes |
+| --- | --- |
+| `wasm/jsapi/` | 2,294 of 2,517 |
+| `wasm/webapi/` | 1,117 of 1,119 |
+| `wasm/serialization/` | 52 of 52 |
+| All three | 3,463 of 3,688 (93.9%) |
+
+`serialization/` was run on `dev` (8d1d0b29b85), the other two with the realm of `new.target` on top of it. The 225 that do not pass:
+
+| Why | Number |
+| --- | --- |
+| Off: the garbage collection proposal (`jsapi/gc/`) | 76 |
+| Off: JavaScript promise integration (`jsapi/jspi/`) | 40 |
+| Off: the legacy instructions for exceptions | 9 |
+| Missing: the JavaScript string built-ins (`jsapi/js-string/`) | 86 |
+| `Error.isError`, which Boa has behind its `experimental` feature | 12 |
+| Wasm as an ES module (source phase, under a content security policy) | 2 |
+
+Without the 125 that are off it is 3,463 of 3,563 (97.2%). `wasm/core/` is not in the figure: its harness first makes a `memory64` table, and checks results with modules that use garbage collection types. [#2092](https://github.com/preck-dev/project-sisu/issues/2092) has to show that the features that are on are right with a harness that needs neither, and says what must come before the switch: [the features that are off](wasm-features.md).
 
 ## 10. What can go wrong
 

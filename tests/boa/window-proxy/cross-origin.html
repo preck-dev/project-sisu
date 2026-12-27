@@ -40,9 +40,10 @@ async function look(label, address, oneThread) {
   });
   const w = element.contentWindow;
 
+  // The indices are there for a frame of another thread too (issue #2056).
   attempt(label + ": the keys of the window", () => same(Reflect.ownKeys(w), [
-    ...(oneThread ? ["0", "1"] : []), "window", "self", "location", "close", "closed", "focus", "blur", "frames",
-    "length", "top", "opener", "parent", "postMessage", ...fallback]) && Object.keys(w).length === (oneThread ? 2 : 0));
+    "0", "1", "window", "self", "location", "close", "closed", "focus", "blur", "frames",
+    "length", "top", "opener", "parent", "postMessage", ...fallback]) && Object.keys(w).length === 2);
   attempt(label + ": window, self and frames", () => w.window === w && w.self === w && w.frames === w);
   attempt(label + ": parent and top", () => w.parent === window && w.top === window);
   attempt(label + ": closed, length and opener", () => w.closed === false && w.length === 2 && w.opener == null);
@@ -122,10 +123,11 @@ async function look(label, address, oneThread) {
     const w = outer.contentWindow;
     const inner = w[0];
     const at = Object.getOwnPropertyDescriptor(w, "0");
+    const stranger = w[1];
     return w.length === 2 && inner.location.search === "?inner" && inner.parent === w && inner.top === window &&
       Reflect.ownKeys(w)[0] === "0" && at.value === inner && at.enumerable && !at.writable &&
-      // The other frame is of neither origin, and this thread has no window for it.
-      refused(() => w[1]);
+      // The other frame is of neither origin: its index gives a window that gives nothing of its page.
+      stranger !== inner && w[1] === stranger && stranger.parent === w && refused(() => stranger.document);
   });
   outer.remove();
   attempt("a Location's own default properties", () => {

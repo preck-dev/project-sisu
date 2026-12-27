@@ -34,9 +34,9 @@ Step g of the plan: the 8 interfaces with `[Global]` and the 6 namespaces of the
 | `may_resolve_global` | nothing is needed: no property is resolved lazily |
 | `trace_global` | the engine's tracing of the global object |
 
-### What stays a stub (D11, marked `6e`)
+### What was a stub (D11, marked `6e`)
 
-The traps of the `WindowProxy` (the object is plain since issue 6 of milestone 4), a `WindowProxy` for a browsing context of another script thread (`WindowProxy::new_dissimilar_origin`) and the cross-origin `Location` and `DissimilarOriginWindow`. The marker of each says `6e`; `docs/design/boa-swap/milestone-3.md` section 6 counts them. `Window`'s named properties were one of these until issue #632 (milestone 5): see `preck/js/src/boa/dom/named_properties.rs`.
+Until milestone 6e: the traps of the `WindowProxy`, a `WindowProxy` for a browsing context of another script thread (`WindowProxy::new_dissimilar_origin`) and the cross-origin `Location` and `DissimilarOriginWindow`. 6e has built them, and no stub marked `6e` is left (`docs/design/boa-swap/milestone-3.md` section 6 counted them). `Window`'s named properties were one of these until issue #632 (milestone 5): see `preck/js/src/boa/dom/named_properties.rs`.
 
 ### Known limits for milestone 4: the page world (settled in issue 5)
 
@@ -51,9 +51,9 @@ Checked by `tests/generator_tests/page_world.rs` (two windows, a node, an isolat
 
 **Found when the glue first ran (issue 18 of milestone 4, [`milestone-4-glue.md`](milestone-4-glue.md)).** `Window.document` was not defined on a window's global because `unforgeable_issue` made every unforgeable member of an interface with cross-origin members wait for 6e, the global's own `Wrap` included; it is defined now, and `window`, `self`, `location` and `top` remain 6e.
 
-### Known limits for milestone 6e: the `WindowProxy` as a plain object (issue 6 of milestone 4)
+### The `WindowProxy` as a plain object, until milestone 6e (issue 6 of milestone 4)
 
-A page without script needs a `WindowProxy` for each browsing context and nothing that a proxy does, so on Boa it is an ordinary object, and everything that makes it a proxy is stubbed for 6e (`host-objects`):
+This is how milestone 4 left it; the limits below that milestone 6e has lifted are history. A page without script needs a `WindowProxy` for each browsing context and nothing that a proxy does, so on Boa it is an ordinary object, and everything that makes it a proxy is stubbed for 6e (`host-objects`):
 
 - **It is made with the realm.** Boa takes a realm's `this` from the host when the realm is made and cannot change it, so the global of a `Window` is made with `MaybeUnreflectedDom::reflect_as_window_global`, which has the hook `create_global_this` make an object that points at the global object. `WindowProxy::new` takes that object (`window_proxy_object`: once for each realm) and makes it the page world's wrapper of the browsing context (`Reflector::init_reflector`, as SpiderMonkey's text does for its proxy).
 - **It has no traps.** `window.document` read through `this`, a name that a frame of another origin may read, the frames as indexed properties and the named properties object (made since issue #632) were not there. No script runs before milestone 5, so nothing asks.

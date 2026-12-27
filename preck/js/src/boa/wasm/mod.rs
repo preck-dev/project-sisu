@@ -352,14 +352,23 @@ pub fn instantiate_after(
     }
 }
 
-/// Defines `CompileError`, `LinkError` and `RuntimeError` on the `WebAssembly` namespace object.
-/// The generated glue calls it when it makes the namespace, before any script of the realm runs.
+/// Defines `CompileError`, `LinkError` and `RuntimeError` on the `WebAssembly` namespace object, and gives
+/// the object the prototype that WebIDL asks: `Object.prototype`, not the empty object of its own that
+/// `create_namespace_object` makes for `console`. The generated glue calls it when it makes the namespace,
+/// before any script of the realm runs.
 ///
 /// # Panics
 /// If the namespace object cannot have the properties.
 pub fn define_namespace_errors(cx: &mut JSContext, constructor_id: u16) {
     let namespace =
         world_interface_object(cx, constructor_id).expect("the namespace object has been made");
+    let object_prototype = cx
+        .boa_context()
+        .intrinsics()
+        .constructors()
+        .object()
+        .prototype();
+    namespace.set_prototype(Some(object_prototype));
     let state = bridge::State::of(cx.boa_context());
     for (name, constructor) in state.error_constructors() {
         define_value(
