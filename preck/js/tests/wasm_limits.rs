@@ -107,6 +107,9 @@ fn a_refused_instantiation_takes_no_instance_and_no_table() {
     assert_eq!(make(&mut context, "NONE", 1_000), "RangeError after 900");
 }
 
+/// What a store's heap of references takes once something is made in it.
+const REFERENCE_HEAP_PAGE: usize = 64 << 10;
+
 /// What the start function's import does in the test below.
 fn interrupt(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     context.interrupt_flag().store(true, Ordering::Release);
@@ -143,8 +146,10 @@ fn a_start_function_whose_import_throws_keeps_the_instance() {
         ),
         "true"
     );
-    // The memory stays: the store keeps the instance until it goes.
-    assert_eq!(wasm::in_use(), (before.0 + (64 << 20), before.1 + 1));
+    // The memory stays: the store keeps the instance until it goes. What was thrown went
+    // through the heap of references, which counts too.
+    let kept = (before.0 + (64 << 20) + REFERENCE_HEAP_PAGE, before.1 + 1);
+    assert_eq!(wasm::in_use(), kept);
 
     // The loop is where Boa sees the flag, inside the start function's import.
     let stopped = run(
@@ -161,7 +166,8 @@ fn a_start_function_whose_import_throws_keeps_the_instance() {
     assert!(error.contains("the host interrupted"), "{error}");
     context.interrupt_flag().store(false, Ordering::Release);
     assert_eq!(eval(&mut context, "log.join()"), "");
-    assert_eq!(wasm::in_use(), (before.0 + (128 << 20), before.1 + 2));
+    let both = (before.0 + (128 << 20) + REFERENCE_HEAP_PAGE, before.1 + 2);
+    assert_eq!(wasm::in_use(), both);
 
     drop(context);
     boa_gc::force_collect();
@@ -238,7 +244,9 @@ fn a_start_function_that_passes_v128_to_an_import_keeps_the_instance() {
         ),
         "TypeError"
     );
-    assert_eq!(wasm::in_use(), (before.0 + (64 << 20), before.1 + 1));
+    // The `TypeError` went into Wasm as an exception, through the heap of references.
+    let kept = (before.0 + (64 << 20) + REFERENCE_HEAP_PAGE, before.1 + 1);
+    assert_eq!(wasm::in_use(), kept);
 
     drop(context);
     boa_gc::force_collect();

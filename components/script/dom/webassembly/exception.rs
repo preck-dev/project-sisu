@@ -93,7 +93,7 @@ impl ExceptionMethods<crate::DomTypeHolder> for Exception {
     }
 
     /// <https://webassembly.github.io/spec/js-api/#dom-exception-stack>
-    fn GetStack(&self, cx: &mut JSContext, rval: MutableHandleValue) {
+    fn Stack(&self, cx: &mut JSContext, rval: MutableHandleValue) {
         ().to_jsval(cx, rval);
     }
 }
