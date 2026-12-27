@@ -277,7 +277,10 @@ fn test_document_tree_frames_are_told_once_a_task(multiprocess: bool) {
     // frame of the other site is asked afterwards: its question comes after the lists.
     let run = |script: &str, length: u32| {
         let before = lists_sent();
-        evaluate_javascript(&servo_test, webview.clone(), script).expect("the script runs");
+        // Forget the last step's answer in the same task as the script, which may ask only in a
+        // later one.
+        let task = format!("window.said = undefined; {script}");
+        evaluate_javascript(&servo_test, webview.clone(), task).expect("the script runs");
         let answered = comes_true(&servo_test, &webview, "window.said !== undefined");
         assert!(
             answered,
