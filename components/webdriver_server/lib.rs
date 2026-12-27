@@ -649,7 +649,7 @@ impl Handler {
         };
 
         self.session_mut()?.set_webview_id(webview_id);
-        self.wait_until_browsing_context_is_open(BrowsingContextId::from(webview_id))?;
+        self.wait_until_browsing_context_is_open(webview_id)?;
         self.session_mut()?
             .set_browsing_context_id(BrowsingContextId::from(webview_id));
         self.add_load_status_sender(webview_id)?;
@@ -1280,7 +1280,7 @@ impl Handler {
 
         if let Ok(webview_id) = receiver.recv() {
             // The embedder creates the `WebView` before its top-level browsing context.
-            self.wait_until_browsing_context_is_open(BrowsingContextId::from(webview_id))?;
+            self.wait_until_browsing_context_is_open(webview_id)?;
             let handle = self
                 .get_window_handle(webview_id)
                 .expect("Failed to get window handle of an existing webview");
@@ -1390,7 +1390,7 @@ impl Handler {
 
         // The embedder creates the `WebView` before its top-level browsing context.
         // Even if the `webview_id` exists, browsing context may not activate yet.
-        self.wait_until_browsing_context_is_open(BrowsingContextId::from(webview_id))?;
+        self.wait_until_browsing_context_is_open(webview_id)?;
 
         let session = self.session_mut()?;
         session.set_webview_id(webview_id);
@@ -2693,10 +2693,10 @@ impl Handler {
         }
     }
 
-    fn wait_until_browsing_context_is_open(
-        &self,
-        browsing_context_id: BrowsingContextId,
-    ) -> WebDriverResult<()> {
+    /// Waits for the top-level browsing context of a web view. Returns "no such window"
+    /// if the web view is closed meanwhile.
+    fn wait_until_browsing_context_is_open(&self, webview_id: WebViewId) -> WebDriverResult<()> {
+        let browsing_context_id = BrowsingContextId::from(webview_id);
         // We cannot use provided timeout from configuration, as `fn wait_until_browsing_context_is_open` is not a standard step in spec.
         // Some tests use `page_load = 0` deliberately, which would always fail with the function.
         const OPEN_BROWSING_CONTEXT_TIMEOUT: Duration =
@@ -2713,6 +2713,9 @@ impl Handler {
             {
                 return Ok(());
             }
+            // A window that closes loses its browsing context before the embedder drops
+            // its web view. No context will come for it.
+            self.verify_top_level_browsing_context_is_open(webview_id)?;
 
             sleep(sleep_interval);
         }
@@ -3046,5 +3049,72 @@ fn convert_keyboard_event_to_string(event: &KeyboardEvent) -> String {
                 '\u{E000}'.to_string()
             },
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+
+    use crossbeam_channel::unbounded;
+    use embedder_traits::{EventLoopWaker, WebDriverCommandMsg};
+    use servo_base::id::TEST_WEBVIEW_ID;
+    use webdriver::command::SwitchToWindowParameters;
+    use webdriver::error::ErrorStatus;
+
+    use crate::Handler;
+    use crate::session::WebDriverSession;
+
+    struct NoWaker;
+
+    impl EventLoopWaker for NoWaker {
+        fn clone_box(&self) -> Box<dyn EventLoopWaker> {
+            Box::new(NoWaker)
+        }
+
+        fn wake(&self) {}
+    }
+
+    /// Switches to a window that is still listed but has no browsing context. After
+    /// `polls` questions for the context, `then` happens: the context comes (`true`),
+    /// or the web view goes (`false`).
+    fn switch_to_window(polls: usize, then: bool) -> Result<(), ErrorStatus> {
+        let (embedder_sender, embedder_receiver) = unbounded();
+        thread::spawn(move || {
+            let mut asked = 0;
+            for message in embedder_receiver {
+                match message {
+                    WebDriverCommandMsg::GetAllWebViews(sender) => {
+                        let _ = sender.send(vec![TEST_WEBVIEW_ID]);
+                    },
+                    WebDriverCommandMsg::IsBrowsingContextOpen(_, sender) => {
+                        asked += 1;
+                        let _ = sender.send(then && asked > polls);
+                    },
+                    WebDriverCommandMsg::IsWebViewOpen(_, sender) => {
+                        let _ = sender.send(then || asked < polls);
+                    },
+                    _ => {},
+                }
+            }
+        });
+        let mut handler = Handler::new(embedder_sender, Box::new(NoWaker), Default::default());
+        handler.session = Some(WebDriverSession::new());
+        handler
+            .handle_switch_to_window(&SwitchToWindowParameters {
+                handle: TEST_WEBVIEW_ID.to_string(),
+            })
+            .map(|_| ())
+            .map_err(|error| error.error)
+    }
+
+    #[test]
+    fn test_switching_to_a_window_that_closes_says_no_such_window() {
+        assert_eq!(switch_to_window(3, false), Err(ErrorStatus::NoSuchWindow));
+    }
+
+    #[test]
+    fn test_switching_to_a_new_window_waits_for_its_browsing_context() {
+        assert_eq!(switch_to_window(3, true), Ok(()));
     }
 }
