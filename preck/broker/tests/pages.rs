@@ -37,8 +37,8 @@ use servo_base::id::{
     PipelineNamespaceId, ScriptEventLoopId, TEST_WEBVIEW_ID, WebViewId,
 };
 use servo_constellation_traits::{
-    HistoryTraversalSource, IFrameLoadInfo, IFrameLoadInfoWithData, IFrameVisiblePart,
-    KeyboardScroll, LoadData, LoadOrigin, NavigationHistoryBehavior,
+    BroadcastChannelMsg, HistoryTraversalSource, IFrameLoadInfo, IFrameLoadInfoWithData,
+    IFrameVisiblePart, KeyboardScroll, LoadData, LoadOrigin, NavigationHistoryBehavior,
     ScriptToConstellationMessage as M, SessionHistoryTraversalRequest, TraversalDirection,
 };
 // The list of public suffixes is read through the resource reader, as in the engine.
@@ -853,6 +853,73 @@ fn check_15_an_address_or_an_origin_that_a_message_names_is_of_a_site_the_proces
     ] {
         assert_eq!(says(&world, same), Ok(()), "{name} for its own site");
         assert!(says(&world, foreign).is_err(), "{name} for another site");
+    }
+}
+
+/// The constellation compares the origin that a page names for a broadcast channel with the one of
+/// the page's present address (#2031), so a page that wants to claim another needs that address
+/// first.
+fn a_broadcast_as(claimed: &ServoUrl) -> M {
+    M::ScheduleBroadcast(
+        servo_base::id::BroadcastChannelRouterId::new(),
+        BroadcastChannelMsg {
+            origin: origin(claimed),
+            channel_name: "x".into(),
+            data: Default::default(),
+        },
+    )
+}
+
+/// Two other origins of the site of [`own`]. A claim of theirs is the constellation's to refuse:
+/// the process holds their site.
+fn other_origins_of_the_site() -> [ServoUrl; 2] {
+    [
+        url("http://login.own.example/page.html"),
+        url("https://www.own.example/page.html"),
+    ]
+}
+
+#[test]
+fn check_15_a_page_cannot_claim_another_origin_through_an_address_of_its_history() {
+    // `constellation::history_address`, `origin_of_a_held_site`.
+    let world = world();
+    let state = HistoryStateId::new();
+    assert_eq!(says(&world, a_broadcast_as(&own())), Ok(()));
+    assert!(says(&world, a_broadcast_as(&other())).is_err());
+
+    let [login, secure] = other_origins_of_the_site();
+    for claimed in [other(), login, secure] {
+        for (name, message) in [
+            (
+                "PushHistoryState",
+                M::PushHistoryState(state, claimed.clone(), own()),
+            ),
+            (
+                "ReplaceHistoryState",
+                M::ReplaceHistoryState(state, claimed.clone()),
+            ),
+            (
+                "NavigatedToFragment",
+                M::NavigatedToFragment(claimed.clone(), NavigationHistoryBehavior::Push, own()),
+            ),
+        ] {
+            assert!(says(&world, message).is_err(), "{name} to {claimed}");
+        }
+    }
+}
+
+#[test]
+fn check_16_a_page_cannot_claim_another_origin_through_its_final_address() {
+    // `constellation::check`, the arm of `SetFinalUrl`.
+    let world = world();
+    let [login, secure] = other_origins_of_the_site();
+    // At the last two a page has the origin of the page that started its load.
+    let blank = [url("about:blank"), url("about:srcdoc")];
+    for claimed in [other(), login, secure].into_iter().chain(blank) {
+        assert!(
+            says(&world, M::SetFinalUrl(claimed.clone())).is_err(),
+            "{claimed}"
+        );
     }
 }
 

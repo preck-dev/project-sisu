@@ -50,6 +50,22 @@ pub use boa_gc::{Finalize, Tracer, custom_trace as __boa_custom_trace};
 /// SpiderMonkey.
 pub use self::boa_traceable::Trace as Traceable;
 
+/// Fails a debug build if a collection of the calling thread found that a finalizer had brought
+/// a dead object back. Boa's collector allows that; the browser may not, because the finalizer of
+/// a DOM object frees its Rust struct, which is not in the collector's heap. The count is kept
+/// for the life of the thread, so a collection that the engine started by itself is seen at the
+/// next call.
+pub(crate) fn debug_assert_nothing_brought_back() {
+    // A second panic while the thread unwinds would end the process and hide the first.
+    if !std::thread::panicking() {
+        debug_assert_eq!(
+            boa_gc::control::brought_back(),
+            0,
+            "a finalizer brought a dead object back"
+        );
+    }
+}
+
 mod boa_traceable {
     // The explicit `use` wins over the glob, in the namespace of macros only: the trait of the
     // glob stays.

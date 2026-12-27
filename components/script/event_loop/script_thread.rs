@@ -5092,7 +5092,6 @@ impl ScriptThread {
         }
     }
 
-    #[expect(clippy::redundant_clone, reason = "False positive")]
     fn handle_fetch_eof(
         &self,
         cx: &mut JSContext,
@@ -5113,11 +5112,16 @@ impl ScriptThread {
         if let Some(idx) = idx {
             let (_, context) = self.incomplete_parser_contexts.0.borrow_mut().remove(idx);
 
-            // we need to register an iframe entry to the performance timeline if present
+            // we need to register an iframe entry to the performance timeline if present.
+            // The page around a frame is told only of loads it started: not of one that a
+            // document of another origin in the frame began.
             if let Some(window_proxy) = context
                 .get_document()
                 .and_then(|document| document.browsing_context()) &&
-                let Some(frame_element) = window_proxy.frame_element()
+                let Some(frame_element) = window_proxy.frame_element() &&
+                context.source_origin().is_some_and(|source_origin| {
+                    source_origin.same_origin(&frame_element.owner_document().origin())
+                })
             {
                 let iframe_ctx = IframeContext::new(
                     frame_element
@@ -5128,6 +5132,12 @@ impl ScriptThread {
                 // submit_timing will only accept timing that is of type ResourceTimingType::Resource
                 let mut resource_timing = timing.clone();
                 resource_timing.timing_type = ResourceTimingType::Resource;
+                // The frame's own document has all the times of its answer; the page around
+                // it has not, when the timing allow check failed.
+                if !resource_timing.timing_check_passed {
+                    resource_timing.mark_timing_check_failed();
+                    resource_timing.clear_secure_connection_start();
+                }
                 submit_timing(
                     cx,
                     &frame_element.owner_global(),

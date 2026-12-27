@@ -353,13 +353,20 @@ impl WebView {
     ///
     /// The embedder sets the scale factor and the screen size of the new place, if they differ,
     /// and asks for a picture as after a resize.
-    pub fn move_to_rendering_context(&self, rendering_context: Rc<dyn RenderingContext>) {
+    ///
+    /// Says whether it moved: it stays where it is while the graphics device of the new place is
+    /// lost, or either place waits for a new one, and the embedder tries again later.
+    pub fn move_to_rendering_context(&self, rendering_context: Rc<dyn RenderingContext>) -> bool {
         let id = self.id();
-        self.servo()
+        let moved = self
+            .servo()
             .paint_mut()
             .move_webview(id, rendering_context.clone());
-        self.inner_mut().rendering_context = rendering_context;
+        if moved {
+            self.inner_mut().rendering_context = rendering_context;
+        }
         self.servo().run_pending_paint_callbacks();
+        moved
     }
 
     /// Get the load status for the page that is currently loading or loaded in this [`WebView`].
