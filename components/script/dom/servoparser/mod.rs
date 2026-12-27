@@ -970,8 +970,6 @@ struct NavigationParams {
     /// The cookie URL of the document an `about:blank` or `about:srcdoc`
     /// document inherits its origin from.
     inherited_cookie_url: Option<ServoUrl>,
-    /// <https://html.spec.whatwg.org/multipage/#navigation-params-iframe-referrer-policy>
-    iframe_element_referrer_policy: ReferrerPolicy,
 }
 
 /// The redirects that a navigation followed. Each hop is a fetch of its own, with timing of
@@ -1051,7 +1049,6 @@ impl ParserContext {
                 resource_header: vec![],
                 about_base_url: Default::default(),
                 inherited_cookie_url: Default::default(),
-                iframe_element_referrer_policy: Default::default(),
             },
             target_snapshot_params,
             source_origin,
@@ -1154,17 +1151,7 @@ impl ParserContext {
         document.set_document_readiness_to_loading_for_initialization();
         // about base URL: navigationParams's about base URL
         document.set_about_base_url(self.navigation_params.about_base_url.clone());
-        // Step 11. Set document's internal ancestor origin objects list to the result of
-        // running the internal ancestor origin objects list creation steps given
-        // document and navigationParams's iframe element referrer policy.
-        document.set_internal_ancestor_origin_objects_list(
-            document.internal_ancestor_origin_objects_list_creation_steps(
-                &self.navigation_params.iframe_element_referrer_policy,
-            ),
-        );
-        // Step 12. Set document's ancestor origins list to the result of
-        // running the ancestor origins list creation steps given document.
-        document.set_ancestor_origins_list(&document.ancestor_origins_list_creation_steps(cx));
+        // Steps 11 and 12, the ancestor origins lists, are done in `process_response`.
         // Step 17. Process link headers given document, navigationParams's response, and "pre-media".
         process_link_headers(
             &self.navigation_params.link_headers,
@@ -1590,6 +1577,20 @@ impl ParserContext {
 
         self.document = Some(Trusted::new(&*document));
 
+        let mut realm = enter_auto_realm(cx, &*document);
+        let cx = &mut realm;
+
+        // Steps 11 and 12 of https://html.spec.whatwg.org/multipage/#initialise-the-document-object
+        // Here and not where the rest of the document is initialised: that waits for the body,
+        // which an error page and content of a type that is not shown never come to, and another
+        // page can ask the document for the list before it.
+        document.set_internal_ancestor_origin_objects_list(
+            document.internal_ancestor_origin_objects_list_creation_steps(
+                &self.target_snapshot_params.iframe_element_referrer_policy,
+            ),
+        );
+        document.set_ancestor_origins_list(&document.ancestor_origins_list_creation_steps(cx));
+
         if document
             .get_current_parser()
             .is_some_and(|parser| parser.aborted.get())
@@ -1597,8 +1598,6 @@ impl ParserContext {
             return;
         }
 
-        let mut realm = enter_auto_realm(cx, &*document);
-        let cx = &mut realm;
         let window = document.window();
 
         // https://html.spec.whatwg.org/multipage/#attempt-to-populate-the-history-entry%27s-document
@@ -1661,9 +1660,6 @@ impl ParserContext {
             about_base_url: document.about_base_url(),
             inherited_cookie_url: self.navigation_params.inherited_cookie_url.take(),
             resource_header: vec![],
-            iframe_element_referrer_policy: self
-                .target_snapshot_params
-                .iframe_element_referrer_policy,
         };
         if let Some(timing) = response_timing {
             self.set_navigation_timing(&document, timing);

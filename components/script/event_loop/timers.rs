@@ -489,8 +489,18 @@ impl OneshotTimers {
 
         let base_time = self.base_time();
 
-        // Since the event id was the expected one, at least one timer should be due.
-        if base_time < self.timers.borrow().back().unwrap().data.scheduled_for {
+        // Since the event id was the expected one, at least one timer should be due. None is
+        // left where the list was cleared since the event was asked for, as when a document
+        // is unloaded for good.
+        let Some(next_due) = self
+            .timers
+            .borrow()
+            .back()
+            .map(|timer| timer.data.scheduled_for)
+        else {
+            return;
+        };
+        if base_time < next_due {
             warn!("Unexpected timing!");
             return;
         }
