@@ -12,28 +12,27 @@ use crate::tab_menu::{Stop, TabMenu};
 
 /// The node of an entry.
 pub fn tab_menu_stop_node(stop: Stop) -> NodeId {
-    NodeId(
-        TAB_MENU_STOP +
-            match stop {
-                Stop::NewGroup => 0,
-                Stop::Remove => 1,
-                Stop::Close => 2,
-                Stop::MoveToNew => 3,
-                Stop::AddTo(group) => 10 + u64::from(group),
-                Stop::MoveTo(window) => 10_000 + window,
-            },
-    )
+    NodeId(match stop {
+        Stop::NewGroup => TAB_MENU_STOP,
+        Stop::Remove => TAB_MENU_STOP + 1,
+        Stop::Close => TAB_MENU_STOP + 2,
+        Stop::MoveToNew => TAB_MENU_STOP + 3,
+        Stop::AddTo(group) => TAB_MENU_STOP + 10 + u64::from(group),
+        Stop::MoveTo(window) => TAB_MENU_WINDOW + window,
+    })
 }
 
 /// The entry that a node stands for, if it is one.
 pub fn tab_menu_stop_of(node: NodeId) -> Option<Stop> {
+    if let Some(window) = node.0.checked_sub(TAB_MENU_WINDOW) {
+        return Some(Stop::MoveTo(window));
+    }
     match node.0.checked_sub(TAB_MENU_STOP)? {
         0 => Some(Stop::NewGroup),
         1 => Some(Stop::Remove),
         2 => Some(Stop::Close),
         3 => Some(Stop::MoveToNew),
         number @ 10..10_000 => GroupId::try_from(number - 10).ok().map(Stop::AddTo),
-        number @ 10_000..20_000 => Some(Stop::MoveTo(number - 10_000)),
         _ => None,
     }
 }

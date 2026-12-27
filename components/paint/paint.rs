@@ -944,6 +944,13 @@ impl Paint {
         {
             return false;
         }
+        // Taken first: a painter is made only for a page that is there to be given to it.
+        let Some(taken) = source.borrow_mut().take_webview(webview_id) else {
+            return false;
+        };
+        let pipelines = taken.renderer.pipelines.keys().copied().collect();
+        source.borrow_mut().stop_waiting_for(&pipelines);
+
         let painter_id = webview_id.into();
         let existing = self.painters.iter().find(|painter| {
             let painter = painter.borrow();
@@ -959,16 +966,13 @@ impl Paint {
                 painter
             },
         };
-
-        let Some(taken) = source.borrow_mut().take_webview(webview_id) else {
-            return false;
-        };
-        let pipelines = taken.renderer.pipelines.keys().copied().collect();
-        source.borrow_mut().stop_waiting_for(&pipelines);
         target.borrow_mut().put_webview(taken);
 
         if source.borrow_mut().is_empty() {
             self.remove_painter(&source);
+        } else {
+            // Only now: a new painter has copied the fonts that the page's lists name.
+            source.borrow_mut().remove_fonts_of_ended_processes();
         }
         true
     }

@@ -35,7 +35,18 @@ impl App {
             // A field of Iced's would go on taking letters and Enter.
             return widget::operate(widget::operation::focusable::unfocus::<Message>());
         }
+        self.close_now()
+    }
+
+    /// Has the window closed. It is told of that only later.
+    fn close_now(&mut self) -> Task<Message> {
+        self.closing = true;
         self.window_task(window::close)
+    }
+
+    /// Whether the window is about to go, or asks whether it may: no tab moves into it.
+    pub(super) fn is_closing(&self) -> bool {
+        self.closing || self.close_question.is_some()
     }
 
     pub(super) fn asks_before_close(&self) -> bool {
@@ -53,7 +64,7 @@ impl App {
             // The field that had the keyboard has it again.
             Stop::Keep => self.set_focus(self.focus),
             // What is downloading is cancelled as the window goes (`forget_private_session`).
-            Stop::Cancel => self.window_task(window::close),
+            Stop::Cancel => self.close_now(),
         }
     }
 

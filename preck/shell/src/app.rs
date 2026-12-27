@@ -713,6 +713,8 @@ struct App {
     kind: WindowKind,
     /// The question before closing, while it is open, and which answer has the keyboard.
     close_question: Option<crate::close_question::Stop>,
+    /// The window has asked to be closed, and has not yet been told that it was.
+    closing: bool,
     options: Options,
     engine: Option<Engine>,
     /// Why there is no engine, if there is none.

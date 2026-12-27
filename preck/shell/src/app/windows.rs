@@ -36,7 +36,7 @@ pub(super) enum Routed {
     Dropped {
         from: window::Id,
         request: moved::Request,
-        places: Vec<(window::Id, Option<Point>)>,
+        places: Vec<moving::Place>,
     },
     /// The page test of a second window looks again.
     Check,
@@ -47,9 +47,11 @@ pub(super) enum Routed {
 /// The windows that are open.
 pub(super) struct Windows {
     open: Vec<(window::Id, App)>,
-    /// The window that had the keyboard last: the first to be told what is for every window,
-    /// such as the address that a second start of the program hands over.
-    front: window::Id,
+    /// The windows in the order in which they had the keyboard, the last one on top, as the
+    /// system raises a window that gets it. The top one is the first to be told what is for
+    /// every window, such as the address that a second start of the program hands over, and a
+    /// tab that is let go over several windows goes to the highest of them.
+    stack: Vec<window::Id>,
     /// Set once the last window has been closed. It is kept until the program ends, and is
     /// told nothing more.
     ended: bool,
@@ -132,7 +134,7 @@ impl Windows {
         app.access.window = Some(id);
         let mut windows = Windows {
             open: vec![(id, app)],
-            front: id,
+            stack: vec![id],
             ended: false,
             check,
             tabs_check,
@@ -169,6 +171,12 @@ impl Windows {
     /// Whether a page test of several windows runs.
     pub(super) fn checks(&self) -> bool {
         self.check.is_some() || self.tabs_check.is_some() || self.private_check.is_some()
+    }
+
+    /// The window has the keyboard now, and so is on top.
+    fn raise(&mut self, id: window::Id) {
+        self.stack.retain(|other| *other != id);
+        self.stack.push(id);
     }
 
     fn title(&self, id: window::Id) -> String {
@@ -232,7 +240,7 @@ impl Windows {
             return Task::none();
         };
         if matches!(message, Message::WindowFocused) {
-            self.front = id;
+            self.raise(id);
         }
         // Only noted: the pointer moves often, and nothing on screen follows from it.
         if let Message::PointerAt(point) = message {
@@ -247,9 +255,9 @@ impl Windows {
 
     /// Hands a message to every window, the front one first.
     fn every(&mut self, message: &Message) -> Task<Routed> {
-        let front = self.front;
+        let front = self.stack.last().copied();
         let mut ids: Vec<window::Id> = self.open.iter().map(|(id, _)| *id).collect();
-        ids.sort_by_key(|id| *id != front);
+        ids.sort_by_key(|id| Some(*id) != front);
         let mut tasks = Vec::new();
         for id in ids {
             if let Some(at) = self.at(id) {
@@ -301,7 +309,7 @@ impl Windows {
         let (id, opened) = window::open(settings(&app.options, app.kind));
         app.access.window = Some(id);
         self.open.push((id, app));
-        self.front = id;
+        self.raise(id);
         when_open(id, opened, started)
     }
 
@@ -343,11 +351,7 @@ impl Windows {
         gone.put_tabs_away();
         let kind = gone.kind;
         drop(gone);
-        if self.front == id &&
-            let Some((last, _)) = self.open.last()
-        {
-            self.front = *last;
-        }
+        self.stack.retain(|other| *other != id);
         kind
     }
 }
@@ -552,7 +556,7 @@ mod tests {
         let asked = ordinary.site.shared();
         let mut windows = Windows {
             open: vec![(window::Id::unique(), ordinary)],
-            front: window::Id::unique(),
+            stack: Vec::new(),
             ended: false,
             check: None,
             tabs_check: None,
@@ -661,7 +665,7 @@ mod tests {
         let ids = [window::Id::unique(), window::Id::unique()];
         let mut windows = Windows {
             open: vec![(ids[0], left), (ids[1], closed)],
-            front: ids[1],
+            stack: vec![ids[1]],
             ended: false,
             check: None,
             tabs_check: None,
