@@ -1,0 +1,84 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     Message ports whose state changes while a message is written (issue #1868), on both engines. Every line
+     "W1868 ..." that the page logs must say PASS, and the last one DONE. -->
+<meta charset="utf-8">
+<title>ports</title>
+<body>
+<script>
+function say(name, ok) { console.log("W1868 " + (ok ? "PASS " : "FAIL ") + name); }
+
+// What has arrived at `port` when a message that is posted now, on another channel, has arrived.
+function arrived(port) {
+  const got = [];
+  port.onmessage = event => got.push(event.data);
+  return new Promise(resolve => {
+    const marker = new MessageChannel();
+    marker.port2.onmessage = () => resolve(got);
+    marker.port1.postMessage(null);
+  });
+}
+
+// A message that runs `step` while it is written.
+function running(step, rest = {}) {
+  return { ...rest, get x() { step(); return 1; } };
+}
+
+async function closed(name, which, withStream) {
+  const channel = new MessageChannel();
+  const stream = withStream ? new ReadableStream() : null;
+  const transfer = stream ? [stream] : [];
+  channel.port1.postMessage(running(() => channel[which].close(), stream ? { stream } : {}), transfer);
+  const got = await arrived(channel.port2);
+  say(name, got.length === 0 && (!stream || stream.locked));
+}
+
+async function movedAway() {
+  const channel = new MessageChannel();
+  const carrier = new MessageChannel();
+  const moved = new Promise(resolve => carrier.port2.onmessage = event => resolve(event.ports[0]));
+  channel.port1.postMessage(running(() => carrier.port1.postMessage(null, [channel.port1])));
+  const first = new Promise(resolve => channel.port2.onmessage = event => resolve(event.data));
+  (await moved).postMessage("later");
+  say("a port that is transferred while the message is written sends nothing", await first === "later");
+}
+
+// The stream that is handed over is read by the engine, which calls `pull`: during the write or after it, so
+// nothing is said about what arrives.
+async function pulled() {
+  const channel = new MessageChannel();
+  let called;
+  const pull = new Promise(resolve => called = resolve);
+  const stream = new ReadableStream(
+    { pull(controller) { channel.port1.close(); controller.close(); called(); } },
+    { highWaterMark: 0 });
+  await null;
+  channel.port1.postMessage(stream, [stream]);
+  const got = new Promise(resolve => {
+    channel.port2.onmessage = event => { event.data.getReader().read(); resolve(); };
+    setTimeout(resolve, 1000);
+  });
+  await got;
+  await Promise.race([pull, new Promise(resolve => setTimeout(resolve, 1000))]);
+  say("a stream that closes the port when it is pulled leaves the page running", true);
+}
+
+(async () => {
+  try {
+    await closed("a port that is closed while the message is written sends nothing", "port1", false);
+    await closed("nothing arrives at a port that is closed while the message is written", "port2", false);
+    await closed("the same with a stream that is handed over", "port1", true);
+    await closed("the same with a stream and the other port", "port2", true);
+    await movedAway();
+    await pulled();
+  } catch (error) {
+    say("threw " + error, false);
+  }
+  console.log("W1868 DONE");
+})();
+</script>

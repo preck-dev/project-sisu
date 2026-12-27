@@ -3022,10 +3022,14 @@ impl HTMLMediaElement {
 
         // A frame in memory replaces the pixels of the image that the display list already
         // names, and paint draws it from that. Layout is needed when another image is to be
-        // presented. A texture is drawn again only with a new display list.
+        // presented. A texture is drawn again only with a new display list, and that list is
+        // the same as the last one, so layout must not leave it out.
         let is_texture = self
             .get_current_frame()
             .is_some_and(|frame| frame.is_gl_texture());
+        if is_texture {
+            self.owner_window().layout().forget_last_display_list();
+        }
         if is_texture || laid_out != presented {
             self.upcast::<Node>().dirty(no_gc, NodeDamage::Other);
         } else {
