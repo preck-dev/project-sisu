@@ -120,6 +120,23 @@ A second trial, 27 December 2026, on top of a newer pin (b66d35d5). A full colle
 - **For most of them the loss is not more work.** Apart from `queue`, the scripts above the limit run at most 1.1% more instructions. `named properties` runs the same number and has no full collection at all. The likely cause is where the compiler puts the code; that was not shown directly.
 - **The count is not of the same course.** Under Callgrind everything is much slower, so full collections reach 100 ms sooner, and slices can run where the timed run had none. For `queue` the count therefore says little about the +1.3% and +3.3%.
 
+### Sites, second trial
+
+Part 3 of the same run, Linux: the five heavy sites, content processes, six visits with each build in turns. The longest stop of any kind, median of the six visits, ms:
+
+| | One stop | `rule` | `forecast` |
+| --- | ---: | ---: | ---: |
+| Position 12 | 469 | 478 | 408 |
+| Position 36 | 215 | 238 | 251 |
+| Position 40 | 254 | **166** | **119** |
+| Position 44 | 435 | 471 | 472 |
+| Position 100 | 365 | 441 | 424 |
+| The middle one | 365 | 441 | 408 |
+
+- **Only position 40 gains.** There every visit with `forecast` (97 to 183 ms) is below every visit with one stop (201 to 342 ms). On the other four the visits of the three builds overlap.
+- **At position 36 no slice ran at all**, in any of the 12 visits. So its difference is the site and the machine, not slices. The time of all its collections differs more still (2.6, 4.3 and 4.7 s), so differences of this size at the other sites say nothing either.
+- **Most long stops are not the first one.** The rule looks back, so the first long stop of a heap has to stay. But with `rule` there were 375 full collections of 100 ms or more in one stop, and only 76 of them came after a shorter one with no slice in between. 249 came after one that had taken 100 ms or more, and still no slice had run before them. In the other 50 a cycle had begun and was given up, often after one slice.
+
 ### The rule depends on the speed of the machine
 
 On the test heaps (part 2 of the run, medians of 9 rounds) `rule` made no slices at all, and `forecast` one cycle, on `mixed`. The longest stops stayed: `mixed` 212, 206 and 214 ms (one stop, `rule`, `forecast`), `tree` 89, 93 and 92 ms, `queue` 37, 37 and 40 ms.
