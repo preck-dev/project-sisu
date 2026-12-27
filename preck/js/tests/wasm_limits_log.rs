@@ -99,7 +99,9 @@ fn a_limit_that_is_met_is_written_to_the_log_once() {
         ["WebAssembly limit: memories, tables or globals"]
     );
 
-    // Calls from script into WebAssembly and back, without end.
+    // Calls from script into WebAssembly and back, without end. The browser lets script recurse
+    // much deeper than a plain context does, so that the limit of `WebAssembly` is met first.
+    context.runtime_limits_mut().set_recursion_limit(16_000);
     let calls = Builder::default()
         .import("f", &[], &[])
         .function("g", &[], &[], &call(0));
