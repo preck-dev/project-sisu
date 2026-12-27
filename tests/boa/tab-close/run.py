@@ -250,6 +250,9 @@ def check(driver: str, pid: int, page: str, in_processes: bool) -> str:
         call(f"{base}/url", "POST", {"url": url})
 
     open_tab(f"{page}leaving")
+    # Closing a tab does not wait for its page (issue #1955), and the handler must be there.
+    if not wait_for_title(base, "A page that says goodbye"):
+        return "the page with the pagehide handler did not load"
     call(f"{base}/window", "DELETE")
     if not GONE.wait(TIMEOUT):
         return "the pagehide handler of a closed tab did not run"
@@ -258,6 +261,8 @@ def check(driver: str, pid: int, page: str, in_processes: bool) -> str:
     # Two tabs of one site, one of them with last handlers that never end.
     call(f"{base}/url", "POST", {"url": f"{page}idle"})
     open_tab(f"{page}stuck")
+    if not wait_for_title(base, "A page that does not let go"):
+        return "the page with the endless last handlers did not load"
     call(f"{base}/window", "DELETE")
     call(f"{base}/window", "POST", {"handle": first})
     if not STUCK_STARTED.wait(TIMEOUT):
