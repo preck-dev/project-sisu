@@ -7,7 +7,9 @@
 #
 # Build, the tests of the change, and its mutants.
 cd "${GITHUB_WORKSPACE:-.}" || exit 1
+: "${JOB_RESULTS:=$OUT}"
 R="$JOB_RESULTS/summary.md"
+: >"$R"
 status=0
 step() {
     name="$1"; shift

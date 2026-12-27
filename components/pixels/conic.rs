@@ -10,13 +10,13 @@ use std::f32::consts::TAU;
 
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
-use malloc_size_of_derive::MallocSizeOf;
+use malloc_size_of::{MallocShallowSizeOf, MallocSizeOf, MallocSizeOfOps};
 
 /// The width and height of the image. It is stretched over the box.
 pub const CONIC_GRADIENT_IMAGE_SIZE: u32 = 256;
 
 /// <https://drafts.csswg.org/css-images-4/#conic-gradients>, with colors mixed in sRGB.
-#[derive(Clone, Debug, MallocSizeOf, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ConicGradient {
     /// The size of the box that the gradient fills.
     pub box_size: (f32, f32),
@@ -28,6 +28,13 @@ pub struct ConicGradient {
     /// green, blue and alpha, not premultiplied.
     pub stops: Vec<(Option<f32>, [u8; 4])>,
     pub repeating: bool,
+}
+
+impl MallocSizeOf for ConicGradient {
+    fn size_of(&self, ops: &mut MallocSizeOfOps) -> usize {
+        // The stops hold nothing on the heap.
+        self.stops.shallow_size_of(ops)
+    }
 }
 
 impl ConicGradient {
