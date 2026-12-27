@@ -106,6 +106,7 @@ Tests, `wasm_bridge.rs`: `an_interrupt_ends_a_loop`, and `an_interrupt_passes_ev
 
 Tests, `preck/js/tests/wasm_memory.rs` unless said:
 
+- `a_constant_global_of_a_narrower_type_links`: an immutable global may be of a narrower type than the import asks for, a mutable one may not.
 - `a_memory_does_not_move_when_it_grows`: the address is the same up to the maximum, and beyond it `grow` gives -1.
 - `a_buffer_of_a_memory_cannot_be_detached_by_script`: each of the ways above.
 - `a_buffer_outlives_the_frame_of_its_memory`, a page test: the parent keeps an iframe's `memory.buffer`, removes the frame, collects, and reads and writes.
@@ -228,7 +229,7 @@ Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a rea
 | `Error.isError`, which Boa has behind its `experimental` feature | 12 |
 | Wasm as an ES module (source phase, under a content security policy) | 2 |
 
-Without the 125 that are off it is 3,463 of 3,563 (97.2%). `wasm/core/` is not in the figure: its harness first makes a `memory64` table, and checks results with modules that use garbage collection types. [#2092](https://github.com/preck-dev/project-sisu/issues/2092) has to show that the features that are on are right with a harness that needs neither, and says what must come before the switch.
+Without the 125 that are off it is 3,463 of 3,563 (97.2%). `wasm/core/` is not in the figure: its harness first makes a `memory64` table, and checks results with modules that use garbage collection types. [#2092](https://github.com/preck-dev/project-sisu/issues/2092) has to show that the features that are on are right with a harness that needs neither, and says what must come before the switch: [the features that are off](wasm-features.md).
 
 ## 10. What can go wrong
 
