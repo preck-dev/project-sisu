@@ -600,6 +600,12 @@ mod tests {
         let gone = fake(144, false);
         hold_to(4, gone.clone());
         assert_eq!(held_to_rate(4), Some(144.0));
+        // Windows may give a new window the handle of an old one: the newer screen counts.
+        let gone = fake(75, false);
+        let older = fake(144, false);
+        hold_to(4, older.clone());
+        hold_to(4, gone.clone());
+        assert_eq!(held_to_rate(4), Some(75.0));
         // Its clock has gone, and with it the screen: nothing keeps it here.
         drop(gone);
         assert_eq!(held_to_rate(4), Some(60.0));
