@@ -206,6 +206,8 @@ pub(crate) struct ManagerShare {
     /// Read by the manager's gate at each compile.
     pub share: Arc<AtomicU64>,
     claim: ManagerClaim,
+    /// The tab whose claim it is. None while the share is the starter's.
+    holder: Option<WebViewId>,
 }
 
 impl ManagerShare {
@@ -213,14 +215,28 @@ impl ManagerShare {
         Self {
             share: Arc::new(AtomicU64::new(starter)),
             claim: ManagerClaim::Starter,
+            holder: None,
         }
     }
 
-    /// Only a stronger claim moves the share: a window that another page opened on the site cannot
-    /// take it from the person's tab.
-    pub(crate) fn claim(&mut self, claim: ManagerClaim, share: u64) {
-        if claim > self.claim {
+    pub(crate) fn holder(&self) -> Option<WebViewId> {
+        self.holder
+    }
+
+    /// While the holder's page is of the manager's site, only a stronger claim moves the share: a
+    /// window that another page opened on the site cannot take it from the person's tab. A holder
+    /// that has left, to another site or by being closed, also gives way to a claim as strong as
+    /// its own, never to a weaker one.
+    pub(crate) fn claim(
+        &mut self,
+        claim: ManagerClaim,
+        tab: WebViewId,
+        share: u64,
+        holder_left: bool,
+    ) {
+        if claim > self.claim || (holder_left && claim >= self.claim) {
             self.claim = claim;
+            self.holder = Some(tab);
             self.share.store(share, Ordering::Relaxed);
         }
     }
@@ -827,6 +843,50 @@ pub(crate) struct OngoingHistoryTraversalRequest {
     /// `<iframe>`s / browsing contexts. The traversal is only done when all of
     /// the pipelines are ready or have failed to load.
     pub pipelines_awaiting_activation: FxHashSet<PipelineId>,
+}
+
+#[cfg(test)]
+mod manager_share_tests {
+    use std::sync::atomic::Ordering;
+
+    use servo_base::id::{BrowsingContextId, Index, PipelineNamespaceId, WebViewId};
+
+    use super::{ManagerClaim, ManagerShare};
+
+    fn tab(index: u32) -> WebViewId {
+        WebViewId::mock_for_testing(BrowsingContextId {
+            namespace_id: PipelineNamespaceId(1),
+            index: Index::new(index).expect("an index"),
+        })
+    }
+
+    #[test]
+    fn a_holder_that_has_left_gives_way() {
+        use ManagerClaim::{OpenedTabOfItsSite as Opened, PersonsTabOfItsSite as Persons};
+
+        let mut share = ManagerShare::new(7);
+        let now = |share: &ManagerShare| (share.share.load(Ordering::Relaxed), share.holder());
+        share.claim(Persons, tab(1), 1, false);
+        assert_eq!(now(&share), (1, Some(tab(1))));
+        // While the holder shows the site, neither an equal claim nor a weaker one moves it.
+        share.claim(Persons, tab(2), 2, false);
+        share.claim(Opened, tab(3), 3, false);
+        assert_eq!(now(&share), (1, Some(tab(1))));
+        // It has left the site, or is closed.
+        share.claim(Persons, tab(2), 2, true);
+        assert_eq!(now(&share), (2, Some(tab(2))));
+        // A window that a page opened takes nothing from a person's tab, also one that has left.
+        share.claim(Opened, tab(3), 3, true);
+        assert_eq!(now(&share), (2, Some(tab(2))));
+
+        // A holder that a page opened gives way to another such window once it has left.
+        let mut share = ManagerShare::new(7);
+        share.claim(Opened, tab(3), 3, false);
+        share.claim(Opened, tab(5), 5, false);
+        assert_eq!(now(&share), (3, Some(tab(3))));
+        share.claim(Opened, tab(5), 5, true);
+        assert_eq!(now(&share), (5, Some(tab(5))));
+    }
 }
 
 #[cfg(all(test, feature = "multiprocess"))]
