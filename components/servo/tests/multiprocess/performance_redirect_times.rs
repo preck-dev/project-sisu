@@ -51,7 +51,8 @@ const CHECK: &str = r#"(() => {
     return same && inOrder([timing.navigationStart, timing.redirectStart, timing.redirectEnd,
                             timing.fetchStart]) &&
         inOrder([entry.redirectStart, entry.redirectEnd, entry.fetchStart]) &&
-        entry.redirectEnd > entry.redirectStart ? "" : `wrong times: ${told}`;
+        entry.redirectEnd >= entry.redirectStart &&
+        (expected != 2 || entry.redirectEnd - entry.redirectStart >= 45) ? "" : `wrong times: ${told}`;
 })()"#;
 
 fn redirect_to(response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>, location: &str) {
