@@ -175,9 +175,9 @@ pub(crate) use self::window_proxy::type_error as window_type_error;
 pub use self::window_proxy::{
     CrossOriginKind, CrossOriginProperty, WindowAccessCheck, check_window_access,
     create_window_checked_handler, is_window_proxy, new_window_proxy_object, reuse_window_proxy,
-    set_cross_origin_properties, set_window_access_check, set_window_child_hook,
-    set_window_named_child_hook, set_window_proxy_target, window_proxy_global, window_proxy_object,
-    window_proxy_target,
+    set_cross_origin_properties, set_window_access_check, set_window_child_count_hook,
+    set_window_child_hook, set_window_named_child_hook, set_window_proxy_target,
+    window_proxy_global, window_proxy_object, window_proxy_target,
 };
 pub(crate) use self::window_proxy::{
     is_unreachable_window_proxy, is_window_guarded, outer_object, proxied_global,

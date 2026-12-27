@@ -57,21 +57,39 @@ impl ScriptWindowProxies {
     /// Make every handle to a browsing context of the tab `webview_id` report `closed`, and
     /// forget it, so that no name finds it. A later page of the tab is in another thread.
     pub(crate) fn sever(&self, no_gc: &NoGC, webview_id: WebViewId) {
+        self.discard_where(no_gc, |_, proxy| proxy.webview_id() == webview_id);
+    }
+
+    /// The browsing context `id` of the tab `webview_id` is gone: handles to it report
+    /// `closed`, and it is forgotten.
+    pub(crate) fn discard(&self, no_gc: &NoGC, webview_id: WebViewId, id: BrowsingContextId) {
+        self.discard_where(no_gc, |held, proxy| {
+            held == id && proxy.webview_id() == webview_id
+        });
+    }
+
+    fn discard_where(&self, no_gc: &NoGC, gone: impl Fn(BrowsingContextId, &WindowProxy) -> bool) {
         for map in [&self.map, &self.openers] {
-            let severed: Vec<BrowsingContextId> = map
+            let discarded: Vec<BrowsingContextId> = map
                 .borrow()
                 .0
                 .iter()
-                .filter(|(_, proxy)| proxy.webview_id() == webview_id)
+                .filter(|(id, proxy)| gone(**id, proxy))
                 .map(|(id, proxy)| {
                     proxy.discard_browsing_context();
                     *id
                 })
                 .collect();
-            for id in severed {
+            for id in discarded {
                 map.safe_borrow_mut(no_gc).remove(&id);
             }
         }
+    }
+
+    /// How many `WindowProxy`s this thread keeps, for `ServoTestUtils`.
+    #[cfg(feature = "testbinding")]
+    pub(crate) fn count(&self) -> usize {
+        self.map.borrow().0.len() + self.openers.borrow().0.len()
     }
 
     pub(crate) fn top_level_window_proxies(&self) -> Vec<DomRoot<WindowProxy>> {

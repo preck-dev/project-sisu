@@ -55,7 +55,8 @@
 //! after a navigation the new window makes new ones.
 //!
 //! **Child frames.** An array index is the name of a child frame, which the host's [`set_window_child_hook`]
-//! gives: `window[0]` is read-only and enumerable, and no index can be set or defined on a window.
+//! gives: `window[0]` is read-only and enumerable, and no index can be set or defined on a window. To another
+//! origin the indices among its keys are counted ([`set_window_child_count_hook`]), so that no window is made.
 //!
 //! A realm's `this` is made for the realms of `Window`s only (`Globals::WINDOW`): a worker's global is its own
 //! `this`. The `WindowProxy` of a browsing context whose page is in another script thread is an object of the same
@@ -612,11 +613,16 @@ fn cross_origin_set(
 fn cross_origin_own_keys(object: &JsObject, ctx: &mut Context) -> JsResult<Vec<PropertyKey>> {
     let mut keys = Vec::new();
     if let Some(window) = proxied_global(object) {
-        for index in 0..u32::MAX {
-            if child_window(ctx, &window, index)?.is_none() {
-                break;
+        // The count, where the host has one: asking for each window would make them all.
+        if let Some(count) = CHILD_COUNT_HOOK.get() {
+            keys.extend((0..count(ctx, &window)?).map(PropertyKey::from));
+        } else {
+            for index in 0..u32::MAX {
+                if child_window(ctx, &window, index)?.is_none() {
+                    break;
+                }
+                keys.push(PropertyKey::from(index));
             }
-            keys.push(PropertyKey::from(index));
         }
     }
     if let Some(members) = cross_origin_members(object) {
@@ -909,6 +915,19 @@ thread_local! {
 /// Sets the host's answer for this thread. Until it is called, no window has child frames.
 pub fn set_window_child_hook(hook: WindowChildHook) {
     CHILD_HOOK.set(Some(hook));
+}
+
+/// The host's answer to how many child frames the window whose global object is `target` has.
+pub type WindowChildCountHook = fn(&mut Context, &JsObject) -> JsResult<u32>;
+
+thread_local! {
+    static CHILD_COUNT_HOOK: Cell<Option<WindowChildCountHook>> = const { Cell::new(None) };
+}
+
+/// Sets the host's answer for this thread. Until it is called, the keys of a window of another origin are
+/// those indices at which the child hook gives a window.
+pub fn set_window_child_count_hook(hook: WindowChildCountHook) {
+    CHILD_COUNT_HOOK.set(Some(hook));
 }
 
 fn child_window(ctx: &mut Context, global: &JsObject, index: u32) -> JsResult<Option<JsValue>> {
