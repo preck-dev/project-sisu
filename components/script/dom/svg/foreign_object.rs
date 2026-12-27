@@ -147,8 +147,13 @@ impl ForeignObjectFill {
             .borrow()
             .iter()
             .filter(|attribute| *attribute.namespace() == ns!())
+            // Drawing programs ask here for HTML, which the `<g>` does not need and which the
+            // picture's parser would say no to.
             .filter(|attribute| {
-                !matches!(&**attribute.local_name(), "x" | "y" | "width" | "height")
+                !matches!(
+                    &**attribute.local_name(),
+                    "x" | "y" | "width" | "height" | "requiredExtensions" | "requiredFeatures"
+                )
             })
             .map(|attribute| {
                 let value = String::from(&**attribute.value());
@@ -225,8 +230,11 @@ fn new_svg_element(cx: &mut JSContext, context: &Element, name: LocalName) -> Do
     )
 }
 
+/// Set an attribute without a namespace. Unlike `Element::set_attribute`, this takes the names of
+/// SVG that have capital letters.
 fn set(cx: &mut JSContext, element: &Element, name: LocalName, value: String) {
-    element.set_attribute(cx, &name, AttrValue::String(value));
+    let value = AttrValue::String(value);
+    element.set_attribute_with_namespace(cx, name.clone(), value, name, ns!(), None);
 }
 
 /// The element in `node`, if there is one and nothing else but white space and comments.
