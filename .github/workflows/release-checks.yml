@@ -1,0 +1,93 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Release checks (issue #2121): what a release has to pass beside the checks of every pull
+# request, because it takes too long for them. Today one test, on Linux and on Windows, in a
+# release build: every slow or large shape of WebAssembly module ends within the compiler's
+# limits (docs/releasing.md, step 18). It runs for a release pull request, which is the only
+# kind that targets `main`; by hand it is started from the Actions page or by pushing a branch
+# whose name begins with `release-checks/`.
+
+name: Release checks
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  push:
+    branches: ["release-checks/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Cargo tries a download that breaks off this often again (docs/checks.md, "Downloads that break off").
+env:
+  CARGO_NET_RETRY: "10"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: "1"
+
+jobs:
+  shapes-linux:
+    name: Module shapes (Linux, release build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain named in rust-toolchain.toml
+        run: rustup toolchain install
+
+      - name: Fetch the crates, tried twice (etc/ci/cargo_fetch.py)
+        run: python3 etc/ci/cargo_fetch.py --target x86_64-unknown-linux-gnu
+
+      # The times and how each shape ended are the lines that the test prints. A filter that
+      # names no test passes in Cargo, so the step also asks for the one test to have run.
+      - name: Every shape of module ends within the limits (cargo test --release)
+        run: |
+          set -o pipefail
+          cargo test --release --locked -p preck-wasm-compiler --features compile --test process \
+            -- --ignored --exact every_shape_ends_within_the_limits --nocapture 2>&1 | tee shapes.log
+          grep -q '^test result: ok\. 1 passed' shapes.log || { echo '::error::the test of the shapes did not run'; exit 1; }
+
+  shapes-windows:
+    name: Module shapes (Windows, release build)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RUSTUP_WINDOWS_PATH_ADD_BIN: "1"
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain named in rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          if ($LASTEXITCODE -ne 0) { throw 'rustup failed' }
+
+      - name: Fetch the crates, tried twice (etc/ci/cargo_fetch.py)
+        run: |
+          python etc\ci\cargo_fetch.py --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'cargo fetch failed' }
+
+      - name: Every shape of module ends within the limits (cargo test --release)
+        run: |
+          cargo test --release --locked -p preck-wasm-compiler --features compile --test process `
+            -- --ignored --exact every_shape_ends_within_the_limits --nocapture 2>&1 | Tee-Object -FilePath shapes.log
+          if ($LASTEXITCODE -ne 0) { throw 'the test of the shapes failed' }
+          if (-not (Select-String -Path shapes.log -Pattern '^test result: ok\. 1 passed' -Quiet)) { throw 'the test of the shapes did not run' }
