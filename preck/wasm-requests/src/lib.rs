@@ -10,17 +10,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use ipc_channel::TryRecvError;
-use ipc_channel::ipc::{IpcReceiver, IpcSender};
+use ipc_channel::ipc::IpcSender;
 use preck_wasm_compiler::{Compiler, Reply};
 use serde::{Deserialize, Serialize};
-use servo_base::generic_channel::{self, GenericSender, TryReceiveError};
+use servo_base::generic_channel::{self, GenericReceiver, GenericSender, TryReceiveError};
 
 #[cfg(feature = "service")]
 pub mod service;
 
-/// The asker's ends of the two channels to its compiler.
-pub type CompilerChannels = (IpcSender<Vec<u8>>, IpcReceiver<Reply>);
+/// The asker's ends of the two channels to its compiler. The receiving end is a
+/// [`GenericReceiver`]: the first process's gate turns away a request whose answer would carry a
+/// plain `IpcReceiver`, which it cannot queue.
+pub type CompilerChannels = (IpcSender<Vec<u8>>, GenericReceiver<Reply>);
 
 /// What the first process is asked. `requester` and `share` are written by the first process's
 /// gate (or are 0, the first process itself), never taken from a process.
@@ -105,8 +106,8 @@ impl Compiler for Client {
             }
             match from_compiler.try_recv_timeout(LOOK) {
                 Ok(reply) => return Some(reply),
-                Err(TryRecvError::Empty) => {},
-                Err(TryRecvError::IpcError(_)) => return None,
+                Err(TryReceiveError::Empty) => {},
+                Err(TryReceiveError::ReceiveError(_)) => return None,
             }
         }
     }

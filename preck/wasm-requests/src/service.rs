@@ -274,6 +274,7 @@ fn run(setup: &Setup, reply: GenericSender<Option<CompilerChannels>>, ended: Rec
             )
             .map_err(|error| warn!("{error}"))
             .ok()?;
+        let from_compiler = GenericReceiver::from_ipc(from_compiler);
         Some((process, (to_compiler, from_compiler)))
     })();
     let Some((mut process, channels)) = started else {
