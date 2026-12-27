@@ -895,17 +895,27 @@ Positions 36, 88, 95 and 100 took much longer until usable in the third run over
 | Position | SpiderMonkey | Boa | Boa / SpiderMonkey |
 | --- | ---: | ---: | ---: |
 | 36 | 7.2 | 19.6 | 2.7 |
-| 88 | 0.5 | 2.2 | 4.4 |
+| 88 (see below) | 0.5 | 2.2 | 4.4 |
 | 95 | 10.4 | 14.7 | 1.4 |
 | 100 | 6.0 | 19.2 | 3.2 |
 
-The visits of one site differ widely: on 88 from 0.5 s to 7.8 s with SpiderMonkey and from 1.7 s to 7.4 s with Boa.
+**Position 88 has two kinds of visit, and 4.4 holds for one only.**
 
-**Where the time goes on Boa.** One visit of each, with a sampler in Boa that is not kept, on `dev` at `2053890563`:
+- **With an empty first page before the site:** SpiderMonkey was usable after 7.8 s in one visit and never in the other; Boa after 6.6 and 7.4 s. Boa was not later.
+- **Without it:** SpiderMonkey 0.5 s three times; Boa 1.7, 2.1 and 2.2 s.
+
+So SpiderMonkey's 0.5 in the table is not a median of five: one of its five visits never became usable.
+
+**Where the time goes on Boa.** One visit of each, with a sampler in Boa that is not kept, on `dev` at `2053890563`, which did not have the young collections yet. The machine was very busy, and 36, 95 and 100 did not become usable in these visits: their shares are of the first minute.
 
 - **95:** a loop with one large `switch` over numbers is the largest cost of its own, 23%. Boa compared the value with one case after the other. Script `machine`, and `tags` for a small `switch`. Mended in the fork (`switch-table`, fork pull request 166): a `switch` whose cases are numbers jumps by a table.
-- **36:** no function takes a tenth. The largest cause is CSS that is compiled while the page runs, by a CSS-in-JS library: its tokenizer, hash and serializer together are about 12% of the samples of the script threads. Script `css`. There is no single thing to mend in it: it is the loop of the machine and calls.
-- **88:** a consent banner notes a choice for each of many vendors. For each it calls `findIndex` on a growing list of texts, with a function that makes the text anew up to twice and calls `includes`: the time grows with the square of the number of vendors. These `findIndex` calls take about 30% of the samples of the script threads. Script `consent`. There is no single thing to mend in it either: it is calls from a built-in into the page's function, and `toString`, `+` and `includes`.
+- **36:** no function takes a tenth. Which cause is the largest depends on what is measured:
+  - In this profile, CSS that a CSS-in-JS library compiles while the page runs: its tokenizer, hash and serializer together are about 12% of the samples of the script threads. Script `css`; the script that builds CSS is issue [#2071](https://github.com/preck-dev/project-sisu/issues/2071). There is no single thing to mend in it: it is the loop of the machine and calls.
+  - The collector has 6.3% of the samples of this profile in the first minute and 13.5% in the whole visit.
+  - With the young collections, over the load and a minute of use, the collector had 36.8% of the processor time of scripts (above, "The collector looks at new objects first"). That is far more than the CSS. Script `churn`; issues [#1942](https://github.com/preck-dev/project-sisu/issues/1942) and [#2013](https://github.com/preck-dev/project-sisu/issues/2013).
+- **88: the cause of the 4.4 is not known.** The profiled visit is of the first kind (empty page first, usable after 43.9 s), in which Boa was not later. Two things in it take over a tenth:
+  - A consent banner notes a choice for each of many vendors. For each it calls `findIndex` on a growing list of texts, with a function that makes the text anew up to twice and calls `includes`: the time grows with the square of the number of vendors. These calls, from 20 s on, take about 30% of the samples of the script threads. Script `consent`; issue [#2082](https://github.com/preck-dev/project-sisu/issues/2082).
+  - A script that looks like a check for a human is on the stack in 19% of the samples until usable; issue [#2079](https://github.com/preck-dev/project-sisu/issues/2079).
 - **100:** React, spread over many functions. The largest single part is the collector, 14.7% of the samples. Script `churn`; the collector is issues [#1942](https://github.com/preck-dev/project-sisu/issues/1942) and [#2013](https://github.com/preck-dev/project-sisu/issues/2013).
 
 **The small scripts**, with Boa built without `trace` as the browser has it (`boa_cli` has `trace`, which leaves out the loop that the browser uses). `before` is the fork at `7d4a2199`, without the table, and `after` at `97096dd49a`, the pin of `dev`. Milliseconds, the best of five, on a machine of GitHub with 4 processors:
