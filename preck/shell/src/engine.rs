@@ -1685,6 +1685,9 @@ impl Engine {
             "dom_web_animations_enabled",
             // A page may keep the screen on while it is shown (issue #1152): `keep_awake`.
             "dom_wakelock_enabled",
+            // `FontFace` and `document.fonts.load`: a site's application stops while it builds
+            // its page and leaves it empty (issue #2078). `preck-headless` switches it on too.
+            "dom_fontface_enabled",
         ] {
             servo.set_preference(name, PrefValue::Bool(true));
         }

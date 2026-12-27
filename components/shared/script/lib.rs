@@ -255,6 +255,9 @@ pub enum ScriptThreadMessage {
     /// The person sent a tab to another site: what this thread holds of the tab's browsing
     /// contexts is of no use from now on. The handles say `closed`, and no name finds them.
     SeverBrowsingContext(WebViewId),
+    /// A browsing context of a tab of this script thread's browsing context group is gone:
+    /// handles to it are no use.
+    BrowsingContextClosed(WebViewId, BrowsingContextId),
     /// Notifies the script that the whole thread should be closed.
     ExitScriptThread,
     /// Sends a DOM event.

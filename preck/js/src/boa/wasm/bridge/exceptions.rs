@@ -15,7 +15,7 @@ use boa_engine::{Context, JsData, JsError, JsObject, JsResult, JsValue};
 use boa_gc::{Finalize, Gc, Trace};
 use wasmtime::{
     AsContext, AsContextMut, Caller, ExnRef, ExnRefPre, ExnType, FuncType, OwnedRooted, RootScope,
-    Rooted, StoreContextMut, Tag, TagType, ValType,
+    Rooted, StoreContextMut, Tag, TagType, ThrownException, ValType,
 };
 
 use super::objects::{Item, add, create, give, object_at, pend, range_error, resolve, type_error};
@@ -210,6 +210,7 @@ pub fn exception_new(
                 value.into_js(&state, context).map(Some)
             })
             .collect::<JsResult<Vec<_>>>()?;
+        // Nothing holds the handle: the caller roots it before anything allocates.
         Ok(object_to_raw(&new_handle(&state, tag, values)))
     })();
     pend(cx, made)
@@ -370,7 +371,13 @@ pub(super) fn throw(
         });
         Some(())
     })?;
-    scope.as_context_mut().throw::<()>(exception).err()
+    // Only a `ThrownException` may leave as it is (`instantiate` keeps the instance for it).
+    // The caller makes any other error one of the entry's.
+    scope
+        .as_context_mut()
+        .throw::<()>(exception)
+        .err()
+        .filter(|error| error.is::<ThrownException>())
 }
 
 /// Takes the exception that left Wasm out of the store. Called inside the entry.
