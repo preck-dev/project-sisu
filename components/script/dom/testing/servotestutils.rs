@@ -94,6 +94,12 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         prefs::set(preferences);
     }
 
+    fn CollectAtEveryAllocation(_: &GlobalScope, on: bool) -> bool {
+        #[cfg(not(feature = "spidermonkey"))]
+        js::dom::collect_at_every_allocation(on);
+        cfg!(not(feature = "spidermonkey")) && on
+    }
+
     fn WindowProxyCount(_: &GlobalScope) -> u32 {
         ScriptThread::window_proxies().count() as u32
     }

@@ -13,7 +13,8 @@
 const at = location.search.slice(1);
 
 if (at === "a") {
-  const say = (name, ok) => parent.postMessage(["log", (ok ? "PASS " : "FAIL ") + name], "*");
+  const say_ = text => parent.postMessage(["log", text], "*");
+  const say = (name, ok) => say_((ok ? "PASS " : "FAIL ") + name);
   const check = (name, test) => {
     let ok = false;
     try { ok = test() === true; } catch (error) { name += `: ${error.name}: ${error.message}`; }
@@ -54,30 +55,42 @@ if (at === "a") {
   }
   const gone = w => w.closed === true && w.parent === null && w.top === null && w.length === 0 && none(w, 0);
   const kept = () => ServoTestUtils.windowProxyCount();
+  // On Boa the collector runs at every allocation while `action` does, also in the middle of the making of a
+  // window inside a trap. Gives what `action` gives.
+  const collecting = action => {
+    ServoTestUtils.collectAtEveryAllocation(true);
+    try {
+      return action();
+    } finally {
+      ServoTestUtils.collectAtEveryAllocation(false);
+    }
+  };
 
   onload = async () => {
     const start = kept();
+    // Not a line that counts: the log of the Boa build is to say true here.
+    say_(`collector at every allocation: ${collecting(() => ServoTestUtils.collectAtEveryAllocation(true))}`);
     await ask("add s");
 
     let w;
     check("a frame of a third thread is a window", () => {
-      w = parent[1];
+      w = collecting(() => Object.getOwnPropertyDescriptor(parent, 1).value);
       return typeof w === "object" && w !== null && kept() === start + 1;
     });
     check("it gives nothing of its page", () =>
       Object.getPrototypeOf(w) === null && refused(() => w.document) && refused(() => w.name) &&
       refused(() => w.eval) && refused(() => w.foo));
     check("it is one object", () =>
-      parent[1] === w && Object.getOwnPropertyDescriptor(parent, 1).value === w && w.window === w &&
-      kept() === start + 1);
+      collecting(() => parent[1] === w && Object.getOwnPropertyDescriptor(parent, 1).value === w) &&
+      w.window === w && kept() === start + 1);
     check("its parent and top are the page", () => w.parent === parent && w.top === parent && w.closed === false);
     check("its keys begin with its frames, and make none", () => {
-      const keys = Reflect.ownKeys(w);
+      const keys = collecting(() => Reflect.ownKeys(w));
       return w.length === 3 && keys.slice(0, 3).join() === "0,1,2" && !keys.includes("3") && kept() === start + 1;
     });
     let inner;
     check("a frame of it is a window when asked for", () => {
-      inner = w[1];
+      inner = collecting(() => w[1]);
       return inner.parent === w && w[1] === inner && none(w, 3) && kept() === start + 2;
     });
 
@@ -95,18 +108,23 @@ if (at === "a") {
 
     await ask("remove s");
     await closed(w, inner);
-    check("removed, it and its frame say closed and have nothing", () => gone(w) && gone(inner));
-    check("removed, a message to it does nothing", () => { w.postMessage("ping", "*"); w.focus(); return true; });
-    check("removed, it is forgotten", () => none(parent, 1) && kept() === start);
+    check("removed, it and its frame say closed and have nothing", () => collecting(() => gone(w) && gone(inner)));
+    check("removed, a message to it and focus do not throw", () => {
+      w.postMessage("ping", "*");
+      w.focus();
+      return true;
+    });
+    check("removed, it is forgotten", () => collecting(() => none(parent, 1)) && kept() === start);
 
     // A handle from a message.
     parent.postMessage(["add a sender"], "*");
     const sent = await hear(event => event.data === "sender");
     const sender = sent.source;
-    check("a message's source is the frame", () => sender === parent[1] && sender.closed === false);
+    check("a message's source is the frame", () =>
+      collecting(() => sent.source === parent[1] && sender.closed === false));
     await ask("remove the other");
     await closed(sender);
-    check("removed, a message's source says closed", () => gone(sender) && kept() === start);
+    check("removed, a message's source says closed", () => collecting(() => gone(sender)) && kept() === start);
 
     // The proxies are made inside the traps, many times over, and none stays.
     let good = 0;
