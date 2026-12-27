@@ -10,6 +10,8 @@
 
 **What the workflow does not check (issue #192).** The workflow makes the zip and checks that it starts and that every DLL in it has its licence text. What else a release that publishes a build has to carry and to say is a list for a person, in [releasing.md](../releasing.md): the tag and the source, the licence page, the terms of use and the privacy notice, the blocker's lists once there are any, and what the release note may say. Each step there names the command or the file that shows it is done, or, for the lists, the test that will.
 
+**A release built on Boa** (issue #2131, [boa-swap/download.md](../design/boa-swap/download.md)) has `WebAssembly` off while content processes are off. Where the window's default engine is Boa, step 6 also shows with `tests/boa/wasm-release/run.py` that a page of the unzipped program has none. The notes of such a release say that sites which use `WebAssembly` fail there, where the release on SpiderMonkey runs them.
+
 **When.** On `release: published`, and by hand (`workflow_dispatch`) with the tag as the one input that it needs. A draft release starts nothing until it is published. For a release event GitHub reads the workflow file from the tagged commit, so a release gets its build only if its tag already holds this file; a run by hand uses the file of the branch it is started from (`dev`) and builds whatever tag it is given.
 
 **What it does**, in this order, and it attaches nothing unless every step before the last has passed:

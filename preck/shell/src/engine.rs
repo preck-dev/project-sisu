@@ -1453,6 +1453,14 @@ pub fn lock_down_content_processes() {
     let _ = LOCKDOWN.set(());
 }
 
+/// Whether pages may have `WebAssembly` on Boa (issue #2131,
+/// `docs/design/boa-swap/download.md`). A release has it only with content processes: without
+/// them the compiled code runs in the one process that holds every site. A release is a build
+/// with `PRECK_RELEASE_TAG` set, which only the release workflow does.
+fn webassembly_on_boa(release: bool, content_processes: bool) -> bool {
+    !release || content_processes
+}
+
 /// The engine's options.
 fn options() -> Opts {
     // No line of the engine's log unless it is asked for: the log is for developers, and
@@ -1645,6 +1653,11 @@ impl Engine {
             preferences.network_proxy_url.clone_from(&proxy.url);
             preferences.network_proxy_bypass.clone_from(&proxy.bypass);
         }
+        // Only ever takes away: where the engine's default is off, it stays off.
+        preferences.dom_webassembly_boa_enabled &= webassembly_on_boa(
+            option_env!("PRECK_RELEASE_TAG").is_some(),
+            CONTENT_PROCESSES.get().is_some(),
+        );
         let websites = storage.map(websites::Websites::open);
         let mut builder = ServoBuilder::default()
             .preferences(preferences)
@@ -2917,6 +2930,19 @@ pub struct Step {
     pub replaced: Option<bool>,
     /// What happened to each request of the round, in order.
     pub outcomes: Vec<Outcome>,
+}
+
+#[cfg(test)]
+mod webassembly_tests {
+    use super::webassembly_on_boa;
+
+    #[test]
+    fn only_a_release_without_content_processes_goes_without() {
+        assert!(!webassembly_on_boa(true, false));
+        assert!(webassembly_on_boa(true, true));
+        assert!(webassembly_on_boa(false, false));
+        assert!(webassembly_on_boa(false, true));
+    }
 }
 
 #[cfg(test)]
