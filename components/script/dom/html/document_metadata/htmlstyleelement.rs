@@ -315,6 +315,10 @@ impl HTMLStyleElement {
         if let Some(s) = self.stylesheet.safe_borrow_mut(no_gc).take() {
             self.stylesheet_list_owner()
                 .remove_stylesheet(StylesheetSource::Element(Dom::from_ref(self.upcast())), &s);
+            // The document tells layout itself; a shadow root has to be invalidated.
+            if let Some(shadow_root) = self.containing_shadow_root() {
+                shadow_root.invalidate_stylesheets(no_gc);
+            }
             let _ = self
                 .stylesheetcontents_cache_key
                 .safe_borrow_mut(no_gc)
