@@ -8,7 +8,9 @@
 `Response` (issue #1953). For a build on Boa, with `preck-wasm-compiler` beside it, as `./mach build --features boa`
 leaves them.
 
-    python3 tests/boa/wasm-compile/run.py target/debug/servoshell
+    python3 tests/boa/wasm-compile/run.py target/debug/servoshell [--multiprocess --sandbox]
+
+Options after the program are the browser's. No preference is set: `WebAssembly` is on by default (issue #1953).
 
 The page compiles a module that takes long, and its timer must fire meanwhile. It also sees the ways a compile can
 end through the promise forms, the streaming forms and `new WebAssembly.Module`, asks a page whose content
@@ -470,8 +472,7 @@ def main() -> int:
                 sys.argv[1],
                 "--headless",
                 f"--webdriver={port}",
-                "--pref",
-                "dom_webassembly_boa_enabled=true",
+                *sys.argv[2:],
                 "about:blank",
             ],
             stdout=log,
