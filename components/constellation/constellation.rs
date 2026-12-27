@@ -394,6 +394,41 @@ struct SharedWorkerChannels {
     to_devtools: OnceCell<Option<GenericCallback<ScriptToDevtoolsControlMsg>>>,
 }
 
+/// Those of `listed` that are still there, in their order: what a page of another event loop
+/// counts and reaches as child frames.
+fn existing_contexts<'a, T>(
+    contexts: &'a FxHashMap<BrowsingContextId, T>,
+    listed: &'a [BrowsingContextId],
+) -> impl Iterator<Item = BrowsingContextId> + 'a {
+    listed
+        .iter()
+        .copied()
+        .filter(|id| contexts.contains_key(id))
+}
+
+#[cfg(test)]
+mod existing_contexts_tests {
+    use rustc_hash::FxHashMap;
+    use servo_base::id::{BrowsingContextId, Index, PipelineNamespaceId};
+
+    use super::existing_contexts;
+
+    #[test]
+    fn a_closed_context_is_not_a_child() {
+        let id = |index| BrowsingContextId {
+            namespace_id: PipelineNamespaceId(1),
+            index: Index::new(index).unwrap(),
+        };
+        let (closed, open) = (id(1), id(2));
+        let contexts = FxHashMap::from_iter([(open, ())]);
+        let listed = [closed, open];
+
+        let children: Vec<_> = existing_contexts(&contexts, &listed).collect();
+        assert_eq!(children, [open]);
+        assert_eq!(existing_contexts(&contexts, &[closed]).next(), None);
+    }
+}
+
 /// Whether a browsing context shows the document of this pipeline.
 fn is_shown(
     pipelines: &FxHashMap<PipelineId, Pipeline>,
@@ -2820,7 +2855,10 @@ where
                     .get(&browsing_context_id)
                     .filter(|target| self.tabs_share_group(webview_id, target.webview_id))
                     .and_then(|browsing_context| self.pipelines.get(&browsing_context.pipeline_id))
-                    .map(|pipeline| pipeline.document_tree_children.len())
+                    .map(|pipeline| {
+                        existing_contexts(&self.browsing_contexts, &pipeline.document_tree_children)
+                            .count()
+                    })
                     .unwrap_or_default();
                 if let Err(error) = response_sender.send(count) {
                     warn!("Sending reply to get child browsing context count failed ({error:?}).",);
@@ -2837,8 +2875,10 @@ where
                     .get(&browsing_context_id)
                     .filter(|target| self.tabs_share_group(webview_id, target.webview_id))
                     .and_then(|bc| self.pipelines.get(&bc.pipeline_id))
-                    .and_then(|pipeline| pipeline.document_tree_children.get(index))
-                    .copied();
+                    .and_then(|pipeline| {
+                        existing_contexts(&self.browsing_contexts, &pipeline.document_tree_children)
+                            .nth(index)
+                    });
                 if let Err(error) = response_sender.send(result) {
                     warn!("Sending reply to get child browsing context ID failed ({error:?}).",);
                 }
@@ -11270,8 +11310,42 @@ where
             };
         }
 
+        self.tell_group_that_a_context_is_closed(webview_id, browsing_context_id);
+
         debug!("{}: Closed", browsing_context_id);
         Some(browsing_context)
+    }
+
+    /// Tell every event loop of the tab's browsing context group that its handles to
+    /// `browsing_context_id` are no use. Without this a `WindowProxy` for a frame of another
+    /// thread would stay after its frame.
+    fn tell_group_that_a_context_is_closed(
+        &self,
+        webview_id: WebViewId,
+        browsing_context_id: BrowsingContextId,
+    ) {
+        // Every event loop ends now.
+        if self.shutting_down {
+            return;
+        }
+        let mut told = FxHashSet::default();
+        for pipeline in self.pipelines.values() {
+            if !self.tabs_share_group(webview_id, pipeline.webview_id) ||
+                !told.insert(pipeline.event_loop.id())
+            {
+                continue;
+            }
+            if let Err(error) =
+                pipeline
+                    .event_loop
+                    .send(ScriptThreadMessage::BrowsingContextClosed(
+                        webview_id,
+                        browsing_context_id,
+                    ))
+            {
+                debug!("Could not tell an event loop that a frame or tab is closed ({error}).");
+            }
+        }
     }
 
     // Close the children of a browsing context

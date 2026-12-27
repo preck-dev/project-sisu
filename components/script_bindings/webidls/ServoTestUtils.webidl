@@ -19,6 +19,10 @@ namespace ServoTestUtils {
 
   undefined js_backtrace();
 
+  // How many WindowProxy objects this page's script thread keeps (issue #2056).
+  [Exposed=Window]
+  unsigned long windowProxyCount();
+
   undefined panic();
   // A panic that leaves a DOM object half made (issue #1816).
   undefined panicWithAnUnfinishedObject();

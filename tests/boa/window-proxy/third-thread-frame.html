@@ -1,0 +1,143 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     The frames of third-thread.html. `?a` looks at the others and says what it sees; every other query is one
+     of those. -->
+<meta charset="utf-8">
+<body>
+<script>
+const at = location.search.slice(1);
+
+if (at === "a") {
+  const say = (name, ok) => parent.postMessage(["log", (ok ? "PASS " : "FAIL ") + name], "*");
+  const check = (name, test) => {
+    let ok = false;
+    try { ok = test() === true; } catch (error) { name += `: ${error.name}: ${error.message}`; }
+    say(name, ok);
+  };
+  const refused = access => {
+    try { access(); return false; } catch (error) { return error.name === "SecurityError"; }
+  };
+  // No window at that index: another origin is refused.
+  const none = (window, index) => {
+    try { return window[index] === undefined; } catch (error) { return error.name === "SecurityError"; }
+  };
+
+  const heard = [];
+  let wake = () => {};
+  onmessage = event => { heard.push(event); wake(); };
+  // The next message of which `wanted` is true, or nothing after 20 s.
+  async function hear(wanted) {
+    const end = Date.now() + 20000;
+    for (;;) {
+      const found = heard.findIndex(wanted);
+      if (found >= 0) return heard.splice(found, 1)[0];
+      if (Date.now() > end) return undefined;
+      await new Promise(resolve => { wake = resolve; setTimeout(resolve, 100); });
+    }
+  }
+  const ask = async what => {
+    parent.postMessage([what], "*");
+    return hear(event => event.data[0] === "did");
+  };
+  // Waits until every one of `windows` says that it is closed, for 20 s at most.
+  async function closed(...windows) {
+    const end = Date.now() + 20000;
+    while (!windows.every(window => window.closed) && Date.now() < end) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    return windows.every(window => window.closed);
+  }
+  const gone = w => w.closed === true && w.parent === null && w.top === null && w.length === 0 && none(w, 0);
+  const kept = () => ServoTestUtils.windowProxyCount();
+
+  onload = async () => {
+    const start = kept();
+    await ask("add s");
+
+    let w;
+    check("a frame of a third thread is a window", () => {
+      w = parent[1];
+      return typeof w === "object" && w !== null && kept() === start + 1;
+    });
+    check("it gives nothing of its page", () =>
+      Object.getPrototypeOf(w) === null && refused(() => w.document) && refused(() => w.name) &&
+      refused(() => w.eval) && refused(() => w.foo));
+    check("it is one object", () =>
+      parent[1] === w && Object.getOwnPropertyDescriptor(parent, 1).value === w && w.window === w &&
+      kept() === start + 1);
+    check("its parent and top are the page", () => w.parent === parent && w.top === parent && w.closed === false);
+    check("its keys begin with its frames, and make none", () => {
+      const keys = Reflect.ownKeys(w);
+      return w.length === 3 && keys.slice(0, 3).join() === "0,1,2" && !keys.includes("3") && kept() === start + 1;
+    });
+    let inner;
+    check("a frame of it is a window when asked for", () => {
+      inner = w[1];
+      return inner.parent === w && w[1] === inner && none(w, 3) && kept() === start + 2;
+    });
+
+    w.postMessage("ping", "*");
+    const pong = await hear(event => event.data === "pong");
+    check("a message reaches it, and its answer comes from that window", () => pong.source === w);
+
+    await ask("move s here");
+    check("in this thread it is the same object", () => parent[1] === w && w.eval("globalThis") === w);
+    check("its page is reached as this origin's", () => w.document.title === "moved" && w.closed === false);
+
+    await ask("move s away");
+    check("away again it is the same object, and gives nothing", () =>
+      parent[1] === w && Object.getPrototypeOf(w) === null && refused(() => w.document));
+
+    await ask("remove s");
+    await closed(w, inner);
+    check("removed, it and its frame say closed and have nothing", () => gone(w) && gone(inner));
+    check("removed, a message to it does nothing", () => { w.postMessage("ping", "*"); w.focus(); return true; });
+    check("removed, it is forgotten", () => none(parent, 1) && kept() === start);
+
+    // A handle from a message.
+    parent.postMessage(["add a sender"], "*");
+    const sent = await hear(event => event.data === "sender");
+    const sender = sent.source;
+    check("a message's source is the frame", () => sender === parent[1] && sender.closed === false);
+    await ask("remove the other");
+    await closed(sender);
+    check("removed, a message's source says closed", () => gone(sender) && kept() === start);
+
+    // The proxies are made inside the traps, many times over, and none stays.
+    let good = 0;
+    for (let round = 0; round < 100; round++) {
+      await ask("add a pair");
+      const frame = Object.getOwnPropertyDescriptor(parent, 1).value;
+      const inner = Object.getOwnPropertyDescriptor(frame, 0).value;
+      if (round % 10 === 0) await TestUtils.gc();
+      const whole = inner.parent === frame && kept() === start + 2;
+      await ask("remove the other");
+      if (await closed(frame, inner) && whole && kept() === start) good++;
+      else break;
+    }
+    say(`100 frames come and go, and none is kept (${good})`, good === 100);
+    parent.postMessage(["log", "DONE"], "*");
+  };
+} else {
+  document.title = at;
+  onmessage = event => {
+    if (event.data === "ping") event.source.postMessage("pong", "*");
+  };
+  onload = () => {
+    if (at === "sender") {
+      parent[0].postMessage("sender", "*");
+      return;
+    }
+    if (at === "s") {
+      for (let i = 0; i < 3; i++) document.body.appendChild(document.createElement("iframe"));
+    }
+    parent.postMessage([at], "*");
+  };
+}
+</script>
+</body>

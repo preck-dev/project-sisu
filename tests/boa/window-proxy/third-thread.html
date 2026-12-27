@@ -1,0 +1,61 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     A frame of a third script thread is a window for another page (issue #2056). This page is of 127.0.0.1.
+     It holds `a`, a frame of the same server as localhost, which is another site, and `s`, a sandboxed frame,
+     which is of no site and in a script thread of its own. `a` looks and says; this page changes its frames
+     when `a` asks. Needs the preferences dom_servo_helpers_enabled and dom_testutils_enabled. -->
+<meta charset="utf-8">
+<body>
+<script>
+const there = `http://localhost:${location.port}${location.pathname.replace(/[^/]*$/, "")}`;
+const child = "third-thread-frame.html";
+
+const add = (address, sandbox) => {
+  const element = document.createElement("iframe");
+  if (sandbox) element.setAttribute("sandbox", "allow-scripts");
+  if (address) element.src = address;
+  document.body.appendChild(element);
+  return element;
+};
+const a = add(there + child + "?a");
+let s, extra;
+
+onmessage = event => {
+  const [what, ...rest] = event.data;
+  const answer = () => a.contentWindow.postMessage(["did", what], "*");
+  if (event.source !== a.contentWindow) {
+    // What `s` says when it is loaded, passed on: `a` is not to meet `s` as the source of a message.
+    a.contentWindow.postMessage(["did", what], "*");
+  } else if (what === "log") {
+    console.log("W2056 " + rest[0]);
+  } else if (what === "add s") {
+    s = add(child + "?s", true);
+  } else if (what === "move s here") {
+    // To `a`'s site, and so into its script thread.
+    s.removeAttribute("sandbox");
+    s.src = there + child + "?moved";
+  } else if (what === "move s away") {
+    s.setAttribute("sandbox", "allow-scripts");
+    s.src = child + "?away";
+  } else if (what === "remove s") {
+    s.remove();
+    answer();
+  } else if (what === "add a sender") {
+    extra = add(child + "?sender", true);
+  } else if (what === "add a pair") {
+    // A frame of this page's thread with a frame of its own.
+    extra = add();
+    extra.contentDocument.body.appendChild(extra.contentDocument.createElement("iframe"));
+    answer();
+  } else if (what === "remove the other") {
+    extra.remove();
+    answer();
+  }
+};
+</script>
+</body>

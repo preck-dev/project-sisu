@@ -2449,6 +2449,9 @@ impl ScriptThread {
             ScriptThreadMessage::SeverBrowsingContext(webview_id) => {
                 self.window_proxies.sever(cx, webview_id)
             },
+            ScriptThreadMessage::BrowsingContextClosed(webview_id, browsing_context_id) => self
+                .window_proxies
+                .discard(cx, webview_id, browsing_context_id),
             ScriptThreadMessage::PaintMetric(pipeline_id, event) => {
                 self.handle_paint_metric(cx, pipeline_id, event)
             },
