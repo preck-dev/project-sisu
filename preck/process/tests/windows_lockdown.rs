@@ -27,6 +27,8 @@
 
 #![cfg(windows)]
 
+#[path = "../test-support/probe.rs"]
+mod launch_probe;
 #[path = "../test-support/windows_handle_list.rs"]
 mod windows_handle_list;
 #[path = "../test-support/windows_handles.rs"]
@@ -616,6 +618,16 @@ fn a_program_of_windows(description: &str) -> Findings {
 /// The findings of a child that the launcher started under the pieces, as it starts a content
 /// process, and what came of passing handles both ways. The child is `program`.
 fn through_the_launcher(description: &str, stage: &Stage, program: &str) -> Findings {
+    through_the_launcher_beside(description, stage, program, 0)
+}
+
+/// The same, with the number of another child for the probe to try to open.
+fn through_the_launcher_beside(
+    description: &str,
+    stage: &Stage,
+    program: &str,
+    sibling: u32,
+) -> Findings {
     // As `--sandbox`, the launcher is told nothing about the lockdown and takes the one that
     // the crate chooses, as the engine's launcher does.
     let launcher = if description == AS_SANDBOX {
@@ -626,7 +638,7 @@ fn through_the_launcher(description: &str, stage: &Stage, program: &str) -> Find
     let (report, reports) = ipc::channel::<Report>().expect("a channel");
     let (answer, answers) = ipc::channel::<Answer>().expect("a channel");
     let probe = Probe {
-        targets: stage.targets(0),
+        targets: stage.targets(sibling),
         report,
         answers,
     };
@@ -1791,6 +1803,52 @@ fn the_environment_does_not_change_what_sandbox_asks_for() {
             ),
             (true, WindowsLockdown::TURNED_ON),
             "with {value:?}"
+        );
+    }
+}
+
+/// Issue #1990: whoever asked for a compile runs what the compiler sends, so no other child
+/// under `--sandbox` may reach into a compiler. The compiler here is the test child under the
+/// compiler's lockdown, which is what Windows sees of one.
+#[test]
+fn another_child_cannot_reach_a_compiler() {
+    let stage = Stage::new();
+    let (reply, replies) = ipc::channel::<String>().expect("a channel");
+    let mut compiler = Launcher::new()
+        .program(Some(PathBuf::from(env!(
+            "CARGO_BIN_EXE_preck-process-test-child"
+        ))))
+        .lockdown(Some(Arc::new(preck_process::CompilerLockdown::new())))
+        .spawn(
+            ChildKind::Compiler,
+            Confinement::LockedDown,
+            launch_probe::Probe {
+                log: PathBuf::new(),
+                reply,
+                end_before_started: false,
+                descriptors: None,
+                say: Some(launch_probe::WRITE_ON.to_owned()),
+            },
+        )
+        .expect("a compiler starts");
+    // It is up, and it stays.
+    replies
+        .try_recv_timeout(PATIENCE)
+        .expect("the compiler answers");
+
+    let findings = through_the_launcher_beside(AS_SANDBOX, &stage, CHILD, compiler.pid());
+    assert!(!compiler.has_ended(), "there was no compiler to open");
+    compiler.kill();
+    for name in [
+        "open another child to write its memory",
+        "open another child to change its memory",
+        "open another child to make a thread in it",
+        "open another child to duplicate handles",
+    ] {
+        assert_eq!(
+            finding(&findings, name),
+            Some("refused (error 5)"),
+            "{name}: {findings:?}"
         );
     }
 }

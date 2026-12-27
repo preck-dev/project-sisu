@@ -421,3 +421,38 @@ fn the_log_keeps_its_order() {
     log(&log_path, "two");
     assert_eq!(read_log(&log_path), ["one", "two"]);
 }
+
+/// Issue #1990: what a compiler says after it has started is not read. A compiler that goes on
+/// writing to the launcher, with a handle in its message, gets an error; its requester still has
+/// its answer, and the launcher goes on to start others. (On Windows a child has no request by
+/// which to put a handle into another process than itself: a handle in a message is all that it
+/// can give away, and this message is not received.)
+#[cfg(any(
+    windows,
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+#[test]
+fn what_a_compiler_writes_after_it_has_started_is_not_read() {
+    let compilers = Launcher::new()
+        .program(Some(PathBuf::from(CHILD)))
+        .lockdown(Some(Arc::new(preck_process::CompilerLockdown::new())));
+    for _ in 0..2 {
+        let (reply, replies) = ipc::channel::<String>().unwrap();
+        let probe = Probe {
+            log: PathBuf::new(),
+            reply,
+            end_before_started: false,
+            descriptors: None,
+            say: Some(probe::WRITE_ON.to_owned()),
+        };
+        let mut process = compilers
+            .spawn(ChildKind::Compiler, Confinement::LockedDown, probe)
+            .expect("a compiler starts");
+        let answer = replies.try_recv_timeout(Duration::from_secs(30));
+        process.kill();
+        assert_eq!(answer.expect("the compiler answers"), "refused");
+    }
+}

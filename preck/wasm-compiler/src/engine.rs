@@ -110,11 +110,18 @@ pub fn config() -> Config {
     config
 }
 
-/// Compiles `bytes`.
+/// Compiles `bytes`. `None` if the code is over [`ARTIFACT_BYTES`]: it is then not to be sent,
+/// as the asker would take all of it in before it could refuse it.
 #[cfg(feature = "compile")]
 #[must_use]
-pub fn compile(engine: &Engine, bytes: &[u8]) -> Reply {
-    match engine.precompile_module(bytes) {
+pub fn compile(engine: &Engine, bytes: &[u8]) -> Option<Reply> {
+    compile_within(engine, bytes, ARTIFACT_BYTES)
+}
+
+#[cfg(feature = "compile")]
+fn compile_within(engine: &Engine, bytes: &[u8], most: usize) -> Option<Reply> {
+    Some(match engine.precompile_module(bytes) {
+        Ok(artifact) if artifact.len() > most => return None,
         Ok(artifact) => Reply::Compiled {
             of: Sha256::digest(bytes).into(),
             artifact,
@@ -128,7 +135,7 @@ pub fn compile(engine: &Engine, bytes: &[u8]) -> Reply {
             message.truncate(end);
             Reply::Invalid(message)
         },
-    }
+    })
 }
 
 /// The module in a compiler's reply to `bytes`, which the asker has validated.
@@ -272,7 +279,7 @@ mod tests {
         }
 
         fn compiled(engine: &Engine, bytes: &[u8]) -> ([u8; 32], Vec<u8>) {
-            match compile(engine, bytes) {
+            match compile(engine, bytes).expect("small enough") {
                 Reply::Compiled { of, artifact } => (of, artifact),
                 Reply::Invalid(message) => panic!("{message}"),
             }
@@ -289,7 +296,19 @@ mod tests {
         #[test]
         fn what_is_no_module_is_invalid() {
             let engine = engine(&config());
-            assert!(matches!(compile(&engine, b"\0asm"), Reply::Invalid(_)));
+            assert!(matches!(
+                compile(&engine, b"\0asm"),
+                Some(Reply::Invalid(_))
+            ));
+        }
+
+        #[test]
+        fn code_over_the_limit_is_not_sent() {
+            let engine = engine(&config());
+            let bytes = module(b'f', 42);
+            let size = compiled(&engine, &bytes).1.len();
+            assert!(compile_within(&engine, &bytes, size).is_some());
+            assert!(compile_within(&engine, &bytes, size - 1).is_none());
         }
 
         #[test]

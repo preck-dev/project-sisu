@@ -26,6 +26,9 @@ pub const LOG_VARIABLE: &str = "PRECK_PROCESS_TEST_LOG";
 /// If this is set in the child's environment, its `enter` fails.
 pub const FAIL_VARIABLE: &str = "PRECK_PROCESS_TEST_FAIL_ENTER";
 
+/// What [`Probe::say`] holds to have the child write on to the launcher after it has started.
+pub const WRITE_ON: &str = "write on";
+
 /// Add one line to the log. An empty path is no log.
 pub fn log(path: &Path, line: &str) {
     if path.as_os_str().is_empty() {

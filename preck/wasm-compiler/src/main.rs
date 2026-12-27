@@ -37,7 +37,9 @@ fn run(token: String) -> io::Result<()> {
     let task: Task = enter(token)?.started()?;
     let bytes = task.from_requester.recv().map_err(io::Error::other)?;
     let engine = Engine::new(&config()).map_err(io::Error::other)?;
-    task.to_requester
-        .send(compile(&engine, &bytes))
-        .map_err(io::Error::other)
+    // With no reply the asker sees the channel close, as when a limit ended the compiler.
+    let Some(reply) = compile(&engine, &bytes) else {
+        return Ok(());
+    };
+    task.to_requester.send(reply).map_err(io::Error::other)
 }

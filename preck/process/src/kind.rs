@@ -21,7 +21,7 @@ pub enum ChildKind {
     /// Linux only, and is not started on another system.
     Media,
     /// The compiler of one WebAssembly module (issue #1990). It has a lockdown of its own, on
-    /// Linux only so far, and is not started on another system.
+    /// Linux and Windows, and is not started on another system.
     Compiler,
 }
 

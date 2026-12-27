@@ -12,10 +12,14 @@ mod probe;
 mod say;
 
 use std::process::exit;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use preck_process::{CONTENT_PROCESS_ARGUMENT, Lockdown, enter_with};
+use preck_process::{
+    Bootstrap, CONTENT_PROCESS_ARGUMENT, Lockdown, enter_with, lockdown_for_this_system,
+};
 
-use crate::probe::{PLAIN_VARIABLE, PlainLockdown, Probe, RecordingLockdown};
+use crate::probe::{PLAIN_VARIABLE, PlainLockdown, Probe, RecordingLockdown, WRITE_ON};
 
 fn main() {
     let mut arguments = std::env::args().skip(1);
@@ -29,7 +33,15 @@ fn main() {
     }
 
     let lockdown = RecordingLockdown::in_child();
-    let lockdown: Option<&dyn Lockdown> = if std::env::var_os(PLAIN_VARIABLE).is_some() {
+    // A test that starts this program as a compiler gives it the compiler's own lockdown,
+    // which tells the child of itself through these variables.
+    let of_the_system = (std::env::var_os("PRECK_COMPILER_MAX_MEMORY").is_some() ||
+        (cfg!(windows) && std::env::var_os("PRECK_WINDOWS_LOCKDOWN").is_some()))
+    .then(lockdown_for_this_system)
+    .flatten();
+    let lockdown: Option<&dyn Lockdown> = if let Some(lockdown) = &of_the_system {
+        Some(lockdown.as_ref())
+    } else if std::env::var_os(PLAIN_VARIABLE).is_some() {
         Some(&PlainLockdown)
     } else {
         lockdown.as_ref().map(|l| l as &dyn Lockdown)
@@ -44,6 +56,10 @@ fn main() {
     let kind = bootstrap.kind();
     if bootstrap.payload().end_before_started {
         exit(3);
+    }
+    if bootstrap.payload().say.as_deref() == Some(WRITE_ON) {
+        write_on(bootstrap);
+        return;
     }
     let probe = bootstrap.started().expect("the launcher is still there");
 
@@ -78,4 +94,28 @@ fn main() {
         // What was put in flight stays there until the process ends: the test ends it.
         std::thread::sleep(std::time::Duration::from_secs(60));
     }
+}
+
+/// Say that this child has started, then go on writing to the launcher until that fails, tell
+/// the test, and stay until the test ends this process.
+fn write_on(bootstrap: Bootstrap<Probe>) {
+    let (probe, mut write) = bootstrap
+        .started_and_write_on()
+        .expect("the launcher is still there");
+    let since = Instant::now();
+    // The first may get through before the launcher has let its end go.
+    let outcome = loop {
+        if write().is_err() {
+            break "refused";
+        }
+        if since.elapsed() > Duration::from_secs(10) {
+            break "still read";
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    probe
+        .reply
+        .send(outcome.to_owned())
+        .expect("the test is still there");
+    thread::sleep(Duration::from_secs(120));
 }

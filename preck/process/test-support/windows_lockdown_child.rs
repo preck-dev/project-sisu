@@ -78,8 +78,9 @@ mod windows {
     };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, EVENT_MODIFY_STATE, GetCurrentThread, GetCurrentThreadId, OpenEventW,
-        OpenProcess, OpenThreadToken, PROCESS_DUP_HANDLE, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_TERMINATE, PROCESS_VM_READ, SetEvent, SetThreadToken, WaitForSingleObject,
+        OpenProcess, OpenThreadToken, PROCESS_CREATE_THREAD, PROCESS_DUP_HANDLE,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_OPERATION,
+        PROCESS_VM_READ, PROCESS_VM_WRITE, SetEvent, SetThreadToken, WaitForSingleObject,
     };
 
     use crate::windows_lockdown_probe::{
@@ -788,6 +789,15 @@ mod windows {
             });
             tried("open another child to end it", &|| {
                 open(targets.sibling, PROCESS_TERMINATE)
+            });
+            tried("open another child to write its memory", &|| {
+                open(targets.sibling, PROCESS_VM_WRITE)
+            });
+            tried("open another child to change its memory", &|| {
+                open(targets.sibling, PROCESS_VM_OPERATION)
+            });
+            tried("open another child to make a thread in it", &|| {
+                open(targets.sibling, PROCESS_CREATE_THREAD)
             });
         }
 

@@ -61,6 +61,9 @@ struct Waiting {
 }
 
 struct Running {
+    /// The service's own name for this compiler. The asker's `number` is free again as soon as
+    /// it has said `Stop`, which may be before the process is gone.
+    serial: u64,
     requester: u64,
     number: u64,
     /// Taking this away ends the compiler. The entry stays until the process is gone.
@@ -71,6 +74,8 @@ struct Running {
 struct State {
     waiting: VecDeque<Waiting>,
     running: Vec<Running>,
+    /// How many have been started.
+    started: u64,
 }
 
 impl State {
@@ -91,6 +96,24 @@ impl State {
             })
             .unwrap_or(0);
         self.waiting.remove(place)
+    }
+
+    /// Counts a compiler that was started, and returns what to say when it is gone.
+    fn started(&mut self, requester: u64, number: u64, end: Sender<()>) -> u64 {
+        let serial = self.started;
+        self.started += 1;
+        self.running.push(Running {
+            serial,
+            requester,
+            number,
+            end: Some(end),
+        });
+        serial
+    }
+
+    /// The process of the compiler `serial` is gone.
+    fn ended(&mut self, serial: u64) {
+        self.running.retain(|running| running.serial != serial);
     }
 
     /// Drops the waiting compiles that `of` names, and ends the running ones that it names.
@@ -167,24 +190,22 @@ fn fill(shared: &Arc<Shared>) {
         let (end, ended) = unbounded();
         let of_thread = shared.clone();
         let failed = reply.clone();
+        // The thread learns its serial once it is counted, after its start.
+        let (serial_sender, serial) = bounded::<u64>(1);
         // The thread lives as long as the compiler: on Linux a child is killed when the thread
         // that started it ends.
         let spawned = thread::Builder::new()
             .name("WasmCompiler".to_owned())
             .spawn(move || {
+                let Ok(serial) = serial.recv() else { return };
                 run(&of_thread.setup, reply, ended);
-                of_thread
-                    .state()
-                    .running
-                    .retain(|running| running.requester != requester || running.number != number);
+                of_thread.state().ended(serial);
                 fill(&of_thread);
             });
         match spawned {
-            Ok(_) => state.running.push(Running {
-                requester,
-                number,
-                end: Some(end),
-            }),
+            Ok(_) => {
+                let _ = serial_sender.send(state.started(requester, number, end));
+            },
             Err(error) => {
                 warn!("No thread to start a WebAssembly compiler with: {error}");
                 let _ = failed.send(None);
@@ -280,6 +301,7 @@ mod tests {
             running: running
                 .iter()
                 .map(|&requester| Running {
+                    serial: 0,
                     requester,
                     number: 0,
                     end: None,
@@ -293,7 +315,20 @@ mod tests {
                     reply: generic_channel::channel().unwrap().0,
                 })
                 .collect(),
+            started: 0,
         }
+    }
+
+    /// An asker may use a number again while the process of the first compile under it is
+    /// still there.
+    #[test]
+    fn one_of_two_compilers_with_the_same_number_ends() {
+        let mut state = State::default();
+        let first = state.started(1, 1, unbounded().0);
+        state.end(|requester, number| (requester, number) == (1, 1));
+        state.started(1, 1, unbounded().0);
+        state.ended(first);
+        assert_eq!(state.running.len(), 1);
     }
 
     #[test]

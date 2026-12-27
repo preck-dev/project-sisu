@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use ipc_channel::ipc;
 use preck_process::{ChildKind, ChildProcess, CompilerLockdown, Confinement, Launcher};
-use preck_wasm_compiler::{ARTIFACT_BYTES, Reply, Task, config, load};
+use preck_wasm_compiler::{Reply, Task, config, load};
 use wasmtime::Engine;
 
 /// Starts a compiler with `lockdown` and returns it with the requester's ends.
@@ -185,14 +185,11 @@ fn every_shape_ends_within_the_limits() {
                 let size = artifact.len() >> 10;
                 match load(&engine, &module, of, &artifact) {
                     Ok(_) => format!("compiled, {size} KiB of code"),
-                    // The asker's own limit: the page gets a `RangeError`.
-                    Err(_) if artifact.len() > ARTIFACT_BYTES => {
-                        format!("{size} KiB of code, which is not loaded")
-                    },
                     Err(error) => panic!("{what}: {error}"),
                 }
             },
             Ok(Reply::Invalid(message)) => panic!("{what}: {message}"),
+            // Also code over the size limit, which the compiler does not send.
             Err(ipc_channel::TryRecvError::IpcError(_)) => "ended at a limit".to_owned(),
             Err(ipc_channel::TryRecvError::Empty) => panic!("{what}: not ended after 180 s"),
         };

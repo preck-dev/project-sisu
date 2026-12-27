@@ -61,6 +61,6 @@ pub struct InThisProcess;
 impl Compiler for InThisProcess {
     fn compile(&self, bytes: &[u8], _: &dyn Fn() -> bool) -> Option<Reply> {
         let engine = wasmtime::Engine::new(&config()).expect("the settings are valid");
-        Some(compile(&engine, bytes))
+        compile(&engine, bytes)
     }
 }
