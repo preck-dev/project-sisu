@@ -28,9 +28,12 @@ pub const MOST_COMPILES: usize = 2;
 /// The number of the next asker. 0 is the first process.
 static NEXT_REQUESTER: AtomicU64 = AtomicU64::new(1);
 
-/// The process's own channel to what starts the compilers.
+/// The process's own channel to what starts the compilers. `share` is whose turn its compiles
+/// are (issue #2070), as the constellation knows it: processes with the same one wait as one.
+/// It is read at each start, as the constellation moves that of a worker manager.
 pub fn admit(
     record: &Arc<ProcessRecord>,
+    share: Arc<AtomicU64>,
     target: GenericSender<CompilerRequest>,
 ) -> GenericSender<CompilerRequest> {
     let requester = NEXT_REQUESTER.fetch_add(1, Ordering::Relaxed);
@@ -38,7 +41,7 @@ pub fn admit(
         record,
         CHANNEL,
         target,
-        move |record, message| rule(record, requester, message),
+        move |record, message| rule(record, requester, share.load(Ordering::Relaxed), message),
         move |_, target| {
             let _ = target.send(CompilerRequest::Gone { requester });
         },
@@ -49,12 +52,14 @@ pub fn admit(
 fn rule(
     record: &Arc<ProcessRecord>,
     requester: u64,
+    share: u64,
     message: CompilerRequest,
 ) -> Option<CompilerRequest> {
     match message {
         CompilerRequest::Start { number, reply, .. } => match record.start_compile(number) {
             Ok(()) => Some(CompilerRequest::Start {
                 requester,
+                share,
                 number,
                 reply,
             }),

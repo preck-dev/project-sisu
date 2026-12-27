@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::thread::JoinHandle;
 
 use crossbeam_channel::Sender;
@@ -26,6 +27,7 @@ use servo_constellation_traits::{
 use servo_url::ImmutableOrigin;
 
 use crate::Constellation;
+use crate::constellation_webview::ManagerShare;
 #[cfg(feature = "multiprocess")]
 use crate::sandboxing::{UnprivilegedContent, spawn_multiprocess};
 
@@ -50,6 +52,8 @@ pub(crate) struct SharedWorkerManagerHandle {
     pub(crate) owners: HashSet<PipelineId>,
     /// A worker with `extendedLifetime` was asked for, which goes on without a page.
     pub(crate) stays: bool,
+    /// Whose turn its WebAssembly compiles are.
+    pub(crate) compile_share: ManagerShare,
 }
 
 struct ManagerExit {
@@ -84,6 +88,10 @@ impl SharedWorkerUnprivilegedContent {
         resource_threads: ResourceThreads,
         id: ScriptEventLoopId,
         exit_sender: Sender<ScriptEventLoopId>,
+        // Whose turn the manager's WebAssembly compiles are, which the constellation may move.
+        #[cfg_attr(not(feature = "multiprocess"), expect(unused_variables))] compile_share: Arc<
+            AtomicU64,
+        >,
         admit: impl FnOnce(&mut SharedWorkerManagerSenders) -> Option<SharedWorkerRecord>,
     ) -> Result<
         (
@@ -140,7 +148,9 @@ impl SharedWorkerUnprivilegedContent {
                 .wasm_compiler
                 .clone()
                 .zip(record.as_ref())
-                .map(|(target, record)| preck_broker::admit_wasm_compiler(record, target));
+                .map(|(target, record)| {
+                    preck_broker::admit_wasm_compiler(record, compile_share, target)
+                });
         }
         #[cfg(feature = "multiprocess")]
         if let Some(lifeline_receiver) = lifeline_receiver {
