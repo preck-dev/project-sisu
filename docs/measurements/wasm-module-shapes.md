@@ -8,18 +8,19 @@
 
 What `every_shape_ends_within_the_limits` (`preck/wasm-compiler/tests/process.rs`) printed for each of its 67 shapes (issue #2121), in the first run of the workflow [`Release checks`](../../.github/workflows/release-checks.yml), 27 December 2026 (run 52099520327): a release build, one run on each of GitHub's runners `ubuntu-24.04` and `windows-2022`. Each shape was compiled in a compiler process of its own, under the limits that the browser's compilers have ([milestone 8](../design/boa-swap/milestone-8.md), section 7).
 
-- **Every shape ended within the limits on both systems:** 51 were compiled and 16 ended at a limit, the same ones on both. The test does not say which limit.
+- **Every shape ended within the limits on both systems:** in the first run, 51 were compiled and 16 ended at a limit, the same ones on both. The test does not say which limit.
+- **How one shape ends differs from run to run:** "24 functions of 267 calls of 1,000 values" lies at the limit of 60 s of processor time. In the second run (52103280436, the same day) Linux compiled it, in 60.3 s with 172870 KiB of code, so 52 were compiled and 15 ended at a limit there. Windows ended it at a limit in both runs (62.2 s and 65.3 s). Either ending passes.
 - The longest took 60.1 s on Linux and 67.0 s on Windows; the test gives up after 180 s.
 - The test itself took 376 s on Linux and 410 s on Windows. With the build, the job took 11 minutes on Linux and 18 on Windows.
 
-The times are of one run on shared runners, so they will differ from run to run. Each run of the workflow prints the same lines in its log.
+The times are of one run on shared runners, so they will differ from run to run, and with them how a shape at a limit ends. Each run of the workflow prints the same lines in its log.
 
 "Ended at a limit" means that the compiler was gone, or had not sent its code: the page would get a `RangeError`.
 
-| Shape | Linux | Windows | How it ended (the same on both) |
+| Shape | Linux | Windows | How it ended (the same on both in this run) |
 | --- | ---: | ---: | --- |
 | 12 functions of 267 calls of 1,000 values | 35.4 s | 40.2 s | compiled, 86468 KiB of code |
-| 24 functions of 267 calls of 1,000 values | 60.1 s | 62.2 s | ended at a limit |
+| 24 functions of 267 calls of 1,000 values | 60.1 s | 62.2 s | ended at a limit (at the limit: see above) |
 | 20,000 exported functions of one call of 100 values | 6.32 s | 6.61 s | compiled, 41246 KiB of code |
 | 48,000 exported functions of one call of 100 values | 14.9 s | 15.5 s | compiled, 99136 KiB of code |
 | one long body | 0.47 s | 0.47 s | compiled, 65 KiB of code |

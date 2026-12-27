@@ -348,7 +348,7 @@ run=$(gh run list --repo "$repo" --workflow release-checks.yml --commit "$(git r
 gh run view "$run" --repo "$repo" --json jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'   # must print: two jobs, each success
 ```
 
-A run takes about half an hour or more. The times of the first run are in [measurements/wasm-module-shapes.md](measurements/wasm-module-shapes.md).
+A run takes about 20 minutes, once it has begun. The times of the first run are in [measurements/wasm-module-shapes.md](measurements/wasm-module-shapes.md).
 
 ## What cannot be ticked today
 
