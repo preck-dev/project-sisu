@@ -464,7 +464,10 @@ mod tests {
         drop(release);
         // The jobs give their bytes back before the next test.
         drop(done);
-        assert!(all_gone.recv_timeout(Duration::from_secs(10)).is_err());
+        assert_eq!(
+            all_gone.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
     }
 
     /// One owner cannot take all that may wait, and its jobs do not all go before another's.

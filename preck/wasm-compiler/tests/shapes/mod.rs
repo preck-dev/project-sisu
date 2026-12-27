@@ -416,9 +416,22 @@ const BLOCK_OF_TYPE: [u8; 3] = [0x02, 0x00, END];
 const LOOP_OF_TYPE: [u8; 3] = [0x03, 0x00, END];
 /// `i32.eqz`.
 const EQZ: [u8; 1] = [0x45];
-/// `i32.load`.
-/// A function of one `externref` with `count` more of them as locals, all alive across `calls`
-/// calls of itself.
+/// A module of one function of an `externref` whose results are `results`, with `body` as its
+/// locals and instructions, and with `elements` as its element segments.
+fn of_externref(results: &[u8], body: Vec<u8>, elements: &[Vec<u8>]) -> Vec<u8> {
+    let kind = [vec![0x60, 1, 0x6f], number(results.len()), results.to_vec()].concat();
+    let mut sections = vec![(TYPES, vector(&[kind])), (FUNCTIONS, vector(&[vec![0x00]]))];
+    if !elements.is_empty() {
+        sections.push((ELEMENTS, vector(elements)));
+    }
+    sections.push((CODE, vector(&[[number(body.len()), body].concat()])));
+    module(&sections)
+}
+
+/// `local.get 0`, `call 0`: the function calls itself.
+const CALL_WITH_REFERENCE: [u8; 4] = [0x20, 0x00, 0x10, 0x00];
+
+/// `count` references alive across `calls` calls.
 fn references(count: usize, calls: usize) -> Vec<u8> {
     let body = [
         // One run of locals of `externref`.
@@ -426,20 +439,60 @@ fn references(count: usize, calls: usize) -> Vec<u8> {
         (1..=count)
             .flat_map(|index| [local(GET, 0), local(SET, index)].concat())
             .collect(),
-        [0x20, 0x00, 0x10, 0x00].repeat(calls),
+        CALL_WITH_REFERENCE.repeat(calls),
         (1..=count)
             .flat_map(|index| [local(GET, index), vec![DROP]].concat())
             .collect(),
         vec![END],
     ]
     .concat();
-    module(&[
-        (TYPES, vector(&[vec![0x60, 1, 0x6f, 0]])),
-        (FUNCTIONS, vector(&[vec![0x00]])),
-        (CODE, vector(&[[number(body.len()), body].concat()])),
-    ])
+    of_externref(&[], body, &[])
 }
 
+/// `count` results of calls stay on the operand stack, under an `i32`, across `calls` more.
+fn references_under_a_number(count: usize, calls: usize) -> Vec<u8> {
+    let body = [
+        vec![0x00],
+        CALL_WITH_REFERENCE.repeat(count),
+        vec![0x41, 0x00],
+        [&CALL_WITH_REFERENCE[..], &[DROP]].concat().repeat(calls),
+        // The number and all but one of the results: that one is the result.
+        vec![DROP; count],
+        vec![END],
+    ]
+    .concat();
+    of_externref(&[0x6f], body, &[])
+}
+
+/// `count` locals of `externref`, each declared in a run of its own and never written, are
+/// read only after `middle`: all of them are alive all through it.
+fn unwritten_across(count: usize, middle: Vec<u8>, elements: &[Vec<u8>]) -> Vec<u8> {
+    let body = [
+        number(count),
+        [0x01, 0x6f].repeat(count),
+        middle,
+        (1..=count)
+            .flat_map(|index| [local(GET, index), vec![DROP]].concat())
+            .collect(),
+        vec![END],
+    ]
+    .concat();
+    of_externref(&[], body, elements)
+}
+
+/// `count` references alive across `drops` of `elem.drop` of a passive segment.
+fn references_at_elem_drop(count: usize, drops: usize) -> Vec<u8> {
+    let passive = vec![0x01, 0x00, 0x00];
+    unwritten_across(count, [0xfc, 0x0d, 0x00].repeat(drops), &[passive])
+}
+
+/// `count` references alive across `times` of `ref.func 0`, which a declared segment allows.
+fn references_at_ref_func(count: usize, times: usize) -> Vec<u8> {
+    let declared = vec![0x03, 0x00, 0x01, 0x00];
+    unwritten_across(count, [0xd2, 0x00, DROP].repeat(times), &[declared])
+}
+
+/// `i32.load`.
 const LOAD: [u8; 3] = [0x28, 0x02, 0x00];
 /// `f64.convert_i32_s`, `i32.trunc_f64_s`.
 const CONVERT: [u8; 2] = [0xb7, 0xaa];
@@ -447,7 +500,7 @@ const CONVERT: [u8; 2] = [0xb7, 0xaa];
 const COPY: [u8; 10] = [0x20, 0x00, 0x20, 0x00, 0x20, 0x00, 0xfc, 0x0a, 0x00, 0x00];
 
 /// The names of the shapes.
-pub const SHAPES: [&str; 59] = [
+pub const SHAPES: [&str; 63] = [
     "12 functions of 267 calls of 1,000 values",
     "24 functions of 267 calls of 1,000 values",
     "20,000 exported functions of one call of 100 values",
@@ -507,6 +560,10 @@ pub const SHAPES: [&str; 59] = [
     "99,000 data segments spread over 16 MiB",
     "a large image beside 50 sparse memories",
     "10,000 externrefs alive across 20,000 calls",
+    "1,000 externrefs under a number across 250 calls",
+    "1,000 externrefs never written across 12,500 calls",
+    "1,000 externrefs alive at 40,000 of elem.drop",
+    "1,000 externrefs alive at 27,000 of ref.func",
 ];
 
 /// The module of this name. The limit of the JavaScript interface on one body is 7,654,321
@@ -581,6 +638,12 @@ pub fn shape(what: &str) -> Vec<u8> {
         "99,000 data segments spread over 16 MiB" => spread_segments(99_000),
         "a large image beside 50 sparse memories" => image_beside_sparse(50),
         "10,000 externrefs alive across 20,000 calls" => references(10_000, 20_000),
+        "1,000 externrefs under a number across 250 calls" => references_under_a_number(1_000, 250),
+        "1,000 externrefs never written across 12,500 calls" => {
+            unwritten_across(1_000, CALL_WITH_REFERENCE.repeat(12_500), &[])
+        },
+        "1,000 externrefs alive at 40,000 of elem.drop" => references_at_elem_drop(1_000, 40_000),
+        "1,000 externrefs alive at 27,000 of ref.func" => references_at_ref_func(1_000, 27_000),
         _ => panic!("no module {what}"),
     }
 }
