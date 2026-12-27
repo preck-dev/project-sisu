@@ -11,7 +11,7 @@
 
 **In short.**
 
-- **It works, and the pauses get shorter.** With marking in slices, the middle one of the 14 sites goes from 35 to 24 ms, and the middle one of five heavy sites from 406 to 150 ms.
+- **It works, and the pauses get shorter.** With marking in slices, the middle one of the 12 sites that collected at all goes from 43 to 27 ms, and the middle one of five heavy sites from 406 to 150 ms.
 - **It costs too much where a script keeps a long queue.** That script takes about 14% longer or more in every version. The rule for the trial was 2% for this script and for `tree`, the two that slices made dearest. The mean of all 14 scripts stays within 2%.
 - **It does not reach the goal either.** Four of the 14 sites stay above 50 ms with marking in slices. Dropping in slices was tried on test heaps only, not on sites.
 
@@ -38,6 +38,7 @@ A marking that is believed would need a barrier at every write, in the engine an
 | | `dev` | Large texts | And marking in slices |
 | --- | ---: | ---: | ---: |
 | The 14 sites, the middle one | 37 | 35 | 24 |
+| The same without positions 7 and 42 | 38 | 43 | 27 |
 | Of them above 50 ms | 13, 17, 41, 43, 50 | 13, 17, 41, 43, 50 | 17 (53), 41 (96), 43 (136), 50 (62) |
 | Position 12 (heavy) | 511 | 406 | 201 |
 | Position 36 (heavy) | 203 | 299 | 111 |
@@ -46,7 +47,9 @@ A marking that is believed would need a barrier at every write, in the engine an
 | Position 100 (heavy) | 460 | 420 | 297 |
 | All collections, 19 sites, s | 48.6 | 47.5 | 49.3 |
 
-Two visits to live sites are few. Differences of a few ms between the builds say nothing.
+Positions 7 and 42 had no collection in any visit and count as 0 ms in the first row.
+
+Two visits to live sites are few. Differences of a few ms between the builds say nothing. With slices, the two visits lie far apart at position 43 (193 and 78 ms) and at position 50 (20 and 105 ms), so it is not certain that 50 stays above 50 ms.
 
 ### Scripts
 
@@ -94,13 +97,13 @@ Both slice builds start a cycle at the threshold. With the fast bins on, single 
 
 ## What was checked
 
-- **Marking:** the collector's tests, also with the address sanitizer, and the engine's tests pass; 14 of 14 mutants were caught. With wrong guesses on purpose, only tests that count collections or reported bytes fail.
-- **Dropping:** the same tests pass; 25 of 27 mutants were caught. The two others change no result.
+- **Marking:** the collector's tests, also with the address sanitizer, and the engine's tests pass; 14 of 15 mutants were caught. The one left takes out the second round over the weak entries, and changes no result. With wrong guesses on purpose, only tests that count collections or reported bytes fail.
+- **Dropping:** the same tests pass; 25 of 27 mutants were caught. The two others change no result; one of them is the one named under marking.
 - **Not run:** Test262 with slices, the browser's own tests with slices, and any site with dropping in slices.
 
 ## If somebody takes it up again
 
 - The code is in our fork of Boa: `topic/full-in-slices` (56761385) and, on top of it, `topic/dead-in-slices` (bcb5da85). The later start is on `trial/2013-start-at-threshold`, and with dropping on `trial/2013-late-dead`.
-- **The open question is a heap in which much of what is old is dead.** Marking in slices gained nothing on `queue`. A rule that sees this and collects in one stop might be enough: on `queue` the longest such stop is about 48 ms. This was not tried.
+- **The open question is a heap in which much of what is old is dead.** Marking in slices from the threshold on gained nothing on `queue`. With the earlier start, and glibc's fast bins off, its longest stop fell from 43 to 26 ms, for 13.9% more time. A rule that sees this and collects in one stop might be enough: on `queue` the longest such stop is about 48 ms. This was not tried.
 - The rule of 2% was set for the two dearest scripts. By the mean of all 14 the trial would have passed, so whether shorter pauses on heavy sites are worth a dearer `queue` can be asked again.
 - Measure on Windows first, or on Linux with the fast bins off as well. Otherwise the figures for dropping show glibc.
