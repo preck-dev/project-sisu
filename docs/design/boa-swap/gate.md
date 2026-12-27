@@ -10,6 +10,7 @@
 - **Date:** 27 December 2026
 - **The gate:** [the plan](../boa-swap.md), section 5, milestone 10, as changed by [milestones 6 to 10](milestone-6.md), section 7.
 - This page holds today's figures. [How far it is to the switch](distance.md) keeps the earlier ones and their detail.
+- **The second page:** [before Boa is in a download](download.md), what a person who downloads the browser may rely on ([#2118](https://github.com/preck-dev/project-sisu/issues/2118)).
 
 ## 1. In brief
 
