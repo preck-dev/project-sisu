@@ -225,7 +225,8 @@ impl ManagerShare {
 
     /// While the holder's page is of the manager's site, only a stronger claim moves the share: a
     /// window that another page opened on the site cannot take it from the person's tab. A holder
-    /// that has left, to another site or by being closed, gives way to any claim.
+    /// that has left, to another site or by being closed, also gives way to a claim as strong as
+    /// its own, never to a weaker one.
     pub(crate) fn claim(
         &mut self,
         claim: ManagerClaim,
@@ -233,7 +234,7 @@ impl ManagerShare {
         share: u64,
         holder_left: bool,
     ) {
-        if holder_left || claim > self.claim {
+        if claim > self.claim || (holder_left && claim >= self.claim) {
             self.claim = claim;
             self.holder = Some(tab);
             self.share.store(share, Ordering::Relaxed);
@@ -874,11 +875,17 @@ mod manager_share_tests {
         // It has left the site, or is closed.
         share.claim(Persons, tab(2), 2, true);
         assert_eq!(now(&share), (2, Some(tab(2))));
-        // Any claim takes over from a holder that has left, and the person's tab takes it back.
+        // A window that a page opened takes nothing from a person's tab, also one that has left.
         share.claim(Opened, tab(3), 3, true);
+        assert_eq!(now(&share), (2, Some(tab(2))));
+
+        // A holder that a page opened gives way to another such window once it has left.
+        let mut share = ManagerShare::new(7);
+        share.claim(Opened, tab(3), 3, false);
+        share.claim(Opened, tab(5), 5, false);
         assert_eq!(now(&share), (3, Some(tab(3))));
-        share.claim(Persons, tab(4), 4, false);
-        assert_eq!(now(&share), (4, Some(tab(4))));
+        share.claim(Opened, tab(5), 5, true);
+        assert_eq!(now(&share), (5, Some(tab(5))));
     }
 }
 

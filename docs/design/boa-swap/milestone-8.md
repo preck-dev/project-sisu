@@ -192,7 +192,7 @@ Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a rea
 
 **`WebAssembly` stays off by default.** `Memory`, `Table` and `Global` are there (8-3). Whether it is switched on is decided in issue 1953, knowing that **with the process split off, today's default, the compiler gives limits and no isolation**.
 
-A window that a page opened counts towards its opener's share of the compilers (done, issue 2070; [check 68](../process-broker/1990-compiler.md)). What remains: a shared or service worker manager moves to the share of a tab of its own site only when such a tab's pages connect to it or ask for a job or match; until then its compiles wait in the share of the tab that started it. Likewise, when the tab whose share it has is closed or leaves the site, it keeps that share until a page of another tab of the site does one of these.
+A window that a page opened counts towards its opener's share of the compilers (done, issue 2070; [check 68](../process-broker/1990-compiler.md)). What remains: a shared or service worker manager moves to the share of a tab of its own site only when such a tab's pages connect to it or ask for a job or match; until then its compiles wait in the share of the tab that started it. Likewise, when the tab whose share it has is closed or leaves the site, it keeps that share until a page of another tab of the site does one of these; if the person had opened that tab, only another tab that the person opened counts.
 
 ## 8. Compiling, and what a page may run
 

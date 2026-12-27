@@ -17,7 +17,8 @@ other tab still gets its module.
 Last, a frame of another site in a page starts that site's shared worker, so the worker's manager begins in that page's
 share; so does a window that the page opens on the site. When the person's own tab of the site connects, what the worker
 compiles is in that tab's share. It stays there when a second tab of the person's connects, moves to a new tab that
-connects once the first shows another site, and to the next one once that tab is closed.
+connects once the first shows another site, and to the next one once that tab is closed. A window that a page of
+another site opens does not get it from the person's tab, also when that tab has left.
 """
 
 import http.server
@@ -93,6 +94,13 @@ class Page(http.server.BaseHTTPRequestHandler):
                 .catch(failed);""",
             "/third": "WebAssembly.compile(small).catch(failed);",
             "/person": """WebAssembly.compile(small).then(() => { document.title = "PASS"; }, failed);""",
+            "/opens-user": f"""window.open("{second}/popup-uses-worker");""",
+            # A window that a page opened, which has the site's worker compile.
+            "/popup-uses-worker": """WebAssembly.compile(small).then(() => {
+                const worker = new SharedWorker("/worker.js");
+                worker.port.onmessage = event => { if (event.data === "PASS") navigator.sendBeacon("/busy"); };
+                worker.port.postMessage("compile");
+            }, failed);""",
             "/opens-busy": f"""window.open("{second}/busy");
                 window.open("{third}/busy", "_blank", "noopener");""",
             # The first site's page, with a frame of the second, and a window on the second.
@@ -253,12 +261,11 @@ def check_worker(base: str, port: int, log: pathlib.Path) -> str:
     worker = list(new)[1]
     holder_share = new[worker]
 
-    def use_worker() -> tuple[str, str]:
-        """Has this tab's page connect and the worker compile. Gives the share of the page and of the worker."""
-        count = len(ASKED.findall(log.read_text(errors="replace")))
-        call(f"{base}/url", "POST", {"url": uses_worker})
-        if (title := wasm_compile.title_of(base)) != "PASS":
-            raise OSError(f"a tab of the worker's site says {title!r}")
+    def asks() -> int:
+        return len(ASKED.findall(log.read_text(errors="replace")))
+
+    def compiled_since(count: int) -> tuple[str, str]:
+        """Gives the share of the one page and of the worker that have compiled since."""
         # The windows that compile without end go on asking: leave out all that had asked before.
         since = ASKED.findall(log.read_text(errors="replace"))[count:]
         found = {process: share for process, share in since if process == worker or process not in before}
@@ -266,6 +273,14 @@ def check_worker(base: str, port: int, log: pathlib.Path) -> str:
         if worker not in found or len(shares) != 1:
             raise OSError(f"expected the page and the worker {worker} to compile: {found}")
         return shares[0], found[worker]
+
+    def use_worker() -> tuple[str, str]:
+        """Has this tab's page connect and the worker compile. Gives the share of the page and of the worker."""
+        count = asks()
+        call(f"{base}/url", "POST", {"url": uses_worker})
+        if (title := wasm_compile.title_of(base)) != "PASS":
+            raise OSError(f"a tab of the worker's site says {title!r}")
+        return compiled_since(count)
 
     second = new_tab()
     page_share, worker_share = use_worker()
@@ -276,6 +291,15 @@ def check_worker(base: str, port: int, log: pathlib.Path) -> str:
     call(f"{base}/url", "POST", {"url": f"http://{HOSTS[0]}:{port}/person"})
     if (title := wasm_compile.title_of(base)) != "PASS":
         return f"the first tab, on another site, says {title!r}"
+    # A window that another site's page opens on the worker's site takes nothing from the holder, though it has left.
+    new_tab()
+    count = asks()
+    call(f"{base}/url", "POST", {"url": f"http://{HOSTS[0]}:{port}/opens-user"})
+    if not BUSY.acquire(timeout=TIMEOUT):
+        return "the opened window did not have the worker compile"
+    page_share, worker_share = compiled_since(count)
+    if page_share == holder_share or worker_share != holder_share:
+        return f"an opened window took the worker: {worker_share}, the person's tab's {holder_share}"
     call(f"{base}/window", "POST", {"handle": second})
     new_tab()
     page_share, worker_share = use_worker()
