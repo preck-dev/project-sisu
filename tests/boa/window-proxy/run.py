@@ -6,9 +6,9 @@
 
 """Loads the pages of this folder from two origins in a servoshell (issues #625, #626, #632, #854, #1011, #1012,
 #1040, #1243, #1392, #1449, #1671, #1820, #1866, #1867, #1975, #1997,
-#2030, #2056, #2057 and #2120). The Boa build loads all of them; the SpiderMonkey build loads named.html, scripts.html and
-dictionaries.html, which are about code that both engines share, and wasm-frames.html, open.html, circles.html, returning.html and
-third-thread.html, whose
+#2030, #2056, #2057 and #2120). The Boa build loads all of them; the SpiderMonkey build loads named.html, scripts.html
+and dictionaries.html, which are about code that both engines share, and wasm-frames.html, open.html, circles.html,
+returning.html and third-thread.html, whose
 lines say what the Boa build is to do as SpiderMonkey does.
 blobs.html runs on SpiderMonkey too, in components/servo/tests/multiprocess/blob_slices_collected.rs.
 
