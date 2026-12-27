@@ -22,6 +22,10 @@ pub enum Stop {
     NewGroup,
     AddTo(GroupId),
     Remove,
+    /// "Move to a new window" (rule WN5 of `docs/design/ux/windows.md`).
+    MoveToNew,
+    /// "Move to window: ...", the window with this number.
+    MoveTo(u64),
     Close,
 }
 
@@ -77,13 +81,30 @@ impl TabMenu {
         if own.is_some() {
             about_groups.push(item(Stop::Remove, strings::TAB_MENU_REMOVE));
         }
-        Some(TabMenu {
-            tab,
-            sections: vec![
-                about_groups,
-                vec![item(Stop::Close, strings::TAB_MENU_CLOSE)],
-            ],
-        })
+        let mut sections = vec![about_groups];
+        // A window's only tab has a window of its own already (rule WN5).
+        if tabs.len() > 1 {
+            sections.push(vec![item(Stop::MoveToNew, strings::TAB_MENU_MOVE_TO_NEW)]);
+        }
+        sections.push(vec![item(Stop::Close, strings::TAB_MENU_CLOSE)]);
+        Some(TabMenu { tab, sections })
+    }
+
+    /// The menu with an entry for each other window that the tab may move to, each given with
+    /// its number and the name of its shown tab.
+    pub fn with_windows(mut self, windows: &[(u64, String)]) -> TabMenu {
+        if windows.is_empty() {
+            return self;
+        }
+        // The lists are the groups, then moving if it has an entry, then closing.
+        if self.sections.len() < 3 {
+            self.sections.insert(1, Vec::new());
+        }
+        self.sections[1].extend(windows.iter().map(|(number, name)| Item {
+            stop: Stop::MoveTo(*number),
+            label: strings::tab_menu_move_to(name),
+        }));
+        self
     }
 
     pub fn items(&self) -> impl Iterator<Item = &Item> {
@@ -160,7 +181,8 @@ pub fn choose(tabs: &mut Tabs, tab: TabId, stop: Stop) -> Done {
             moved: tabs.remove_from_group(index),
             ..Done::default()
         },
-        Stop::Close => Done::default(),
+        // Another window is not the list's to reach (`app/windows.rs`).
+        Stop::MoveToNew | Stop::MoveTo(_) | Stop::Close => Done::default(),
     }
 }
 
