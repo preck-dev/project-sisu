@@ -3,12 +3,12 @@
 # Issue 2082: the cost of a call from an array method into a function of the page, without the feature `trace`.
 # base = preck-0.22, one = the first change, head = both.
 set -u
-out=$OUT
+out=$JOB_RESULTS
 work=$out/../callback-work
 mkdir -p "$out" "$work" && cd "$work" || exit 1
 base=3c3e57c3d74add35e5cb65a306c1ded5146289ee
 one=ff70e0b41ec2d5c3936a385449a28d99387619bf
-head=2d309f28bf05d3e92defd6fac0da1d3c61f1f5c3
+head=c45ee99c3dcb2ed3c90fa0ae803c9b8234518c5d
 git clone -q https://github.com/Preckster/boa src || exit 1
 cd src || exit 1
 export CARGO_TARGET_DIR=$work/target
