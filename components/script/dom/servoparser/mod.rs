@@ -1141,7 +1141,7 @@ impl ParserContext {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#initialise-the-document-object>
-    fn initialize_document_object(&self, cx: &mut JSContext, document: &Document) {
+    fn initialize_document_object(&self, document: &Document) {
         // Step 9. Let document be a new Document, with
         // policy container: navigationParams's policy container
         document.set_policy_container(self.navigation_params.policy_container.clone());
@@ -1216,7 +1216,7 @@ impl ParserContext {
             // Return the result of loading an HTML document, given navigationParams.
             MediaType::Html => self.load_html_document(cx, document),
             // Return the result of loading an XML document given navigationParams and type.
-            MediaType::Xml => self.load_xml_document(cx, document),
+            MediaType::Xml => self.load_xml_document(document),
             // Return the result of loading a text document given navigationParams and type.
             MediaType::JavaScript | MediaType::Text | MediaType::Css => {
                 self.load_text_document(cx, parser.expect("Must have a parser for text"))
@@ -1261,7 +1261,7 @@ impl ParserContext {
     fn load_html_document(&mut self, cx: &mut JSContext, document: &Document) {
         // Step 1. Let document be the result of creating and initializing a
         // Document object given "html", "text/html", and navigationParams.
-        self.initialize_document_object(cx, document);
+        self.initialize_document_object(document);
         // Step 2. If document's URL is about:blank, then populate with html/head/body given document.
         if document.is_initial_about_blank() {
             populate_about_blank(cx, document);
@@ -1273,13 +1273,13 @@ impl ParserContext {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#read-xml>
-    fn load_xml_document(&mut self, cx: &mut JSContext, document: &Document) {
+    fn load_xml_document(&mut self, document: &Document) {
         // When faced with displaying an XML file inline, provided navigation params navigationParams
         // and a string type, user agents must follow the requirements defined in XML and Namespaces in XML,
         // XML Media Types, DOM, and other relevant specifications to create and initialize a
         // Document object document, given "xml", type, and navigationParams, and return that Document.
         // They must also create a corresponding XML parser. [XML] [XMLNS] [RFC7303] [DOM]
-        self.initialize_document_object(cx, document);
+        self.initialize_document_object(document);
         // The first task that the networking task source places on the task queue while fetching
         // runs must process link headers given document, navigationParams's response, and "media",
         // after the task has been processed by the XML parser.
@@ -1290,7 +1290,7 @@ impl ParserContext {
     fn load_text_document(&mut self, cx: &mut JSContext, parser: &ServoParser) {
         // Step 1. Let document be the result of creating and initializing a Document
         // object given "html", type, and navigationParams.
-        self.initialize_document_object(cx, &parser.document);
+        self.initialize_document_object(&parser.document);
         // Step 4. Create an HTML parser and associate it with the document.
         // Act as if the tokenizer had emitted a start tag token with the tag name "pre" followed by
         // a single U+000A LINE FEED (LF) character, and switch the HTML parser's tokenizer to the PLAINTEXT state.
@@ -1319,7 +1319,7 @@ impl ParserContext {
     ) {
         // Step 1. Let document be the result of creating and initializing a Document
         // object given "html", type, and navigationParams.
-        self.initialize_document_object(cx, &parser.document);
+        self.initialize_document_object(&parser.document);
         // Step 8. Act as if the user agent had stopped parsing document.
         self.is_synthesized_document = true;
         parser.last_chunk_received.set(true);
@@ -1385,7 +1385,7 @@ impl ParserContext {
 
     /// Load a JSON document with a pretty-printing, interactive viewer.
     fn load_json_document(&mut self, cx: &mut JSContext, parser: &ServoParser) {
-        self.initialize_document_object(cx, &parser.document);
+        self.initialize_document_object(&parser.document);
         parser.push_string_input_chunk(cx, resources::read_string(Resource::JsonViewerHTML));
         parser.parse_sync(cx);
         parser.tokenizer.set_plaintext_state();

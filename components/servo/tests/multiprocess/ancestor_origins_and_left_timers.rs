@@ -7,6 +7,7 @@
 //! Two things that must not end a page (issue #2088): asking a document that has no body yet, or
 //! never gets one, for its ancestors' origins, and a timer of a document that is unloaded for good.
 
+use std::cell::RefCell;
 use std::time::Duration;
 
 use http::header::{CONTENT_TYPE, HeaderName, HeaderValue};
@@ -83,12 +84,14 @@ fn text(servo_test: &ServoTest, webview: &WebView, script: &str) -> String {
 
 /// Waits until `script` no longer answers with an empty string.
 fn answer(servo_test: &ServoTest, webview: &WebView, script: &str) -> String {
-    let mut last = String::new();
+    let last = RefCell::new(String::new());
     spin_for_at_most(servo_test, Duration::from_secs(10), || {
-        last = text(servo_test, webview, script);
-        last.is_empty()
+        let now = text(servo_test, webview, script);
+        let waiting = now.is_empty();
+        last.replace(now);
+        waiting
     });
-    last
+    last.into_inner()
 }
 
 fn test_ancestor_origins_of_documents_without_a_body(multiprocess: bool) {
