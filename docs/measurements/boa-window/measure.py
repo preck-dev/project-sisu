@@ -51,6 +51,10 @@ TAB_SITES = SITES[:10]
 RUN_LIMIT = 240  # seconds for one run of --check-smooth; the program ends itself after 180
 SETTLE = 20  # seconds for one tab's page before its memory is read
 NEXT_TAB = 6  # seconds between the tabs that are opened
+# The last line of the report of --check-smooth: what the collectors print after it belongs to the program's end.
+REPORT_END = "=== to here ==="
+# A full collection of Boa that leaves less is the last one of a thread that ends (a worker leaves 48 bytes).
+EMPTY_HEAP = 4096
 
 
 def load(path: Path, name: str) -> Any:
@@ -76,7 +80,7 @@ def parse_report(text: str) -> dict[str, Any]:
         found = re.search(pattern, within)
         return float(found[1]) if found else None
 
-    figures: dict[str, Any] = {"reported": "=== to here ===" in text}
+    figures: dict[str, Any] = {"reported": REPORT_END in text}
     figures["load"] = number(r"the page had loaded after ([\d.]+) ms", text)
     for key, heading in (("scroll", "scrolling with the wheel"), ("tab", "opening and closing a tab"),
                          ("window_menu", "opening and closing the menu")):  # fmt: skip
@@ -92,10 +96,11 @@ def parse_report(text: str) -> dict[str, Any]:
 
 
 def boa_pauses(text: str) -> dict[str, list[float]]:
-    """The milliseconds of Boa's collections: of the whole heap, and of what is new."""
-    found: dict[str, list[float]] = {"full": [], "young": []}
-    for kind, value in re.findall(r"BOAGC (full|young) ([\d.]+)", text):
-        found[kind].append(float(value))
+    """The milliseconds of Boa's collections: of the whole heap, of what is new, and those that empty the heap
+    as a thread ends (no pause in the use of a page: SpiderMonkey's DESTROY_RUNTIME)."""
+    found: dict[str, list[float]] = {"full": [], "young": [], "ending": []}
+    for kind, value, alive in re.findall(r"BOAGC (full|young) ([\d.]+) (\d+)", text):
+        found["ending" if kind == "full" and int(alive) < EMPTY_HEAP else kind].append(float(value))
     return found
 
 
@@ -137,8 +142,9 @@ def use(program: str, engine: str, mode: str, url: str, log: Path) -> dict[str, 
         except subprocess.TimeoutExpired:
             status = None
     text = log.read_text(encoding="utf-8", errors="replace")
-    collections, lines = pauses(engine, text)
-    kinds = boa_pauses(text) if engine == "boa" else {}
+    in_use = text.split(REPORT_END, 1)[0]
+    collections, lines = pauses(engine, in_use)
+    kinds = boa_pauses(in_use) if engine == "boa" else {}
     return {
         **parse_report(text),
         "status": status,
