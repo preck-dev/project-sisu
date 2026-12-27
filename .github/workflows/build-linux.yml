@@ -1533,6 +1533,20 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x1024x24" target/debug/preck-shell --check-private-look --size 600x700 --screenshot "$RUNNER_TEMP/preck-boa-private-look.png" 2>&1 | tee "$log"
           grep -q 'preck-shell: the check passed' "$log"
 
+      # Issue #2131: a release on Boa has `WebAssembly` only with content processes and the lockdown. The window is built a second time
+      # as a release is, with `PRECK_RELEASE_TAG` set, so this step is after all that uses the first one.
+      - name: WebAssembly in the window on Boa, built as usual and as a release (tests/boa/wasm-release)
+        if: ${{ !cancelled() && steps.boa-shell.outcome == 'success' }}
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          page() { xvfb-run -a -s "-screen 0 1280x1024x24" python3 tests/boa/wasm-release/run.py target/debug/preck-shell "$@"; }
+          page present
+          PRECK_RELEASE_TAG=check ./mach build --locked -p preck-shell --no-default-features --features window,boa
+          page absent
+          page absent --multiprocess
+          page present --multiprocess --sandbox
+
       # Issue #1990: only the compiler's program has a compiler in it. The browser, which runs the
       # pages, is built without Cranelift.
       - name: Cranelift is not in servoshell on Boa (cargo tree)
