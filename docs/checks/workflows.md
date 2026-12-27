@@ -9,7 +9,7 @@
 These follow the rules in the ticket for #4.
 They are the rules of the six workflows of the checks.
 `windows-start-loop.yml` (issue #701) keeps them too, but is started by hand only (below), and so is `job.yml` (issue #758, [Jobs by hand](../checks.md#jobs-by-hand)).
-Two workflows have other triggers and a wider permission, and give their own rules: `release-build.yml` (issue #234, [Releases](../checks.md#releases)) and `codeql.yml` (issue #681, [Code scanning](code-scanning.md#code-scanning)).
+`release-checks.yml` (issue #2121) is none of the six either: it has the same permissions and pinned checkout, but runs for a pull request into `main` only, and by hand. Two workflows have other triggers and a wider permission, and give their own rules: `release-build.yml` (issue #234, [Releases](../checks.md#releases)) and `codeql.yml` (issue #681, [Code scanning](code-scanning.md#code-scanning)).
 Neither uses a third-party action.
 
 - **Triggers.** `pull_request` with `branches: [main, dev]` (the two build workflows also name the types `opened`, `synchronize`, `reopened`, `ready_for_review` and `labeled`, [Drafts](drafts.md#drafts)), and `push` with `branches: [main, dev]`. Nothing else: no `pull_request_target`, `workflow_run`, `issue_comment`, schedule or manual trigger. A pull request that targets another branch starts nothing, and neither does a push to another branch.
