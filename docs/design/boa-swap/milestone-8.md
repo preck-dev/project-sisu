@@ -21,7 +21,7 @@
 | How does a call cross with `Send + Sync`? | A host function holds only a number and types. What it needs of script is in a thread-local stack of entered calls. There is no `unsafe impl Send` |
 | What does a trap become? | `WebAssembly.RuntimeError`; a full stack, `RangeError` |
 | What does an interrupt become? | The same end as a script's: Boa's interrupt error, which no `catch` sees |
-| Is it on? | No: the preference `dom_webassembly_boa_enabled` is off until `Memory`, `Table` and `Global` are there (section 7) |
+| Is it on? | No: the preference `dom_webassembly_boa_enabled` is off. Whether it is switched on is decided in issue 1953, after what section 7 ends with |
 
 ## 1. What is built in which part
 
@@ -154,7 +154,7 @@ Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_
 
 - `compile` and `instantiate` of bytes resolve their promise by a task of the networking task source. The page goes on meanwhile. `instantiate` reads the imports when the module is there, as the standard orders it.
 - `new WebAssembly.Module` waits where it stands, and looks at the interrupt flag every 10 ms. Set (the thread is told to end, a worker is terminated, the last handlers of a closed tab have had their time), the wait ends with Boa's interrupt, which no `catch` sees. The flag is looked at before a compile starts, too.
-- A compile that nobody waits for is not started: after an interrupt, and when the global's tasks are cancelled (the page is left, the worker closed). One that has started runs to its end on its thread, within the limits below.
+- A compile that nobody waits for is not started: after an interrupt, and when the global's tasks are cancelled (the page is left, the worker closed). For one that has started, the first process is told to stop it, and its compiler is ended.
 - The copies of the modules that wait or are compiled are at most 128 MiB for the process, 64 MiB for one tab, with its frames and workers (a shared worker counts for the tab that started it); over that, a `RangeError`. A tab that has nothing waiting is given one module even when the 128 MiB are taken. The threads that compile take from each tab in turn.
 - The streaming forms compile here too. They read the whole body first, then check the policy and compile: nothing is compiled while the response still arrives. `tests/boa/wasm-compile/run.py` holds what they refuse.
 
@@ -169,7 +169,8 @@ Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_
 | Memory of one compiler | 2 GiB | Linux: `RLIMIT_DATA`; Windows: the job of the process |
 | Processor time of one compiler | 60 s | Linux: `RLIMIT_CPU`; Windows: the job of the process |
 | Wall time of one compiler | 180 s | The first process |
-| Compiled code that is loaded | 256 MiB | The asker |
+| Threads of one compiler | Linux: 1 | Linux: its system call filter refuses a new one. Windows: no limit beside the job's memory |
+| Compiled code that is sent and loaded | 256 MiB | The compiler, which sends no more, and the asker |
 | Compilers at once | 2 in the browser; 2 of one process running or waiting | The first process |
 
 At a limit the compiler is gone and the page gets a `RangeError`; nothing else ends. There is no other way to compile: on a system where no compiler can be locked down (macOS among them) every module is a `RangeError`.
@@ -188,7 +189,10 @@ Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a rea
 
 - **What one page can still do:** keep the threads busy. The tabs whose compiles wait are served in turn and one has at most half of the 128 MiB, so another tab waits for the compiles that run, up to a minute and a half, not for all that are queued. Each tab has its turn, so many tabs that all compile make the wait longer. A `new WebAssembly.Module` of a closed tab whose thread another page shares (`window.open`) is not interrupted and waits until the compile ends.
 
-**`WebAssembly` stays off by default.** `Memory`, `Table` and `Global` are there (8-3); whether it is switched on is decided with these limits in view.
+**`WebAssembly` stays off by default.** `Memory`, `Table` and `Global` are there (8-3). Whether it is switched on is decided in issue 1953, and before that:
+
+- A window that a page opened counts towards its opener's share of the compile threads (issue 2070).
+- It is decided knowing that **with the process split off, today's default, the compiler gives limits and no isolation**.
 
 ## 8. Compiling, and what a page may run
 

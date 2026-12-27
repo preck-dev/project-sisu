@@ -8,8 +8,10 @@
 //! and no rule over paths is needed: this does not depend on user namespaces or Landlock.
 //!
 //! * **Limits:** `RLIMIT_DATA` for the memory that the process writes, `RLIMIT_CPU`.
-//! * **Nobody of the same user reaches it:** it is not dumpable, so it cannot be traced, its
-//!   memory cannot be written and it leaves no core.
+//! * **One thread:** the filter refuses every new one. No count of threads would hold them:
+//!   `RLIMIT_NPROC` counts all of the user's here, and nothing watches this process's.
+//! * **Nobody of the same user reaches it:** from its lockdown on it is not dumpable, so it
+//!   cannot be traced, its memory cannot be written and it leaves no core.
 //! * **System calls:** the common base of every lockdown, and nothing more
 //!   ([`crate::allow_list`]). No new machine code where the kernel can ban it.
 
@@ -26,8 +28,8 @@ use crate::{allow_list, linux, media_lockdown};
 const MEMORY_VARIABLE: &str = "PRECK_COMPILER_MAX_MEMORY";
 const CPU_VARIABLE: &str = "PRECK_COMPILER_MAX_CPU_SECONDS";
 
-/// The compiler runs on one thread.
-const THREADS: u64 = 8;
+/// The compiler runs on one thread, and its filter refuses another.
+const THREADS: u64 = 1;
 
 impl CompilerLockdown {
     /// What the child was told by [`Lockdown::prepare`].
@@ -111,7 +113,7 @@ impl Lockdown for CompilerLockdown {
         linux::name_in_the_handler(kind);
         linux::install_handler()?;
         let mut programs = linux::keep_the_handler_and_hide_clone3()?;
-        programs.push(allow_list::threads_only()?);
+        programs.push(allow_list::no_new_threads()?);
         programs.push(allow_list::filter(allow_list::compiler_rules()?)?);
         for program in programs {
             apply_filter_all_threads(&program).map_err(|error| {

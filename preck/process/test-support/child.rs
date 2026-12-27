@@ -19,7 +19,9 @@ use preck_process::{
     Bootstrap, CONTENT_PROCESS_ARGUMENT, Lockdown, enter_with, lockdown_for_this_system,
 };
 
-use crate::probe::{PLAIN_VARIABLE, PlainLockdown, Probe, RecordingLockdown, WRITE_ON};
+use crate::probe::{
+    PLAIN_VARIABLE, PlainLockdown, Probe, RecordingLockdown, START_THREADS, WRITE_ON,
+};
 
 fn main() {
     let mut arguments = std::env::args().skip(1);
@@ -62,6 +64,10 @@ fn main() {
         return;
     }
     let probe = bootstrap.started().expect("the launcher is still there");
+    if probe.say.as_deref() == Some(START_THREADS) {
+        start_threads(probe);
+        return;
+    }
 
     let program = std::env::current_exe().expect("the program's own path");
     let name = program
@@ -94,6 +100,24 @@ fn main() {
         // What was put in flight stays there until the process ends: the test ends it.
         std::thread::sleep(std::time::Duration::from_secs(60));
     }
+}
+
+/// Try to start 64 threads that stay, tell the test how many there are, and stay until the test
+/// ends this process.
+fn start_threads(probe: Probe) {
+    let started = (0..64)
+        .filter(|_| {
+            thread::Builder::new()
+                .stack_size(64 << 10)
+                .spawn(|| thread::sleep(Duration::from_secs(120)))
+                .is_ok()
+        })
+        .count();
+    probe
+        .reply
+        .send(format!("{started} threads started"))
+        .expect("the test is still there");
+    thread::sleep(Duration::from_secs(120));
 }
 
 /// Say that this child has started, then go on writing to the launcher until that fails, tell

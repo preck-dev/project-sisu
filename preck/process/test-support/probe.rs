@@ -29,6 +29,9 @@ pub const FAIL_VARIABLE: &str = "PRECK_PROCESS_TEST_FAIL_ENTER";
 /// What [`Probe::say`] holds to have the child write on to the launcher after it has started.
 pub const WRITE_ON: &str = "write on";
 
+/// What [`Probe::say`] holds to have the child try to start threads after it has started.
+pub const START_THREADS: &str = "start threads";
+
 /// Add one line to the log. An empty path is no log.
 pub fn log(path: &Path, line: &str) {
     if path.as_os_str().is_empty() {

@@ -132,8 +132,8 @@ fn common_calls() -> Vec<c_long> {
         libc::SYS_getsockname,
         libc::SYS_getpeername,
         // glibc's `pthread_create`. Which `clone` is let through is for the filter of
-        // [`threads_only`] to say; `clone3` is answered with `ENOSYS` by a filter of its own,
-        // and is listed because a trap would win over that answer.
+        // [`threads_only`] or [`no_new_threads`] to say; `clone3` is answered with `ENOSYS`
+        // by a filter of its own, and is listed because a trap would win over that answer.
         libc::SYS_clone,
         libc::SYS_clone3,
     ];
@@ -457,6 +457,20 @@ pub(crate) fn threads_only() -> std::io::Result<BpfProgram> {
     }
     SeccompFilter::new(
         BTreeMap::from([(libc::SYS_clone, not_a_thread)]),
+        SeccompAction::Allow,
+        SeccompAction::Errno(libc::EPERM as u32),
+        linux::ARCHITECTURE,
+    )
+    .map_err(linux::invalid)?
+    .try_into()
+    .map_err(linux::invalid)
+}
+
+/// No new thread and no new process, for the compiler, which runs on the one thread that it has:
+/// every `clone` is answered with `EPERM` (and `clone3`, as everywhere, with `ENOSYS`).
+pub(crate) fn no_new_threads() -> std::io::Result<BpfProgram> {
+    SeccompFilter::new(
+        BTreeMap::from([(libc::SYS_clone, Vec::new())]),
         SeccompAction::Allow,
         SeccompAction::Errno(libc::EPERM as u32),
         linux::ARCHITECTURE,

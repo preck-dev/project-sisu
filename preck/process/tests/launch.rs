@@ -456,3 +456,31 @@ fn what_a_compiler_writes_after_it_has_started_is_not_read() {
         assert_eq!(answer.expect("the compiler answers"), "refused");
     }
 }
+
+/// Issue #1990: a compiler runs on one thread. One that its module's bytes took over cannot make
+/// more, which would take the kernel's memory and the user's count of processes. (On Windows no
+/// locked-down child has a limit on its threads; the job's limit on memory holds their stacks.)
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[test]
+fn a_compiler_starts_no_thread() {
+    let compilers = Launcher::new()
+        .program(Some(PathBuf::from(CHILD)))
+        .lockdown(Some(Arc::new(preck_process::CompilerLockdown::new())));
+    let (reply, replies) = ipc::channel::<String>().unwrap();
+    let probe = Probe {
+        log: PathBuf::new(),
+        reply,
+        end_before_started: false,
+        descriptors: None,
+        say: Some(probe::START_THREADS.to_owned()),
+    };
+    let mut process = compilers
+        .spawn(ChildKind::Compiler, Confinement::LockedDown, probe)
+        .expect("a compiler starts");
+    let answer = replies.try_recv_timeout(Duration::from_secs(30));
+    process.kill();
+    assert_eq!(answer.expect("the compiler answers"), "0 threads started");
+}
