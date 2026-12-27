@@ -62,8 +62,12 @@ Issue [#2123](https://github.com/preck-dev/project-sisu/issues/2123). The builds
 
 ```sh
 git clone --bare --filter=blob:none https://github.com/bytecodealliance/wasmtime.git
-git -C wasmtime.git diff v48.0.11 v48.0.12 -- pulley cranelift/codegen crates/cranelift crates/environ crates/wasmtime/src
+git -C wasmtime.git diff v48.0.11 v48.0.12 -- Cargo.toml pulley cranelift ':!cranelift/filetests' \
+    crates/component-util crates/core crates/cranelift crates/environ crates/fiber crates/jit-debug \
+    crates/jit-icache-coherence crates/unwinder crates/versioned-export-macros crates/wasmtime
 ```
+
+These are the folders of all the packages of Wasmtime and Cranelift in our `Cargo.lock`, and `Cargo.toml` for the versions of what they use. If the lock file gains such a package (`grep -E '^name = "(wasmtime|cranelift|pulley)' Cargo.lock`), its folder is added here. A test of the list: from `v48.0.3` to `v48.0.4` it must show `cranelift/frontend/src/frontend/safepoints.rs`, where a corruption of the garbage-collected heap was mended.
 
 **How fast,** counted from the day the release is published:
 
