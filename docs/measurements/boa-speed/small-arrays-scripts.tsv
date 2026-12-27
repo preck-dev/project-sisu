@@ -1,0 +1,718 @@
+measure	round	build	script	value
+ms	1	before	pair	363
+ms	1	opcode	pair	430
+ms	1	opcode+inside	pair	342
+ms	1	before	four	532
+ms	1	opcode	four	369
+ms	1	opcode+inside	four	308
+ms	1	before	mixed	432
+ms	1	opcode	mixed	424
+ms	1	opcode+inside	mixed	373
+ms	1	before	box	486
+ms	1	opcode	box	601
+ms	1	opcode+inside	box	463
+ms	1	before	empty	230
+ms	1	opcode	empty	198
+ms	1	opcode+inside	empty	184
+ms	1	before	entries	1364
+ms	1	opcode	entries	1388
+ms	1	opcode+inside	entries	1330
+ms	1	before	generator	805
+ms	1	opcode	generator	894
+ms	1	opcode+inside	generator	728
+ms	1	before	argumentsStrict	678
+ms	1	opcode	argumentsStrict	667
+ms	1	opcode+inside	argumentsStrict	663
+ms	1	before	argumentsSloppy	1622
+ms	1	opcode	argumentsSloppy	1377
+ms	1	opcode+inside	argumentsSloppy	1382
+ms	1	before	closure	833
+ms	1	opcode	closure	820
+ms	1	opcode+inside	closure	774
+ms	1	before	point	492
+ms	1	opcode	point	497
+ms	1	opcode+inside	point	513
+ms	1	before	five	940
+ms	1	opcode	five	946
+ms	1	opcode+inside	five	994
+ms	1	before	fields	1976
+ms	1	opcode	fields	2000
+ms	1	opcode+inside	fields	1984
+ms	1	before	reads	163
+ms	1	opcode	reads	164
+ms	1	opcode+inside	reads	166
+ms	1	before	writes	268
+ms	1	opcode	writes	250
+ms	1	opcode+inside	writes	255
+ms	1	before	method	269
+ms	1	opcode	method	275
+ms	1	opcode+inside	method	288
+ms	2	before	pair	359
+ms	2	opcode	pair	340
+ms	2	opcode+inside	pair	330
+ms	2	before	four	418
+ms	2	opcode	four	342
+ms	2	opcode+inside	four	303
+ms	2	before	mixed	418
+ms	2	opcode	mixed	362
+ms	2	opcode+inside	mixed	331
+ms	2	before	box	477
+ms	2	opcode	box	479
+ms	2	opcode+inside	box	443
+ms	2	before	empty	196
+ms	2	opcode	empty	200
+ms	2	opcode+inside	empty	186
+ms	2	before	entries	1358
+ms	2	opcode	entries	1357
+ms	2	opcode+inside	entries	1274
+ms	2	before	generator	760
+ms	2	opcode	generator	758
+ms	2	opcode+inside	generator	718
+ms	2	before	argumentsStrict	688
+ms	2	opcode	argumentsStrict	669
+ms	2	opcode+inside	argumentsStrict	665
+ms	2	before	argumentsSloppy	1436
+ms	2	opcode	argumentsSloppy	1491
+ms	2	opcode+inside	argumentsSloppy	1443
+ms	2	before	closure	915
+ms	2	opcode	closure	798
+ms	2	opcode+inside	closure	761
+ms	2	before	point	492
+ms	2	opcode	point	491
+ms	2	opcode+inside	point	462
+ms	2	before	five	935
+ms	2	opcode	five	938
+ms	2	opcode+inside	five	972
+ms	2	before	fields	1996
+ms	2	opcode	fields	2039
+ms	2	opcode+inside	fields	2011
+ms	2	before	reads	164
+ms	2	opcode	reads	169
+ms	2	opcode+inside	reads	168
+ms	2	before	writes	294
+ms	2	opcode	writes	251
+ms	2	opcode+inside	writes	256
+ms	2	before	method	273
+ms	2	opcode	method	279
+ms	2	opcode+inside	method	280
+ms	3	before	pair	346
+ms	3	opcode	pair	351
+ms	3	opcode+inside	pair	348
+ms	3	before	four	406
+ms	3	opcode	four	348
+ms	3	opcode+inside	four	309
+ms	3	before	mixed	424
+ms	3	opcode	mixed	371
+ms	3	opcode+inside	mixed	334
+ms	3	before	box	501
+ms	3	opcode	box	484
+ms	3	opcode+inside	box	460
+ms	3	before	empty	199
+ms	3	opcode	empty	217
+ms	3	opcode+inside	empty	186
+ms	3	before	entries	1352
+ms	3	opcode	entries	1364
+ms	3	opcode+inside	entries	1279
+ms	3	before	generator	759
+ms	3	opcode	generator	756
+ms	3	opcode+inside	generator	723
+ms	3	before	argumentsStrict	687
+ms	3	opcode	argumentsStrict	661
+ms	3	opcode+inside	argumentsStrict	662
+ms	3	before	argumentsSloppy	1264
+ms	3	opcode	argumentsSloppy	1324
+ms	3	opcode+inside	argumentsSloppy	1365
+ms	3	before	closure	934
+ms	3	opcode	closure	888
+ms	3	opcode+inside	closure	818
+ms	3	before	point	539
+ms	3	opcode	point	532
+ms	3	opcode+inside	point	495
+ms	3	before	five	982
+ms	3	opcode	five	1135
+ms	3	opcode+inside	five	1077
+ms	3	before	fields	2319
+ms	3	opcode	fields	2016
+ms	3	opcode+inside	fields	1996
+ms	3	before	reads	164
+ms	3	opcode	reads	167
+ms	3	opcode+inside	reads	169
+ms	3	before	writes	269
+ms	3	opcode	writes	252
+ms	3	opcode+inside	writes	256
+ms	3	before	method	267
+ms	3	opcode	method	271
+ms	3	opcode+inside	method	281
+ms	4	before	pair	348
+ms	4	opcode	pair	353
+ms	4	opcode+inside	pair	332
+ms	4	before	four	412
+ms	4	opcode	four	337
+ms	4	opcode+inside	four	304
+ms	4	before	mixed	415
+ms	4	opcode	mixed	367
+ms	4	opcode+inside	mixed	332
+ms	4	before	box	482
+ms	4	opcode	box	470
+ms	4	opcode+inside	box	448
+ms	4	before	empty	201
+ms	4	opcode	empty	198
+ms	4	opcode+inside	empty	187
+ms	4	before	entries	1417
+ms	4	opcode	entries	1345
+ms	4	opcode+inside	entries	1346
+ms	4	before	generator	762
+ms	4	opcode	generator	1021
+ms	4	opcode+inside	generator	736
+ms	4	before	argumentsStrict	690
+ms	4	opcode	argumentsStrict	679
+ms	4	opcode+inside	argumentsStrict	696
+ms	4	before	argumentsSloppy	1336
+ms	4	opcode	argumentsSloppy	1312
+ms	4	opcode+inside	argumentsSloppy	1301
+ms	4	before	closure	809
+ms	4	opcode	closure	800
+ms	4	opcode+inside	closure	763
+ms	4	before	point	493
+ms	4	opcode	point	493
+ms	4	opcode+inside	point	462
+ms	4	before	five	925
+ms	4	opcode	five	948
+ms	4	opcode+inside	five	1001
+ms	4	before	fields	1985
+ms	4	opcode	fields	1989
+ms	4	opcode+inside	fields	1986
+ms	4	before	reads	162
+ms	4	opcode	reads	165
+ms	4	opcode+inside	reads	171
+ms	4	before	writes	266
+ms	4	opcode	writes	250
+ms	4	opcode+inside	writes	253
+ms	4	before	method	266
+ms	4	opcode	method	277
+ms	4	opcode+inside	method	297
+ms	5	before	pair	348
+ms	5	opcode	pair	335
+ms	5	opcode+inside	pair	350
+ms	5	before	four	450
+ms	5	opcode	four	340
+ms	5	opcode+inside	four	329
+ms	5	before	mixed	425
+ms	5	opcode	mixed	392
+ms	5	opcode+inside	mixed	376
+ms	5	before	box	544
+ms	5	opcode	box	549
+ms	5	opcode+inside	box	469
+ms	5	before	empty	196
+ms	5	opcode	empty	195
+ms	5	opcode+inside	empty	186
+ms	5	before	entries	1356
+ms	5	opcode	entries	1359
+ms	5	opcode+inside	entries	1308
+ms	5	before	generator	884
+ms	5	opcode	generator	772
+ms	5	opcode+inside	generator	741
+ms	5	before	argumentsStrict	698
+ms	5	opcode	argumentsStrict	676
+ms	5	opcode+inside	argumentsStrict	679
+ms	5	before	argumentsSloppy	1356
+ms	5	opcode	argumentsSloppy	1373
+ms	5	opcode+inside	argumentsSloppy	1322
+ms	5	before	closure	816
+ms	5	opcode	closure	804
+ms	5	opcode+inside	closure	782
+ms	5	before	point	497
+ms	5	opcode	point	500
+ms	5	opcode+inside	point	463
+ms	5	before	five	932
+ms	5	opcode	five	936
+ms	5	opcode+inside	five	975
+ms	5	before	fields	2044
+ms	5	opcode	fields	2067
+ms	5	opcode+inside	fields	2014
+ms	5	before	reads	166
+ms	5	opcode	reads	167
+ms	5	opcode+inside	reads	166
+ms	5	before	writes	268
+ms	5	opcode	writes	257
+ms	5	opcode+inside	writes	255
+ms	5	before	method	270
+ms	5	opcode	method	268
+ms	5	opcode+inside	method	282
+ms	6	before	pair	344
+ms	6	opcode	pair	370
+ms	6	opcode+inside	pair	344
+ms	6	before	four	420
+ms	6	opcode	four	347
+ms	6	opcode+inside	four	301
+ms	6	before	mixed	439
+ms	6	opcode	mixed	377
+ms	6	opcode+inside	mixed	325
+ms	6	before	box	479
+ms	6	opcode	box	475
+ms	6	opcode+inside	box	486
+ms	6	before	empty	246
+ms	6	opcode	empty	205
+ms	6	opcode+inside	empty	190
+ms	6	before	entries	1412
+ms	6	opcode	entries	1357
+ms	6	opcode+inside	entries	1306
+ms	6	before	generator	760
+ms	6	opcode	generator	764
+ms	6	opcode+inside	generator	782
+ms	6	before	argumentsStrict	690
+ms	6	opcode	argumentsStrict	688
+ms	6	opcode+inside	argumentsStrict	675
+ms	6	before	argumentsSloppy	1340
+ms	6	opcode	argumentsSloppy	1366
+ms	6	opcode+inside	argumentsSloppy	1355
+ms	6	before	closure	800
+ms	6	opcode	closure	828
+ms	6	opcode+inside	closure	807
+ms	6	before	point	580
+ms	6	opcode	point	559
+ms	6	opcode+inside	point	478
+ms	6	before	five	1054
+ms	6	opcode	five	1028
+ms	6	opcode+inside	five	956
+ms	6	before	fields	1989
+ms	6	opcode	fields	2020
+ms	6	opcode+inside	fields	1996
+ms	6	before	reads	163
+ms	6	opcode	reads	164
+ms	6	opcode+inside	reads	166
+ms	6	before	writes	268
+ms	6	opcode	writes	254
+ms	6	opcode+inside	writes	267
+ms	6	before	method	270
+ms	6	opcode	method	272
+ms	6	opcode+inside	method	281
+ms	7	before	pair	459
+ms	7	opcode	pair	404
+ms	7	opcode+inside	pair	371
+ms	7	before	four	432
+ms	7	opcode	four	353
+ms	7	opcode+inside	four	317
+ms	7	before	mixed	424
+ms	7	opcode	mixed	368
+ms	7	opcode+inside	mixed	334
+ms	7	before	box	544
+ms	7	opcode	box	479
+ms	7	opcode+inside	box	478
+ms	7	before	empty	201
+ms	7	opcode	empty	193
+ms	7	opcode+inside	empty	181
+ms	7	before	entries	1368
+ms	7	opcode	entries	1373
+ms	7	opcode+inside	entries	1353
+ms	7	before	generator	775
+ms	7	opcode	generator	763
+ms	7	opcode+inside	generator	751
+ms	7	before	argumentsStrict	689
+ms	7	opcode	argumentsStrict	724
+ms	7	opcode+inside	argumentsStrict	963
+ms	7	before	argumentsSloppy	1540
+ms	7	opcode	argumentsSloppy	1518
+ms	7	opcode+inside	argumentsSloppy	1445
+ms	7	before	closure	877
+ms	7	opcode	closure	833
+ms	7	opcode+inside	closure	793
+ms	7	before	point	502
+ms	7	opcode	point	506
+ms	7	opcode+inside	point	480
+ms	7	before	five	955
+ms	7	opcode	five	955
+ms	7	opcode+inside	five	1000
+ms	7	before	fields	2008
+ms	7	opcode	fields	2064
+ms	7	opcode+inside	fields	2033
+ms	7	before	reads	169
+ms	7	opcode	reads	169
+ms	7	opcode+inside	reads	165
+ms	7	before	writes	272
+ms	7	opcode	writes	254
+ms	7	opcode+inside	writes	261
+ms	7	before	method	268
+ms	7	opcode	method	274
+ms	7	opcode+inside	method	280
+ms	8	before	pair	347
+ms	8	opcode	pair	339
+ms	8	opcode+inside	pair	318
+ms	8	before	four	414
+ms	8	opcode	four	342
+ms	8	opcode+inside	four	310
+ms	8	before	mixed	422
+ms	8	opcode	mixed	368
+ms	8	opcode+inside	mixed	339
+ms	8	before	box	481
+ms	8	opcode	box	478
+ms	8	opcode+inside	box	460
+ms	8	before	empty	237
+ms	8	opcode	empty	207
+ms	8	opcode+inside	empty	202
+ms	8	before	entries	1368
+ms	8	opcode	entries	1408
+ms	8	opcode+inside	entries	1315
+ms	8	before	generator	815
+ms	8	opcode	generator	827
+ms	8	opcode+inside	generator	783
+ms	8	before	argumentsStrict	738
+ms	8	opcode	argumentsStrict	703
+ms	8	opcode+inside	argumentsStrict	699
+ms	8	before	argumentsSloppy	1338
+ms	8	opcode	argumentsSloppy	1416
+ms	8	opcode+inside	argumentsSloppy	1413
+ms	8	before	closure	827
+ms	8	opcode	closure	825
+ms	8	opcode+inside	closure	818
+ms	8	before	point	494
+ms	8	opcode	point	497
+ms	8	opcode+inside	point	464
+ms	8	before	five	928
+ms	8	opcode	five	951
+ms	8	opcode+inside	five	1040
+ms	8	before	fields	2413
+ms	8	opcode	fields	2117
+ms	8	opcode+inside	fields	1991
+ms	8	before	reads	165
+ms	8	opcode	reads	176
+ms	8	opcode+inside	reads	164
+ms	8	before	writes	270
+ms	8	opcode	writes	254
+ms	8	opcode+inside	writes	269
+ms	8	before	method	270
+ms	8	opcode	method	272
+ms	8	opcode+inside	method	277
+ms	9	before	pair	354
+ms	9	opcode	pair	378
+ms	9	opcode+inside	pair	318
+ms	9	before	four	408
+ms	9	opcode	four	350
+ms	9	opcode+inside	four	301
+ms	9	before	mixed	420
+ms	9	opcode	mixed	368
+ms	9	opcode+inside	mixed	354
+ms	9	before	box	469
+ms	9	opcode	box	469
+ms	9	opcode+inside	box	436
+ms	9	before	empty	193
+ms	9	opcode	empty	196
+ms	9	opcode+inside	empty	184
+ms	9	before	entries	1347
+ms	9	opcode	entries	1336
+ms	9	opcode+inside	entries	1288
+ms	9	before	generator	754
+ms	9	opcode	generator	744
+ms	9	opcode+inside	generator	720
+ms	9	before	argumentsStrict	675
+ms	9	opcode	argumentsStrict	671
+ms	9	opcode+inside	argumentsStrict	666
+ms	9	before	argumentsSloppy	1318
+ms	9	opcode	argumentsSloppy	1313
+ms	9	opcode+inside	argumentsSloppy	1313
+ms	9	before	closure	1032
+ms	9	opcode	closure	820
+ms	9	opcode+inside	closure	782
+ms	9	before	point	497
+ms	9	opcode	point	501
+ms	9	opcode+inside	point	461
+ms	9	before	five	918
+ms	9	opcode	five	932
+ms	9	opcode+inside	five	956
+ms	9	before	fields	2070
+ms	9	opcode	fields	2077
+ms	9	opcode+inside	fields	2021
+ms	9	before	reads	162
+ms	9	opcode	reads	169
+ms	9	opcode+inside	reads	167
+ms	9	before	writes	270
+ms	9	opcode	writes	257
+ms	9	opcode+inside	writes	257
+ms	9	before	method	268
+ms	9	opcode	method	266
+ms	9	opcode+inside	method	279
+ms	1	before	calls	43.0
+ms	1	before	steps	50.0
+ms	1	before	mixing	13.0
+ms	1	before	sha256	30.0
+ms	1	before	decode	67.0
+ms	1	before	objects	99.0
+ms	1	before	loop	35.0
+ms	1	opcode	calls	43.0
+ms	1	opcode	steps	50.0
+ms	1	opcode	mixing	13.0
+ms	1	opcode	sha256	30.0
+ms	1	opcode	decode	68.0
+ms	1	opcode	objects	99.0
+ms	1	opcode	loop	35.0
+ms	1	opcode+inside	calls	40.0
+ms	1	opcode+inside	steps	51.0
+ms	1	opcode+inside	mixing	14.0
+ms	1	opcode+inside	sha256	31.0
+ms	1	opcode+inside	decode	67.0
+ms	1	opcode+inside	objects	95.0
+ms	1	opcode+inside	loop	37.0
+ms	2	before	calls	43.0
+ms	2	before	steps	50.0
+ms	2	before	mixing	13.0
+ms	2	before	sha256	30.0
+ms	2	before	decode	71.0
+ms	2	before	objects	99.0
+ms	2	before	loop	35.0
+ms	2	opcode	calls	41.0
+ms	2	opcode	steps	49.0
+ms	2	opcode	mixing	13.0
+ms	2	opcode	sha256	31.0
+ms	2	opcode	decode	68.0
+ms	2	opcode	objects	99.0
+ms	2	opcode	loop	35.0
+ms	2	opcode+inside	calls	40.0
+ms	2	opcode+inside	steps	51.0
+ms	2	opcode+inside	mixing	14.0
+ms	2	opcode+inside	sha256	32.0
+ms	2	opcode+inside	decode	67.0
+ms	2	opcode+inside	objects	96.0
+ms	2	opcode+inside	loop	37.0
+ms	3	before	calls	44.0
+ms	3	before	steps	50.0
+ms	3	before	mixing	13.0
+ms	3	before	sha256	30.0
+ms	3	before	decode	69.0
+ms	3	before	objects	99.0
+ms	3	before	loop	34.0
+ms	3	opcode	calls	42.0
+ms	3	opcode	steps	50.0
+ms	3	opcode	mixing	13.0
+ms	3	opcode	sha256	30.0
+ms	3	opcode	decode	67.0
+ms	3	opcode	objects	98.0
+ms	3	opcode	loop	35.0
+ms	3	opcode+inside	calls	39.0
+ms	3	opcode+inside	steps	51.0
+ms	3	opcode+inside	mixing	14.0
+ms	3	opcode+inside	sha256	31.0
+ms	3	opcode+inside	decode	66.0
+ms	3	opcode+inside	objects	95.0
+ms	3	opcode+inside	loop	37.0
+ms	4	before	calls	44.0
+ms	4	before	steps	50.0
+ms	4	before	mixing	13.0
+ms	4	before	sha256	30.0
+ms	4	before	decode	67.0
+ms	4	before	objects	101.0
+ms	4	before	loop	35.0
+ms	4	opcode	calls	44.0
+ms	4	opcode	steps	50.0
+ms	4	opcode	mixing	13.0
+ms	4	opcode	sha256	30.0
+ms	4	opcode	decode	67.0
+ms	4	opcode	objects	100.0
+ms	4	opcode	loop	35.0
+ms	4	opcode+inside	calls	41.0
+ms	4	opcode+inside	steps	51.0
+ms	4	opcode+inside	mixing	14.0
+ms	4	opcode+inside	sha256	32.0
+ms	4	opcode+inside	decode	67.0
+ms	4	opcode+inside	objects	100.0
+ms	4	opcode+inside	loop	37.0
+ms	5	before	calls	46.0
+ms	5	before	steps	51.0
+ms	5	before	mixing	14.0
+ms	5	before	sha256	37.0
+ms	5	before	decode	70.0
+ms	5	before	objects	124.0
+ms	5	before	loop	35.0
+ms	5	opcode	calls	50.0
+ms	5	opcode	steps	50.0
+ms	5	opcode	mixing	14.0
+ms	5	opcode	sha256	30.0
+ms	5	opcode	decode	69.0
+ms	5	opcode	objects	117.0
+ms	5	opcode	loop	41.0
+ms	5	opcode+inside	calls	48.0
+ms	5	opcode+inside	steps	61.0
+ms	5	opcode+inside	mixing	17.0
+ms	5	opcode+inside	sha256	38.0
+ms	5	opcode+inside	decode	67.0
+ms	5	opcode+inside	objects	97.0
+ms	5	opcode+inside	loop	37.0
+instructions	1	before	pair	394417773
+instructions	1	opcode	pair	346056761
+instructions	1	opcode+inside	pair	314690007
+instructions	1	before	four	478706042
+instructions	1	opcode	four	373431488
+instructions	1	opcode+inside	four	341368990
+instructions	1	before	mixed	504348732
+instructions	1	opcode	mixed	415687514
+instructions	1	opcode+inside	mixed	383522459
+instructions	1	before	box	563643284
+instructions	1	opcode	box	521067576
+instructions	1	opcode+inside	box	491186226
+instructions	1	before	empty	210023194
+instructions	1	opcode	empty	209962374
+instructions	1	opcode+inside	empty	179578162
+instructions	1	before	entries	1345896726
+instructions	1	opcode	entries	1345799251
+instructions	1	opcode+inside	entries	1294400499
+instructions	1	before	generator	797437967
+instructions	1	opcode	generator	797430544
+instructions	1	opcode+inside	generator	764409072
+instructions	1	before	argumentsStrict	720650121
+instructions	1	opcode	argumentsStrict	720650428
+instructions	1	opcode+inside	argumentsStrict	733936561
+instructions	1	before	argumentsSloppy	1225789790
+instructions	1	opcode	argumentsSloppy	1226804717
+instructions	1	opcode+inside	argumentsSloppy	1238184711
+instructions	1	before	closure	855715561
+instructions	1	opcode	closure	859117400
+instructions	1	opcode+inside	closure	830712548
+instructions	1	before	point	598059165
+instructions	1	opcode	point	598055990
+instructions	1	opcode+inside	point	556877262
+instructions	1	before	five	1165062016
+instructions	1	opcode	five	1165062308
+instructions	1	opcode+inside	five	1196857128
+instructions	1	before	fields	2223727581
+instructions	1	opcode	fields	2223833703
+instructions	1	opcode+inside	fields	2249151000
+instructions	1	before	reads	251535914
+instructions	1	opcode	reads	251536133
+instructions	1	opcode+inside	reads	258254683
+instructions	1	before	writes	394161294
+instructions	1	opcode	writes	394161531
+instructions	1	opcode+inside	writes	401279964
+instructions	1	before	method	383723432
+instructions	1	opcode	method	383723576
+instructions	1	opcode+inside	method	387842202
+blocks of 8 bytes in a round	1	before	pair	1.00
+blocks of 32 bytes in a round	1	before	pair	1.00
+blocks of 104 bytes in a round	1	before	pair	1.00
+blocks of 8 bytes in a round	1	opcode	pair	1.00
+blocks of 24 bytes in a round	1	opcode	pair	1.00
+blocks of 104 bytes in a round	1	opcode	pair	1.00
+blocks of 24 bytes in a round	1	opcode+inside	pair	1.00
+blocks of 104 bytes in a round	1	opcode+inside	pair	1.00
+blocks of 8 bytes in a round	1	before	four	1.00
+blocks of 32 bytes in a round	1	before	four	1.00
+blocks of 104 bytes in a round	1	before	four	1.00
+blocks of 8 bytes in a round	1	opcode	four	1.00
+blocks of 32 bytes in a round	1	opcode	four	1.00
+blocks of 104 bytes in a round	1	opcode	four	1.00
+blocks of 32 bytes in a round	1	opcode+inside	four	1.00
+blocks of 104 bytes in a round	1	opcode+inside	four	1.00
+blocks of 8 bytes in a round	1	before	mixed	1.00
+blocks of 32 bytes in a round	1	before	mixed	1.00
+blocks of 48 bytes in a round	1	before	mixed	1.00
+blocks of 104 bytes in a round	1	before	mixed	1.00
+blocks of 8 bytes in a round	1	opcode	mixed	1.00
+blocks of 32 bytes in a round	1	opcode	mixed	1.00
+blocks of 104 bytes in a round	1	opcode	mixed	1.00
+blocks of 32 bytes in a round	1	opcode+inside	mixed	1.00
+blocks of 104 bytes in a round	1	opcode+inside	mixed	1.00
+blocks of 8 bytes in a round	1	before	box	1.00
+blocks of 48 bytes in a round	1	before	box	1.00
+blocks of 104 bytes in a round	1	before	box	1.00
+blocks of 8 bytes in a round	1	opcode	box	1.00
+blocks of 24 bytes in a round	1	opcode	box	1.00
+blocks of 104 bytes in a round	1	opcode	box	1.00
+blocks of 24 bytes in a round	1	opcode+inside	box	1.00
+blocks of 104 bytes in a round	1	opcode+inside	box	1.00
+blocks of 8 bytes in a round	1	before	empty	1.00
+blocks of 104 bytes in a round	1	before	empty	1.00
+blocks of 8 bytes in a round	1	opcode	empty	1.00
+blocks of 104 bytes in a round	1	opcode	empty	1.00
+blocks of 104 bytes in a round	1	opcode+inside	empty	1.00
+blocks of 8 bytes in a round	1	before	entries	4.00
+blocks of 16 bytes in a round	1	before	entries	13.00
+blocks of 48 bytes in a round	1	before	entries	4.00
+blocks of 104 bytes in a round	1	before	entries	27.00
+blocks of 128 bytes in a round	1	before	entries	5.00
+blocks of 8 bytes in a round	1	opcode	entries	4.00
+blocks of 16 bytes in a round	1	opcode	entries	13.00
+blocks of 48 bytes in a round	1	opcode	entries	4.00
+blocks of 104 bytes in a round	1	opcode	entries	27.00
+blocks of 128 bytes in a round	1	opcode	entries	5.00
+blocks of 48 bytes in a round	1	opcode+inside	entries	4.00
+blocks of 104 bytes in a round	1	opcode+inside	entries	27.00
+blocks of 128 bytes in a round	1	opcode+inside	entries	5.00
+blocks of 16 bytes in a round	1	before	generator	1.00
+blocks of 24 bytes in a round	1	before	generator	1.00
+blocks of 104 bytes in a round	1	before	generator	1.00
+blocks of 16 bytes in a round	1	opcode	generator	1.00
+blocks of 24 bytes in a round	1	opcode	generator	1.00
+blocks of 104 bytes in a round	1	opcode	generator	1.00
+blocks of 24 bytes in a round	1	opcode+inside	generator	1.00
+blocks of 104 bytes in a round	1	opcode+inside	generator	1.00
+blocks of 16 bytes in a round	1	before	argumentsStrict	1.00
+blocks of 32 bytes in a round	1	before	argumentsStrict	1.00
+blocks of 48 bytes in a round	1	before	argumentsStrict	1.00
+blocks of 104 bytes in a round	1	before	argumentsStrict	1.00
+blocks of 16 bytes in a round	1	opcode	argumentsStrict	1.00
+blocks of 32 bytes in a round	1	opcode	argumentsStrict	1.00
+blocks of 48 bytes in a round	1	opcode	argumentsStrict	1.00
+blocks of 104 bytes in a round	1	opcode	argumentsStrict	1.00
+blocks of 16 bytes in a round	1	opcode+inside	argumentsStrict	1.00
+blocks of 32 bytes in a round	1	opcode+inside	argumentsStrict	1.00
+blocks of 48 bytes in a round	1	opcode+inside	argumentsStrict	1.00
+blocks of 104 bytes in a round	1	opcode+inside	argumentsStrict	1.00
+blocks of 16 bytes in a round	1	before	argumentsSloppy	1.00
+blocks of 24 bytes in a round	1	before	argumentsSloppy	1.00
+blocks of 40 bytes in a round	1	before	argumentsSloppy	1.00
+blocks of 48 bytes in a round	1	before	argumentsSloppy	1.00
+blocks of 64 bytes in a round	1	before	argumentsSloppy	1.00
+blocks of 128 bytes in a round	1	before	argumentsSloppy	1.00
+blocks of 136 bytes in a round	1	before	argumentsSloppy	1.00
+blocks of 16 bytes in a round	1	opcode	argumentsSloppy	1.00
+blocks of 24 bytes in a round	1	opcode	argumentsSloppy	1.00
+blocks of 40 bytes in a round	1	opcode	argumentsSloppy	1.00
+blocks of 48 bytes in a round	1	opcode	argumentsSloppy	1.00
+blocks of 64 bytes in a round	1	opcode	argumentsSloppy	1.00
+blocks of 128 bytes in a round	1	opcode	argumentsSloppy	1.00
+blocks of 136 bytes in a round	1	opcode	argumentsSloppy	1.00
+blocks of 16 bytes in a round	1	opcode+inside	argumentsSloppy	1.00
+blocks of 24 bytes in a round	1	opcode+inside	argumentsSloppy	1.00
+blocks of 40 bytes in a round	1	opcode+inside	argumentsSloppy	1.00
+blocks of 48 bytes in a round	1	opcode+inside	argumentsSloppy	1.00
+blocks of 64 bytes in a round	1	opcode+inside	argumentsSloppy	1.00
+blocks of 128 bytes in a round	1	opcode+inside	argumentsSloppy	1.00
+blocks of 136 bytes in a round	1	opcode+inside	argumentsSloppy	1.00
+blocks of 16 bytes in a round	1	before	closure	1.00
+blocks of 40 bytes in a round	1	before	closure	1.00
+blocks of 64 bytes in a round	1	before	closure	1.00
+blocks of 128 bytes in a round	1	before	closure	1.00
+blocks of 184 bytes in a round	1	before	closure	1.00
+blocks of 16 bytes in a round	1	opcode	closure	1.00
+blocks of 40 bytes in a round	1	opcode	closure	1.00
+blocks of 64 bytes in a round	1	opcode	closure	1.00
+blocks of 128 bytes in a round	1	opcode	closure	1.00
+blocks of 184 bytes in a round	1	opcode	closure	1.00
+blocks of 40 bytes in a round	1	opcode+inside	closure	1.00
+blocks of 64 bytes in a round	1	opcode+inside	closure	1.00
+blocks of 128 bytes in a round	1	opcode+inside	closure	1.00
+blocks of 184 bytes in a round	1	opcode+inside	closure	1.00
+blocks of 32 bytes in a round	1	before	point	1.00
+blocks of 104 bytes in a round	1	before	point	1.00
+blocks of 32 bytes in a round	1	opcode	point	1.00
+blocks of 104 bytes in a round	1	opcode	point	1.00
+blocks of 104 bytes in a round	1	opcode+inside	point	1.00
+blocks of 32 bytes in a round	1	before	five	1.00
+blocks of 64 bytes in a round	1	before	five	1.00
+blocks of 104 bytes in a round	1	before	five	1.00
+blocks of 32 bytes in a round	1	opcode	five	1.00
+blocks of 64 bytes in a round	1	opcode	five	1.00
+blocks of 104 bytes in a round	1	opcode	five	1.00
+blocks of 32 bytes in a round	1	opcode+inside	five	1.00
+blocks of 64 bytes in a round	1	opcode+inside	five	1.00
+blocks of 104 bytes in a round	1	opcode+inside	five	1.00
+blocks of 24 bytes in a round	1	before	fields	1.00
+blocks of 32 bytes in a round	1	before	fields	1.00
+blocks of 104 bytes in a round	1	before	fields	1.00
+blocks of 24 bytes in a round	1	opcode	fields	1.00
+blocks of 32 bytes in a round	1	opcode	fields	1.00
+blocks of 104 bytes in a round	1	opcode	fields	1.00
+blocks of 24 bytes in a round	1	opcode+inside	fields	1.00
+blocks of 32 bytes in a round	1	opcode+inside	fields	1.00
+blocks of 104 bytes in a round	1	opcode+inside	fields	1.00
+blocks of 24 bytes in a round	1	before	method	1.00
+blocks of 24 bytes in a round	1	opcode	method	1.00
+blocks of 24 bytes in a round	1	opcode+inside	method	1.00
