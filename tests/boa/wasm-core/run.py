@@ -6,19 +6,23 @@
 
 """`wasm/core/` of the web platform tests without the features that WebAssembly on Boa has off (issue #2092).
 
-    python3 tests/boa/wasm-core/run.py patch                    change the harness in this checkout
+    python3 tests/boa/wasm-core/run.py patch                    change the harness and two limits, before the build
     python3 tests/boa/wasm-core/run.py compare SM.log BOA.log   figures from two raw logs
     python3 tests/boa/wasm-core/run.py check-harness            try the change with `node`
 
 The harness that the tests share, `js/harness/async_index.js`, needs two features that are off, whatever a test
 is about: it makes a 64-bit table for every file, and the modules with which it checks results in script declare
 `anyref` and `eqref`, types of the garbage collection proposal. `patch` makes the table only where the engine can,
-and gives those checking modules `externref` in their place. Run both builds on the patched checkout:
+and gives those checking modules `externref` in their place.
+
+The harness also makes a module and an instance for every result that it checks, thousands for one file, all in
+one realm. Our limits of 1,000 instances in a realm and 1 GiB of compiled code end such a file early, so `patch`
+raises the two for the run (milestone 8, section 7). Run both builds on the patched checkout:
 
     ./mach test-wpt --log-raw sm.log wasm/core
     ./mach test-wpt --log-raw boa.log --pref dom_webassembly_boa_enabled=true wasm/core
 
-and then `git checkout tests/wpt/tests/wasm` to undo the change.
+with `--timeout-multiplier 30`, and then `git checkout tests/wpt/tests/wasm preck/js/src/boa/wasm` to undo the change.
 """
 
 import collections
@@ -79,13 +83,19 @@ TABLE64_IF_POSSIBLE = """    try {
 """
 BINARY = "function binary(bytes) {\n"
 
+LIMITS = os.path.join(ROOT, "preck", "js", "src", "boa", "wasm", "limits.rs")
+RAISED = (
+    ("const INSTANCES: usize = 1_000;\n", "const INSTANCES: usize = 1_000_000;\n"),
+    ("const PROCESS_CODE: usize = 1 << 30;\n", "const PROCESS_CODE: usize = 1 << 40;\n"),
+)
+
 # The directories of `core/` whose subject is a feature that is off.
 OFF = ("gc", "memory64")
 
 
-def replaced(text, old, new):
+def replaced(text, old, new, path=HARNESS):
     if text.count(old) != 1:
-        sys.exit(f"{HARNESS}: expected once, found {text.count(old)} times: {old!r}")
+        sys.exit(f"{path}: expected once, found {text.count(old)} times: {old!r}")
     return text.replace(old, new)
 
 
@@ -100,6 +110,12 @@ def patch():
         text = file.read()
     with open(HARNESS, "w") as file:
         file.write(patched(text))
+    with open(LIMITS) as file:
+        text = file.read()
+    for old, new in RAISED:
+        text = replaced(text, old, new, LIMITS)
+    with open(LIMITS, "w") as file:
+        file.write(text)
 
 
 # Every checking module of every test must be valid after the change; `node` decides.
