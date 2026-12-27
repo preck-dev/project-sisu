@@ -658,8 +658,9 @@ impl graphics::Compositor for Compositor {
         };
 
         surface.waiting = false;
-        // `Mailbox` is not everywhere (many Intel drivers have none): there the surface waits
-        // for the screen, as `settings` says.
+        // A surface without `Mailbox` waits for the screen, as `settings` says. With DirectX 12,
+        // which the program sets on Windows, wgpu always offers it, so this reaches every card;
+        // `ICED_PRESENT_MODE=vsync` is the way back.
         if HOLD.get().is_some()
             && settings::present_mode_from_env().is_none()
             && self.adapter.get().is_some_and(|adapter| {
@@ -670,6 +671,9 @@ impl graphics::Compositor for Compositor {
         {
             surface.present_mode = wgpu::PresentMode::Mailbox;
         }
+        // The first picture of a surface configured anew is not to be left out: there is none
+        // before it.
+        surface.held = None;
         raw.configure(
             &self.engine.device,
             &wgpu::SurfaceConfiguration {

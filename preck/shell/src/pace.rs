@@ -55,23 +55,91 @@ static DUE: Mutex<Option<Instant>> = Mutex::new(None);
 #[cfg(feature = "window")]
 const REST: Duration = Duration::from_millis(2);
 
+/// How often a redraw is asked for, at most, before it is given up: a window that is minimised or
+/// closed shows no picture.
+const REDRAW_ASKS: u32 = 10;
+
+/// The redraws that windows are owed after a picture was left out. One that is asked for may get
+/// lost (Windows drops it while the window is at its drawing), so it stays owed until the window
+/// shows a picture.
+#[cfg_attr(not(all(windows, feature = "window")), allow(dead_code))]
+pub(crate) struct Redraws(Vec<Owed>);
+
+struct Owed {
+    window: isize,
+    at: Instant,
+    asks: u32,
+}
+
+#[cfg_attr(not(all(windows, feature = "window")), allow(dead_code))]
+impl Redraws {
+    pub(crate) const fn new() -> Self {
+        Redraws(Vec::new())
+    }
+
+    /// `window` is to draw at `at`, whatever it was owed before.
+    pub(crate) fn owe(&mut self, window: isize, at: Instant) {
+        self.shown(window);
+        self.0.push(Owed {
+            window,
+            at,
+            asks: REDRAW_ASKS,
+        });
+    }
+
+    /// `window` has shown a picture: it is owed nothing.
+    pub(crate) fn shown(&mut self, window: isize) {
+        self.0.retain(|owed| owed.window != window);
+    }
+
+    /// The windows to ask for a redraw at `now`. Each is asked again after `again`, unless it
+    /// shows a picture before that.
+    pub(crate) fn due(&mut self, now: Instant, again: Duration) -> Vec<isize> {
+        let mut due = Vec::new();
+        self.0.retain_mut(|owed| {
+            if owed.at > now {
+                return true;
+            }
+            due.push(owed.window);
+            owed.at = now + again;
+            owed.asks -= 1;
+            owed.asks > 0
+        });
+        due
+    }
+
+    /// When the next redraw is to be asked for.
+    pub(crate) fn next(&self) -> Option<Instant> {
+        self.0.iter().map(|owed| owed.at).min()
+    }
+}
+
 /// Whether a window's picture that is ready now is to be shown, where showing one does not wait
 /// for the screen (issue #2152): no more are handed over than the screen shows. One that is too
 /// early is left out, and the window is asked to draw again when it is due. Waiting here for that
 /// long would hold up the input and the pictures behind it. `due` is the window's own.
 #[cfg(feature = "window")]
 pub fn take_picture(due: &mut Option<Instant>, window: isize) -> bool {
-    let wait = held_back(due, Instant::now(), heard_rate());
+    let now = Instant::now();
+    let wait = held_back(due, now, heard_rate());
     if let Ok(mut last) = DUE.lock() {
         *last = *due;
     }
     if wait.is_zero() {
+        crate::screen::shown(window);
         return true;
     }
     // A moment's rest, so that a window that asks for picture after picture does not spin.
     std::thread::sleep(wait.min(REST));
-    crate::screen::draw_again(window, wait);
+    // Counted from before the rest, which is a part of the wait.
+    crate::screen::draw_again(window, now + wait);
     false
+}
+
+/// How long after a redraw was asked for it is asked for again: a picture of the screen.
+#[cfg(all(windows, feature = "window"))]
+pub(crate) fn redraw_again_after() -> Duration {
+    period(heard_rate())
 }
 
 /// Whether a picture that is drawn now will be left out, so that the report of `--check-smooth`
@@ -461,6 +529,44 @@ mod tests {
         assert!(wait > Duration::from_millis(15), "{wait:?}");
         // The one that was left out is not counted: it is shown when the window draws again.
         assert_eq!(held_back(&mut due, now + wait, Some(60.0)), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_redraw_that_got_lost_is_asked_for_again_until_it_is_given_up() {
+        let (start, again) = (Instant::now(), Duration::from_millis(16));
+        let mut redraws = Redraws::new();
+        redraws.owe(1, start + again);
+        assert_eq!(redraws.due(start, again), Vec::<isize>::new());
+        for ask in 1..=REDRAW_ASKS {
+            assert_eq!(redraws.next(), Some(start + again * ask));
+            assert_eq!(redraws.due(start + again * ask, again), vec![1], "{ask}");
+        }
+        assert_eq!(redraws.next(), None);
+    }
+
+    #[test]
+    fn the_newer_time_of_a_redraw_replaces_the_older() {
+        let (start, again) = (Instant::now(), Duration::from_millis(16));
+        let mut redraws = Redraws::new();
+        // Also one that is overdue: it would come right behind the picture just shown.
+        redraws.owe(1, start);
+        redraws.owe(1, start + again);
+        assert_eq!(redraws.due(start, again), Vec::<isize>::new());
+        assert_eq!(redraws.next(), Some(start + again));
+        redraws.owe(1, start);
+        assert_eq!(redraws.due(start, again), vec![1]);
+    }
+
+    #[test]
+    fn a_window_that_has_shown_a_picture_is_owed_no_redraw() {
+        let (start, again) = (Instant::now(), Duration::from_millis(16));
+        let mut redraws = Redraws::new();
+        redraws.owe(1, start);
+        redraws.owe(2, start);
+        redraws.shown(1);
+        assert_eq!(redraws.due(start, again), vec![2]);
+        redraws.shown(2);
+        assert_eq!(redraws.next(), None);
     }
 
     #[test]
