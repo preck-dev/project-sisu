@@ -1717,7 +1717,7 @@ fn check_8_a_redirect_to_another_site_is_told_to_the_constellation_and_not_to_th
         assert_eq!(redirect.response.url, url(page));
         assert_eq!(redirect.response.location_url, Some(Ok(bank.clone())));
         assert_eq!(redirect.response.status_code, status);
-        assert_eq!(redirect.url_list, [url(page), url(page)]);
+        assert_eq!(redirect.url_list, [url(page)]);
         let mut headers: Vec<&str> = redirect
             .response
             .headers

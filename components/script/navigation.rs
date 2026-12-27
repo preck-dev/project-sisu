@@ -170,8 +170,9 @@ pub(crate) struct InProgressLoad {
     /// The [`LoadData`] associated with this load.
     #[no_trace]
     pub(crate) load_data: LoadData,
-    /// A list of URL to keep track of all the redirects that have happened during
-    /// this load.
+    /// The addresses that have answered this load with a redirect, in order: empty until the
+    /// first one. The fetch that follows a redirect adds its `Location` itself, so an address
+    /// here twice is one redirect too many.
     #[no_trace]
     pub(crate) url_list: Vec<UrlWithBlobClaim>,
     #[no_trace]
@@ -199,8 +200,6 @@ impl InProgressLoad {
         new_pipeline_info: NewPipelineInfo,
         webview_state: Rc<WebViewState>,
     ) -> InProgressLoad {
-        let url = new_pipeline_info.load_data.url.clone();
-
         InProgressLoad {
             pipeline_id: new_pipeline_info.new_pipeline_id,
             browsing_context_id: new_pipeline_info.browsing_context_id,
@@ -213,7 +212,7 @@ impl InProgressLoad {
             webview_hidden: new_pipeline_info.webview_hidden,
             navigation_start: CrossProcessInstant::now(),
             load_data: new_pipeline_info.load_data,
-            url_list: vec![UrlWithBlobClaim::from_url_without_having_claimed_blob(url)],
+            url_list: Vec::new(),
             user_content_manager_id: new_pipeline_info.user_content_manager_id,
             target_snapshot_params: new_pipeline_info.target_snapshot_params,
             frame_name: new_pipeline_info.frame_name,
