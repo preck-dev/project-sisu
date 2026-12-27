@@ -7,8 +7,8 @@
 //! What a page may make WebAssembly take (`docs/design/boa-swap/milestone-8.md`, section 7).
 //! The numbers are fixed until a content process has a memory budget of its own.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use wasmtime::ResourceLimiter;
 
@@ -82,11 +82,22 @@ pub fn in_use() -> (usize, usize) {
     )
 }
 
+/// The limits that [`met`] has written.
+static WRITTEN: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+
 /// Writes to the log that a page met one of the limits, so that a run over real sites finds
 /// every one, also where the page catches the `RangeError` or only sees -1 from `memory.grow`
 /// (issue #2120). `what` names the limit, never anything of the page.
-pub(super) fn met(what: &str) {
-    log::warn!("WebAssembly limit: {what}");
+///
+/// An error, because a content process of a release build logs nothing below that. Each limit
+/// is written once per process: a page can meet one in a loop, and every line is also a
+/// message to the constellation.
+pub(super) fn met(what: &'static str) {
+    let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if !written.contains(&what) {
+        written.push(what);
+        log::error!("WebAssembly limit: {what}");
+    }
 }
 
 /// Adds `more` to `used` if the sum stays within `limit`.

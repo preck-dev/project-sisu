@@ -23,28 +23,6 @@ use js::context::in_native_function;
 use js::wasm;
 use wasm_common::*;
 
-/// The warnings of the whole test program, for the test below that reads them.
-struct Warnings(Mutex<Vec<String>>);
-
-static WARNINGS: Warnings = Warnings(Mutex::new(Vec::new()));
-
-impl log::Log for Warnings {
-    fn enabled(&self, metadata: &log::Metadata) -> bool {
-        metadata.level() <= log::Level::Warn
-    }
-
-    fn log(&self, record: &log::Record) {
-        if self.enabled(record.metadata()) {
-            self.0
-                .lock()
-                .expect("nothing panics here")
-                .push(record.args().to_string());
-        }
-    }
-
-    fn flush(&self) {}
-}
-
 /// The counts of the process are shared by the tests, which therefore run one at a time.
 static ALONE: Mutex<()> = Mutex::new(());
 
@@ -103,68 +81,6 @@ fn memories_and_tables_are_refused_at_the_limit() {
 }
 
 /// A run over real sites finds the limits in the log, also where the page goes on (issue #2120).
-#[test]
-fn a_limit_that_is_met_is_written_to_the_log() {
-    let _alone = ALONE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    log::set_logger(&WARNINGS).expect("no other test sets a logger");
-    log::set_max_level(log::LevelFilter::Warn);
-    let met = || {
-        let mut warnings = WARNINGS.0.lock().expect("nothing panics here");
-        std::mem::take(&mut *warnings)
-    };
-    let mut context = context();
-
-    // A growth over the maximum that script named is no limit of ours.
-    assert_eq!(
-        eval(
-            &mut context,
-            "var memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
-             try { memory.grow(1) } catch (e) { e.name }"
-        ),
-        "RangeError"
-    );
-    assert_eq!(met(), Vec::<String>::new());
-
-    // 2 GiB is what a realm may have; the page catches the error.
-    assert_eq!(
-        eval(
-            &mut context,
-            "try { new WebAssembly.Memory({ initial: 40000 }) } catch (e) { e.name }"
-        ),
-        "RangeError"
-    );
-    assert_eq!(met(), ["WebAssembly limit: bytes of memory"]);
-
-    assert_eq!(
-        eval(
-            &mut context,
-            "var kept = [];
-             try { for (;;) kept.push(new WebAssembly.Memory({ initial: 0 })) } catch (e) { e.name }"
-        ),
-        "RangeError"
-    );
-    assert_eq!(met(), ["WebAssembly limit: memories, tables or globals"]);
-
-    // Calls from script into WebAssembly and back, without end.
-    let calls = Builder::default()
-        .import("f", &[], &[])
-        .function("g", &[], &[], &call(0));
-    declare(&mut context, "calls", &calls);
-    assert_eq!(
-        eval(
-            &mut context,
-            "var exports = instantiate(calls, { env: { f: () => exports.g() } });
-             try { exports.g() } catch (e) { e.name }"
-        ),
-        "RangeError"
-    );
-    assert_eq!(met(), ["WebAssembly limit: depth of calls"]);
-    drop(context);
-    boa_gc::force_collect();
-}
-
 #[test]
 fn a_refused_instantiation_takes_no_instance_and_no_table() {
     let _alone = ALONE

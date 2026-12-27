@@ -183,8 +183,6 @@ def visit(engine: str, position: int, url: str, folder: Path, number: int, follo
     """One visit of one site in one engine. Every step that fails is written down. `follow` is the
     path of the link to press, where the page has it."""
     os.environ["SERVOSHELL"] = os.environ[f"SERVOSHELL_{engine.upper()}"]
-    # Without it the log has errors only. A limit of WebAssembly that a page meets is a warning (issue #2120).
-    os.environ.setdefault("RUST_LOG", "error,preck_js::boa::wasm=warn")
     notes: dict = {"asked": url, "steps": {}}
     steps = notes["steps"]
     scratch = tempfile.mkdtemp(prefix="visit-")
@@ -311,7 +309,7 @@ def messages(log: Path) -> dict[str, bool]:
     found: dict[str, bool] = {}
     for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
         if line.startswith("[") or line.startswith("preck-"):
-            if " ERROR " not in line and "panicked" not in line and "WebAssembly limit: " not in line:
+            if " ERROR " not in line and "panicked" not in line:
                 continue
         line = re.sub(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z ", "", line)
         line, copy = re.subn(r"^\[ERROR servoshell::desktop::headless_window\] ", "", line)
