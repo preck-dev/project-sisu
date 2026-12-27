@@ -20,6 +20,12 @@ step build ./mach build -d
 step wpt ./mach test-wpt -d "$TEST"
 step clippy ./mach clippy -p servo-pixels -p servo-script
 
+if [ "$status" != 0 ]; then
+    echo "- mutants: not run" >>"$R"
+    cat "$R"
+    exit 1
+fi
+
 cp components/pixels/conic.rs /tmp/conic.rs.keep
 mutant() {
     sed -i "$1" components/pixels/conic.rs
