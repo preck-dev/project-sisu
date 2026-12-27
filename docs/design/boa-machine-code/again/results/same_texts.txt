@@ -1,0 +1,6 @@
+The human check at position 57, two visits:
+1033 and 1003 functions of 40 characters or more; the same text: 1 (0.0% of the characters)
+
+recaptcha__en.js, the recording of 23 December and the public address on 27 December:
+2764 and 2748 functions of 40 characters or more; the same text: 21 (0.2% of the characters)
+2748 and 2764 functions of 40 characters or more; the same text: 21 (0.2% of the characters)
