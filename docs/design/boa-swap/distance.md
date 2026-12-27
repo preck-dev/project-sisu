@@ -253,15 +253,17 @@ So about 2 to 5 times; position 42, with the shortest pauses, differs. All of Sp
 
 27 December 2026, the two Linux and the two Windows builds measured above, on GitHub's machines. The site is live, and it was met in two states.
 
-**When it happens.** It goes with the state of the page, not with the machine's system: in the heavier state Boa collects about 140 to 180 times in a visit, in the lighter one 26 or 27 times. Ten visits with each build in each state, medians of a visit's ten presses:
+**When it happens.** It goes with the state of the page, not with the machine's system: in the heavier state Boa collects about 140 to 180 times in a visit, in the lighter one 26 or 27 times. Linux met both states, Windows the heavier one. Ten visits with each build in each state, medians of a visit's ten presses:
 
 | State, system, processes | Menu, SpiderMonkey | Menu, Boa | Boa's collections in a visit |
 | --- | ---: | ---: | ---: |
 | heavier, Windows, one ([run](https://github.com/preck-dev/project-sisu/actions/runs/52013901513)) | 136 ms | 1,325 ms | 158 |
 | heavier, Windows, content processes (same run) | 189 ms | 1,383 ms | 150 |
+| heavier, Linux, one ([run](https://github.com/preck-dev/project-sisu/actions/runs/52017642655), first machine) | 94 ms | 585 ms | 143 |
+| heavier, Linux, one (same run, second machine) | 81 ms | 493 ms | 160 |
 | lighter, Linux, one ([run](https://github.com/preck-dev/project-sisu/actions/runs/52011441106)) | 62 ms | 62 ms | 26 |
 
-In the heavier state on Windows, a step of the wheel also took longer on Boa (about 207 ms against 84 and 91), and a tab did not (about the same). Linux met the heavier state too, with fewer visits: the menu took about 390 to 450 ms on Boa and 60 to 70 ms on SpiderMonkey.
+In the heavier state on Windows, a step of the wheel also took longer on Boa (about 207 ms against 84 and 91), and a tab much less so (97 to 99 ms against 82 and 96). The slower change of tab on Linux (1.7 times, with content processes) was not measured again.
 
 **Where the time goes.** Three profiled visits with each build on Linux in the heavier state ([run](https://github.com/preck-dev/project-sisu/actions/runs/52029319995)), all script threads of a visit, seconds of processor time, means. `perf` gets no stacks out of these builds, so a sample counts by the function it was in; the whole visit is counted, not the presses alone.
 
@@ -276,7 +278,7 @@ In the heavier state on Windows, a step of the wheel also took longer on Boa (ab
 | the rest | 1.3 | 1.5 |
 | **all** | **7.7** | **19.0** |
 
-The menu is pressed at the end of a visit. In the six seconds before the last one of each visit, Boa's script threads were busy 88 to 113% of every second (more than 100%: more than one thread); SpiderMonkey's were mostly below half. Boa's collections themselves, timed in the same visits, stopped the page for 7.1 to 7.6 s in all, the longest for 280 to 340 ms (under the profiler; without it 5.3 to 6.6 s in other visits). So a mended collector alone would not close the gap: without all of its samples Boa would still use about twice SpiderMonkey's processor time.
+The menu is pressed at the end of a visit. In the five seconds before the last one of each visit, Boa's script threads were busy 88 to 113% of every second (more than 100%: more than one thread); SpiderMonkey's were mostly below half. Boa's collections themselves, timed in the plain Linux visits of the heavier state above, stopped the page for 5.9 to 7.4 s in all, the longest of a visit for 260 to 340 ms. So a mended collector alone would not close the gap: without all of its samples Boa would still use about twice SpiderMonkey's processor time.
 
 Not measured: a profile on Windows, a profile of the wheel, and which code asks for the memory.
 
