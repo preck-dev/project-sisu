@@ -40,6 +40,7 @@ fn script() -> Script {
         ONE.to_string(),
         TWO.to_string(),
         Some(PathBuf::from("out/shot.png")),
+        false,
     )
 }
 
@@ -610,7 +611,7 @@ fn a_key_that_does_not_move_the_keyboard_to_the_right_control_fails() {
 
 #[test]
 fn without_a_screenshot_the_tour_still_checks_the_keys() {
-    let mut script = Script::check(ONE.to_string(), TWO.to_string(), None);
+    let mut script = Script::check(ONE.to_string(), TWO.to_string(), None, false);
     let mut redraws = to_the_tour(&mut script);
     let both = page(TWO, "Page two 0.7", true, 7, 20);
     let mut focus = Focus::Page;
@@ -655,6 +656,45 @@ fn a_page_that_is_still_loading_is_waited_for() {
     let mut script = script();
     let loading = page(ONE, "Page one", false, 0, 2);
     assert_eq!(ask(&mut script, &loading, 1, 0), None);
+}
+
+/// Issue #2119: on Boa the first page has to have compiled and run a module.
+#[test]
+fn a_first_page_that_compiled_no_module_fails() {
+    let first_load = |title: &str| {
+        let mut script = script();
+        script.wasm = true;
+        ask(&mut script, &page(ONE, title, true, 1, 3), 1, 1)
+    };
+    assert_eq!(first_load("Page one 0.1"), None);
+    assert_eq!(
+        first_load("Page one 0.1, WebAssembly ran"),
+        Some(Action::TypeAddress(TWO.to_string()))
+    );
+    match first_load("Page one 0.1, no WebAssembly: RangeError: no compiler") {
+        Some(Action::Finish(Err(message))) => assert!(message.contains("no compiler"), "{message}"),
+        other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+/// Only the build on Boa has a module to compile; SpiderMonkey's first page is the file as it is.
+#[test]
+fn only_the_first_page_on_boa_compiles_a_module() {
+    assert_eq!(page_one(false), PAGE_ONE);
+    let boa = page_one(true);
+    assert!(boa.starts_with(PAGE_ONE));
+    assert!(boa.contains("new WebAssembly.Module(bytes)"));
+    assert!(boa.contains(WASM_RAN));
+}
+
+/// A release on Boa has `WebAssembly` only under the lockdown (issues #2119 and #2131).
+#[test]
+fn a_release_compiles_a_module_only_under_the_lockdown() {
+    assert!(compiles_wasm(true, false, false));
+    assert!(compiles_wasm(true, false, true));
+    assert!(!compiles_wasm(true, true, false));
+    assert!(compiles_wasm(true, true, true));
+    assert!(!compiles_wasm(false, false, true));
 }
 
 #[test]
