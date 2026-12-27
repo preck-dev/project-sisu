@@ -42,8 +42,10 @@ function Invoke-Check([string[]]$Arguments) {
 
 $locked = @('--multiprocess', '--sandbox', '--check')
 $ways = @(@('--check'), $locked)
-# The ways in which --check compiles a module.
-$compiling = if ($Release) { , $locked } else { $ways }
+# The ways in which --check compiles a module. The comma keeps one way an array of ways; it is
+# assigned directly, as the output of an `if` would be unrolled into the single arguments.
+$compiling = $ways
+if ($Release) { $compiling = , $locked }
 foreach ($way in $ways) {
   $result = Invoke-Check $way
   if ($result.Code -ne 0) { throw "preck-shell $way failed in the collected copy (exit code $($result.Code))" }
