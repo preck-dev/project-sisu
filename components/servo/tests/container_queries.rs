@@ -248,6 +248,52 @@ fn test_sibling_containers_that_size_each_other() {
     });
 }
 
+/// Without the pref, `@container` and `container` are unknown, also to `CSS.supports`
+/// and in a serialised sheet. With it, a list of conditions with a range is kept.
+fn what_the_parser_knows(pref: bool, wanted: &str) {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.layout_css_container_queries_enabled = pref;
+        builder.preferences(preferences)
+    });
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let page = "data:text/html,<!DOCTYPE html><style>\
+        @container card (200px <= width < 400px), (width > 900px) { p { color: red } }\
+        p { container: a / inline-size }</style>";
+    let webview: WebView =
+        WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(Url::parse(page).unwrap())
+            .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    let got = evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "(() => {\
+            const rules = [...document.styleSheets[0].cssRules];\
+            return [CSS.supports('container', 'a / inline-size'),\
+                CSS.supports('container-name', 'a'), CSS.supports('at-rule(@container)'),\
+                rules.length, ...rules.map(rule => rule.conditionText ?? rule.cssText)].join('|');\
+        })()",
+    );
+    assert_eq!(got, Ok(JSValue::String(wanted.into())));
+}
+
+#[test]
+fn test_the_parser_without_the_pref() {
+    what_the_parser_knows(false, "false|false|false|1|p { }");
+}
+
+#[test]
+fn test_the_parser_with_the_pref() {
+    what_the_parser_knows(
+        true,
+        "true|true|true|2|card (200px <= width < 400px), (width > 900px)|\
+         p { container: a / inline-size; }",
+    );
+}
+
 /// The CSSOM of a `@container` rule.
 #[test]
 fn test_the_rule_as_script_sees_it() {
