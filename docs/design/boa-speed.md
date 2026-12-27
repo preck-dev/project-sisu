@@ -1232,18 +1232,18 @@ An element of a page has most of its methods and accessors two to five prototype
 | 64, first | 10,000 | 0.0% | 100.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
 | 64, second | 2,000 | 0.0% | 10.3% | 10.9% | 29.0% | 49.7% | 0.2% | 0.0% |
 
-**The cache.** Each object between the one that is read and the one that has the member gets a shape of its own with a note. When such a shape is replaced (a property is added or removed, a data property becomes an accessor, the prototype changes), a count of the thread goes up. An entry keeps the object that has the member and the count, so a hit does not walk the prototypes. A hit also compares the object's internal methods, and no entry is made if an object on the way finds names by other means than its shape, as a proxy or a typed array does.
+**The cache.** Each object between the one that is read and the one that has the member gets a shape of its own with a note. When such a shape is replaced (a property is added or removed, a data property becomes an accessor, the prototype changes), a count of the thread goes up. An entry keeps the object that has the member and the count, so a hit does not walk the prototypes. A hit also compares the object's internal methods, and no entry is made if an object on the way finds names by other means than its shape, as a proxy does, or a typed array for a name like `NaN`.
 
-**The sites.** `servoshell`, release builds of `dev` without a window, on the fork before the change (`73e486c6`) and with it (`330d9b78`), visited in turns on one Linux machine. Processor time of the script thread, in seconds, median; for positions 57 and 64, a check for a human, of its first busy stretch. Two series, one after the other, with the same two builds:
+**The sites.** `servoshell`, release builds of `dev` without a window, on the fork before the change (`73e486c6`) and with it (`330d9b78`), visited in turns on one Linux machine. Processor time of the script thread, in seconds, median; for positions 57 and 64, a check for a human, of its first busy stretch. Two series, one after the other, with the same two builds; the changes are from the medians before rounding:
 
 | Position | 5 visits: before | after | change | 10 visits: before | after | change |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 26 | 18.3 | 17.3 | -5.5% | 18.6 | 19.1 | +2.7% |
-| 57 | 25.8 | 24.6 | -4.7% | 26.2 | 26.1 | -0.4% |
+| 26 | 18.3 | 17.3 | -5.5% | 18.6 | 19.1 | +2.1% |
+| 57 | 25.8 | 24.6 | -4.7% | 26.2 | 26.1 | -0.6% |
 | 64 | 25.0 | 24.4 | -2.4% | 25.8 | 25.4 | -1.6% |
 | 89 | 32.1 | 33.0 | +2.8% | 32.8 | 33.1 | +0.9% |
 
-**The first series looked like a gain on two sites, and the second does not repeat it.** Visits of one build differ by more than 3%, so read a single series of five with care. These times cannot show or rule out a gain of 1%. Instructions were not counted, and the 14 scripts, which have no DOM, were not run with this form. The visits are in [`further-up-visits.tsv`](../measurements/boa-speed/further-up-visits.tsv).
+**The first series looked like a gain on two sites, and the second does not repeat it.** Visits of one build differ by more than 3%, so read a single series of five with care. These times alone cannot show or rule out a gain of 1%, but the count above says more. On 26 about 42,500 of the counted reads are two or more prototypes up, in about 18 s of script time. Even if the cache saved 1 µs on each (assumed, not measured), that is 0.04 s, or 0.2%; on 57 and 64 the reads are far fewer. **So reads of DOM members cannot bring 1% here.** The count has limits: one load of each site, and no writes, no `o[key]` and no plain objects. Instructions were not counted, and the 14 scripts, which have no DOM, were not run with this form. The visits are in [`further-up-visits.tsv`](../measurements/boa-speed/further-up-visits.tsv).
 
 **Correctness.** With `preck-0.22` at `b66d35d5` merged in (`e42dfaef`), the tests of `boa_engine` and `boa_gc` pass and Clippy of `boa_engine` is clean. Test262 with `-O`, run before that merge and the last check on the way (`65996ee6` against `4531a822`), gave the same counts with and without the change: 44,973 passed, 7,128 failed, no panic. There are no tests with objects of the DOM, since the change is not in the browser.
 
