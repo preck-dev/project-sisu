@@ -2004,7 +2004,7 @@ impl Painter {
         self.remove_fonts_of_ended_processes();
     }
 
-    fn remove_fonts_of_ended_processes(&mut self) {
+    pub(crate) fn remove_fonts_of_ended_processes(&mut self) {
         let webviews = &self.webview_renderers;
         let ended = self.fonts.take_ended(|pipeline| {
             webviews
@@ -2060,12 +2060,16 @@ impl Painter {
 
     pub(crate) fn remove_webview(&mut self, webview_id: WebViewId) {
         if self.take_webview(webview_id).is_none() {
-            warn!("Tried removing unknown WebView: {webview_id:?}");
+            return warn!("Tried removing unknown WebView: {webview_id:?}");
         }
+        // A process may have ended while its page was still in this `WebView`.
+        self.remove_fonts_of_ended_processes();
     }
 
     /// Takes a `WebView` out of this painter, with what this painter holds of its pages alone.
-    /// Screenshots of it that were asked for fail.
+    /// Screenshots of it that were asked for fail. The caller then removes the fonts of ended
+    /// processes ([`Painter::remove_fonts_of_ended_processes`]), once a painter that it makes
+    /// for the `WebView` has copied them.
     pub(crate) fn take_webview(&mut self, webview_id: WebViewId) -> Option<TakenWebView> {
         self.screenshot_taker
             .fail_requests_for_removed_webview(webview_id);
@@ -2085,7 +2089,6 @@ impl Painter {
         self.send_transaction(transaction);
 
         self.send_root_pipeline_display_list();
-        self.remove_fonts_of_ended_processes();
         Some(TakenWebView {
             renderer,
             display_lists,

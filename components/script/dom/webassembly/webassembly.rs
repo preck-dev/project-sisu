@@ -8,6 +8,7 @@ use js::context::JSContext;
 use js::conversions::ToJSValConvertible;
 use js::jsapi::JSObject;
 use js::jsval::UndefinedValue;
+use js::rust::MutableHandleObject;
 use js::{rooted, wasm};
 use script_bindings::buffer_source::get_buffer_source_copy;
 use script_bindings::reflector::DomObject;
@@ -19,6 +20,7 @@ use crate::dom::bindings::codegen::UnionTypes::ArrayBufferViewOrArrayBuffer;
 use crate::dom::bindings::error::{Error, Fallible};
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::Dom;
+use crate::dom::exception::Exception;
 use crate::dom::global::Global;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::instance::Instance;
@@ -27,6 +29,7 @@ use crate::dom::module::{self, Module};
 use crate::dom::promise::{Promise, RootedPromise};
 use crate::dom::streaming::{self, Wanted};
 use crate::dom::table::Table;
+use crate::dom::tag::Tag;
 
 /// <https://webassembly.github.io/spec/js-api/#webassembly-namespace>
 pub(crate) struct WebAssembly;
@@ -52,13 +55,30 @@ fn wrap_export(cx: &mut JSContext, kind: wasm::Kind, handle: *mut JSObject) -> *
             .reflector()
             .get_jsobject()
             .get(),
-        wasm::Kind::Function | wasm::Kind::Tag => unreachable!("not made by the interfaces"),
+        wasm::Kind::Tag => Tag::new(cx, &global, None, handle.get())
+            .reflector()
+            .get_jsobject()
+            .get(),
+        wasm::Kind::Function => unreachable!("not made by the interfaces"),
     }
+}
+
+/// The `Exception` that `js::wasm` asks for, for one that left Wasm. Null, with the error
+/// pending, if it cannot be bound.
+fn wrap_exception(cx: &mut JSContext, handle: *mut JSObject) -> *mut JSObject {
+    rooted!(&in(cx) let handle = handle);
+    let global = {
+        let mut realm = js::realm::CurrentRealm::assert(cx);
+        GlobalScope::from_current_realm(&mut realm)
+    };
+    Exception::new(cx, &global, None, handle.get()).map_or(std::ptr::null_mut(), |exception| {
+        exception.reflector().get_jsobject().get()
+    })
 }
 
 /// Tells `js::wasm` how to make the objects of exports, before a module is instantiated.
 pub(crate) fn set_up() {
-    wasm::set_wrapper(wrap_export);
+    wasm::set_wrapper(wrap_export, wrap_exception);
 }
 
 /// The promise of an instance of the module that `slot` holds once `compiled` is resolved.
@@ -107,6 +127,17 @@ fn instantiated_source(
 }
 
 impl WebAssemblyMethods<crate::DomTypeHolder> for WebAssembly {
+    /// <https://webassembly.github.io/spec/js-api/#dom-webassembly-jstag>
+    fn GetJSTag(
+        cx: &mut JSContext,
+        _: &GlobalScope,
+        mut rval: MutableHandleObject,
+    ) -> Fallible<()> {
+        set_up();
+        rval.set(wasm::js_tag(cx).map_err(|()| Error::JSFailed)?);
+        Ok(())
+    }
+
     /// <https://webassembly.github.io/spec/js-api/#dom-webassembly-validate>
     fn Validate(_: &GlobalScope, bytes: ArrayBufferViewOrArrayBuffer) -> bool {
         wasm::validate(&get_buffer_source_copy((&bytes).into()))

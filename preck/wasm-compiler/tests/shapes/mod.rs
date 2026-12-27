@@ -181,6 +181,7 @@ const GLOBALS: u8 = 6;
 const ELEMENTS: u8 = 9;
 const CODE: u8 = 10;
 const DATA: u8 = 11;
+const TAGS: u8 = 13;
 
 /// A function type that takes and gives half of `values` each. The first parameters are `i64`
 /// by the bits of `variant`, so that two variants are two types.
@@ -509,6 +510,61 @@ fn references_at_ref_func(count: usize, times: usize) -> Vec<u8> {
     unwritten_across(count, [0xd2, 0x00, DROP].repeat(times), &[declared])
 }
 
+/// A module of one tag of 1,000 values of the type `value` and one function, with the types
+/// `() -> ()` for the function and `() -> 1,000 values` for a block that catches.
+fn with_tag(value: u8, function: Vec<u8>) -> Vec<u8> {
+    let types = [
+        vec![0x60, 0, 0],
+        [vec![0x60], number(1_000), vec![value; 1_000], vec![0]].concat(),
+        [vec![0x60, 0], number(1_000), vec![value; 1_000]].concat(),
+    ];
+    module(&[
+        (TYPES, vector(&types)),
+        (FUNCTIONS, vector(&[vec![0x00]])),
+        (TAGS, vector(&[vec![0x00, 0x01]])),
+        (CODE, vector(&[[number(function.len()), function].concat()])),
+    ])
+}
+
+/// `tables` of `try_table` around a call, each with `clauses` of `catch` of a tag of 1,000
+/// values: every clause reads every value of the exception.
+fn catches(value: u8, tables: usize, clauses: usize) -> Vec<u8> {
+    // `try_table`, its `catch 0 0`, `call 0`, `end`.
+    let table = [
+        vec![0x1f, 0x40],
+        number(clauses),
+        [0x00, 0x00, 0x00].repeat(clauses),
+        vec![0x10, 0x00, END],
+    ]
+    .concat();
+    let body = [
+        // No locals, `block` of the type 2.
+        vec![0x00, 0x02, 0x02],
+        table.repeat(tables),
+        // `unreachable`, `end` of the block.
+        vec![0x00, END],
+        vec![DROP; 1_000],
+        vec![END],
+    ]
+    .concat();
+    with_tag(value, body)
+}
+
+/// `count` of `throw` of a tag of 1,000 `externref`, each in a block that may be left.
+fn throws(count: usize) -> Vec<u8> {
+    let throw = [
+        BLOCK.to_vec(),
+        // `i32.const 0`, `br_if 0`.
+        vec![0x41, 0x00, 0x0d, 0x00],
+        // `ref.null extern`.
+        [0xd0, 0x6f].repeat(1_000),
+        // `throw 0`, `end`.
+        vec![0x08, 0x00, END],
+    ]
+    .concat();
+    with_tag(0x6f, [vec![0x00], throw.repeat(count), vec![END]].concat())
+}
+
 /// `i32.load`.
 const LOAD: [u8; 3] = [0x28, 0x02, 0x00];
 /// `f64.convert_i32_s`, `i32.trunc_f64_s`.
@@ -517,7 +573,7 @@ const CONVERT: [u8; 2] = [0xb7, 0xaa];
 const COPY: [u8; 10] = [0x20, 0x00, 0x20, 0x00, 0x20, 0x00, 0xfc, 0x0a, 0x00, 0x00];
 
 /// The names of the shapes.
-pub const SHAPES: [&str; 63] = [
+pub const SHAPES: [&str; 67] = [
     "12 functions of 267 calls of 1,000 values",
     "24 functions of 267 calls of 1,000 values",
     "20,000 exported functions of one call of 100 values",
@@ -581,6 +637,10 @@ pub const SHAPES: [&str; 63] = [
     "1,000 externrefs never written across 12,500 calls",
     "1,000 externrefs alive at 40,000 of elem.drop",
     "1,000 externrefs alive at 27,000 of ref.func",
+    "2,000 catches of 1,000 externrefs in one try_table",
+    "2,000 try_tables that catch 1,000 externrefs",
+    "2,000 catches of 1,000 v128 in one try_table",
+    "1,000 throws of 1,000 externrefs",
 ];
 
 /// The module of this name. The limit of the JavaScript interface on one body is 7,654,321
@@ -663,6 +723,10 @@ pub fn shape(what: &str) -> Vec<u8> {
         },
         "1,000 externrefs alive at 40,000 of elem.drop" => references_at_elem_drop(1_000, 40_000),
         "1,000 externrefs alive at 27,000 of ref.func" => references_at_ref_func(1_000, 27_000),
+        "2,000 catches of 1,000 externrefs in one try_table" => catches(0x6f, 1, 2_000),
+        "2,000 try_tables that catch 1,000 externrefs" => catches(0x6f, 2_000, 1),
+        "2,000 catches of 1,000 v128 in one try_table" => catches(0x7b, 1, 2_000),
+        "1,000 throws of 1,000 externrefs" => throws(1_000),
         _ => panic!("no module {what}"),
     }
 }

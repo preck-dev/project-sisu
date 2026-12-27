@@ -4311,10 +4311,9 @@ impl ScriptThread {
 
         // What is not fetched (`about:blank`, `about:srcdoc`, `javascript:`) is parsed here and
         // now, and would skip its scripts for good in a document that was not fully active.
-        let is_fetched = !matches!(
-            incomplete.load_data.url.as_str(),
-            "about:blank" | "about:srcdoc"
-        ) && incomplete.load_data.js_eval_result.is_none() &&
+        let is_fetched = !incomplete.load_data.url.matches_about_blank() &&
+            incomplete.load_data.url.as_str() != "about:srcdoc" &&
+            incomplete.load_data.js_eval_result.is_none() &&
             !is_resubmission_notice;
         if is_fetched &&
             parent_is_fully_active == Some(false) &&
@@ -4934,7 +4933,8 @@ impl ScriptThread {
         // what is parsed here and now is that page's own content.
         let is_crash_page = incomplete.load_data.crash.is_some();
         if !is_crash_page &&
-            (url_str == "about:blank" || incomplete.load_data.js_eval_result.is_some())
+            (incomplete.load_data.url.matches_about_blank() ||
+                incomplete.load_data.js_eval_result.is_some())
         {
             let (source_origin, cookie_url) = preserved_origin_and_cookie_url().unzip();
             let source_origin = source_origin.or_else(origin_from_snapshot);
@@ -4980,6 +4980,9 @@ impl ScriptThread {
         // the address list that the request had come to.
         let redirect = incomplete.redirect.take();
         if let Some(redirect) = &redirect {
+            if let Some((_, context)) = self.incomplete_parser_contexts.0.borrow_mut().last_mut() {
+                context.note_redirect_from_another_site();
+            }
             incomplete.url_list = redirect
                 .url_list
                 .iter()
@@ -5092,7 +5095,6 @@ impl ScriptThread {
         }
     }
 
-    #[expect(clippy::redundant_clone, reason = "False positive")]
     fn handle_fetch_eof(
         &self,
         cx: &mut JSContext,
@@ -5113,11 +5115,16 @@ impl ScriptThread {
         if let Some(idx) = idx {
             let (_, context) = self.incomplete_parser_contexts.0.borrow_mut().remove(idx);
 
-            // we need to register an iframe entry to the performance timeline if present
+            // we need to register an iframe entry to the performance timeline if present.
+            // The page around a frame is told only of loads it started: not of one that a
+            // document of another origin in the frame began.
             if let Some(window_proxy) = context
                 .get_document()
                 .and_then(|document| document.browsing_context()) &&
-                let Some(frame_element) = window_proxy.frame_element()
+                let Some(frame_element) = window_proxy.frame_element() &&
+                context.source_origin().is_some_and(|source_origin| {
+                    source_origin.same_origin(&frame_element.owner_document().origin())
+                })
             {
                 let iframe_ctx = IframeContext::new(
                     frame_element
@@ -5128,6 +5135,12 @@ impl ScriptThread {
                 // submit_timing will only accept timing that is of type ResourceTimingType::Resource
                 let mut resource_timing = timing.clone();
                 resource_timing.timing_type = ResourceTimingType::Resource;
+                // The frame's own document has all the times of its answer; the page around
+                // it has not, when the timing allow check failed.
+                if !resource_timing.timing_check_passed {
+                    resource_timing.mark_timing_check_failed();
+                    resource_timing.clear_secure_connection_start();
+                }
                 submit_timing(
                     cx,
                     &frame_element.owner_global(),
@@ -5181,6 +5194,23 @@ impl ScriptThread {
             .try_code()
             .map(|code| code.as_u16())
             .unwrap_or(200);
+        // What the new document is told about its redirects.
+        if let Some((_, context)) = self
+            .incomplete_parser_contexts
+            .0
+            .borrow_mut()
+            .iter_mut()
+            .find(|(pipeline_id, _)| *pipeline_id == id)
+        {
+            context.note_redirect(
+                &metadata.final_url,
+                metadata
+                    .timing
+                    .as_ref()
+                    .and_then(|timing| timing.fetch_start),
+            );
+        }
+
         // Update the `url_list` of the incomplete load to track all redirects. This will be reflected
         // in the new `RequestBuilder` as well.
         incomplete_load

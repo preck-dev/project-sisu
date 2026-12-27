@@ -2773,6 +2773,13 @@ impl WebDriverHandler<ServoExtensionRoute> for Handler {
             WebDriverCommand::DeleteSession |
             WebDriverCommand::Extension(ServoExtensionCommand::Shutdown) |
             WebDriverCommand::Extension(ServoExtensionCommand::ResetAllCookies) => {},
+            // Preck (issue #1955): the specification waits here too, but nothing of the load is
+            // needed to close its window, and a load that never ends would keep the window open
+            // until the page load timeout, 300 seconds. Our tests' runner closes the windows that
+            // a test left, and took the wait for a browser that hangs.
+            WebDriverCommand::CloseWindow => {
+                self.session()?;
+            },
             _ => {
                 self.session()?;
                 // Step 6.4: wait for navigation to complete before running the command.

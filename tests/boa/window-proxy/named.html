@@ -94,6 +94,23 @@ tried("its names are not its own keys", () =>
 tried("nothing is defined or deleted on it", () =>
   !Reflect.defineProperty(properties, "x", { value: 1 }) && !Reflect.deleteProperty(properties, "log") &&
   !Reflect.preventExtensions(properties) && !Reflect.setPrototypeOf(properties, {}));
+tried("a property of window or Window.prototype hides no name from a lookup that starts above it", () => {
+  const made_ = ["ownName", "protoName"].map(id => {
+    const element = document.createElement("span");
+    element.id = id;
+    document.body.appendChild(element);
+    return element;
+  });
+  window.ownName = "shadowing";
+  Window.prototype.protoName = "shadowing";
+  const ok = window.ownName === "shadowing" && Window.prototype.ownName === made_[0] &&
+    properties.ownName === made_[0] && window.protoName === "shadowing" && properties.protoName === made_[1] &&
+    Object.getOwnPropertyDescriptor(properties, "protoName").value === made_[1];
+  delete window.ownName;
+  delete Window.prototype.protoName;
+  made_.forEach(element => element.remove());
+  return ok;
+});
 tried("an event listener of window is still found", () => {
   let heard = false;
   window.addEventListener("probe", () => { heard = true; });

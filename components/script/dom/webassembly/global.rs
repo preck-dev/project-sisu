@@ -18,6 +18,19 @@ use crate::dom::bindings::error::{Error, Fallible};
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::globalscope::GlobalScope;
 
+/// The type that `js::wasm` has for one of the interface's.
+pub(crate) fn value_kind(value: ValueType) -> wasm::ValueKind {
+    match value {
+        ValueType::I32 => wasm::ValueKind::I32,
+        ValueType::I64 => wasm::ValueKind::I64,
+        ValueType::F32 => wasm::ValueKind::F32,
+        ValueType::F64 => wasm::ValueKind::F64,
+        ValueType::V128 => wasm::ValueKind::V128,
+        ValueType::Externref => wasm::ValueKind::ExternRef,
+        ValueType::Anyfunc => wasm::ValueKind::FuncRef,
+    }
+}
+
 /// <https://webassembly.github.io/spec/js-api/#globals>
 #[dom_struct]
 pub(crate) struct Global {
@@ -60,15 +73,7 @@ impl GlobalMethods<crate::DomTypeHolder> for Global {
         descriptor: &GlobalDescriptor,
         v: HandleValue,
     ) -> Fallible<DomRoot<Global>> {
-        let kind = match descriptor.value {
-            ValueType::I32 => wasm::ValueKind::I32,
-            ValueType::I64 => wasm::ValueKind::I64,
-            ValueType::F32 => wasm::ValueKind::F32,
-            ValueType::F64 => wasm::ValueKind::F64,
-            ValueType::V128 => wasm::ValueKind::V128,
-            ValueType::Externref => wasm::ValueKind::ExternRef,
-            ValueType::Anyfunc => wasm::ValueKind::FuncRef,
-        };
+        let kind = value_kind(descriptor.value);
         let handle = wasm::global_new(cx, kind, descriptor.mutable, v.get())
             .map_err(|()| Error::JSFailed)?;
         Ok(Global::new(cx, global, proto, handle))

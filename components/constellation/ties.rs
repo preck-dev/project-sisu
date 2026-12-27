@@ -31,7 +31,7 @@ pub(crate) fn goes_to_another_site(
         return false;
     }
     let shown = match shown_origin {
-        Some(origin) if matches!(shown_url.as_str(), "about:blank" | "about:srcdoc") => {
+        Some(origin) if shown_url.matches_about_blank() || shown_url.matches_about_srcdoc() => {
             origin.clone()
         },
         _ => shown_url.origin(),
@@ -90,17 +90,19 @@ mod tests {
     #[test]
     fn an_empty_page_is_of_the_site_that_made_it() {
         let creator = url("https://example.com/").origin();
-        let blank = url("about:blank");
-        assert!(!goes_to_another_site(
-            &blank,
-            Some(&creator),
-            &url("https://example.com/a")
-        ));
-        assert!(goes_to_another_site(
-            &blank,
-            Some(&creator),
-            &url("https://example.org/")
-        ));
+        for address in ["about:blank", "about:blank?query#top", "about:srcdoc#top"] {
+            let blank = url(address);
+            assert!(!goes_to_another_site(
+                &blank,
+                Some(&creator),
+                &url("https://example.com/a")
+            ));
+            assert!(goes_to_another_site(
+                &blank,
+                Some(&creator),
+                &url("https://example.org/")
+            ));
+        }
         // Nothing but an empty page takes its maker's origin.
         assert!(goes_to_another_site(
             &url("https://example.org/"),

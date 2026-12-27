@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result, ResultExt};
 use crate::expect::Expectation;
+use crate::http;
 #[cfg(target_os = "linux")]
 use crate::load::collect_text_when;
 use crate::load::{LoadOptions, Run, collect_page, collect_page_when, load_page, open_page};
@@ -192,6 +193,7 @@ pub fn run(options: &SmokeOptions) -> Result<Vec<CheckResult>> {
     report(check_new_addresses_over_two_frames(&server, &options.load));
     // In both modes, so that what WebDriver does in several processes is what it does in one.
     report(check_webdriver_cookies(&server, &options.load));
+    report(check_close_a_loading_window(&server, &options.load));
     // The built programs on Windows have no GStreamer.
     #[cfg(not(windows))]
     report(check_click_on_a_video(&server, &options.load));
@@ -548,6 +550,74 @@ fn check_webdriver_cookies(server: &Server, options: &LoadOptions) -> CheckResul
             .push(format!("the first process refused: {refusals:?}"));
     }
     result
+}
+
+/// WebDriver closes a window whose page is still loading, without waiting for the page, and the
+/// session goes on in another window (issue #1955). The server holds the page back, so the page
+/// tells whether the engine waited: its request must still be without an answer after the close.
+fn check_close_a_loading_window(server: &Server, options: &LoadOptions) -> CheckResult {
+    let mut result = CheckResult {
+        name: "webdriver: a window closes while its page is still loading".to_owned(),
+        problems: Vec::new(),
+    };
+    let outcome = Run::start(options).and_then(|mut run| {
+        let outcome = close_a_loading_window(&mut run.client, server);
+        // Also after an error: later checks ask for held pages of their own.
+        let released = ask_server(server, "/back-release");
+        run.finish();
+        outcome.and_then(|title| released.map(|()| title))
+    });
+    match outcome {
+        Ok(title) if title == "Hello" => {},
+        Ok(title) => result.problems.push(format!(
+            "expected the title \"Hello\" in the first window, got {title:?}"
+        )),
+        Err(error) => result.problems.push(error.to_string()),
+    }
+    result
+}
+
+/// Closes a second window while the server holds its page back, and returns the title of the
+/// first window's page.
+fn close_a_loading_window(client: &mut Client, server: &Server) -> Result<String> {
+    open_page(client, &server.url("/hello.html"))?;
+    let first = client.window()?;
+    let second = client.new_window()?;
+    client.switch_to_window(&second)?;
+    ask_server(server, "/back-hold")?;
+    client.execute(&format!(
+        "location.href = '{}';",
+        server.url("/hello.html?gated")
+    ))?;
+    let answered = || {
+        let hits = server.hits();
+        let hit = hits
+            .iter()
+            .rfind(|hit| hit.path == "/hello.html" && hit.query == "gated");
+        hit.map(|hit| hit.answered)
+    };
+    let deadline = Instant::now() + PAGE_PATIENCE;
+    while answered().is_none() {
+        if Instant::now() >= deadline {
+            return Err(Error::new("the second window never asked for its page"));
+        }
+        sleep(Duration::from_millis(20));
+    }
+    client.close_window()?;
+    if answered() != Some(false) {
+        return Err(Error::new(
+            "the window closed only after its page had been answered",
+        ));
+    }
+    client.switch_to_window(&first)?;
+    client.title()
+}
+
+/// Asks the test server for `path` from here, not from a page.
+fn ask_server(server: &Server, path: &str) -> Result<()> {
+    let address = format!("127.0.0.1:{}", server.port());
+    http::request(&address, "GET", path, None, Duration::from_secs(10))?;
+    Ok(())
 }
 
 /// What a person clicks is played although every media player is taken (issue #797). Only a

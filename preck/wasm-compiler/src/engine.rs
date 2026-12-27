@@ -32,6 +32,7 @@ pub const FEATURES_ON: WasmFeatures = WasmFeatures::FLOATS
     .union(WasmFeatures::BULK_MEMORY_OPT)
     .union(WasmFeatures::REFERENCE_TYPES)
     .union(WasmFeatures::GC_TYPES)
+    .union(WasmFeatures::EXCEPTIONS)
     .union(WasmFeatures::FUNCTION_REFERENCES)
     .union(WasmFeatures::CALL_INDIRECT_OVERLONG)
     .union(WasmFeatures::MULTI_MEMORY)
@@ -42,7 +43,6 @@ pub const FEATURES_ON: WasmFeatures = WasmFeatures::FLOATS
 
 /// What a module may not use.
 const FEATURES_OFF: WasmFeatures = WasmFeatures::GC
-    .union(WasmFeatures::EXCEPTIONS)
     .union(WasmFeatures::LEGACY_EXCEPTIONS)
     .union(WasmFeatures::THREADS)
     .union(WasmFeatures::SHARED_EVERYTHING_THREADS)
