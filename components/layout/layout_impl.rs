@@ -928,6 +928,8 @@ impl Layout for LayoutThread {
 
     fn forget_last_display_list(&self) {
         self.last_display_list_hash.forget();
+        // Nor is it known that `Paint` has an empty one.
+        self.last_display_list_was_empty.set(false);
     }
 
     /// <https://drafts.css-houdini.org/css-properties-values-api-1/#the-registerproperty-function>
@@ -1894,10 +1896,14 @@ impl LayoutThread {
         *self.pending_container_timing_records.borrow_mut() = container_timing_records;
 
         let (payload, descriptor) = built_display_list.into_data();
-        let hash = DisplayListHash::new(&stacking_context_tree.paint_info, &payload);
-        let send = self
-            .last_display_list_hash
-            .offer(hash, &stacking_context_tree.paint_info);
+        // `Paint` can refuse the list of a page in a frame, or leave it out for lack of room,
+        // and nothing tells layout. So each list of such a page is sent: the next one that
+        // `Paint` can take puts the page there again.
+        let send = self.is_iframe ||
+            self.last_display_list_hash.offer(
+                DisplayListHash::new(&stacking_context_tree.paint_info, &payload),
+                &stacking_context_tree.paint_info,
+            );
         self.send_image_updates(mask_images.take_new_images());
         if send {
             self.paint_api.send_display_list(

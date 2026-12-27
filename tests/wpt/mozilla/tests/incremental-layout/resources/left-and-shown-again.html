@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<div>Example</div>
+<script>
+    onload = () => {
+        // With `?empty` the page draws nothing, and its list is an empty one.
+        if (location.search == "?empty") {
+            document.documentElement.remove();
+        }
+        // The list that is compared with the one after Back.
+        ServoTestUtils.forceLayout();
+        setTimeout(() => location.href = "go-back.html", 0);
+    };
+    onpageshow = event => {
+        if (event.persisted) {
+            const phases = ServoTestUtils.forceLayout().phases;
+            opener.postMessage(phases.includes("BuiltDisplayList"), "*");
+        }
+    };
+</script>

@@ -403,7 +403,8 @@ pub trait Layout {
     fn set_needs_new_display_list(&self);
 
     /// Marks that the next display list has to be sent to `Paint` even if it is the same as the
-    /// last one, because what it names is drawn differently now.
+    /// last one, because what it names is drawn differently now, or `Paint` may not have the
+    /// last one.
     fn forget_last_display_list(&self);
 
     /// Returns the [`NodeRenderingType`] for this node and pseudo. This is used to determine
