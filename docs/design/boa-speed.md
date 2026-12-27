@@ -1279,9 +1279,11 @@ Issue 2133, 27 December 2026. In a loop that calls through small arrays, 28% of 
 | `argumentsStrict`: reads `arguments` | 689 | -1.9% | -2.0% | 0.0% | +1.8% |
 | `five`: an object with five properties | 935 | +1.4% | +6.3% | 0.0% | +2.7% |
 | `reads`: only reads of properties | 164 | +1.8% | +1.2% | 0.0% | +2.7% |
-| `calls` | 440 | -2.3% | -9.1% | not counted | not counted |
+| `calls` | 44 | -2.3% | -9.1% | not counted | not counted |
 
 The machine did other work. Times of loops whose instructions stay the same differ by up to 6%, so smaller differences in the times say nothing.
+
+**With both changes, four other loops of `shapes.js` take longer** (medians of five runs): `loop` 37 ms in place of 35 (+5.7%; 37 in each run, against 34 to 35 before), `mixing` 14 in place of 13 (+7.7%), `sha256` 32 in place of 30 (+6.7%) and `steps` 51 in place of 50 (+2.0%). The other two take less: `decode` 67 in place of 69, `objects` 96 in place of 99. With the opcode alone the medians of the first four stay the same. These times are whole milliseconds and the instructions of these loops were not counted, so the cause is open.
 
 **Which sites could gain.** Share of the samples in scripts, from a profile of one visit each. Giving the memory back is not in it:
 
@@ -1292,7 +1294,7 @@ The machine did other work. Times of loops whose instructions stay the same diff
 | 64 | 10.8% | 0.2% |
 | 89 | 0.5% | 1.9% |
 
-At 26 and 89 all of it together is under 3%, so 3% cannot be won there, and they were not visited. At 57 and 64 a change has to take away about a third of what the literals cost.
+At 26 and 89 the two columns together are 2.3% and 2.4%. Giving the memory back comes on top, so the whole cost may reach 3%. But the changes take away only a part of it: some of the blocks go, the object itself stays. So a gain of 3% is out of reach there in practice, and they were not visited. At 57 and 64 a change has to take away about a third of what the literals cost.
 
 **The two sites in the browser.** 15 visits with each build in turns, `visits.py` of [boa-machine-code/again](boa-machine-code/again/README.md), on a shared machine (Ryzen 7 5800X, 16 threads, Linux, a load of 2 to 10). Processor time of the first human check in seconds. The rule was written before the first visit: kept if the median of the rounds' ratios is 0.97 or less at 57 or 64, and the 90% range of that median ends below 1.
 
@@ -1309,7 +1311,7 @@ At 26 and 89 all of it together is under 3%, so 3% cannot be won there, and they
 - The first change may cost a little memory at 57: its peak is 0.6% higher in the middle of the rounds (90%: 0.3 to 1.1%).
 - Why the gain of the loops does not show was not measured.
 
-**Correctness.** The engine's tests pass with both, and Test262 with the optimiser on gives the same result for each of its 53,578 tests before and after (45,174 passed). The address sanitizer finds nothing in 1,564 tests of the library; one test of deeply nested regular expressions was left out, because it overflows the stack under the sanitizer. With a collection at every allocation 241 of 243 tests of arrays, spreads, iterators and `arguments` pass; the other two did not end within the limit of 15 minutes, with either change. Nine of nine mutants of the first change are caught; the second has had none. Clippy is clean for the first; for the second it named one unused import, which is gone, and was not run again.
+**Correctness.** The browsers of the visits are built on the fork at `4531a822`. The tests, Test262, the address sanitizer and the mutants ran after `c7ab233d` of `preck-0.22` was merged into both branches. The engine's tests pass with both, and Test262 with the optimiser on gives the same result for each of its 53,578 tests before and after (45,174 passed). The address sanitizer finds nothing in 1,564 tests of the library; one test of deeply nested regular expressions was left out, because it overflows the stack under the sanitizer. With a collection at every allocation 241 of 243 tests of arrays, spreads, iterators and `arguments` pass; the other two did not end within the limit of 15 minutes, with either change. Nine of nine mutants of the first change are caught; the second has had none. Clippy is clean for the first; for the second it named one unused import, which is gone, and was not run again.
 
 **When to take it up again:** a page that makes most of its small arrays from four elements or of mixed kinds, or a quieter way to measure these two sites. The first change stands alone and is the one to begin with. Before a merge the branches need the newest `preck-0.22` and the tests again.
 
