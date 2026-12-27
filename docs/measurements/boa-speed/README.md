@@ -59,6 +59,8 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `pixels.js` | Four loops over the pixels of a picture, printed like the six kernels of `../../design/boa-swap/probe/bench/kernels.js` and apart from their total |
 | `pages/` | Where the script threads' time goes on a real page in the browser (Linux, x86-64, needs root for the kernel's perf events). `pages.py` loads sites and uses them for a minute, `sampler.py` takes the samples, `report.py` adds them up by kind of work and by function |
 | `pages-20261226.tsv` | What they gave on 26 December 2026: milliseconds of processor time by engine, site, phase and kind of work, one visit each. On SpiderMonkey the kind `bindings` holds the whole engine |
+| `obfuscated.py` | Writes three small functions the way an obfuscator leaves them, and the same with plain numbers (issue 2019): `python3 obfuscated.py > bench.js`, then `boa -O bench.js`. Without `-O` Boa's command line leaves the optimiser off, which the browser has on |
+| `human-check-bench.txt` | What it printed on 27 December 2026, three rounds in turn: `before`, `fold` (with `fold-parentheses`), `both` (with `switch-table` as well), and SpiderMonkey's shell with and without its compilers |
 
 A site is named by its position in [`compatibility-target-sites.csv`](../compatibility-target-sites.csv).
 

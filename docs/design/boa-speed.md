@@ -932,6 +932,51 @@ With both rules Boa's unit tests passed, Test262 passed the same 45,158 tests be
 
 The files are `properties-kernels.tsv`, `properties-scripts.tsv`, `properties-visits.tsv` and `properties-load.tsv`. The counts came from a build of the fork with counters, which is not kept.
 
+### The script of a human check (issue 2019), 27 December 2026
+
+On three target sites the page is, or was, a human check whose script kept Boa busy for 12 to 27 s before the picture (positions 38, 57 and 64). At position 82 the page answered late after the picture.
+
+**How.** The tools of "Real pages in the browser" above, on the same machine: a release build of `dev` at `0f8a8051c`, one visit with each engine, loaded and then used for about a minute. A second build notes the running JavaScript function every two milliseconds. The script itself is not in the repository, nor what it is called.
+
+Seconds of processor time of the script threads:
+
+| Position | What | Boa | SpiderMonkey | Boa: interpreter | collector | parser and scopes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 57 | whole visit | 71.1 | 4.1 | 67 % | 26 % | 2 % |
+| 64 | whole visit | 43.5 | 3.2 | 66 % | 24 % | 5 % |
+| 82 | the three to four seconds after the consent dialogue is closed | 3.8 to 4.5 | 1.1 | 34 to 36 % | 15 % | 17 to 19 % |
+
+"Collector" holds the counting of handles too, about half of it at 57 and 64.
+
+- **57 and 64, the check.** No function of the script is over a tenth at 57 (the largest has 9.8 %); at 64 one has 10 %, and the script's nameless functions 23 % together. What they share is the way they are written. Every number is a sum in parentheses, `7 ^ (5 ^ (3 | 0))`, also the cases of a `switch`. Calls go through small functions that pick one of several equal ways by such a number. The order of the steps stands in a text that a `switch` reads letter by letter. **Boa's optimiser stopped at parentheses, so it computed all these numbers again on every pass.**
+- **82, after the picture.** Closing the consent dialogue lets the page load the scripts that waited for it. They are parsed, compiled and run in one go, and an answer waits for the script that is running. The time is spread out: no function of the page or of the engine has a tenth of it by itself. Two kinds of work are over a tenth beside the interpreter: parsing with the scopes, and the collector.
+- **38.** The site showed no check to this machine, so the check there is not measured. The page's own time goes to a cookie library that looks through a list of companies again and again, spread over many small functions.
+
+**The small script.** [`obfuscated.py`](../measurements/boa-speed/obfuscated.py) writes three functions of our own the way an obfuscator leaves them ("hidden"), and the same with plain numbers. A shared Linux machine with an AMD EPYC 9V74; Boa's command line, before at `3c8099a5` of the fork, built with fat link-time optimisation, the optimiser on. Milliseconds, the best of five in each of three rounds in turn, lowest and highest:
+
+| Function | Boa before | Boa with `fold-parentheses` | SpiderMonkey, interpreter only | SpiderMonkey |
+| --- | ---: | ---: | ---: | ---: |
+| Calls through a `switch`, hidden | 235 to 250 | 182 | 88 | 2 |
+| the same, plain | 179 to 187 | 179 to 185 | 55 | 1 |
+| Steps through a `switch`, hidden | 242 to 256 | 131 to 133 | 124 | 1 |
+| the same, plain | 133 to 137 | 130 to 133 | 37 | 1 |
+| Masks and shifts, hidden | 128 to 147 | 43 | 78 | 0 |
+| the same, plain | 44 to 47 | 43 | 22 | 0 |
+
+SpiderMonkey (the nightly shell of that day) ran in one round only. The raw output is [`human-check-bench.txt`](../measurements/boa-speed/human-check-bench.txt). Its rows `both` have `switch-table` (fork pull request 166) as well; the first round of `both` was slow throughout, up to 2.7 times the other two, most likely from other work on the machine.
+
+**The mend** is fork pull request 165 (`fold-parentheses`), merged in the fork on 27 December; the browser has it with the next move of the pin. A constant is computed through parentheses, once, when the script is compiled. The hidden form now takes the time of the plain one. Test262 with the optimiser on: 45,157 tests passed before and 45,158 after, none newly failing. An older fault of the optimiser, `x ** 2` for a BigInt or an object, now also reaches `x ** (2)`: issue [#2044](https://github.com/preck-dev/project-sisu/issues/2044).
+
+**On the sites:** the time to the picture before and after, five visits each, is still being measured.
+
+**What is left, and where it stands:**
+
+- The collector, 15 to 26 %: issue [#1942](https://github.com/preck-dev/project-sisu/issues/1942), a collector that looks at new objects first.
+- Parsing and scopes, 17 to 19 % at position 82: issue [#561](https://github.com/preck-dev/project-sisu/issues/561), whose steps are in this document.
+- The interpreter's own work on plain numbers, calls and environments. Calls were looked at in issue 1961 (below); the slowest sites are issue [#1991](https://github.com/preck-dev/project-sisu/issues/1991).
+
+**A trap for the next measurement:** Boa's command line and its Test262 runner leave the optimiser off unless they are given `-O`; the browser has it on. The first run of the small script was without it and showed no gain.
+
 ### Tried and not merged
 
 - **`further-prototypes`: no gain that shows.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. It was measured on positions 12, 13 and 23, three rounds with the old and the new build in turn. The load took 71.6 s of the script threads before and 59.6 s after, 17 % less, and less in each round (23.5, 23.9 and 24.2 s before; 20.4, 18.8 and 20.5 s after); the interpreter's part went from 42.2 to 32.8 s. **But the new build had three changes**, `typed-elements` and a first form of `text-search` too, and this comparison cannot tell them apart. Visits differ much as well: position 13 took 4.5 to 8.2 s with the old build alone. The reads that no cache answers, which this change is about, went from 5.1 to 4.5 s, less than 1 % of the load; the estimate was a few percent. So a gain of its own is not shown, and not ruled out. **Measured alone since (the section before this one): no round showed more than 2% less until loaded, so the 17% were not this change's.** The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
