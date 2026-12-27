@@ -25,8 +25,8 @@ What they do not reach:
 ## Running them
 
 ```sh
-sh preck/js/fuzz/run.sh bridge 36000 8 ~/wasm-fuzz    # target, seconds, workers, what is kept
-sh preck/js/fuzz/run.sh module 36000 8 ~/wasm-fuzz
+bash preck/js/fuzz/run.sh bridge 36000 8 ~/wasm-fuzz    # target, seconds, workers, what is kept
+bash preck/js/fuzz/run.sh module 36000 8 ~/wasm-fuzz
 ```
 
 Linux. The script installs `cargo-fuzz` if it is not there, takes the versions of the browser's `Cargo.lock` and Boa pin, and writes the first inputs. The inputs that found new code stay in the last argument's `corpus` for the next run. A finding is in `artifacts`; `WASM_FUZZ_SHOW=1` with the program of `bridge` and that file writes out its script.
