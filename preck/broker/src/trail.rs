@@ -107,7 +107,8 @@ pub(crate) fn note_refusal(line: String) {
         .push(line);
 }
 
-/// What was refused to any process since [`keep`], as the log says it.
+/// What was refused to any process since [`keep`], as the log says it with
+/// [`crate::ADDRESSES_VARIABLE`]: with the reason.
 pub fn refusals() -> Vec<String> {
     REFUSALS
         .lock()

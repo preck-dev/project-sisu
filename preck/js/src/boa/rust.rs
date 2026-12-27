@@ -241,6 +241,7 @@ impl Drop for Runtime {
         // and `Runtime::get` gives no pointer from now on.
         drop(unsafe { Box::from_raw(self.state.as_ptr()) });
         boa_gc::force_collect();
+        super::gc::debug_assert_nothing_brought_back();
     }
 }
 
@@ -1348,6 +1349,7 @@ pub mod wrappers2 {
     /// As on SpiderMonkey, anything that is not rooted may be freed.
     pub unsafe fn JS_GC(_cx: &mut JSContext, _reason: GCReason) {
         boa_gc::force_collect();
+        crate::boa::gc::debug_assert_nothing_brought_back();
     }
 
     /// Whether an exception is pending.

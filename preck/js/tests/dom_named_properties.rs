@@ -53,8 +53,10 @@ const CHECKS: &[&str] = &[
      nParent === 'parent' && named.nParent === 'parent' && Object.getOwnPropertyDescriptor(named, 'nParent') === undefined",
     "Object.prototype.nObject = 'object'; const o = nObject === 'object' && named.nObject === 'object';
      delete Object.prototype.nObject; o && nObject === 'value of nObject'",
-    "proto.nProto = 'proto'; nProto === 'proto' && named.nProto === undefined && !('nProto' in named)",
-    "var nVar = 'var'; nVar === 'var' && named.nVar === undefined",
+    // What is before the object hides a name from the global object only, not from a lookup that starts there.
+    "proto.nProto = 'proto'; nProto === 'proto' && proto.nProto === 'proto' && named.nProto === 'value of nProto'
+     && 'nProto' in named && Object.getOwnPropertyDescriptor(named, 'nProto').value === 'value of nProto'",
+    "var nVar = 'var'; nVar === 'var' && proto.nVar === 'value of nVar' && named.nVar === 'value of nVar'",
     // A getter after the object runs with the receiver that was asked.
     "this.thisOfGetter === globalThis && named.thisOfGetter === named",
     // Nothing is defined or deleted on it, and its prototype stays.

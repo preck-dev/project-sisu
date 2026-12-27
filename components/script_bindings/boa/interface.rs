@@ -24,7 +24,7 @@
 //! Not matched: the classes (`NonCallbackInterfaceObjectClass`, `InterfaceConstructorBehavior`, `JSClass`, the
 //! `funToString` hook, which gives an interface object the text `function Node() { [native code] }` on
 //! SpiderMonkey; Boa gives a native function its own), the global object (`create_global_object`,
-//! `select_compartment`: [`create_global_object`] makes a realm instead), and the named properties object of a global (6e).
+//! `select_compartment`: [`create_global_object`] makes a realm instead), and the named properties object of a global (`js::dom`'s).
 
 use std::cell::Cell;
 use std::ptr::NonNull;
@@ -354,7 +354,7 @@ pub fn create_window_checked_handler(
 /// What it leaves to the generated `Wrap`, which enters the new realm after it: the interface objects
 /// ([`define_all_exposed_interfaces`]), the prototype ([`set_global_prototype`]) and the global's own properties
 /// ([`define_global_properties`]). The `origin` of SpiderMonkey's version, which becomes the realm's principals, is not
-/// kept: Boa has no principals, and the checks that read them are 6e's (`docs/design/boa-swap/global-interfaces.md`).
+/// kept: Boa has no principals, and the checks of origin read the realm's principals (`window_access.rs`; `docs/design/boa-swap/global-interfaces.md`).
 ///
 /// # Panics
 /// If the context is not a runtime's (`js::rust::Runtime`).

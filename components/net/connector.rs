@@ -303,7 +303,10 @@ where
             }?;
             Ok(InstrumentedStream::from_maybe_https_stream(
                 stream,
-                connection_timing_info,
+                ConnectionTimingInfo {
+                    connection_end_time: Some(CrossProcessInstant::now()),
+                    ..connection_timing_info
+                },
             ))
         });
         Box::pin(within_setup_limit(self.setup_limit, admitted, connecting))

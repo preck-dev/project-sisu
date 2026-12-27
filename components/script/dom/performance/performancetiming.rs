@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
+use net_traits::{ConnectionTimingInfo, ResourceFetchTiming};
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::inheritance::Castable;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
@@ -30,24 +31,6 @@ pub(crate) struct PerformanceTiming {
     redirect_start: Cell<u64>,
     /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-redirectend>
     redirect_end: Cell<u64>,
-    /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-fetchstart>
-    fetch_start: Cell<u64>,
-    /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-domainlookupstart>
-    domain_lookup_start: Cell<u64>,
-    /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-domainlookupend>
-    domain_lookup_end: Cell<u64>,
-    /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-connectstart>
-    connect_start: Cell<u64>,
-    /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-connectend>
-    connect_end: Cell<u64>,
-    /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-secureconnectstart>
-    secure_connection_start: Cell<u64>,
-    /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-requeststart>
-    request_start: Cell<u64>,
-    /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-responsestart>
-    response_start: Cell<u64>,
-    /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-responseend>
-    response_end: Cell<u64>,
 }
 
 impl PerformanceTiming {
@@ -57,15 +40,6 @@ impl PerformanceTiming {
             unix_time_of_clock_zero,
             redirect_start: Default::default(),
             redirect_end: Default::default(),
-            fetch_start: Default::default(),
-            domain_lookup_start: Default::default(),
-            domain_lookup_end: Default::default(),
-            connect_start: Default::default(),
-            connect_end: Default::default(),
-            secure_connection_start: Default::default(),
-            request_start: Default::default(),
-            response_start: Default::default(),
-            response_end: Default::default(),
         }
     }
 
@@ -89,6 +63,28 @@ impl PerformanceTiming {
             (instant - CrossProcessInstant::epoch() + self.unix_time_of_clock_zero)
                 .whole_milliseconds() as u64
         })
+    }
+
+    /// A time of the request for the document, as `PerformanceNavigationTiming` has it.
+    fn request_time(
+        &self,
+        time: impl FnOnce(&ResourceFetchTiming) -> Option<CrossProcessInstant>,
+    ) -> u64 {
+        let instant = self.global().downcast::<Window>().and_then(|window| {
+            window
+                .Document()
+                .resource_fetch_timing()
+                .as_ref()
+                .and_then(time)
+        });
+        self.instant_to_millis(instant)
+    }
+
+    fn connection_time(
+        &self,
+        time: impl FnOnce(&ConnectionTimingInfo) -> Option<CrossProcessInstant>,
+    ) -> u64 {
+        self.request_time(|timing| timing.final_connection_timing_info.as_ref().and_then(time))
     }
 
     fn navigation_timing(&self) -> Option<Rc<NavigationTiming>> {
@@ -135,47 +131,47 @@ impl PerformanceTimingMethods<crate::DomTypeHolder> for PerformanceTiming {
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-fetchstart>
     fn FetchStart(&self) -> u64 {
-        self.fetch_start.get()
+        self.request_time(|timing| timing.fetch_start)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-domainlookupstart>
     fn DomainLookupStart(&self) -> u64 {
-        self.domain_lookup_start.get()
+        self.connection_time(|info| info.domain_lookup_start_time)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-domainlookupend>
     fn DomainLookupEnd(&self) -> u64 {
-        self.domain_lookup_end.get()
+        self.connection_time(|info| info.domain_lookup_start_time)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-connectstart>
     fn ConnectStart(&self) -> u64 {
-        self.connect_start.get()
+        self.connection_time(|info| info.connection_start_time)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-connectend>
     fn ConnectEnd(&self) -> u64 {
-        self.connect_end.get()
+        self.connection_time(|info| info.connection_end_time)
     }
 
     /// <https://w3c.github.io/navigation-timing#dom-performancetiming-secureconnectionstart>
     fn SecureConnectionStart(&self) -> u64 {
-        self.secure_connection_start.get()
+        self.connection_time(|info| info.secure_connection_start_time)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-requeststart>
     fn RequestStart(&self) -> u64 {
-        self.request_start.get()
+        self.request_time(|timing| timing.request_start)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-responsestart>
     fn ResponseStart(&self) -> u64 {
-        self.response_start.get()
+        self.request_time(|timing| timing.response_start)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-responseend>
     fn ResponseEnd(&self) -> u64 {
-        self.response_end.get()
+        self.request_time(|timing| timing.response_end)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-domloading>

@@ -64,6 +64,11 @@ slow-timeout = { period = "40s", terminate-after = 4 }
 filter = 'package(servo) & binary(=multiprocess) & test(=test_no_service_worker_is_started_while_they_are_off)'
 slow-timeout = { period = "20s", terminate-after = 4 }
 
+# Waits for a service worker, which nothing on the page tells of (issue #2018).
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=multiprocess) & test(=test_the_lines_about_workers_name_no_address)'
+slow-timeout = { period = "20s", terminate-after = 4 }
+
 # Each quits a browser that a page holds up, and waits out the time that a quit allows (issue #1140).
 [[profile.default.overrides]]
 filter = 'test(does_not_hold_the_browser_open)'
