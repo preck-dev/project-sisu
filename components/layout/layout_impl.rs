@@ -94,7 +94,7 @@ use webrender_api::{BuiltDisplayList, ExternalScrollId};
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
 use crate::display_list::{
-    DisplayListBuilder, DisplayListHash, HitTest, MaskImages, PaintTimingHandler,
+    DisplayListBuilder, DisplayListHash, HitTest, LastSent, MaskImages, PaintTimingHandler,
     StackingContextTree, TopLayerContents,
 };
 use crate::dom::NodeExt;
@@ -193,7 +193,7 @@ pub struct LayoutThread {
     need_new_display_list: Cell<bool>,
 
     /// What the last display list sent to `Paint` was.
-    last_display_list_hash: RefCell<Option<DisplayListHash>>,
+    last_display_list_hash: LastSent,
 
     /// Whether or not cumulative containing blocks offsets have been set into the
     /// [`FragmentTree`]. This typically happens during [`StackingContextTree`]
@@ -924,6 +924,10 @@ impl Layout for LayoutThread {
 
     fn set_needs_new_display_list(&self) {
         self.need_new_display_list.set(true);
+    }
+
+    fn forget_last_display_list(&self) {
+        self.last_display_list_hash.forget();
     }
 
     /// <https://drafts.css-houdini.org/css-properties-values-api-1/#the-registerproperty-function>
@@ -1891,10 +1895,9 @@ impl LayoutThread {
 
         let (payload, descriptor) = built_display_list.into_data();
         let hash = DisplayListHash::new(&stacking_context_tree.paint_info, &payload);
-        let send = hash.is_news(
-            &stacking_context_tree.paint_info,
-            self.last_display_list_hash.borrow().as_ref(),
-        );
+        let send = self
+            .last_display_list_hash
+            .offer(hash, &stacking_context_tree.paint_info);
         self.send_image_updates(mask_images.take_new_images());
         if send {
             self.paint_api.send_display_list(
@@ -1902,7 +1905,6 @@ impl LayoutThread {
                 &stacking_context_tree.paint_info,
                 BuiltDisplayList::from_data(payload, descriptor),
             );
-            *self.last_display_list_hash.borrow_mut() = Some(hash);
         } else {
             debug!("The display list is not sent: it is the same as the last one");
         }
@@ -1992,7 +1994,7 @@ impl LayoutThread {
         self.last_hit_test.take();
         self.need_new_stacking_context_tree.set(false);
         self.need_new_display_list.set(false);
-        self.last_display_list_hash.take();
+        self.last_display_list_hash.forget();
 
         // If the last display list was also empty a new one is not necessary.
         if self.last_display_list_was_empty.get() {

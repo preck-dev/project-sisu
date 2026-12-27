@@ -7,6 +7,7 @@
 //! What is kept of the last display list sent to `Paint`, to know whether a new one says anything
 //! that the old one did not. If it says nothing new, it is not sent and `Paint` keeps the old one.
 
+use std::cell::RefCell;
 use std::fmt::{self, Debug, Write};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -45,6 +46,26 @@ impl DisplayListHash {
     }
 }
 
+/// The hash of the last display list sent to `Paint`, if a new one can be compared with it.
+#[derive(Default)]
+pub(crate) struct LastSent(RefCell<Option<DisplayListHash>>);
+
+impl LastSent {
+    /// Whether the list of `hash` has to be sent. It is then the one to compare the next with.
+    pub(crate) fn offer(&self, hash: DisplayListHash, info: &PaintDisplayListInfo) -> bool {
+        let news = hash.is_news(info, self.0.borrow().as_ref());
+        if news {
+            *self.0.borrow_mut() = Some(hash);
+        }
+        news
+    }
+
+    /// The next list is sent, whatever it shows.
+    pub(crate) fn forget(&self) {
+        self.0.take();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use paint_api::display_list::{
@@ -55,7 +76,7 @@ mod tests {
     use webrender_api::PipelineId;
     use webrender_api::units::LayoutRect;
 
-    use super::DisplayListHash;
+    use super::{DisplayListHash, LastSent};
 
     fn info() -> PaintDisplayListInfo {
         PaintDisplayListInfo::new(
@@ -69,6 +90,16 @@ mod tests {
             },
             false,
         )
+    }
+
+    #[test]
+    fn the_same_list_is_news_again_once_the_last_one_is_forgotten() {
+        let last = LastSent::default();
+        let news = || last.offer(DisplayListHash { items: 1, info: 2 }, &info());
+        assert!(news());
+        assert!(!news());
+        last.forget();
+        assert!(news());
     }
 
     #[test]

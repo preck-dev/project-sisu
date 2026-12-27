@@ -402,6 +402,10 @@ pub trait Layout {
     /// Marks that this layout needs to produce a new display list for rendering updates.
     fn set_needs_new_display_list(&self);
 
+    /// Marks that the next display list has to be sent to `Paint` even if it is the same as the
+    /// last one, because what it names is drawn differently now.
+    fn forget_last_display_list(&self);
+
     /// Returns the [`NodeRenderingType`] for this node and pseudo. This is used to determine
     /// if a node is being rendered, delegating its rendering, or not being rendered at all.
     fn node_rendering_type(

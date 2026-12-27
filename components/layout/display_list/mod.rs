@@ -96,7 +96,7 @@ pub(crate) use mask::MaskImages;
 pub(crate) use paint_timing_handler::{
     ContainerTimingRootChain, ContainerTimingRoots, PaintTimingHandler,
 };
-pub(crate) use sent::DisplayListHash;
+pub(crate) use sent::{DisplayListHash, LastSent};
 pub(crate) use stacking_context::*;
 
 const INSERTION_POINT_LOGICAL_WIDTH: Au = Au(AU_PER_PX);
