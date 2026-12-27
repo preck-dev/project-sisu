@@ -84,7 +84,7 @@ Seven small loops of our own in the shapes of these sites ([`shapes.js`](again/s
 
 What the profiles of these loops name, each a topic of its own in the fork:
 
-1. **Adding a property to an object is not cached.** The inline cache of `o.x = v` only knows properties that the object has. In `objects`, where each constructor adds two, 29 % of the time is in that opcode, most of it on the slow way with its look-ups in tables. No issue has this yet.
+1. **Adding a property to an object is not cached.** The inline cache of `o.x = v` only knows properties that the object has. In `objects`, where each constructor adds two, 29 % of the time is in that opcode, most of it on the slow way with its look-ups in tables. Tried since in [#2132](https://github.com/preck-dev/project-sisu/issues/2132): `objects` takes 48 ms in place of 65, the four sites gain nothing that shows, so it is not merged ([boa-speed.md](../boa-speed.md), section 5).
 2. **Methods of a text** (`charCodeAt`, `fromCharCode`) and **calls:** [#2099](https://github.com/preck-dev/project-sisu/issues/2099) has both.
 3. **Short-lived small arrays:** making and filling them is 28 % of `calls`. Young collections are 14 % of the loop. No issue has this yet.
 4. **Writes to elements of an array,** at 89: [#2101](https://github.com/preck-dev/project-sisu/issues/2101).

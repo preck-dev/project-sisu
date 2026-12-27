@@ -21,7 +21,7 @@
 | How does a call cross with `Send + Sync`? | A host function holds only a number and types. What it needs of script is in a thread-local stack of entered calls. There is no `unsafe impl Send` |
 | What does a trap become? | `WebAssembly.RuntimeError`; a full stack, `RangeError` |
 | What does an interrupt become? | The same end as a script's: Boa's interrupt error, which no `catch` sees |
-| Is it on? | Yes, since issue 1953: the preference `dom_webassembly_boa_enabled` is on by default. What is accepted with that is at the end of section 7 |
+| Is it on? | Yes, since issue 1953: the preference `dom_webassembly_boa_enabled` is on by default. A release of the window has it only with content processes and the lockdown (`--sandbox`) (issue 2131, [download.md](download.md)). What is accepted with that is at the end of section 7 |
 
 ## 1. What is built in which part
 
@@ -176,7 +176,7 @@ Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_
 
 At a limit the compiler is gone and the page gets a `RangeError`; nothing else ends. There is no other way to compile: on a system where no compiler can be locked down (macOS among them) every module is a `RangeError`.
 
-`preck/wasm-compiler/tests/process.rs` compiles the slow and large shapes of the reviews of issue 1890 (`tests/shapes/`), each in a compiler process under these limits: every one is compiled or ends at a limit. It is run by hand in a release build.
+`preck/wasm-compiler/tests/process.rs` compiles the slow and large shapes of the reviews of issue 1890 (`tests/shapes/`), each in a compiler process under these limits: every one is compiled or ends at a limit. It runs in a release build on Linux and Windows for a release pull request (the workflow `Release checks`, issue #2121; [the times](../../measurements/wasm-module-shapes.md)).
 
 **Times,** on a shared Linux x86-64 build machine, release build, one run each. Before: the same compile in the asking process. After: from the start of a compiler process to the loaded module.
 
