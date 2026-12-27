@@ -1256,10 +1256,10 @@ where
         if browsing_context_group
             .borrow_mut()
             .event_loops
-            .insert(host.clone(), Rc::downgrade(event_loop))
+            .insert(host, Rc::downgrade(event_loop))
             .is_some_and(|old_event_loop| old_event_loop.strong_count() != 0)
         {
-            warn!("Double-setting an event loop for {host:?} in {webview_id:?}");
+            warn!("Double-setting an event loop for a site in {webview_id:?}");
         }
     }
 
@@ -1281,7 +1281,7 @@ where
         // event loop. This must match the logic in the ScriptThread when determining
         // the proper origin. The parent's event loop is not taken for being the parent's:
         // a frame of another site that goes to `about:blank` must stay out of it.
-        if load_data.url.as_str() == "about:blank" || load_data.url.as_str() == "about:srcdoc" {
+        if load_data.url.matches_about_blank() || load_data.url.as_str() == "about:srcdoc" {
             if let Some(creator) = load_data
                 .creator_pipeline_id
                 .and_then(|pipeline_id| self.pipelines.get(&pipeline_id))
@@ -3307,7 +3307,7 @@ where
                 .entry(key.clone())
                 .or_insert_with(|| {
                     let admitted = preck_broker::admit_worker(
-                        format!("SharedWorkerManager({})", origin.ascii_serialization()),
+                        preck_broker::worker_manager_label("SharedWorkerManager", origin),
                         origin,
                         resource_threads,
                     );
@@ -3463,7 +3463,7 @@ where
         #[cfg(feature = "multiprocess")]
         if opts::get().multiprocess {
             let admitted = preck_broker::admit_worker(
-                format!("ServiceWorkerManager({})", origin.ascii_serialization()),
+                preck_broker::worker_manager_label("ServiceWorkerManager", origin),
                 origin,
                 resource_threads,
             );
@@ -4311,7 +4311,7 @@ where
         worker_id: ServiceWorkerId,
     ) {
         let Some(manager) = self.sw_managers.get(key) else {
-            warn!("No service worker manager found for origin {:?}", key.0);
+            warn!("No service worker manager found for the origin of a job");
             return;
         };
         if manager
@@ -4475,17 +4475,17 @@ where
         old_value: Option<String>,
         new_value: Option<String>,
     ) {
-        let origin = url.origin();
         let Some(source_pipeline) = self.pipelines.get(&pipeline_id) else {
             warn!("Received storage event broadcast request from closed pipeline.");
             return;
         };
 
-        if source_pipeline.url().origin() != origin {
+        // The event tells the other pages the address, so it must be one that the page can have.
+        let Some(origin) = source_pipeline.origin_if_at(&url) else {
             return warn!(
                 "Attempt to broadcast storage event from an origin not matching the source pipeline origin."
             );
-        }
+        };
 
         let interested = match self
             .pipeline_interests
@@ -4498,13 +4498,14 @@ where
         .filter_map(|interested_id| self.pipelines.get(interested_id));
 
         for pipeline in interested {
-            if pipeline.id == pipeline_id || pipeline.url().origin() != origin {
+            if pipeline.id == pipeline_id || pipeline.origin() != origin {
                 continue;
             }
 
-            // Private and ordinary pages have separate storage areas, and the event carries the
-            // key and the values.
-            if pipeline.event_loop.is_private() != source_pipeline.event_loop.is_private() {
+            if !source_pipeline
+                .event_loop
+                .may_tell_of_storage(&pipeline.event_loop, &origin)
+            {
                 continue;
             }
 
@@ -10266,7 +10267,8 @@ where
                 unreachable!("This command should be send directly to the embedder.");
             },
             _ => {
-                warn!("Unhandled WebDriver command: {:?}", msg);
+                // The command is not written: some name an address.
+                warn!("Unhandled WebDriver command");
             },
         }
     }
