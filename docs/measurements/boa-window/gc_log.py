@@ -33,8 +33,8 @@ SAY = """        if std::env::var_os("BOA_GC_LOG").is_some() {
 """
 FULL_START = "    fn collect(gc: &mut BoaGc) {\n"
 FULL_END = "        gc.weak_maps.shrink_to(gc.weak_maps.len() >> 2);\n"
-YOUNG_START = "    fn collect_young(gc: &mut BoaGc, outside: usize) {\n"
-YOUNG_END = "        gc.runtime.young_rests = survived > new - new / 4 && control::young() > 0;\n"
+YOUNG_START = "    fn collect_young(gc: &mut BoaGc) {\n"
+YOUNG_END = "            survived > new - new / 4 && new > control::young() / 4 && control::young() > 0;\n"
 COLLECTOR = [
     (FULL_START, FULL_START + START),
     (FULL_END, FULL_END + SAY.replace("KIND", "full")),
