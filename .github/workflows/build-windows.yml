@@ -1469,6 +1469,22 @@ jobs:
           python tests/boa/wasm-shares/run.py target/debug/servoshell.exe
           if ($LASTEXITCODE -ne 0) { throw 'the share of a WebAssembly compile is wrong' }
 
+      # Issues #1890, #1953 and #1990, as on Linux: `WebAssembly`, on by default, with the content security
+      # policy and the compiler process, in one process and with locked-down content processes.
+      - name: WebAssembly on the Boa build (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: |
+          python tests/boa/wasm-compile/run.py target/debug/servoshell.exe
+          if ($LASTEXITCODE -ne 0) { throw 'wasm-compile failed in one process' }
+
+      - name: WebAssembly on the Boa build with content processes and the lockdown (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: |
+          python tests/boa/wasm-compile/run.py target/debug/servoshell.exe --multiprocess --sandbox
+          if ($LASTEXITCODE -ne 0) { throw 'wasm-compile failed with content processes' }
+
       # The browser window on Boa (issue #1829), as on Linux, and a build of it that a person can try:
       # it holds the licence page of its own build (etc/ci/licence_pages.py boa), which is written over
       # the checked-in one before the program is built. servoshell.exe
@@ -1503,6 +1519,9 @@ jobs:
           }
           python etc\ci\licence_pages.py boa
           if ($LASTEXITCODE -ne 0) { throw 'the licence page of the Boa build could not be written' }
+          # The compiler of WebAssembly, which the build puts beside the window, has Cranelift: a page of its own.
+          python etc\ci\licence_pages.py boa-compiler "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html"
+          if ($LASTEXITCODE -ne 0) { throw 'the licence page of the compiler of WebAssembly could not be written' }
           .\mach build --media-stack dummy --locked -p preck-shell --no-default-features --features window,boa
           if ($LASTEXITCODE -ne 0) { throw 'mach build -p preck-shell on Boa failed' }
 
@@ -1536,13 +1555,16 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'windows-try-boa'
           & .\etc\ci\collect-windows-build.ps1 -Stage $stage -TargetDir debug -Programs 'preck-shell.exe' `
             -Commit $env:GITHUB_SHA -Origin "run $env:GITHUB_RUN_ID of the Windows build and test workflow"
+          # Without its compiler beside it the window compiles no WebAssembly (issue #1990).
+          Copy-Item target\debug\preck-wasm-compiler.exe -Destination $stage
+          Copy-Item "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html" -Destination $stage
           @"
           Try build of the browser's window on Boa, the new JavaScript engine (not for everyday use)
 
           Built from commit $env:GITHUB_SHA. Start preck-shell.exe, and keep all the files together.
           The program is unsigned: in "Windows protected your PC" choose "More info", then "Run anyway".
           It is a debug build and slow, and many sites do not work yet on Boa (see "Building
-          with Boa" in the repository), and it plays no audio or video. The licences: LICENCES.html and the folder licences.
+          with Boa" in the repository), and it plays no audio or video. The licences: LICENCES.html, LICENCES-preck-wasm-compiler.html (the compiler of WebAssembly) and the folder licences.
           "@ | Set-Content -Encoding utf8 "$stage\README.txt"
           $away = Join-Path $env:RUNNER_TEMP 'windows-try-boa-run'
           Copy-Item $stage $away -Recurse
@@ -1618,6 +1640,17 @@ jobs:
         run: |
           cargo test --locked -p preck-broker -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-broker failed' }
+
+      # The limits of a page's memories, tables and modules on Boa (issues #1953 and #1990,
+      # docs/design/boa-swap/milestone-8.md, section 7).
+      - name: The limits of WebAssembly on Boa (cargo test)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 20
+        run: |
+          cargo test --locked -p preck-js --no-default-features --features boa --test wasm_limits
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-js --test wasm_limits failed' }
 
       # The crate through which every child process is started (issue #90,
       # docs/design/process-launch.md). Its tests start a real child, so this is also a test of

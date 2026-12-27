@@ -16,6 +16,7 @@ a build needs no cargo-about. This script is what keeps them true:
     python3 etc/ci/licence_pages.py write          # writes the pages again, after Cargo.lock changed
     python3 etc/ci/licence_pages.py fill TAG       # puts the tag of a release into the pages; no cargo-about
     python3 etc/ci/licence_pages.py boa            # the browser window's page as its Boa build has it
+    python3 etc/ci/licence_pages.py boa-compiler FILE  # the page of preck-wasm-compiler, into FILE
     python3 etc/ci/licence_pages.py --self-test
 
 `boa` writes that page over preck/shell/LICENCES.html, so that a Boa build of the window that is handed
@@ -225,10 +226,22 @@ BOA_WINDOW = Variant(
     ],
 )
 
+# The program that compiles WebAssembly beside a Boa build (issue #1990). It has Cranelift, which is in no
+# other program, so it has a page of its own wherever it is handed on.
+BOA_COMPILER = Variant(
+    "preck-wasm-compiler",
+    "preck/wasm-compiler/Cargo.toml",
+    features="compile",
+    packages=["wasmtime", "cranelift-codegen"],
+    no_packages=["boa_engine", "mozjs_sys"],
+    holds=["LLVM Exceptions to the Apache 2.0 License"],
+)
+
 # These pages show what a program that turns `boa` on lists, and that one that does not lists none
 # of it.
 VARIANTS = [
     BOA_WINDOW,
+    BOA_COMPILER,
     Variant(
         "preck-js with the boa feature",
         "preck/js/Cargo.toml",
@@ -655,6 +668,18 @@ def write_boa() -> int:
     return 0
 
 
+def write_boa_compiler(out: str) -> int:
+    check_version()
+    check_copies()
+    text, problems = variant_page(BOA_COMPILER)
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
+    Path(out).write_text(text, encoding="utf-8", newline="")
+    print(f"wrote {out}, the page of the compiler of WebAssembly ({len(text)} bytes)")
+    return 0
+
+
 def fill(tag: str) -> int:
     """Put the tag of a release (or a commit) into the pages that are checked in. Needs no cargo-about."""
     if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]{0,99}", tag):
@@ -842,8 +867,12 @@ def notice_self_test() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", nargs="?", choices=["check", "write", "fill", "boa"], default="check")
-    parser.add_argument("tag", nargs="?", help="for `fill`: the tag of the release, or a commit")
+    parser.add_argument(
+        "command", nargs="?", choices=["check", "write", "fill", "boa", "boa-compiler"], default="check"
+    )
+    parser.add_argument(
+        "tag", nargs="?", help="for `fill`: the tag of the release, or a commit; for `boa-compiler`: the file to write"
+    )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     try:
@@ -853,6 +882,10 @@ def main() -> int:
             if not args.tag:
                 parser.error("fill needs the tag")
             return fill(args.tag)
+        if args.command == "boa-compiler":
+            if not args.tag:
+                parser.error("boa-compiler needs the file to write")
+            return write_boa_compiler(args.tag)
         if args.command == "boa":
             return write_boa()
         return write() if args.command == "write" else check()
