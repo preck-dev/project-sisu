@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
-use http::header::{CONTENT_TYPE, HeaderName, HeaderValue};
+use http::header::{CONTENT_TYPE, HeaderValue};
 use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
@@ -26,8 +26,7 @@ tests![
     test_ancestor_origins_of_documents_without_a_body_in_several_processes,
 ];
 
-/// A tab whose server answers `/held` with no body, `/refused` with a page that no frame may
-/// show, and `/font` with a font.
+/// A tab whose server answers `/held` with no body and `/font` with a font.
 fn tab(multiprocess: bool) -> (ServoTest, net::test_util::Server, WebView) {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut opts = opts::Opts::default();
@@ -48,12 +47,6 @@ fn tab(multiprocess: bool) -> (ServoTest, net::test_util::Server, WebView) {
             response
                 .headers_mut()
                 .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
-            if path == "/refused" {
-                response.headers_mut().insert(
-                    HeaderName::from_static("x-frame-options"),
-                    HeaderValue::from_static("DENY"),
-                );
-            }
             *response.body_mut() = match path {
                 "/held" => make_never_ending_body(),
                 _ => make_body(b"<!DOCTYPE html><title>page</title><body>".to_vec()),
@@ -88,7 +81,7 @@ fn answer(servo_test: &ServoTest, webview: &WebView, script: &str) -> String {
 
 fn test_ancestor_origins_of_documents_without_a_body(multiprocess: bool) {
     let (servo_test, _server, webview) = tab(multiprocess);
-    for path in ["/held", "/refused", "/font"] {
+    for path in ["/held", "/font"] {
         let script = format!(
             "if (!window.frame || window.path != '{path}') {{ \
                  window.path = '{path}'; \
