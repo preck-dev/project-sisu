@@ -5120,7 +5120,7 @@ impl ScriptThread {
                 .and_then(|document| document.browsing_context()) &&
                 let Some(frame_element) = window_proxy.frame_element() &&
                 context.source_origin().is_some_and(|source_origin| {
-                    source_origin.same_origin(&*frame_element.owner_document().origin())
+                    source_origin.same_origin(&frame_element.owner_document().origin())
                 })
             {
                 let iframe_ctx = IframeContext::new(
