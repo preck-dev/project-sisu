@@ -59,6 +59,8 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `pixels.js` | Four loops over the pixels of a picture, printed like the six kernels of `../../design/boa-swap/probe/bench/kernels.js` and apart from their total |
 | `pages/` | Where the script threads' time goes on a real page in the browser (Linux, x86-64, needs root for the kernel's perf events). `pages.py` loads sites and uses them for a minute, `sampler.py` takes the samples, `report.py` adds them up by kind of work and by function |
 | `pages-20261226.tsv` | What they gave on 26 December 2026: milliseconds of processor time by engine, site, phase and kind of work, one visit each. On SpiderMonkey the kind `bindings` holds the whole engine |
+| `collector-visits.tsv` | The collector that looks at new objects first (issue 1942), one row for each visit to a real page: seconds of processor time of the script threads and of the collector in it (from samples), full and young collections, the longest of them on the clock, what the young ones looked at and what survived, and the peak memory of the largest content process. `pages`, `memory` and `pauses` are the three runs of the design document; an empty field was not measured in that run |
+| `collector-scripts.tsv` | The same collector on 14 scripts that make garbage of different kinds, 11 rounds in turns: seconds of processor time, peak memory in MiB, full and young collections, seconds in them, the longest in milliseconds, MiB that the young ones looked at and MiB that survived. `before again` is the same program as `before` |
 
 A site is named by its position in [`compatibility-target-sites.csv`](../compatibility-target-sites.csv).
 
