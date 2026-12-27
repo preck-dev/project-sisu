@@ -1163,14 +1163,60 @@ Every visit is in [`human-check-visits.tsv`](../measurements/boa-speed/human-che
 
 **What is left, and where it stands:**
 
-- The wait of about half a minute at positions 38, 57 and 64: issue [#2079](https://github.com/preck-dev/project-sisu/issues/2079).
-- The collector, 15 to 26 %: issue [#1942](https://github.com/preck-dev/project-sisu/issues/1942), a collector that looks at new objects first. It is in the browser now; the check has not been visited with it.
+- The wait of about half a minute at positions 38, 57 and 64: the next section (issue [#2079](https://github.com/preck-dev/project-sisu/issues/2079)).
+- The collector, 15 to 26 %: issue [#1942](https://github.com/preck-dev/project-sisu/issues/1942), a collector that looks at new objects first. It is in the browser now; the next section has the check with it.
 - Parsing and scopes, 17 to 19 % at position 82: issue [#561](https://github.com/preck-dev/project-sisu/issues/561), whose steps are in this document.
 - The interpreter's own work on plain numbers, calls and environments. Calls were looked at in issue 1961 (below); the slowest sites are issue [#1991](https://github.com/preck-dev/project-sisu/issues/1991).
 
 **Two traps for the next measurement.** Boa's command line is built with the feature `trace`, which leaves out the short loop that the browser runs for simple opcodes (`Context::run_simple`). The small script above was timed without `trace`. The 14 scripts of "The collector looks at new objects first" were timed with it, so their milliseconds are those of the command line, not of the browser: what a change gains there may be a different share in the browser. Without it the gain is about half (the second table there). The profiles and the visits to sites are of the browser itself and are not touched by this.
 
 And Boa's command line and its Test262 runner leave the optimiser off unless they are given `-O`; the browser has it on. The first run of the small script was without it and showed no gain.
+
+### The same check again, down to what stays (issue 2079), 27 December 2026
+
+The check of positions 38, 57 and 64, on `dev` with the constants, the table and the collector of the last sections in it. **It still keeps Boa busy for 24 to 25 s. Two topics of the fork take 12 and 21 % off its processor time. No interpreter gets near SpiderMonkey with its compilers here; against SpiderMonkey without them, which is what the gate asks for, Boa needs 1.2 to 1.4 times as long, and about 1.1 times with the two topics.**
+
+**Five visits with each engine, the machine quiet** (Intel Xeon Platinum 8581C, 32 cores, a load of 8 at the start and 1 at the end). Seconds to the first picture after which none stalled, median (lowest to highest):
+
+| Position | Boa, `dev` at `6903570f2` | with `known-constants` | SpiderMonkey |
+| ---: | ---: | ---: | ---: |
+| 38 | 25.2 (23.4 to 27.4) | 21.2 (20.4 to 27.6) | 2.0 (1.7 to 3.6) |
+| 57 | 23.9 (21.8 to 28.0) | 21.7 (21.3 to 25.0) | 3.0 (2.0 to 3.4) |
+| 64 | 24.9 (19.9 to 26.0) | 22.4 (19.4 to 27.1) | 2.5 (2.4 to 3.1) |
+
+Before the last sections it was 31 to 34 s, in another run on a loaded machine. Fork pull request 172 (variables beside an `eval`) had one visit to each position at the end of that run: 28.8, 27.9 and 26.2 s. Nothing suggests that it helps, and it cannot help much: the check's own scripts hold no direct `eval`, `Function` or `with`. `eval` runs in a small worker (0.04 s) and, at 64, on large texts that come from outside.
+
+**Processor time of one check** is the steadier measure. Five visits with each build in turn on another, shared machine (AMD Ryzen 7 5800X, 16 threads, a load of 3 to 11); `dev` at `ced7bf9d4`, which has 172 in it. The build with both topics also holds the change under "Tried and left out", which shows no gain by itself. At 57 the page often runs the check twice; this is the first one. Seconds, median (lowest to highest):
+
+| Position | Boa, `dev` | with both topics | SpiderMonkey without compilers (three visits, earlier) | SpiderMonkey (five visits, earlier) |
+| ---: | ---: | ---: | ---: | ---: |
+| 57 | 22.1 (19.6 to 24.2) | 19.4 (16.5 to 21.4) | 18.3 (15.5 to 19.9) | 2.8 (2.0 to 6.7) |
+| 64 | 23.9 (23.0 to 25.4) | 18.9 (17.2 to 20.4) | 17.5 (17.0 to 19.6) | 3.0 (2.0 to 3.4) |
+
+At 64 the steady picture comes after 18.5 s (14.1 to 21.3) in place of 24.2 (22.1 to 25.1). Position 38 shows no check to this machine. An earlier run there, `known-constants` alone, showed no gain in processor time (24.4 to 24.1 and 23.5 to 24.4 s): the few percent of that topic are smaller than what single visits differ by.
+
+**Where the time goes.** Samples of the script threads, one visit to 57 and one to 64 with each build, share of all samples:
+
+| Part | `dev` at `6903570f2` | with both topics |
+| --- | ---: | ---: |
+| The interpreter's loop itself | 33 % | 33 % |
+| in it: copies from register to register (`Move`) | 8.5 % | 2.6 % |
+| in it: from one opcode to the next | 6.7 % | 6.8 % |
+| Looking up captured variables (`unchanged_binding`) | 5.3 % | 3.1 % |
+| The collector | 11 % | 10 % |
+| Calls and returns | 11 % | not divided again |
+| Parsing and scopes | 3 % | 6 % |
+
+**What was mended,** both in the fork:
+
+- **`known-constants` (pull request 179).** The script hides its numbers as `5 ^ k`, with `k` a `const` at the start of the outermost function and its value as `(a => a).length + 7`: at about 7,400 places, each looked up at run time. The compiler now knows such a `const`. A small page of the same shape went from 62 to 14 ms.
+- **`straight-into-variables` (pull request 180).** `x = a ^ b` computed into a new register and copied it into that of `x`. Now it computes straight into it, unless the old value can still be read.
+
+**Tried and left out:** before each `eval` the browser makes Rust strings of the text for the content security policy and Trusted Types, one character after the other. In the profile of one build that was 6 to 7 % of the samples. Converting whole pieces takes the work away, but on `dev` at `ced7bf9d4` the visits show no gain (57: 23.4 s, 64: 24.1 s), and the profile there has only about 0.2 s of it.
+
+**What stays.** The loop, the calls and the collector are over a tenth each, together a little more than half. Were all three free, which they cannot be, some 9 s of the 19 would stay, about three times SpiderMonkey with its compilers. The gate ([`boa-swap/gate.md`](boa-swap/gate.md), issue [#2069](https://github.com/preck-dev/project-sisu/issues/2069)) asks for 1.5 times SpiderMonkey *without* them; the check is inside that. A person still waits about 20 s where they waited 2 to 3. Only a compiler would change that, and Boa has none.
+
+Every visit is in [`human-check-visits-2.tsv`](../measurements/boa-speed/human-check-visits-2.tsv).
 
 ### Tried and not merged
 
