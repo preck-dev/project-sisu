@@ -8,7 +8,7 @@
 
 use std::io;
 
-use ipc_channel::ipc::{IpcReceiver, IpcSender};
+use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 
 use crate::kind::{ChildKind, Confinement};
 use crate::lockdown::{Lockdown, lockdown_for_this_system};
@@ -40,6 +40,26 @@ impl<P: Payload> Bootstrap<P> {
     pub fn started(self) -> io::Result<P> {
         send_to_launcher(&self.connection, FromChild::Started)?;
         Ok(self.payload)
+    }
+
+    /// For a test only: as [`started`](Bootstrap::started), but the channel to the launcher
+    /// is kept, as a child that was taken over would keep it. What is returned with the payload
+    /// writes to it once more, a message with a handle in it, which on Windows asks the first
+    /// process to take that handle over.
+    ///
+    /// # Panics
+    /// The returned function panics if no channel can be made to put into the message.
+    ///
+    /// # Errors
+    /// If the launcher cannot be told that the child has started.
+    #[doc(hidden)]
+    pub fn started_and_write_on(self) -> io::Result<(P, impl FnMut() -> io::Result<()>)> {
+        send_to_launcher(&self.connection, FromChild::Started)?;
+        let connection = self.connection;
+        Ok((self.payload, move || {
+            let (sender, _receiver) = ipc::channel::<ToChild<P>>().expect("a channel");
+            send_to_launcher(&connection, FromChild::Connected(Some(sender)))
+        }))
     }
 }
 

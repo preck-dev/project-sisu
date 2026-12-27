@@ -8289,6 +8289,7 @@ dependencies = [
  "postcard",
  "preck-media",
  "preck-process",
+ "preck-wasm-requests",
  "serde",
  "servo-background-hang-monitor-api",
  "servo-base",
@@ -8376,6 +8377,7 @@ dependencies = [
  "boa_gc",
  "libc",
  "mozjs",
+ "preck-wasm-compiler",
  "servo-jstraceable-derive",
  "stacker",
  "timezone_provider",
@@ -8485,6 +8487,32 @@ name = "preck-uia-check"
 version = "0.1.0"
 dependencies = [
  "windows 0.62.2",
+]
+
+[[package]]
+name = "preck-wasm-compiler"
+version = "0.1.0"
+dependencies = [
+ "ipc-channel",
+ "libc",
+ "preck-process",
+ "serde",
+ "sha2 0.11.3",
+ "wasmparser 0.254.2",
+ "wasmtime",
+]
+
+[[package]]
+name = "preck-wasm-requests"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "ipc-channel",
+ "log",
+ "preck-process",
+ "preck-wasm-compiler",
+ "serde",
+ "servo-base",
 ]
 
 [[package]]
@@ -9786,6 +9814,7 @@ dependencies = [
  "preck-broker",
  "preck-media",
  "preck-process",
+ "preck-wasm-requests",
  "rusqlite",
  "rustc-hash 2.1.4",
  "rustls",
@@ -10052,6 +10081,7 @@ dependencies = [
  "preck-broker",
  "preck-media",
  "preck-process",
+ "preck-wasm-requests",
  "rand 0.10.4",
  "rustc-hash 2.1.4",
  "serde",

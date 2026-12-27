@@ -1711,6 +1711,24 @@ jobs:
           cargo test --locked -p preck-uia-check
           if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-uia-check failed' }
 
+      - name: Unit tests of preck-wasm-compiler (cargo test)
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 20
+        run: |
+          cargo test --locked -p preck-wasm-compiler --features compile
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-wasm-compiler failed' }
+
+      - name: Unit tests of preck-wasm-requests (cargo test)
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 20
+        run: |
+          cargo test --locked -p preck-wasm-requests --features service
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-wasm-requests failed' }
+
       # The test build that a person can download (issue #122, docs/shell.md). It is made only
       # for a push to dev. This part collects the programs, runs them from the collected copy and
       # hands the copy on (to the job `windows-publish`, below) when its own steps have passed; the
