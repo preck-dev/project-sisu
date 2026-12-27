@@ -353,7 +353,7 @@ impl Outbox {
             .take()
         {
             let spawned = thread::Builder::new()
-                .name(format!("Gate:{}:{}", self.what, self.label))
+                .name(format!("Gate:{}", self.what))
                 .spawn(move || {
                     // On Windows a `send` of the first process to a child otherwise returns
                     // before the message is written. This thread serves one child only, and
@@ -670,7 +670,7 @@ impl Drop for Answers {
             return;
         };
         if let Err(error) = thread::Builder::new()
-            .name(format!("Gate:end:{}", self.outbox.label))
+            .name("Gate:end:answers".to_owned())
             .spawn(move || drop(router))
         {
             eprintln!(

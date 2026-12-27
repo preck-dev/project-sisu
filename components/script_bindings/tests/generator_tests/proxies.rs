@@ -199,58 +199,6 @@ mod test_indexed {
         generic_proxy_length::<TestIndexed>(context, target, |cx, this| this.Length())
     }
 
-    fn proxy_get(_this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        js::dom::proxy::get(args, context, PROXY)
-    }
-
-    fn proxy_set(_this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        js::dom::proxy::set(args, context, PROXY)
-    }
-
-    fn proxy_has(_this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        js::dom::proxy::has(args, context, PROXY)
-    }
-
-    fn proxy_get_own_property_descriptor(
-        _this: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        js::dom::proxy::get_own_property_descriptor(args, context, PROXY)
-    }
-
-    fn proxy_define_property(
-        _this: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        js::dom::proxy::define_property(args, context, PROXY)
-    }
-
-    fn proxy_delete_property(
-        _this: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        js::dom::proxy::delete_property(args, context, PROXY)
-    }
-
-    fn proxy_own_keys(
-        _this: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        js::dom::proxy::own_keys(args, context, PROXY)
-    }
-
-    fn proxy_prevent_extensions(
-        _this: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        js::dom::proxy::prevent_extensions(args, context, PROXY)
-    }
-
     /// `BindingTables::<D>::MEMBERS`.
     const MEMBERS: &[Member] = &[
         Member {
@@ -283,18 +231,6 @@ mod test_indexed {
         supported_names: None,
         unenumerable_named_properties: false,
         override_builtins: false,
-    };
-
-    /// `BindingTables::<D>::PROXY_TRAPS`.
-    const PROXY_TRAPS: &js::dom::proxy::ProxyTraps = &js::dom::proxy::ProxyTraps {
-        get: proxy_get,
-        set: proxy_set,
-        has: proxy_has,
-        get_own_property_descriptor: proxy_get_own_property_descriptor,
-        define_property: proxy_define_property,
-        delete_property: proxy_delete_property,
-        own_keys: proxy_own_keys,
-        prevent_extensions: proxy_prevent_extensions,
     };
 
     pub fn DefineDOMInterface(cx: &mut JSContext, global: HandleObject) {
@@ -331,7 +267,7 @@ mod test_indexed {
                 constants: &[],
             },
         );
-        create_proxy_handler(cx, PrototypeList::ID::TestIndexed, PROXY_TRAPS);
+        create_proxy_handler(cx, PrototypeList::ID::TestIndexed, PROXY);
     }
 }
 
@@ -408,58 +344,6 @@ mod test_named {
         })
     }
 
-    fn proxy_get(_this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        js::dom::proxy::get(args, context, PROXY)
-    }
-
-    fn proxy_set(_this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        js::dom::proxy::set(args, context, PROXY)
-    }
-
-    fn proxy_has(_this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        js::dom::proxy::has(args, context, PROXY)
-    }
-
-    fn proxy_get_own_property_descriptor(
-        _this: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        js::dom::proxy::get_own_property_descriptor(args, context, PROXY)
-    }
-
-    fn proxy_define_property(
-        _this: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        js::dom::proxy::define_property(args, context, PROXY)
-    }
-
-    fn proxy_delete_property(
-        _this: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        js::dom::proxy::delete_property(args, context, PROXY)
-    }
-
-    fn proxy_own_keys(
-        _this: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        js::dom::proxy::own_keys(args, context, PROXY)
-    }
-
-    fn proxy_prevent_extensions(
-        _this: &JsValue,
-        args: &[JsValue],
-        context: &mut Context,
-    ) -> JsResult<JsValue> {
-        js::dom::proxy::prevent_extensions(args, context, PROXY)
-    }
-
     /// `BindingTables::<D>::PROXY`.
     const PROXY: &js::dom::proxy::ProxyOperations = &js::dom::proxy::ProxyOperations {
         indexed_getter: None,
@@ -471,18 +355,6 @@ mod test_named {
         supported_names: Some(proxy_supported_names),
         unenumerable_named_properties: false,
         override_builtins: false,
-    };
-
-    /// `BindingTables::<D>::PROXY_TRAPS`.
-    const PROXY_TRAPS: &js::dom::proxy::ProxyTraps = &js::dom::proxy::ProxyTraps {
-        get: proxy_get,
-        set: proxy_set,
-        has: proxy_has,
-        get_own_property_descriptor: proxy_get_own_property_descriptor,
-        define_property: proxy_define_property,
-        delete_property: proxy_delete_property,
-        own_keys: proxy_own_keys,
-        prevent_extensions: proxy_prevent_extensions,
     };
 
     pub fn DefineDOMInterface(cx: &mut JSContext, global: HandleObject) {
@@ -519,7 +391,7 @@ mod test_named {
                 constants: &[],
             },
         );
-        create_proxy_handler(cx, PrototypeList::ID::TestNamed, PROXY_TRAPS);
+        create_proxy_handler(cx, PrototypeList::ID::TestNamed, PROXY);
     }
 }
 

@@ -1257,6 +1257,8 @@ impl GlobalScope {
     /// If we don't know about the port,
     /// send the message to the constellation for routing.
     fn re_route_port_task(&self, port_id: MessagePortId, task: PortMessageTask) {
+        // As before a window's `postMessage`: the receiver may ask for this thread's frames.
+        ScriptThread::send_document_tree_children_now();
         let _ = self.script_to_constellation_chan().send(
             ScriptToConstellationMessage::RerouteMessagePort(port_id, task),
         );

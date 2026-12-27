@@ -55,7 +55,7 @@ use boa_gc::{Finalize, Trace, Tracer};
 
 use super::handle::{Dom, DomRoot};
 use super::live;
-use super::proxy::{make_proxy, proxy_target};
+use super::proxy::{object_in_front, proxy_target};
 use super::reflector::{DomObject, HasPrototype, PAGE_WORLD, PrototypeInitializer, ReflectorBase};
 use super::window_proxy::{
     existing_window_this, install_window_this, is_unreachable_window_proxy, new_window_this,
@@ -171,6 +171,10 @@ fn wrapper_in<T: DomObject>(
         let world = host.get::<WorldData>().expect(
             "the current realm is not a world: `install_world` makes a realm one, before an object is wrapped in it",
         );
+        // First, because nearly every call is for an object that has one, and the tables are searched row by row.
+        if let Some(existing) = NonNull::new(base.wrapper(world.number)) {
+            return existing;
+        }
         (
             world.number,
             world.prototype(base.proto_id()),
@@ -178,9 +182,6 @@ fn wrapper_in<T: DomObject>(
             world.proxy_handler(base.proto_id()),
         )
     };
-    if let Some(existing) = NonNull::new(base.wrapper(number)) {
-        return existing;
-    }
     let prototype = match given {
         Some(given) => given.clone(),
         None => prototype.unwrap_or_else(|| {
@@ -208,14 +209,14 @@ fn wrapper_in<T: DomObject>(
     )
     .build();
     // The object's own address is the pointer; its data records the world's realm (`object.rs`). An interface
-    // with indexed or named properties has a proxy around the wrapper (issue 20): script sees the proxy, which
-    // is the pointer, and the wrapper is its target, which holds the DOM object, the unforgeable members and
+    // with indexed or named properties has another object in front of the wrapper (issue 20): script sees that one,
+    // which is the pointer, and the wrapper is its target, which holds the DOM object, the unforgeable members and
     // whatever script puts on the object.
     if let Some(holder) = holder {
         copy_unforgeable_properties(ctx, &holder, &object);
     }
     let pointer = match handler {
-        Some(handler) => object_to_raw(&make_proxy(ctx, &object, &handler)),
+        Some(handler) => object_to_raw(&object_in_front(ctx, &object, &handler)),
         None => object_to_raw(&object),
     };
     base.set_wrapper(number, pointer);
@@ -303,8 +304,8 @@ pub fn unwrap_dom<T: DomObject>(object: &JsObject) -> Option<DomRoot<T>> {
     downcast_base(base)
 }
 
-/// Reads the data of the wrapper that `object` is, or of the wrapper that is the target of the proxy that it is
-/// (an interface with indexed or named properties, issue 20): no trap runs.
+/// Reads the data of the wrapper that `object` is, or of the wrapper that is behind it (an interface with indexed or
+/// named properties, issue 20): no script runs.
 fn with_wrapper_data<R>(object: &JsObject, read: impl FnOnce(&WrapperData) -> R) -> Option<R> {
     if let Some(data) = object.downcast_ref::<WrapperData>() {
         return Some(read(&data));

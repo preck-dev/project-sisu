@@ -46,7 +46,7 @@ In the root `Cargo.toml`, under `[workspace.dependencies]`, where every other de
 ```toml
 boa_engine = { git = "https://github.com/<owner>/<repository>", rev = "<full commit id>", default-features = false, features = ["annex-b", "float16", "xsum"] }
 boa_gc = { git = "https://github.com/<owner>/<repository>", rev = "<full commit id>" }
-wasmtime = { version = "=48.0.11", default-features = false, features = ["cranelift", "pulley", "runtime", "std"] }
+wasmtime = { version = "=48.0.11", default-features = false, features = ["cranelift", "gc", "gc-drc", "pulley", "runtime", "std"] }
 ```
 
 The address is filled in when the repository exists, and the pull request of #36 adds these lines. From then on the current pins are read from the root `Cargo.toml`; this record gives the starting point and the rules.

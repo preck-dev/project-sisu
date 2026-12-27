@@ -171,6 +171,7 @@ mod from_script {
                 Self::FocusRemoteBrowsingContext(..) => target!("FocusRemoteBrowsingContext"),
                 Self::GetTopForBrowsingContext(..) => target!("GetTopForBrowsingContext"),
                 Self::GetBrowsingContextInfo(..) => target!("GetBrowsingContextInfo"),
+                Self::SetDocumentTreeChildren(..) => target!("SetDocumentTreeChildren"),
                 Self::SetDocumentOriginDetails(..) => {
                     target!("SetDocumentOriginDetails")
                 },

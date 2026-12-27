@@ -116,9 +116,12 @@ fn is_arguments(ctx: &mut Context, object: &JsObject) -> bool {
         if current.is::<Proxy>() || current.borrow().properties().get(&tag).is_some() {
             return false;
         }
-        // A window proxy and a `Location` answer for their tag themselves, and a getter of the page can be there.
+        // A window proxy, a `Location` and an object with indexed or named properties answer for their tag
+        // themselves, and a getter of the page can be there.
         #[cfg(target_pointer_width = "64")]
-        if crate::boa::dom::is_window_guarded(&current) {
+        if crate::boa::dom::is_window_guarded(&current) ||
+            crate::boa::dom::is_legacy_platform_object(&current)
+        {
             return false;
         }
         link = current.prototype();

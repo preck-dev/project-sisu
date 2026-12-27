@@ -24,7 +24,7 @@
 //! Not matched: the classes (`NonCallbackInterfaceObjectClass`, `InterfaceConstructorBehavior`, `JSClass`, the
 //! `funToString` hook, which gives an interface object the text `function Node() { [native code] }` on
 //! SpiderMonkey; Boa gives a native function its own), the global object (`create_global_object`,
-//! `select_compartment`: [`create_global_object`] makes a realm instead), and the named properties object of a global (6e).
+//! `select_compartment`: [`create_global_object`] makes a realm instead), and the named properties object of a global (`js::dom`'s).
 
 use std::cell::Cell;
 use std::ptr::NonNull;
@@ -38,7 +38,7 @@ use js::dom::interface::{
     define_legacy_window_aliases as define_legacy_window_aliases_of, define_members,
     define_unscopables as define_unscopables_of, prototype_of_new_target,
 };
-use js::dom::proxy::{ProxyTraps, create_proxy_handler as create_proxy_handler_object};
+use js::dom::proxy::{ProxyOperations, create_proxy_handler as create_proxy_handler_object};
 use js::dom::{
     ContextAccess, DomObject, DomRoot, HasPrototype, MaybeUnreflectedDom, PrototypeInitializer,
     create_window_checked_handler as create_window_checked_handler_object, world_exposure,
@@ -321,14 +321,17 @@ pub fn create_unforgeable_holder(
     create_unforgeable_holder_object(cx, &global, id as u16, members);
 }
 
-/// Makes the handler of the proxies of the interface `id` in the current realm, from the traps that the generator
-/// writes (`BindingTables::<D>::PROXY_TRAPS`): the interface has indexed or named properties, and the wrapper of
-/// each of its objects that `wrap` makes after this is a proxy that has this handler (`js::dom::proxy`,
-/// issue 20). SpiderMonkey's `CGDefineProxyHandler` and the `RegisterProxyHandlers` that stores it have no
-/// counterpart: nothing is registered before a realm exists, and each realm has handlers of its own. Called by the
-/// interface's `CreateInterfaceObjects`, after `create_interface`, so before a wrapper of the interface can exist.
-pub fn create_proxy_handler(cx: &mut JSContext, id: PrototypeList::ID, traps: &'static ProxyTraps) {
-    create_proxy_handler_object(cx, id as u16, traps);
+/// Says that the objects of the interface `id` in the current realm have the indexed and named properties of
+/// `operations`, the table that the generator writes (`BindingTables::<D>::PROXY`): each that `wrap` makes after this
+/// answers with them (`js::dom::proxy`, issue 20). SpiderMonkey's `CGDefineProxyHandler` and the
+/// `RegisterProxyHandlers` that stores it have no counterpart: nothing is registered before a realm exists. Called by
+/// the interface's `CreateInterfaceObjects`, after `create_interface`, so before a wrapper of the interface can exist.
+pub fn create_proxy_handler(
+    cx: &mut JSContext,
+    id: PrototypeList::ID,
+    operations: &'static ProxyOperations,
+) {
+    create_proxy_handler_object(cx, id as u16, operations);
 }
 
 /// Makes the handler of the interface `id` in the current realm, whose objects refuse a realm that may not reach
@@ -351,7 +354,7 @@ pub fn create_window_checked_handler(
 /// What it leaves to the generated `Wrap`, which enters the new realm after it: the interface objects
 /// ([`define_all_exposed_interfaces`]), the prototype ([`set_global_prototype`]) and the global's own properties
 /// ([`define_global_properties`]). The `origin` of SpiderMonkey's version, which becomes the realm's principals, is not
-/// kept: Boa has no principals, and the checks that read them are 6e's (`docs/design/boa-swap/global-interfaces.md`).
+/// kept: Boa has no principals, and the checks of origin read the realm's principals (`window_access.rs`; `docs/design/boa-swap/global-interfaces.md`).
 ///
 /// # Panics
 /// If the context is not a runtime's (`js::rust::Runtime`).

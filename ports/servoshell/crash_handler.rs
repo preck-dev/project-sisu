@@ -34,8 +34,8 @@ pub fn install() {
             let mut stderr = stderr.lock();
             let _ = write!(&mut stderr, "Caught signal {}", siginfo.si_signo);
             if let Some(name) = thread::current().name() {
-                // The threads of workers and parsers are named after an address of their page
-                // (`WW:https://...`), which a log must not keep.
+                // Only the kind, the part before a colon: whatever follows it in a name is not
+                // for a log to keep.
                 let name = name.split_once(':').map_or(name, |(kind, _)| kind);
                 let _ = write!(&mut stderr, " in thread \"{}\"", name);
             }

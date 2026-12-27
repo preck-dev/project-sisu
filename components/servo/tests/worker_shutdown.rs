@@ -1075,3 +1075,73 @@ fn test_shutdown_after_workers_of_one_page_panicked() {
     assert_eq!(browser.run(&browser.webview, "1 + 1"), JSValue::Number(2.));
     browser.shut_down_after_panics(3);
 }
+
+/// Set for the second run of the test below, which is the one whose workers panic.
+const PANIC_OUTPUT: &str = "PRECK_TEST_WORKER_PANIC_OUTPUT";
+
+/// A worker of each kind whose script panics, at an address that no output may hold.
+const PANICKING: Files = &[
+    ("/seen-by-nobody-dedicated.js", "ServoTestUtils.panic()"),
+    ("/seen-by-nobody-shared.js", "ServoTestUtils.panic()"),
+    ("/seen-by-nobody-service.js", "ServoTestUtils.panic()"),
+];
+
+/// Writes what a panic hook can say of a panic, with the name that the system has for the
+/// thread, and waits for the three panics.
+fn panic_in_each_kind_of_worker() {
+    let browser = Browser::with(PANICKING, 20, Some(8));
+    let count = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = thread::current();
+        #[cfg(target_os = "linux")]
+        let system = std::fs::read_to_string("/proc/thread-self/comm").unwrap_or_default();
+        #[cfg(not(target_os = "linux"))]
+        let system = String::new();
+        eprintln!(
+            "thread '{}' (system: '{}') {info}",
+            thread.name().unwrap_or("<unnamed>"),
+            system.trim_end()
+        );
+        count(info);
+    }));
+    browser.run(
+        &browser.webview,
+        "new Worker('/seen-by-nobody-dedicated.js');\
+         new SharedWorker('/seen-by-nobody-shared.js');\
+         navigator.serviceWorker.register('/seen-by-nobody-service.js'); 'started'",
+    );
+    browser.spin_until("not every worker panicked", || {
+        browser.panics.load(Ordering::SeqCst) == 3
+    });
+    browser.shut_down_after_panics(3);
+}
+
+/// Issue #2009: what is written about a panic of a worker says the kind of its thread and
+/// where the panic was, and not the address of its page.
+#[test]
+fn test_a_panic_of_a_worker_does_not_name_an_address() {
+    if std::env::var_os(PANIC_OUTPUT).is_some() {
+        panic_in_each_kind_of_worker();
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "test_a_panic_of_a_worker_does_not_name_an_address",
+            "--nocapture",
+        ])
+        .env(PANIC_OUTPUT, "1")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{error}");
+    for kind in ["WW:dedicated", "SWW:shared", "SW:service"] {
+        assert!(error.contains(&format!("thread '{kind}'")), "{error}");
+        #[cfg(target_os = "linux")]
+        assert!(error.contains(&format!("(system: '{kind}')")), "{error}");
+    }
+    assert!(error.contains("servotestutils.rs"), "{error}");
+    let written = format!("{}{error}", String::from_utf8_lossy(&output.stdout));
+    assert!(!written.contains("seen-by-nobody"), "{written}");
+    assert!(!written.contains("localhost"), "{written}");
+}

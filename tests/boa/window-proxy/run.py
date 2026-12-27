@@ -29,7 +29,7 @@ from pathlib import Path
 # The page, the tag of its lines, how many of them say PASS and what servoshell is given for it.
 PAGES = [
     ("index.html", "W625", 87, []),
-    ("named.html", "W632", 42, []),
+    ("named.html", "W632", 43, []),
     ("scripts.html", "W1866", 10, []),
     ("dictionaries.html", "W1975", 6, []),
     ("imports.html", "W1820", 8, []),
@@ -43,7 +43,7 @@ PAGES = [
     ("console.html", "W1867", 3, []),
     ("formatted-date.html", "W1997", 3, ["--pref=dom_testutils_enabled"]),
     ("messages.html", "W1821", 16, []),
-    ("cross-origin.html", "W1821", 28, []),
+    ("cross-origin.html", "W1821", 29, []),
     ("navigation.html", "W1821", 28, []),
     ("freed.html", "W1671", 3, ["--pref=dom_testutils_enabled", "--pref=dom_webgl2_enabled"]),
     ("freed.html", "W1671", 3, ["--pref=dom_testutils_enabled", "--pref=dom_webgl2_enabled", "--multiprocess"]),

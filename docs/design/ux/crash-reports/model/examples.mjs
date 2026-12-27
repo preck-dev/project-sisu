@@ -310,8 +310,8 @@ section("Section 4.3: threads, by kind");
 const THREAD_ROWS = [
   ["Script#3", "script"],
   ["StyleThread#2", "style"],
-  ["WW:https://www.example.org/worker.js", "worker"],
-  ["SWW:https://www.example.org/shared.js", "worker"],
+  ["WW:dedicated", "worker"],
+  ["SWW:shared", "worker"],
   ["SharedWorkerManager", "worker"],
   ["ResourceManager", "network"],
   ["FetchThread", "network"],

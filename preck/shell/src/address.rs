@@ -55,6 +55,13 @@ pub fn is_unencrypted(address: &str) -> bool {
 
 impl std::error::Error for AddressError {}
 
+/// What the window writes to its output when it refuses an address that was handed in from
+/// outside (the command line, a second start, another program). It is given the error and not
+/// the address: of that, only the kind is named (issue #2029).
+pub fn refused_line(error: &AddressError) -> String {
+    format!("preck-shell: an address given from outside was refused: {error}")
+}
+
 /// The schemes that are loaded as they are typed.
 const SCHEMES: [&str; 5] = ["http", "https", "file", "about", "data"];
 
@@ -464,6 +471,25 @@ mod tests {
         for typed in ["", "   ", "?", "?  "] {
             assert_eq!(read_typed(typed), Typed::Nothing, "{typed:?}");
         }
+    }
+
+    #[test]
+    fn the_line_of_a_refused_address_names_the_kind_and_not_the_address() {
+        for typed in [
+            "mailto:madeupword@example.org",
+            "madeupword://madeupword.example/madeupword",
+            "ftp://madeupword.example/madeupword.txt",
+            "javascript:madeupword()",
+        ] {
+            let error = parse_address(typed).expect_err(typed);
+            let line = refused_line(&error);
+            // Of the second one the made-up word is the kind itself, which is named.
+            let rest = line.replace("open madeupword addresses", "");
+            assert!(line.starts_with("preck-shell: "), "{line}");
+            assert!(!rest.contains("madeupword"), "{line}");
+        }
+        let error = parse_address("mailto:ana@example.org").expect_err("mailto");
+        assert!(refused_line(&error).contains("mailto"));
     }
 
     #[test]

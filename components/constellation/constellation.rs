@@ -1256,10 +1256,10 @@ where
         if browsing_context_group
             .borrow_mut()
             .event_loops
-            .insert(host.clone(), Rc::downgrade(event_loop))
+            .insert(host, Rc::downgrade(event_loop))
             .is_some_and(|old_event_loop| old_event_loop.strong_count() != 0)
         {
-            warn!("Double-setting an event loop for {host:?} in {webview_id:?}");
+            warn!("Double-setting an event loop for a site in {webview_id:?}");
         }
     }
 
@@ -1922,7 +1922,7 @@ where
                 self.pipelines
                     .values()
                     .filter(|pipeline| {
-                        pipeline.url().origin() == origin &&
+                        pipeline.origin() == origin &&
                             pipeline.event_loop.is_private() == is_private &&
                             !pipeline
                                 .event_loop
@@ -1973,7 +1973,7 @@ where
                 self.pipelines
                     .values()
                     .filter(|pipeline| {
-                        pipeline.url().origin() == origin &&
+                        pipeline.origin() == origin &&
                             pipeline.event_loop.is_private() == is_private &&
                             !pipeline
                                 .event_loop
@@ -2806,6 +2806,11 @@ where
                     );
                 }
             },
+            ScriptToConstellationMessage::SetDocumentTreeChildren(children) => {
+                if let Some(pipeline) = self.pipelines.get_mut(&source_pipeline_id) {
+                    pipeline.set_document_tree_children(children);
+                }
+            },
             ScriptToConstellationMessage::GetChildBrowsingContextCount(
                 browsing_context_id,
                 response_sender,
@@ -2815,7 +2820,7 @@ where
                     .get(&browsing_context_id)
                     .filter(|target| self.tabs_share_group(webview_id, target.webview_id))
                     .and_then(|browsing_context| self.pipelines.get(&browsing_context.pipeline_id))
-                    .map(|pipeline| pipeline.children.len())
+                    .map(|pipeline| pipeline.document_tree_children.len())
                     .unwrap_or_default();
                 if let Err(error) = response_sender.send(count) {
                     warn!("Sending reply to get child browsing context count failed ({error:?}).",);
@@ -2832,7 +2837,7 @@ where
                     .get(&browsing_context_id)
                     .filter(|target| self.tabs_share_group(webview_id, target.webview_id))
                     .and_then(|bc| self.pipelines.get(&bc.pipeline_id))
-                    .and_then(|pipeline| pipeline.children.get(index))
+                    .and_then(|pipeline| pipeline.document_tree_children.get(index))
                     .copied();
                 if let Err(error) = response_sender.send(result) {
                     warn!("Sending reply to get child browsing context ID failed ({error:?}).",);
@@ -3062,10 +3067,7 @@ where
         origin: &ImmutableOrigin,
     ) -> Result<bool, ()> {
         let (pipeline_origin, is_private) = match self.pipelines.get(pipeline_id) {
-            Some(pipeline) => (
-                pipeline.load_data.url.origin(),
-                pipeline.event_loop.is_private(),
-            ),
+            Some(pipeline) => (pipeline.origin(), pipeline.event_loop.is_private()),
             None => {
                 warn!("Received message from closed or unknown pipeline.");
                 return Err(());
@@ -3305,7 +3307,7 @@ where
                 .entry(key.clone())
                 .or_insert_with(|| {
                     let admitted = preck_broker::admit_worker(
-                        format!("SharedWorkerManager({})", origin.ascii_serialization()),
+                        preck_broker::worker_manager_label("SharedWorkerManager", origin),
                         origin,
                         resource_threads,
                     );
@@ -3461,7 +3463,7 @@ where
         #[cfg(feature = "multiprocess")]
         if opts::get().multiprocess {
             let admitted = preck_broker::admit_worker(
-                format!("ServiceWorkerManager({})", origin.ascii_serialization()),
+                preck_broker::worker_manager_label("ServiceWorkerManager", origin),
                 origin,
                 resource_threads,
             );
@@ -4294,7 +4296,7 @@ where
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return;
         };
-        let current = (pipeline.url().origin(), pipeline.event_loop.is_private());
+        let current = (pipeline.origin(), pipeline.event_loop.is_private());
         if let Some(manager) =
             self.service_workers_pending_update
                 .done(&current, worker_id, pipeline_id)
@@ -4309,7 +4311,7 @@ where
         worker_id: ServiceWorkerId,
     ) {
         let Some(manager) = self.sw_managers.get(key) else {
-            warn!("No service worker manager found for origin {:?}", key.0);
+            warn!("No service worker manager found for the origin of a job");
             return;
         };
         if manager
@@ -10264,7 +10266,8 @@ where
                 unreachable!("This command should be send directly to the embedder.");
             },
             _ => {
-                warn!("Unhandled WebDriver command: {:?}", msg);
+                // The command is not written: some name an address.
+                warn!("Unhandled WebDriver command");
             },
         }
     }

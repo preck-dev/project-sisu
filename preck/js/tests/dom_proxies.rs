@@ -9,8 +9,7 @@
 //!
 //! The model is a `Collection` (a reflector, a list of strings and a list of names with values) in four
 //! interfaces that differ in what they declare, each with a prototype object that has a method and a getter of
-//! its own, and each with the traps that the binding generator writes, here by a macro, over the interface's
-//! [`ProxyOperations`]:
+//! its own, and each with a table of its operations, [`ProxyOperations`], as the binding generator writes it:
 //!
 //! | interface | declares |
 //! | --- | --- |
@@ -20,10 +19,9 @@
 //! | `Override` | a named getter, `[LegacyOverrideBuiltIns]` |
 //!
 //! The tests are the standard's own for a legacy platform object: reading, the key order, `in`, own
-//! properties, setting, deleting, defining, the expando properties, the prototype chain, the invariants
-//! (no script here may meet the `TypeError` that Boa raises for a trap that breaks one), and that a method called
-//! on the proxy finds its object. Every test runs on a thread of its own and ends with no wrapper alive, with or
-//! without `gc-stress`.
+//! properties, setting, deleting, defining, the expando properties, the prototype chain, the realm that the
+//! operations run in, and that a method called on the object finds the DOM object. Every test runs on a thread of
+//! its own and ends with no wrapper alive, with or without `gc-stress`.
 //!
 //! Boa only: there is no `js::dom` under the feature `spidermonkey`.
 
@@ -40,15 +38,16 @@ use boa_engine::{
     Context, JsArgs, JsNativeError, JsResult, JsString, JsValue, NativeFunction, Source, js_string,
 };
 use js::context::JSContext;
-use js::dom::proxy::{self, ProxyOperations, ProxyTraps};
+use js::dom::proxy::{self, ProxyOperations};
 use js::dom::{
     Dom, DomObject, DomRoot, DomStruct, PrototypeInitializer, Reflector, install_world,
     set_world_prototype, testing, unwrap_dom, unwrap_dom_value, wrap, wrap_object, wrapper_realm,
     wrapper_world,
 };
-use js::jsapi::{JSObject, OnNewGlobalHookOption};
+use js::jsapi::{ESClass, JSObject, OnNewGlobalHookOption};
 use js::realm::AutoRealm;
-use js::rust::wrappers2::JS_NewGlobalObject;
+use js::rooted;
+use js::rust::wrappers2::{GetBuiltinClass, JS_NewGlobalObject};
 use js::rust::{JSEngine, JSEngineHandle, RealmOptions, Runtime, SIMPLE_GLOBAL_CLASS};
 
 // --- The model ---------------------------------------------------------------------------------
@@ -120,12 +119,20 @@ fn string(value: &str) -> JsValue {
     JsString::from(value).into()
 }
 
-fn indexed_getter(_: &mut Context, target: &JsObject, index: u32) -> JsResult<Option<JsValue>> {
-    Ok(collection(target)?
-        .items
-        .borrow()
-        .get(index as usize)
-        .map(|item| string(item)))
+/// The item at `index`. An item `the realm` stands for the global object of the realm that is current here, which is
+/// where a wrapper would be made, and an item `an error` for an exception.
+fn indexed_getter(
+    context: &mut Context,
+    target: &JsObject,
+    index: u32,
+) -> JsResult<Option<JsValue>> {
+    let collection = collection(target)?;
+    let items = collection.items.borrow();
+    match items.get(index as usize).map(String::as_str) {
+        Some("the realm") => Ok(Some(context.global_object().into())),
+        Some("an error") => Err(JsNativeError::typ().with_message("an error").into()),
+        item => Ok(item.map(string)),
+    }
 }
 
 fn indexed_setter(
@@ -193,69 +200,7 @@ fn supported_names(_: &mut Context, target: &JsObject) -> JsResult<Vec<JsString>
         .collect())
 }
 
-/// The operations of each interface, and the eight traps that the generator writes over them.
-macro_rules! interface {
-    ($module:ident, $ops:expr) => {
-        mod $module {
-            use super::*;
-
-            pub(super) const OPS: ProxyOperations = $ops;
-
-            fn get(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-                proxy::get(args, context, &OPS)
-            }
-            fn set(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-                proxy::set(args, context, &OPS)
-            }
-            fn has(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-                proxy::has(args, context, &OPS)
-            }
-            fn get_own_property_descriptor(
-                _: &JsValue,
-                args: &[JsValue],
-                context: &mut Context,
-            ) -> JsResult<JsValue> {
-                proxy::get_own_property_descriptor(args, context, &OPS)
-            }
-            fn define_property(
-                _: &JsValue,
-                args: &[JsValue],
-                context: &mut Context,
-            ) -> JsResult<JsValue> {
-                proxy::define_property(args, context, &OPS)
-            }
-            fn delete_property(
-                _: &JsValue,
-                args: &[JsValue],
-                context: &mut Context,
-            ) -> JsResult<JsValue> {
-                proxy::delete_property(args, context, &OPS)
-            }
-            fn own_keys(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-                proxy::own_keys(args, context, &OPS)
-            }
-            fn prevent_extensions(
-                _: &JsValue,
-                args: &[JsValue],
-                context: &mut Context,
-            ) -> JsResult<JsValue> {
-                proxy::prevent_extensions(args, context, &OPS)
-            }
-
-            pub(super) const TRAPS: ProxyTraps = ProxyTraps {
-                get,
-                set,
-                has,
-                get_own_property_descriptor,
-                define_property,
-                delete_property,
-                own_keys,
-                prevent_extensions,
-            };
-        }
-    };
-}
-
+/// What an interface that declares nothing has: each of the four below fills in its own.
 const NONE: ProxyOperations = ProxyOperations {
     indexed_getter: None,
     indexed_setter: None,
@@ -268,48 +213,36 @@ const NONE: ProxyOperations = ProxyOperations {
     override_builtins: false,
 };
 
-interface!(
-    list,
-    ProxyOperations {
-        indexed_getter: Some(indexed_getter),
-        indexed_setter: Some(indexed_setter),
-        length: Some(length),
-        ..NONE
-    }
-);
+const LIST_OPS: ProxyOperations = ProxyOperations {
+    indexed_getter: Some(indexed_getter),
+    indexed_setter: Some(indexed_setter),
+    length: Some(length),
+    ..NONE
+};
 
-interface!(
-    names,
-    ProxyOperations {
-        named_getter: Some(named_getter),
-        named_setter: Some(named_setter),
-        named_deleter: Some(named_deleter),
-        supported_names: Some(supported_names),
-        ..NONE
-    }
-);
+const NAMES_OPS: ProxyOperations = ProxyOperations {
+    named_getter: Some(named_getter),
+    named_setter: Some(named_setter),
+    named_deleter: Some(named_deleter),
+    supported_names: Some(supported_names),
+    ..NONE
+};
 
-interface!(
-    both,
-    ProxyOperations {
-        indexed_getter: Some(indexed_getter),
-        length: Some(length),
-        named_getter: Some(named_getter),
-        supported_names: Some(supported_names),
-        unenumerable_named_properties: true,
-        ..NONE
-    }
-);
+const BOTH_OPS: ProxyOperations = ProxyOperations {
+    indexed_getter: Some(indexed_getter),
+    length: Some(length),
+    named_getter: Some(named_getter),
+    supported_names: Some(supported_names),
+    unenumerable_named_properties: true,
+    ..NONE
+};
 
-interface!(
-    overriding,
-    ProxyOperations {
-        named_getter: Some(named_getter),
-        supported_names: Some(supported_names),
-        override_builtins: true,
-        ..NONE
-    }
-);
+const OVERRIDE_OPS: ProxyOperations = ProxyOperations {
+    named_getter: Some(named_getter),
+    supported_names: Some(supported_names),
+    override_builtins: true,
+    ..NONE
+};
 
 // --- The natives of the world --------------------------------------------------------------------
 
@@ -397,11 +330,11 @@ fn make_override(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResu
 /// handler for each, and the functions that make objects.
 fn set_up_world(context: &mut Context, number: u32) -> JsResult<()> {
     install_world(context, number);
-    for (id, traps) in [
-        (LIST_ID, &list::TRAPS),
-        (NAMES_ID, &names::TRAPS),
-        (BOTH_ID, &both::TRAPS),
-        (OVERRIDE_ID, &overriding::TRAPS),
+    for (id, operations) in [
+        (LIST_ID, &LIST_OPS),
+        (NAMES_ID, &NAMES_OPS),
+        (BOTH_ID, &BOTH_OPS),
+        (OVERRIDE_ID, &OVERRIDE_OPS),
     ] {
         let getter =
             FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(length_getter))
@@ -431,7 +364,7 @@ fn set_up_world(context: &mut Context, number: u32) -> JsResult<()> {
             prototype,
             Attribute::all(),
         )?;
-        proxy::create_proxy_handler(context, id, traps);
+        proxy::create_proxy_handler(context, id, operations);
     }
     for (name, function) in [
         (
@@ -629,6 +562,9 @@ fn an_indexed_setter_sets_and_a_missing_one_refuses() {
         "const b = makeBoth('a'); b[0] = 'z'; b[0] === 'a'",
         "const b = makeBoth('a'); try { (function () { 'use strict'; b[0] = 'z'; })(); false } catch (e) { e instanceof TypeError }",
         "const b = makeBoth('a'); b[7] = 'z'; b[7] === undefined && !(7 in b)",
+        // The setter is for the object itself: with another receiver, the property is made on that one.
+        "const l = makeList('a'), o = {}; Reflect.set(l, 0, 'r', o) === true && l[0] === 'a' && o[0] === 'r'",
+        "const l = makeList('a'), o = Object.create(l); o[0] = 'r'; l[0] === 'a' && Object.hasOwn(o, 0) && o[0] === 'r'",
     ]);
 }
 
@@ -642,6 +578,9 @@ fn define_property_at_an_index_calls_the_setter_for_a_data_descriptor_and_refuse
         "const l = makeList('a'); Reflect.defineProperty(l, 0, { value: 'v' }) === true && l[0] === 'v'",
         "const b = makeBoth('a'); Reflect.defineProperty(b, 0, { value: 'v' }) === false && b[0] === 'a'",
         "const l = makeList('a'); Reflect.set(l, 0, 'r') === true && l[0] === 'r'",
+        // WebIDL calls the setter whatever the descriptor says of the attributes (a `Proxy` could not).
+        "const l = makeList('a'); Object.defineProperty(l, 0, { value: 'v', configurable: false }); l[0] === 'v' && Object.getOwnPropertyDescriptor(l, 0).configurable",
+        "const l = makeList('a'); Reflect.defineProperty(l, 0, { get: undefined }) === false && l[0] === 'a'",
         "const b = makeBoth('a'); Reflect.set(b, 0, 'r') === false",
     ]);
 }
@@ -689,6 +628,7 @@ fn a_named_setter_sets_and_a_named_deleter_deletes() {
         "const n = makeNames('a=1'); n['c'] = 3; n.c === '3' && !Object.hasOwn(n, 'toString')",
         "const n = makeNames('a=1', 'b=2'); delete n.a === true && n.a === undefined && !('a' in n) && Object.keys(n).join() === 'b'",
         "const n = makeNames('a=1'); delete n.zzz === true",
+        "const n = makeNames('a=1'), o = {}; Reflect.set(n, 'a', 'r', o) === true && n.a === '1' && o.a === 'r'",
         // Without a setter: refused, and `Object.defineProperty` throws.
         "const b = makeBoth('x', 'a=1'); b.a = 'q'; b.a === '1'",
         "const b = makeBoth('x', 'a=1'); try { Object.defineProperty(b, 'a', { value: 'q' }); false } catch (e) { e instanceof TypeError }",
@@ -856,6 +796,79 @@ fn the_proxy_is_the_same_object_each_time_and_has_the_prototype_of_its_interface
         "const l = makeList('a', 'b'); JSON.stringify(l) === '{\"0\":\"a\",\"1\":\"b\"}'",
         "const l = makeList('a'); Object.getOwnPropertySymbols(l).length === 0 && Reflect.ownKeys(l).length === 1",
     ]);
+}
+
+#[test]
+fn the_operations_run_in_the_realm_of_the_object_whoever_asks() {
+    let report = testing::on_a_thread_of_its_own(|| {
+        let mut runtime = Runtime::new(engine_handle());
+        let cx = runtime.cx();
+        let worlds = Worlds::new(cx, 2);
+        let list = worlds.run(cx, 0, |context| {
+            let object = new_collection(LIST_ID, &["the realm", "an error"], &[]);
+            let own = context.global_object();
+            (wrap_object(&*object, context), own)
+        });
+        worlds.run(cx, 1, |context| {
+            let (list, its_global) = list;
+            for (name, object) in [("list", list), ("itsGlobal", its_global)] {
+                context
+                    .register_global_property(JsString::from(name), object, Attribute::all())
+                    .expect("a global");
+            }
+            let asking = context.realm().clone();
+            for check in [
+                "itsGlobal !== globalThis",
+                "list[0] === itsGlobal",
+                "Reflect.get(list, 0) === itsGlobal",
+                "Object.getOwnPropertyDescriptor(list, 0).value === itsGlobal",
+                "Array.prototype.indexOf.call({ __proto__: list, length: 1 }, itsGlobal) === 0",
+                "let caught; try { list[1]; } catch (error) { caught = error; } caught instanceof itsGlobal.TypeError",
+            ] {
+                let value = context
+                    .eval(Source::from_bytes(&format!("{{ {check} }}")))
+                    .expect("the script runs");
+                assert_eq!(value.as_boolean(), Some(true), "false: {check}");
+                // Also after an operation that threw.
+                assert!(*context.realm() == asking, "the realm is another: {check}");
+            }
+        });
+        drop(worlds);
+        drop(runtime);
+    });
+    assert_eq!(
+        report.live_wrappers,
+        Some(0),
+        "the test leaves a wrapper alive"
+    );
+}
+
+#[test]
+fn asking_for_the_class_of_the_object_runs_no_script() {
+    in_a_page(|worlds, cx| {
+        worlds.eval(
+            cx,
+            "globalThis.asked = 0; globalThis.list = makeList('a'); \
+             Object.defineProperty(Prototype1, Symbol.toStringTag, { get() { asked++; return 'List'; } });",
+        );
+        let list = worlds.run(cx, 0, |context| {
+            context
+                .eval(Source::from_bytes("list"))
+                .expect("the script runs")
+                .as_object()
+                .expect("an object")
+        });
+        rooted!(&in(cx) let list = js::interop::object_to_pointer(cx, &list));
+        let mut class = ESClass::Object;
+        // SAFETY: the handle holds a live object, and `class` can be written.
+        assert!(unsafe { GetBuiltinClass(cx, list.handle(), &mut class) });
+        assert!(class == ESClass::Other);
+        assert!(worlds.check(
+            cx,
+            0,
+            "asked === 0 && String(list) === '[object List]' && asked === 1"
+        ));
+    });
 }
 
 #[test]

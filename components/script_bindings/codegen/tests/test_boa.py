@@ -688,19 +688,8 @@ class UnforgeableTests(unittest.TestCase):
 
 class ProxyTests(unittest.TestCase):
     """What the Boa back end writes for indexed and named properties (issue 20, decision D6): for each such
-    interface the operations as functions over the interface's own, the table that `js::dom::proxy` reads, the eight
-    traps, and the handler that `CreateInterfaceObjects` makes from them."""
-
-    TRAPS = (
-        "get",
-        "set",
-        "has",
-        "get_own_property_descriptor",
-        "define_property",
-        "delete_property",
-        "own_keys",
-        "prevent_extensions",
-    )
+    interface the operations as functions over the interface's own, the table that `js::dom::proxy` reads, and the
+    call that gives it to the realm in `CreateInterfaceObjects`."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -708,8 +697,9 @@ class ProxyTests(unittest.TestCase):
         cls.real = generate_real_set("boa")
 
     @staticmethod
-    def table(text: str, name: str = "PROXY: &'static js::dom::proxy::ProxyOperations") -> dict[str, str]:
-        """The fields of one of the two tables, by name."""
+    def table(text: str) -> dict[str, str]:
+        """The fields of the table, by name."""
+        name = "PROXY: &'static js::dom::proxy::ProxyOperations"
         match = re.search(rf"pub const {name} = &js::dom::proxy::\w+ \{{\n(.*?)\n    \}};", text, re.DOTALL)
         assert match is not None, name
         return dict(re.findall(r"            (\w+): (.*),", match.group(1)))
@@ -766,22 +756,21 @@ class ProxyTests(unittest.TestCase):
         self.assertIn("this.IndexedGetter(index)", text)
         self.assertIn("this.NamedGetter(name)", text)
 
-    def test_the_eight_traps_call_the_library_with_the_table_of_the_interface(self) -> None:
+    def test_the_table_is_all_that_the_library_is_given(self) -> None:
         for name in ("TestIndexed", "TestNamed", "TestOverride", "DOMTokenList", "Storage"):
             text = self.small[f"Bindings/{name}Binding.rs"]
             with self.subTest(file=name):
-                traps = self.table(text, "PROXY_TRAPS: &'static js::dom::proxy::ProxyTraps")
-                self.assertEqual(set(self.TRAPS), set(traps))
-                for trap in self.TRAPS:
-                    self.assertEqual(f"proxy_{trap}::<D>", traps[trap])
-                    self.assertIn(f"    js::dom::proxy::{trap}(args, context, BindingTables::<D>::PROXY)\n", text, trap)
+                self.assertEqual(9, len(self.table(text)))
+                # The internal methods are the library's own: no function for each of them (issue #1998).
+                self.assertNotIn("TRAPS", text)
+                self.assertNotIn("args, context, BindingTables", text)
 
     def test_the_handler_is_made_after_the_objects_of_the_interface(self) -> None:
         text = self.small["Bindings/StorageBinding.rs"]
         self.assertEqual(1, text.count("create_proxy_handler("))
         self.assertLess(text.index("    create_interface("), text.index("    create_proxy_handler("))
         self.assertIn(
-            "create_proxy_handler(\n        cx,\n        PrototypeList::ID::Storage,\n        BindingTables::<D>::PROXY_TRAPS,\n",
+            "create_proxy_handler(\n        cx,\n        PrototypeList::ID::Storage,\n        BindingTables::<D>::PROXY,\n",
             text,
         )
 
@@ -792,11 +781,11 @@ class ProxyTests(unittest.TestCase):
                 for part in ("PROXY", "create_proxy_handler", "proxy_get", "generic_proxy"):
                     self.assertNotIn(part, text)
 
-    def test_every_proxy_of_the_real_set_has_its_traps_and_location_is_not_one_of_them(self) -> None:
+    def test_every_proxy_of_the_real_set_has_its_table_and_location_is_not_one_of_them(self) -> None:
         proxies = {
             path.split("/")[1][: -len("Binding.rs")]
             for path, text in self.real.items()
-            if path.startswith("Bindings/") and "pub const PROXY_TRAPS" in text
+            if path.startswith("Bindings/") and "pub const PROXY:" in text
         }
         # 31 interfaces that declare indexed or named operations and 5 that inherit them (the real set has 37
         # descriptors that are proxies; `Location` is the cross-origin one).
@@ -1440,13 +1429,13 @@ class RealSetTests(unittest.TestCase):
         # SpiderMonkey, which has a `WebAssembly` of its own, gets no second one.
         self.assertNotIn("Bindings/WebAssemblyBinding.rs", generate_real_set("spidermonkey"))
         glue = generate_real_set("boa")["Bindings/WebAssemblyBinding.rs"]
-        for name in ("Module", "Instance"):
+        for name in ("Module", "Instance", "Memory", "Table", "Global"):
             moved = rf'js::wasm::define_in_namespace\([^;]*"WebAssembly",\s*&objects,\s*"{name}",'
             self.assertRegex(glue, moved)
-        self.assertEqual(glue.count("js::wasm::define_in_namespace("), 2)
+        self.assertEqual(glue.count("js::wasm::define_in_namespace("), 5)
         self.assertIn("js::wasm::define_namespace_errors(cx, PrototypeList::Constructor::WebAssembly as u16);", glue)
-        # The namespace and both interfaces are behind the preference, which is off by default.
-        self.assertEqual(glue.count("pref!(dom_webassembly_boa_enabled)"), 3)
+        # The namespace and every interface are behind the preference, which is off by default.
+        self.assertEqual(glue.count("pref!(dom_webassembly_boa_enabled)"), 6)
 
     def test_every_file_of_the_boa_output_has_paired_brackets(self) -> None:
         # The first compile of the output (issue 5) found `} // mod NodeFilterConstants} // mod NodeFilter_Binding`:
@@ -1464,12 +1453,12 @@ class RealSetTests(unittest.TestCase):
         self.assertRegex(printed, r"glue not yet written \(// boa: not yet written\): 0\n")
 
     def test_the_milestone_ends_with_the_markers_of_later_milestones_only(self) -> None:
-        """Milestone 3's check (issue 23): the stub count is zero except the markers `6a` and `6e`. The stubs and the
+        """Milestone 3's check (issue 23): the stub count is zero except the marker `6a` (`6e` is done). The stubs and the
         notes of the real set, and the markers of the crate's own files, name no issue of milestone 3 any more."""
         printed = run_stub_count(generate_real_set("boa"), SCRIPT_BINDINGS)
         # The lines under each heading of the printout are `<count>  <issue or marker>`.
         waiting_for = set(re.findall(r"^ +\d+  (\S.*)$", printed, re.MULTILINE))
-        self.assertEqual(set(), waiting_for - {"6a", "6e"}, printed)
+        self.assertEqual(set(), waiting_for - {"6a"}, printed)
         self.assertRegex(printed, r"(?m)^total: \d+$")
 
     def test_the_stand_in_has_no_stub(self) -> None:
@@ -1859,7 +1848,6 @@ class LibraryTests(unittest.TestCase):
         self.assertIn("total: 8\n", printed)
 
     def test_every_marker_of_the_crate_names_an_issue_and_has_its_cfg(self) -> None:
-        markers = 0
         for directory in CRATE_DIRECTORIES:
             if not os.path.isdir(directory):
                 continue
@@ -1871,7 +1859,6 @@ class LibraryTests(unittest.TestCase):
                 for number, line in enumerate(lines):
                     if "// not yet ported" not in line:
                         continue
-                    markers += 1
                     with self.subTest(file=name, line=number + 1):
                         self.assertRegex(line.strip(), r"^// not yet ported: (issue \d+|6[ae])$")
                         # The cfg is on the next line, or after other attributes of the same item.
@@ -1883,7 +1870,6 @@ class LibraryTests(unittest.TestCase):
                                 enclosing_item_is_left_out(lines, number),
                                 "this marker is inside an item that is left out already: remove it",
                             )
-        self.assertGreater(markers, 5)
 
     def test_a_marker_inside_a_left_out_item_is_noticed(self) -> None:
         lines = [

@@ -37,6 +37,7 @@ use script_bindings::reflector::AssociatedMemory;
 use script_bindings::root::{Dom, DomRoot, MaybeUnreflectedDom, Root};
 use script_bindings::trace::CustomTraceable;
 use script_bindings::weakref::{WeakRef, WeakReferenceable};
+use servo_arc::Arc as ServoArc;
 
 use crate::{DomObject, ID, MutDomObject, Reflector, with_page};
 
@@ -53,6 +54,9 @@ struct Node {
     children: DomRefCell<Vec<Dom<Node>>>,
     #[custom_trace]
     cached: DomRefCell<OnceCell<Dom<Node>>>,
+    #[custom_trace]
+    #[ignore_malloc_size_of = "a test struct"]
+    shared: DomRefCell<Option<ServoArc<Dom<Node>>>>,
 }
 
 #[dom_struct]
@@ -91,6 +95,7 @@ impl Node {
             last_child: MutNullableDom::new(None),
             children: DomRefCell::new(Vec::new()),
             cached: DomRefCell::new(OnceCell::new()),
+            shared: DomRefCell::new(None),
         }
     }
 }
@@ -353,6 +358,43 @@ fn a_cycle_through_a_custom_traced_cell_is_collected() {
             0,
             "a cycle through a custom-traced cell is collected"
         );
+    });
+}
+
+#[test]
+fn a_shared_owner_keeps_what_it_holds_for_each_of_its_owners() {
+    on_a_thread_of_its_own(|| {
+        let target = Element::new();
+        let shared = ServoArc::new(Dom::from_ref(&target.node));
+        drop(target);
+        let (one, other) = (Element::new(), Element::new());
+        *one.node.shared.borrow_mut() = Some(shared.clone());
+        *other.node.shared.borrow_mut() = Some(shared.clone());
+        assert_eq!(alive(), 3);
+
+        // Both elements die, and `shared` on the stack still holds the target. If the two reported it, the
+        // collector would take their reports for all the owners that there are.
+        drop(one);
+        drop(other);
+        assert_eq!(alive(), 1, "the owner on the stack keeps the target");
+        assert!(shared.children.borrow().is_empty());
+
+        drop(shared);
+        assert_eq!(alive(), 0);
+    });
+}
+
+#[test]
+fn a_cycle_through_a_sole_owner_is_collected() {
+    on_a_thread_of_its_own(|| {
+        let parent = Element::new();
+        let child = Element::new();
+        *parent.node.shared.borrow_mut() = Some(ServoArc::new(Dom::from_ref(&child.node)));
+        *child.node.shared.borrow_mut() = Some(ServoArc::new(Dom::from_ref(&parent.node)));
+        drop(child);
+        assert_eq!(alive(), 2, "the parent keeps the child");
+        drop(parent);
+        assert_eq!(alive(), 0);
     });
 }
 

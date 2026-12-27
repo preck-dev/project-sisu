@@ -107,70 +107,6 @@ fn proxy_length<D: DomTypes>(
     generic_proxy_length::<D::DOMTokenList>(context, target, |cx, this| this.Length())
 }
 
-fn proxy_get<D: DomTypes>(
-    _this: &js::dom::interface::JsValue,
-    args: &[js::dom::interface::JsValue],
-    context: &mut js::dom::interface::Context,
-) -> js::dom::interface::JsResult<js::dom::interface::JsValue> {
-    js::dom::proxy::get(args, context, BindingTables::<D>::PROXY)
-}
-
-fn proxy_set<D: DomTypes>(
-    _this: &js::dom::interface::JsValue,
-    args: &[js::dom::interface::JsValue],
-    context: &mut js::dom::interface::Context,
-) -> js::dom::interface::JsResult<js::dom::interface::JsValue> {
-    js::dom::proxy::set(args, context, BindingTables::<D>::PROXY)
-}
-
-fn proxy_has<D: DomTypes>(
-    _this: &js::dom::interface::JsValue,
-    args: &[js::dom::interface::JsValue],
-    context: &mut js::dom::interface::Context,
-) -> js::dom::interface::JsResult<js::dom::interface::JsValue> {
-    js::dom::proxy::has(args, context, BindingTables::<D>::PROXY)
-}
-
-fn proxy_get_own_property_descriptor<D: DomTypes>(
-    _this: &js::dom::interface::JsValue,
-    args: &[js::dom::interface::JsValue],
-    context: &mut js::dom::interface::Context,
-) -> js::dom::interface::JsResult<js::dom::interface::JsValue> {
-    js::dom::proxy::get_own_property_descriptor(args, context, BindingTables::<D>::PROXY)
-}
-
-fn proxy_define_property<D: DomTypes>(
-    _this: &js::dom::interface::JsValue,
-    args: &[js::dom::interface::JsValue],
-    context: &mut js::dom::interface::Context,
-) -> js::dom::interface::JsResult<js::dom::interface::JsValue> {
-    js::dom::proxy::define_property(args, context, BindingTables::<D>::PROXY)
-}
-
-fn proxy_delete_property<D: DomTypes>(
-    _this: &js::dom::interface::JsValue,
-    args: &[js::dom::interface::JsValue],
-    context: &mut js::dom::interface::Context,
-) -> js::dom::interface::JsResult<js::dom::interface::JsValue> {
-    js::dom::proxy::delete_property(args, context, BindingTables::<D>::PROXY)
-}
-
-fn proxy_own_keys<D: DomTypes>(
-    _this: &js::dom::interface::JsValue,
-    args: &[js::dom::interface::JsValue],
-    context: &mut js::dom::interface::Context,
-) -> js::dom::interface::JsResult<js::dom::interface::JsValue> {
-    js::dom::proxy::own_keys(args, context, BindingTables::<D>::PROXY)
-}
-
-fn proxy_prevent_extensions<D: DomTypes>(
-    _this: &js::dom::interface::JsValue,
-    args: &[js::dom::interface::JsValue],
-    context: &mut js::dom::interface::Context,
-) -> js::dom::interface::JsResult<js::dom::interface::JsValue> {
-    js::dom::proxy::prevent_extensions(args, context, BindingTables::<D>::PROXY)
-}
-
 pub struct BindingTables<D: DomTypes>(std::marker::PhantomData<D>);
 
 impl<D: DomTypes> BindingTables<D> {
@@ -240,7 +176,7 @@ impl<D: DomTypes> BindingTables<D> {
 
     /// The indexed and named properties of the interface, as `js::dom::proxy` reads them (issue 20): the
     /// operations, the length, the supported names, and the two extended attributes that change what the
-    /// traps do.
+    /// object's internal methods do.
     pub const PROXY: &'static js::dom::proxy::ProxyOperations = &js::dom::proxy::ProxyOperations {
             indexed_getter: Some(proxy_indexed_getter::<D>),
             indexed_setter: None,
@@ -251,18 +187,6 @@ impl<D: DomTypes> BindingTables<D> {
             supported_names: None,
             unenumerable_named_properties: false,
             override_builtins: false,
-    };
-
-    /// The traps of the proxy (`create_proxy_handler` makes the interface's handler from them in each realm).
-    pub const PROXY_TRAPS: &'static js::dom::proxy::ProxyTraps = &js::dom::proxy::ProxyTraps {
-            get: proxy_get::<D>,
-            set: proxy_set::<D>,
-            has: proxy_has::<D>,
-            get_own_property_descriptor: proxy_get_own_property_descriptor::<D>,
-            define_property: proxy_define_property::<D>,
-            delete_property: proxy_delete_property::<D>,
-            own_keys: proxy_own_keys::<D>,
-            prevent_extensions: proxy_prevent_extensions::<D>,
     };
 }
 
@@ -325,7 +249,7 @@ fn CreateInterfaceObjects<D: DomTypes>(cx: &mut JSContext, global: HandleObject)
     create_proxy_handler(
         cx,
         PrototypeList::ID::DOMTokenList,
-        BindingTables::<D>::PROXY_TRAPS,
+        BindingTables::<D>::PROXY,
     );
 }
 } // mod DOMTokenList_Binding

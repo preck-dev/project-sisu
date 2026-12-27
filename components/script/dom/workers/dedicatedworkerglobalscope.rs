@@ -473,7 +473,8 @@ impl DedicatedWorkerGlobalScope {
         let credentials = worker_options.credentials.convert();
 
         thread::Builder::new()
-            .name(format!("WW:{}", worker_url.debug_compact()))
+            // The name goes into the message of a panic and to the system: no address of a page.
+            .name("WW:dedicated".to_owned())
             .stack_size(SCRIPT_STACK_SIZE)
             .spawn(move || {
                 // First, before the thread has a heap (issue #1449).

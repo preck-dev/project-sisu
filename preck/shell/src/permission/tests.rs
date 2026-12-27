@@ -45,6 +45,25 @@ fn is_question(outcome: &Outcome) -> bool {
     matches!(outcome, Outcome::Question(_))
 }
 
+/// A tab that goes to another window keeps what it was allowed for "this time", under its number
+/// there, and leaves nothing behind (rule PA4, WN5 of `docs/design/ux/windows.md`).
+#[test]
+fn a_tab_takes_what_it_was_allowed_to_another_window() {
+    let (mut first, mut second) = (world(), world());
+    first.open_tab(1, Page::https("example.org"), true);
+    assert!(is_question(&click_and_ask(&mut first, 1, LOCATION)));
+    first.answer(1, Answer::Once).expect("a question was open");
+    let allowed = location_row(&first, 1);
+
+    let moved = first.take_tab(1).expect("the tab");
+    second.put_tab(5, moved);
+    assert_eq!(location_row(&second, 5), allowed);
+    // It comes behind, and nothing of it is left to another tab of that number here.
+    assert!(!second.is_front(5));
+    first.open_tab(1, Page::https("example.org"), true);
+    assert_eq!(location_row(&first, 1), "no row");
+}
+
 /// Section 4.3: one site, `example.org`, asks for the location in several tabs, over a few days.
 #[test]
 fn the_twenty_one_steps_of_section_4_3() {

@@ -74,9 +74,10 @@ async function look(label, address, oneThread) {
         refused(() => w.stranger) && w[1] !== w.kid;
     });
     await load(element, () => { element.src = address + "cross-origin-child.html?shadow"; });
-    // `length` and the indices count the frame of the shadow tree too, as on SpiderMonkey; only its name is refused.
-    attempt(label + ": a frame in a shadow tree has no name", () =>
-      w.length === 3 && w.kid === w[0] && refused(() => w.shadowed) && refused(() => "shadowed" in w));
+    // The frame of the shadow tree is not counted, has no number and no name (issue #1971).
+    attempt(label + ": a frame in a shadow tree is not found", () =>
+      w.length === 2 && w.kid === w[0] && refused(() => w[2]) && refused(() => w.shadowed) &&
+      refused(() => "shadowed" in w));
   }
 
   const there = w.location;
@@ -109,6 +110,24 @@ async function look(label, address, oneThread) {
 (async () => {
   await look("another port", otherPort, true);
   await look("another site", otherSite, false);
+
+  // A frame of this origin inside a frame of another site: this thread has its window, so its index gives it.
+  const outer = document.createElement("iframe");
+  const back = encodeURIComponent(location.origin + "/");
+  await load(outer, () => {
+    outer.src = otherSite + "cross-origin-child.html?back=" + back;
+    document.body.appendChild(outer);
+  });
+  attempt("another site: a child frame of this origin by index", () => {
+    const w = outer.contentWindow;
+    const inner = w[0];
+    const at = Object.getOwnPropertyDescriptor(w, "0");
+    return w.length === 2 && inner.location.search === "?inner" && inner.parent === w && inner.top === window &&
+      Reflect.ownKeys(w)[0] === "0" && at.value === inner && at.enumerable && !at.writable &&
+      // The other frame is of neither origin, and this thread has no window for it.
+      refused(() => w[1]);
+  });
+  outer.remove();
   attempt("a Location's own default properties", () => {
     const value = Object.getOwnPropertyDescriptor(location, "valueOf");
     const primitive = Object.getOwnPropertyDescriptor(location, Symbol.toPrimitive);
