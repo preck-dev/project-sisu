@@ -664,7 +664,32 @@ On position 12 the median is 10 % higher, within what the build before does from
 - The browser's own types in a debug build, so with the collector's checks on: 453 tests of `preck-js`, `preck-js-check` and `preck-dom-check`, and 258 of the generated bindings, which also pass with a collection at every allocation.
 - Before that, on `gc-young` alone, all of Test262 in a build with the checks on passed without one of them stopping, with young collections at random intervals and after every 128 KiB.
 
-The visits are in `collector-visits.tsv`, the scripts in `collector-scripts.tsv`.
+**The same scripts again without the feature `trace`,** 27 December 2026. The table above is of Boa's command line, which is built with `trace` and so without the short loop that the browser runs (`Context::run_simple`). This run has the engine in a small program built as the browser has it, on the same commits: 11 rounds in turns, on a shared and loaded Linux machine with an Intel Xeon Platinum 8581C (a load of 24 to 35 on 32 cores). Processor time against the fork before, middle of the pairs; the last column is the same program as before, so it shows the noise:
+
+| Script | `gc-young` | With `gc-unwind-and-revival` | Before, again |
+| --- | ---: | ---: | ---: |
+| much alive, much garbage | -38.3 % | -34.1 % | +2.5 % |
+| buffers of 1 MiB | -16.4 % | -17.2 % | -0.6 % |
+| strings | -7.0 % | -2.5 % | -1.6 % |
+| garbage only | -6.3 % | -7.2 % | -0.7 % |
+| named properties | -5.2 % | -2.4 % | -1.4 % |
+| promises | -5.1 % | +2.6 % | -0.1 % |
+| buffers that are kept | -5.1 % | -7.3 % | -6.8 % |
+| buffers of 4 KiB | -4.8 % | -2.7 % | +0.9 % |
+| a large old tree that gets new children | -4.2 % | +7.4 % | -0.5 % |
+| closures | -4.0 % | +10.1 % | +0.8 % |
+| small arrays | -2.0 % | +4.4 % | +6.6 % |
+| the hot loops (`kernels.js`) | -0.6 % | -4.3 % | -7.0 % |
+| everything lives for a while, then dies | +7.0 % | +9.5 % | -2.0 % |
+| weak map | +9.1 % | +17.0 % | +2.0 % |
+| **all, geometric mean** | **-6.6 %** | **-2.8 %** | **-0.6 %** |
+
+- **The gain is about half of what the first table says,** and most of it is one script, the one with much alive and much garbage. The sum of the 14 medians goes from 15.8 to 14.4 s, and to 15.2 s with `gc-unwind-and-revival`.
+- The two runs differ in the machine and in the program around the engine as well, not only in `trace`, so the difference is not put down to `trace` alone. A single script moves by up to 7 % with nothing changed.
+- This program does not report its collections, so there are no pauses in this run.
+- The table of real pages above is of the browser itself and does not change.
+
+The visits are in `collector-visits.tsv`, the scripts in `collector-scripts.tsv` and, without `trace`, in `collector-scripts-plain.tsv`.
 
 ### Step 5, calls and variables: the first four topics
 
@@ -1143,7 +1168,7 @@ Every visit is in [`human-check-visits.tsv`](../measurements/boa-speed/human-che
 - Parsing and scopes, 17 to 19 % at position 82: issue [#561](https://github.com/preck-dev/project-sisu/issues/561), whose steps are in this document.
 - The interpreter's own work on plain numbers, calls and environments. Calls were looked at in issue 1961 (below); the slowest sites are issue [#1991](https://github.com/preck-dev/project-sisu/issues/1991).
 
-**Two traps for the next measurement.** Boa's command line is built with the feature `trace`, which leaves out the short loop that the browser runs for simple opcodes (`Context::run_simple`). The small script above was timed without `trace`. The 14 scripts of "The collector looks at new objects first" were timed with it, so their milliseconds are those of the command line, not of the browser: what a change gains there may be a different share in the browser. They are to be run again without it. The profiles and the visits to sites are of the browser itself and are not touched by this.
+**Two traps for the next measurement.** Boa's command line is built with the feature `trace`, which leaves out the short loop that the browser runs for simple opcodes (`Context::run_simple`). The small script above was timed without `trace`. The 14 scripts of "The collector looks at new objects first" were timed with it, so their milliseconds are those of the command line, not of the browser: what a change gains there may be a different share in the browser. Without it the gain is about half (the second table there). The profiles and the visits to sites are of the browser itself and are not touched by this.
 
 And Boa's command line and its Test262 runner leave the optimiser off unless they are given `-O`; the browser has it on. The first run of the small script was without it and showed no gain.
 
