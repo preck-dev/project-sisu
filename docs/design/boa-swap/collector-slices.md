@@ -15,7 +15,7 @@
 - **It costs too much where a script keeps a long queue.** That script takes about 14% longer or more in every version. The rule for the trial was 2% for this script and for `tree`, the two that slices made dearest. The mean of all 14 scripts stays within 2%.
 - **It does not reach the goal either.** Four of the 14 sites stay above 50 ms with marking in slices. Dropping in slices was tried on test heaps only, not on sites.
 - **Slices only where a full collection takes 100 ms or more do not help enough** (the second trial). The middle one of the five heavy sites gets no shorter longest stop, on Linux or on Windows, and three of the 14 scripts are more than 2% slower on Linux. For most of these the loss is probably not the work of the slices.
-- **Most long stops on the heavy sites never ask for slices.** On Windows about 70% of them come from another limit, 64 MiB of memory reported outside the heap, which always collects in one stop.
+- **Most long stops on the heavy sites never ask for slices.** On Windows about 73% of them come from another limit, 64 MiB of memory reported outside the heap, which always collects in one stop.
 
 ## The idea
 
@@ -146,15 +146,15 @@ The builds for Windows also printed the collector's counts at the start of each 
 
 | Why it ran in one stop | Stops | Median, ms | Longest, ms |
 | --- | ---: | ---: | ---: |
-| More than 64 MiB reported outside the heap | 217 | 183 | 928 |
-| The same, and a running cycle was given up | 29 | 281 | 964 |
+| More than 64 MiB reported outside the heap | 220 | 183 | 928 |
+| The same, and a running cycle was given up | 38 | 270 | 964 |
 | The heap jumped too far past the threshold for a cycle to start | 33 | 258 | 290 |
 | The last full collection was short, or there was none | 30 | 131 | 374 |
 | Neither limit was passed: something else asked for it | 22 | 125 | 305 |
-| Past the threshold, a running cycle was given up | 19 | 274 | 571 |
-| Not explained by the counts | 3 | 257 | 382 |
+| Too far past the threshold, a running cycle was given up | 9 | 331 | 571 |
+| Not explained by the counts (a cycle was running) | 1 | 140 | 140 |
 
-- **The limit of 64 MiB is the main cause** (`MOST_OUTSIDE`): 246 of the 353, about 70%. With one stop it is 256 of 392, with `forecast` 252 of 331. The limit bounds the error in the estimate of whose the memory outside is. It is asked apart from the threshold, and collects in one stop without asking either rule.
+- **The limit of 64 MiB is the main cause** (`MOST_OUTSIDE`): 258 of the 353, about 73%. With one stop it is 256 of 392, with `forecast` 265 of 331. The limit bounds the error in the estimate of whose the memory outside is. It is asked apart from the threshold, also while a cycle is running, and collects in one stop without asking either rule.
 - **It also makes the longest stops.** With `rule` it caused the longest stop in all 24 visits to positions 12, 36, 44 and 100. At position 36 it caused every long stop, which is why no slice ran there.
 - **The limit was 256 MiB in the first trial.** Fork pull request 182, in the base of the second, lowered it to 64. That is a likely part of why the first trial shortened the stops of the heavy sites and the second did not. It was not measured apart, and the first trial also sliced the short full collections, not only the long ones.
 - **So no rule at the threshold alone can mend these four sites,** however well it guesses the length.
