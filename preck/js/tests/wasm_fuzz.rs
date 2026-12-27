@@ -89,7 +89,7 @@ fn the_harnesses_run() {
 
 /// Writes the first inputs of the fuzzer into `$WASM_FUZZ_SEEDS`.
 #[test]
-#[ignore = "writes files; run by preck/js/fuzz/run.sh"]
+#[ignore = "writes files; the runner in preck/js/fuzz runs it"]
 fn write_seeds() {
     let Some(directory) = std::env::var_os("WASM_FUZZ_SEEDS") else {
         return;
