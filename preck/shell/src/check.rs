@@ -79,9 +79,16 @@ const WASM_SCRIPT: &str = "<script>
 </script>
 ";
 
-/// The first test page as it is written for the check.
-pub fn page_one(boa: bool) -> String {
-    if boa {
+/// Whether the first test page compiles a module: on Boa only, and in a release (a build with
+/// `PRECK_RELEASE_TAG` set) only under the lockdown, the one way in which the first release on Boa
+/// has `WebAssembly` (`docs/design/boa-swap/download.md`, issue #2131).
+pub fn compiles_wasm(boa: bool, release: bool, sandbox: bool) -> bool {
+    boa && (!release || sandbox)
+}
+
+/// The first test page as it is written for the check; `wasm` is [`compiles_wasm`].
+pub fn page_one(wasm: bool) -> String {
+    if wasm {
         format!("{PAGE_ONE}{WASM_SCRIPT}")
     } else {
         PAGE_ONE.to_owned()
@@ -638,12 +645,17 @@ pub struct Script {
 
 impl Script {
     /// The whole check, on the two test pages.
-    pub fn check(page_one: String, page_two: String, screenshot: Option<PathBuf>) -> Self {
+    pub fn check(
+        page_one: String,
+        page_two: String,
+        screenshot: Option<PathBuf>,
+        wasm: bool,
+    ) -> Self {
         Script {
             stage: Stage::FirstLoad,
             pages: Some([page_one, page_two]),
             screenshot,
-            wasm: BOA,
+            wasm,
             report: Vec::new(),
             field: None,
             rings: false,

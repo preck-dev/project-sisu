@@ -410,10 +410,10 @@ jobs:
             }
             "preck-shell.exe --check ($way), started from the unzipped zip, finished with exit code 0"
           }
-          # On Boa `--check` compiles a WebAssembly module (issue #2119). Once more under the
-          # lockdown, where the compiler is locked down too; and the folder must be refused
-          # without its compiler. From a copy: the zip's folder is left as it is.
-          if ($env:BOA -eq 'true') { & .\etc\ci\check-boa-folder.ps1 -Folder $unzipped }
+          # On Boa `--check` compiles a WebAssembly module (issue #2119), in a release only under
+          # the lockdown. Once more that way, where the compiler is locked down too; and the folder
+          # must be refused without its compiler. From a copy: the zip's folder is left as it is.
+          if ($env:BOA -eq 'true') { & .\etc\ci\check-boa-folder.ps1 -Folder $unzipped -Release }
 
       # `--clobber` replaces a file of the same name, so that running this again after a
       # failure (or for the same tag a second time) leaves one zip and one checksum, from
