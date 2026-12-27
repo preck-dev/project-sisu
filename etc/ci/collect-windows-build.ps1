@@ -34,7 +34,10 @@ param(
   # The full commit id that was built.
   [Parameter(Mandatory)][string]$Commit,
   # Where the build was made, in words, for SOURCE.txt: "run 1 of the Windows build and test check".
-  [Parameter(Mandatory)][string]$Origin
+  [Parameter(Mandatory)][string]$Origin,
+  # For a build on Boa only: the licence page of preck-wasm-compiler.exe, which is then collected
+  # too. Without its compiler beside it the window compiles no WebAssembly (issue #1990).
+  [string]$BoaCompilerPage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,6 +58,10 @@ foreach ($program in $Programs) {
   if (-not $pages.ContainsKey($program)) { continue }
   $pageName = if ($Programs.Count -eq 1) { 'LICENCES.html' } else { 'LICENCES-' + [IO.Path]::GetFileNameWithoutExtension($program) + '.html' }
   Copy-Item $pages[$program] -Destination (Join-Path $Stage $pageName)
+}
+if ($BoaCompilerPage) {
+  Copy-Item "target\$TargetDir\preck-wasm-compiler.exe" -Destination $Stage
+  Copy-Item $BoaCompilerPage -Destination "$Stage\LICENCES-preck-wasm-compiler.html"
 }
 Copy-Item "target\$TargetDir\*.dll" -Destination $Stage
 Copy-Item resources -Destination "$Stage\resources" -Recurse
@@ -106,6 +113,11 @@ foreach ($program in ($Programs | Where-Object { $pages.ContainsKey($_) })) {
   if ((Get-Item $pagePath).Length -lt 10000) { $problems += "$pageName is too short to be a licence page" }
   if (Select-String -Path $pagePath -SimpleMatch 'PLACEHOLDER' -Quiet) { $problems += "$pageName still holds the word PLACEHOLDER" }
 }
+if ($BoaCompilerPage) {
+  $compilerPage = Join-Path $Stage 'LICENCES-preck-wasm-compiler.html'
+  if ((Get-Item $compilerPage).Length -lt 10000) { $problems += 'LICENCES-preck-wasm-compiler.html is too short to be a licence page' }
+  if (Select-String -Path $compilerPage -SimpleMatch 'PLACEHOLDER' -Quiet) { $problems += 'LICENCES-preck-wasm-compiler.html still holds the word PLACEHOLDER' }
+}
 $index = Get-Content "$licenceDir\index.txt" | Where-Object { $_.Trim() -and -not $_.StartsWith('#') }
 $rows = foreach ($line in $index) {
   $columns = $line -split ' \| '
@@ -133,7 +145,8 @@ $dlls | ForEach-Object { '  {0} ({1:N0} bytes)' -f $_.Name, $_.Length }
 foreach ($item in @(Get-ChildItem $Stage) + @(Get-ChildItem $licenceDir) + @(Get-ChildItem $Stage -Recurse -Directory -Filter 'gst*')) {
   if ($gstreamerNames | Where-Object { $item.Name -like $_ }) { $problems += "$($item.FullName.Substring($Stage.Length + 1)) is GStreamer's, or comes only with it, and the download is built without GStreamer" }
 }
-foreach ($program in $Programs) {
+$built = @($Programs) + @(if ($BoaCompilerPage) { 'preck-wasm-compiler.exe' })
+foreach ($program in $built) {
   $listing = @(llvm-objdump -p "$Stage\$program")
   if ($LASTEXITCODE -ne 0) { $problems += "llvm-objdump could not read the import table of $program"; continue }
   $imported = @($listing | Select-String -Pattern 'DLL Name:' | ForEach-Object { ($_.Line -replace '^\s*DLL Name:\s*', '').Trim() })

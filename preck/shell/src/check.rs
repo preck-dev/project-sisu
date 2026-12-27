@@ -56,6 +56,38 @@ fn press(key: Key) -> Shortcut {
 pub const PAGE_ONE: &str = include_str!("../tests/pages/one.html");
 pub const PAGE_TWO: &str = include_str!("../tests/pages/two.html");
 
+/// Whether this is a build on Boa, whose `WebAssembly` is compiled by a second program beside this
+/// one (`preck-wasm-compiler`, issue #1990). With both engines on, the engine is SpiderMonkey.
+pub const BOA: bool = cfg!(all(feature = "boa", not(feature = "spidermonkey")));
+
+/// What the first test page's title ends with once it has compiled a module and run it.
+const WASM_RAN: &str = "WebAssembly ran";
+
+/// What the first test page of a build on Boa does besides (issue #2119): it compiles a module of
+/// one function that returns 42, runs it, and says in its title how that ended. Without the
+/// compiler, or with one that does not match the program, the module is not compiled.
+const WASM_SCRIPT: &str = "<script>
+  try {
+    var bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0,
+      7, 5, 1, 1, 102, 0, 0, 10, 6, 1, 4, 0, 65, 42, 11]);
+    var got = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports.f();
+    if (got !== 42) throw new Error(\"the module returned \" + got);
+    document.title += \", WebAssembly ran\";
+  } catch (error) {
+    document.title += \", no WebAssembly: \" + error;
+  }
+</script>
+";
+
+/// The first test page as it is written for the check.
+pub fn page_one(boa: bool) -> String {
+    if boa {
+        format!("{PAGE_ONE}{WASM_SCRIPT}")
+    } else {
+        PAGE_ONE.to_owned()
+    }
+}
+
 /// What the window should do next.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Action {
@@ -553,6 +585,8 @@ pub struct Script {
     /// the screenshot, whatever the page is.
     pages: Option<[String; 2]>,
     screenshot: Option<PathBuf>,
+    /// Whether the first test page has to have run a WebAssembly module ([`page_one`]).
+    wasm: bool,
     report: Vec<String>,
     /// What the address field holds and where its caret is, as the window last saw it.
     field: Option<(String, Option<Caret>)>,
@@ -609,6 +643,7 @@ impl Script {
             stage: Stage::FirstLoad,
             pages: Some([page_one, page_two]),
             screenshot,
+            wasm: BOA,
             report: Vec::new(),
             field: None,
             rings: false,
@@ -642,6 +677,7 @@ impl Script {
             stage: Stage::FirstLoad,
             pages: None,
             screenshot: Some(path),
+            wasm: false,
             report: Vec::new(),
             field: None,
             rings: false,
@@ -678,6 +714,7 @@ impl Script {
             stage: Stage::Welcome,
             pages: None,
             screenshot,
+            wasm: false,
             report: Vec::new(),
             field: None,
             rings: false,
@@ -711,6 +748,7 @@ impl Script {
             stage: Stage::FirstLoad,
             pages: None,
             screenshot,
+            wasm: false,
             report: Vec::new(),
             field: None,
             rings: false,
@@ -953,6 +991,17 @@ impl Script {
                 let on_page_one = self.pages.is_none() || at(0);
                 if !(ready && on_page_one) {
                     return None;
+                }
+                if self.wasm && self.pages.is_some() {
+                    let title = page.title.as_deref().unwrap_or_default();
+                    // The page's script has not said yet how its module ended.
+                    if !title.contains("WebAssembly") {
+                        return None;
+                    }
+                    if !title.ends_with(WASM_RAN) {
+                        let reason = format!("the first page compiled no module: {title}");
+                        return Some(self.fail(&reason));
+                    }
                 }
                 // The picture of a notification waits until the window shows one.
                 if self.wait_for_notification && !self.notification_shown {

@@ -105,6 +105,13 @@ jobs:
             throw "The tag $env:TAG is from before the browser window could be built without GStreamer (issue #269), so this workflow cannot make a zip from it."
           }
           git log -1 --format='Building %H (%s)'
+          # The engine of the tag is what the window's default features name: `boa` in place of
+          # `spidermonkey` makes the release one on Boa, which also builds and packs the compiler
+          # of WebAssembly (issue #2119).
+          $default = "$(Select-String -Path preck\shell\Cargo.toml -Pattern '^default\s*=' | ForEach-Object { $_.Line })"
+          $boa = $default -match '"boa"' -and $default -notmatch '"spidermonkey"'
+          "The window's default features: $default"
+          "BOA=$("$boa".ToLowerInvariant())" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       # The tag must name the version that the program says it is (issue #963): 0.3.0 was
       # published saying 0.2.0. The check is taken from the commit of this workflow and not from
@@ -188,6 +195,14 @@ jobs:
 
           Invoke-WithRetry 'mach fetch' { .\mach fetch }
 
+      # A release on Boa has other licence pages than the checked-in ones: the window's is written
+      # over the checked-in one, and the compiler of WebAssembly has one of its own.
+      - name: Write the licence pages of a release on Boa
+        if: env.BOA == 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\etc\ci\write-boa-licence-pages.ps1 -CompilerPage "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html" -Ref $env:TAG
+
       # The licence page is compiled into the program, so the tag goes into it before the build
       # (issue #190; docs/releasing.md, step 2). The pages that are checked in say "named in the
       # release that holds this build"; this puts the tag there. It needs no cargo-about: the
@@ -224,15 +239,17 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force target\release | Out-Null
           New-Item -ItemType File -Force target\release\servoshell.exe | Out-Null
+          # On Boa `mach` must be told the feature, or it does not build the compiler.
+          $engine = @(if ($env:BOA -eq 'true') { '--no-default-features', '--features', 'window,boa' })
           if ($env:PLAIN -eq 'true' -or -not (Test-Path etc\pgo\build.py)) {
             'One build, without a recorded profile'
-            .\mach build --release --media-stack dummy --locked -p preck-shell
+            .\mach build --release --media-stack dummy --locked -p preck-shell @engine
             if ($LASTEXITCODE -ne 0) { throw 'mach build --release -p preck-shell failed' }
           } else {
             $work = Join-Path $env:RUNNER_TEMP 'profile-build'
             $out = Join-Path $env:RUNNER_TEMP 'release-files'
             python etc\pgo\build.py --work $work --program target\release\preck-shell.exe --as preck-shell '--' `
-              .\mach build --release --media-stack dummy --locked -p preck-shell
+              .\mach build --release --media-stack dummy --locked -p preck-shell @engine
             if ($LASTEXITCODE -ne 0) { throw 'the build with a recorded profile failed' }
             New-Item -ItemType Directory -Force $out | Out-Null
             Copy-Item "$work\merged.profdata" "$out\$env:ASSET.profdata"
@@ -258,10 +275,19 @@ jobs:
 
           # The same script as the Windows check's download uses: the program, the DLLs, the
           # resources, LICENSE, SOURCE.txt and the licences, and the check that none is missing.
+          $boa = @{}
+          $compiler = ''
+          $pages = ''
+          if ($env:BOA -eq 'true') {
+            $boa.BoaCompilerPage = "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html"
+            $compiler = "`npreck-wasm-compiler.exe`n                   compiles WebAssembly for the window, which starts it itself"
+            $pages = "`nLICENCES-preck-wasm-compiler.html`n                   the licences of the parts of preck-wasm-compiler.exe"
+          }
           & .\etc\ci\collect-windows-build.ps1 -Stage $stage -TargetDir release `
             -Programs 'preck-shell.exe' `
             -Commit $commit `
-            -Origin "release $env:TAG, run $env:GITHUB_RUN_ID of the release build"
+            -Origin "release $env:TAG, run $env:GITHUB_RUN_ID of the release build" `
+            @boa
 
           @"
           The browser window, version $env:VERSION, for Windows (64-bit)
@@ -274,9 +300,9 @@ jobs:
           browser and cannot yet run real web sites well.
 
           preck-shell.exe    the browser window, with tabs, bookmarks, history, downloads and
-                             settings
+                             settings$compiler
           LICENCES.html      the licences of the parts it is built from, and the tag its source
-                             is at; the program shows the same page: preck-shell.exe --licences
+                             is at; the program shows the same page: preck-shell.exe --licences$pages
 
           Keep all the files together: the DLLs and the resources folder are needed.
           How to run it, and what is known not to work: docs/shell.md in the repository.
@@ -333,6 +359,13 @@ jobs:
           $missing = 'preck-shell.exe', 'README.txt', 'LICENSE', 'LICENCES.html', 'SOURCE.txt', 'licences\index.txt', 'resources' |
             Where-Object { -not (Test-Path "$unzipped\$_") }
           if ($missing) { throw "The zip does not hold: $($missing -join ', ')" }
+          if ($env:BOA -eq 'true') {
+            $missing = 'preck-wasm-compiler.exe', 'LICENCES-preck-wasm-compiler.html' | Where-Object { -not (Test-Path "$unzipped\$_") }
+            if ($missing) { throw "The zip of a release on Boa does not hold: $($missing -join ', ')" }
+            if (-not (Select-String -Path "$unzipped\LICENCES-preck-wasm-compiler.html" -SimpleMatch "at the tag or commit $($env:TAG).")) {
+              throw "LICENCES-preck-wasm-compiler.html in the zip does not name the tag $env:TAG"
+            }
+          }
           # The page of licences beside the program names this tag, and holds no placeholder (docs/releasing.md, step 2).
           if (-not (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch "at the tag or commit $($env:TAG).") -or (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch 'PLACEHOLDER')) {
             throw "LICENCES.html in the zip does not name the tag $env:TAG, or holds the word PLACEHOLDER"
@@ -377,6 +410,10 @@ jobs:
             }
             "preck-shell.exe --check ($way), started from the unzipped zip, finished with exit code 0"
           }
+          # On Boa `--check` compiles a WebAssembly module (issue #2119). Once more under the
+          # lockdown, where the compiler is locked down too; and the folder must be refused
+          # without its compiler. From a copy: the zip's folder is left as it is.
+          if ($env:BOA -eq 'true') { & .\etc\ci\check-boa-folder.ps1 -Folder $unzipped }
 
       # `--clobber` replaces a file of the same name, so that running this again after a
       # failure (or for the same tag a second time) leaves one zip and one checksum, from

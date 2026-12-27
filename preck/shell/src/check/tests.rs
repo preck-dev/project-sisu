@@ -657,6 +657,35 @@ fn a_page_that_is_still_loading_is_waited_for() {
     assert_eq!(ask(&mut script, &loading, 1, 0), None);
 }
 
+/// Issue #2119: on Boa the first page has to have compiled and run a module.
+#[test]
+fn a_first_page_that_compiled_no_module_fails() {
+    let first_load = |title: &str| {
+        let mut script = script();
+        script.wasm = true;
+        ask(&mut script, &page(ONE, title, true, 1, 3), 1, 1)
+    };
+    assert_eq!(first_load("Page one 0.1"), None);
+    assert_eq!(
+        first_load("Page one 0.1, WebAssembly ran"),
+        Some(Action::TypeAddress(TWO.to_string()))
+    );
+    match first_load("Page one 0.1, no WebAssembly: RangeError: no compiler") {
+        Some(Action::Finish(Err(message))) => assert!(message.contains("no compiler"), "{message}"),
+        other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+/// Only the build on Boa has a module to compile; SpiderMonkey's first page is the file as it is.
+#[test]
+fn only_the_first_page_on_boa_compiles_a_module() {
+    assert_eq!(page_one(false), PAGE_ONE);
+    let boa = page_one(true);
+    assert!(boa.starts_with(PAGE_ONE));
+    assert!(boa.contains("new WebAssembly.Module(bytes)"));
+    assert!(boa.contains(WASM_RAN));
+}
+
 #[test]
 fn a_reload_that_changes_nothing_fails() {
     let mut script = script();

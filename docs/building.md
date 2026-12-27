@@ -298,7 +298,7 @@ The automated checks build it so on Linux and Windows, find no `mozjs` crate in 
 
 - **The page tests of `preck-shell` run on Boa only on Windows,** in content processes under the ban on new machine code (issue #1870). `zlib_names` has no test on Windows; when the tests were run once on Linux, with pages in one process, it failed, as its control looks for the zlib that SpiderMonkey brings.
 - **The window's other checks are not run on Boa,** among them the title bar and UI Automation checks on Windows.
-- **No release package.** The release zip and the download are SpiderMonkey's. For a try on Windows, a push to `dev` keeps a debug build of the window on Boa for 14 days (the artifact `windows-try-build-boa-<sha>` of `Windows build and test`), with the licence pages of the window and of the compiler of WebAssembly beside it.
+- **No release on Boa yet.** The release zip of today and the download are SpiderMonkey's. The release workflow packs a build on Boa, with its compiler of WebAssembly, when a tag's window is Boa by default ([Releases](checks/releases.md)). For a try on Windows, a push to `dev` keeps a debug build of the window on Boa for 14 days (the artifact `windows-try-build-boa-<sha>` of `Windows build and test`), with the licence pages of the window and of the compiler of WebAssembly beside it.
 
 **What it does not do yet.** It builds (issue 14 of milestone 4), shows pages without script (issue 15) and runs classic scripts ([#614](https://github.com/Preckster/project-sisu/issues/614), the first issue of milestone 5); do not expect more.
 
