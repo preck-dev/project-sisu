@@ -141,6 +141,23 @@ fn check_f31_a_process_that_reads_its_port_gets_every_message_in_order() {
     assert_eq!(sender.dropped(), 0);
 }
 
+/// A port has no room for large answers (#1617): of three messages of 40 MiB into a port that is
+/// not read, the first is queued (the queue was empty) and the second stops the sender.
+#[test]
+fn check_1617_a_port_keeps_one_large_message() {
+    let _one = ipc();
+    let record = ProcessRecord::quiet("large-port");
+    let (port, _unread) = channel::<String>().expect("a channel");
+    let sender = ProcessSender::new(&record, "test-port", port);
+    let large = || "x".repeat(40 << 20);
+    sender.send(large()).expect("the queue is empty");
+    for _ in 0..2 {
+        assert!(matches!(sender.send(large()), Err(SendError::Disconnected)));
+    }
+    assert_eq!(sender.unsent(), 1);
+    assert_eq!(sender.dropped(), 1);
+}
+
 /// Once a message has been dropped, none that comes after it is sent: the process that reads
 /// again gets `0..n` and then nothing, never a piece missing in the middle.
 #[test]

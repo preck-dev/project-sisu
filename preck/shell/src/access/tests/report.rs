@@ -13,6 +13,8 @@ fn report_state(page: &crate::report_page::ReportPage) -> State {
     State {
         title: format!("{} - Preck", screen.heading),
         tabs: vec![screen.heading.to_owned()],
+        private: false,
+        private_page: false,
         page_stops: screen.stops.len(),
         focus: Focus::Stop(0),
         report: Some(screen),

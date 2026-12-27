@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) Preck.Dev
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<meta charset="utf-8">
+<title>A service worker asks the font service</title>
+<!-- The smoke test's check that the font channel of a service worker manager's process is its own
+     gate of the first process (issue #1307). The page registers a worker that asks for a system
+     font, and then waits, as nothing tells it that the worker has run. The test reads the text
+     and the first process's log. -->
+<pre id="state">worker: waiting</pre>
+<script>
+  function show(what) {
+    document.getElementById("state").textContent = "worker: " + what;
+  }
+  navigator.serviceWorker.register("/service-worker.js").then(
+    function () { setTimeout(function () { show("registered"); }, 15000); },
+    function (error) { show("not registered: " + error); });
+</script>

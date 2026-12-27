@@ -226,6 +226,10 @@ pub trait ImageCache: Sync + Send {
     /// Returns the number of rasterization tasks
     fn number_of_rasterize_tasks(&self) -> usize;
 
+    #[cfg(feature = "test-util")]
+    /// Returns the number of loaded images that wait for a WebRender image key
+    fn number_of_images_waiting_for_keys(&self) -> usize;
+
     /// Get an [`ImageKey`] to be used for external WebRender image management for
     /// things like canvas rendering. Returns `None` when an [`ImageKey`] cannot
     /// be generated properly.

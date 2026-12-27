@@ -61,6 +61,7 @@ pub enum Stop {
 pub enum ServerField {
     Host,
     Port,
+    User,
 }
 
 /// A key, as the page takes it (section 10.1).
@@ -450,7 +451,7 @@ impl Page {
     }
 
     /// The lines under the choice of the proxy (rule EG6): what was read from the system, why
-    /// nothing is loaded, and on Windows what a proxy costs.
+    /// nothing is loaded, what a proxy does not reach, and on Windows what it costs.
     fn proxy_lines(&self, lines: &mut Vec<String>) {
         let system = &self.context.system;
         let choice = self.value(proxy::CHOICE);
@@ -493,8 +494,11 @@ impl Page {
         }
         let proxied =
             choice == proxy::MANUAL || (choice == proxy::SYSTEM && system.named.is_some());
-        if system.windows && proxied {
-            lines.push(words::PROXY_CERTIFICATES.to_owned());
+        if proxied {
+            lines.push(words::PROXY_OPENED_DOWNLOADS.to_owned());
+            if system.windows {
+                lines.push(words::PROXY_CERTIFICATES.to_owned());
+            }
         }
     }
 
@@ -509,6 +513,7 @@ impl Page {
         match field {
             ServerField::Host => server.host,
             ServerField::Port => server.port,
+            ServerField::User => server.user,
         }
     }
 
@@ -520,6 +525,7 @@ impl Page {
         let text = match field {
             ServerField::Host => proxy::typed_host(text),
             ServerField::Port => proxy::typed_port(text),
+            ServerField::User => proxy::typed_user(text),
         };
         self.said.clear();
         self.draft = Some((field, text));
@@ -543,6 +549,7 @@ impl Page {
                 None => server.host = text,
             },
             ServerField::Port => server.port = text,
+            ServerField::User => server.user = text,
         }
         if server == before {
             return;
@@ -671,6 +678,7 @@ impl Page {
                 stops.extend([
                     Stop::Field(ServerField::Host),
                     Stop::Field(ServerField::Port),
+                    Stop::Field(ServerField::User),
                 ]);
             }
             if thing.is_setting() && self.is_changed(thing) {

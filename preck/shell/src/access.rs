@@ -49,6 +49,7 @@ use accesskit::{
 };
 
 use crate::bookmarks::describe::{Item as BookmarkItem, Kind as BookmarkKind};
+use crate::close_question;
 use crate::commands::Command;
 use crate::download_page::{Bar as DownloadBar, Screen as DownloadScreen, Stop as DownloadStop};
 use crate::field::{self, Caret};
@@ -163,6 +164,12 @@ pub const ZOOM: NodeId = NodeId(27);
 /// The area of the window where the page is: a group named "Page". The page's own tree hangs
 /// below it, at [`PAGE_GRAFT`], when there is one.
 pub const PAGE: NodeId = NodeId(30);
+/// The mark of a private window, the first thing in it (rule PM4 of
+/// `docs/design/ux/windows.md`).
+pub const PRIVATE_MARK: NodeId = NodeId(44);
+/// The words of the first page of a private window, and each of its lines after it.
+const PRIVATE_PAGE: NodeId = NodeId(45);
+const PRIVATE_PAGE_LINE: u64 = 46;
 /// Holds the graft. It is hidden while the window shows one of its own pages instead of a page
 /// of the web, so that the engine's blank page behind it is not offered to anyone.
 pub const PAGE_HOLDER: NodeId = NodeId(31);
@@ -244,6 +251,20 @@ pub const NOTIFICATION_CLOSE: NodeId = NodeId(99);
 /// number of the stop`; the buttons of the page are the nodes of [`ours_button_node`], since the
 /// keyboard goes through the stops of a page of the window's own in the same way (`Focus::Stop`).
 pub const DOWNLOADS_BUTTON: NodeId = NodeId(18);
+/// The question before closing, and its two answers.
+pub const CLOSE_QUESTION: NodeId = NodeId(39);
+pub const CLOSE_KEEP: NodeId = NodeId(42);
+pub const CLOSE_CANCEL: NodeId = NodeId(43);
+
+/// The answer of the question before closing that this node is.
+pub fn close_answer_of(node: NodeId) -> Option<close_question::Stop> {
+    match node {
+        CLOSE_KEEP => Some(close_question::Stop::Keep),
+        CLOSE_CANCEL => Some(close_question::Stop::Cancel),
+        _ => None,
+    }
+}
+
 /// The menu button, the last of the toolbar (rule MN1 of `docs/design/ux/menu.md`); the open
 /// menu, its line about an update and its zoom row. Its controls are `MENU_STOP + a number of
 /// their own` ([`menu_stop_node`]).
@@ -487,6 +508,9 @@ pub fn button_node(command: Command) -> Option<NodeId> {
         Command::NextTab |
         Command::PreviousTab |
         Command::ReopenTab |
+        Command::NewWindow |
+        Command::CloseWindow |
+        Command::NewPrivateWindow |
         Command::MoveTabLeft |
         Command::MoveTabRight |
         Command::GoToTab(_) |
@@ -519,6 +543,8 @@ pub enum Part {
     Tab(usize),
     /// The label of a group of tabs.
     Group(GroupId),
+    /// The mark of a private window at the left of the row.
+    PrivateMark,
     /// One of the window's three buttons.
     WindowButton(WindowButton),
     Toolbar,
@@ -659,6 +685,10 @@ pub struct State {
     pub history: Option<HistoryTree>,
     /// The title of the window.
     pub title: String,
+    /// Whether the window is a private one.
+    pub private: bool,
+    /// Whether it shows the first page of a private window.
+    pub private_page: bool,
     /// The label of each tab, and the number of the active one.
     pub tabs: Vec<String>,
     pub active_tab: usize,
@@ -726,6 +756,9 @@ pub struct State {
     pub tab_menu: Option<crate::tab_menu::TabMenu>,
     /// The menu of a group of tabs, while it is open.
     pub group_menu: Option<crate::group_menu::GroupMenu>,
+    /// The question before the last private window closes on a download, while it is open, and
+    /// which answer has the keyboard (rule PV5 of `docs/design/ux/windows.md`).
+    pub close_question: Option<close_question::Stop>,
 }
 
 impl State {
@@ -761,6 +794,9 @@ impl State {
             Command::NextTab |
             Command::PreviousTab |
             Command::ReopenTab |
+            Command::NewWindow |
+            Command::CloseWindow |
+            Command::NewPrivateWindow |
             Command::MoveTabLeft |
             Command::MoveTabRight |
             Command::GoToTab(_) |
@@ -812,7 +848,11 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     if layout.scale != 1.0 {
         window.set_transform(Affine::scale(layout.scale));
     }
-    let mut window_children = vec![TAB_LIST];
+    let mut window_children = Vec::new();
+    if state.private {
+        window_children.push(PRIVATE_MARK);
+    }
+    window_children.push(TAB_LIST);
     if state.window_buttons.is_some() {
         window_children.push(TITLE_BAR);
     }
@@ -869,8 +909,17 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     if state.notification.is_some() {
         window_children.push(NOTIFICATION);
     }
+    if state.close_question.is_some() {
+        window_children.push(CLOSE_QUESTION);
+    }
     window.set_children(window_children);
     let mut nodes = vec![(WINDOW, window)];
+    if state.private {
+        let mut mark = Node::new(Role::Label);
+        mark.set_value(strings::private::WINDOW);
+        set_bounds(&mut mark, layout, Part::PrivateMark);
+        nodes.push((PRIVATE_MARK, mark));
+    }
 
     // The row of tabs. The name of each tab is the words drawn on it.
     let mut tab_list = Node::new(Role::TabList);
@@ -1086,6 +1135,25 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     if state.page_tree.is_some() {
         page_children.push(PAGE_HOLDER);
     }
+    if state.private_page {
+        page_children.push(PRIVATE_PAGE);
+        // A document of the window's own, so that a check of the tree goes into it (issue #386).
+        let mut words = Node::new(Role::Document);
+        words.set_label(strings::private::WINDOW);
+        set_bounds(&mut words, layout, Part::Page);
+        let lines: Vec<NodeId> = (0..strings::private::PAGE.len() as u64)
+            .map(|line| NodeId(PRIVATE_PAGE_LINE + line))
+            .collect();
+        words.set_children(lines.clone());
+        nodes.push((PRIVATE_PAGE, words));
+        mark_own_page(&mut nodes, PRIVATE_PAGE, "about:newtab");
+        for (id, (lead, rest)) in lines.into_iter().zip(strings::private::PAGE) {
+            let mut line = Node::new(Role::Label);
+            line.set_value(format!("{lead} {rest}"));
+            set_bounds(&mut line, layout, Part::Page);
+            nodes.push((id, line));
+        }
+    }
     // The sidebar is read before the page it stands beside.
     if state.side.is_some() {
         page_children.push(SIDE_NAV);
@@ -1176,6 +1244,9 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     notice_nodes(state, layout, &mut nodes);
     find_nodes(state, layout, &mut nodes);
     report_nodes(state, layout, &mut nodes);
+    if state.close_question.is_some() {
+        close_question_nodes(&mut nodes);
+    }
 
     TreeUpdate {
         nodes,
@@ -1190,6 +1261,25 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
         // When the page has it and the page's tree has been sent, it is on the graft, which
         // is how a reader finds it on the node of the page that has it.
         focus: keyboard_node(state),
+    }
+}
+
+/// The question before closing: a modal dialog with its sentence as its name, and two buttons.
+fn close_question_nodes(nodes: &mut Vec<(NodeId, Node)>) {
+    let mut question = Node::new(Role::AlertDialog);
+    question.set_label(strings_downloads::PRIVATE_STILL_GOING);
+    question.set_modal();
+    question.set_children(vec![CLOSE_KEEP, CLOSE_CANCEL]);
+    nodes.push((CLOSE_QUESTION, question));
+    for (id, name) in [
+        (CLOSE_KEEP, strings_downloads::PRIVATE_KEEP),
+        (CLOSE_CANCEL, strings_downloads::PRIVATE_CANCEL),
+    ] {
+        let mut button = Node::new(Role::Button);
+        button.set_label(name);
+        button.add_action(Action::Click);
+        button.add_action(Action::Focus);
+        nodes.push((id, button));
     }
 }
 
@@ -1232,6 +1322,12 @@ fn title_bar_nodes(nodes: &mut Vec<(NodeId, Node)>, maximised: bool, layout: &La
 /// it and the page's tree is there to hold it, the node the page's tree hangs from, so that a
 /// reader finds the keyboard on the element of the page that has it.
 fn keyboard_node(state: &State) -> NodeId {
+    // The question holds the keyboard until it is answered.
+    match state.close_question {
+        Some(close_question::Stop::Keep) => return CLOSE_KEEP,
+        Some(close_question::Stop::Cancel) => return CLOSE_CANCEL,
+        None => {},
+    }
     let focus = state.focus.settled(state);
     // On the settings page the keyboard is on the item that has it, which a reader finds by name.
     if focus == Focus::Page &&

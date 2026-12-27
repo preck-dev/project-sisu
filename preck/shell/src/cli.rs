@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use crate::check_tabs;
 use crate::data_folder::Nothing;
 use crate::look::{Choice, Scheme};
 use crate::settings::tree::Mode;
@@ -57,6 +58,18 @@ Options:
                        The third part, run after --check-tabs-again with the same --profile:
                        the three tabs must be there, none loaded until it is gone to. Cannot
                        be combined with an address or another check.
+  --check-tabs-windows Run the page test of the tabs with two windows: open page one in one
+                       window and pages two and three in another, wait until the tabs of both
+                       are written, say that the check passed, and wait to be killed. It
+                       turns on \"the tabs from last time\" in the profile folder, which
+                       --profile must name. Cannot be combined with an address or another check.
+  --check-tabs-windows-again
+                       The second half of that test, run after it with the same --profile: both
+                       windows must come back; the second is closed, then the first. With
+                       --screenshot FILE it saves a picture of each window beside FILE.
+  --check-tabs-windows-restarted
+                       The third part, run after --check-tabs-windows-again with the same
+                       --profile: only the window that was closed last must come back.
   --check-downloads    Run the page test of downloads: a small server on the loopback address
                        sends a file, the window takes it, the button appears, the panel and
                        the page `about:downloads` show it, and \"Clear the list\" empties the
@@ -87,6 +100,20 @@ Options:
                        address, one of whose addresses is never answered; the load is stopped
                        with the button and with Escape. Cannot be combined with an address or
                        another check.
+  --check-windows      Run the page test of a second window: a small server on the loopback
+                       address sets a cookie for a page of the first window, \"New window\"
+                       opens a second, whose page reads the cookie, and the windows are
+                       closed one after the other. Cannot be combined with an address or
+                       another check. With --screenshot FILE it saves pictures of the second
+                       window and of the menu beside FILE.
+  --check-private WORD
+                       Run the page test of a private window: a page of one stores WORD (letters
+                       and digits) wherever a site can, the window is closed, and another private
+                       window and the ordinary one find nothing. --check-private-control WORD
+                       stores it from the ordinary window instead, and --check-private-look
+                       opens a private window and leaves it alone; with --screenshot FILE that
+                       one saves pictures of it beside FILE and ends. Each runs alone, with no
+                       address.
   --check-typing       Open two pages of the program's own and type in the address field, one
                        character at a time, with a bookmark and open tabs to suggest. Nothing may
                        be sent while typing; the automated checks watch that with strace. Needs
@@ -120,13 +147,20 @@ Options:
   --software           Draw the window on the processor. Without it the graphics card draws it,
                        and the processor where there is no card that can.
   --card-for-pages     Draw the pages on the graphics card too. Without it the processor draws
-                       them. A card that is lost is not yet survived by the pages.
+                       them, unless the card's driver is on the list of those tried, which is
+                       still empty. Only on Windows does a page's WebGL survive the loss of
+                       the card.
+  --share-picture      With --card-for-pages, on Windows: hand the page's picture to the window
+                       on the graphics card, without a copy through memory. Where that cannot
+                       be done, it is copied.
   --lose-card          With --check: take the graphics device away under the window, which must
-                       go on with a new one.
+                       go on with a new one; with --card-for-pages the pages' device too.
   --multiprocess       Run pages in content processes of their own, apart from the window. Off
-                       without it. The processes are not locked down without --sandbox.
-  --sandbox            With --multiprocess: put the content processes under the system's
-                       lockdown (Windows and Linux). A test tool, not a security boundary.
+                       without it. The processes are locked down only with --sandbox.
+  --sandbox            Lock the content processes down, as far as the lockdown is built for this
+                       system; it implies --multiprocess. Off without it. The lockdown is for
+                       testing and is not a security boundary: docs/shell.md says what it holds
+                       and what it does not. It opens a window of its own where one is open.
   --system-title-bar   Keep the system's title bar, with the row of tabs under it. Without it
                        the tabs are in the title bar, on Windows and Linux.
   --size WxH           The size of the window in logical pixels. Default 1100x800.
@@ -161,6 +195,17 @@ source is at.
 "
 );
 
+/// Which page test of a private window (`app/windows/private_check.rs`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PrivateCheck {
+    /// The word is stored by a page of a private window.
+    Private(String),
+    /// The same in the ordinary window, so that the search for the word is seen to work.
+    Control(String),
+    /// The mark, title, tree and pictures of a private window.
+    Look,
+}
+
 /// What the command line asks for.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Options {
@@ -188,6 +233,9 @@ pub struct Options {
     pub check_tabs: bool,
     pub check_tabs_again: bool,
     pub check_tabs_restarted: bool,
+    /// Run one of the three parts of the page test of the tabs with two windows
+    /// (`app/windows/tabs_check.rs`).
+    pub check_tabs_windows: Option<check_tabs::Run>,
     /// Run the page test of typing in the address field (`check_typing.rs`), and, as its
     /// control, send this text with Enter at the end.
     pub check_typing: bool,
@@ -236,14 +284,22 @@ pub struct Options {
     pub check_smooth: bool,
     /// Run the page test of stopping a load in the window (`check_stop.rs`).
     pub check_stop: bool,
+    /// Run the page test of a second window (`app/windows/check.rs`).
+    pub check_windows: bool,
+    /// The page test of a private window that was asked for (`--check-private`,
+    /// `--check-private-control`, `--check-private-look`).
+    pub check_private: Option<PrivateCheck>,
     /// Run pages in content processes (`content_process.rs`).
     pub multiprocess: bool,
-    /// `--sandbox`: content processes run under the system's lockdown. Only with `multiprocess`.
+    /// Lock the content processes down; `multiprocess` is then set too.
     pub sandbox: bool,
     /// `--software`: the processor draws the window (`drawing.rs`).
     pub software: bool,
     /// `--card-for-pages`: the engine draws the pages on the system's graphics adapter.
     pub card_for_pages: bool,
+    /// `--share-picture`: with `--card-for-pages`, the picture is handed to the window as a
+    /// shared texture (Windows).
+    pub share_picture: bool,
     /// `--lose-card`: with `--check`, the graphics device is destroyed under the window, which
     /// must go on with a new one.
     pub lose_card: bool,
@@ -264,6 +320,7 @@ impl Default for Options {
             check_tabs: false,
             check_tabs_again: false,
             check_tabs_restarted: false,
+            check_tabs_windows: None,
             check_typing: false,
             check_typing_enter: None,
             screenshot: None,
@@ -287,21 +344,46 @@ impl Default for Options {
             check_place: false,
             check_smooth: false,
             check_stop: false,
+            check_windows: false,
+            check_private: None,
             multiprocess: false,
             sandbox: false,
             software: false,
             card_for_pages: false,
+            share_picture: false,
             lose_card: false,
         }
     }
 }
 
 impl Options {
+    /// Whether this start keeps to itself and hands no address to a window that is open: a run
+    /// that ends by itself, a page that belongs to this start, and `--sandbox`, as the window
+    /// that is open may have no lockdown.
+    pub fn stays_here(&self) -> bool {
+        self.has_time_limit() ||
+            self.check_private.is_some() ||
+            self.licences ||
+            self.welcome ||
+            self.sandbox
+    }
+
     /// Whether the run has a time limit (`limit.rs`): a check in the window, or a run that
     /// ends by itself once it has saved a picture.
     pub fn has_time_limit(&self) -> bool {
         self.screenshot.is_some() ||
-            self.check ||
+            self.check_windows ||
+            matches!(
+                self.check_private,
+                Some(PrivateCheck::Private(_) | PrivateCheck::Control(_))
+            ) ||
+            self.check_tabs_windows.is_some() ||
+            self.has_another_check()
+    }
+
+    /// Whether a check other than that of a second window was asked for.
+    fn has_another_check(&self) -> bool {
+        self.check ||
             self.check_start_pages ||
             self.check_tabs ||
             self.check_tabs_again ||
@@ -326,6 +408,37 @@ pub enum Command {
     Version,
 }
 
+impl Options {
+    /// The options of a window that "New window" opens (rule WN1): those of the program, without
+    /// what only its first window does: the address it was given, a check or a picture.
+    pub fn for_another_window(&self) -> Options {
+        Options {
+            address: None,
+            then_open: None,
+            welcome: false,
+            check: false,
+            check_start_pages: false,
+            check_tabs: false,
+            check_tabs_again: false,
+            check_tabs_restarted: false,
+            check_tabs_windows: None,
+            check_typing: false,
+            check_typing_enter: None,
+            screenshot: None,
+            after_notification: false,
+            stats: false,
+            check_downloads: false,
+            check_place: false,
+            check_smooth: false,
+            check_stop: false,
+            check_windows: false,
+            check_private: None,
+            lose_card: false,
+            ..self.clone()
+        }
+    }
+}
+
 /// Reads the arguments that follow the program's name.
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut options = Options::default();
@@ -340,6 +453,18 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             "--check-tabs" => options.check_tabs = true,
             "--check-tabs-again" => options.check_tabs_again = true,
             "--check-tabs-restarted" => options.check_tabs_restarted = true,
+            "--check-tabs-windows" |
+            "--check-tabs-windows-again" |
+            "--check-tabs-windows-restarted" => {
+                let which = match arg.as_str() {
+                    "--check-tabs-windows" => check_tabs::Run::First,
+                    "--check-tabs-windows-again" => check_tabs::Run::Again,
+                    _ => check_tabs::Run::Restarted,
+                };
+                if options.check_tabs_windows.replace(which).is_some() {
+                    return Err("the parts of --check-tabs-windows are run one by one".to_string());
+                }
+            },
             "--check-typing" => options.check_typing = true,
             "--check-typing-enter" => {
                 let text = args.next().ok_or("--check-typing-enter needs a text")?;
@@ -351,6 +476,21 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             "--check-place" => options.check_place = true,
             "--check-smooth" => options.check_smooth = true,
             "--check-stop" => options.check_stop = true,
+            "--check-windows" => options.check_windows = true,
+            "--check-private" | "--check-private-control" => {
+                let word = args
+                    .next()
+                    .filter(|word| {
+                        !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                    })
+                    .ok_or("--check-private needs a word of letters and digits")?;
+                options.check_private = Some(if arg == "--check-private" {
+                    PrivateCheck::Private(word)
+                } else {
+                    PrivateCheck::Control(word)
+                });
+            },
+            "--check-private-look" => options.check_private = Some(PrivateCheck::Look),
             "--downloads-folder" => {
                 let path = args
                     .next()
@@ -361,6 +501,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             "--sandbox" => options.sandbox = true,
             "--software" => options.software = true,
             "--card-for-pages" => options.card_for_pages = true,
+            "--share-picture" => options.share_picture = true,
             "--lose-card" => options.lose_card = true,
             "--system-title-bar" => options.system_title_bar = true,
             "--stats" => options.stats = true,
@@ -418,8 +559,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             },
         }
     }
+    // There is nothing to lock down without content processes.
+    options.multiprocess |= options.sandbox;
     if options.card_for_pages && options.software {
         return Err("give --card-for-pages or --software, not both".to_string());
+    }
+    if options.share_picture && !options.card_for_pages {
+        return Err("--share-picture needs --card-for-pages".to_string());
     }
     if options.lose_card && (!options.check || options.software) {
         return Err(
@@ -512,6 +658,37 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             );
         }
     }
+    if options.check_windows &&
+        (options.address.is_some() ||
+            options.welcome ||
+            options.check_tabs_windows.is_some() ||
+            options.has_another_check())
+    {
+        return Err("--check-windows runs alone, with no address".to_string());
+    }
+    if options.check_private.is_some() &&
+        (options.address.is_some() ||
+            options.welcome ||
+            options.check_windows ||
+            options.check_tabs_windows.is_some() ||
+            options.has_another_check())
+    {
+        return Err("--check-private runs alone, with no address".to_string());
+    }
+    if options.check_tabs_windows.is_some() {
+        if options.address.is_some() || options.welcome || options.has_another_check() {
+            return Err(
+                "--check-tabs-windows opens its own pages, and runs alone: leave the address and \
+                 the other checks out"
+                    .to_string(),
+            );
+        }
+        if options.profile.is_none() {
+            return Err(
+                "--check-tabs-windows keeps the tabs in a profile: give --profile DIR".to_string(),
+            );
+        }
+    }
     if options.check_typing_enter.is_some() && !options.check_typing {
         return Err("--check-typing-enter is a part of --check-typing".to_string());
     }
@@ -591,13 +768,6 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             );
         }
     }
-    if options.sandbox && !options.multiprocess {
-        return Err(
-            "--sandbox locks down content processes, and there are none without \
-             --multiprocess: add it"
-                .to_string(),
-        );
-    }
     if options.check_location {
         let alone = Options {
             check_location: true,
@@ -608,7 +778,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
         if options != alone {
             return Err(
                 "--check-location starts the engine with no window and runs alone: leave every \
-                 option but --multiprocess and the address out"
+                 option but --multiprocess, --sandbox and the address out"
                     .to_string(),
             );
         }
@@ -623,7 +793,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
         if options != alone {
             return Err(
                 "--check-system-location starts the engine with no window and runs alone: leave \
-                 every option but --multiprocess and the address out"
+                 every option but --multiprocess, --sandbox and the address out"
                     .to_string(),
             );
         }
@@ -641,13 +811,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             sandbox: options.sandbox,
             software: options.software,
             card_for_pages: options.card_for_pages,
+            share_picture: options.share_picture,
             ..Options::default()
         };
         if options != alone {
             return Err(
                 "--check-smooth runs alone and keeps nothing: give it at most an address, --size, \
                  --lists, --colours, --palette, --system-title-bar, --software, \
-                 --card-for-pages and --multiprocess"
+                 --card-for-pages, --share-picture, --multiprocess and --sandbox"
                     .to_string(),
             );
         }
@@ -722,16 +893,31 @@ mod tests {
     }
 
     #[test]
-    fn the_lockdown_needs_content_processes() {
+    fn the_sandbox_is_off_unless_asked_for_and_implies_content_processes() {
         let asked = |args: &[&str]| match parse_all(args) {
-            Ok(Command::Run(options)) => options.sandbox,
+            Ok(Command::Run(options)) => (options.sandbox, options.multiprocess),
             other => panic!("{other:?}"),
         };
-        assert!(!asked(&["--multiprocess"]));
-        assert!(asked(&["--multiprocess", "--sandbox"]));
-        assert!(asked(&["--sandbox", "--multiprocess", "--check-location"]));
-        let refused = parse_all(&["--sandbox"]).unwrap_err();
-        assert!(refused.contains("--multiprocess"), "{refused}");
+        assert_eq!(asked(&[]), (false, false));
+        assert_eq!(asked(&["--multiprocess"]), (false, true));
+        assert_eq!(asked(&["--sandbox"]), (true, true));
+        assert_eq!(asked(&["--check-location", "--sandbox"]), (true, true));
+        assert_eq!(
+            asked(&["--sandbox", "--check-system-location"]),
+            (true, true)
+        );
+        assert_eq!(asked(&["--sandbox", "--check-smooth"]), (true, true));
+    }
+
+    #[test]
+    fn a_start_with_the_sandbox_hands_no_address_to_a_window_that_is_open() {
+        let stays = |args: &[&str]| match parse_all(args) {
+            Ok(Command::Run(options)) => options.stays_here(),
+            other => panic!("{other:?}"),
+        };
+        assert!(!stays(&["https://example.org/"]));
+        assert!(!stays(&["--multiprocess", "https://example.org/"]));
+        assert!(stays(&["--sandbox", "https://example.org/"]));
     }
 
     #[test]
@@ -759,6 +945,8 @@ mod tests {
         assert!(!Options::default().card_for_pages);
         assert!(parse_all(&["--check-smooth", "--card-for-pages"]).is_ok());
         assert!(parse_all(&["--card-for-pages", "--software"]).is_err());
+        assert!(parse_all(&["--check-smooth", "--card-for-pages", "--share-picture"]).is_ok());
+        assert!(parse_all(&["--share-picture"]).is_err());
     }
 
     #[test]
@@ -891,6 +1079,36 @@ mod tests {
                 parse_all(&["--check-system-location", other]).is_err(),
                 "{other}"
             );
+        }
+    }
+
+    #[test]
+    fn the_page_test_of_the_tabs_with_two_windows_needs_a_profile_and_runs_alone() {
+        for (part, which) in [
+            ("--check-tabs-windows", check_tabs::Run::First),
+            ("--check-tabs-windows-again", check_tabs::Run::Again),
+            ("--check-tabs-windows-restarted", check_tabs::Run::Restarted),
+        ] {
+            let Ok(Command::Run(options)) = parse_all(&[part, "--profile", "folder"]) else {
+                panic!("{part} with a profile is a run");
+            };
+            assert_eq!(options.check_tabs_windows, Some(which));
+            assert!(options.has_time_limit() && options.stays_here());
+            assert_eq!(options.for_another_window().check_tabs_windows, None);
+            assert!(parse_all(&[part]).is_err(), "no profile");
+            for other in [
+                "--check",
+                "--check-tabs",
+                "--check-windows",
+                "--check-tabs-windows-again",
+                "--welcome",
+                "a.org",
+            ] {
+                assert!(
+                    parse_all(&[part, "--profile", "folder", other]).is_err(),
+                    "{part} {other}"
+                );
+            }
         }
     }
 

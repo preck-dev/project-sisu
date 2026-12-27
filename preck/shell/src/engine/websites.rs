@@ -13,7 +13,7 @@ use std::{fs, io};
 
 use servo::PageKind;
 
-use super::Engine;
+use super::{Core, Engine};
 
 /// The engine's file of the sign-ins to a server (HTTP authentication), with the passwords.
 const SIGN_INS: &str = "auth_cache.json";
@@ -138,8 +138,8 @@ impl Engine {
 }
 
 /// The engine writes its cookie file when it is dropped: a cookie with no expiry ends with the
-/// window, and is taken out before.
-impl Drop for Engine {
+/// last window, and is taken out before.
+impl Drop for Core {
     fn drop(&mut self) {
         if self.websites.is_some() {
             self.servo

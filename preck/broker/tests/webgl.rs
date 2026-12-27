@@ -127,6 +127,12 @@ impl Gl {
                             let _ = reply.send(Ok(()));
                             let _ = size_returner.send(size);
                         },
+                        WebGLMsg::RestoreContext(id, reply) => {
+                            if known(&id) {
+                                note(id.0, "RestoreContext");
+                            }
+                            let _ = reply.send(Ok(()));
+                        },
                         WebGLMsg::RemoveContext(id) => {
                             if known(&id) {
                                 live.lock()
@@ -150,9 +156,9 @@ impl Gl {
                         WebGLMsg::FinishedRenderingToContext(_) => {
                             note(0, "FinishedRenderingToContext")
                         },
-                        WebGLMsg::ClearPainterResources(_, reply) => {
+                        WebGLMsg::ClearPainterResources(_, _, reply) => {
                             note(0, "ClearPainterResources");
-                            let _ = reply.send(());
+                            let _ = reply.send(Vec::new());
                         },
                         WebGLMsg::Exit => note(0, "Exit"),
                         WebGLMsg::WebXRCommand(_) => note(0, "WebXRCommand"),
@@ -201,7 +207,7 @@ impl Gl {
 struct Process {
     record: Arc<ProcessRecord>,
     gate: GenericSender<WebGLMsg>,
-    painter: PainterId,
+    webview: WebViewId,
 }
 
 thread_local! {
@@ -220,21 +226,21 @@ fn process_in(gl: &Gl, window: u32, namespace: u32) -> Process {
         PipelineNamespace::install(PipelineNamespaceId(9));
     }
     let record = ProcessRecord::quiet(format!("test {namespace}"));
-    let painter = PainterId::from(IdNamespace(window));
+    let webview = WebViewId::new(PainterId::from(IdNamespace(window)));
     record.hold_url(&own());
     record.hold_pipeline(
         PipelineId {
             namespace_id: PipelineNamespaceId(namespace),
             index: servo_base::id::Index::new(1).expect("an index"),
         },
-        WebViewId::new(painter),
+        webview,
         &own(),
     );
     let gate = admit_webgl(&record, &gl.pipeline()).0.0;
     Process {
         record,
         gate,
-        painter,
+        webview,
     }
 }
 
@@ -250,17 +256,17 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 impl Process {
-    /// The process asks for a context of `width` by `height` for `painter`.
+    /// The process asks for a context of `width` by `height` for `webview`.
     fn ask(
         &self,
-        painter: PainterId,
+        webview: WebViewId,
         width: u32,
         height: u32,
     ) -> Result<WebGLCreateContextResult, String> {
         let (reply, answers) = channel().expect("a channel");
         self.gate
             .send(WebGLMsg::CreateContext(
-                painter,
+                webview,
                 WebGLVersion::WebGL1,
                 Size2D::new(width, height),
                 attributes(),
@@ -271,7 +277,7 @@ impl Process {
     }
 
     fn context(&self) -> WebGLCreateContextResult {
-        self.ask(self.painter, 300, 150).expect("a context")
+        self.ask(self.webview, 300, 150).expect("a context")
     }
 
     /// Send `messages`, then a marker that the process may send for `marker`, and wait until the
@@ -298,11 +304,17 @@ fn resize(id: WebGLContextId, width: u32, height: u32) -> WebGLMsg {
     WebGLMsg::ResizeContext(id, Size2D::new(width, height), reply, size_returner)
 }
 
+fn restore(id: WebGLContextId) -> WebGLMsg {
+    let (reply, _) = channel().expect("a channel");
+    WebGLMsg::RestoreContext(id, reply)
+}
+
 /// One message of each kind that names a context, for `id`.
 fn messages_for(id: WebGLContextId, key: ImageKey) -> Vec<WebGLMsg> {
     vec![
         WebGLMsg::SetImageKey(id, key),
         resize(id, 10, 10),
+        restore(id),
         WebGLMsg::WebGLCommand(id, WebGLCommand::SetViewport(0, 0, 1, 1), backtrace()),
         WebGLMsg::SwapBuffers(vec![id], None, 0),
     ]
@@ -312,6 +324,7 @@ fn name_of(message: &WebGLMsg) -> &'static str {
     match message {
         WebGLMsg::SetImageKey(..) => "SetImageKey",
         WebGLMsg::ResizeContext(..) => "ResizeContext",
+        WebGLMsg::RestoreContext(..) => "RestoreContext",
         WebGLMsg::WebGLCommand(..) => "WebGLCommand",
         WebGLMsg::SwapBuffers(..) => "SwapBuffers",
         _ => unreachable!("not a message of this table"),
@@ -403,7 +416,7 @@ fn check_34_what_only_the_first_process_sends_is_refused() {
         vec![
             WebGLMsg::Exit,
             WebGLMsg::FinishedRenderingToContext(id),
-            WebGLMsg::ClearPainterResources(mine.painter, clear_reply),
+            WebGLMsg::ClearPainterResources(mine.webview.into(), true, clear_reply),
         ],
     );
     assert_eq!(
@@ -425,12 +438,16 @@ fn check_34_what_only_the_first_process_sends_is_refused() {
 fn check_34_a_context_is_for_a_window_that_the_process_holds_a_page_of() {
     let gl = Gl::new();
     let mine = process(&gl, 3);
-    let other_window = PainterId::from(IdNamespace(4));
-    let answer = mine.ask(other_window, 300, 150);
-    assert!(answer.is_err(), "a context was made for another window");
+    let other_window = WebViewId::new(PainterId::from(IdNamespace(4)));
+    // Another tab that the same painter draws.
+    let other_tab = WebViewId::new(mine.webview.into());
+    for other in [other_window, other_tab] {
+        let answer = mine.ask(other, 300, 150);
+        assert!(answer.is_err(), "a context was made for {other}");
+    }
     assert_eq!(gl.total("CreateContext"), 0);
     assert_eq!(mine.record.contexts_held(), 0);
-    assert!(mine.ask(mine.painter, 300, 150).is_ok());
+    assert!(mine.ask(mine.webview, 300, 150).is_ok());
 }
 
 #[test]
@@ -909,25 +926,25 @@ fn check_50_a_page_that_asks_for_too_many_contexts_does_not_end_its_process() {
     let gl = Gl::new();
     let mine = process(&gl, 3);
     never_ends::never_ends(&mine.record, || {
-        assert!(mine.ask(mine.painter, 8193, 8192).is_err());
+        assert!(mine.ask(mine.webview, 8193, 8192).is_err());
     });
     let area = process(&gl, 5);
     let contexts = MOST_WEBGL_PIXELS / (8192 * 8192);
     for _ in 0..contexts {
-        area.ask(area.painter, 8192, 8192)
+        area.ask(area.webview, 8192, 8192)
             .expect("a context within the bound");
     }
     never_ends::never_ends(&area.record, || {
-        assert!(area.ask(area.painter, 1, 1).is_err());
+        assert!(area.ask(area.webview, 1, 1).is_err());
     });
     let number = process(&gl, 7);
     for _ in 0..MOST_WEBGL_CONTEXTS {
         number
-            .ask(number.painter, 1, 1)
+            .ask(number.webview, 1, 1)
             .expect("a context within the bound");
     }
     never_ends::never_ends(&number.record, || {
-        assert!(number.ask(number.painter, 1, 1).is_err());
+        assert!(number.ask(number.webview, 1, 1).is_err());
     });
 }
 
@@ -937,8 +954,8 @@ fn check_34_the_size_and_the_number_of_contexts_are_bounded() {
     let mine = process(&gl, 3);
     // One context may not be larger than 8192 by 8192.
     const { assert!(MOST_WEBGL_AREA == 8192 * 8192) };
-    assert!(mine.ask(mine.painter, 8193, 8192).is_err());
-    assert!(mine.ask(mine.painter, u32::MAX, u32::MAX).is_err());
+    assert!(mine.ask(mine.webview, 8193, 8192).is_err());
+    assert!(mine.ask(mine.webview, u32::MAX, u32::MAX).is_err());
     assert_eq!(gl.total("CreateContext"), 0);
     // The pixels of all of them together.
     let each = 8192u32;
@@ -946,12 +963,12 @@ fn check_34_the_size_and_the_number_of_contexts_are_bounded() {
     let mut made = Vec::new();
     for _ in 0..contexts {
         made.push(
-            mine.ask(mine.painter, each, each)
+            mine.ask(mine.webview, each, each)
                 .expect("a context within the bound"),
         );
     }
     assert!(
-        mine.ask(mine.painter, 1, 1).is_err(),
+        mine.ask(mine.webview, 1, 1).is_err(),
         "past the pixels that a process may hold"
     );
     assert_eq!(
@@ -966,8 +983,13 @@ fn check_34_the_size_and_the_number_of_contexts_are_bounded() {
     assert_eq!(gl.count(id.0, "ResizeContext"), 0);
     mine.send_all(&gl, marker, vec![resize(id, 100, 100)]);
     assert_eq!(gl.count(id.0, "ResizeContext"), 1);
+    // A restore leaves the record at the size of the resize.
+    mine.send_all(&gl, marker, vec![restore(id)]);
+    assert_eq!(gl.count(id.0, "RestoreContext"), 1);
+    assert!(mine.ask(mine.webview, each, each - 2).is_ok());
+    assert!(mine.ask(mine.webview, 100, 100).is_err());
     assert!(
-        mine.ask(mine.painter, 1, 1).is_ok(),
+        mine.ask(mine.webview, 1, 1).is_ok(),
         "room that a resize gave back"
     );
 
@@ -975,12 +997,12 @@ fn check_34_the_size_and_the_number_of_contexts_are_bounded() {
     let other = process(&gl, 5);
     for _ in 0..MOST_WEBGL_CONTEXTS {
         other
-            .ask(other.painter, 1, 1)
+            .ask(other.webview, 1, 1)
             .expect("a context within the bound");
     }
     assert_eq!(other.record.contexts_held(), MOST_WEBGL_CONTEXTS);
     assert!(
-        other.ask(other.painter, 1, 1).is_err(),
+        other.ask(other.webview, 1, 1).is_err(),
         "more contexts than a process may have"
     );
 }
@@ -1000,14 +1022,14 @@ fn check_34_a_process_waits_for_a_bounded_number_of_answers_and_a_late_one_is_re
             namespace_id: PipelineNamespaceId(7),
             index: servo_base::id::Index::new(1).expect("an index"),
         },
-        WebViewId::new(mine.painter),
+        mine.webview,
         &own(),
     );
     let gate = admit_webgl(&record, &nowhere).0.0;
     for _ in 0..MOST_PENDING_REPLIES {
         let (reply, answers) = channel().expect("a channel");
         gate.send(WebGLMsg::CreateContext(
-            mine.painter,
+            mine.webview,
             WebGLVersion::WebGL1,
             Size2D::new(1, 1),
             attributes(),
@@ -1024,7 +1046,7 @@ fn check_34_a_process_waits_for_a_bounded_number_of_answers_and_a_late_one_is_re
     let (reply, answers) =
         channel::<Result<WebGLCreateContextResult, String>>().expect("a channel");
     gate.send(WebGLMsg::CreateContext(
-        mine.painter,
+        mine.webview,
         WebGLVersion::WebGL1,
         Size2D::new(1, 1),
         attributes(),

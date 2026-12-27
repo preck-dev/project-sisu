@@ -7,63 +7,92 @@
 //! What the window listens for: the keys and the pointer, whichever widget gets them, the steps
 //! of the loading mark and the wake-ups of the engine.
 
+use super::windows::{Routed, Windows};
 use super::*;
 
-impl App {
-    pub(super) fn subscription(&self) -> Subscription<Message> {
-        let mut subscriptions = vec![
-            Subscription::run(wake_messages),
-            window::events().filter_map(|(_, event)| window_message(event)),
-        ];
-        subscriptions.push(event::listen_with(shortcut_of));
-        subscriptions.push(event::listen_with(chord_of));
-        subscriptions.push(event::listen_with(settings_input_of));
-        subscriptions.push(event::listen_with(left_press));
-        subscriptions.push(event::listen_with(pointer_down));
-        subscriptions.push(event::listen_with(input_seen));
-        subscriptions.push(event::listen_with(page_key_of));
-        subscriptions.push(event::listen_with(page_ime_of));
-        subscriptions.push(event::listen_with(ctrl_of));
-        subscriptions.push(window::open_events().map(Message::Opened));
-        // The button may be let go anywhere: the drag of a tab ends where it is. This is listened
-        // for at all times, not only while a tab is held: a subscription that is added when the
-        // press arrives comes too late for a release that follows within a few thousandths of a
-        // second (a scripted pointer, a touchpad tap), the drag then never ends, and the next
-        // move of the pointer carries the tab along (issue #471).
-        subscriptions.push(event::listen_with(left_release));
-        // Listened for at all times too, for the same reason.
-        subscriptions.push(event::listen_with(press_over));
-        if self.load != Load::Idle {
-            subscriptions.push(Subscription::run(load_steps));
-        }
-        subscriptions.push(Subscription::run(bridge::events).map(Message::Platform));
-        subscriptions.push(system::theme_changes().map(Message::SystemMode));
-        #[cfg(windows)]
-        if self.chrome.is_some() {
-            subscriptions.push(
-                Subscription::run(frame::events)
-                    .map(|button| Message::Chrome(ChromeMessage::Hover(button))),
-            );
-        }
-        #[cfg(windows)]
-        subscriptions.push(
-            Subscription::run(appearance::changes)
-                .map(|(contrast, cues, motion)| Message::SystemContrast(contrast, cues, motion)),
-        );
-        if let Some(run) = &self.smooth {
-            let rate = self
+/// Everything the windows listen for, each message with the window it is for, or for all of
+/// them.
+pub(super) fn subscription(windows: &Windows) -> Subscription<Routed> {
+    macro_rules! listen {
+        ($read:ident) => {
+            event::listen_with(|event, status, window| {
+                $read(event, status, window).map(|message| Routed::One(window, message))
+            })
+        };
+    }
+    let mut subscriptions = vec![
+        Subscription::run(wake_messages).map(Routed::Every),
+        window::events().filter_map(|(window, event)| {
+            window_message(event).map(|message| Routed::One(window, message))
+        }),
+        window::close_events().map(Routed::Closed),
+        // Heard only for a window that does not close by itself (`exit_on_close_request`), as
+        // a private one must not: it may have to ask first (rule PV5).
+        window::close_requests().map(|window| Routed::One(window, Message::CloseRequested)),
+    ];
+    subscriptions.push(listen!(shortcut_of));
+    subscriptions.push(listen!(chord_of));
+    subscriptions.push(listen!(settings_input_of));
+    subscriptions.push(listen!(left_press));
+    subscriptions.push(listen!(pointer_down));
+    subscriptions.push(listen!(input_seen));
+    subscriptions.push(listen!(page_key_of));
+    subscriptions.push(listen!(page_ime_of));
+    subscriptions.push(listen!(ctrl_of));
+    // The button may be let go anywhere: the drag of a tab ends where it is. This is listened
+    // for at all times, not only while a tab is held: a subscription that is added when the
+    // press arrives comes too late for a release that follows within a few thousandths of a
+    // second (a scripted pointer, a touchpad tap), the drag then never ends, and the next
+    // move of the pointer carries the tab along (issue #471).
+    subscriptions.push(listen!(left_release));
+    // Listened for at all times too, for the same reason.
+    subscriptions.push(listen!(press_over));
+    if windows.apps().any(|app| app.load != Load::Idle) {
+        subscriptions.push(Subscription::run(load_steps).map(Routed::Every));
+    }
+    subscriptions.push(
+        Subscription::run(bridge::events)
+            .map(|(window, event)| Routed::One(window, Message::Platform(event))),
+    );
+    subscriptions
+        .push(system::theme_changes().map(|mode| Routed::Every(Message::SystemMode(mode))));
+    #[cfg(windows)]
+    subscriptions.push(Subscription::run(frame::events).map(|(window, button)| {
+        Routed::One(window, Message::Chrome(ChromeMessage::Hover(button)))
+    }));
+    #[cfg(windows)]
+    subscriptions.push(
+        Subscription::run(appearance::changes).map(|(contrast, cues, motion)| {
+            Routed::Every(Message::SystemContrast(contrast, cues, motion))
+        }),
+    );
+    // The runs that end by themselves are the first window's.
+    if let Some((window, app)) = windows.first() {
+        if let Some(run) = &app.smooth {
+            let rate = app
                 .engine
                 .as_ref()
                 .and_then(|engine| engine.clock().timing().rate);
-            subscriptions.push(run.subscription(rate));
+            subscriptions.push(
+                run.subscription(rate)
+                    .with(window)
+                    .map(|(window, message)| Routed::One(window, message)),
+            );
         }
-        if self.script.is_some() {
+        if app.script.is_some() {
             // The script is looked at once for every picture the window draws, which also gives
             // the time-out something to count with.
-            subscriptions.push(window::frames().map(|_| Message::Tick));
+            subscriptions.push(
+                window::frames()
+                    .with(window)
+                    .map(|(window, _)| Routed::One(window, Message::Tick)),
+            );
         }
-        Subscription::batch(subscriptions)
     }
+    if windows.checks() {
+        subscriptions.push(Subscription::run(check_steps).map(|()| Routed::Check));
+    }
+    Subscription::batch(subscriptions)
 }
 
 /// Reads what the system says of the window itself.
@@ -71,8 +100,7 @@ fn window_message(event: window::Event) -> Option<Message> {
     match event {
         window::Event::Rescaled(scale) => Some(Message::Scale(scale)),
         window::Event::Resized(size) => Some(Message::Width(size.width, size.height)),
-        // A window that has the keyboard is not minimised.
-        window::Event::Focused => Some(Message::Minimised(false)),
+        window::Event::Focused => Some(Message::WindowFocused),
         window::Event::Unfocused => Some(Message::WindowUnfocused),
         _ => None,
     }
@@ -234,6 +262,23 @@ fn input_seen(event: iced::Event, _status: event::Status, _window: window::Id) -
     .then_some(Message::Input)
 }
 
+/// Has the page test of a second window look ten times a second.
+fn check_steps() -> impl Stream<Item = ()> {
+    iced::stream::channel(1, async |mut output| {
+        let (sender, mut receiver) = mpsc::unbounded::<()>();
+        std::thread::spawn(move || {
+            while sender.unbounded_send(()).is_ok() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        while receiver.next().await.is_some() {
+            if output.send(()).await.is_err() {
+                break;
+            }
+        }
+    })
+}
+
 /// A step of the moving line, a little more than fifteen times a second, for as long as this
 /// stream is held, which is while a page loads and for a moment after (rule NG1). Iced has no
 /// timer with its thread pool, so a thread of its own sleeps between the steps; it ends when the
@@ -275,7 +320,7 @@ mod tests {
     fn the_window_that_gains_or_loses_the_keyboard_is_looked_at() {
         assert!(matches!(
             window_message(window::Event::Focused),
-            Some(Message::Minimised(false))
+            Some(Message::WindowFocused)
         ));
         assert!(matches!(
             window_message(window::Event::Unfocused),

@@ -39,6 +39,8 @@ fn downloads_state(panel: bool, page: bool) -> State {
         tabs: vec!["Downloads".to_owned()],
         address: "about:downloads".to_owned(),
         status: None,
+        private: false,
+        private_page: false,
         page_stops: if page { screen.stops().len() } else { 0 },
         downloads: Bar::of(&list, panel),
         downloads_page: page.then_some(screen),

@@ -12,7 +12,11 @@ use js::jsval::{JSVal, NullValue, UndefinedValue};
 use js::rust::{HandleValue, MutableHandleValue};
 use net_traits::CoreResourceMsg;
 use profile_traits::generic_channel;
+use rustc_hash::FxHashSet;
+use script_bindings::cell::DomRefCell;
+use script_bindings::js::JS_ClearPendingException;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
+use script_traits::RestoredHistoryState;
 use servo_base::generic_channel::GenericSend;
 use servo_base::id::HistoryStateId;
 use servo_constellation_traits::{
@@ -50,6 +54,10 @@ pub(crate) struct History {
     state: Heap<JSVal>,
     #[no_trace]
     state_id: Cell<Option<HistoryStateId>>,
+    /// The states that this window stored. An entry of a page that history loaded again has a
+    /// state of the document before, which this one must neither replace nor remove.
+    #[no_trace]
+    own_states: DomRefCell<FxHashSet<HistoryStateId>>,
 }
 
 impl History {
@@ -59,6 +67,7 @@ impl History {
             window: Dom::from_ref(window),
             state: Heap::default(),
             state_id: Cell::new(None),
+            own_states: Default::default(),
         }
     }
 
@@ -95,6 +104,7 @@ impl History {
         cx: &mut JSContext,
         state_id: Option<HistoryStateId>,
         url: ServoUrl,
+        sent: Option<RestoredHistoryState>,
     ) {
         // Steps 5
         let document = self.window.Document();
@@ -118,7 +128,11 @@ impl History {
         // Step 11
         self.state_id.set(state_id);
         let serialized_data = match state_id {
-            Some(state_id) => {
+            Some(state_id) if sent.is_some() => sent
+                .filter(|state| state.id == state_id && self.may_have(state))
+                .map(|state| state.data),
+            // Another document's state, also one of the same process, comes only as sent.
+            Some(state_id) if self.own_states.borrow().contains(&state_id) => {
                 let (tx, rx) =
                     generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
                 let _ = self
@@ -126,34 +140,16 @@ impl History {
                     .as_global_scope()
                     .resource_threads()
                     .send(CoreResourceMsg::GetHistoryState(state_id, tx));
-                rx.recv().unwrap()
+                // The first process drops the request of a process that may not read it.
+                rx.recv().ok().flatten()
             },
-            None => None,
+            _ => None,
         };
 
-        match serialized_data {
-            Some(data) => {
-                let data = StructuredSerializedData {
-                    serialized: data,
-                    ..Default::default()
-                };
-                rooted!(&in(cx) let mut state = UndefinedValue());
-                if structuredclone::read(
-                    cx,
-                    self.window.as_global_scope(),
-                    data,
-                    state.handle_mut(),
-                )
-                .is_err()
-                {
-                    warn!("Error reading structuredclone data");
-                }
-                self.state.set(state.get());
-            },
-            None => {
-                self.state.set(NullValue());
-            },
-        }
+        self.restore_state(
+            cx,
+            serialized_data.and_then(|data| Self::decode_state(&data)),
+        );
 
         // TODO: Queue events on DOM Manipulation task source if non-blocking flag is set.
         // Step 16.1
@@ -177,12 +173,66 @@ impl History {
         }
     }
 
+    /// Whether the document has the origin of the one that stored `state`. A sandboxed
+    /// document has an origin of its own, also at the same address.
+    fn may_have(&self, state: &RestoredHistoryState) -> bool {
+        let document = self.window.Document();
+        let origin = document.origin();
+        origin.immutable().is_tuple() && *origin.immutable() == state.origin
+    }
+
+    /// Give a document that history loaded again the state of its entry. No event tells of it.
+    pub(crate) fn restore_loaded_state(&self, cx: &mut JSContext, state: RestoredHistoryState) {
+        if !self.may_have(&state) {
+            return;
+        }
+        self.state_id.set(Some(state.id));
+        self.restore_state(cx, Self::decode_state(&state.data));
+    }
+
     /// The entry that a fragment navigation makes has no state.
     /// <https://html.spec.whatwg.org/multipage/#navigate-fragid>
     pub(crate) fn activate_fragment_entry(&self, cx: &mut JSContext) {
         self.state_id.set(None);
         self.state.set(NullValue());
         self.fire_popstate(cx);
+    }
+
+    /// The structured data of a state, as it was stored.
+    fn decode_state(stored: &[u8]) -> Option<StructuredSerializedData> {
+        let data: StructuredSerializedData = postcard::from_bytes(stored)
+            .inspect_err(|error| warn!("Could not decode a stored history state: {error}"))
+            .ok()?;
+        // A state is stored without a transfer list, so one that carries transferred objects is
+        // not one that was stored here.
+        if data.ports.is_some() ||
+            data.transform_streams.is_some() ||
+            data.transferred_image_bitmaps.is_some() ||
+            data.offscreen_canvases.is_some()
+        {
+            warn!("Refusing a stored history state that carries transferred objects");
+            return None;
+        }
+        Some(data)
+    }
+
+    /// Set `history.state` from `data`. It is `null` if there is no data or it cannot be read.
+    /// <https://html.spec.whatwg.org/multipage/#restore-the-history-object-state>
+    fn restore_state(&self, cx: &mut JSContext, data: Option<StructuredSerializedData>) {
+        let Some(data) = data else {
+            self.state.set(NullValue());
+            return;
+        };
+        rooted!(&in(cx) let mut state = UndefinedValue());
+        if structuredclone::read(cx, self.window.as_global_scope(), data, state.handle_mut())
+            .is_err()
+        {
+            warn!("Error reading structuredclone data");
+            // The standard has an exception of this step caught and ignored.
+            JS_ClearPendingException(cx);
+            state.set(NullValue());
+        }
+        self.state.set(state.get());
     }
 
     fn fire_popstate(&self, cx: &mut JSContext) {
@@ -194,12 +244,12 @@ impl History {
         );
     }
 
-    pub(crate) fn remove_states(&self, states: Vec<HistoryStateId>) {
-        let _ = self
-            .window
-            .as_global_scope()
-            .resource_threads()
-            .send(CoreResourceMsg::RemoveHistoryStates(states));
+    /// A state of this window's own, which the entry shown has from now on.
+    fn new_state_id(&self) -> HistoryStateId {
+        let state_id = HistoryStateId::new();
+        self.state_id.set(Some(state_id));
+        self.own_states.borrow_mut().insert(state_id);
+        state_id
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-history-pushstate>
@@ -225,6 +275,9 @@ impl History {
 
         // Step 4. Let serializedData be StructuredSerializeForStorage(data). Rethrow any exceptions.
         let serialized_data = structuredclone::write(cx, data, None)?;
+        // All of it is stored: the bytes of the engine name objects that are kept beside them.
+        let stored_data = postcard::to_stdvec(&serialized_data)
+            .map_err(|_| Error::DataClone(Some("The state could not be stored".into())))?;
 
         // Step 5. Let newURL be document's URL.
         let new_url: ServoUrl = match url {
@@ -253,45 +306,35 @@ impl History {
         };
 
         // Step 8
-        let state_id = match push_or_replace {
-            PushOrReplace::Push => {
-                let state_id = HistoryStateId::new();
-                self.state_id.set(Some(state_id));
-                let msg = ScriptToConstellationMessage::PushHistoryState(
-                    state_id,
-                    new_url.clone(),
-                    document.url(),
-                );
-                let _ = self
-                    .window
-                    .as_global_scope()
-                    .script_to_constellation_chan()
-                    .send(msg);
+        let state_id = match (&push_or_replace, self.state_id.get()) {
+            (PushOrReplace::Replace, Some(state_id))
+                if self.own_states.borrow().contains(&state_id) =>
+            {
                 state_id
             },
+            _ => self.new_state_id(),
+        };
+        // Stored before the constellation hears of it: it deletes a state that no entry names.
+        let _ = self
+            .window
+            .as_global_scope()
+            .resource_threads()
+            .send(CoreResourceMsg::SetHistoryState(state_id, stored_data));
+        let msg = match push_or_replace {
+            PushOrReplace::Push => ScriptToConstellationMessage::PushHistoryState(
+                state_id,
+                new_url.clone(),
+                document.url(),
+            ),
             PushOrReplace::Replace => {
-                let state_id = match self.state_id.get() {
-                    Some(state_id) => state_id,
-                    None => {
-                        let state_id = HistoryStateId::new();
-                        self.state_id.set(Some(state_id));
-                        state_id
-                    },
-                };
-                let msg =
-                    ScriptToConstellationMessage::ReplaceHistoryState(state_id, new_url.clone());
-                let _ = self
-                    .window
-                    .as_global_scope()
-                    .script_to_constellation_chan()
-                    .send(msg);
-                state_id
+                ScriptToConstellationMessage::ReplaceHistoryState(state_id, new_url.clone())
             },
         };
-
-        let _ = self.window.as_global_scope().resource_threads().send(
-            CoreResourceMsg::SetHistoryState(state_id, serialized_data.serialized.clone()),
-        );
+        let _ = self
+            .window
+            .as_global_scope()
+            .script_to_constellation_chan()
+            .send(msg);
 
         // TODO: Step 9 Update current entry to represent a GET request
         // https://github.com/servo/servo/issues/19156
@@ -300,20 +343,8 @@ impl History {
         document.set_url(new_url);
 
         // Step 11
-        rooted!(&in(cx) let mut state = UndefinedValue());
-        if structuredclone::read(
-            cx,
-            self.window.as_global_scope(),
-            serialized_data,
-            state.handle_mut(),
-        )
-        .is_err()
-        {
-            warn!("Error reading structuredclone data");
-        }
-
         // Step 12
-        self.state.set(state.get());
+        self.restore_state(cx, Some(serialized_data));
 
         // TODO: Step 13 Update Document's latest entry to current entry
         // https://github.com/servo/servo/issues/19158

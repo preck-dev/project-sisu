@@ -852,9 +852,12 @@ fn a_sequence_of_any_is_rooted_for_the_call_and_given_back_through_a_rooted_vect
             const back = seqs.echo(fresh());
             return back.length === 20 && back.every((text, i) => text === 'text ' + i + ' ' + 'x'.repeat(i));",
         );
-        // The stand-in has no `JSVal` for a symbol (or a big integer), so one in a sequence of `any` is a
-        // `TypeError` on Boa; SpiderMonkey passes it on.
-        assert!(page.throws("TypeError", "seqs.echo([1, Symbol('s')]);"));
+        // A symbol and a big integer come back as they were given.
+        page.check(
+            "const symbol = Symbol('s');
+            const back = seqs.echo([symbol, 10n ** 30n]);
+            return back.length === 2 && back[0] === symbol && back[1] === 10n ** 30n;",
+        );
     });
 }
 

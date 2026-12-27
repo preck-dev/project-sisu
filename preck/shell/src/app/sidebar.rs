@@ -32,9 +32,9 @@ impl App {
         };
         Some(Sidebar {
             current,
-            bookmarks: self.bookmarks.bookmarks.count(),
-            downloads: self.downloads.list.len(),
-            version: self.loaded.facts().version,
+            bookmarks: self.bookmarks.bookmarks.borrow().count(),
+            downloads: self.downloads.borrow().list_of(self.kind).len(),
+            version: self.loaded.borrow().facts().version,
         })
     }
 

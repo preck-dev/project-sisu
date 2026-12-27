@@ -492,13 +492,24 @@ impl VideoFrameRenderer for Screen {
 
 impl Element {
     pub fn new(backend: &dyn Backend, context: u32, stream_type: StreamType) -> Element {
+        Element::of_page(backend, context, context, stream_type)
+    }
+
+    /// An element of the document `context`, which the page `page` shows.
+    pub fn of_page(
+        backend: &dyn Backend,
+        page: u32,
+        context: u32,
+        stream_type: StreamType,
+    ) -> Element {
         let (sender, events) = mpsc::channel();
         let callback = GenericCallback::new(move |event| {
             let _ = sender.send(event.unwrap());
         })
         .unwrap();
         let frames = Arc::new(Mutex::new(Vec::new()));
-        let player = backend.create_player(
+        let player = backend.create_player_of_page(
+            &ClientContextId::build(page, 1),
             &ClientContextId::build(context, 1),
             stream_type,
             callback,

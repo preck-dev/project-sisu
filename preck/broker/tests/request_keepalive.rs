@@ -105,7 +105,10 @@ fn check_19_a_navigation_is_not_a_keep_alive_request() {
         let callback = GenericCallback::<FetchResponseMsg>::new(|_| {}).expect("a callback");
         let answer = ResponseInit {
             url: url.clone(),
-            headers: Default::default(),
+            headers: http::HeaderMap::from_iter([(
+                http::header::LOCATION,
+                http::HeaderValue::from_str(next.as_str()).expect("a header value"),
+            )]),
             status_code: 307,
             referrer: None,
             location_url: Some(Ok(next.clone())),

@@ -325,6 +325,7 @@ pub const SERVER_HTTP: &str = "HTTP";
 pub const SERVER_SOCKS: &str = "SOCKS5";
 pub const SERVER_HOST: &str = "Server";
 pub const SERVER_PORT: &str = "Port";
+pub const SERVER_USER: &str = "User name (optional)";
 pub const SERVER_INCOMPLETE: &str =
     "Pages will not load until the server and the port are filled in.";
 pub const SET_BYPASS_NAME: &str = "Sites that do not use the proxy";
@@ -341,6 +342,9 @@ pub const PROXY_OFF_QUESTION: &str = "Stop using the proxy?";
 pub const PROXY_OFF_SAYS: &str =
     "Sites will see your internet address, and your system will look up their names.";
 pub const PROXY_OFF_YES: &str = "Stop using the proxy";
+pub const PASSWORD_QUESTION: &str = "The proxy asks for a password for {user}.";
+pub const PASSWORD_FIELD: &str = "Password";
+pub const PASSWORD_YES: &str = "Use this password";
 pub const PROXY_DOWN: &str =
     "The proxy did not answer. The page was not loaded, and nothing was sent around the proxy.";
 pub const PROXY_REFUSED: &str =
@@ -364,6 +368,11 @@ pub const Q_BYPASS_ALL_HEADING: &str = "Remove all {n} sites from the list?";
 pub const Q_BYPASS_ALL_BODY: &str = "They will be reached through the proxy again.";
 /// What a person loses on Windows while a proxy is set (rules EG6 and XP14).
 pub const PROXY_CERTIFICATES: &str = "While a proxy is set, a certificate that was revoked is not noticed, and a site whose server leaves out its intermediate certificate does not load. A root certificate that a workplace installed still works.";
+
+/// Shown while a proxy is set: a downloaded file that the person opens is another program's
+/// (issue #1664).
+pub const PROXY_OPENED_DOWNLOADS: &str =
+    "Programs that open a download do not use the browser's proxy.";
 
 /// Under "The system's proxy settings" where a proxy can be used for one kind of address only, as
 /// where only `http_proxy` is set.

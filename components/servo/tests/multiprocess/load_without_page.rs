@@ -18,7 +18,7 @@ use servo_config::prefs::Preferences;
 use url::Url;
 
 use crate::common::{ServoTest, evaluate_javascript};
-use crate::{spin_for_at_most, wait_for_title};
+use crate::{first_page_seen, page_limit, spin_for_at_most, wait_for_title};
 
 tests![
     test_tab_load_without_page_in_one_process,
@@ -169,12 +169,13 @@ fn tab_showing(servo_test: &ServoTest, url: &Url) -> (WebView, Rc<PendingLoads>)
 }
 
 fn wait_for_page(servo_test: &ServoTest, tab: &WebView, url: &Url) {
-    let failed = spin_for_at_most(servo_test, Duration::from_secs(10), || {
+    let failed = spin_for_at_most(servo_test, page_limit(Duration::from_secs(10)), || {
         tab.url().as_ref() != Some(url) ||
             tab.load_status() != LoadStatus::Complete ||
             tab.pending_load_url().is_some()
     });
     assert!(!failed, "{url} did not load: {:?}", tab.load_status());
+    first_page_seen();
 }
 
 /// Makes the load with `act`, which the server answers without a page, and checks that the tab
@@ -338,10 +339,12 @@ fn test_frame_load_without_page(multiprocess: bool) {
             .url(server.url(path))
             .delegate(Rc::new(PendingLoads::default()))
             .build();
-        let failed = spin_for_at_most(&servo_test, Duration::from_secs(10), || {
+        let limit = page_limit(Duration::from_secs(10));
+        let failed = spin_for_at_most(&servo_test, limit, || {
             tab.load_status() != LoadStatus::Complete
         });
         assert!(!failed, "{path}: {:?}", tab.load_status());
+        first_page_seen();
         assert!(
             wait_for_title(&servo_test, &tab, "loaded"),
             "{path}: the page got no `load` event"

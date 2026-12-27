@@ -8,6 +8,7 @@
 
 use servo_config::opts;
 
+use crate::FIRST_PAGE_LIMIT;
 use crate::common::{ServoTest, assert_the_picture_follows_the_page_zoom};
 
 tests![test_the_picture_follows_the_page_zoom_in_several_processes];
@@ -18,6 +19,6 @@ fn test_the_picture_follows_the_page_zoom_in_several_processes() {
         opts.multiprocess = true;
         builder.opts(opts)
     });
-    servo_test.set_deadline(std::time::Duration::from_secs(20));
+    servo_test.set_deadline(FIRST_PAGE_LIMIT + std::time::Duration::from_secs(4));
     assert_the_picture_follows_the_page_zoom(&servo_test);
 }

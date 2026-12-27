@@ -347,7 +347,7 @@ fn a_stop_ends_a_thread_that_sleeps_while_the_writing_end_is_held() {
     let token = Arc::new(());
     let held = token.clone();
     let mut open = pretended(Default::default());
-    let playing = start(reader, move || {
+    let playing = start(thread::Builder::new(), reader, move || {
         let _ = &held;
         open()
     })
@@ -368,7 +368,8 @@ fn a_stop_ends_a_thread_under_a_flood() {
         ..Default::default()
     }));
     let (_, writing) = counted_flood(writer, Arc::new(Mutex::new(0.5)));
-    let playing = start(reader, pretended(heard.clone())).expect("a thread");
+    let playing =
+        start(thread::Builder::new(), reader, pretended(heard.clone())).expect("a thread");
     until("the flood is heard", || {
         !heard.lock().unwrap().samples.is_empty()
     });

@@ -24,7 +24,7 @@ use servo_config::opts;
 use url::Url;
 
 use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
-use crate::spin_for_at_most;
+use crate::{FIRST_PAGE_LIMIT, spin_for_at_most};
 
 tests![
     test_a_frame_of_another_site_goes_on_in_one_process,
@@ -152,7 +152,7 @@ fn a_frame_of_another_site_goes_on(multiprocess: bool) {
     let wanted = "start link posted redirected script blank away";
     // One limit for all the waits: `nextest` ends a test after 20 seconds, without its message.
     let start = Instant::now();
-    let left = || Duration::from_secs(15).saturating_sub(start.elapsed());
+    let left = || FIRST_PAGE_LIMIT.saturating_sub(start.elapsed());
     spin_for_at_most(&servo_test, left(), || {
         webview.page_title().as_deref() != Some(wanted)
     });
@@ -253,10 +253,10 @@ addEventListener('load', () => {
 });
 </script>"#;
 
-/// Whether `script` comes to answer `true` in the page of `webview`, within 15 seconds of
-/// `start`.
+/// Whether `script` comes to answer `true` in the page of `webview`, within
+/// [`FIRST_PAGE_LIMIT`] of `start`.
 fn comes_to(servo_test: &ServoTest, webview: &WebView, script: &str, start: Instant) -> bool {
-    while start.elapsed() < Duration::from_secs(15) {
+    while start.elapsed() < FIRST_PAGE_LIMIT {
         if evaluate_javascript(servo_test, webview.clone(), script) == Ok(JSValue::Boolean(true)) {
             return true;
         }

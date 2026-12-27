@@ -4,11 +4,11 @@
 
 // https://www.khronos.org/registry/webgl/specs/latest/1.0/webgl.idl
 use std::cell::Cell;
+use std::rc::Rc;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
 use script_bindings::reflector::reflect_dom_object;
-use script_bindings::weakref::WeakRef;
 use servo_canvas_traits::webgl::{
     GlType, InternalFormatIntVec, WebGLCommand, WebGLError, WebGLRenderbufferId, WebGLResult,
     WebGLVersion, webgl_channel,
@@ -22,31 +22,24 @@ use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::webgl::webglframebuffer::WebGLFramebuffer;
 use crate::dom::webgl::webglobject::WebGLObject;
+use crate::dom::webgl::webglobjectsender::WebGLObjectSender;
 use crate::dom::webgl::webglrenderingcontext::{Operation, WebGLRenderingContext};
-use crate::dom::webglrenderingcontext::capture_webgl_backtrace;
 
 #[derive(JSTraceable, MallocSizeOf)]
 struct DroppableWebGLRenderbuffer {
-    context: WeakRef<WebGLRenderingContext>,
+    #[no_trace]
+    #[ignore_malloc_size_of = "Shared by the objects of the context"]
+    sender: Rc<WebGLObjectSender>,
     #[no_trace]
     id: WebGLRenderbufferId,
     is_deleted: Cell<bool>,
 }
 
 impl DroppableWebGLRenderbuffer {
-    fn send_with_fallibility(&self, command: WebGLCommand, fallibility: Operation) {
-        if let Some(root) = self.context.root() {
-            let result = root.sender().send(command, capture_webgl_backtrace());
-            if matches!(fallibility, Operation::Infallible) {
-                result.expect("Operation failed");
-            }
-        }
-    }
-
     fn delete(&self, operation_fallibility: Operation) {
         if !self.is_deleted.get() {
             self.is_deleted.set(true);
-            self.send_with_fallibility(
+            self.sender.send(
                 WebGLCommand::DeleteRenderbuffer(self.id),
                 operation_fallibility,
             );
@@ -82,7 +75,7 @@ impl WebGLRenderbuffer {
             initialized_parts: Cell::new(0),
             attached_framebuffer: Default::default(),
             droppable: DroppableWebGLRenderbuffer {
-                context: WeakRef::new(context),
+                sender: context.object_sender(),
                 id,
                 is_deleted: Cell::new(false),
             },
@@ -95,9 +88,9 @@ impl WebGLRenderbuffer {
     ) -> Option<DomRoot<Self>> {
         let (sender, receiver) = webgl_channel().unwrap();
         context.send_command(WebGLCommand::CreateRenderbuffer(sender));
-        receiver
-            .recv()
-            .unwrap()
+        context
+            .answer(receiver)
+            .flatten()
             .map(|id| WebGLRenderbuffer::new(cx, context, id))
     }
 
@@ -203,7 +196,7 @@ impl WebGLRenderbuffer {
                     InternalFormatIntVec::Samples,
                     sender,
                 ));
-            let samples = receiver.recv().unwrap();
+            let samples = context.answer(receiver).unwrap_or_default();
             if sample_count < 0 || sample_count > samples.first().cloned().unwrap_or(0) {
                 return Err(WebGLError::InvalidOperation);
             }

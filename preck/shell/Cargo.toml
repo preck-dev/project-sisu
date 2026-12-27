@@ -6,7 +6,7 @@
 
 [package]
 name = "preck-shell"
-version = "0.5.1"
+version = "0.6.0"
 authors = ["Preck.Dev"]
 repository = "https://github.com/preck-dev/project-sisu"
 description = "A minimal browser window: the engine in an Iced window, with an address bar, back, forward and reload."
@@ -25,17 +25,27 @@ path = "src/main.rs"
 required-features = ["window"]
 
 [features]
-default = ["window"]
+default = ["window", "spidermonkey"]
+
+# The JavaScript engine of the window, as servoshell's two features: exactly one of the two with
+# `window`. The build on Boa is `--no-default-features --features window,boa` (docs/building.md,
+# "Building with Boa"). `js_jit` belongs to SpiderMonkey: it lifts the ban on new machine code in
+# content processes, which the Boa build keeps. With both on, the engine is SpiderMonkey's only.
+spidermonkey = ["servo?/spidermonkey", "servo?/js_jit", "preck-blocker/spidermonkey"]
+boa = ["servo?/boa", "preck-blocker/boa"]
 
 # The window and the engine. Without it, only the parts that need neither are built: the address
 # reader, the self-check script, the command line and the report. That is what
 # `cargo test -p preck-shell --no-default-features` builds, in seconds and on any system.
 window = [
     "dep:accesskit_windows",
+    "dep:arboard",
+    "dep:windows_d3d",
     "dep:dpi",
     "dep:euclid",
     "dep:iced",
     "dep:iced_renderer",
+    "dep:iced_runtime",
     "dep:iced_tiny_skia",
     "dep:iced_wgpu",
     "dep:image",
@@ -65,6 +75,9 @@ accesskit = { workspace = true }
 # window's tree and the page's with it, on every system (`src/page_tree.rs`), and the tests use it
 # to check that the tree is one an adapter accepts.
 accesskit_consumer = { workspace = true }
+# For what is copied in a private window (`src/private_clipboard.rs`). The engine already holds
+# it, so the lock file gains no new package.
+arboard = { workspace = true, optional = true }
 dpi = { workspace = true, optional = true }
 euclid = { workspace = true, optional = true }
 # Both renderers: the GPU one (`wgpu`), and the software one (`tiny-skia`) for where that cannot
@@ -82,6 +95,9 @@ iced = { version = "0.14", optional = true, default-features = false, features =
 ] }
 # Iced's two renderers by name, so that the window can say which one draws. Already in `iced`.
 iced_renderer = { version = "0.14", optional = true, default-features = false }
+# Iced's tasks by their actions, for what one of several windows does to widgets
+# (`src/app/windows.rs`). Already in `iced`.
+iced_runtime = { version = "0.14", optional = true, default-features = false }
 # Iced's software renderer by name, for `tests/check_box.rs`, which asks it what changed between
 # two frames. Already the renderer of `iced`. Not a dev-dependency: those are built also without
 # the window, where `softbuffer` has no backend and does not compile.
@@ -131,7 +147,6 @@ servo = { workspace = true, optional = true, features = [
     "default_web_features",
     "gamepad",
     "geolocation",
-    "js_jit",
     "multiprocess",
     "testbinding",
 ] }
@@ -171,14 +186,32 @@ windows = { workspace = true, features = [
     "Win32_System_Power",
     # The graphics card that Windows' settings name for this program (`src/drawing.rs`).
     "Win32_System_Registry",
+    # The event by which a second start calls the first-run screen (`src/one_screen.rs`).
+    "Win32_Security",
+    "Win32_System_Threading",
     "Win32_System_WinRT",
     "Win32_UI_Accessibility",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Direct3D 11 and 12 for the shared picture (`src/shared_picture.rs`, issue #1225): the version
+# that `wgpu-hal` takes its Direct3D 12 types from. The lock file gains no new package.
+windows_d3d = { package = "windows", version = "0.58", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+] }
+
 # The rate of the screen that the window is on, on X11 (`src/screen.rs`, issue #1224). The window
 # library already holds it, with the same feature, so the lock file gains no new package.
 [target.'cfg(target_os = "linux")'.dependencies]
+# Whose program is at the other end of the first-run screen's socket (`src/one_screen.rs`, issue
+# #1799). The engine already holds it, so the lock file gains no new package.
+libc = { workspace = true }
 x11rb = { version = "0.13", optional = true, features = ["randr"] }
 
 # The desktop's screen saver is asked over D-Bus to stay away while a page holds a screen wake
@@ -193,6 +226,19 @@ tempfile = { workspace = true }
 # The test of the check box (`tests/check_box.rs`) draws it into a picture in memory with Iced's
 # software renderer, which takes this version's types; the lock file gains no new package.
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+
+# The test of the shared picture (`tests/shared_picture.rs`) draws into the engine's context with
+# OpenGL. The engine already holds it, so the lock file gains no new package.
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+gleam = { workspace = true }
+# Reads the marks of a private copy (`src/app/private_tests.rs`). `arboard` already holds it.
+clipboard-win = "5.5"
+
+# The page test of a system that cannot lock a content process down (`tests/no_lockdown_page.rs`)
+# takes the two kernel rules away from itself with a system call filter, with `libc` from above.
+# The lockdown already holds the package, so the lock file gains none.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+seccompiler = { workspace = true }
 
 [lints]
 workspace = true
@@ -226,6 +272,12 @@ required-features = ["window"]
 name = "crash_page"
 required-features = ["window"]
 
+# The page test of `--sandbox` where the system has neither a user namespace nor Landlock: no
+# content process starts, nothing is asked of the site, and the window's page says why. Linux.
+[[test]]
+name = "no_lockdown_page"
+required-features = ["window"]
+
 # The page test of the site button (issue #278): the count of what was stopped, the switch that
 # turns blocking off for the site and reloads the page, the list of such sites, and the switch
 # again.
@@ -238,6 +290,12 @@ required-features = ["window"]
 # own page for the failure, and a `mailto:` address that a page's link leads to is refused.
 [[test]]
 name = "failure_pages"
+required-features = ["window"]
+
+# The page test of the proxy's password (issue #589): the engine asks for it on a load that the
+# proxy refuses, and gives what was typed to that proxy alone.
+[[test]]
+name = "proxy_password_page"
 required-features = ["window"]
 
 # The page test of notifications (issue #333): a page makes a notification after it was refused
@@ -354,4 +412,9 @@ required-features = ["window"]
 # the area that scrolls.
 [[test]]
 name = "check_box"
+required-features = ["window"]
+
+# The test of the picture handed to the window as a shared texture (issue #1225, Windows).
+[[test]]
+name = "shared_picture"
 required-features = ["window"]

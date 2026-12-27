@@ -67,6 +67,7 @@ jobs:
       # Reads text files only: the `cargo test` commands of the build workflows against
       # the tables of tests under docs/checks/tests/.
       - name: Tests listed in docs/checks.md (etc/ci/check_checks_doc.py)
+        timeout-minutes: 5
         run: |
           python3 etc/ci/check_checks_doc.py
           python3 etc/ci/check_checks_doc.py --self-test
@@ -76,6 +77,7 @@ jobs:
       # high contrast. The first command changes the file in memory and checks that the second
       # would fail each time.
       - name: Colours and sizes of the window (etc/ci/check_palette.py)
+        timeout-minutes: 5
         run: |
           python3 etc/ci/check_palette.py --self-test
           python3 etc/ci/check_palette.py
@@ -84,6 +86,7 @@ jobs:
       # honest statement of what works in the places that describe the project. The first
       # command tries the check on made-up input.
       - name: Claims about screen readers (etc/ci/check_accessibility_claims.py)
+        timeout-minutes: 5
         run: |
           python3 etc/ci/check_accessibility_claims.py --self-test
           python3 etc/ci/check_accessibility_claims.py
@@ -95,6 +98,7 @@ jobs:
       # second repository: every commit of the checked-out commit and of servo-upstream, with their
       # trees and no file contents (about ten seconds). See docs/checks.md.
       - name: Licence header on every file of ours (etc/ci/check_licence_headers.py)
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           history="$RUNNER_TEMP/servo-history.git"
@@ -108,11 +112,13 @@ jobs:
       # Runs the binding generator on a small set of WebIDL files and compares its output with golden
       # files; the same Python as above, and a second and a half. See docs/checks.md.
       - name: Tests of the binding generator (components/script_bindings/codegen/tests)
+        timeout-minutes: 10
         run: python3 -m unittest discover -s components/script_bindings/codegen/tests
 
       # The wait of the checks for their own small servers (issue #833): a server that starts late
       # is waited for, and none is an error. A few seconds.
       - name: Wait for a server of a check (etc/ci/wait_for_server.py)
+        timeout-minutes: 5
         run: python3 etc/ci/wait_for_server.py --self-test
 
       # Reads the workflows as text: every action pinned to a full commit, a part's store uploaded
@@ -120,39 +126,53 @@ jobs:
       # jobs that delete older stores, and a store for every part. The first command
       # breaks the workflows in memory and checks that the second would fail each time.
       - name: Rules of the build cache (etc/ci/check_build_cache.py)
+        timeout-minutes: 5
         run: |
           python3 etc/ci/check_build_cache.py --self-test
           python3 etc/ci/check_build_cache.py
           python3 etc/ci/build_store.py --self-test
 
+      # Reads the workflows as text: a step that runs tests has a `timeout-minutes` of its own (issue
+      # #1613). The self-test takes each limit out in memory and checks that the check would fail.
+      - name: A limit on every step that runs tests (etc/ci/check_step_limits.py)
+        timeout-minutes: 5
+        run: python3 etc/ci/check_step_limits.py --self-test
+
       # The program that runs the script of a job started by hand (job.yml, issue #758): what it refuses,
       # the exit code, the time limit and the processes left behind. It needs the runner's Python only.
       - name: Tests of the runner of a job started by hand (etc/ci/job_run.py)
+        timeout-minutes: 5
         run: python3 etc/ci/job_run.py --self-test
 
       # Which branches of jobs started by hand are deleted (issue #1286), against a GitHub in memory.
       - name: Tests of the clean-up of the branches of jobs (etc/ci/job_branches.py)
+        timeout-minutes: 5
         run: python3 etc/ci/job_branches.py --self-test
 
       # The release workflow compares a release's tag with the version of the program (issue #963).
       - name: Tests of the check of a release's tag (etc/ci/check_release_version.py)
+        timeout-minutes: 5
         run: python3 etc/ci/check_release_version.py --self-test
 
       # What a release build runs so that no legal text is still to be written (issue #553).
       - name: Tests of the check of the legal texts (etc/ci/check_legal_texts.py)
+        timeout-minutes: 5
         run: python3 etc/ci/check_legal_texts.py --self-test
 
       # What names the tests that passed only on a retry in the two build workflows (issue #879).
       - name: Tests of the list of retried tests (etc/ci/flaky_tests.py)
+        timeout-minutes: 5
         run: python3 etc/ci/flaky_tests.py --self-test
 
       # What runs the runs of the headless smoke test side by side (issue #592).
       - name: Tests of the runs of the smoke test side by side (etc/ci/smoke_runs.py)
+        timeout-minutes: 5
         run: python3 etc/ci/smoke_runs.py --self-test
 
       # The build workflows skip their builds for a pull request that changes only documents. A document
       # that a build or a test reads must not be one of those: this reads the code for names of documents.
       - name: Documents that a build or a test reads (etc/ci/builds_needed.py)
+        timeout-minutes: 5
         run: |
           python3 etc/ci/builds_needed.py --self-test
           python3 etc/ci/builds_needed.py check
@@ -161,6 +181,7 @@ jobs:
       # names, so that a proxy cannot be passed by. The first command plants such calls in
       # made-up input and checks that they are found.
       - name: No second door to the network (etc/ci/check_one_door.py)
+        timeout-minutes: 5
         run: |
           python3 etc/ci/check_one_door.py --self-test
           python3 etc/ci/check_one_door.py
@@ -168,6 +189,7 @@ jobs:
       # Reads source files only: a route of an IPC router that is made without a group needs a
       # line that says why no content process writes into it (issue #1450).
       - name: Routes without a group (etc/ci/check_router_groups.py)
+        timeout-minutes: 5
         run: |
           python3 etc/ci/check_router_groups.py --self-test
           python3 etc/ci/check_router_groups.py
@@ -175,13 +197,15 @@ jobs:
       # Reads Cargo.toml files and source files only: a `#[test]` in a target that says
       # `test = false` is never compiled. The first command tries the check on made-up crates.
       - name: No test that never runs (etc/ci/check_unit_tests_run.py)
+        timeout-minutes: 5
         run: |
           python3 etc/ci/check_unit_tests_run.py --self-test
           python3 etc/ci/check_unit_tests_run.py
 
-      # The test program of the engine with content processes has a list of its own (issue #1159):
-      # a file or a test that is not in it never runs. Reads source files only.
+      # The test program of the engine with content processes has a harness of its own (issue #1159):
+      # a test that its file does not list never runs. Reads source files only.
       - name: Every multiprocess test is in the list (etc/ci/check_multiprocess_tests.py)
+        timeout-minutes: 5
         run: |
           python3 etc/ci/check_multiprocess_tests.py --self-test
           python3 etc/ci/check_multiprocess_tests.py
@@ -189,11 +213,13 @@ jobs:
       # The program that a scheduled job runs to notice security releases of what we pin (issue #931).
       # Only its tests run here, on data that it holds: no network, and well under a second.
       - name: Tests of the check for security releases (etc/ci/security_releases.py)
+        timeout-minutes: 5
         run: python3 etc/ci/security_releases.py --self-test
 
       # Reads the tracked files: GitHub forwards the address that the repository had before it
       # moved, so only this notices when a program or a manifest names it again.
       - name: The address of the repository (etc/ci/check_repository_address.py)
+        timeout-minutes: 5
         run: |
           python3 etc/ci/check_repository_address.py --self-test
           python3 etc/ci/check_repository_address.py
@@ -201,6 +227,7 @@ jobs:
       # Issue #1169: what the step of the Boa build does when a picture differs. A program of a few lines stands in
       # for servoshell, so nothing is built. A few seconds.
       - name: Tests of the check of the build-check pictures (etc/ci/test_check_page.py)
+        timeout-minutes: 5
         run: python3 etc/ci/test_check_page.py
 
       - name: Install uv, taplo and cargo-deny

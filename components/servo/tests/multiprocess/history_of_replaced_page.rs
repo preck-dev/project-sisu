@@ -18,7 +18,7 @@ use servo::{JSValue, LoadStatus, WebView, WebViewBuilder};
 use servo_config::opts;
 
 use crate::common::{ServoTest, evaluate_javascript};
-use crate::spin_for_at_most;
+use crate::{first_page_seen, page_limit, spin_for_at_most};
 
 tests![
     test_history_after_replace_in_one_process,
@@ -76,9 +76,10 @@ fn open<'a>(servo_test: &'a ServoTest, url: &url::Url, in_frame: bool) -> Page<'
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(url.clone())
         .build();
-    spin_for_at_most(servo_test, Duration::from_secs(15), || {
+    spin_for_at_most(servo_test, page_limit(Duration::from_secs(15)), || {
         webview.load_status() != LoadStatus::Complete
     });
+    first_page_seen();
     Page {
         servo_test,
         webview,
@@ -113,9 +114,14 @@ fn replace_the_middle_entry(page: &Page) {
     page.run("history.forward()");
     page.wait_for("/b", "/b", "undefined");
 
-    // Across the new page at once, and back.
+    // Across the new page at once, and back. A frame has let the document go when it went on,
+    // and loads it again.
     page.run("history.go(-3)");
-    page.wait_for("/m", "/one", "loaded");
+    if page.in_frame {
+        page.wait_for("/one", "/one", "undefined");
+    } else {
+        page.wait_for("/m", "/one", "loaded");
+    }
     page.run("history.go(3)");
     page.wait_for("/b", "/b", "undefined");
 }

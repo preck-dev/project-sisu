@@ -97,9 +97,22 @@ impl WebGPU {
     }
 }
 
+/// What a page's process is told about an adapter (issue #1741). The driver's own words stay with
+/// the WebGPU thread.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct PageAdapterInfo {
+    /// The maker, or empty.
+    pub vendor: String,
+    /// The maker and family of the card, from a fixed list.
+    pub description: String,
+    pub device_type: DeviceType,
+    pub subgroup_min_size: u32,
+    pub subgroup_max_size: u32,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Adapter {
-    pub adapter_info: AdapterInfo,
+    pub adapter_info: PageAdapterInfo,
     pub adapter_id: WebGPUAdapter,
     pub features: Features,
     pub limits: Limits,

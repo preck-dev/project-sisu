@@ -79,7 +79,7 @@ impl Screen {
                 host,
                 warning::Why::Typed,
                 warning::Met::NoAnswer,
-                super::memory::WindowKind::Ordinary,
+                crate::window_kind::WindowKind::Ordinary,
             )
             .buttons
             .iter()

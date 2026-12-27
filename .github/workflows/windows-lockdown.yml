@@ -70,6 +70,7 @@ jobs:
       - name: Unit tests of preck-process (cargo test)
         env:
           RUSTFLAGS: -D warnings
+        timeout-minutes: 30
         run: |
           cargo test --locked -p preck-process -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-process failed' }

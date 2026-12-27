@@ -88,6 +88,6 @@ The existing `a_thread_that_ends_with_an_object_alive_frees_it_in_order` of `dom
 
 ## 7. What is not here
 
-- **A caller.** There is no script thread on Boa before milestone 4, so nothing calls `shut_down_thread` but the tests. `sweep_trusted` is in the same position (issue 13). The documentation says who calls it and in what order.
+- **A caller for script threads.** The threads of a dedicated worker (issue #1827), a shared worker (issue #1887) and a service worker (issue #1957) call `shut_down_thread` at their end, also when a panic ends them; a page's script thread does not yet, so there only the tests call it. `sweep_trusted` is in the same position (issue 13). The documentation says who calls it and in what order.
 - **A release build's names.** Only a debug build names the types. A release build with `dom-live-count` can say that something leaked and how many, not what.
 - **The wrappers' count in the test mode.** The test mode fails on DOM objects, which is the criterion; the number of wrappers is in the report, and `dom_wrappers.rs` checks it.

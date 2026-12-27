@@ -27,6 +27,7 @@ use std::collections::HashMap;
 use cookie::Cookie;
 use hyper_serde::Serde;
 use net_traits::blob_url_store::UrlWithBlobClaim;
+use net_traits::filemanager_thread::FileManagerThreadMsg;
 use net_traits::request::{RedirectMode, Referrer, RequestBuilder, RequestMode};
 use net_traits::{CookieOperationId, CookieSource, CoreResourceMsg, FetchChannels};
 use preck_broker::{ProcessRecord, Refused, resource, storage};
@@ -608,6 +609,14 @@ fn network_arms_of_the_first_process() -> Vec<(&'static str, CoreResourceMsg)> {
             "Exit",
             CoreResourceMsg::Exit(oneshot().expect("a one-shot channel").0),
         ),
+        (
+            "FileManagerForProcess",
+            CoreResourceMsg::FileManagerForProcess(
+                1,
+                FileManagerThreadMsg::RevokeTokenForFile(Uuid::new_v4(), Uuid::new_v4()),
+            ),
+        ),
+        ("ProcessFilesEnded", CoreResourceMsg::ProcessFilesEnded(1)),
     ]
 }
 
@@ -703,8 +712,8 @@ fn check_6_every_arm_that_only_the_first_process_sends_is_refused() {
     }
 
     let network = network_arms_of_the_first_process();
-    // 17 of the 38 messages of the network.
-    assert_eq!(network.len(), 17);
+    // 19 of the 40 messages of the network.
+    assert_eq!(network.len(), 19);
     for (name, message) in &network {
         let refused = resource::check(&record, message)
             .expect_err(&format!("network::{name} must be refused"));
@@ -766,7 +775,10 @@ fn check_2_no_handle_to_a_cache_is_given_with_service_workers_on() {
     let next = url("http://www.own.example/next.html");
     let redirect = net_traits::response::ResponseInit {
         url: url(at),
-        headers: http::HeaderMap::new(),
+        headers: http::HeaderMap::from_iter([(
+            http::header::LOCATION,
+            http::HeaderValue::from_static("http://www.own.example/next.html"),
+        )]),
         status_code: 302,
         referrer: None,
         location_url: Some(Ok(next.clone())),

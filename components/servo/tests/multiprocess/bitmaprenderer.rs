@@ -19,7 +19,7 @@ use url::Url;
 use crate::common::{
     ServoTest, WebViewDelegateImpl, evaluate_javascript, wait_for_webview_scene_to_be_up_to_date,
 };
-use crate::{page, spin_for_at_most, wait_for_title, webrender_bytes};
+use crate::{FIRST_PAGE_LIMIT, page, spin_for_at_most, wait_for_title, webrender_bytes};
 
 tests![
     test_bitmaprenderer_after_an_empty_bitmap_in_one_process,
@@ -74,7 +74,7 @@ fn test_bitmaprenderer_after_an_empty_bitmap(multiprocess: bool) {
         builder.opts(opts)
     });
     let start = Instant::now();
-    servo_test.set_deadline(Duration::from_secs(16));
+    servo_test.set_deadline(FIRST_PAGE_LIMIT + Duration::from_secs(1));
 
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(Url::parse(BITMAPRENDERER_PAGE).expect("The URL of the page should be valid"))

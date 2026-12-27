@@ -10,11 +10,14 @@
 
 pub mod store;
 
+use std::cell::{Ref, RefCell};
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 use crate::site::Site;
 use crate::strings::find as words;
 use crate::tab::TabId;
+use crate::window_kind::WindowKind;
 
 /// The zooms that a page can have, in per cent: the list that Chromium has (rule PZ1).
 pub const STEPS: [u32; 17] = [
@@ -107,18 +110,30 @@ impl Indicator {
 
 /// What the window remembers of zoom: the zoom of each host, which is written to the profile, the
 /// zoom of the pages that have no host, which lasts as long as the tab shows the page, and the
-/// default (the setting).
-#[derive(Clone, Debug)]
+/// default (the setting). The windows of a profile share all but the pages with no host
+/// ([`Memory::another`]): those are known by a tab's number, which is a number of one window.
+#[derive(Debug)]
 pub struct Memory {
-    hosts: BTreeMap<String, f32>,
+    shared: Rc<RefCell<Levels>>,
     pages: HashMap<TabId, (String, f32)>,
+    /// Why the file could not be read, if it could not: nothing is written then (rule PZ3).
+    unreadable: Option<String>,
+    /// A private window has zooms of hosts of its own (rule PV2 of
+    /// `docs/design/ux/windows.md`).
+    window: WindowKind,
+}
+
+/// The part of [`Memory`] that the windows share.
+#[derive(Debug)]
+struct Levels {
+    hosts: BTreeMap<String, f32>,
+    /// What was set in private windows: never written, and forgotten with the last of them.
+    private_hosts: BTreeMap<String, f32>,
     default: f32,
     changed: bool,
     /// Changes whenever a zoom that a page has might have changed, so that a window that has
     /// given the engine's pages their zoom knows when to do it again.
     version: u64,
-    /// Why the file could not be read, if it could not: nothing is written then (rule PZ3).
-    unreadable: Option<String>,
 }
 
 impl Default for Memory {
@@ -130,37 +145,73 @@ impl Default for Memory {
 impl Memory {
     pub fn new(hosts: BTreeMap<String, f32>, unreadable: Option<String>) -> Memory {
         Memory {
-            hosts,
+            shared: Rc::new(RefCell::new(Levels {
+                hosts,
+                private_hosts: BTreeMap::new(),
+                default: 1.0,
+                changed: false,
+                version: 0,
+            })),
             pages: HashMap::new(),
-            default: 1.0,
-            changed: false,
-            version: 0,
             unreadable,
+            window: WindowKind::Ordinary,
+        }
+    }
+
+    /// Says what kind of window the memory is in. A private window starts at the default for
+    /// every host: a zoom kept for a site can be read by its page, and would link two visits.
+    pub fn set_window(&mut self, window: WindowKind) {
+        self.window = window;
+    }
+
+    /// The last private window was closed: the zooms set in private windows are forgotten.
+    pub fn forget_private(&self) {
+        let mut levels = self.shared.borrow_mut();
+        levels.private_hosts.clear();
+        levels.version += 1;
+    }
+
+    /// The memory of another window of the same profile.
+    pub fn another(&self) -> Memory {
+        Memory {
+            shared: self.shared.clone(),
+            pages: HashMap::new(),
+            unreadable: self.unreadable.clone(),
+            window: WindowKind::Ordinary,
         }
     }
 
     /// The zoom of a page that has none of its own: the setting "Zoom for web pages".
     pub fn set_default(&mut self, factor: f32) {
-        self.default = factor.clamp(LEAST, MOST);
-        self.version += 1;
+        let mut levels = self.shared.borrow_mut();
+        levels.default = factor.clamp(LEAST, MOST);
+        levels.version += 1;
     }
 
     /// Changes whenever the zoom that some page has might have changed.
     pub fn version(&self) -> u64 {
-        self.version
+        self.shared.borrow().version
     }
 
     pub fn default_zoom(&self) -> f32 {
-        self.default
+        self.shared.borrow().default
     }
 
     /// The zoom that the page of `tab` at `place` has now.
     pub fn effective(&self, tab: TabId, place: &Place) -> f32 {
+        let levels = self.shared.borrow();
         match place {
-            Place::Host(host) => self.hosts.get(host).copied().unwrap_or(self.default),
+            Place::Host(host) => if self.window.is_private() {
+                &levels.private_hosts
+            } else {
+                &levels.hosts
+            }
+            .get(host)
+            .copied()
+            .unwrap_or(levels.default),
             Place::Page(address) => match self.pages.get(&tab) {
                 Some((kept, factor)) if kept == address => *factor,
-                _ => self.default,
+                _ => levels.default,
             },
         }
     }
@@ -169,21 +220,29 @@ impl Memory {
     /// that a later change of the default is followed (rule PZ4).
     pub fn set(&mut self, tab: TabId, place: &Place, factor: f32) {
         let factor = factor.clamp(LEAST, MOST);
-        self.version += 1;
+        let mut levels = self.shared.borrow_mut();
+        levels.version += 1;
         match place {
+            Place::Host(host) if self.window.is_private() => {
+                if same(factor, levels.default) {
+                    levels.private_hosts.remove(host);
+                } else {
+                    levels.private_hosts.insert(host.clone(), factor);
+                }
+            },
             Place::Host(host) => {
-                let before = self.hosts.get(host).copied();
-                if same(factor, self.default) {
-                    if self.hosts.remove(host).is_some() {
-                        self.changed = true;
+                let before = levels.hosts.get(host).copied();
+                if same(factor, levels.default) {
+                    if levels.hosts.remove(host).is_some() {
+                        levels.changed = true;
                     }
                 } else if before != Some(factor) {
-                    self.hosts.insert(host.clone(), factor);
-                    self.changed = true;
+                    levels.hosts.insert(host.clone(), factor);
+                    levels.changed = true;
                 }
             },
             Place::Page(address) => {
-                if same(factor, self.default) {
+                if same(factor, levels.default) {
                     self.pages.remove(&tab);
                 } else {
                     self.pages.insert(tab, (address.clone(), factor));
@@ -195,27 +254,30 @@ impl Memory {
     /// The tab was closed: what it kept goes.
     pub fn forget(&mut self, tab: TabId) {
         self.pages.remove(&tab);
-        self.version += 1;
+        self.shared.borrow_mut().version += 1;
     }
 
     /// What the indicator shows for the page, if it is not at the default.
     pub fn indicator(&self, tab: TabId, place: &Place) -> Option<Indicator> {
         let factor = self.effective(tab, place);
-        (!same(factor, self.default)).then(|| Indicator {
+        let default = self.default_zoom();
+        (!same(factor, default)).then(|| Indicator {
             percent: percent_of(factor),
-            default_percent: percent_of(self.default),
+            default_percent: percent_of(default),
         })
     }
 
     /// The hosts that have a zoom of their own, for the file.
-    pub fn hosts(&self) -> &BTreeMap<String, f32> {
-        &self.hosts
+    pub fn hosts(&self) -> Ref<'_, BTreeMap<String, f32>> {
+        Ref::map(self.shared.borrow(), |levels| &levels.hosts)
     }
 
     /// Whether the hosts changed since the last call, and so the file is to be written. Never
     /// while the file could not be read.
     pub fn take_changed(&mut self) -> bool {
-        std::mem::take(&mut self.changed) && self.unreadable.is_none()
+        !self.window.is_private() &&
+            std::mem::take(&mut self.shared.borrow_mut().changed) &&
+            self.unreadable.is_none()
     }
 
     /// Why the file could not be read, if it could not.
@@ -340,6 +402,31 @@ mod tests {
         assert!(!memory.take_changed());
         assert_eq!(memory.effective(1, &host("example.org")), 1.5);
         assert_eq!(memory.unreadable(), Some("damaged"));
+    }
+
+    /// Rule PV2: nothing of the zoom of a site goes between an ordinary and a private window,
+    /// and what is set in a private window is not written.
+    #[test]
+    fn a_private_window_has_zooms_of_its_own_that_are_never_written() {
+        let mut ordinary = Memory::default();
+        ordinary.set(1, &host("example.org"), 1.5);
+        assert!(ordinary.take_changed());
+        let mut private = ordinary.another();
+        private.set_window(WindowKind::Private);
+        assert_eq!(private.effective(1, &host("example.org")), 1.0);
+        private.set(1, &host("example.org"), 2.0);
+        private.set(1, &host("example.net"), 2.0);
+        assert!(!private.take_changed());
+        assert!(!ordinary.take_changed());
+        assert_eq!(ordinary.effective(1, &host("example.org")), 1.5);
+        assert_eq!(ordinary.effective(1, &host("example.net")), 1.0);
+        assert_eq!(ordinary.hosts().len(), 1);
+        // Another private window has the same, until the last one is closed.
+        let mut second = ordinary.another();
+        second.set_window(WindowKind::Private);
+        assert_eq!(second.effective(1, &host("example.net")), 2.0);
+        ordinary.forget_private();
+        assert_eq!(second.effective(1, &host("example.net")), 1.0);
     }
 
     #[test]

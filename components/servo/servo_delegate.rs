@@ -20,6 +20,9 @@ pub enum ServoError {
     /// drawn any more, and Servo does not start the drawing anew. The embedder should tell the
     /// person that the program has to be started again.
     DrawingStopped,
+    /// The graphics card that drew the pages is lost and could not be had again, or was lost
+    /// too often: the processor draws them for the rest of the run. Said once.
+    PagesDrawnByProcessor,
 }
 
 pub trait ServoDelegate {

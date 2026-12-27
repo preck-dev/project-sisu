@@ -135,9 +135,8 @@ pub mod jsapi {
     }
 
     impl NativeCall {
-        /// The call of `callee` with `this` and `args`; with `new_target`, it is a construction. A symbol or a big
-        /// integer among the values, which the stand-in has no `JSVal` for, is a `TypeError` that is left pending,
-        /// and the result is `None`. The result is boxed because a `CallArgs` holds its address.
+        /// The call of `callee` with `this` and `args`; with `new_target`, it is a construction. Every value has a
+        /// `JSVal`, so the result is always `Some`. The result is boxed because a `CallArgs` holds its address.
         #[must_use]
         pub fn new(
             cx: &mut JSContext,
@@ -299,11 +298,11 @@ pub mod jsval {
     /// right by one bit and read as the bits of a double, so a `JSVal` that holds one answers `is_double`.
     ///
     /// # Panics
-    /// If the pointer does not fit in 47 bits, which no address of a user space does.
+    /// If the pointer does not fit in 48 bits, which every address of a user space does.
     #[must_use]
     pub fn PrivateValue(o: *const c_void) -> JSVal {
         let bits = o as usize as u64;
-        assert!(bits >> 47 == 0, "a private pointer fits in 47 bits: {o:p}");
+        assert!(bits >> 48 == 0, "a private pointer fits in 48 bits: {o:p}");
         debug_assert!(
             bits & 1 == 0,
             "a private pointer is even, or it loses its low bit: {o:p}"
@@ -520,8 +519,12 @@ pub mod rust {
                 .map(|message| message.to_std_string_escaped())
                 .unwrap_or_default();
         }
-        let text = value
-            .to_string(ctx)
+        // `ToString` throws for a symbol; SpiderMonkey's report has its descriptive text.
+        let text = match value.as_symbol() {
+            Some(symbol) => Ok(symbol.descriptive_string()),
+            None => value.to_string(ctx),
+        };
+        let text = text
             .map(|text| text.to_std_string_escaped())
             .unwrap_or_else(|_| String::from("<a value that has no string>"));
         format!("uncaught exception: {text}")
@@ -545,8 +548,9 @@ pub mod rust {
         }
         let value = JsValue::from(object);
         // The error object carries the calls that it was made in, which `from_opaque` takes back out of it.
-        let (filename, line, col) =
-            place_of(&JsError::from_opaque(value.clone())).unwrap_or_default();
+        let (filename, line, col) = crate::boa::modules::parse_place(&mut cx.state().ctx, &value)
+            .or_else(|| place_of(&JsError::from_opaque(value.clone())))
+            .unwrap_or_default();
         let message = message_of(&mut cx.state().ctx, &value);
         Some(ErrorInfo {
             message,
@@ -582,8 +586,8 @@ pub mod rust {
 
     /// Takes the pending exception off the context, gives its value in `rval`, and tells what it says
     /// (`mozjs::rust::error_info_from_exception_stack`). `None` if no exception is pending, or if it cannot be
-    /// reported (an engine error that script cannot catch, a symbol or a big integer, which the stand-in has no
-    /// `JSVal` for); the exception is taken off the context either way, as it is on SpiderMonkey.
+    /// reported (an engine error that script cannot catch); the exception is taken off the context either way, as it
+    /// is on SpiderMonkey.
     pub fn error_info_from_exception_stack(
         cx: &mut JSContext,
         mut rval: MutableHandleValue,
@@ -594,7 +598,9 @@ pub mod rust {
             .is_some_and(|hooks| hooks.threw_muted(&error));
         let value = error.into_opaque(&mut cx.state().ctx).ok()?;
         let message = message_of(&mut cx.state().ctx, &value);
-        // The conversion sets a `TypeError` as the pending exception if the value has no `JSVal`.
+        // A module that was not parsed: the calls are those of whoever throws its error on.
+        let (filename, line, col) = crate::boa::modules::parse_place(&mut cx.state().ctx, &value)
+            .unwrap_or((filename, line, col));
         let Some(raw) = to_jsval(cx, &value) else {
             cx.clear_pending();
             return None;

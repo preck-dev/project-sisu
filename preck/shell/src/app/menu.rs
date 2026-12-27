@@ -32,7 +32,7 @@ impl App {
         }
         let keys = |command: Command| {
             // The keys that the person gave the command, or else its own (rule MN3).
-            match self.loaded.profile.keys.get(command.name()) {
+            match self.loaded.borrow().profile.keys.get(command.name()) {
                 Some(own) => own.first().cloned(),
                 None => command.shortcuts().first().map(|key| key.describe()),
             }

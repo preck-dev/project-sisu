@@ -187,6 +187,12 @@ pub(crate) struct WebGLExtensions {
 }
 
 impl WebGLExtensions {
+    /// Forgets which extensions are enabled: a restored context has none.
+    pub(crate) fn reset(&self) {
+        self.extensions.borrow_mut().clear();
+        *self.features.borrow_mut() = WebGLExtensionFeatures::new(self.webgl_version);
+    }
+
     pub(crate) fn new(
         webgl_version: WebGLVersion,
         api_type: GlType,

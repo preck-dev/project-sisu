@@ -38,6 +38,12 @@ use script_bindings::js::{JS_IsExceptionPending, JS_SetPendingException};
 use script_bindings::settings_stack::run_a_script;
 use script_bindings::trace::RootedTraceableBox;
 use servo_url::ServoUrl;
+#[cfg(feature = "boa")]
+use {
+    crate::dom::promise::Promise,
+    crate::dom::promise::promisenativehandler::{Callback, PromiseNativeHandler},
+    js::rust::HandleValue,
+};
 
 use crate::DomTypeHolder;
 use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
@@ -48,11 +54,7 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::window::Window;
 use crate::realms::enter_auto_realm;
-#[cfg(feature = "spidermonkey")]
-use crate::scripting::fetching_options::BaseScript;
-use crate::scripting::fetching_options::ScriptFetchOptions;
-#[cfg(feature = "boa")]
-use crate::scripting::fetching_options::{BaseScript, while_running};
+use crate::scripting::fetching_options::{BaseScript, ScriptFetchOptions};
 use crate::scripting::script_module::ModuleTree;
 #[cfg(feature = "spidermonkey")]
 use crate::scripting::script_module::RethrowError;
@@ -91,11 +93,6 @@ pub(crate) struct ClassicScript {
     #[cfg(feature = "boa")]
     #[ignore_malloc_size_of = "Boa"]
     compiled: js::rust::CompiledScript,
-    /// The base URL and the fetch options.
-    #[cfg(feature = "boa")]
-    #[no_trace]
-    #[ignore_malloc_size_of = "shared with the list of running scripts for as long as the script runs"]
-    base: Rc<BaseScript>,
     /// The options that were used when compiling this script.
     options: ScriptOptions,
 }
@@ -144,9 +141,7 @@ impl ClassicScript {
 
     #[cfg(feature = "boa")]
     fn evaluate(&self, cx: &mut JSContext, return_value: Option<MutableHandleValue>) -> bool {
-        while_running(self.base.clone(), || {
-            js::rust::execute_script(cx, &self.compiled, return_value).is_ok()
-        })
+        js::rust::execute_script(cx, &self.compiled, return_value).is_ok()
     }
 
     #[cfg(feature = "spidermonkey")]
@@ -483,7 +478,7 @@ impl GlobalScope {
     }
 }
 
-/// On Boa a classic script is compiled by the stand-in; a module script is a stub, 6c's, that only reports its error.
+/// On Boa the stand-in compiles the classic scripts, and `js::modules` the module scripts.
 #[cfg(feature = "boa")]
 impl GlobalScope {
     /// <https://html.spec.whatwg.org/multipage/#creating-a-classic-script>
@@ -508,17 +503,12 @@ impl GlobalScope {
         if options.contains(ScriptOptions::MutedErrors) {
             js::rust::mute_rejections_of(cx, url.as_str());
         }
-        RootedTraceableBox::new(ClassicScript {
-            compiled,
-            base: Rc::new(BaseScript::new(url, fetch_options)),
-            options,
-        })
+        // What an `import()` of this script resolves against.
+        compiled.set_host_data(Rc::new(BaseScript::new(url, fetch_options)));
+        RootedTraceableBox::new(ClassicScript { compiled, options })
     }
 
     /// <https://html.spec.whatwg.org/multipage/#run-a-module-script>
-    ///
-    /// The error to rethrow is reported. Running a record is a stub, 6c's, that no script reaches, because no module
-    /// script has a record before then (`ModuleTree::not_supported`).
     pub(crate) fn run_a_module_script(
         &self,
         cx: &mut JSContext,
@@ -536,12 +526,43 @@ impl GlobalScope {
         // Step 4. Prepare to run script given settings.
         run_a_script::<DomTypeHolder, _, _>(cx, self, |cx| {
             // Step 6.
-            let Some(exception) = module_tree.rethrow_error() else {
-                js::boa_stub!("running a module script", "6c")
-            };
-            JS_SetPendingException(cx, exception.handle(), ExceptionStackBehavior::Capture);
-            report_pending_exception(cx);
+            if let Some(exception) = module_tree.rethrow_error() {
+                JS_SetPendingException(cx, exception.handle(), ExceptionStackBehavior::Capture);
+                report_pending_exception(cx);
+                return;
+            }
+
+            // Steps 7 and 8. An evaluation that fails is reported.
+            let record = module_tree.record().unwrap();
+            match js::modules::evaluate(cx, &record) {
+                js::modules::Evaluation::Done => {},
+                js::modules::Evaluation::Threw => report_pending_exception(cx),
+                js::modules::Evaluation::Waiting(promise) => {
+                    rooted!(&in(cx) let promise = promise);
+                    let promise = Promise::new_with_js_promise(cx, promise.handle());
+                    let handler = PromiseNativeHandler::new(
+                        cx,
+                        self,
+                        None,
+                        Some(Box::new(ReportModuleError)),
+                    );
+                    promise.append_native_handler(cx, &handler);
+                },
+            }
         });
+    }
+}
+
+/// Reports what a module with a top-level `await` throws after its first wait.
+#[cfg(feature = "boa")]
+#[derive(JSTraceable, MallocSizeOf)]
+struct ReportModuleError;
+
+#[cfg(feature = "boa")]
+impl Callback for ReportModuleError {
+    fn callback(&self, cx: &mut CurrentRealm, error: HandleValue) {
+        JS_SetPendingException(cx, error, ExceptionStackBehavior::Capture);
+        report_pending_exception(cx);
     }
 }
 

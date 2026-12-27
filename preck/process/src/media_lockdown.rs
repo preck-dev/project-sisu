@@ -44,6 +44,7 @@ use std::{fs, io};
 use libc::{c_int, c_long};
 use seccompiler::{BpfProgram, apply_filter_all_threads};
 
+use crate::error::NO_PATH_RULE;
 use crate::kind::ChildKind;
 use crate::lockdown::Lockdown;
 use crate::{allow_list, linux};
@@ -444,12 +445,11 @@ pub(crate) fn hold_paths(
         })?;
         return Ok((Held::MountNamespace, scopes));
     };
-    let scopes = restrict_with_landlock(list).map_err(|error| {
-        context(
-            error,
-            &format!("there is no mount namespace ({refused}), and Landlock does not work"),
-        )
-    })?;
+    let without = format!("there is no mount namespace ({refused}), and Landlock does not work");
+    // Asked first and by itself: only a kernel that has no Landlock at all is "neither".
+    let version = landlock_version()
+        .map_err(|error| context(error, &format!("{NO_PATH_RULE}: {without}")))?;
+    let scopes = restrict_with_landlock(version, list).map_err(|error| context(error, &without))?;
     std::env::set_current_dir("/")?;
     Ok((Held::Landlock, scopes))
 }
@@ -925,8 +925,7 @@ fn scope_with_landlock() -> io::Result<Scopes> {
     Ok(Scopes::of(version))
 }
 
-fn restrict_with_landlock(list: &[PathBuf]) -> io::Result<Scopes> {
-    let version = landlock_version()?;
+fn restrict_with_landlock(version: c_long, list: &[PathBuf]) -> io::Result<Scopes> {
     let handled = landlock_rights(version);
     let descriptor = new_landlock_ruleset(handled, landlock_scopes(version))?;
 

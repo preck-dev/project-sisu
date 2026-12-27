@@ -911,6 +911,26 @@ mod tests {
         }
     }
 
+    /// Rule WN9 of `docs/design/ux/windows.md`: neither key of the windows reaches the page.
+    #[test]
+    fn the_keys_of_the_windows_are_not_the_pages() {
+        let ctrl = keyboard::Modifiers::CTRL;
+        for (typed, code, held) in [
+            ("n", key::Code::KeyN, ctrl),
+            (
+                "w",
+                key::Code::KeyW,
+                with(&[ctrl, keyboard::Modifiers::SHIFT]),
+            ),
+        ] {
+            let mut keys = PageKeys::default();
+            let key = keyboard::Key::Character(typed.into());
+            let event = press(key.clone(), key, code, held);
+            assert!(delivered(decide(&mut keys, &event, false)).is_none());
+            assert!(delivered(decide(&mut keys, &release_of(&event), false)).is_none());
+        }
+    }
+
     #[test]
     fn a_letter_goes_to_the_page_with_its_key_and_its_code_and_its_release_follows() {
         let mut keys = PageKeys::default();

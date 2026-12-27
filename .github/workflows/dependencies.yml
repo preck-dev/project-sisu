@@ -81,6 +81,7 @@ jobs:
           cargo --version
 
       - name: Fetch the crates, tried twice (etc/ci/cargo_fetch.py)
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           python3 etc/ci/cargo_fetch.py --self-test
@@ -94,6 +95,7 @@ jobs:
       # docs/decisions/0004-windows-transport.md). It reads the source of every crate that the
       # workspace depends on for Windows; cargo-deny has just put them into Cargo's cache.
       - name: Check that no content process can reach OpenProcess
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           python3 etc/ci/check_no_openprocess.py --self-test
@@ -102,6 +104,7 @@ jobs:
       # Every crate that can bring C, C++ or assembly into a program is on a list (issue #1244,
       # docs/design/rust-swaps.md). It asks Cargo which crates each program is built from.
       - name: Check that no new C or C++ code comes in unseen
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           python3 etc/ci/check_native_code.py --self-test
@@ -125,6 +128,7 @@ jobs:
           "$bin/cargo-about" --version
 
       - name: Check that the licence pages are up to date
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           python3 etc/ci/licence_pages.py --self-test

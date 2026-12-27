@@ -723,6 +723,14 @@ impl EventSourceTimeoutCallback {
 
         // Step 5.2: Let request be the EventSource object's request.
         let mut request = event_source.request();
+        // Each fetch has a number of its own: the first process refuses one that was used
+        // (#1519). `close()` must cancel this fetch, not the last one.
+        request.id = RequestId::default();
+        event_source.droppable.set_controller(FetchController::new(
+            request.id,
+            false,
+            global.core_resource_thread(),
+        ));
 
         // Step 5.3: If the EventSource object's last event ID string is not the empty string, then:
         //  - Let lastEventIDValue be the EventSource object's last event ID string, encoded as UTF-8.

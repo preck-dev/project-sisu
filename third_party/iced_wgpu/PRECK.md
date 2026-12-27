@@ -17,6 +17,7 @@ The published crate notices no lost graphics device (a driver that is updated or
 - `src/window/compositor.rs`: the change itself, and `loss`, with which `preck-shell --lose-card` takes the device away to try it: `ID3D12Device5::RemoveDevice` on Direct3D 12 (hence the `windows` dependency), `destroy` elsewhere.
 - `wgpu` 27 panics where it cannot return a loss as an error (`Surface::present`, mapping a buffer). Such a panic is caught around showing a frame, copying a picture and polling, and goes on if the device is not lost. Its message is still printed.
 - `src/window/compositor.rs`, `adapter_info`: the name, backend and type of the latest adapter, for the report of `preck-shell --check-smooth` (issue #1220).
+- `src/window/compositor.rs`, `adapter_luid` and `luid_to_be_taken`: which adapter the window draws on, or would, so that the engine can take the same one (issue #1763).
 - `src/window/compositor.rs`, `request_from`: an adapter that runs on the processor (WARP, llvmpipe) is refused at the start, so that Iced takes `tiny-skia`, unless `wgpu` is asked for by name (`ICED_BACKEND=wgpu`). On Windows without a card `wgpu` on WARP scrolled more slowly (issue #1221).
 - `src/window.rs`: `Surface` is the compositor's own, which knows its device.
 - `src/engine.rs`, `src/lib.rs`: the number of the device; what the renderer has on the device can be let go (`Held`); no picture is copied to a lost one (the renderer is replaced only at a later `present`).

@@ -87,7 +87,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::{io, mem, ptr, slice};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_INSUFFICIENT_BUFFER, ERROR_NO_TOKEN, GENERIC_ALL, GetLastError, LUID, LocalFree,
+    ERROR_DYNAMIC_CODE_BLOCKED, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_TOKEN, GENERIC_ALL,
+    GetLastError, LUID, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GRANT_ACCESS, SetEntriesInAclW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN,
@@ -115,6 +116,10 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, QueryInformationJobObject,
     SetInformationJobObject,
+};
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
+    PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect,
 };
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, GetProcessMitigationPolicy, OpenThreadToken,
@@ -736,7 +741,7 @@ impl Lockdown for WindowsLockdown {
         Ok(())
     }
 
-    fn enter(&self, _kind: ChildKind) -> io::Result<()> {
+    fn enter(&self, kind: ChildKind) -> io::Result<()> {
         // SAFETY: `GetCurrentProcess` returns a number that always means this process.
         #[allow(unsafe_code)]
         let this_process = unsafe { GetCurrentProcess() };
@@ -788,8 +793,59 @@ impl Lockdown for WindowsLockdown {
                 give_up_the_starting_token(),
             )?;
         }
+        // The policy is on, as `check` asked. Now try what it is to refuse, and say so: the
+        // log then shows for each process that the ban holds (issue #1870). One `write`, so that
+        // a line of another process cannot come in between its pieces.
+        if self.has(Piece::NoNewCode) {
+            require_that_new_machine_code_is_refused()?;
+            let line = format!(
+                "preck-lockdown: {} {}: new machine code is banned (Windows refused it with \
+                 error {ERROR_DYNAMIC_CODE_BLOCKED})\n",
+                kind.label(),
+                std::process::id()
+            );
+            let _ = io::Write::write_all(&mut io::stderr(), line.as_bytes());
+        }
         Ok(())
     }
+}
+
+/// Asks for memory that is writable and executable, and for writable memory to be made
+/// executable: the two ways to new machine code. An error unless the ban on it
+/// (`ProhibitDynamicCode`) refuses both. Nothing is ever run from the memory.
+fn require_that_new_machine_code_is_refused() -> io::Result<()> {
+    const SIZE: usize = 4096;
+    for (way, first) in [
+        (
+            "memory that is writable and executable",
+            PAGE_EXECUTE_READWRITE,
+        ),
+        ("writable memory made executable", PAGE_READWRITE),
+    ] {
+        // SAFETY: plain calls on memory that this function has just been given, which is
+        // released again whatever happens. Nothing is ever run from it.
+        #[allow(unsafe_code)]
+        let refused_with = unsafe {
+            let memory = VirtualAlloc(ptr::null(), SIZE, MEM_COMMIT | MEM_RESERVE, first);
+            if memory.is_null() {
+                Some(GetLastError())
+            } else {
+                let mut before = 0;
+                let refused_with = (first == PAGE_READWRITE &&
+                    VirtualProtect(memory, SIZE, PAGE_EXECUTE_READ, &mut before) == 0)
+                    .then(|| GetLastError());
+                VirtualFree(memory, 0, MEM_RELEASE);
+                refused_with
+            }
+        };
+        if refused_with != Some(ERROR_DYNAMIC_CODE_BLOCKED) {
+            return Err(io::Error::other(format!(
+                "the ban on new machine code did not refuse {way} (Windows' error: \
+                 {refused_with:?})"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// What `--sandbox` gets on Windows: the pieces that are turned on
@@ -1612,7 +1668,7 @@ fn put_in_a_job(process: RawHandle, window_system: bool) -> io::Result<OwnedHand
 mod tests {
     use std::process::Command;
 
-    use super::WindowsLockdown;
+    use super::{WindowsLockdown, require_that_new_machine_code_is_refused};
     use crate::{ChildKind, Lockdown};
 
     #[test]
@@ -1676,6 +1732,14 @@ mod tests {
                  no-child,strict-handles,desktop"
             )
         );
+    }
+
+    /// The test's own process is under no ban, so the try gets its memory: `enter` of a process
+    /// whose ban did not hold would end with this error.
+    #[test]
+    fn a_process_that_can_make_new_machine_code_is_refused() {
+        let error = require_that_new_machine_code_is_refused().unwrap_err();
+        assert!(error.to_string().contains("did not refuse"), "{error}");
     }
 
     #[test]

@@ -354,6 +354,11 @@ pub(crate) use self::webxr::*;
 pub(crate) mod webgpu;
 #[cfg(feature = "webgpu")]
 pub(crate) use self::webgpu::*;
+// Boa only: SpiderMonkey has its own `WebAssembly`.
+#[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+pub(crate) mod webassembly;
+#[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+pub(crate) use self::webassembly::*;
 pub(crate) mod webcrypto;
 pub(crate) use self::webcrypto::*;
 pub(crate) mod webrtc;

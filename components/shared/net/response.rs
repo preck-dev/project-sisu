@@ -14,14 +14,14 @@ use parking_lot::Mutex;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use servo_arc::Arc;
-use servo_base::generic_channel::{
-    GenericCallback, GenericSender, GenericSharedMemory, RouterGroup, SendError,
-};
+use servo_base::generic_channel::{GenericCallback, GenericSender, GenericSharedMemory, SendError};
 use servo_url::ServoUrl;
 use tokio::sync::watch;
 
 use crate::fetch::headers::extract_mime_type_as_mime;
 use crate::http_status::HttpStatus;
+use crate::policy_container::BlobUrlPolicy;
+use crate::request::UnreadableReport;
 use crate::resource_fetch_timing::{ResourceFetchTimingContainer, ResourceTimingType};
 use crate::{
     FetchMetadata, FilteredMetadata, Metadata, NetworkError, ReferrerPolicy, ResourceFetchTiming,
@@ -94,14 +94,14 @@ pub(crate) type OpaqueResponseBodySender =
     watch::Sender<Option<Result<Arc<Mutex<ResponseBody>>, NetworkError>>>;
 
 /// <https://fetch.spec.whatwg.org/#concept-internal-response>
-/// `group` is the group of the router of the process that is given the handle, which writes into
-/// it (issue #1450).
+/// `writer` stands for the process that is given the handle, which writes into it (issue #1450).
 pub(crate) fn opaque_response_body(
-    group: RouterGroup,
+    writer: UnreadableReport,
 ) -> Result<(OpaqueResponseBody, OpaqueResponseBodySender), SendError> {
     let (sender, receiver) = watch::channel(None::<Result<Arc<Mutex<ResponseBody>>, NetworkError>>);
     let runtime = tokio::runtime::Handle::current();
-    let handle = OpaqueResponseBody::new_in_group(group, move |reply| {
+    let handle = OpaqueResponseBody::new_in_group(writer.group(), move |reply| {
+        let _end = writer.end_at_panic();
         let Ok(reply) = reply else { return };
         let mut receiver = receiver.clone();
         runtime.spawn(async move {
@@ -162,6 +162,20 @@ pub struct ResponseInit {
     pub location_url: Option<Result<ServoUrl, String>>,
 }
 
+/// A redirect of a navigation to another site, which the process of the new site follows in place
+/// of the one that was given it (issue #941): what the network answered with, as the first process
+/// read it, and what the request had been at.
+#[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
+pub struct PendingRedirect {
+    /// The answer, to hand back to the network with the redirected request. Of its headers only
+    /// `Location` and `Referrer-Policy` are here: the others are the other site's.
+    pub response: ResponseInit,
+    /// The referrer policy of the request after the redirect.
+    pub referrer_policy: ReferrerPolicy,
+    /// The address list of the request, with the address that answered.
+    pub url_list: Vec<ServoUrl>,
+}
+
 /// A [Response](https://fetch.spec.whatwg.org/#concept-response) as defined by the Fetch spec
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
 pub struct Response {
@@ -209,6 +223,9 @@ pub struct Response {
     /// <https://fetch.spec.whatwg.org/#response-request-includes-credentials>
     /// A response has an associated request-includes-credentials, which is initially true.
     pub request_includes_credentials: bool,
+
+    /// The policies of the maker of the `blob:` URL that this answers, if it is one.
+    pub blob_url_policy: Option<Box<BlobUrlPolicy>>,
 }
 
 impl Response {
@@ -224,6 +241,7 @@ impl Response {
             termination_reason: None,
             url,
             url_list: vec![],
+            blob_url_policy: None,
             status: HttpStatus::default(),
             headers: HeaderMap::new(),
             body: Arc::new(Mutex::new(ResponseBody::Empty)),
@@ -309,6 +327,7 @@ impl Response {
             range_requested: false,
             request_includes_credentials: true,
             redirect_taint: Default::default(),
+            blob_url_policy: None,
         }
     }
 
@@ -465,6 +484,9 @@ impl Response {
                 .tls_security_info
                 .clone_from(&response.tls_security_info);
             metadata.redirect_taint = response.redirect_taint;
+            metadata
+                .blob_url_policy
+                .clone_from(&response.blob_url_policy);
             metadata
         }
 

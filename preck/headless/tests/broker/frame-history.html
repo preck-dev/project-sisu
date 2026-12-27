@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) Preck.Dev
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<meta charset="utf-8">
+<title>The history of a frame</title>
+<!-- The smoke test's check of history in a frame of a page that stays (issue #832). As in other
+     browsers, a traversal loads the document of the frame again: one `load` event, with the
+     `history.state` that it had. A document that a form was sent to is kept, so that the form is
+     not sent again. A page that is left as a whole and comes back keeps the documents of its
+     frames. `?where=` says whether the frame is of this origin (`same`) or of another site
+     (`other`, `localhost`). The test reads the text. -->
+<pre id="state">frame history: waiting</pre>
+<script>
+  const state = document.getElementById("state");
+  const where = new URLSearchParams(location.search).get("where");
+  const origin = where === "same" ? location.origin : "http://localhost:" + location.port;
+  // Tells the server this run's addresses from those of an earlier one.
+  const run = where + Math.random().toString(36).slice(2);
+  let heard = [];
+  addEventListener("message", event => heard.push(event.data));
+  const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+  async function until(done) {
+    for (let i = 0; i < 200 && !done(); i++) {
+      await sleep(50);
+    }
+  }
+  const said = kind => heard.find(message => message.kind === kind);
+
+  let frame;
+  let loads = 0;
+  // A new frame. `late` milliseconds: its first `load` event is counted that much later.
+  function makeFrame(address, late = 0) {
+    frame?.remove();
+    frame = document.createElement("iframe");
+    let first = true;
+    frame.addEventListener("load", () => {
+      if (first && late) {
+        setTimeout(() => loads++, late);
+      } else {
+        loads++;
+      }
+      first = false;
+    });
+    frame.src = address;
+    heard = [];
+    loads = 0;
+    document.body.append(frame);
+  }
+  const page = n => origin + "/history-frame.html?n=" + n;
+  // Waits for a new frame's page. The `<iframe>`'s `load` event can come after what the page
+  // says from its own, and must not be counted as that of what is loaded next (issue #1966).
+  const shown = () => until(() => said("loaded") && loads > 0);
+  // Does `action` and waits for the frame to say `kind`, and a moment longer, so that a second
+  // event would be counted too.
+  async function after(action, kind) {
+    heard = [];
+    loads = 0;
+    action();
+    await until(() => said(kind) && (kind !== "loaded" || loads > 0));
+    await sleep(300);
+    const message = said(kind);
+    if (!message) {
+      return "no " + kind + ", " + loads + " load";
+    }
+    const what = kind === "loaded" || kind === "popped"
+      ? " " + message.state + (kind === "loaded" ? " " + message.parsed : "") + message.hash
+      : "";
+    return message.n + " " + kind + what + ", " + loads + " load";
+  }
+  const tell = (command, value) => frame.contentWindow.postMessage([command, value], "*");
+  const open = n => after(() => (frame.src = page(n)), "loaded");
+  const go = (steps, kind = "loaded") => after(() => history.go(steps), kind);
+  async function ask() {
+    await after(() => tell("ask"), "answer");
+    return said("answer");
+  }
+
+  (async () => {
+    const results = [];
+    makeFrame(page("a"));
+    await shown();
+    const start = history.length;
+    await after(() => tell("push", "one"), "pushed");
+    await after(() => tell("push", "two"), "pushed");
+    await after(() => tell("type", "words"), "typed");
+    results.push(await open("b"));
+    results.push("length +" + (history.length - start));
+    results.push("back: " + await go(-1));
+    results.push("typed \"" + (await ask()).typed + "\"");
+    results.push("back: " + await go(-1, "popped"));
+    results.push("back: " + await go(-1, "popped"));
+    results.push("forward 3: " + await go(3));
+    results.push("back 2: " + await go(-2));
+    results.push("forward 2: " + await go(2));
+    results.push("frame's back: " + await after(() => tell("back"), "loaded"));
+    results.push("length +" + (history.length - start));
+
+    // The page is left as a whole.
+    await open("c");
+    await after(() => tell("mark"), "marked");
+    heard = [];
+    loads = 0;
+    location.href = "/history-away.html";
+    await sleep(4000);
+    const kept = await ask();
+    results.push("whole page: " + kept.n + " marked " + kept.marked + ", " + loads + " load, " +
+      heard.filter(message => message.kind === "loaded").length + " loaded again");
+
+    // A document that a form was sent to says nothing. It is found by the `<iframe>`'s event.
+    // The form is sent by a page of this origin; the answer is of the frame's origin.
+    // The first `load` is made to come late, and the answer is slow: if the late one were taken
+    // for the answer's, "e" would take the form's place, and there would be no answer to keep.
+    makeFrame(location.origin + "/history-frame.html?n=d", 200);
+    await shown();
+    loads = 0;
+    tell("post", origin + "/upload?delay=1000");
+    await until(() => loads > 0);
+    await open("e");
+    loads = 0;
+    heard = [];
+    history.back();
+    await sleep(2000);
+    results.push("back to the form's answer: " + loads + " load");
+    results.push("forward: " + await go(1));
+
+    // A traversal that brings no document: the frame goes on showing what it has.
+    const once = then => origin + "/history-once?n=f&then=" + then + "&key=" + run + then;
+    makeFrame(once("nothing"));
+    await shown();
+    await open("g");
+    heard = [];
+    history.back();
+    await sleep(2000);
+    history.forward();
+    await sleep(1000);
+    const stays = heard.some(message => message.kind === "hidden");
+    results.push("after 204: " + (await ask()).n + (stays ? " put away" : " still shown"));
+
+    // Loaded again from another address: the state is not for that page.
+    makeFrame(once("moved"));
+    await shown();
+    await after(() => tell("push", "one"), "pushed");
+    await open("h");
+    results.push("moved: " + await go(-1));
+
+    // A frame that was redirected to another site is in that site's process from the start: it
+    // saves its state there, and has it again when it is loaded again.
+    makeFrame(location.origin + "/history-elsewhere");
+    await shown();
+    await after(() => tell("push", "one"), "pushed");
+    await after(() => tell("push", "two"), "pushed");
+    await open("j");
+    results.push("elsewhere: " + await go(-1));
+    results.push(await open("k"));
+
+    // The frame is the only one of its site, so with several processes that site's process ends
+    // when the frame goes on to a page of the tab's site, and Back starts another one. That one
+    // is sent the states.
+    makeFrame("http://localhost:" + location.port + "/history-frame.html?n=m");
+    await shown();
+    await after(() => tell("push", "one"), "pushed");
+    await after(() => tell("push", "two"), "pushed");
+    await after(() => (frame.src = location.origin + "/history-frame.html?n=p"), "loaded");
+    await sleep(1000);
+    results.push("another process: " + await go(-1));
+    // The entries before hold states of the first process's page too, and the new one is sent
+    // them as history comes to them.
+    results.push("back: " + await go(-1, "popped"));
+    results.push("forward: " + await go(1, "popped"));
+    results.push("back: " + await go(-1, "popped"));
+    results.push(await open("q"));
+
+    state.textContent = "frame history: " + results.join("; ") + ".";
+  })();
+</script>

@@ -69,8 +69,8 @@
 | Menu button | Open the menu ("Menu") | [Menu](menu.md) MN1, MN13; sketches 1, 6 | **yes**: `menu_view.rs` `menu_button` | Lucide, 18, in a 32 x 32 button. Button colours | `menu` | MN1: three plain lines |
 | Menu button, update dot | "An update is waiting." | [Menu](menu.md) MN9; sketches 6 | **yes**: `menu_view.rs` `menu_button` | A dot of 7 in `text`, with a ring in `background` | | A plain dot; no Lucide icon needed |
 | Menu, Open a new tab | "Open a new tab" | [Menu](menu.md) MN2; sketches 6 | **yes**: `menu_view.rs` `before_words` | Lucide, 16, in `placeholder`; in high contrast and while greyed, the colour of the words | `plus` | MN2 names the entries; the entry icons come from the design (#547) |
-| Menu, New window | "New window" | [Menu](menu.md) MN2, MN4 | **not built, no code** | | `app-window` | |
-| Menu, New private window | "New private window" | [Menu](menu.md) MN2, MN4 | **not built, no code** | | `eye-off` | |
+| Menu, New window | "New window" | [Menu](menu.md) MN2, MN4 | **yes**: `menu_view.rs` `before_words` | Lucide, 16, in `placeholder`; in high contrast and while greyed, the colour of the words | `app-window` | |
+| Menu, New private window | "New private window" | [Menu](menu.md) MN2, MN4 | **yes**: `menu_view.rs` `before_words` | Lucide, 16, in `placeholder`; in high contrast and while greyed, the colour of the words | `eye-off` | |
 | Menu, Bookmarks | "Bookmarks" | [Menu](menu.md) MN2 | **yes**: `menu_view.rs` `before_words` | Lucide, 16, in `placeholder`; in high contrast and while greyed, the colour of the words | `bookmark` | |
 | Menu, History | "History" | [Menu](menu.md) MN2 | **yes**: `menu_view.rs` `before_words` | Lucide, 16, in `placeholder`; in high contrast and while greyed, the colour of the words | `rotate-ccw-clock` | |
 | Menu, Downloads | "Downloads" | [Menu](menu.md) MN2 | **yes**: `menu_view.rs` `before_words` | Lucide, 16, in `placeholder`; in high contrast and while greyed, the colour of the words | `download` | |

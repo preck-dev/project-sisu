@@ -25,7 +25,7 @@ use servo_config::opts;
 use tempfile::NamedTempFile;
 
 use crate::common::{ServoTest, evaluate_javascript};
-use crate::spin_for_at_most;
+use crate::{first_page_seen, page_limit, spin_for_at_most};
 
 tests![test_webdriver_upload_gives_only_the_named_files];
 
@@ -115,9 +115,10 @@ fn test_webdriver_upload_gives_only_the_named_files() {
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(url.url().into_url())
         .build();
-    spin_for_at_most(&servo_test, Duration::from_secs(15), || {
+    spin_for_at_most(&servo_test, page_limit(Duration::from_secs(15)), || {
         webview.load_status() != LoadStatus::Complete
     });
+    first_page_seen();
 
     let secret = file_holding("not for the page");
     let honest = file_holding("for the page");

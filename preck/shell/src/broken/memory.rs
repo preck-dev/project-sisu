@@ -14,24 +14,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::strings::broken as words;
-
-/// The two kinds of window, which keep their choices apart.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WindowKind {
-    Ordinary,
-    Private,
-}
-
-impl WindowKind {
-    /// How long a choice made in this kind of window holds, as a phrase for a sentence.
-    pub fn until(self) -> &'static str {
-        match self {
-            WindowKind::Ordinary => words::UNTIL_BROWSER,
-            WindowKind::Private => words::UNTIL_PRIVATE,
-        }
-    }
-}
+use crate::window_kind::WindowKind;
 
 #[derive(Clone, Debug, Default)]
 struct Kept {

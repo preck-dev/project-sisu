@@ -371,7 +371,10 @@ fn first_part(asks: &Asks) -> Vec<String> {
             request,
             net_traits::response::ResponseInit {
                 url,
-                headers: http::HeaderMap::new(),
+                headers: http::HeaderMap::from_iter([(
+                    http::header::LOCATION,
+                    http::HeaderValue::from_str(location.as_str()).expect("a header"),
+                )]),
                 status_code: 302,
                 referrer: None,
                 location_url: Some(Ok(location)),

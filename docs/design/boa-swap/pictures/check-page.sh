@@ -30,7 +30,8 @@
 # `plain` and `ban` fail when servoshell does not end with status 0 in 120 seconds, when it logs a panic (a stub of
 # the Boa build that was reached panics: D3 of the milestone), when it writes no PNG, and `ban` also when no content
 # process said that it was locked down with new machine code banned, on a line that the first process marked as that
-# process's (issue #936). servoshell's log goes to OUT.png.log and is
+# process's (issue #936). On Linux that line is the lockdown's own; on Windows the process writes it when Windows
+# has refused it new machine code (issue #1870). servoshell's log goes to OUT.png.log and is
 # printed when the check fails. The program is the SpiderMonkey build's or the Boa build's; the command is the same.
 # On Windows the script runs in Git's bash (issue #633), which has `cygpath`.
 set -o errexit
@@ -95,7 +96,7 @@ render() {
     elif [[ ! -s "${output}" ]] || ! is_png "${output}"; then
         problem="servoshell wrote no PNG file"
     elif [[ "${mode}" == ban ]] && ! grep -qE \
-        "^\[content ([0-9]+)\] preck-lockdown: content process \1: open, socket and exec are refused .*new machine code is banned" \
+        "^\[content ([0-9]+)\] preck-lockdown: content process \1: (open, socket and exec are refused .*)?new machine code is banned" \
         "${log}"; then
         problem="no content process said that it was locked down with new machine code banned (it did not start, or the ban was not on)"
     fi

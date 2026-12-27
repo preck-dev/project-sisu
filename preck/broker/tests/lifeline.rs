@@ -26,7 +26,7 @@ use net_traits::{CoreResourceMsg, ResourceThreads};
 use preck_broker::wait_within_thread_limit;
 use preck_broker::{
     LifelineRead, LifelineTimes, MOST_REFUSALS_IN_WINDOW, ProcessRecord, admit_worker, profilers,
-    watch_lifeline, watch_lifeline_reading, what_was_read,
+    read_lifeline, watch_lifeline, watch_lifeline_reading, what_was_read,
 };
 use preck_process::{
     CONTENT_PROCESS_ARGUMENT, ChildKind, ChildProcess, Confinement, Launcher, Lockdown, enter_with,
@@ -759,7 +759,7 @@ fn half_a_message_that_begins_late_is_refused() {
             part_of_the_way = is_stalled.try_recv().is_ok();
             return LifelineRead::Waiting;
         }
-        what_was_read(receiver.try_recv_timeout(TIMES.tick))
+        read_lifeline(&receiver, TIMES.tick)
     };
     watch_lifeline_reading(
         process,

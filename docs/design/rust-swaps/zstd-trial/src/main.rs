@@ -8,6 +8,7 @@
 //!
 //! * `zstd-trial check FILE..`: every decoder gives back every file, whatever the level and the pieces.
 //! * `zstd-trial speed FILE..`: MB of output a second, the best of the runs of two seconds.
+//! * `zstd-trial frames FILE..`: the C library and mzstd on frames that differ in one thing each.
 //! * `zstd-trial memory`: the most that a decoder takes from Rust's allocator for a frame of a few bytes.
 //! * `zstd-trial damage SECONDS SEED FILE..`: damaged frames, compared with the C library.
 //! * `zstd-trial why SECONDS SEED FILE..`: why a candidate refuses damaged frames that the C library takes.
@@ -55,6 +56,7 @@ fn main() {
         "check" => check(&read(rest)),
         "speed" => speed(&read(rest)),
         "memory" => memory(),
+        "frames" => frames(&read(rest)),
         "damage" => damage(
             rest[0].parse().expect("seconds"),
             rest[1].parse().expect("a seed"),
@@ -143,6 +145,58 @@ fn speed(files: &[(String, Vec<u8>)]) {
                 print!(" {:.0} |", data.len() as f64 / 1e6 / best.as_secs_f64());
             }
             println!();
+        }
+    }
+}
+
+/// The C library and mzstd on frames that differ in one thing each.
+fn frames(files: &[(String, Vec<u8>)]) {
+    println!("| File | Level | Size named | Checksum | Window log | Piece | Packed | C | mzstd |");
+    for (name, data) in files {
+        for (level, log) in [
+            (3, 0),
+            (3, 17),
+            (3, 20),
+            (3, 23),
+            (1, 0),
+            (4, 0),
+            (5, 0),
+            (19, 0),
+        ] {
+            for (sized, checksum) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut encoder =
+                    zstd::stream::write::Encoder::new(Vec::new(), level).expect("an encoder");
+                encoder.include_checksum(checksum).expect("a checksum");
+                if log > 0 {
+                    encoder.window_log(log).expect("a window");
+                }
+                if sized {
+                    encoder
+                        .set_pledged_src_size(Some(data.len() as u64))
+                        .expect("a size");
+                }
+                encoder.write_all(data).expect("compressed");
+                let frame = encoder.finish().expect("a frame");
+                for piece in [8192, usize::MAX / 2] {
+                    print!(
+                        "| {name} | {level} | {sized} | {checksum} | {log} | {} | {} |",
+                        piece.min(frame.len()),
+                        frame.len()
+                    );
+                    for decoder in [Decoder::C, Decoder::Mzstd] {
+                        let mut best = Duration::MAX;
+                        let start = Instant::now();
+                        while start.elapsed() < Duration::from_secs(1) {
+                            let begin = Instant::now();
+                            let outcome = decode(decoder, &frame, piece, usize::MAX);
+                            best = best.min(begin.elapsed());
+                            assert!(matches!(&outcome, Outcome::Frame(o, _) if o == data));
+                        }
+                        print!(" {:.0} |", data.len() as f64 / 1e6 / best.as_secs_f64());
+                    }
+                    println!();
+                }
+            }
         }
     }
 }

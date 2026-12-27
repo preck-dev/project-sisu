@@ -332,7 +332,9 @@ mod tests {
         })
     }
 
-    /// The time that `pictures` pictures take, asked for one after the other as the engine does.
+    /// The time that `pictures` pictures take, asked for one after the other as the engine does,
+    /// from before the one that goes ahead of them: a thread that is held up can then only make
+    /// it longer, never shorter.
     fn time_of(clock: &Clock, pictures: u32) -> Duration {
         let (sender, receiver) = mpsc::channel();
         let ask = || {
@@ -342,12 +344,12 @@ mod tests {
             });
             receiver.recv_timeout(Duration::from_secs(5)).unwrap()
         };
-        let first = ask();
-        let mut last = first;
+        let start = Instant::now();
+        let mut last = ask();
         for _ in 0..pictures {
             last = ask();
         }
-        last - first
+        last - start
     }
 
     #[test]
@@ -381,7 +383,9 @@ mod tests {
         let slow = time_of(&clock, 10);
         assert!(slow >= Duration::from_millis(180), "{slow:?}");
         clock.set_screen(fake(500, false));
-        let fast = time_of(&clock, 10);
+        // At 500 a second they are 20 ms, but a busy machine does not always wake the thread in
+        // time: the best of several tries counts. At the old rate none is under 200 ms.
+        let fast = (0..10).map(|_| time_of(&clock, 10)).min().unwrap();
         assert!(fast < Duration::from_millis(150), "{fast:?}");
         assert_eq!(
             clock.timing(),

@@ -36,7 +36,7 @@
 use std::sync::Arc;
 
 use servo_base::generic_channel::GenericSender;
-use servo_base::id::PainterId;
+use servo_base::id::WebViewId;
 use servo_canvas_traits::webgl::{
     MAX_CLIENT_WAIT_TIMEOUT_WEBGL, WebGLChan, WebGLCommand, WebGLContextId,
     WebGLCreateContextResult, WebGLMsg, WebGLMsgSender, WebGLPipeline, WebXRCommand,
@@ -79,20 +79,20 @@ fn context_held(
     ))
 }
 
-fn painter_held(
+fn webview_held(
     record: &ProcessRecord,
     message: &'static str,
-    painter: PainterId,
+    webview: WebViewId,
 ) -> Result<(), Refused> {
-    if record.holds_painter(painter) {
+    if record.holds_webview(webview) {
         return Ok(());
     }
     Err(Refused::new(
         message,
-        format!("it named {painter}, a window that it holds no page of"),
+        format!("it named {webview}, a window that it holds no page of"),
     )
     // A service worker draws for the window of the page that registered it (check 50).
-    .asked_by_a_page_if(record.service_worker_outlived_painter(painter)))
+    .asked_by_a_page_if(record.service_worker_outlived_window(webview)))
 }
 
 /// The pixels of a drawing buffer of `width` by `height`, within what a process may ask for.
@@ -127,8 +127,8 @@ fn resize_allowed(record: &ProcessRecord, id: WebGLContextId, pixels: u64) -> Re
 /// What the rule would do with `message`, with nothing changed: [`rule`] is what passes it on.
 pub fn check(record: &ProcessRecord, message: &WebGLMsg) -> Result<(), Refused> {
     match message {
-        WebGLMsg::CreateContext(painter, _, size, _, _) => {
-            painter_held(record, "CreateContext", *painter)?;
+        WebGLMsg::CreateContext(webview, _, size, _, _) => {
+            webview_held(record, "CreateContext", *webview)?;
             let pixels = pixels_of("CreateContext", size.width, size.height)?;
             record.may_have_context(pixels).map_err(|reason| {
                 Refused::asked_by_a_page(
@@ -147,6 +147,9 @@ pub fn check(record: &ProcessRecord, message: &WebGLMsg) -> Result<(), Refused> 
             resize_allowed(record, *context, pixels)
         },
         WebGLMsg::RemoveContext(context) => context_held(record, "RemoveContext", *context),
+        // The thread restores it at the size that the record has, also after a resize while it
+        // was lost. Whether it is lost, only the thread knows.
+        WebGLMsg::RestoreContext(context, _) => context_held(record, "RestoreContext", *context),
         WebGLMsg::WebGLCommand(context, command, _) => {
             context_held(record, "WebGLCommand", *context)?;
             check_command(command)
@@ -422,6 +425,9 @@ fn answer_refusal(message: WebGLMsg) {
             let _ = reply.send(Err("refused by the broker".to_owned()));
             let _ = size_returner.send(euclid::default::Size2D::new(0, 0));
         },
+        WebGLMsg::RestoreContext(_, reply) => {
+            let _ = reply.send(Err("refused by the broker".to_owned()));
+        },
         WebGLMsg::WebXRCommand(WebXRCommand::CreateLayerManager(reply)) => {
             let _ = reply.send(Err(WebXRError::CommunicationError));
         },
@@ -506,11 +512,11 @@ pub fn rule(record: &Arc<ProcessRecord>, message: WebGLMsg) -> Option<WebGLMsg> 
         },
     }
     let passed = match message {
-        WebGLMsg::CreateContext(painter, version, size, attributes, reply) => {
+        WebGLMsg::CreateContext(webview, version, size, attributes, reply) => {
             // The page's `recv().unwrap()` must be answered, with an error.
             let spare = reply.clone();
             match interpose_context(record, reply) {
-                Ok(reply) => WebGLMsg::CreateContext(painter, version, size, attributes, reply),
+                Ok(reply) => WebGLMsg::CreateContext(webview, version, size, attributes, reply),
                 Err(refused) => {
                     record.turn_away(CHANNEL, &refused);
                     let _ = spare.send(Err("refused by the broker".to_owned()));

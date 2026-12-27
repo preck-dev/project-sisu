@@ -142,7 +142,8 @@ pub fn run(page: &mut Page, now: u64) {
                 return page.transfer_failed(words::NO_PLACE_TO_SAVE);
             }
             let path = path_of(&typed);
-            match write(&path, &html::write(&page.bookmarks)) {
+            let text = html::write(&page.bookmarks.borrow());
+            match write(&path, &text) {
                 Err(why) => page.transfer_failed(&why),
                 Ok(()) => page.exported(&path.display().to_string()),
             }
@@ -228,7 +229,7 @@ mod tests {
         );
         assert!(page.transfer.is_none());
         let parsed = read(&file).unwrap();
-        assert_eq!(parsed.items, page.bookmarks.items);
+        assert_eq!(parsed.items, page.bookmarks.borrow().items);
         // The same name again is refused, in words, and the file is as it was.
         let before = std::fs::read_to_string(&file).unwrap();
         page.click(Stop::Export);
@@ -304,9 +305,10 @@ mod tests {
         type_into(&mut page, &file.display().to_string());
         page.press(Key::Enter);
         run(&mut page, 99);
-        assert_eq!(page.bookmarks.items.len(), 2);
-        assert_eq!(page.bookmarks.count(), 2);
-        let Some(Item::Folder(imported)) = page.bookmarks.get(&[1]) else {
+        assert_eq!(page.bookmarks.borrow().items.len(), 2);
+        assert_eq!(page.bookmarks.borrow().count(), 2);
+        let bookmarks = page.bookmarks.borrow().clone();
+        let Some(Item::Folder(imported)) = bookmarks.get(&[1]) else {
             panic!("the imported folder");
         };
         assert_eq!(imported.name, "Imported from from-firefox.html");
@@ -321,8 +323,8 @@ mod tests {
         assert_eq!(page.focus, Stop::More(vec![1]));
         // It can be taken away at once, with the folder's own Delete and Undo.
         choose(&mut page, Stop::Delete(vec![1]));
-        assert_eq!(page.bookmarks.count(), 1);
+        assert_eq!(page.bookmarks.borrow().count(), 1);
         page.click(Stop::Undo);
-        assert_eq!(page.bookmarks.count(), 2);
+        assert_eq!(page.bookmarks.borrow().count(), 2);
     }
 }

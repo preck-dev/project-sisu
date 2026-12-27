@@ -166,3 +166,29 @@ fn a_page_of_the_web_titled_like_one_of_the_windows_own_has_no_such_id() {
         assert_eq!(automation_ids(&update), [], "{title}");
     }
 }
+
+/// A private window with two new tabs, as `--check-private-look` leaves it on Windows: the
+/// words of its first page are a document of the window's own, which the check goes into.
+#[test]
+fn the_words_of_a_private_window_are_a_document_that_the_windows_run_reads() {
+    let state = State {
+        title: "Private window".to_owned(),
+        tabs: vec!["New tab".to_owned(), "New tab".to_owned()],
+        active_tab: 1,
+        address: String::new(),
+        private: true,
+        private_page: true,
+        ..plain_state()
+    };
+    let update = build(&state, &Layout::default());
+    // The file gives the empty address field no value.
+    let text = uia_lines(&update).replace(" value=\"\"", "");
+    let expected = include_str!("../../../uia-expected-tree-private.txt")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#') && !line.trim().is_empty())
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    assert_eq!(text, expected, "this is what the tree says:\n{text}");
+    let words = node_named(&update, Role::Document, "Private window");
+    assert_eq!(words.author_id(), Some("own-page:about:newtab"));
+}

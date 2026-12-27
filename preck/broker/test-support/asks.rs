@@ -32,8 +32,9 @@ pub const OWN_NEXT: &str = "http://www.own.example/next.html";
 pub const ACCOUNT: &str = "http://www.other.example/account.json";
 /// Another site's image, answered to a `no-cors` request.
 pub const LOGO: &str = "http://www.other.example/logo.png";
-/// The site that the redirect leads to. The process holds it only once the network has said so.
-pub const THIRD: &str = "http://www.third.example/page.html";
+/// The address that the redirect leads to, of the process's own site: a redirect to another site
+/// is not the process's to follow (#941).
+pub const THIRD: &str = "http://login.own.example/page.html";
 
 pub fn own() -> ServoUrl {
     ServoUrl::parse(OWN).expect("an address")

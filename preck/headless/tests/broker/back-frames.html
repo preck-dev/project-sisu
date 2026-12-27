@@ -13,8 +13,8 @@
      to be loaded again. `?first=` says whether page 1 is of this origin (`same`) or of another
      site (`other`, `localhost`), `?mid=` says it for pages 2 and 3. Before, during and after that
      load, only the frame that is shown may answer through `contentWindow`. Each load gives the
-     `<iframe>` one `load` event (issue #792). Going back to a page that was kept gives none, nor
-     does a load during which the frame is removed.
+     `<iframe>` one `load` event (issue #792), also that of one step back (issue #832). A load
+     during which the frame is removed gives none.
 
      A new address for the frame while history loads a page again (issues #793 and #892) ends
      that traversal: the new page follows the one that was shown when the address was given, so
@@ -116,17 +116,13 @@
     counts.push(await events("1"));
     const after = await shown();
 
-    // One step back: page 1 was kept, so it is shown again without a load.
+    // One step back: the frame's page is loaded again, however short the history.
     open("4", "mid");
     await events("4");
     goBack(1);
-    let kept = "";
-    for (let i = 0; i < 20 && !kept.startsWith("answer 1,"); i++) {
-      kept = await shown();
-    }
-    await sleep(500);
-    const keptEvents = loads;
-    const keptLoads = heard.filter(said => said.kind === "loaded").length;
+    const oneEvents = await events("1");
+    const one = await shown();
+    const oneLoads = heard.filter(said => said.kind === "loaded").length;
 
     // Opens the pages one after the other.
     const visit = async (...pages) => {
@@ -199,8 +195,8 @@
     await sleep(2000);
 
     state.textContent = "back frame: before " + before + "; during " + during + "; after " +
-      after + "; load events " + counts.join(" ") + "; kept " + kept + ", load events " +
-      keptEvents + ", loaded again " + keptLoads + " times; new address going back " + backGiven +
+      after + "; load events " + counts.join(" ") + "; one step " + one + ", load events " +
+      oneEvents + ", loaded again " + oneLoads + " times; new address going back " + backGiven +
       ", " + backNew + ", load events " + backEvents + ", Back " + backOld + ", then " +
       backOlder + "; going forward " + forwardGiven + ", " + forwardNew + ", load events " +
       forwardEvents + ", Back " + forwardOld + ", then " + forwardOlder +

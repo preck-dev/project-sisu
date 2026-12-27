@@ -4,7 +4,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::ptr;
-use std::rc::Rc;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
@@ -25,6 +24,7 @@ use crate::dom::bindings::codegen::Bindings::WritableStreamDefaultControllerBind
 use crate::dom::bindings::error::{Error, ErrorToJsval, Fallible};
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
+use crate::dom::bindings::shared::Shared;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::messageport::MessagePort;
 use crate::dom::promise::{Promise, RootedPromise, TracedPromise};
@@ -152,7 +152,7 @@ struct TransferBackPressurePromiseReaction {
 
     /// The backpressurePromise.
     #[ignore_malloc_size_of = "nested Rc"]
-    backpressure_promise: Rc<DomRefCell<Option<TracedPromise>>>,
+    backpressure_promise: Shared<DomRefCell<Option<TracedPromise>>>,
 
     /// The chunk received by the `writeAlgorithm`.
     #[ignore_malloc_size_of = "mozjs"]
@@ -287,7 +287,7 @@ pub enum UnderlyingSinkType {
     /// Algorithms supporting streams transfer are implemented in Rust.
     /// The promise and port used in those algorithms are stored here.
     Transfer {
-        backpressure_promise: Rc<DomRefCell<Option<TracedPromise>>>,
+        backpressure_promise: Shared<DomRefCell<Option<TracedPromise>>>,
         port: Dom<MessagePort>,
     },
     /// Algorithms supporting transform streams are implemented in Rust.
@@ -312,7 +312,7 @@ pub(crate) enum UnderlyingSinkTypeRef<'a> {
     /// Algorithms supporting streams transfer are implemented in Rust.
     /// The promise and port used in those algorithms are stored here.
     Transfer {
-        backpressure_promise: &'a Rc<DomRefCell<Option<TracedPromise>>>,
+        backpressure_promise: &'a Shared<DomRefCell<Option<TracedPromise>>>,
         port: &'a MessagePort,
     },
     /// Algorithms supporting transform streams are implemented in Rust.

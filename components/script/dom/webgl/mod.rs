@@ -11,6 +11,7 @@ pub(crate) mod webglbuffer;
 pub(crate) mod webglcontextevent;
 pub(crate) mod webglframebuffer;
 pub(crate) mod webglobject;
+pub(crate) mod webglobjectsender;
 pub(crate) mod webglprogram;
 pub(crate) mod webglquery;
 pub(crate) mod webglrenderbuffer;

@@ -12,7 +12,9 @@
 //! The window holds one of these from the start, whether or not a tab shows the page: it is what
 //! the star, the command and the address field's suggestions ask.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -141,7 +143,8 @@ type Folded = (u64, String);
 
 #[derive(Clone, Debug)]
 pub struct Page {
-    pub bookmarks: Bookmarks,
+    /// What is kept. The one part of the page that every window of a profile shares.
+    pub bookmarks: Rc<RefCell<Bookmarks>>,
     pub search: String,
     pub focus: Stop,
     pub editing: Option<Editing>,
@@ -167,6 +170,11 @@ pub struct Page {
 
 impl Page {
     pub fn new(bookmarks: Bookmarks, unreadable: Option<String>) -> Page {
+        Page::over(Rc::new(RefCell::new(bookmarks)), unreadable)
+    }
+
+    /// A page of its own over bookmarks that another page may show too.
+    pub fn over(bookmarks: Rc<RefCell<Bookmarks>>, unreadable: Option<String>) -> Page {
         Page {
             bookmarks,
             search: String::new(),
@@ -183,6 +191,16 @@ impl Page {
             open: None,
             request: None,
             choose: false,
+        }
+    }
+
+    /// The page with bookmarks of its own, a copy of these. A `clone` shares them.
+    #[cfg(all(test, feature = "window"))]
+    pub(crate) fn copy(&self) -> Page {
+        let bookmarks = Rc::new(RefCell::new(self.bookmarks.borrow().clone()));
+        Page {
+            bookmarks,
+            ..self.clone()
         }
     }
 
@@ -252,11 +270,15 @@ impl Page {
         if !can_keep(address) {
             return Kept::Refused;
         }
-        if let Some(path) = self.bookmarks.find_page(address) {
+        if let Some(path) = self.bookmarks.borrow().find_page(address) {
             return Kept::Already(path);
         }
         let name = name_for(title, address);
-        let Some(path) = self.bookmarks.add_link(&[], &name, address, now) else {
+        let Some(path) = self
+            .bookmarks
+            .borrow_mut()
+            .add_link(&[], &name, address, now)
+        else {
             return Kept::Refused;
         };
         self.say(Some(words::kept(&name)));
@@ -266,12 +288,12 @@ impl Page {
 
     /// The path of the page that is kept at this address, if one is.
     pub fn kept_at(&self, address: &str) -> Option<Path> {
-        self.bookmarks.find_page(address)
+        self.bookmarks.borrow().find_page(address)
     }
 
     /// Whether a folder is shown open: all are, until the person closes one.
     pub fn is_open(&self, folder: &[usize]) -> bool {
-        match self.bookmarks.get(folder) {
+        match self.bookmarks.borrow().get(folder) {
             Some(Item::Folder(folder)) => {
                 !self.closed.contains(&(folder.added, folder.name.clone()))
             },
@@ -286,6 +308,7 @@ impl Page {
         if !self.search.trim().is_empty() {
             return self
                 .bookmarks
+                .borrow()
                 .search(&self.search)
                 .into_iter()
                 .map(|found| Row {
@@ -296,12 +319,13 @@ impl Page {
                 })
                 .collect();
         }
-        let bar = self.bookmarks.bar();
+        let bookmarks = self.bookmarks.borrow();
+        let bar = bookmarks.bar();
         let mut on_bar = Vec::new();
         let mut other = Vec::new();
         // The depth of the closed folder whose contents are being passed over.
         let mut passing = None;
-        for (path, depth, _) in self.bookmarks.walk() {
+        for (path, depth, _) in bookmarks.walk() {
             if passing.is_some_and(|closed| depth > closed) {
                 continue;
             }
@@ -311,7 +335,7 @@ impl Page {
             if in_bar && depth == 0 {
                 continue;
             }
-            if matches!(self.bookmarks.get(&path), Some(Item::Folder(_))) && !self.is_open(&path) {
+            if matches!(bookmarks.get(&path), Some(Item::Folder(_))) && !self.is_open(&path) {
                 passing = Some(depth);
             }
             let row = Row {
@@ -353,7 +377,7 @@ impl Page {
                 editing.path == row.path
             {
                 stops.push(Stop::Name);
-                if matches!(self.bookmarks.get(&row.path), Some(Item::Link(_))) {
+                if matches!(self.bookmarks.borrow().get(&row.path), Some(Item::Link(_))) {
                     stops.push(Stop::Address);
                 }
                 stops.extend([Stop::Folder, Stop::Save, Stop::Cancel]);
@@ -571,7 +595,7 @@ impl Page {
             Stop::Go => self.submit_transfer(),
             Stop::Leave => self.leave_transfer(),
             Stop::Undo => self.undo(),
-            Stop::Open(path) => match self.bookmarks.get(&path) {
+            Stop::Open(path) => match self.bookmarks.borrow().get(&path) {
                 Some(Item::Link(link)) => self.open = Some(link.url.clone()),
                 Some(Item::Folder(folder)) => {
                     let folded = (folder.added, folder.name.clone());
@@ -621,7 +645,7 @@ impl Page {
     /// Opens the folders round an item.
     fn open_round(&mut self, path: &[usize]) {
         for end in 1..path.len() {
-            if let Some(Item::Folder(folder)) = self.bookmarks.get(&path[..end]) {
+            if let Some(Item::Folder(folder)) = self.bookmarks.borrow().get(&path[..end]) {
                 self.closed.remove(&(folder.added, folder.name.clone()));
             }
         }
@@ -629,12 +653,11 @@ impl Page {
 
     /// Opens the form of an item (rule BK6).
     pub fn start_edit(&mut self, path: &[usize]) {
-        let Some(item) = self.bookmarks.get(path) else {
-            return;
-        };
-        let (name, address) = match item {
+        let Some((name, address)) = self.bookmarks.borrow().get(path).map(|item| match item {
             Item::Link(link) => (link.title.clone(), link.url.clone()),
             Item::Folder(folder) => (folder.name.clone(), String::new()),
+        }) else {
+            return;
         };
         // So that the form is seen.
         self.open_round(path);
@@ -662,7 +685,7 @@ impl Page {
         }
         let refused = match mode {
             Mode::Import if !self.can_write() => Some(words::CANNOT_IMPORT),
-            Mode::Export if self.bookmarks.is_empty() => Some(words::NOTHING_TO_EXPORT),
+            Mode::Export if self.bookmarks.borrow().is_empty() => Some(words::NOTHING_TO_EXPORT),
             _ => None,
         };
         if let Some(why) = refused {
@@ -717,8 +740,11 @@ impl Page {
     /// own, which is never merged into what is kept, so that Delete and Undo take it back.
     pub fn imported(&mut self, folder: Item, links: usize, skipped: usize) {
         let name = folder.name().to_owned();
-        self.bookmarks.items.push(folder);
-        let path = vec![self.bookmarks.items.len() - 1];
+        let path = {
+            let mut bookmarks = self.bookmarks.borrow_mut();
+            bookmarks.items.push(folder);
+            vec![bookmarks.items.len() - 1]
+        };
         self.transfer = None;
         self.search.clear();
         self.removed = None;
@@ -731,14 +757,16 @@ impl Page {
     /// The bookmarks were written to a file.
     pub fn exported(&mut self, place: &str) {
         self.transfer = None;
-        self.say(Some(words::exported(self.bookmarks.count(), place)));
+        let count = self.bookmarks.borrow().count();
+        self.say(Some(words::exported(count, place)));
         self.go_to(Stop::Export);
     }
 
     fn new_folder(&mut self) {
-        let Some(path) = self
-            .bookmarks
-            .add_folder(&[], words::NEW_FOLDER_NAME, super::now())
+        let Some(path) =
+            self.bookmarks
+                .borrow_mut()
+                .add_folder(&[], words::NEW_FOLDER_NAME, super::now())
         else {
             return;
         };
@@ -749,12 +777,13 @@ impl Page {
     }
 
     fn delete(&mut self, path: &[usize]) {
-        let Some(item) = self.bookmarks.get(path) else {
+        let Some((name, with)) = self.bookmarks.borrow().get(path).map(|item| {
+            let with = matches!(item, Item::Folder(_)).then(|| item.links());
+            (item.name().to_owned(), with)
+        }) else {
             return;
         };
-        let name = item.name().to_owned();
-        let with = matches!(item, Item::Folder(_)).then(|| item.links());
-        let Some(removed) = self.bookmarks.remove(path) else {
+        let Some(removed) = self.bookmarks.borrow_mut().remove(path) else {
             return;
         };
         self.removed = Some(removed);
@@ -768,7 +797,7 @@ impl Page {
         let Some(removed) = self.removed.take() else {
             return;
         };
-        let path = self.bookmarks.restore(removed);
+        let path = self.bookmarks.borrow_mut().restore(removed);
         self.line = None;
         self.menu = None;
         self.changed = true;
@@ -782,13 +811,14 @@ impl Page {
     /// bookmarks bar, and every folder that is not the item itself or inside it. The second
     /// value says the bar before its folder is made.
     fn folder_choices(&self, editing: &Editing) -> Vec<(Path, bool)> {
-        let bar = self.bookmarks.bar();
+        let bookmarks = self.bookmarks.borrow();
+        let bar = bookmarks.bar();
         let mut choices = vec![(Vec::new(), false)];
         choices.push(match bar {
             Some(at) => (vec![at], false),
             None => (Vec::new(), true),
         });
-        for (path, _) in self.bookmarks.folders() {
+        for (path, _) in bookmarks.folders() {
             if !path.starts_with(&editing.path) && !(path.len() == 1 && Some(path[0]) == bar) {
                 choices.push((path, false));
             }
@@ -819,7 +849,7 @@ impl Page {
         if editing.to_bar {
             vec![words::BAR.to_owned()]
         } else {
-            self.bookmarks.folder_path_names(&editing.folder)
+            self.bookmarks.borrow().folder_path_names(&editing.folder)
         }
     }
 
@@ -838,12 +868,15 @@ impl Page {
             refuse(self, words::NO_NAME);
             return;
         }
-        let is_link = matches!(self.bookmarks.get(&editing.path), Some(Item::Link(_)));
+        let is_link = matches!(
+            self.bookmarks.borrow().get(&editing.path),
+            Some(Item::Link(_))
+        );
         if is_link && !can_keep(&editing.address) {
             refuse(self, words::REFUSED);
             return;
         }
-        match self.bookmarks.get_mut(&editing.path) {
+        match self.bookmarks.borrow_mut().get_mut(&editing.path) {
             Some(Item::Link(link)) => {
                 link.title = name;
                 link.url = editing.address.trim().to_owned();
@@ -853,12 +886,14 @@ impl Page {
         }
         let mut path = editing.path.clone();
         let folder = if editing.to_bar {
-            self.bookmarks.ensure_bar(words::BAR, super::now())
+            self.bookmarks
+                .borrow_mut()
+                .ensure_bar(words::BAR, super::now())
         } else {
-            editing.folder.clone()
+            editing.folder
         };
         if folder != path[..path.len() - 1] &&
-            let Some(moved) = self.bookmarks.move_to(&path, &folder)
+            let Some(moved) = self.bookmarks.borrow_mut().move_to(&path, &folder)
         {
             path = moved;
         }
@@ -928,7 +963,7 @@ mod tests {
         assert!(!page.take_changed());
         assert_eq!(page.keep(None, "https://b.test/", 7), Kept::New(vec![1]));
         assert_eq!(
-            page.bookmarks.get(&[1]).map(Item::name),
+            page.bookmarks.borrow().get(&[1]).map(Item::name),
             Some("https://b.test/")
         );
         assert_eq!(page.keep(Some("x"), "about:blank", 8), Kept::Refused);
@@ -1020,7 +1055,8 @@ mod tests {
         assert!(page.editing.is_none());
         assert_eq!(page.focus, Stop::More(vec![0]));
         assert!(page.take_changed());
-        let Some(Item::Link(link)) = page.bookmarks.get(&[0]) else {
+        let bookmarks = page.bookmarks.borrow().clone();
+        let Some(Item::Link(link)) = bookmarks.get(&[0]) else {
             panic!("a link");
         };
         assert_eq!(link.title, "Rust, the book");
@@ -1044,7 +1080,7 @@ mod tests {
         assert_eq!(page.focus, Stop::More(vec![0]));
         assert!(!page.take_changed());
         assert_eq!(
-            page.bookmarks.get(&[0]).map(Item::name),
+            page.bookmarks.borrow().get(&[0]).map(Item::name),
             Some("The Rust Book")
         );
     }
@@ -1063,8 +1099,9 @@ mod tests {
         page.press(Key::Tab);
         assert_eq!(page.focus, Stop::Save);
         page.press(Key::Enter);
-        assert_eq!(page.bookmarks.items.len(), 1);
-        let Some(Item::Folder(folder)) = page.bookmarks.get(&[0]) else {
+        assert_eq!(page.bookmarks.borrow().items.len(), 1);
+        let bookmarks = page.bookmarks.borrow().clone();
+        let Some(Item::Folder(folder)) = bookmarks.get(&[0]) else {
             panic!("the folder is first now");
         };
         assert_eq!(folder.items.len(), 2);
@@ -1083,12 +1120,12 @@ mod tests {
     fn delete_takes_it_away_at_once_and_undo_puts_it_back() {
         let mut page = page();
         choose(&mut page, Stop::Delete(vec![1, 0]));
-        assert_eq!(page.bookmarks.count(), 1);
+        assert_eq!(page.bookmarks.borrow().count(), 1);
         assert_eq!(page.line.as_deref(), Some("Deleted: Example Domain"));
         assert_eq!(page.focus, Stop::Undo);
         assert!(page.take_changed());
         page.press(Key::Enter);
-        assert_eq!(page.bookmarks.count(), 2);
+        assert_eq!(page.bookmarks.borrow().count(), 2);
         assert_eq!(page.line, None);
         assert_eq!(page.focus, Stop::More(vec![1, 0]));
         // A folder takes its pages with it, and says how many.
@@ -1097,9 +1134,9 @@ mod tests {
             page.line.as_deref(),
             Some("Deleted: Reading and 1 bookmark")
         );
-        assert_eq!(page.bookmarks.count(), 1);
+        assert_eq!(page.bookmarks.borrow().count(), 1);
         page.click(Stop::Undo);
-        assert_eq!(page.bookmarks.count(), 2);
+        assert_eq!(page.bookmarks.borrow().count(), 2);
     }
 
     #[test]
@@ -1107,13 +1144,16 @@ mod tests {
         let mut page = page();
         page.click(Stop::NewFolder);
         assert_eq!(page.focus, Stop::Name);
-        assert_eq!(page.bookmarks.items.len(), 3);
+        assert_eq!(page.bookmarks.borrow().items.len(), 3);
         for _ in 0..20 {
             page.backspace();
         }
         type_into(&mut page, "Later");
         page.press(Key::Enter);
-        assert_eq!(page.bookmarks.get(&[2]).map(Item::name), Some("Later"));
+        assert_eq!(
+            page.bookmarks.borrow().get(&[2]).map(Item::name),
+            Some("Later")
+        );
         choose(&mut page, Stop::Delete(vec![2]));
         assert!(page.removed.is_some());
         page.open(OpenAt::Top);
@@ -1215,10 +1255,14 @@ mod tests {
         page.press(Key::Enter);
         assert_eq!(label(&page), [words::BAR]);
         // Choosing it makes nothing: only "Save" does.
-        assert_eq!(page.bookmarks.bar(), None);
+        assert_eq!(page.bookmarks.borrow().bar(), None);
         page.press(Key::Tab);
         page.press(Key::Enter);
-        let bar = page.bookmarks.bar().expect("the folder of the bar");
+        let bar = page
+            .bookmarks
+            .borrow()
+            .bar()
+            .expect("the folder of the bar");
         assert_eq!(page.focus, Stop::More(vec![bar, 0]));
         let rows = page.rows();
         assert_eq!(rows[0].path, vec![bar, 0]);
@@ -1244,7 +1288,7 @@ mod tests {
         page.press(Key::Tab);
         page.press(Key::Enter);
         assert!(page.rows().iter().all(|row| !row.bar));
-        assert_eq!(page.bookmarks.count(), 2);
+        assert_eq!(page.bookmarks.borrow().count(), 2);
     }
 
     #[test]
@@ -1272,7 +1316,7 @@ mod tests {
             assert!(!page.stops().contains(&Stop::Undo), "{name}");
         }
         // The refusals of import and of export say why in the same line.
-        let mut unreadable = Page::new(page().bookmarks, Some("it is damaged".to_owned()));
+        let mut unreadable = Page::over(page().bookmarks, Some("it is damaged".to_owned()));
         choose(&mut unreadable, Stop::Delete(vec![0]));
         unreadable.click(Stop::Import);
         assert_eq!(unreadable.line.as_deref(), Some(words::CANNOT_IMPORT));

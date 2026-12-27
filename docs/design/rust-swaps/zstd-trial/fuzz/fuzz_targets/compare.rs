@@ -12,7 +12,7 @@
 use std::sync::LazyLock;
 
 use libfuzzer_sys::fuzz_target;
-use zstd_trial::{Decoder, Verdict, compare};
+use zstd_trial::{Decoder, Outcome, Verdict, compare, decode};
 
 static CANDIDATE: LazyLock<Decoder> = LazyLock::new(|| {
     let name = std::env::var("TRIAL_DECODER").expect("TRIAL_DECODER");
@@ -24,8 +24,15 @@ fuzz_target!(|input: &[u8]| {
     // A refusal of what the C library takes is no find: the library lets through some frames that the format
     // forbids. `zstd-trial why` counts them.
     let verdict = compare(*CANDIDATE, input, piece);
+    // The C library may refuse in pieces what it takes in one piece (an empty frame that ends in a block
+    // of no bytes, for one). Taking such a frame is no find.
+    let taken_whole_by_c = verdict == Verdict::TakesMore &&
+        matches!(
+            decode(Decoder::C, input, input.len().max(1), 16 << 20),
+            Outcome::Frame(..)
+        );
     assert!(
-        matches!(verdict, Verdict::Same | Verdict::TakesLess),
+        taken_whole_by_c || matches!(verdict, Verdict::Same | Verdict::TakesLess),
         "{verdict:?}"
     );
 });

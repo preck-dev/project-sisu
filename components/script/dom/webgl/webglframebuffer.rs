@@ -4,6 +4,7 @@
 
 // https://www.khronos.org/registry/webgl/specs/latest/1.0/webgl.idl
 use std::cell::Cell;
+use std::rc::Rc;
 
 use dom_struct::dom_struct;
 #[cfg(feature = "webxr")]
@@ -11,7 +12,6 @@ use euclid::Size2D;
 use js::context::JSContext;
 use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::reflect_dom_object;
-use script_bindings::weakref::WeakRef;
 use servo_canvas_traits::webgl::{
     TexComponentType, TexFormat, WebGLCommand, WebGLError, WebGLFramebufferBindingRequest,
     WebGLFramebufferId, WebGLResult, WebGLVersion, webgl_channel,
@@ -27,6 +27,7 @@ use crate::dom::bindings::root::MutNullableDom;
 use crate::dom::bindings::root::{Dom, DomRoot};
 use crate::dom::webgl::validations::types::TexImageTarget;
 use crate::dom::webgl::webglobject::WebGLObject;
+use crate::dom::webgl::webglobjectsender::WebGLObjectSender;
 use crate::dom::webgl::webglrenderbuffer::WebGLRenderbuffer;
 use crate::dom::webgl::webglrenderingcontext::{Operation, WebGLRenderingContext};
 use crate::dom::webgl::webgltexture::{ImageInfo, WebGLTexture};
@@ -132,19 +133,17 @@ struct DroppableWebGLFramebuffer {
     #[no_trace]
     id: WebGLFramebufferId,
     is_deleted: Cell<bool>,
-    context: WeakRef<WebGLRenderingContext>,
+    #[no_trace]
+    #[ignore_malloc_size_of = "Shared by the objects of the context"]
+    sender: Rc<WebGLObjectSender>,
 }
 
 impl DroppableWebGLFramebuffer {
-    fn new(
-        id: WebGLFramebufferId,
-        is_deleted: Cell<bool>,
-        context: WeakRef<WebGLRenderingContext>,
-    ) -> Self {
+    fn new(id: WebGLFramebufferId, is_deleted: Cell<bool>, sender: Rc<WebGLObjectSender>) -> Self {
         Self {
             id,
             is_deleted,
-            context,
+            sender,
         }
     }
 }
@@ -164,13 +163,10 @@ impl DroppableWebGLFramebuffer {
     pub(crate) fn delete(&self, operation_fallibility: Operation) {
         if !self.is_deleted() {
             self.set_deleted(true);
-            if let Some(context) = self.context.root() {
-                let cmd = WebGLCommand::DeleteFramebuffer(self.id());
-                match operation_fallibility {
-                    Operation::Fallible => context.send_command_ignored(cmd),
-                    Operation::Infallible => context.send_command(cmd),
-                }
-            }
+            self.sender.send(
+                WebGLCommand::DeleteFramebuffer(self.id()),
+                operation_fallibility,
+            );
         }
     }
 }
@@ -220,7 +216,11 @@ impl WebGLFramebuffer {
             color_draw_buffers: DomRefCell::new(vec![constants::COLOR_ATTACHMENT0]),
             #[cfg(feature = "webxr")]
             xr_session: Default::default(),
-            droppable: DroppableWebGLFramebuffer::new(id, Cell::new(false), WeakRef::new(context)),
+            droppable: DroppableWebGLFramebuffer::new(
+                id,
+                Cell::new(false),
+                context.object_sender(),
+            ),
         }
     }
 
@@ -230,7 +230,7 @@ impl WebGLFramebuffer {
     ) -> Option<DomRoot<Self>> {
         let (sender, receiver) = webgl_channel().unwrap();
         context.send_command(WebGLCommand::CreateFramebuffer(sender));
-        let id = receiver.recv().unwrap()?;
+        let id = context.answer(receiver).flatten()?;
         let framebuffer = WebGLFramebuffer::new(cx, context, id);
         Some(framebuffer)
     }

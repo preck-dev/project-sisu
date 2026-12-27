@@ -20,6 +20,7 @@ pub mod legal;
 pub mod location;
 pub mod menu;
 pub mod permission;
+pub mod private;
 pub mod settings;
 pub mod sidebar;
 
@@ -55,6 +56,7 @@ pub const OPEN_DOWNLOADS: &str = "Downloads";
 // the button at the end of the row of tabs.
 pub const NEW_TAB_COMMAND: &str = "Open a new tab";
 pub const CLOSE_TAB_COMMAND: &str = "Close the tab";
+pub const CLOSE_WINDOW_COMMAND: &str = "Close the window";
 pub const NEXT_TAB_COMMAND: &str = "Go to the next tab";
 pub const PREVIOUS_TAB_COMMAND: &str = "Go to the previous tab";
 pub const REOPEN_TAB_COMMAND: &str = "Reopen the last closed tab";
@@ -151,6 +153,10 @@ pub const DRAWING_STOPPED: &str =
 /// The same, where the next start opens the pages of the tabs again (issue #1032).
 pub const DRAWING_STOPPED_TABS_KEPT: &str = "Pages can no longer be drawn. Close the window and start the browser again: your tabs with web pages will open again.";
 
+/// Stands over the page's corner once, when a graphics card that drew the pages is lost and
+/// the processor has taken over (issue #1416).
+pub const PAGES_BY_PROCESSOR: &str =
+    "The graphics card stopped working. Pages are now drawn by the processor, which may be slower.";
 /// What the window says once the engine draws no more.
 pub fn drawing_stopped(tabs_come_back: bool) -> &'static str {
     if tabs_come_back {

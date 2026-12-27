@@ -6,11 +6,13 @@
 
 use std::cell::Cell;
 use std::cmp;
+use std::rc::Rc;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
 use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::{DomObject as _, reflect_dom_object};
+#[cfg(feature = "webxr")]
 use script_bindings::weakref::WeakRef;
 use servo_canvas_traits::webgl::{
     TexDataType, TexFormat, TexParameter, TexParameterBool, TexParameterInt, WebGLCommand,
@@ -25,8 +27,8 @@ use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::webgl::validations::types::TexImageTarget;
 use crate::dom::webgl::webglframebuffer::WebGLFramebuffer;
 use crate::dom::webgl::webglobject::WebGLObject;
+use crate::dom::webgl::webglobjectsender::WebGLObjectSender;
 use crate::dom::webgl::webglrenderingcontext::{Operation, WebGLRenderingContext};
-use crate::dom::webglrenderingcontext::capture_webgl_backtrace;
 #[cfg(feature = "webxr")]
 use crate::dom::xrsession::XRSession;
 
@@ -52,7 +54,9 @@ const MAX_FACE_COUNT: usize = 6;
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 #[derive(JSTraceable, MallocSizeOf)]
 struct DroppableWebGLTexture {
-    context: WeakRef<WebGLRenderingContext>,
+    #[no_trace]
+    #[ignore_malloc_size_of = "Shared by the objects of the context"]
+    sender: Rc<WebGLObjectSender>,
     #[no_trace]
     id: WebGLTextureId,
     is_deleted: Cell<bool>,
@@ -60,15 +64,6 @@ struct DroppableWebGLTexture {
 }
 
 impl DroppableWebGLTexture {
-    fn send_with_fallibility(&self, command: WebGLCommand, fallibility: Operation) {
-        if let Some(root) = self.context.root() {
-            let result = root.sender().send(command, capture_webgl_backtrace());
-            if matches!(fallibility, Operation::Infallible) {
-                result.expect("Operation failed");
-            }
-        }
-    }
-
     fn delete(&self, operation_fallibility: Operation) {
         if !self.is_deleted.get() {
             self.is_deleted.set(true);
@@ -79,7 +74,8 @@ impl DroppableWebGLTexture {
                 return;
             }
 
-            self.send_with_fallibility(WebGLCommand::DeleteTexture(self.id), operation_fallibility);
+            self.sender
+                .send(WebGLCommand::DeleteTexture(self.id), operation_fallibility);
         }
     }
 }
@@ -128,7 +124,7 @@ impl WebGLTexture {
             image_info_array: DomRefCell::new([None; MAX_LEVEL_COUNT * MAX_FACE_COUNT]),
             attached_framebuffer: Default::default(),
             droppable: DroppableWebGLTexture {
-                context: WeakRef::new(context),
+                sender: context.object_sender(),
                 id,
                 is_deleted: Cell::new(false),
                 #[cfg(feature = "webxr")]
@@ -147,9 +143,9 @@ impl WebGLTexture {
     ) -> Option<DomRoot<Self>> {
         let (sender, receiver) = webgl_channel().unwrap();
         context.send_command(WebGLCommand::CreateTexture(sender));
-        receiver
-            .recv()
-            .unwrap()
+        context
+            .answer(receiver)
+            .flatten()
             .map(|id| WebGLTexture::new(cx, context, id))
     }
 

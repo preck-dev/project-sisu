@@ -311,6 +311,9 @@ pub struct Preferences {
     pub dom_transient_activation_duration_ms: i64,
     // feature: Web Animations | #36950 | Web/API/Web_Animations_API
     pub dom_web_animations_enabled: bool,
+    /// `WebAssembly` on a build that runs script on Boa. Off: a compile is held to an estimate
+    /// only (issue 1990). SpiderMonkey's `WebAssembly` is `js_wasm_enabled`.
+    pub dom_webassembly_boa_enabled: bool,
     /// Enable WebGL2 APIs.
     // feature: WebGL2 | #41394 | Web/API/WebGL2RenderingContext
     pub dom_webgl2_enabled: bool,
@@ -388,6 +391,11 @@ pub struct Preferences {
     pub js_mem_gc_zeal_level: u64,
     pub js_mem_max: i64,
     pub js_native_regex_enabled: bool,
+    /// How many runtimes of a process are left, with their `JSContext` and all that is in it,
+    /// when a thread ends by a panic, instead of destroyed (SpiderMonkey only). Later ones are
+    /// destroyed. A dedicated worker that panics takes a place for itself and one for each
+    /// runtime above it (its page's, and the workers' between) that is not left already.
+    pub js_panicked_runtimes_left_max: u64,
     pub js_offthread_compilation_enabled: bool,
     pub js_timers_minimum_duration: u64,
     pub js_wasm_baseline_enabled: bool,
@@ -509,6 +517,11 @@ pub struct Preferences {
     /// `session_history_max_length` steps in the past will be discarded. Navigating forward
     /// or backward to that entry will cause the entire page to be reloaded.
     pub session_history_max_length: i64,
+    /// The number of left pages that the histories of all `WebView`s together keep alive. Beyond
+    /// it, the one that was left longest ago is discarded, and loaded again if it is gone back to.
+    /// 8 is what stays inside the memory limit of the process split with ten tabs
+    /// (`docs/measurements/process-split.md`): a page kept there costs about 17 MiB.
+    pub session_history_max_kept_pages: i64,
     /// The background color of shell's viewport. This will be used by OpenGL's `glClearColor`.
     pub shell_background_color_rgba: [f64; 4],
     pub webgl_testing_context_creation_error: bool,
@@ -616,6 +629,7 @@ impl Preferences {
                 cfg!(target_env = "ohos"),
             dom_transient_activation_duration_ms: 5000,
             dom_web_animations_enabled: false,
+            dom_webassembly_boa_enabled: false,
             dom_webgl2_enabled: false,
             dom_webgpu_enabled: false,
             dom_webgpu_wgpu_backend: String::new(),
@@ -680,6 +694,7 @@ impl Preferences {
             js_mem_gc_zeal_level: 0,
             js_mem_max: -1,
             js_native_regex_enabled: true,
+            js_panicked_runtimes_left_max: 8,
             js_offthread_compilation_enabled: true,
             js_timers_minimum_duration: 1000,
             js_wasm_baseline_enabled: true,
@@ -730,6 +745,7 @@ impl Preferences {
             network_max_content_length: 5 * 1024 * 1024,
             perf_thread_boost_enabled: true,
             session_history_max_length: 20,
+            session_history_max_kept_pages: 8,
             shell_background_color_rgba: [1.0, 1.0, 1.0, 1.0],
             log_filter: String::new(),
             thread_pool_workers_max: 4,

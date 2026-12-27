@@ -138,6 +138,13 @@ fn check_50_a_page_that_has_closed_and_still_asks_the_window_does_not_end_its_pr
             assert!(counts(&asked), "{asked:?} of another process's page");
         }
     }
+    // A window that the process never held a page of (#1489).
+    let never_held = WebViewId::new(PainterId::from(IdNamespace(3)));
+    for (_, page) in closed {
+        for asked in named(never_held, page) {
+            assert!(counts(&asked), "{asked:?} for a window of another process");
+        }
+    }
     for asked in named(frame_webview, never_a_page) {
         assert!(
             counts(&asked),

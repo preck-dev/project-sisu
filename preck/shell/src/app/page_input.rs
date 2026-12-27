@@ -46,13 +46,15 @@ impl App {
             self.tabs_said = None;
         }
         let tab = self.tabs.active();
+        let loaded = self.loaded.borrow();
         let owner = Owner {
-            profile: &self.loaded.profile,
+            profile: &loaded.profile,
             // Escape puts the address back when the field was edited or a message is shown.
             escape_has_work: tab.address_edited || tab.notice.is_some(),
         };
-        let Decision::Deliver { event, activation } = self.page_keys.decide(event, &owner, on_page)
-        else {
+        let decision = self.page_keys.decide(event, &owner, on_page);
+        drop(loaded);
+        let Decision::Deliver { event, activation } = decision else {
             return;
         };
         // A press of Escape while a page loads stops the load, if the page leaves the key alone.

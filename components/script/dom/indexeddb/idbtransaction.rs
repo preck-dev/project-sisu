@@ -42,7 +42,6 @@ use crate::dom::eventtarget::EventTarget;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::indexeddb::idbdatabase::IDBDatabase;
 use crate::dom::indexeddb::idbobjectstore::{IDBObjectStore, IDBObjectStoreAbortState};
-use crate::dom::indexeddb::idbrequest::IDBRequest;
 use crate::dom::indexeddb::key::map_backend_error_to_dom_error;
 
 #[dom_struct]
@@ -55,8 +54,6 @@ pub struct IDBTransaction {
     error: MutNullableDom<DOMException>,
 
     store_handles: DomRefCell<HashMap<String, Dom<IDBObjectStore>>>,
-    // https://www.w3.org/TR/IndexedDB-3/#transaction-request-list
-    requests: DomRefCell<Vec<Dom<IDBRequest>>>,
     // https://www.w3.org/TR/IndexedDB-3/#transaction-active-flag
     active: Cell<bool>,
     // https://www.w3.org/TR/IndexedDB-3/#transaction-finish
@@ -76,7 +73,7 @@ pub struct IDBTransaction {
     registered_in_global: Cell<bool>,
     // Tracks how many IDBRequest instances are still pending for this
     // transaction. The value is incremented when a request is added to the
-    // transaction’s request list and decremented once the request has
+    // transaction and decremented once the request has
     // finished.
     pending_request_count: Cell<usize>,
     next_request_id: Cell<u64>,
@@ -106,7 +103,6 @@ impl IDBTransaction {
             error: Default::default(),
 
             store_handles: Default::default(),
-            requests: Default::default(),
             active: Cell::new(true),
             finished: Cell::new(false),
             abort_initiated: Cell::new(false),
@@ -455,8 +451,12 @@ impl IDBTransaction {
         }
     }
 
-    pub fn add_request(&self, request: &IDBRequest) {
-        self.requests.borrow_mut().push(Dom::from_ref(request));
+    /// <https://www.w3.org/TR/IndexedDB-3/#transaction-request-list>
+    ///
+    /// The list itself is not kept, only its length: a pending request is rooted by the listener
+    /// for its answer, and a finished one, with the value that it read, goes when script lets go
+    /// of it, also while the transaction lives.
+    pub fn add_request(&self) {
         // Increase the number of outstanding requests so that we can detect when
         // the transaction is allowed to finish.
         self.pending_request_count

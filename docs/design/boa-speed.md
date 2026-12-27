@@ -15,7 +15,8 @@
 - **The benchmark is frozen:** the scripts of the 99 heaviest of the 190 sites that were recorded on 23 December 2026. One command runs it (section 1). A first visit to all of them takes 306.4 s of processor time, so the goal is 3.1 s. (Steps 1 and 2 were measured on a first recording, which is lost; section 2.)
 - **Now: 5.2 times on a first visit, 5.1 on a later one and 2.7 on hot loops, all measured on 24 December 2026.** So 19, 20 and 38 times are missing. That is the fork with everything that was finished that day, built with the settings of the release. **The browser has all of it since that evening:** its pinned Boa parses functions at their first call and has `lean-calls` (pull request 1228), `plain-get` and `plain-add` (pull request 1299). Each of the last two saves about 1% of the instructions of nine of the 99 sites. The browser itself was not measured. **The figures are with the allocator jemalloc, which the published browser does not have** (section 1, "The allocator").
 - **Step 3, a function is checked and parsed only when it is called, brought 1.85 times** on top of the first two (section 8). The check of all scripts of the recording takes a tenth of the time that the parser needs for them.
-- **Parsing a script, with its check, is 27% of a first visit in that build**, and was 56% in the baseline of the same run. The rest is compiling and running, with what is parsed at a first call in it. So the next steps are the build settings and the interpreter (steps 4 and 5 of the plan). Both are begun: section 5 has what the build settings, the collector and cheaper calls gave, and a newer profile in which running is a little over half.
+- **Parsing a script, with its check, is 27% of a first visit in that build**, and was 56% in the baseline of the same run. The rest is compiling and running, with what is parsed at a first call in it. So the next steps were the build settings and the interpreter (steps 4 and 5 of the plan). Both are begun: section 5 has what the build settings, the collector and cheaper calls gave, and a newer profile in which running is a little over half.
+- **The graphics card does not help** (section 9): about 4% of the work of the scripts, by our count, could be made to suit it, and the way there and back takes about as long as such a loop does as compiled code on the processor.
 - **No known way reaches 100 times on a first visit, nor do all of them together** (section 4). Even with parsing and compiling at zero, the running part alone (29% of what was left after step 1, about 50 s on the first recording) is 15 times too slow for the goal. Section 7 holds what goes round these limits, with the experiments that proved or killed each.
 
 ## 1. The benchmark
@@ -460,16 +461,60 @@ The same on Linux, on a 32-processor machine that other jobs shared (load 16 to 
 
 Within each of the five runs fat with one unit was 1.09 to 1.15 times on a first visit and 1.12 to 1.15 on a later one, and with a profile 1.31 to 1.34 and 1.29 to 1.37. The hot loops vary too much to rank the settings (fat with one unit 1.05 to 1.39; with a profile one run was slower than base, 0.68).
 
-#### The profile: a proposal, not built
+#### The build with a recorded profile
 
-A profile (profile-guided optimisation) is what brings the larger part: about 1.25 times on pages with Boa, against 1.04 without it (with step 3 on: 1.33 against 1.13).
+25 December 2026, Boa at the fork's `6ae16017`, Rust 1.99.1. The tool is [`etc/pgo/build.py`](../../etc/pgo/build.py). It builds the program twice: the first program counts how often each piece of it runs while it opens the training pages, and the compiler gets these counts for the second.
 
-- **What it is trained on:** public JavaScript libraries, each pinned by version and SHA-256, and one script of our own that uses them and the language. In the measurement these were jQuery, lodash, Moment, React, React DOM's server renderer, Vue, D3 and three.js, and the training took 17 seconds. It gave as much on pages as a profile from the scripts of 73 recorded sites outside the benchmark (1.26 and 1.24). So no script of a site is needed, and nothing private enters a release.
-- **In the release workflow:** build with `-Cprofile-generate`, run the training, merge with `llvm-profdata` (the `llvm-tools` component of the pinned toolchain), build again with `-Cprofile-use`. The training must run in the program that ships, or one that compiles the engine's crates in the same way, or the profile may not fit them. That is not tried: the measurement trained `preck-js-measure`.
-- **How it stays up to date:** it is made new in every release build, from the source that is built. No profile is checked in. A library is moved to a newer version like any pinned download, in a pull request.
-- **Repeatable:** the inputs are pinned, but two training runs need not count exactly the same. So the release attaches the merged profile (6.5 MB for `preck-js-measure`) beside the zip; with the same commit, toolchain and profile the second build can be made again. Whether the program then comes out byte for byte the same is not checked, as it is not for today's build.
-- **What it costs:** two builds in place of one, so the job's time limit goes up. Measured once for `preck-shell` with SpiderMonkey on Windows, on a runner like the release build's (4 processors, 16 GB), with fat link-time optimisation and one unit: the instrumented build took 3,407 s and committed 21.5 GB of memory at its peak (more than the runner has as RAM; it finished), the build with the profile 2,240 s and 14.7 GB, against 2,301 s for one build without. Together that is about 94 minutes of building, and the zip's job has a limit of 150. The profile file was 81 MB (it came from the window's self check, so it says what a profile costs and not what it gains).
-- **When:** with the switch to Boa as the shipped engine. Before that it would train Boa code that people do not get.
+**The gain is 1.22 times on pages, not 1.3.** The 1.33 of the table above is against Cargo's own release build. The release has had fat link-time optimisation and one codegen unit since then, which are 1.13 of it, so 1.18 was left for the profile. Measured again on all 99 sites and the hot loops, Linux, five runs in turns, against the settings of the release ([`step4-profile-own.tsv`](../measurements/boa-speed/step4-profile-own.tsv)). "Ours" is the profile of our own training, which holds none of the 99 sites; "sites" is one from recorded sites outside the 99:
+
+| Measure | Without, processor ms | Ours | Sites | Ours, times less | In each run | Sites, times less | In each run |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| First visit | 55,902 | 45,765 | 47,495 | **1.22** | 1.20 to 1.23 | 1.18 | 1.17 to 1.18 |
+| Later visit | 55,757 | 45,435 | 47,152 | **1.23** | 1.22 to 1.24 | 1.18 | 1.16 to 1.18 |
+| Hot loops | 2,220 | 1,822 | 1,979 | 1.22 | 1.04 to 1.41, so not a result | 1.12 | 1.03 to 1.24, so not a result |
+
+With ours, half of the sites gain 1.20 times or more on a first visit; the ends are 1.08 and 1.41. So our own pages and nine public files train Boa at least as well as other people's sites do, and nothing of a site is needed. The profile from the sites is for comparison only: it comes from other people's scripts, so it is not in the repository and enters no release.
+
+**The size of the gain depends on the machine.** On another machine the profile from the sites gave 1.15 on a first visit and 1.14 on a later one, 1.14 to 1.16 in each of five runs ([`step4-profile-sites.tsv`](../measurements/boa-speed/step4-profile-sites.tsv)). Ours was not measured there.
+
+**Boa alone gains 1.13 times on Windows, on public packages.** Measured with `preck-js-measure` on one of GitHub's machines with Windows, with Boa at the fork's `be74f4bb` and the system's heap: 14 packages that the training does not have (TypeScript, Babel, ECharts and others), eleven runs in turns ([`step4-profile-windows-boa.tsv`](../measurements/boa-speed/step4-profile-windows-boa.tsv)). This is the time on the clock to parse and run each script, as the sum of the medians: 2.30 s without and 2.04 s with our profile, 1.12 to 1.14 times less in each run. TypeScript is 60% of the sum; single packages gain 1.07 to 1.18. The processor time of the whole program, with its start, is 1.06 to 1.11 times less in each run. The 99 sites were not measured on Windows.
+
+**The window that people have today gains 1.06 to 1.10 times on pages, on Windows, with SpiderMonkey.** It was measured twice, with two trainings on two machines. The first time: six pages of Rust's documentation, which the training does not have, and an empty one, each opened until it is drawn; processor time of the whole program, seven runs in turns on a runner like the release build's ([`step4-profile-window.tsv`](../measurements/boa-speed/step4-profile-window.tsv)). The sum is 1.10 times less, 1.08 to 1.14 in each of the seven runs:
+
+| Page | Without, processor s | With, processor s | Times less |
+| --- | ---: | ---: | ---: |
+| book/print.html | 19.44 | 17.22 | 1.13 |
+| reference/print.html | 18.19 | 16.50 | 1.10 |
+| std/simd/struct.Simd.html | 6.03 | 5.50 | 1.10 |
+| std/primitive.slice.html | 3.86 | 3.61 | 1.07 |
+| nomicon/print.html | 3.39 | 3.22 | 1.05 |
+| std/iter/trait.Iterator.html | 2.95 | 2.89 | 1.02 |
+| empty | 0.47 | 0.41 | not a result: one step of the clock is 0.016 s and the runs overlap |
+
+The program is smaller, too: 157.1 MB in place of 179.9 MB. The rule set before the measurement was: the release build gets the profile if the sum is at least 1.05 times less and is less in every run. On that measurement it does ([Releases](../checks/releases.md#releases)). Only Rust code gains: SpiderMonkey is C++ and is not counted. **Not measured:** a window drawn by a real graphics card, pages over HTTPS, and the whole browser on Boa, on either system: the first figures came from a spoiled profile and do not count, and the run that was to replace them on Linux was ended by its machine during the build. In the training behind this table the window left the animated pages early: `changes.html` had drawn 14 of its 120 frames, because a run for a picture ends ten pictures after the load. After this measurement the training was mended and widened (all frames, scrolling, HTTP, pictures, `wgpu`), because what it does not run the compiler takes for rare.
+
+**The second time, with the training that a release uses, the same seven pages gain 1.06 times.** The trial ran the release build's own step on Windows, with the profile and without, and then five runs in turns ([`step4-profile-trial.tsv`](../measurements/boa-speed/step4-profile-trial.tsv)). The pages need 39.9 s without and 37.7 s with the profile, 1.05 to 1.12 times less in each run; single pages gain 1.01 to 1.10 (the empty one is again not a result). That is just over the rule. Why it is less than 1.10 is not known: the machine was another one, which needed a quarter less time for the same pages, and the training had changed. Both programs passed the window's own check, drawn by the processor and by `wgpu`.
+
+**Scrolling gets smoother where the processor draws.** `--check-smooth` scrolls for ten seconds, opens tabs and opens the menu, so a faster program shows more pictures in the same time ([`step4-profile-scrolling.tsv`](../measurements/boa-speed/step4-profile-scrolling.tsv), medians of five runs while scrolling):
+
+| Page, drawn by | Pictures a second, without | With | Times more | In each run | Processor time of the whole run, times less |
+| --- | ---: | ---: | ---: | --- | ---: |
+| std/primitive.slice.html, the processor | 29.1 | 34.2 | **1.18** | 1.11 to 1.21 | 1.02 |
+| book/print.html, the processor | 15.8 | 17.8 | **1.13** | 1.12 to 1.16 | 1.05 |
+| std/primitive.slice.html, `wgpu` | 3.3 | 3.3 | 1.00 | 0.94 to 1.03 | 1.04, but 0.93 to 1.08 in each run |
+| book/print.html, `wgpu` | 3.2 | 3.1 | 0.97 | 0.89 to 1.17 | 0.98, but 0.92 to 1.06 in each run |
+
+With `wgpu` there is no gain and no clear loss. The machine has no graphics card, so Windows' stand-in for one did the drawing. This says nothing about a real card.
+
+**One check that was set for the trial is not met.** It asked for 1.05 in the sum of everything that the trial measured. That sum, scrolling included, is 1.01 times less, and in one of the five runs the program with the profile needed more. 88% of it are the scrolling runs, which last a fixed time, so more pictures use up what each one saves, and most of that is the runs with the stand-in. The sum is therefore a poor measure of the gain, but that was seen only after the figures were there. The release keeps the profile because of the pages and of scrolling drawn by the processor.
+
+- **What is recorded:** seven pages of our own in `etc/pgo/pages/` (boxes, text, painting, pictures, changes to a page, scrolling, and a script of 17 parts), and nine files of eight public libraries, which `libraries.tsv` pins by version and SHA-256. They are fetched when a profile is recorded. Two of the pages are opened over HTTP as well. Three pages work in animation frames (changes, painting, scrolling): the window stays on each of them for more than ten seconds, the page tells `build.py` when its last frame is done, and the build stops if it has not. The window also scrolls a page and runs its own check, drawn once by the processor and once by `wgpu`. No script of a site is used, and nobody's library is in the repository.
+- **Where the profile is kept, and how old it may get:** it is recorded new in every release build, from the source that is built, so it has no age. It is not checked in (90.6 MB for the window). The release holds it beside the zip.
+- **Repeatable only with the kept file:** two recordings of the same program did not give the same bytes. `build.py --profile FILE` builds with a kept file and records nothing. It needs the same `--work` as the recording, because that path is one of the compiler's flags. Tried once for the window on Windows: of 158 million bytes 8 differed. Which ones was not looked at. That build linked the whole program again but compiled only `preck-shell` new and took the other crates from the build before, so a build from nothing is not tried.
+- **What the build takes longer:** for the window on Windows, on a runner like the release build's, 3,247 s without a profile, and 4,297 s for the counting build and 2,760 s for the second with one: 63 minutes more, 2.2 times as long. In the trial, 1,929 s without, and 3,315 s, 106 s of training and 1,613 s with one: 52 minutes more. servoshell on Boa, on Linux with 8 jobs: 1,958 s without, and 2,683 s for the counting build alone.
+- **An ordinary check does not get slower:** nothing calls the tool but a person and the release build. No profile is in `Cargo.toml` or in `mach`.
+
+**A trap, which cost the first measurement.** With our first training the 99 sites gained only 1.04 to 1.07 times. The counting build had written a random number of 15 digits as the count of one place, the remainder of two BigInts. That was more than 99.99% of all counts, so the compiler took the rest of Boa for code that hardly runs. The training no longer takes such a remainder, and `build.py` stops when one place holds more than half of all counts. In the sound profiles that was 2 to 3% for Boa on Linux, 11% for Boa on Windows, and 20% for the window, where the processor filled rectangles pixel by pixel. After that our profile and the one from the sites overlap by 61%, before by 0.001%.
 
 ### Step 5, the collector: it starts later and grows further
 
@@ -802,8 +847,95 @@ Measured on 24 December 2026: all 99 sites and the hot loops, three runs, the th
 - **In instructions, which the load of the machine does not change:** 1,805,451 million for the baseline, 578,735 million after steps 1 to 3 and 364,096 million now, on a first visit to all 99 sites, one counted run each. That is 3.1 and 5.0 times fewer.
 - The files are `distance-20261224.tsv` and, for the instructions, `distance-20261224-counted.tsv`: `before`, `late` and `now` are the three builds.
 
+### Real pages in the browser, 26 December 2026
+
+The benchmark runs scripts without a page. This looks at the page: where does the processor time of the script threads go on target sites, while they load and while somebody uses them?
+
+**How.** `servoshell`, release build of `dev` at `9874f6cf38`, once with each engine, without a window, content processes on. 16 sites: ten that worked (1, 7, 10, 13, 17, 31, 41, 42, 43, 50), and the seven where Boa was usable more than a second later than SpiderMonkey in the second run of [the 50 sites](../measurements/boa-sites.md) (12, 13, 21, 23, 26, 40, 44). Each is loaded and then used for about a minute: scrolling, a menu, typing into the search field. `pages/pages.py` drives it, `pages/sampler.py` takes a sample of the stack 199 times for each second of processor time, `pages/report.py` adds up. **One visit with each engine**, on a machine that did other work, and the pages differ from visit to visit: read the large differences only. **The machine:** AMD Ryzen 7 5800X (8 cores, 16 threads), Debian 13, Linux 7.0.14. The recorded calls of `indexOf`, the loops over pixels below and the rounds for `further-prototypes` ("Tried and not merged") ran on the same one. Positions 17 and 41 show little more than a notice. Position 26 stopped answering on Boa during the use, so its use is cut short.
+
+Seconds of processor time of the script threads, all 16 sites:
+
+| Kind of work | Load, Boa | Load, SpiderMonkey | Use, Boa | Use, SpiderMonkey |
+| --- | ---: | ---: | ---: | ---: |
+| JavaScript, with parsing, collector and bindings | 50.5 | 20.1 | 155.6 | 25.7 |
+| Layout and style | 12.8 | 11.7 | 113.5 | 109.3 |
+| DOM, messages, HTML parser | 4.7 | 5.7 | 25.7 | 32.9 |
+| **All** | **68.0** | **37.5** | **295.3** | **167.8** |
+
+The parts of JavaScript on Boa, in seconds: in load the interpreter 29.7, collector 6.5, parser 5.7, scopes 3.1, the rest 5.5; in use the interpreter 117.7, collector 20.6, the rest 17.3. On SpiderMonkey the samples that fell in the engine without a name that says so are counted as JavaScript. The table by site is `pages-20261226.tsv`.
+
+The three largest things, with what mending each gives:
+
+1. **The search for a text in a text: 40 s, all on position 50.** The page makes about 515,000 calls of `indexOf`, and Boa compared the whole text searched for at every place. The page stood still for a minute. Mended in the fork (`text-search`, fork pull request 141): the recorded calls take 1.7 to 1.8 s, 42.4 to 43.1 s before.
+2. **Layout and painting lists, on both engines alike: 113 s of the use.** On most sites this is the largest part of the use. The two engines are alike in the sum (113.5 and 109.3 s) and not on each site: position 1 has 7.0 s on Boa and 0.4 s on SpiderMonkey, position 12 has 14.1 and 24.5 s. It has nothing to do with Boa, and is issue [#1925](https://github.com/preck-dev/project-sisu/issues/1925).
+3. **The interpreter and the collector on the sites where Boa is late: 12, 13, 23, 26, 40.** In the load of the seven sites JavaScript takes 40.0 s on Boa and 16.9 s on SpiderMonkey. (Position 40 is slower in its use only, 18.7 and 5.0 s; in its load JavaScript takes 2.2 s on Boa and 3.2 s on SpiderMonkey.) No single function stands out: the loop of the machine is the largest, at 15 % of the load on position 12. The collector takes 9 % of the load of all 16 sites and up to 15 % of the use (position 12), and it always goes over the whole heap. A collector that looks at new objects first is the next thing to weigh.
+
+#### Loops over pixels
+
+The slow WebGL conformance tests of issue #1893 stand in the interpreter, in loops over the bytes of a picture. [`pixels.js`](../measurements/boa-speed/pixels.js) has four such loops, beside the six kernels and apart from their total. In the browser, 512 x 512, three rounds in turn, milliseconds, lowest and highest:
+
+| Loop | Boa before | Boa with `typed-elements` | SpiderMonkey without compilers |
+| --- | ---: | ---: | ---: |
+| `check`: compare with a colour | 342 to 366 | 244 to 276 | 167 to 196 |
+| `grey` | 649 to 1,013 | 171 to 192 | 255 to 315 |
+| `blur` | 197 to 305 | 48 to 67 | 83 to 137 |
+| `histogram` | 1,435 to 1,532 | 218 to 275 | 285 to 457 |
+| all four | 2,623 to 3,187 | 699 to 800 | 841 to 1,076 |
+
+- **About 4 times as fast**, and the four together now take less than in SpiderMonkey's interpreter. The change is fork pull request 148, merged on 26 December 2026: elements are read and written within the loop of the machine, with the bounds checked at each access.
+- **SpiderMonkey with its compilers takes 12 to 17 ms.** No interpreter comes near that.
+- **The WebGL tests gain little.** Their loop is `check`: it calls `Math.abs` for each byte, and the call is most of it. `multisample-corruption` will still not end within its time.
+
+### Reads and writes of properties: two rules of the inline caches, not merged
+
+Issue 1983, 26 December 2026. On the seven sites where Boa is late, reads and writes of properties take 11 to 13% of the script time. **Two rules that mend the two largest causes of misses were written and measured. Neither shows a gain of 1% on the sites, so neither is merged.** The fork's branch `topic/property-costs` keeps both.
+
+**What the caches answer**, counted in the browser on positions 12, 13 and 23, one visit each, with the fork as it was before the rules. It is 65.5 million reads and writes of a named property (the `length` of an array or a text is not among them). The caches answer 89.5% of them (88.1, 94.4 and 83.9% on the three sites). The 6.9 million others, each counted once:
+
+| Why the cache has no answer | Millions | Positions 12, 13, 23 |
+| --- | ---: | --- |
+| the write adds a property | 2.48 | 1.97, 0.06, 0.45 |
+| the property is further up the prototypes than the first | 1.68 | 0.79, 0.49, 0.40 |
+| more than four shapes at one place | 1.45 | 0.57, 0.09, 0.78 |
+| an object that does not look names up by its shape (the browser's own, a proxy and others) | 0.60 | 0.05, 0.53, 0.03 |
+| a read of a name that no object of the chain has | 0.40 | 0.22, 0.07, 0.10 |
+| the first time at this place, or a new shape | 0.17 | 0.06, 0.03, 0.08 |
+| an object with a shape of its own (a dictionary) | 0.09 | 0.00, 0.00, 0.08 |
+| an accessor | 0.01 | 0.01, 0.00, 0.00 |
+
+**The two rules.** `further-prototypes`: an entry for a property up to eight prototypes up. `cached-additions`: an entry for a write that adds a property. Three builds, each with the ones before it: `before` is the fork at `14d84292`, `further` has the first rule (and the `length` of typed arrays, which is on the same branch), `after` has both. Counted again with `further`, the first rule mends its cause: on position 12 the reads that miss for a property further up fall from 3.0% of all reads to 0.3%.
+
+**Hot loops**, 30 runs of each in turns, milliseconds, median:
+
+| Loop | before | further | after |
+| --- | ---: | ---: | ---: |
+| `fib` | 114 | 106 | 114.5 |
+| `sieve` | 555 | 559.5 | 559.5 |
+| `objects` | 1,307.5 | 1,334 | **1,013** |
+| `arrays` | 692.5 | 657.5 | 682 |
+| `strings` | 226 | 242.5 | 235 |
+| `json` | 774.5 | 778 | 775.5 |
+| all six | 3,717 | 3,725.5 | 3,399 |
+
+**The scripts of the three sites** without a page, first visit, seven runs: 1,467, 1,464 and 1,470 ms of processor time, and 6,050, 6,066 and 6,086 million instructions (one counted run). No gain. Position 12 is nearly all of this sum; the recording of position 13 runs for less than a millisecond.
+
+**The three sites in the browser**, five rounds in turns, processor time of the script threads against `before` in the same round, median (smallest to largest):
+
+| | further | after |
+| --- | ---: | ---: |
+| until loaded | +0.3% (-1.8 to +35.4) | -1.9% (-6.0 to +4.1) |
+| the whole visit, loading and a minute of use | -3.4% (-7.1 to +7.0) | -3.0% (-8.0 to +6.8) |
+
+**The browser cannot tell 1% here: its visits differ by several percent**, so these rows neither show a gain nor rule out a small one. What decides is the scripts, which show none, and an estimate for the writes: `objects` makes 1.8 million additions and saves 295 ms, about 0.16 microseconds each. All 2.48 million additions that were counted would save 0.4 s. The 70 s of the script threads in the counted visits hold about 54 s of JavaScript, with the shares of another visit (`pages-20261226.tsv`, load and use: 74, 78 and 88% on positions 12, 13 and 23). So this is **about 0.75% of the script time of the three sites, and about 1.2% on position 12 alone** (0.32 s of 27 s), whose recorded scripts show no gain. It is an estimate and not a limit: it takes each addition to become a hit, but one hit may save more behind a longer chain of prototypes than the two of `objects`. No such estimate was made for the properties further up: no loop shows what one hit saves.
+
+With both rules Boa's unit tests passed, Test262 passed the same 45,158 tests before and after, and the collector's stress mode (a collection at every allocation) found nothing in the tests of `preck-js` with the first form of the second rule. The final form, which also adds where a writable property of that name stands further up, did not have that run: it has only its own test with a collection at every allocation (`additions_under_a_collection_at_every_allocation`). Each of the second rule's checks that was taken out in turn made a test fail.
+
+The files are `properties-kernels.tsv`, `properties-scripts.tsv`, `properties-visits.tsv` and `properties-load.tsv`. The counts came from a build of the fork with counters, which is not kept.
+
 ### Tried and not merged
 
+- **`further-prototypes`: no gain that shows.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. It was measured on positions 12, 13 and 23, three rounds with the old and the new build in turn. The load took 71.6 s of the script threads before and 59.6 s after, 17 % less, and less in each round (23.5, 23.9 and 24.2 s before; 20.4, 18.8 and 20.5 s after); the interpreter's part went from 42.2 to 32.8 s. **But the new build had three changes**, `typed-elements` and a first form of `text-search` too, and this comparison cannot tell them apart. Visits differ much as well: position 13 took 4.5 to 8.2 s with the old build alone. The reads that no cache answers, which this change is about, went from 5.1 to 4.5 s, less than 1 % of the load; the estimate was a few percent. So a gain of its own is not shown, and not ruled out. **Measured alone since (the section before this one): no round showed more than 2% less until loaded, so the 17% were not this change's.** The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
+- **Less work in a call and a return: below 1 % on the sites.** The next section.
 - **`object-literal-walk`: 0.3% fewer instructions.** The check for `({ a = 1 })` goes through every function once more for each function around it. Stopping it at function bodies is right and small, and does not show on the three sites that were counted. The branch `topic/object-literal-walk` of the fork keeps it, for a page with deeper nesting.
 - **`simple-opcodes-2`: 0.3% fewer instructions.** `this`, texts of the source and elements of arrays, read within the loop of the machine like the other simple opcodes. They are among the most frequent opcodes that still go to a handler (68, 48 and 36 million on the nine sites), and the estimate was 5%. It was wrong: the handlers of these opcodes cost little, and the loop took over what they did (949 million instructions more in the loop, about 1,200 million fewer elsewhere). Position 173 gained 3.0%, position 175 lost 1.2%. The branch `topic/simple-opcodes-2` of the fork keeps it.
 - **The check on another thread (step 6): the load is about 5% shorter, the first paint is not.** The script came from the network, another thread checked its syntax, and the page's thread then parsed and ran it. Measured on 24 December 2026 on the clock, with 23 pages made from the recorded scripts with their `async` and `defer`, seven runs in turns. Each run's sum over the pages against the same run without it, median (smallest to largest):
@@ -818,6 +950,70 @@ Measured on 24 December 2026: all 99 sites and the hot loops, three runs, the th
 - **A shorter `realloc` in jemalloc: 1.2% fewer instructions on the 99 sites, dropped.** jemalloc's own takes 530 instructions for a small block, and vectors that grow call it 19 million times; a new block, a copy and a free take about 130. These counts come from profiles that are not in the repository. But the published browser does not have jemalloc (section 1), so nobody would have gained by it.
 - **mimalloc in place of jemalloc: not a result.** The first table had it 2 times faster than the C library's allocator. That was wrong: four of the ten sites had stopped early (why is not known: the first three scripts of one of them run to their end under the benchmark's cap on address space), and a program that stops early looks fast. Over the six sites that finished, it takes about 1.2 times less than the C library's allocator, which is what jemalloc brings there too. `bench.py` now leaves a site that one build does not finish out of every row and says so.
 
+### Calls and returns, step by step (issue 1961), 26 December 2026
+
+On the seven real sites where Boa is late, calls and returns took 8 % of the script time. This is what a call does, and what mending its two largest steps gave. The fork's `preck-0.22` at `c4a14b6d`; `preck-js-measure` built with the settings of the release, with jemalloc, under Callgrind on a shared Linux machine with 32 processors. The raw figures are in [`calls-1961.tsv`](../measurements/boa-speed/calls-1961.tsv).
+
+**What a call does.**
+
+1. The caller pushes `this`, the function and the arguments on the value stack.
+2. The interrupt flag, the depth of calls and the size of the value stack are checked.
+3. The frame is made: the code, the realm, the environments and the script of the function are taken (a count of references each), the frame is moved into the list of frames and its registers are pushed.
+4. `this` is bound: in sloppy code a missing one becomes the global object.
+5. Where a variable or `this` must outlive the call, its environment is made (the scope).
+6. The function reads its arguments into registers and runs.
+7. At the return the stack is cut back to where the call began, one value at a time, the result is pushed and the frame is dropped.
+
+A function of the engine (`Math.abs`) gets no frame of its own: its arguments are taken off the stack, its realm is entered, its name is noted for backtraces, and all of that is undone afterwards.
+
+**The two largest steps** of a script call are the frame and the arguments. Both were mended (branch `topic/leaner-calls` of the fork, `9f088a04`):
+
+- **Frame:** the functions that push the frame, drop it, return from it and make the call are compiled into their callers, so that less is moved and saved between them; the registers are pushed in one step.
+- **Arguments:** up to four are moved off the stack without a draining iterator. Only a function of the engine takes its arguments off; a script function reads them where the caller pushed them.
+- Beside them: a function of the engine in the caller's own realm no longer enters and leaves it, and `this` of sloppy code is read once.
+
+**Instructions for one call**, before → after. Each kernel is a loop of a million turns, less the empty loop, so "the rest" holds the machine's loop and the body too. The steps are told apart by Callgrind's count for each instruction and the chain of functions that the compiler put together there:
+
+| Step | `add(i, 1)` | `o.m(i)` | a call with an environment | `abs(i)` |
+| --- | ---: | ---: | ---: | ---: |
+| Checks (depth, value stack, interrupt) | 21 → 21 | 21 → 21 | 21 → 21 | 17 → 17 |
+| Scope (environments, names) | 26 → 26 | 42 → 42 | 582 → 592 | 0 |
+| `this` | 103 → 79 | 82 → 87 | 132 → 108 | 0 |
+| Values dropped at return (arguments and registers) | 110 → 110 | 101 → 101 | 88 → 88 | 0 |
+| Arguments and callee: pushed, read, taken off | 134 → 134 | 84 → 84 | 95 → 95 | 161 → 144 |
+| Frame: made, pushed, popped, dropped | 390 → 345 | 386 → 341 | 452 → 412 | 81 → 71 |
+| The wrapper of a function of the engine | 0 | 0 | 0 | 223 → 215 |
+| The rest | 479 → 479 | 873 → 873 | 543 → 543 | 168 → 168 |
+| All | 1,263 → 1,194 | 1,589 → 1,549 | 1,913 → 1,859 | 650 → 615 |
+
+The frame got 45 instructions cheaper in a plain call. The arguments of `abs(i)` got cheaper, those of a script call did not: their cost is that of the instructions that push and read them, and I see nothing to take out there without other bytecode. Of the 345 that are left in the frame of `add(i, 1)`, roughly 43 drop the frame's fields, 30 count references, 30 move the frame into the list and 25 push the registers; the other 217 are spread over the call and the return.
+
+| Instructions | Before | After | Less |
+| --- | ---: | ---: | ---: |
+| `new P(i)`, whole process, millions | 4,695 | 4,649 | 0.96% |
+| The six kernels of `kernels.js`, millions | 23,370 | 23,152 | 0.93% |
+| Recorded site at position 012, millions | 5,800 | 5,761 | 0.68% |
+| Position 021 | 5,399 | 5,369 | 0.56% |
+| Position 023 | 301.9 | 301.6 | 0.09% |
+
+On each of positions 021 and 023, two of the 15 scripts threw, in both builds; their instructions are counted like the others.
+
+The kernels, 30 runs of each build in turns, milliseconds on the clock, median (lowest to highest). The differences are inside the spread; in the total the new build was slower in 12 of the 30 pairs, faster in 17 and equal in one:
+
+| Kernel | Before | After |
+| --- | ---: | ---: |
+| `fib(27)` | 66 (65 to 70) | 65 (64 to 70) |
+| `sieve(2e6)` | 294 (290 to 310) | 294 (289 to 297) |
+| `objects(3e5)` | 657 (650 to 704) | 659 (648 to 684) |
+| `arrays(2e5)` | 356 (351 to 366) | 353 (350 to 427) |
+| `strings(4e4)` | 120 (116 to 127) | 122 (119 to 125) |
+| `json(2e4 x5)` | 417 (408 to 430) | 417 (407 to 427) |
+| All | 1,908 (1,899 to 1,990) | 1,907 (1,889 to 2,005) |
+
+**Not merged: every site gains less than 1 %.** So Test262, the fork's tests, the limit of depth and the stopping of a script were not run on the branch; `preck-0.22` and the pin are as they were. Position 012 makes about 331,000 calls of script functions and 649,000 of functions of the engine, position 021 about 368,000 and 316,000. For 1 %, another 18.5 and 23.5 million instructions would have to go: 19 and 34 for each call of either kind, or 56 and 64 if only the script calls got cheaper. That is not shown to be impossible. Position 023 makes too few calls to gain 1 % this way. The estimate of 2 to 4 % does not hold for these mends.
+
+Before the branch could be merged: a function of the engine that enters another realm and does not leave it is no longer put back, if its own realm is the caller's. And the inlining may make each nested call take more of the machine's stack, which the limit of depth would have to be measured against.
+
 ## 6. The plan
 
 In the order of expected gain for the work. An estimate is an estimate until its row is in section 5.
@@ -827,7 +1023,7 @@ In the order of expected gain for the work. An estimate is an estimate until its
 | 1 | The scope search, the copies of the tree, the lexer, one loop for operators | first, later | **done: 1.90 times** | section 5 |
 | 2 | `JSON.parse`, regular expressions, the search in a text | hot loops | **done: 2.1 to 2.8 times** | section 5 |
 | 3 | **A function that is not called is checked and not parsed.** No tree, no scope analysis, no bytecode until its first call | first, later | **done: 1.85 times** | sections 5 and 8 |
-| 4 | Build settings: link-time optimisation, one codegen unit, profile-guided | all three | 1.2 times on pages, 1.4 on hot loops | Measured on the ten heaviest with the C library's allocator, before step 1, three runs: link-time optimisation alone 1.10 and 1.13 times, with a profile 1.18 and 1.43. The profile came from 72 sites outside the benchmark. **The settings are done: 1.13 times on pages and 1.24 on hot loops with step 3 on, 1.04 and 1.34 without it** (section 5). The profile, about 1.3 on pages with step 3, is a proposal there |
+| 4 | Build settings: link-time optimisation, one codegen unit, profile-guided | all three | 1.2 times on pages, 1.4 on hot loops | Measured on the ten heaviest with the C library's allocator, before step 1, three runs: link-time optimisation alone 1.10 and 1.13 times, with a profile 1.18 and 1.43. The profile came from 72 sites outside the benchmark. **The settings are done: 1.13 times on pages and 1.24 on hot loops with step 3 on, 1.04 and 1.34 without it** (section 5). A recorded profile gives 1.22 times more on a first visit; `etc/pgo/build.py` makes such a build (section 5) |
 | 5 | Interpreter: cheaper calls (no environment for a function that needs none), a collector that starts later, names of the global object found once, inline caches for more kinds of access | hot loops, and the running part of pages | 2 to 4 times on `fib`, `sieve`, `objects` | SpiderMonkey's interpreter is 1.7 to 3.4 times faster on them without making machine code. Running is 29% of the list now and is most of it after step 3. **Partly done:** the collector, and calls and variables: with step 3, 2.46 times on eight heavy sites, 1.26 of it without step 3 (section 5) |
 | 6 | Parse and compile on other threads while the page downloads | first, on the clock | **tried with the check, not merged:** the load is about 5% shorter, the first paint is not (section 5, "Tried and not merged"). The check is 13.5% of a first visit's instructions, and only it can move | Boa's interner and strings belong to one thread. The checker of step 3 needs neither, so it is what can move first. A page only gains while it can do something else: 81% of the bytes of script on the 99 sites are in `async` and `defer` scripts, 14% in scripts that the parser waits for, and 5% in the page itself |
 | 7 | Compiled code kept between visits, per site, never from a private window | later | to be measured now that step 3 is done, which takes away much of what it would save | Needs a form of the bytecode that is read in place, a design, and the Senior's review of the cache on disk |
@@ -835,7 +1031,7 @@ In the order of expected gain for the work. An estimate is an estimate until its
 
 After step 3 the profile is taken again and the rest is put in order again.
 
-**Measured on 24 December 2026, with the settings of step 4, without its profile and with the finished part of step 5: 5.2 times on a first visit.** The estimate from before that measurement stays here for comparison.
+**Measured on 24 December 2026, with the settings of step 4, without its profile and with the finished part of step 5: 5.2 times on a first visit.** The estimate from before that measurement stays here for comparison. With the profile of step 4 it would be about 6.0 to 6.3 times, and about 16 to 17 times would be missing (5.2 times 1.15 to 1.22; the two were not measured together).
 
 **What is still missing after steps 4 and 5 (an estimate, nothing of it measured):** a first visit would be at about 5.5 to 7 times, so **about 14 to 18 times are missing, and no step that is known brings them.** The sum: 3.4 times after step 3; step 4 makes it 3.8 with its settings and 4.5 with the profile (measured with step 3 on); a little over half of what is left then is running (the 29% of section 3, of a sum that step 3 has nearly halved), and step 5 makes that half 2 to 4 times as fast. Steps 6 and 7 move work to other threads or to a later visit and do not change this figure.
 
@@ -1007,3 +1203,120 @@ The parser in this comparison is the one before step 1, because the tool is buil
 - *Memory:* the source is kept anyway; a function that is not called costs its place in it and no tree.
 
 **Size:** the checker in `boa_parser`; an entry that parses one function from the middle of a script; a kind of code block that is not compiled yet, and its first call. About 3,000 to 4,000 lines with tests, in three pull requests: the checker with its tests against the parser (nothing uses it), the late compile, and the switch.
+
+## 9. Could the graphics card do part of the work?
+
+Issue [#1981](https://github.com/preck-dev/project-sisu/issues/1981), the owner's question of 26 December 2026.
+
+**The answer is no, for ordinary scripts and for each of the five parts that were looked at.** A graphics card is fast when thousands of values need the same step at the same time. A script is mostly the opposite: short steps, each of which depends on the one before. Where a page does have a large even loop, ordinary compiled code on the processor finishes it in about the time that the way to the card and back takes. **The one exception is work on very large pictures (from about four million pixels), and only for a page that asks for the card itself**, through WebGL or WebGPU. That is a matter of those interfaces and not of Boa.
+
+Three figures carry this:
+
+- Loops of 1,000 rounds or more are **6.4%** of the work of the scripts on our heavy sites, and about 4%, by this count, has rounds that do not need each other or could be rewritten so. If the card did that part in no time at all, the scripts would be 1.04 times as fast; with all 6.4% it would be 1.07 times.
+- One trip to the card and back takes **0.05 to 0.16 ms** at best. In Chrome on Windows it is about **2.5 ms**, nearly all of it because Chrome notices late that the card is done. The mean call of an array function on those sites has 4 elements.
+- The four loops over pixels of section 5 take 699 to 800 ms in Boa, with making the picture. As compiled code, without making it, they take **0.7 ms on one core** with the vector instructions AVX2 and 1.7 ms without. What is missing there is compiled code, not a card.
+
+### What others found
+
+Read in the abstract or in excerpts, not in full, unless it says otherwise.
+
+| Trial | Result |
+| --- | --- |
+| [A Python interpreter on the card](https://josefdean.co.uk/gpusnek.pdf), 2026 | One task on the 5,120 cores of a V100: 2.5 to 2.7 s. The same in ordinary Python: 3.4 s on one core, 0.42 s on 16. In C on 16 cores: 0.009 s. The author calls it "a tremendously bad idea" |
+| [Java's bytecode on the card](https://users.ece.utexas.edu/~gligoric/papers/CelikETAL19GVM.pdf), 2019 | Pays for very many small, like programs at once (generated tests). A page is one program |
+| [ParallelJS](https://dl.acm.org/doi/10.1145/2588768.2576788), 2014 | Up to 26.8 times faster than a browser on the processor, if the author writes the program with special building blocks |
+| [ParaWeb](https://arxiv.org/html/2608.19935), 2026 | Up to 260 times with WebGPU for heavy arithmetic, up to 11.6 times with 16 threads on the processor. The author chooses the pattern here too |
+| [R translated for the card while it runs](https://dl.acm.org/doi/10.1145/3050748.3050761), 2017 | 57 times on average with all start-up costs, against an interpreter, on number-crunching programs. It needs a compiler |
+| [How parallel is JavaScript?](https://homes.cs.washington.edu/~luisceze/publications/fortuna-iiswc2010.pdf), 2010 | Up to 8.9 times on average in theory, but between functions and not in loops: 52% of the loops ran once or twice |
+| [The same question](http://dig.cs.illinois.edu/papers/radoi_HICSS50.pdf), 2015 | In 12 heavy web applications (games, pictures) about three quarters of the loops looked at could run side by side, often only after changes to the code and the browser |
+
+So the large gains are real, and all of them are for programs that do much arithmetic on many numbers and were written or compiled for it. Nobody was found who made ordinary pages faster this way.
+
+### How much of a page's script is such work
+
+The scripts of the 99 heavy sites ran in V8 (Node 22) with the stand-in for the page (`shim.js`), and V8 counted how often each piece of the source ran. A piece that runs more often than what is around it is the body of a loop. "Work" is the length of a piece times its runs: a stand-in for time, not time. Position 090 is left out: it walks without end over the stand-in. That leaves 98 sites.
+
+| Loops of at least | Share of the work, all sites together | Mean of the sites | Middle site |
+| --- | ---: | ---: | ---: |
+| 10 rounds | 21.8% | 15.7% | 9.6% |
+| 100 rounds | 17.0% | 9.9% | 4.0% |
+| **1,000 rounds** | **6.4%** | **6.4%** | **0.2%** |
+| 10,000 rounds | 4.9% | 4.7% | 0.0% |
+
+The largest loops of at least 1,000 rounds, 87% of that work, were read one by one. Most unpack something. In compressed data and most of the hidden texts each step needs the one before. Shares of the work of all these loops:
+
+- **9% is independent as it is written:** small tables of 32,768 entries that unpacking needs.
+- **About 20% more could be rewritten easily:** bytes put together to words, and a loop that only passes time.
+- **Another 20% is base64.** As written, each step needs the one before, but every 4 characters give 3 bytes on their own, and [it has been done with vector instructions](https://dl.acm.org/doi/10.1145/3132709).
+
+Together that is about 48%. With everything that was not read counted as suitable too, it is about 61%, which is **about 4% of all work**.
+
+What the built-in functions were given, on all 99 sites:
+
+| | Calls | Mean size | Calls with 1,000 or more |
+| --- | ---: | ---: | ---: |
+| Array functions that call a function for each element | 244,542 | 4 elements | 49 |
+| `sort` | 1,986 | 4 elements | 0 (the largest has 127) |
+| Search, split and replace in a text | 900,579 | 76 characters | 1,841 |
+| Regular expressions | 169,359 | 224 characters | 6,166 |
+| `JSON.parse` | 1,754 | 9,589 characters | 164 |
+
+**Limits of this count:** a function that a loop calls is not charged to the loop, so the 4% is a count and not an upper limit; the number of rounds is a mean; and it shows the start of a page, not its use. A page that edits pictures or runs a model is not among the sites.
+
+### What the way to the card costs
+
+Nothing of this was measured by us: no machine that we may use for it has a card. The figures are from public reports.
+
+| One small job, sent and its result read back | Time |
+| --- | ---: |
+| [Dawn, Chrome's library, outside the browser](https://issuetracker.google.com/issues/582387826), two cards | 0.05 to 0.08 ms; 0.14 to 0.16 ms for 1 MB; 0.55 to 0.89 ms for 6 MB |
+| The same library in Chrome on Windows, same report | about 2.5 ms; 0.1 ms if the result is asked for when the card is already done |
+| [Another machine](https://github.com/LostBeard/webgpu-wait-latency-test) | 0.1 to 0.16 ms outside the browser, 2.9 ms in Chrome |
+
+In our browser a content process has no access to the card. Each job would go to the first process and back as messages.
+
+**The 2.5 ms are not the price of those messages.** By the report, Chrome's graphics process looks only every few milliseconds whether the card is done. Ours has a thread that waits for the card (`components/webgpu/poll_thread.rs`). So we would expect the first row plus the messages between the processes; that sum is not measured. And the script has to stand still meanwhile, because the next line of JavaScript may read the result.
+
+There is a second obstacle: **JavaScript calculates with 64-bit numbers, and the language of WebGPU has none** ([open request](https://github.com/gpuweb/gpuweb/issues/2805)). Results could differ in the last digits, which a browser may not allow itself, unless Boa proves for each loop that 32 bits are enough.
+
+### The five parts
+
+| Part | Estimate | Reason |
+| --- | --- | --- |
+| Loops over pixels and typed arrays | No gain below about four million pixels | The trial below |
+| Large array functions (`map`, `sort`) | Slower | 4 elements in the mean, and 49 of 244,542 calls have 1,000 or more. `map` calls a function of the page, which may do anything |
+| Marking in the collector | Slower | It takes 9% of the load, so 1.1 times is the most that any way could bring. A [trial with Java](https://martinmaas.github.io/publications/maas-ismm12-gpugc.pdf) was 40 to 80% slower than the processor on real programs, and a [later one](https://arxiv.org/html/2012.06281v1) has "worthless" in its title. Boa's objects are single blocks of memory that point to each other; the card would need a copy of them all first. The collector that looks at new objects first ([#1942](https://github.com/preck-dev/project-sisu/issues/1942)) goes for the same 9% |
+| Search in a text | Much slower | Position 50 makes about 515,000 calls of `indexOf`. They take 1.7 to 1.8 s since `text-search`. One trip of 0.05 ms for each would be 26 s |
+| Reading JSON | No gain | All 99 sites together read 16.8 million characters, half of them in one text. A [parser with vector instructions](https://arxiv.org/html/1902.08318v7) reads about 2 GB a second on one core, so all of it would take about 8 ms. A [parser on the card](https://vldb.org/pvldb/vol18/p3216-bonetta.pdf) needs 200 to 400 MB at once to reach its speed. Making the objects stays with the processor in any case |
+
+### The trial: the same loops on the processor
+
+The four loops of [`pixels.js`](../measurements/boa-speed/pixels.js) in Rust, with 64-bit numbers as in JavaScript. An AMD EPYC 9V74 with 4 threads (2 cores) on a machine of GitHub, [run 51978437295](https://github.com/preck-dev/project-sisu/actions/runs/51978437295), three rounds of 200 runs, the middle one of the three medians, in milliseconds. AVX2 are the vector instructions of processors since about 2013. The Rust loops leave out making the picture, which the times of Boa hold.
+
+| Loop | 512 x 512, plain | AVX2 | AVX2, 4 threads | 2048 x 2048, plain | AVX2 | AVX2, 4 threads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `check` | 0.36 | 0.05 | 0.12 | 5.86 | 0.81 | 0.49 |
+| `grey` | 0.75 | 0.27 | 0.21 | 11.97 | 4.39 | 2.17 |
+| `blur` | 0.29 | 0.08 | 0.13 | 5.01 | 1.93 | 0.83 |
+| `histogram` | 0.30 | 0.31 | 0.22 | 4.79 | 5.05 | 2.37 |
+| **all four** | **1.70** | **0.71** | **0.68** | **27.6** | **12.2** | **5.9** |
+
+- **At 512 x 512 the processor is done when the card has only just answered.** Four trips with 1 MB cost about 0.6 ms outside a browser, without the way there and without the work itself. For us the messages between the processes come on top. (In Chrome on Windows it would be 10 ms, for the late look described above.)
+- **At 2048 x 2048 (16 MB) the card comes into reach.** At the 11 GB a second of the report above, 16 MB take about 1.5 ms in each direction. That is an estimate. `grey` and `histogram` could gain a little against one core; against four threads hardly anything is left.
+- **The card side was not tried.** The rule of the issue was a trial if a part looks worth it, and with these figures none does.
+- **Against Boa of today the card would win clearly**, some milliseconds in place of 700 to 800 (with making the picture). But the loop would first have to be translated into a program for the card, with a proof that its rounds are independent. That is a compiler, and a harder one than the one in [boa-machine-code.md](boa-machine-code.md), which would help all other loops too.
+
+### Memory safety, and what a page could learn
+
+These two alone would be reasons to be careful, also if it were faster.
+
+- **It takes work out of the sandbox.** A content process cannot reach the card, so the first process, which is trusted, would hand programs made from a page's script to the card's driver. The driver is C and C++ of the card's maker, which neither Rust nor our sandbox covers. Google's security team [writes](https://chromium.googlesource.com/chromium/src/+/main/docs/security/research/graphics/webgpu_technical_report.md) that faults in graphics code are "especially useful" for getting out of Chrome's sandbox. It would need a graphics process of its own first.
+- **The card's memory is shared by all programs.** On cards of several makers one program could read [what another had left there](https://arxiv.org/html/2401.16603); a [later study](https://dl.acm.org/doi/full/10.1145/3763075) found more such faults on AMD and Apple. Browsers clear memory and check every access, which costs time.
+- **A page can listen.** Because all pages and programs share the card, a page can measure how busy it is. From within a browser, researchers told [when keys were pressed](https://dl.acm.org/doi/10.1145/3634737.3656283) (82 to 98% on NVIDIA), [which of 100 websites was open](https://arxiv.org/abs/2612.21982) (89 to 95%), and [the pixels of another site](https://www.hertzbleed.com/gpu.zip). If ordinary loops ran on the card, every page would have such a tool without asking. Today WebGPU is off in our browser, and pages are drawn without the card unless the user asks for it.
+- **A page can take the card away from everybody.** A program that does not end makes the system reset the card, for all windows ([device-loss.md](device-loss.md)).
+
+### What to do instead
+
+The same wish, more work at once, is better served on the processor: the collector of #1942, cheaper calls, and vector instructions inside our own built-in functions where a profile shows a long input, as in the search for a text. Nothing of this needs the card. **Look at the question again if** WebGPU is switched on for pages, which then use the card by their own choice, or if Boa gets a compiler and a site that matters spends its time in loops over millions of numbers.
+
+The scripts that counted and their tables are not in the repository.

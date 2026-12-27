@@ -613,7 +613,9 @@ pub struct LineOptions {
     pub dash_offset: f64,
 }
 
-pub type CanvasMsg = (CanvasId, CanvasCommand);
+/// The canvas that the commands are for, and the commands, which run in order. A command holds
+/// no commands of its own, so that a message is as flat as it looks (#1482).
+pub type CanvasMsg = (CanvasId, Vec<CanvasCommand>);
 
 #[derive(Debug, Deserialize, Serialize, Display, MallocSizeOf)]
 pub enum CanvasCommand {
@@ -702,7 +704,6 @@ pub enum CanvasCommand {
         Transform2D<f64>,
     ),
     UpdateImage(Option<Epoch>),
-    ProcessBatchMessages(Vec<CanvasCommand>),
 }
 
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]

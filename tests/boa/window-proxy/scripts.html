@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     A script whose result is there before the document waits for it, or after the document has stopped waiting
+     for it (issue #1866). Both ended the page's script thread. Every line "W1866 ..." must say PASS, and the last
+     one DONE. -->
+<meta charset="utf-8">
+<title>scripts</title>
+<body>
+<script>
+function say(name, ok) { console.log("W1866 " + (ok ? "PASS " : "FAIL ") + name); }
+// Adds a script element and notes in `events` when it says that it loaded. `async` false puts it in the list of
+// scripts that run in order, true in the set of scripts that run as soon as they can.
+function add(events, name, async, attributes) {
+  const script = document.createElement("script");
+  Object.assign(script, attributes, {async});
+  const loaded = new Promise(resolve => {
+    script.onload = () => { events.push(name); resolve(true); };
+    script.onerror = () => { events.push(name + " error"); resolve(false); };
+  });
+  document.body.appendChild(script);
+  return loaded;
+}
+function soon(promise) {
+  return Promise.race([promise, new Promise(resolve => setTimeout(() => resolve(false), 10000))]);
+}
+const module = src => ({type: "module", src});
+
+async function run() {
+  // The module map has a module that cannot be parsed from the second time on: it is answered at once, on either
+  // engine. On Boa the same held for every module script while they were all refused.
+  for (const src of ["broken-module.js", "counted-module.js"]) {
+    say(src + ": loaded the first time", await soon(add([], "first", true, module(src))));
+    for (const async of [true, false]) {
+      const events = [];
+      const loaded = add(events, "again", async, module(src));
+      const before = events.length;
+      say(src + " again, async " + async + ": loaded, and not inside appendChild", await soon(loaded) && before === 0);
+    }
+  }
+  // Not twice. (A build that refuses module scripts runs it never.)
+  say("counted-module.js ran at most once", (window.ran || 0) <= 1);
+
+  const events = [];
+  add(events, "module", false, module("broken-module.js"));
+  await soon(add(events, "classic", false, {src: "data:text/javascript,"}));
+  say("in order: the module script from the map and then the classic one", events.join() === "module,classic");
+
+  // `window.stop()` empties the lists. A module script whose answer is on its way must then be left alone.
+  for (const async of [true, false]) {
+    add([], "inline", async, {type: "module", text: "1;"});
+    add([], "external", async, module("counted-module.js?async=" + async));
+    window.stop();
+  }
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  for (const async of [true, false]) {
+    say("after stop(): a script with async " + async + " loads", await soon(add([], "later", async, {src: "data:text/javascript,"})));
+  }
+  console.log("W1866 DONE");
+}
+onload = () => run().catch(e => say("threw " + e, false));
+</script>
+</body>

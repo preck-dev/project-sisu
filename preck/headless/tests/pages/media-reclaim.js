@@ -16,19 +16,70 @@ function sleep(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
-// Resolves at the next event of this name.
-function next(target, name) {
-  return new Promise(function (resolve) {
-    target.addEventListener(name, resolve, { once: true });
-  });
+// What the page waits for and has not got, so that a failure says which wait is open (#1855):
+// every play() of an element, and what `next`, `until`, `fetch` and `blob` wait for.
+var openWaits = new Set();
+var numbered = 0;
+
+// `what` is asked only when the page fails: it says how things are then, not at the start.
+function waitsFor(what, promise) {
+  openWaits.add(what);
+  function over() { openWaits.delete(what); }
+  promise.then(over, over);
+  return promise;
 }
 
-async function until(what, test) {
-  for (var i = 0; i < 300; i++) {
-    if (test()) return;
-    await sleep(20);
-  }
-  throw new Error("never: " + what);
+// An element by the order in which it was first waited for, and how it is now. The number is kept
+// on the element: a list would hold dropped elements, which the engine must be able to collect.
+function tell(element) {
+  element.number = element.number || ++numbered;
+  return element.localName + " " + element.number +
+    " (readyState " + element.readyState + ", networkState " + element.networkState +
+    (element.paused ? ", paused" : ", not paused") + (element.seeking ? ", seeking" : "") +
+    (element.isConnected ? "" : ", not in the page") +
+    (element.error ? ", error " + element.error.code : "") + ", at " + element.currentTime + ")";
+}
+
+function stillOpen() {
+  var list = Array.from(openWaits, function (what) { return what(); });
+  return list.length ? "; still waiting for " + list.join(", ") : "";
+}
+
+var play = HTMLMediaElement.prototype.play;
+HTMLMediaElement.prototype.play = function () {
+  var element = this;
+  tell(element);
+  return waitsFor(function () { return "play() of " + tell(element); }, play.call(element));
+};
+
+var ask = window.fetch;
+window.fetch = function (address) {
+  return waitsFor(function () { return "fetch of " + address; }, ask.apply(window, arguments));
+};
+
+var readBlob = Response.prototype.blob;
+Response.prototype.blob = function () {
+  var address = this.url;
+  return waitsFor(function () { return "the body of " + address; }, readBlob.call(this));
+};
+
+// Resolves at the next event of this name.
+function next(target, name) {
+  tell(target);
+  return waitsFor(function () { return name + " of " + tell(target); },
+    new Promise(function (resolve) {
+      target.addEventListener(name, resolve, { once: true });
+    }));
+}
+
+function until(what, test) {
+  return waitsFor(function () { return "\"" + what + "\""; }, (async function () {
+    for (var i = 0; i < 300; i++) {
+      if (test()) return;
+      await sleep(20);
+    }
+    throw new Error("never: " + what);
+  })());
 }
 
 function expect(what, got, wanted) {
@@ -126,10 +177,13 @@ function run(name, parts, limit) {
     for (var i = 0; i < parts.length; i++) await parts[i](source);
   })().then(
     function () { out.textContent = name + ": all right"; },
-    function (error) { out.textContent = name + ": FAIL at " + step + ": " + error.message; }
+    function (error) {
+      out.textContent = name + ": FAIL at " + step + ": " + error.message + stillOpen();
+    }
   );
   // A page that is still not done says where it is instead of only running out of time.
   setTimeout(function () {
-    if (out.textContent == "waiting") out.textContent = name + ": FAIL timed out at " + step;
+    if (out.textContent != "waiting") return;
+    out.textContent = name + ": FAIL timed out at " + step + stillOpen();
   }, limit || 25000);
 }

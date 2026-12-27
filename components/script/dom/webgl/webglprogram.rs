@@ -5,6 +5,7 @@
 // https://www.khronos.org/registry/webgl/specs/latest/1.0/webgl.idl
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
@@ -25,16 +26,18 @@ use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::webgl::webglactiveinfo::WebGLActiveInfo;
 use crate::dom::webgl::webglobject::WebGLObject;
+use crate::dom::webgl::webglobjectsender::WebGLObjectSender;
 use crate::dom::webgl::webglrenderingcontext::{Operation, WebGLRenderingContext};
 use crate::dom::webgl::webglshader::WebGLShader;
 use crate::dom::webgl::webgluniformlocation::WebGLUniformLocation;
-use crate::dom::webglrenderingcontext::capture_webgl_backtrace;
 
 #[derive(JSTraceable, MallocSizeOf)]
 struct DroppableWebGLProgram {
     #[no_trace]
     id: WebGLProgramId,
-    context: WeakRef<WebGLRenderingContext>,
+    #[no_trace]
+    #[ignore_malloc_size_of = "Shared by the objects of the context"]
+    sender: Rc<WebGLObjectSender>,
     fragment_shader: Option<WeakRef<WebGLShader>>,
     vertex_shader: Option<WeakRef<WebGLShader>>,
     marked_for_deletion: bool,
@@ -45,7 +48,7 @@ impl DroppableWebGLProgram {
     fn new(id: WebGLProgramId, context: &WebGLRenderingContext) -> Self {
         Self {
             id,
-            context: WeakRef::new(context),
+            sender: context.object_sender(),
             fragment_shader: None,
             vertex_shader: None,
             marked_for_deletion: Default::default(),
@@ -125,16 +128,7 @@ impl DroppableWebGLProgram {
     }
 
     fn send_command(&self, command: WebGLCommand) {
-        self.send_with_fallibility(command, Operation::Infallible);
-    }
-
-    fn send_with_fallibility(&self, command: WebGLCommand, fallibility: Operation) {
-        if let Some(root) = self.context.root() {
-            let result = root.sender().send(command, capture_webgl_backtrace());
-            if matches!(fallibility, Operation::Infallible) {
-                result.expect("Operation failed");
-            }
-        }
+        self.sender.send(command, Operation::Infallible);
     }
 
     fn mark_for_deletion(&mut self, operation_fallibility: Operation) {
@@ -142,7 +136,8 @@ impl DroppableWebGLProgram {
             return;
         }
         self.marked_for_deletion = true;
-        self.send_with_fallibility(WebGLCommand::DeleteProgram(self.id), operation_fallibility);
+        self.sender
+            .send(WebGLCommand::DeleteProgram(self.id), operation_fallibility);
         if self.is_deleted() {
             self.detach_shaders();
         }
@@ -209,9 +204,9 @@ impl WebGLProgram {
     ) -> Option<DomRoot<Self>> {
         let (sender, receiver) = webgl_channel().unwrap();
         context.send_command(WebGLCommand::CreateProgram(sender));
-        receiver
-            .recv()
-            .unwrap()
+        context
+            .answer(receiver)
+            .flatten()
             .map(|id| WebGLProgram::new(cx, context, id))
     }
 
@@ -288,8 +283,16 @@ impl WebGLProgram {
     /// glLinkProgram
     pub(crate) fn link(&self) -> WebGLResult<()> {
         self.linked.set(false);
-        self.link_generation
-            .set(self.link_generation.get().checked_add(1).unwrap());
+        // Counted from the context's restores up, so that a location from before the last one
+        // fits no program that was made since, whatever its name in GL.
+        let before = u64::from(self.upcast().generation()) << 32;
+        self.link_generation.set(
+            self.link_generation
+                .get()
+                .max(before)
+                .checked_add(1)
+                .unwrap(),
+        );
         *self.active_attribs.borrow_mut() = Box::new([]);
         *self.active_uniforms.borrow_mut() = Box::new([]);
         *self.active_uniform_blocks.borrow_mut() = Box::new([]);
@@ -307,7 +310,9 @@ impl WebGLProgram {
         let (sender, receiver) = webgl_channel().unwrap();
         self.upcast()
             .send_command(WebGLCommand::LinkProgram(self.id(), sender));
-        let link_info = receiver.recv().unwrap();
+        let Some(link_info) = self.upcast().answer(receiver) else {
+            return Ok(());
+        };
 
         {
             let mut used_locs = HashSet::new();
@@ -521,7 +526,7 @@ impl WebGLProgram {
                 name.into(),
                 sender,
             ));
-        Ok(receiver.recv().unwrap())
+        Ok(self.upcast().answer(receiver).unwrap_or(-1))
     }
 
     /// glGetUniformLocation
@@ -569,7 +574,7 @@ impl WebGLProgram {
             sender,
         ));
         // Members of a named uniform block have no location.
-        let Some(location) = receiver.recv().unwrap() else {
+        let Some(location) = self.upcast().answer(receiver).flatten() else {
             return Ok(None);
         };
         let context_id = self.upcast().context_id();
@@ -602,7 +607,10 @@ impl WebGLProgram {
                 name.into(),
                 sender,
             ));
-        Ok(receiver.recv().unwrap())
+        Ok(self
+            .upcast()
+            .answer(receiver)
+            .unwrap_or(constants2::INVALID_INDEX))
     }
 
     pub(crate) fn get_uniform_indices(&self, names: Vec<DOMString>) -> WebGLResult<Vec<u32>> {
@@ -624,7 +632,7 @@ impl WebGLProgram {
         let (sender, receiver) = webgl_channel().unwrap();
         self.upcast()
             .send_command(WebGLCommand::GetUniformIndices(self.id(), names, sender));
-        Ok(receiver.recv().unwrap())
+        Ok(self.upcast().answer(receiver).unwrap_or_default())
     }
 
     pub(crate) fn get_active_uniforms(
@@ -658,7 +666,7 @@ impl WebGLProgram {
             pname,
             sender,
         ));
-        Ok(receiver.recv().unwrap())
+        Ok(self.upcast().answer(receiver).unwrap_or_default())
     }
 
     pub(crate) fn get_active_uniform_block_parameter(
@@ -692,7 +700,7 @@ impl WebGLProgram {
                 pname,
                 sender,
             ));
-        Ok(receiver.recv().unwrap())
+        Ok(self.upcast().answer(receiver).unwrap_or_default())
     }
 
     pub(crate) fn get_active_uniform_block_name(&self, block_index: u32) -> WebGLResult<String> {
@@ -711,7 +719,7 @@ impl WebGLProgram {
                 block_index,
                 sender,
             ));
-        Ok(receiver.recv().unwrap())
+        Ok(self.upcast().answer(receiver).unwrap_or_default())
     }
 
     pub(crate) fn bind_uniform_block(
@@ -735,23 +743,26 @@ impl WebGLProgram {
     }
 
     /// glGetProgramInfoLog
-    pub(crate) fn get_info_log(&self) -> WebGLResult<String> {
+    ///
+    /// The texts are our own. The driver's log stays in the WebGL thread, because its wording
+    /// can tell which driver it is (issue #1757).
+    pub(crate) fn get_info_log(&self) -> WebGLResult<&'static str> {
         if self.is_deleted() {
             return Err(WebGLError::InvalidValue);
         }
-        if self.link_called.get() {
-            let shaders_compiled = match (self.fragment_shader.get(), self.vertex_shader.get()) {
-                (Some(fs), Some(vs)) => fs.successfully_compiled() && vs.successfully_compiled(),
-                _ => false,
-            };
-            if !shaders_compiled {
-                return Ok("One or more shaders failed to compile".to_string());
-            }
+        // `link_generation` is 0 until the page asks for the first link.
+        if self.link_generation.get() == 0 || self.is_linked() {
+            return Ok("");
         }
-        let (sender, receiver) = webgl_channel().unwrap();
-        self.upcast()
-            .send_command(WebGLCommand::GetProgramInfoLog(self.id(), sender));
-        Ok(receiver.recv().unwrap())
+        let failed_to_compile = [self.fragment_shader.get(), self.vertex_shader.get()]
+            .iter()
+            .flatten()
+            .any(|shader| !shader.successfully_compiled());
+        Ok(if failed_to_compile {
+            "One or more shaders failed to compile"
+        } else {
+            "The program could not be linked"
+        })
     }
 
     pub(crate) fn attached_shaders(&self) -> WebGLResult<Vec<DomRoot<WebGLShader>>> {

@@ -6,7 +6,9 @@
 
 """Closes a tab whose script never ends, and fails unless that script ends (issue #855). Linux only.
 
-    python3 tests/boa/tab-close/run.py target/debug/servoshell
+    python3 tests/boa/tab-close/run.py target/debug/servoshell [servoshell options]
+
+With `--multiprocess` the pages run in content processes, and the same must hold (issue #1822).
 
 First a tab with an idle page is closed, and the page's `pagehide` handler must still run: it sends a beacon to the
 test's server.
@@ -16,8 +18,8 @@ still run script (issue #1391). The two tabs have a script thread each here; two
 `components/servo/tests/multiprocess/quit_handlers.rs`, which runs on SpiderMonkey.
 
 The endless script is in a tab of its own, on an origin of its own, and is driven through WebDriver. That it runs,
-and that it has ended, is read from the processor time of the program: the script ends without running its
-`finally`, so it cannot say so itself.
+and that it has ended, is read from the processor time of the program and of the processes it started: the script
+ends without running its `finally`, so it cannot say so itself.
 
 Then a tab opens a second one on its own thread with `window.open`, the second is closed, and the first must still run
 script.
@@ -181,18 +183,43 @@ def call(url: str, method: str, body: object = None) -> object:
         raise OSError(f"{method} {url}: {error.code} {error.read().decode(errors='replace')[:600]}") from error
 
 
+def processor_times(pid: int) -> dict[int, float]:
+    """The seconds of processor time that the process, and each process below it, has taken."""
+    parents = {}
+    times = {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat") as stat:
+                # The fields after the program's name, which is in brackets: the parent is the 4th of the line, utime
+                # and stime are the 14th and 15th.
+                fields = stat.read().rsplit(")", 1)[1].split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # It has ended since the directory was read.
+        parents[int(name)] = int(fields[1])
+        times[int(name)] = (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    if pid not in times:
+        raise OSError("servoshell has ended")
+    family = {pid}
+    while below := {child for child, parent in parents.items() if parent in family} - family:
+        family |= below
+    return {member: times[member] for member in family}
+
+
 def processor_share(pid: int) -> float:
-    """The processor time of all threads of the process over the next SAMPLE seconds, as a share of one processor."""
-
-    def seconds() -> float:
-        with open(f"/proc/{pid}/stat") as stat:
-            # The fields after the program's name, which is in brackets; utime and stime are the 14th and 15th.
-            fields = stat.read().rsplit(")", 1)[1].split()
-        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
-
-    before = seconds()
+    """The processor time that the program and its processes take over the next SAMPLE seconds, as a share of one
+    processor. A process that ends in that time does not count."""
+    before = processor_times(pid)
     time.sleep(SAMPLE)
-    return (seconds() - before) / SAMPLE
+    return sum(seconds - before.get(member, 0) for member, seconds in processor_times(pid).items()) / SAMPLE
+
+
+def processor_share_of_the_first(pid: int) -> float:
+    """The same of the program's first process alone."""
+    before = processor_times(pid)[pid]
+    time.sleep(SAMPLE)
+    return (processor_times(pid)[pid] - before) / SAMPLE
 
 
 def wait_for_share(pid: int, wanted: Callable[[float], bool]) -> tuple[bool, float]:
@@ -203,7 +230,7 @@ def wait_for_share(pid: int, wanted: Callable[[float], bool]) -> tuple[bool, flo
     return wanted(share), share
 
 
-def check(driver: str, pid: int, page: str) -> str:
+def check(driver: str, pid: int, page: str, in_processes: bool) -> str:
     """Gives what is wrong, or an empty text."""
     deadline = time.monotonic() + TIMEOUT
     while True:
@@ -246,6 +273,8 @@ def check(driver: str, pid: int, page: str) -> str:
     busy, share = wait_for_share(pid, lambda share: share >= BUSY)
     if not busy:
         return f"the endless script did not run: the program took {share:.2f} of a processor"
+    if in_processes and processor_share_of_the_first(pid) >= BUSY:
+        return "the endless script runs in the first process, not in a content process"
     left = call(f"{base}/window", "DELETE")
     if left != [first]:
         return f"the tab was not closed: the windows are {left}"
@@ -330,10 +359,12 @@ def main() -> int:
     port = free_port()
     with tempfile.TemporaryFile("w+") as log:
         program = subprocess.Popen(
-            [arguments[0], "--headless", f"--webdriver={port}", "about:blank"], stdout=log, stderr=subprocess.STDOUT
+            [arguments[0], "--headless", f"--webdriver={port}", *arguments[1:], "about:blank"],
+            stdout=log,
+            stderr=subprocess.STDOUT,
         )
         try:
-            problem = check(f"http://127.0.0.1:{port}", program.pid, page)
+            problem = check(f"http://127.0.0.1:{port}", program.pid, page, "--multiprocess" in arguments)
             if not problem and program.poll() is not None:
                 problem = f"servoshell ended with status {program.returncode}"
         except (OSError, urllib.error.URLError) as error:
@@ -350,9 +381,9 @@ def main() -> int:
         problem = "the page did not say that its script started"
     if problem:
         print(output[-6000:])
-        print(f"tab-close: {problem}")
+        print(f"tab-close {arguments[1:]}: {problem}")
         return 1
-    print("tab-close: PASS")
+    print(f"tab-close {arguments[1:]}: PASS")
     return 0
 
 

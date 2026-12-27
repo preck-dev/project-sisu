@@ -1,0 +1,494 @@
+// Copyright (c) Preck.Dev
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The graphics drivers with which the card draws pages by default (issue #1736, for #1416):
+//! the list, how a driver is compared with it, and which way the pages are drawn. With any
+//! driver that is not on the list they are drawn in software, unless `--card-for-pages` is
+//! given. Nothing here asks a driver anything.
+
+use std::fmt;
+
+/// **The list.** It starts empty: no driver has passed a trial yet.
+///
+/// A line is added only for a driver that was tried on a real computer, and has a comment
+/// above it that says where: the computer's card, the system and its version, the driver's
+/// version, what was tried and when. `lowest` is the oldest version that the line takes, in the
+/// parts that the system writes: on Windows the four numbers of the driver's version
+/// (`31.0.101.2111`), on Linux Mesa's version for Intel's and AMD's cards and the version of
+/// NVIDIA's own driver for NVIDIA's.
+///
+/// ```text
+/// // Intel UHD 620, Windows 11 23H2, driver 31.0.101.2111: scrolling and sleep, <date>.
+/// Entry { system: System::Windows, maker: Maker::Intel, lowest: &[31, 0, 101, 2111] },
+/// ```
+pub const TRIED: &[Entry] = &[];
+
+/// A system that the list can name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum System {
+    Linux,
+    Windows,
+}
+
+impl System {
+    /// The system that the program runs on, if the list can name it.
+    pub fn this() -> Option<System> {
+        match std::env::consts::OS {
+            "linux" => Some(System::Linux),
+            "windows" => Some(System::Windows),
+            _ => None,
+        }
+    }
+}
+
+/// Who made a driver that the list can name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Maker {
+    /// On Linux: Mesa's driver for AMD's cards.
+    Amd,
+    /// On Linux: Mesa's driver for Intel's cards.
+    Intel,
+    /// On Linux: NVIDIA's own driver, not Mesa's for NVIDIA's cards, whose versions are
+    /// Mesa's.
+    Nvidia,
+    Qualcomm,
+}
+
+impl Maker {
+    fn name(self) -> &'static str {
+        match self {
+            Maker::Amd => "AMD",
+            Maker::Intel => "Intel",
+            Maker::Nvidia => "NVIDIA",
+            Maker::Qualcomm => "Qualcomm",
+        }
+    }
+}
+
+/// One line of [`TRIED`].
+#[derive(Clone, Copy, Debug)]
+pub struct Entry {
+    pub system: System,
+    pub maker: Maker,
+    /// The oldest version that was tried.
+    pub lowest: &'static [u32],
+}
+
+/// The graphics driver that the engine would draw with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Driver {
+    /// `None`: not one that the list can name.
+    pub maker: Option<Maker>,
+    /// What the system says of the maker.
+    pub maker_name: String,
+    /// The version's numbers; empty where none was found.
+    pub version: Vec<u32>,
+    /// It draws on the processor: WARP, llvmpipe and their like.
+    pub stand_in: bool,
+}
+
+impl Driver {
+    /// From what Windows says of the adapter: the maker's PCI number and the four parts of the
+    /// driver's version. `renderer` is OpenGL's name of what draws.
+    pub fn of_windows(vendor_id: u32, version: [u16; 4], renderer: &str) -> Driver {
+        let (maker, maker_name) = match vendor_id {
+            0x1002 | 0x1022 => (Some(Maker::Amd), "AMD".to_string()),
+            0x8086 => (Some(Maker::Intel), "Intel".to_string()),
+            0x10de => (Some(Maker::Nvidia), "NVIDIA".to_string()),
+            0x5143 | 0x4d4f_4351 => (Some(Maker::Qualcomm), "Qualcomm".to_string()),
+            0x1414 => (None, "Microsoft".to_string()),
+            other => (None, format!("PCI vendor {other:#06x}")),
+        };
+        Driver {
+            maker,
+            maker_name,
+            version: version.iter().map(|part| u32::from(*part)).collect(),
+            // Microsoft's adapters are WARP and the basic display driver.
+            stand_in: vendor_id == 0x1414 || is_the_processor(renderer),
+        }
+    }
+
+    /// From OpenGL's three names on Linux. Only Mesa's drivers for Intel's and AMD's cards
+    /// and NVIDIA's own driver are named: a layer over another driver, a virtual machine's
+    /// card and Mesa's driver for NVIDIA's cards are not.
+    pub fn of_gl(vendor: &str, renderer: &str, version: &str) -> Driver {
+        let said = format!("{vendor} {renderer}").to_ascii_lowercase();
+        let layered = ["zink", "d3d12", "virgl", "svga3d", "venus"]
+            .iter()
+            .any(|name| said.contains(name));
+        let (maker, after) = if version.contains("Mesa ") {
+            let maker = if said.contains("intel") {
+                Some(Maker::Intel)
+            } else if said.contains("amd") || said.contains("radeon") {
+                Some(Maker::Amd)
+            } else {
+                None
+            };
+            (maker, "Mesa ")
+        } else {
+            (
+                vendor.starts_with("NVIDIA").then_some(Maker::Nvidia),
+                "NVIDIA ",
+            )
+        };
+        let stand_in = is_the_processor(renderer);
+        Driver {
+            maker: maker.filter(|_| !layered && !stand_in),
+            maker_name: vendor.to_string(),
+            version: version
+                .split_once(after)
+                .map_or_else(Vec::new, |(_, rest)| numbers(rest)),
+            stand_in,
+        }
+    }
+
+    /// The version as it is written.
+    pub fn version_text(&self) -> String {
+        if self.version.is_empty() {
+            return "not known".to_string();
+        }
+        dotted(&self.version)
+    }
+}
+
+/// Whether OpenGL's name of what draws is one of the processor's.
+pub fn is_the_processor(renderer: &str) -> bool {
+    let renderer = renderer.to_ascii_lowercase();
+    [
+        "llvmpipe",
+        "softpipe",
+        "swiftshader",
+        "swrast",
+        "basic render",
+        "software",
+    ]
+    .iter()
+    .any(|name| renderer.contains(name))
+}
+
+/// The numbers with points between them that `text` begins with.
+fn numbers(text: &str) -> Vec<u32> {
+    text.split(|c: char| !c.is_ascii_digit() && c != '.')
+        .next()
+        .unwrap_or_default()
+        .split('.')
+        .map_while(|part| part.parse().ok())
+        .collect()
+}
+
+fn dotted(version: &[u32]) -> String {
+    let parts: Vec<String> = version.iter().map(u32::to_string).collect();
+    parts.join(".")
+}
+
+/// Whether `version` is `lowest` or newer. A part that is not written counts as 0.
+fn at_least(version: &[u32], lowest: &[u32]) -> bool {
+    let part = |of: &[u32], index| of.get(index).copied().unwrap_or(0);
+    (0..version.len().max(lowest.len()))
+        .map(|index| part(version, index).cmp(&part(lowest, index)))
+        .find(|order| order.is_ne())
+        .is_none_or(|order| order.is_gt())
+}
+
+/// Whether `driver` is on `list` for `system`, with the reason.
+pub fn compare(list: &[Entry], system: Option<System>, driver: &Driver) -> Result<String, String> {
+    let named = format!("{} {}", driver.maker_name, driver.version_text());
+    if driver.stand_in {
+        return Err(format!("{named} is a stand-in that runs on the processor"));
+    }
+    let Some(maker) = driver.maker else {
+        return Err(format!("{named} is from a maker that is not known"));
+    };
+    let lowest = list
+        .iter()
+        .filter(|entry| Some(entry.system) == system && entry.maker == maker)
+        .map(|entry| entry.lowest)
+        .reduce(|a, b| if at_least(a, b) { b } else { a });
+    let maker = maker.name();
+    match lowest {
+        None => Err(format!(
+            "no driver of {maker} is on the list of those tried"
+        )),
+        Some(_) if driver.version.is_empty() => {
+            Err(format!("the version of {maker}'s driver is not known"))
+        },
+        Some(lowest) if !at_least(&driver.version, lowest) => Err(format!(
+            "{maker} {} is older than {}, the oldest that was tried",
+            driver.version_text(),
+            dotted(lowest)
+        )),
+        Some(_) => Ok(format!(
+            "{maker} {} is on the list of those tried",
+            driver.version_text()
+        )),
+    }
+}
+
+/// What is known of the driver when the decision is made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// It was not asked: there was no need.
+    Not,
+    /// No context could be made on the card.
+    Failed,
+    Driver(Driver),
+}
+
+/// Whether the driver has to be asked before the decision, or for the report that names it
+/// (`report`). `--software` never loads the card's driver. `probe_first` says that this system
+/// can only try the card before the display is initialised (Linux).
+pub fn needs_asking(
+    list: &[Entry],
+    system: Option<System>,
+    software: bool,
+    card_for_pages: bool,
+    report: bool,
+    probe_first: bool,
+) -> bool {
+    if software {
+        return false;
+    }
+    if report {
+        return true;
+    }
+    if card_for_pages {
+        return probe_first;
+    }
+    list.iter().any(|entry| Some(entry.system) == system)
+}
+
+/// Which way the pages are drawn, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Way {
+    pub card: bool,
+    /// The card is taken because the driver is on the list, not because it was asked for.
+    pub by_the_list: bool,
+    pub why: String,
+}
+
+pub fn decide(
+    list: &[Entry],
+    system: Option<System>,
+    software: bool,
+    card_for_pages: bool,
+    asked: &Asked,
+) -> Way {
+    let way = |card, why: &str| Way {
+        card,
+        by_the_list: false,
+        why: why.to_string(),
+    };
+    if software {
+        return way(false, "--software was given");
+    }
+    match (card_for_pages, asked) {
+        (true, Asked::Failed) => way(
+            false,
+            "--card-for-pages was given, but the card cannot be had",
+        ),
+        (true, _) => way(true, "--card-for-pages was given"),
+        (false, Asked::Not) => way(
+            false,
+            "no driver for this system is on the list of those tried",
+        ),
+        (false, Asked::Failed) => way(false, "the card cannot be had"),
+        (false, Asked::Driver(driver)) => match compare(list, system, driver) {
+            Ok(why) => Way {
+                card: true,
+                by_the_list: true,
+                why,
+            },
+            Err(why) => way(false, &why),
+        },
+    }
+}
+
+impl fmt::Display for Way {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let how = if self.card {
+            "on the card"
+        } else {
+            "in software"
+        };
+        write!(f, "the pages are drawn {how}: {}", self.why)
+    }
+}
+
+/// The lines of the report of `--check-smooth`.
+pub fn report_lines(asked: &Asked, way: &Way) -> String {
+    let (maker, version) = match asked {
+        Asked::Driver(driver) => (driver.maker_name.clone(), driver.version_text()),
+        Asked::Not => ("not asked".to_string(), "not asked".to_string()),
+        Asked::Failed => ("not known".to_string(), "not known".to_string()),
+    };
+    format!("graphics driver: maker {maker}, version {version}\ndecision: {way}")
+}
+
+static DECIDED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Keeps the lines of [`report_lines`] for the report.
+pub fn keep(lines: String) {
+    let _ = DECIDED.set(lines);
+}
+
+/// What [`keep`] was given.
+pub fn kept() -> Option<String> {
+    DECIDED.get().cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIST: &[Entry] = &[
+        Entry {
+            system: System::Windows,
+            maker: Maker::Intel,
+            lowest: &[31, 0, 101, 2111],
+        },
+        Entry {
+            system: System::Linux,
+            maker: Maker::Amd,
+            lowest: &[24, 0],
+        },
+    ];
+
+    fn intel(version: [u16; 4]) -> Driver {
+        Driver::of_windows(0x8086, version, "ANGLE (Intel)")
+    }
+
+    fn on_windows(driver: &Driver) -> bool {
+        compare(LIST, Some(System::Windows), driver).is_ok()
+    }
+
+    #[test]
+    fn the_same_and_a_newer_version_are_taken_and_an_older_one_is_not() {
+        assert!(on_windows(&intel([31, 0, 101, 2111])));
+        assert!(on_windows(&intel([31, 0, 101, 3000])));
+        assert!(on_windows(&intel([32, 0, 0, 0])));
+        assert!(!on_windows(&intel([31, 0, 101, 2110])));
+        assert!(!on_windows(&intel([30, 9, 999, 9999])));
+        assert!(at_least(&[24], &[24, 0]));
+        assert!(at_least(&[24, 0, 1], &[24]));
+        assert!(!at_least(&[24], &[24, 1]));
+    }
+
+    #[test]
+    fn a_maker_or_system_that_is_not_on_the_list_is_not_taken() {
+        let unknown = Driver::of_windows(0x1234, [99, 0, 0, 0], "ANGLE");
+        assert!(!on_windows(&unknown));
+        let nvidia = Driver::of_windows(0x10de, [99, 0, 0, 0], "ANGLE");
+        assert!(!on_windows(&nvidia));
+        assert!(compare(LIST, Some(System::Linux), &intel([99, 0, 0, 0])).is_err());
+        assert!(compare(LIST, None, &intel([99, 0, 0, 0])).is_err());
+    }
+
+    #[test]
+    fn a_stand_in_is_not_taken() {
+        let warp = Driver::of_windows(0x1414, [99, 0, 0, 0], "ANGLE (Microsoft)");
+        assert!(warp.stand_in);
+        assert!(!on_windows(&warp));
+        // Also under a maker that is on the list.
+        let renderer = "ANGLE (Microsoft Basic Render Driver)";
+        assert!(!on_windows(&Driver::of_windows(
+            0x8086,
+            [99, 0, 0, 0],
+            renderer
+        )));
+        let llvmpipe = Driver::of_gl("Mesa", "llvmpipe (LLVM 17)", "4.5 Mesa 99.0");
+        assert!(llvmpipe.stand_in);
+        assert!(compare(LIST, Some(System::Linux), &llvmpipe).is_err());
+    }
+
+    #[test]
+    fn linux_names_the_maker_and_the_drivers_version() {
+        let amd = Driver::of_gl(
+            "AMD",
+            "AMD Radeon RX 6600 (radeonsi)",
+            "4.6 (Core Profile) Mesa 24.0.9-0ubuntu0.3",
+        );
+        assert_eq!(
+            (amd.maker, amd.version.clone()),
+            (Some(Maker::Amd), vec![24, 0, 9])
+        );
+        assert!(compare(LIST, Some(System::Linux), &amd).is_ok());
+        let intel = Driver::of_gl(
+            "Intel",
+            "Mesa Intel(R) UHD Graphics 620",
+            "OpenGL ES 3.2 Mesa 23.2.1",
+        );
+        assert_eq!(
+            (intel.maker, intel.version),
+            (Some(Maker::Intel), vec![23, 2, 1])
+        );
+        let nvidia = Driver::of_gl(
+            "NVIDIA Corporation",
+            "NVIDIA GeForce RTX 3060/PCIe/SSE2",
+            "4.6.0 NVIDIA 550.54.14",
+        );
+        assert_eq!(
+            (nvidia.maker, nvidia.version),
+            (Some(Maker::Nvidia), vec![550, 54, 14])
+        );
+    }
+
+    #[test]
+    fn layers_virtual_cards_and_mesa_for_nvidia_are_not_named() {
+        for (vendor, renderer) in [
+            ("Mesa", "zink Vulkan 1.3 (AMD Radeon (RADV))"),
+            ("Mesa", "virgl (AMD Radeon)"),
+            ("Microsoft Corporation", "D3D12 (Intel(R) UHD Graphics)"),
+            ("Mesa", "NV137"),
+        ] {
+            let driver = Driver::of_gl(vendor, renderer, "4.6 Mesa 99.0");
+            assert_eq!(driver.maker, None, "{renderer}");
+        }
+    }
+
+    #[test]
+    fn the_option_takes_the_card_with_any_driver_and_software_never() {
+        let system = Some(System::Windows);
+        let old = Asked::Driver(intel([1, 0, 0, 0]));
+        let tried = Asked::Driver(intel([31, 0, 101, 2111]));
+        let way = |software, option, asked: &Asked| {
+            let way = decide(LIST, system, software, option, asked);
+            (way.card, way.by_the_list)
+        };
+        assert_eq!(way(false, false, &old), (false, false));
+        assert_eq!(way(false, false, &tried), (true, true));
+        assert_eq!(way(false, false, &Asked::Not), (false, false));
+        assert_eq!(way(false, false, &Asked::Failed), (false, false));
+        assert_eq!(way(false, true, &old), (true, false));
+        assert_eq!(way(false, true, &Asked::Not), (true, false));
+        assert_eq!(way(false, true, &Asked::Failed), (false, false));
+        assert_eq!(way(true, false, &tried), (false, false));
+        assert_eq!(way(true, true, &tried), (false, false));
+    }
+
+    #[test]
+    fn the_driver_is_asked_only_where_the_answer_is_needed() {
+        let windows = Some(System::Windows);
+        // The list as it is: nothing is loaded at a normal start.
+        assert!(!needs_asking(TRIED, windows, false, false, false, false));
+        assert!(needs_asking(LIST, windows, false, false, false, false));
+        assert!(needs_asking(TRIED, windows, false, false, true, false));
+        assert!(needs_asking(TRIED, windows, false, true, false, true));
+        assert!(!needs_asking(TRIED, windows, false, true, false, false));
+        assert!(!needs_asking(LIST, windows, true, false, true, true));
+    }
+
+    #[test]
+    fn the_report_names_the_maker_the_version_and_the_decision() {
+        let asked = Asked::Driver(intel([31, 0, 101, 2000]));
+        let way = decide(LIST, Some(System::Windows), false, false, &asked);
+        assert_eq!(
+            report_lines(&asked, &way),
+            "graphics driver: maker Intel, version 31.0.101.2000\ndecision: the pages are \
+             drawn in software: Intel 31.0.101.2000 is older than 31.0.101.2111, the oldest \
+             that was tried"
+        );
+    }
+}

@@ -17,17 +17,17 @@ use http::{Method, header};
 use js::context::JSContext;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{
-    CredentialsMode, InsecureRequestsPolicy, Origin, PreloadedResources, RedirectMode,
+    CredentialsMode, InsecureRequestsPolicy, Origin, PreloadedResources, RedirectMode, Referrer,
     RequestBuilder, RequestClient, RequestMode,
 };
-use net_traits::response::ResponseInit;
+use net_traits::response::{PendingRedirect, ResponseInit};
 use net_traits::{
     BoxedFetchCallback, CoreResourceThread, DOCUMENT_ACCEPT_HEADER_VALUE, FetchResponseMsg,
     Metadata, ReferrerPolicy, fetch_async, set_default_accept_language,
 };
 use script_bindings::error::{Error, ErrorResult};
 use script_bindings::inheritance::Castable;
-use script_traits::{DocumentActivity, NewPipelineInfo, WebViewState};
+use script_traits::{DocumentActivity, NewPipelineInfo, RestoredHistoryState, WebViewState};
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::id::{BrowsingContextId, PipelineId, WebViewId};
 use servo_constellation_traits::{
@@ -182,6 +182,13 @@ pub(crate) struct InProgressLoad {
     pub(crate) target_snapshot_params: TargetSnapshotParams,
     /// Name of this iframe, if any
     pub(crate) frame_name: Option<String>,
+    /// The state of the history entry, for a page that history loads again.
+    #[no_trace]
+    pub(crate) history_state: Option<RestoredHistoryState>,
+    /// A redirect to another site that another process's navigation was answered with, to follow
+    /// in place of fetching the address (issue #941).
+    #[no_trace]
+    pub(crate) redirect: Option<Box<PendingRedirect>>,
     /// Whether a redirect turned the `POST` of this load into a `GET`.
     pub(crate) post_became_get: bool,
 }
@@ -210,6 +217,8 @@ impl InProgressLoad {
             user_content_manager_id: new_pipeline_info.user_content_manager_id,
             target_snapshot_params: new_pipeline_info.target_snapshot_params,
             frame_name: new_pipeline_info.frame_name,
+            history_state: new_pipeline_info.history_state,
+            redirect: new_pipeline_info.redirect,
             post_became_get: false,
         }
     }
@@ -288,6 +297,25 @@ impl InProgressLoad {
 
         request_builder
     }
+}
+
+/// What a navigation request takes from the redirect that it follows: the referrer and its policy.
+/// It is still made for the initiator's origin.
+pub(crate) fn set_up_redirected_request(
+    request_builder: &mut RequestBuilder,
+    referrer: Option<ServoUrl>,
+    referrer_policy: ReferrerPolicy,
+) {
+    request_builder.referrer = referrer
+        .map(Referrer::ReferrerUrl)
+        .unwrap_or(Referrer::NoReferrer);
+    request_builder.referrer_policy = referrer_policy;
+    request_builder.origin = request_builder
+        .client
+        .as_ref()
+        .expect("Must have a client during redirect")
+        .origin
+        .clone();
 }
 
 /// <https://html.spec.whatwg.org/multipage/#determining-the-origin>

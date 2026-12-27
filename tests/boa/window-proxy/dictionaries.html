@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     How a dictionary of the DOM reads an object of the page (issue #1975), on both engines: each member is read with
+     one [[Get]] and no [[HasProperty]], the members of an inherited dictionary first, those of one dictionary in the
+     order of their names, and each value is converted before the next is read. run.py serves this folder and loads
+     this page. Every line "W1975 ..." that the page logs must say PASS, and the last one DONE. -->
+<meta charset="utf-8">
+<title>dictionaries</title>
+<script>
+function check(name, got, expected) {
+  got = JSON.stringify(got);
+  expected = JSON.stringify(expected);
+  console.log(got === expected ? `W1975 PASS ${name}` : `W1975 FAIL ${name}: got ${got}, expected ${expected}`);
+}
+
+// A proxy that writes down every trap that is called on it, and the conversion of each number that it gives.
+function watched(log, values) {
+  const traps = new Proxy({}, {
+    get(_, trap) {
+      return (target, ...rest) => {
+        log.push(typeof rest[0] === "string" ? `${trap} ${rest[0]}` : trap);
+        if (trap !== "get") {
+          return Reflect[trap](target, ...rest);
+        }
+        const value = values[rest[0]];
+        if (typeof value !== "number") {
+          return value;
+        }
+        return { valueOf() { log.push(`valueOf ${rest[0]}`); return value; } };
+      };
+    },
+  });
+  return new Proxy({}, traps);
+}
+
+// The target of the proxy has no property: a member that is asked for with [[HasProperty]] first is not found.
+let log = [];
+let event = new ProgressEvent("x", watched(log, { cancelable: true, loaded: 2, total: 3 }));
+check("the accesses, in order", log, [
+  "get bubbles",
+  "get cancelable",
+  "get composed",
+  "get lengthComputable",
+  "get loaded",
+  "valueOf loaded",
+  "get total",
+  "valueOf total",
+]);
+check("the values that only get gives",
+  [event.bubbles, event.cancelable, event.lengthComputable, event.loaded, event.total],
+  [false, true, false, 2, 3]);
+
+log = [];
+event = new CustomEvent("x", watched(log, {}));
+check("an object without the members", log, ["get bubbles", "get cancelable", "get composed", "get detail"]);
+check("a missing member has its default", [event.bubbles, event.detail], [false, null]);
+
+const inherited = Object.create({ bubbles: true });
+check("a member of the prototype", new Event("x", inherited).bubbles, true);
+
+let thrown;
+try {
+  new Event("x", { get cancelable() { throw "from the getter"; } });
+} catch (error) {
+  thrown = error;
+}
+check("what a getter throws", thrown, "from the getter");
+
+console.log("W1975 DONE");
+</script>

@@ -28,6 +28,12 @@ fn first_page_size((width, height): (u32, u32), text_scale: f32) -> PhysicalSize
 
 impl App {
     pub(super) fn boot(options: Options) -> (App, Task<Message>) {
+        App::boot_as(options, WindowKind::Ordinary)
+    }
+
+    /// [`App::boot`] with a window of this kind. A private window is offered to nobody yet
+    /// (rule PV9 of `docs/design/ux/windows.md`): the tests make one.
+    pub(super) fn boot_as(options: Options, kind: WindowKind) -> (App, Task<Message>) {
         let (sender, receiver) = mpsc::unbounded();
         let _ = WAKE_SENDER.set(sender);
         if let Ok(mut slot) = WAKE_RECEIVER.lock() {
@@ -40,15 +46,16 @@ impl App {
             dark: false,
             contrast: appearance::contrast(),
         };
-        let (mut app, hook) = App::without_engine(options, system);
+        let (mut app, hook) = App::without_engine_as(options, system, kind);
 
         let start = app.choose_start_page();
         let size = first_page_size(app.options.size, app.text_scale);
         limit::step("starting the engine");
         // The engine starts with the proxy of the settings, so that nothing leaves before it is
         // told of them.
-        let proxy = crate::settings::proxy::preferences(&app.context, &app.loaded.profile);
-        let less_motion = settings_window::asks_less_motion(&app.loaded.profile, &app.context);
+        let proxy = crate::settings::proxy::preferences(&app.context, &app.loaded.borrow().profile);
+        let less_motion =
+            settings_window::asks_less_motion(&app.loaded.borrow().profile, &app.context);
         let storage = app
             .options
             .profile
@@ -61,7 +68,14 @@ impl App {
         {
             forget_websites(folder);
         }
-        match Engine::with_storage(
+        // The blocker as private pages have it, with the choices of private windows (rule SW6).
+        let private_hook = hook.clone().map(|hook| {
+            let shared = app.site.shared();
+            hook.with_exception(Arc::new(move |page| shared.is_off_for_private(page)))
+        });
+        match Engine::with_storage_of(
+            kind,
+            private_hook,
             wake,
             size,
             app.text_scale,
@@ -117,37 +131,146 @@ impl App {
         )
     }
 
+    /// The window that "New window" or "New private window" opens from this one (rules WN1 and
+    /// WN9): one tab on the new tab page with the cursor in the address field, at the size of
+    /// this window, over the same profile and the same Servo.
+    pub(super) fn another(&self, kind: WindowKind) -> (App, Task<Message>) {
+        let opened = start_page::open(StartPage::NewTab);
+        let url = opened
+            .load
+            .unwrap_or_else(|| Url::parse("about:blank").expect("a fixed address"));
+        let mut app = self.window_beside(url, kind);
+        let tab = app.tabs.active_mut();
+        tab.content = Content::Start(StartPage::NewTab);
+        tab.address = opened.address;
+        let focus = app.set_focus(Focus::Address);
+        (app, focus)
+    }
+
+    /// A further window of last time, which holds the tabs `saved` (rule WN8). With `unloaded`
+    /// (after a restart that the window asked for, rule TB12) they stand beside a new tab and
+    /// none is loaded; otherwise one of them is shown and all are loaded, as in the first window.
+    pub(super) fn another_with(&self, saved: SavedTabs, unloaded: bool) -> (App, Task<Message>) {
+        if unloaded {
+            let (mut app, focus) = self.another(WindowKind::Ordinary);
+            app.restore_unloaded(saved);
+            app.keep_in_list();
+            return (app, focus);
+        }
+        let shown = saved.shown_at_start();
+        let Some(url) = saved
+            .tabs
+            .get(shown)
+            .and_then(|(address, _)| parse_address(address).ok())
+        else {
+            return self.another(WindowKind::Ordinary);
+        };
+        let mut app = self.window_beside(url.clone(), WindowKind::Ordinary);
+        let tab = app.tabs.active_mut();
+        tab.content = Content::Web;
+        tab.address = url.to_string();
+        app.restore = Some((saved, shown));
+        app.restore_tabs();
+        (app, Task::none())
+    }
+
+    /// One more window of this window's size, over the same profile and the same Servo, whose
+    /// first page loads `url`. The caller says what its one tab is.
+    fn window_beside(&self, url: Url, kind: WindowKind) -> App {
+        let mut options = self.options.for_another_window();
+        options.size = (
+            self.window_width.round().max(1.0) as u32,
+            self.window_height.round().max(1.0) as u32,
+        );
+        let mut app = App::window_as(self.program.clone(), options, self.system, kind);
+        app.less_motion = self.less_motion;
+        app.keyboard_cues = self.keyboard_cues;
+        app.kept_said = None;
+        app.restyle();
+        let size = first_page_size(app.options.size, app.text_scale);
+        match self
+            .engine
+            .as_ref()
+            .map(|engine| engine.another_window(size, app.text_scale, url, kind))
+        {
+            Some(Ok(engine)) => {
+                app.engine = Some(engine);
+                app.apply_zoom();
+                app.apply_source();
+                app.apply_place();
+            },
+            Some(Err(error)) => {
+                eprintln!("preck-shell: {error}");
+                app.problem = Some(error.to_string());
+            },
+            // Only in the tests, which run without an engine.
+            None => {},
+        }
+        app
+    }
+
     /// The window as it is before its engine starts, and what the engine is to be given of the
     /// content blocker. The tests of the window's wiring start here.
+    #[cfg(test)]
     pub(super) fn without_engine(options: Options, system: look::System) -> (App, Option<Hook>) {
+        App::without_engine_as(options, system, WindowKind::Ordinary)
+    }
+
+    pub(super) fn without_engine_as(
+        options: Options,
+        system: look::System,
+        kind: WindowKind,
+    ) -> (App, Option<Hook>) {
         limit::step("reading the profile");
-        let (hook, site, blocker_failed) = start_blocker(&options);
-        let mut context = settings_window::context();
-        context.system.named = crate::engine::system_proxy();
-        let mut loaded = settings_window::load(
-            options.profile.as_deref(),
-            settings_window::fixed_file_beside_the_program().as_deref(),
-            site.off_sites(),
+        let (program, hook) = Program::open(&options);
+        (App::window_as(program, options, system, kind), hook)
+    }
+
+    /// One more window over what the program holds: its own tabs, focus, panels and pages.
+    #[cfg(test)]
+    pub(super) fn window(program: Program, options: Options, system: look::System) -> App {
+        App::window_as(program, options, system, WindowKind::Ordinary)
+    }
+
+    /// One more window of this kind over what the program holds.
+    pub(super) fn window_as(
+        program: Program,
+        mut options: Options,
+        system: look::System,
+        kind: WindowKind,
+    ) -> App {
+        // Every window is of the profile that the program holds.
+        options.profile.clone_from(&program.folder);
+        let number = program.open_window(kind);
+        // A private window has no tabs for the files of the tabs (rules WN8 and PV2): no row,
+        // and 0 is no row's id.
+        let row = if kind.is_private() {
+            0
+        } else {
+            program.open_tabs.borrow_mut().add()
+        };
+        let context = program.context.clone();
+        let loaded = program.loaded.clone();
+        let text_scale = settings_window::text_scale(&loaded.borrow().profile, &context);
+        let bookmarks = BookmarkPage::over(
+            program.bookmarks.clone(),
+            program.bookmarks_unreadable.clone(),
         );
-        // A run that keeps nothing has the mode of the first-run screen for itself alone.
-        if options.profile.is_none() &&
-            let Some(mode) = options.mode
-        {
-            loaded.profile = loaded.profile.in_mode(mode);
-        }
-        let text_scale = settings_window::text_scale(&loaded.profile, &context);
-        let downloads_folder = options
-            .downloads_folder
-            .clone()
-            .or_else(|| settings_window::downloads_folder(&loaded.profile, &context));
-        let downloads_ask = settings_window::asks_where_to_save(&loaded.profile, &context);
         let bookmarks_store = options.profile.as_deref().map(BookmarkStore::new);
-        let bookmarks = bookmarks::open(bookmarks_store.as_ref());
+        let mut history =
+            HistoryPage::over(program.history.clone(), program.history_unreadable.clone());
+        history.keeping = settings_window::keeps_history(&loaded.borrow().profile, &context);
         let history_store = options.profile.as_deref().map(HistoryStore::new);
-        let mut history = history::open(history_store.as_ref());
-        history.keeping = settings_window::keeps_history(&loaded.profile, &context);
-        let counts_blocked = settings_window::counts_blocked(&loaded.profile, &context);
+        let settings_seen = loaded.borrow().changes;
+        let applied = loaded.borrow().profile.clone();
         let mut app = App {
+            kind,
+            close_question: None,
+            number,
+            focused: true,
+            shown: false,
+            wants_window: None,
+            applied,
             bookmarks,
             bookmarks_items: Vec::new(),
             bookmarks_store,
@@ -172,7 +295,7 @@ impl App {
             window_height: options.size.1 as f32,
             page_size: None,
             access: Access::default(),
-            site,
+            site: program.site.another(),
             notice: notice::State::default(),
             notice_shown: None,
             report_text: text_editor::Content::new(),
@@ -181,7 +304,7 @@ impl App {
             loaded_at: None,
             less_motion: appearance::reduced_motion(),
             surfaces: Default::default(),
-            blocker_failed,
+            blocker_failed: program.blocker_failed.clone(),
             panel_closed_by_page: false,
             focus: Focus::default(),
             by_keyboard: false,
@@ -204,10 +327,11 @@ impl App {
             settings: None,
             settings_items: Vec::new(),
             loaded,
+            settings_seen,
             context,
             text_scale,
             licences: None,
-            permissions: Permissions::new(),
+            permissions: Permissions::over(&program.answers),
             held: Held::default(),
             notifications: Notifications::new(),
             new_document: false,
@@ -227,34 +351,38 @@ impl App {
             tab_scroll: 0.0,
             restore: None,
             after_restart: None,
+            row,
+            more_windows: Vec::new(),
             remembered: SavedTabs::default(),
             find: find::FindState::default(),
-            zoom: zoom::ZoomState::open(options.profile.as_deref()),
-            blocked_days: BlockedDays::open(options.profile.as_deref(), counts_blocked),
-            downloads: Downloads::new(
-                options.profile.as_deref(),
-                downloads_folder,
-                downloads_ask,
-                Arc::new(wake),
-            ),
+            zoom: zoom::ZoomState::over(program.zoom.another(), options.profile.as_deref()),
+            blocked_days: program.blocked_days.clone(),
+            downloads: program.downloads.clone(),
             downloads_open: false,
             downloads_menu: None,
             downloads_search: String::new(),
             menu: menu::MenuState::default(),
             tab_menu: None,
             downloads_said: None,
+            card_said: None,
             kept_said: options
                 .keeps_nothing
                 .as_ref()
                 .and_then(data_folder::Nothing::said),
             options,
+            program,
         };
+        // Everything that keeps something apart for private windows is told which this is.
+        app.permissions.set_window(kind);
+        app.site.set_window(kind);
+        app.zoom.set_window(kind);
+        app.notice.set_window(kind);
         app.show_rings();
         app.apply_permission_settings();
         app.apply_proxy();
         app.apply_blocking();
         app.restyle();
-        (app, hook)
+        app
     }
 
     /// Decides which page to open, and sets up the script if there is one.
@@ -427,14 +555,22 @@ impl App {
         // GR11). Not after a restart that the window asked for: then the tabs that were open are
         // opened beside the first tab, unloaded (`restore_tabs`).
         if self.options.address.is_none() &&
+            !self.kind.is_private() &&
             !self.options.welcome &&
             !self.options.check_start_pages &&
-            !self.loaded.restarts_with_tabs() &&
-            settings_window::opens_last_tabs(&self.loaded.profile, &self.context) &&
-            let Some(store) = &self.loaded.store
+            !self.loaded.borrow().restarts_with_tabs() &&
+            settings_window::opens_last_tabs(&self.loaded.borrow().profile, &self.context) &&
+            let Some(store) = &self.loaded.borrow().store
         {
-            let mut last = store.last_tabs();
-            last.retain(|address| parse_address(address).is_ok());
+            let mut windows = store.last_tabs();
+            for tabs in &mut windows {
+                tabs.retain(|address| parse_address(address).is_ok());
+            }
+            windows.retain(|tabs| !tabs.is_empty());
+            // The first window is this one; the others are opened once this one is (rule WN8).
+            let mut windows = windows.into_iter();
+            let last = windows.next().unwrap_or_default();
+            self.more_windows = windows.map(|tabs| (tabs, false)).collect();
             let shown = last.shown_at_start();
             if let Some((address, _)) = last.tabs.get(shown) {
                 self.options.address = Some(address.clone());
@@ -495,7 +631,7 @@ impl App {
                 url
             },
             Err(error) => {
-                eprintln!("preck-shell: {typed:?}: {error}");
+                eprintln!("{}", refused_line(&error));
                 if let AddressError::CannotOpen(_) = error {
                     // NM8: an address of a kind that the browser cannot open, given to a tab
                     // that had no page. The tab shows the new tab page, and the line says so.

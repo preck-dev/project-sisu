@@ -143,6 +143,8 @@ fn process() -> (Arc<ProcessRecord>, PainterId, PainterId) {
         "test",
         AnswerBounds::with_channels(MOST_ANSWER_CHANNELS),
     );
+    // The floods here are longer than what ends a process, and are to be read to their end.
+    record.never_end_for_testing();
     let own_painter = PainterId::from(IdNamespace(3));
     record.hold_url(&own);
     record.hold_pipeline(

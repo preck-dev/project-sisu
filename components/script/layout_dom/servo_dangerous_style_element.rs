@@ -492,7 +492,9 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
     }
 
     fn query_container_size(&self, _display: &Display) -> Size2D<Option<app_units::Au>> {
-        todo!();
+        // Layout cannot say yet. Container units then take the small viewport, and a size
+        // query in `@container` does not match. Only with the pref for container queries.
+        Size2D::new(None, None)
     }
 
     fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {

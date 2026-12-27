@@ -20,6 +20,7 @@
 //! the collector nothing traces them, and the handle is a root there, as it should be.
 
 use std::cell::UnsafeCell;
+use std::ffi::c_void;
 use std::fmt;
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
@@ -28,7 +29,7 @@ use std::ptr::{self, NonNull};
 
 use boa_engine::object::JsObject;
 use boa_engine::value::raw_handles;
-use boa_engine::{JsString, JsSymbol};
+use boa_engine::{JsBigInt, JsString, JsSymbol};
 pub use boa_gc::Trace;
 // What `js::custom_trace!` and `js::impl_finalize!` name through `$crate::gc`. Not for other code.
 #[doc(hidden)]
@@ -100,6 +101,8 @@ enum KeepInner {
     String { held: JsString },
     // A symbol is counted, like a string, and is nothing that the collector frees.
     Symbol { held: JsSymbol },
+    // Counted too.
+    BigInt { held: JsBigInt },
     // What a `PropertyDescriptor` points at: its value, its getter and its setter.
     Several { held: Vec<Keep> },
 }
@@ -126,6 +129,20 @@ impl Keep {
             Some(symbol) => Keep {
                 kept: KeepInner::Symbol {
                     held: unsafe { raw_handles::symbol_ref_from_raw(symbol.cast()) },
+                },
+            },
+            None => Keep::nothing(),
+        }
+    }
+
+    /// # Safety
+    /// `bigint` must be null or a live big integer.
+    pub(crate) unsafe fn bigint(bigint: *mut c_void) -> Keep {
+        match NonNull::new(bigint) {
+            // SAFETY: the caller promises that the big integer is alive.
+            Some(bigint) => Keep {
+                kept: KeepInner::BigInt {
+                    held: unsafe { raw_handles::bigint_ref_from_raw(bigint) },
                 },
             },
             None => Keep::nothing(),
@@ -177,6 +194,8 @@ unsafe impl Trace for Keep {
             // SAFETY: as above.
             KeepInner::Symbol { held } => unsafe { Trace::trace(held, tracer) },
             // SAFETY: as above.
+            KeepInner::BigInt { held } => unsafe { Trace::trace(held, tracer) },
+            // SAFETY: as above.
             KeepInner::Several { held } => unsafe { Trace::trace(held, tracer) },
         }
     }
@@ -191,6 +210,8 @@ unsafe impl Trace for Keep {
             // SAFETY: as above.
             KeepInner::Symbol { held } => unsafe { Trace::trace_non_roots(held) },
             // SAFETY: as above.
+            KeepInner::BigInt { held } => unsafe { Trace::trace_non_roots(held) },
+            // SAFETY: as above.
             KeepInner::Several { held } => unsafe { Trace::trace_non_roots(held) },
         }
     }
@@ -202,6 +223,7 @@ unsafe impl Trace for Keep {
             KeepInner::Object { held } => Trace::run_finalizer(held),
             KeepInner::String { held } => Trace::run_finalizer(held),
             KeepInner::Symbol { held } => Trace::run_finalizer(held),
+            KeepInner::BigInt { held } => Trace::run_finalizer(held),
             KeepInner::Several { held } => Trace::run_finalizer(held),
         }
     }
@@ -237,6 +259,10 @@ impl RootKind for JSVal {
                 Keep::object(value.to_object())
             } else if value.is_string() {
                 Keep::string(value.to_string())
+            } else if value.is_symbol() {
+                Keep::symbol(value.to_symbol())
+            } else if value.is_bigint() {
+                Keep::bigint(value.to_bigint())
             } else {
                 Keep::nothing()
             }
@@ -833,8 +859,7 @@ impl<T: Trace + 'static> Finalize for RootedTraceableBox<T> {}
 // call on to them, as `Box<T>` does in Boa. So a box outside Boa's heap is traced by nothing and
 // whatever handles it holds are roots; a box that is a field of an object in the collector reports
 // its contents with the object, and they are not roots there, and are given back when the object
-// goes (`run_finalizer`; without it a handle in a swept object keeps its count, and what it points
-// at is never freed). SpiderMonkey roots the box wherever it is; see the pull request's list of
+// is dropped. SpiderMonkey roots the box wherever it is; see the pull request's list of
 // differences.
 unsafe impl<T: Trace + 'static> Trace for RootedTraceableBox<T> {
     unsafe fn trace(&self, tracer: &mut Tracer) {

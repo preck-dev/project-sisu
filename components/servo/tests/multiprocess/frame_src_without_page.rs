@@ -18,7 +18,7 @@ use servo_config::prefs::Preferences;
 use url::Url;
 
 use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
-use crate::{spin_for_at_most, wait_for_title};
+use crate::{first_page_seen, page_limit, spin_for_at_most, wait_for_title};
 
 // One test for each moment, so that each ends within the time that a test has.
 tests![
@@ -181,17 +181,19 @@ fn test_frame_src_without_page(when: &str, multiprocess: bool) {
 
             if when == "shown" {
                 let gate = format!("/gate/{site}/{kind}");
-                let failed = spin_for_at_most(&servo_test, Duration::from_secs(10), || {
-                    !server.was_asked_for(&none) || !server.was_asked_for(&gate)
-                });
+                let failed =
+                    spin_for_at_most(&servo_test, page_limit(Duration::from_secs(10)), || {
+                        !server.was_asked_for(&none) || !server.was_asked_for(&gate)
+                    });
                 assert!(!failed, "{path}: the frame's `src` was not changed");
                 server.open_gate(&gate);
             }
 
-            let failed = spin_for_at_most(&servo_test, Duration::from_secs(10), || {
+            let failed = spin_for_at_most(&servo_test, page_limit(Duration::from_secs(10)), || {
                 tab.load_status() != LoadStatus::Complete
             });
             assert!(!failed, "{path}: {:?}", tab.load_status());
+            first_page_seen();
             assert!(
                 wait_for_title(&servo_test, &tab, "loaded"),
                 "{path}: the page got no `load` event"

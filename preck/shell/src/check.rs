@@ -291,7 +291,7 @@ pub fn tour() -> Vec<TourStep> {
         },
         TourStep {
             key: key(false, Key::Down),
-            expect: Focus::Menu(Some(MenuStop::Entry(Entry::Bookmarks))),
+            expect: Focus::Menu(Some(MenuStop::Entry(Entry::NewWindow))),
             shot: None,
         },
         TourStep {

@@ -9,6 +9,9 @@
 
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 impl App {
     /// What the window shows, as far as a screen reader is concerned. The window is drawn from
     /// this, and so is its accessibility tree, so that the two cannot disagree about it.
@@ -25,6 +28,9 @@ impl App {
         }
         let mut state = access::State {
             title: self.title(),
+            private: self.kind.is_private(),
+            private_page: self.kind.is_private() &&
+                tab.content == Content::Start(StartPage::NewTab),
             tabs,
             active_tab: self.tabs.active_index(),
             groups: self.group_facts(),
@@ -81,6 +87,7 @@ impl App {
             menu: self.open_menu_data(),
             tab_menu: self.tab_menu_data(),
             group_menu: self.group_menu_data(),
+            close_question: self.close_question,
             menu_dot: self
                 .menu
                 .update
@@ -122,6 +129,7 @@ impl App {
     /// answer comes back as [`Message::Surveyed`], and the tree is made again from it.
     pub(super) fn survey(&mut self) -> Task<Message> {
         self.access.surveyed = Some(self.surveyable_state());
+        self.access.looks += 1;
         let mut wanted = surveyed_parts(
             self.tabs.len(),
             self.group_facts().into_iter().map(|group| group.id),
@@ -176,6 +184,7 @@ impl App {
             wanted,
             found: Surveyed {
                 of: Some(Box::new(self.surveyable_state())),
+                look: self.access.looks,
                 ..Surveyed::default()
             },
             scrolled: self
@@ -298,7 +307,10 @@ impl App {
         if !self.access.attached {
             return;
         }
-        let handed_over = bridge::publish(vec![update]);
+        let Some(window) = self.access.window else {
+            return;
+        };
+        let handed_over = bridge::publish(window, vec![update]);
         if self.access.handed_over != Some(handed_over) {
             eprintln!("preck-shell: the window's tree was handed to the adapter: {handed_over:?}");
             self.access.handed_over = Some(handed_over);
@@ -326,8 +338,10 @@ impl App {
         self.access.page_updates += updates.len() as u64;
         // The node that the tree hangs from comes first, whatever changed it.
         self.publish_tree(false);
-        if self.access.attached {
-            bridge::publish_page(updates);
+        if self.access.attached &&
+            let Some(window) = self.access.window
+        {
+            bridge::publish_page(window, updates);
         }
         if first && !self.access.page_sent {
             self.access.page_sent = true;
@@ -366,6 +380,19 @@ impl App {
     /// Does what an assistive tool asked for: pressing a button, putting the keyboard on a
     /// control, and, in the address field, putting in a new text or moving the caret.
     pub(super) fn access_action(&mut self, request: ActionRequest) -> Task<Message> {
+        // While the question before closing is open, only its two answers take anything.
+        if self.close_question.is_some() {
+            let answer = access::close_answer_of(request.target_node)
+                .filter(|_| request.target_tree == TreeId::ROOT);
+            return match (request.action, answer) {
+                (AccessAction::Click, Some(answer)) => self.answer_close_question(answer),
+                (AccessAction::Focus, Some(answer)) => {
+                    self.close_question = Some(answer);
+                    Task::none()
+                },
+                _ => Task::none(),
+            };
+        }
         if request.target_tree != TreeId::ROOT {
             return self.page_action(request);
         }

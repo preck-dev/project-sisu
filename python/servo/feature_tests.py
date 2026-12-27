@@ -48,7 +48,7 @@ class Features(unittest.TestCase):
                 self.assertEqual(line[line.index("--features") + 1], "one two")
 
     def test_boa_with_one_package_ends_with_an_error(self) -> None:
-        for command, name in (("check", "check"), ("clippy", "clippy"), ("fix", "cargo-fix")):
+        for command, name in (("build", "build"), ("check", "check"), ("clippy", "clippy"), ("fix", "cargo-fix")):
             # After `--` the flag is for clippy or rustc and not for Cargo.
             for cargo_args in (["-p", "some-package"], ["-p", "some-package", "--", "--no-default-features"]):
                 with self.subTest(command=command, cargo_args=cargo_args):
@@ -57,7 +57,7 @@ class Features(unittest.TestCase):
                     self.assertIn(f"./mach {name} -p <package> --no-default-features --features boa", output)
 
     def test_boa_with_one_package_and_no_default_features_is_passed_on(self) -> None:
-        for command in ("check", "clippy", "fix"):
+        for command in ("build", "check", "clippy", "fix"):
             with self.subTest(command=command):
                 line, _ = run(command, ["boa"], ["-p", "some-package", "--no-default-features", "--", "-Dwarnings"])
                 assert line is not None

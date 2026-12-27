@@ -1,0 +1,111 @@
+run	build	page	ended	cpu_s	clock_s	threads
+1	base	empty	0	0.2969	0.7500	
+1	profile	empty	0	0.2812	0.4060	
+1	base	std/iter/trait.Iterator.html	0	2.2656	1.1410	
+1	profile	std/iter/trait.Iterator.html	0	1.7812	0.9210	
+1	base	std/primitive.slice.html	0	2.4844	1.1100	
+1	profile	std/primitive.slice.html	0	2.3125	1.0150	
+1	base	book/print.html	0	16.4219	7.4850	
+1	profile	book/print.html	0	14.2344	6.3120	
+1	base	reference/print.html	0	13.6406	5.9380	
+1	profile	reference/print.html	0	12.4219	5.3900	
+1	base	nomicon/print.html	0	2.2344	1.0160	
+1	profile	nomicon/print.html	0	2.1406	1.0630	
+1	base	std/simd/struct.Simd.html	0	4.8281	2.3750	
+1	profile	std/simd/struct.Simd.html	0	4.5938	2.2500	
+1	base	smooth std/primitive.slice.html	0	26.5312	14.2960	
+1	profile	smooth std/primitive.slice.html	0	26.0156	14.4690	
+1	base	smooth-wgpu std/primitive.slice.html	0	71.9844	24.4530	
+1	profile	smooth-wgpu std/primitive.slice.html	0	69.3125	24.2190	
+1	base	smooth book/print.html	0	37.8125	23.2810	
+1	profile	smooth book/print.html	0	35.7344	22.1570	
+1	base	smooth-wgpu book/print.html	0	155.4062	47.1250	
+1	profile	smooth-wgpu book/print.html	0	169.8281	51.2500	
+2	base	empty	0	0.2344	0.2340	
+2	profile	empty	0	0.1875	0.1870	
+2	base	std/iter/trait.Iterator.html	0	1.9375	0.9380	
+2	profile	std/iter/trait.Iterator.html	0	1.7188	0.9060	
+2	base	std/primitive.slice.html	0	2.5625	1.2350	
+2	profile	std/primitive.slice.html	0	2.4531	1.1560	
+2	base	book/print.html	0	15.0000	6.7030	
+2	profile	book/print.html	0	14.2656	6.2970	
+2	base	reference/print.html	0	13.5469	5.9220	
+2	profile	reference/print.html	0	12.3750	5.4530	
+2	base	nomicon/print.html	0	2.0000	0.9840	
+2	profile	nomicon/print.html	0	2.1250	1.0000	
+2	base	std/simd/struct.Simd.html	0	4.5469	2.1560	
+2	profile	std/simd/struct.Simd.html	0	3.9062	1.8910	
+2	base	smooth std/primitive.slice.html	0	26.9688	14.5780	
+2	profile	smooth std/primitive.slice.html	0	25.8906	14.0470	
+2	base	smooth-wgpu std/primitive.slice.html	0	69.2344	23.8440	
+2	profile	smooth-wgpu std/primitive.slice.html	0	74.1406	25.7030	
+2	base	smooth book/print.html	0	38.0156	23.4690	
+2	profile	smooth book/print.html	0	36.1250	22.5470	
+2	base	smooth-wgpu book/print.html	0	161.4688	49.1400	
+2	profile	smooth-wgpu book/print.html	0	155.9688	47.7810	
+3	base	empty	0	0.2031	0.2190	
+3	profile	empty	0	0.2188	0.2350	
+3	base	std/iter/trait.Iterator.html	0	1.7656	0.9370	
+3	profile	std/iter/trait.Iterator.html	0	1.7344	0.8750	
+3	base	std/primitive.slice.html	0	2.4375	1.0940	
+3	profile	std/primitive.slice.html	0	2.5938	1.2190	
+3	base	book/print.html	0	15.2500	6.7500	
+3	profile	book/print.html	0	14.7188	6.4530	
+3	base	reference/print.html	0	13.9062	6.0000	
+3	profile	reference/print.html	0	12.3594	5.4680	
+3	base	nomicon/print.html	0	2.1094	1.0160	
+3	profile	nomicon/print.html	0	2.2031	1.0000	
+3	base	std/simd/struct.Simd.html	0	4.6406	2.1250	
+3	profile	std/simd/struct.Simd.html	0	4.6875	2.1090	
+3	base	smooth std/primitive.slice.html	0	26.4844	14.2970	
+3	profile	smooth std/primitive.slice.html	0	25.8594	14.0320	
+3	base	smooth-wgpu std/primitive.slice.html	0	72.3125	24.9370	
+3	profile	smooth-wgpu std/primitive.slice.html	0	67.4531	23.5940	
+3	base	smooth book/print.html	0	38.2031	23.4840	
+3	profile	smooth book/print.html	0	37.5000	22.9690	
+3	base	smooth-wgpu book/print.html	0	176.1719	53.1090	
+3	profile	smooth-wgpu book/print.html	0	165.5156	50.0000	
+4	base	empty	0	0.2812	0.2190	
+4	profile	empty	0	0.2969	0.2500	
+4	base	std/iter/trait.Iterator.html	0	1.8281	0.8910	
+4	profile	std/iter/trait.Iterator.html	0	1.7969	0.8900	
+4	base	std/primitive.slice.html	0	2.3906	1.1100	
+4	profile	std/primitive.slice.html	0	2.2500	1.0000	
+4	base	book/print.html	0	14.9531	6.5930	
+4	profile	book/print.html	0	14.7031	6.5160	
+4	base	reference/print.html	0	14.0000	6.0000	
+4	profile	reference/print.html	0	12.3906	5.4690	
+4	base	nomicon/print.html	0	2.1719	1.0000	
+4	profile	nomicon/print.html	0	2.0625	0.9690	
+4	base	std/simd/struct.Simd.html	0	4.4375	2.1560	
+4	profile	std/simd/struct.Simd.html	0	4.5156	2.1090	
+4	base	smooth std/primitive.slice.html	0	25.9062	14.2030	
+4	profile	smooth std/primitive.slice.html	0	26.3594	14.4070	
+4	base	smooth-wgpu std/primitive.slice.html	0	73.0000	24.8120	
+4	profile	smooth-wgpu std/primitive.slice.html	0	67.5000	23.5780	
+4	base	smooth book/print.html	0	37.3125	22.9850	
+4	profile	smooth book/print.html	0	36.4375	22.5780	
+4	base	smooth-wgpu book/print.html	0	163.4531	49.0150	
+4	profile	smooth-wgpu book/print.html	0	164.8125	49.7500	
+5	base	empty	0	0.2188	0.2030	
+5	profile	empty	0	0.2500	0.2190	
+5	base	std/iter/trait.Iterator.html	0	1.8281	0.9530	
+5	profile	std/iter/trait.Iterator.html	0	1.5312	0.7820	
+5	base	std/primitive.slice.html	0	2.4375	1.0780	
+5	profile	std/primitive.slice.html	0	2.3906	1.0310	
+5	base	book/print.html	0	14.8594	6.5620	
+5	profile	book/print.html	0	14.0000	6.2820	
+5	base	reference/print.html	0	13.3594	5.8750	
+5	profile	reference/print.html	0	12.4062	5.4220	
+5	base	nomicon/print.html	0	2.2188	1.0310	
+5	profile	nomicon/print.html	0	2.1094	0.9840	
+5	base	std/simd/struct.Simd.html	0	4.3438	2.1250	
+5	profile	std/simd/struct.Simd.html	0	4.2031	2.0470	
+5	base	smooth std/primitive.slice.html	0	27.6406	14.2810	
+5	profile	smooth std/primitive.slice.html	0	26.4062	14.4220	
+5	base	smooth-wgpu std/primitive.slice.html	0	72.9844	24.8440	
+5	profile	smooth-wgpu std/primitive.slice.html	0	75.1562	25.5470	
+5	base	smooth book/print.html	0	37.6406	23.3590	
+5	profile	smooth book/print.html	0	35.9531	22.4530	
+5	base	smooth-wgpu book/print.html	0	142.4688	43.8750	
+5	profile	smooth-wgpu book/print.html	0	139.0312	43.2500	

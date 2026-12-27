@@ -29,9 +29,12 @@ use crate::common::{
 
 /// A test with pages that can panic, in a single process that goes on after it.
 fn servo_that_survives_a_panic() -> ServoTest {
+    servo_that_survives_a_panic_with(Preferences::default())
+}
+
+fn servo_that_survives_a_panic_with(mut preferences: Preferences) -> ServoTest {
+    preferences.dom_servo_helpers_enabled = true;
     let servo_test = ServoTest::new_with_builder(|builder| {
-        let mut preferences = Preferences::default();
-        preferences.dom_servo_helpers_enabled = true;
         let mut opts = Opts::default();
         opts.hard_fail = false;
         builder.preferences(preferences).opts(opts)
@@ -248,6 +251,113 @@ fn test_back_within_a_page_right_after_a_crash() {
     webview.go_back(1);
     shows("/first");
     server.close();
+}
+
+/// Starts the compile of a module of about 6 MB, which a helper thread of the engine ends after
+/// the panic in the same task has ended the page's thread.
+const PANIC_WHILE_A_MODULE_IS_COMPILED: &str = r#"
+    window.marked = true;
+    const leb = n => {
+        const out = [];
+        do { const b = n & 127; n >>>= 7; out.push(n ? b | 128 : b); } while (n);
+        return out;
+    };
+    const body = [0];
+    for (let i = 0; i < 500; i++) body.push(0x41, 0, 0x1a);
+    body.push(0x0b);
+    const one = [...leb(body.length), ...body];
+    const count = 4000;
+    const code = new Uint8Array(leb(count).length + count * one.length);
+    code.set(leb(count));
+    for (let i = 0; i < count; i++) code.set(one, leb(count).length + i * one.length);
+    const head = [0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0,
+        3, ...leb(leb(count).length + count), ...leb(count), ...new Array(count).fill(0),
+        10, ...leb(code.length)];
+    const bytes = new Uint8Array(head.length + code.length);
+    bytes.set(head);
+    bytes.set(code, head.length);
+    setTimeout(() => {
+        WebAssembly.compile(bytes);
+        ServoTestUtils.panicWithAnUnfinishedObject();
+    }, 0);
+"#;
+
+/// Issue #1816: the thread of a page that panics in a method takes down that page alone, also
+/// when the panic left an object that must not be finalized. Twenty times, in one process. The
+/// first time, a task of the page is still running on a helper thread.
+#[test]
+fn test_a_panic_with_an_unfinished_object_takes_down_the_page_alone() {
+    let mut preferences = Preferences::default();
+    // More than the rounds: past the limit the object would be finalized.
+    preferences.js_panicked_runtimes_left_max = 32;
+    let servo_test = servo_that_survives_a_panic_with(preferences);
+    let other = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .url(titled("other"))
+        .delegate(Rc::new(WebViewDelegateImpl::default()))
+        .build();
+    wait_until_shown(&servo_test, &other, "other");
+
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .url(titled("start"))
+        .delegate(delegate.clone())
+        .build();
+    wait_until_shown(&servo_test, &webview, "start");
+
+    for round in 0..20 {
+        let told = delegate.crashes.get();
+        let script = if round == 0 {
+            PANIC_WHILE_A_MODULE_IS_COMPILED
+        } else {
+            "window.marked = true; \
+             setTimeout(() => ServoTestUtils.panicWithAnUnfinishedObject(), 0);"
+        };
+        let _ = evaluate_javascript(&servo_test, webview.clone(), script);
+        servo_test.set_deadline(Duration::from_secs(30));
+        servo_test.spin(|| delegate.crashes.get() == told);
+        wait_until_said(
+            &servo_test,
+            &webview,
+            "String(document.body?.textContent.includes('Servo crashed!'))",
+            "true",
+        );
+        wait_until_shown(&servo_test, &other, "other");
+
+        let title = format!("again{round}");
+        webview.load(titled(&title));
+        wait_until_shown(&servo_test, &webview, &title);
+    }
+}
+
+/// Issue #1816: only so many runtimes are left. Past the limit, a thread that panics destroys its
+/// runtime, and what it held is given back.
+#[cfg(feature = "spidermonkey")]
+#[test]
+fn test_no_more_runtimes_are_left_than_the_limit() {
+    let mut preferences = Preferences::default();
+    preferences.js_panicked_runtimes_left_max = 1;
+    let servo_test = servo_that_survives_a_panic_with(preferences);
+    let other = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .url(titled("other"))
+        .delegate(Rc::new(WebViewDelegateImpl::default()))
+        .build();
+    wait_until_shown(&servo_test, &other, "other");
+
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .url(titled("start"))
+        .delegate(delegate.clone())
+        .build();
+    wait_until_shown(&servo_test, &webview, "start");
+
+    let runtimes = "ServoTestUtils.panickedRuntimes()";
+    wait_until_said(&servo_test, &other, runtimes, "0,0");
+    for (title, expected) in [("again", "1,0"), ("once-more", "1,1")] {
+        crash(&servo_test, &webview, &delegate);
+        wait_until_said(&servo_test, &other, runtimes, expected);
+        webview.load(titled(title));
+        wait_until_shown(&servo_test, &webview, title);
+    }
 }
 
 #[test]

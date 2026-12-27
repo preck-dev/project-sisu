@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html>
+<!-- Training page: long text in several scripts, wrapped, floated, justified and in columns. -->
+<meta charset="utf-8">
+<title>text</title>
+<style>
+  body { font: 16px/1.5 serif; margin: 2em auto; max-width: 48em; color: #222; }
+  h2 { font: bold 1.4em sans-serif; border-bottom: 1px solid #ccc; }
+  .wide { text-align: justify; hyphens: auto; }
+  .right { direction: rtl; }
+  .side { float: right; width: 12em; margin: 0 0 1em 1em; padding: .5em; background: #eef; font-size: 85%; }
+  code, pre { font-family: monospace; background: #f4f4f4; }
+  pre { white-space: pre-wrap; }
+  a { color: #04c; }
+  a:hover { color: red; }
+  sup { font-size: 70%; }
+  .caps { font-variant: small-caps; letter-spacing: .05em; }
+  .columns { columns: 3; column-gap: 1.5em; }
+  p::first-letter { font-weight: bold; }
+</style>
+<body>
+<script src="words.js"></script>
+<script>
+  const others = [
+    "Быстрая коричневая лиса прыгает через ленивую собаку. ", "敏捷的棕色狐狸跳过了懒狗。",
+    "الثعلب البني السريع يقفز فوق الكلب الكسول. ", "すばやい茶色の狐がのろまな犬を飛び越える。",
+    "Η γρήγορη καφέ αλεπού πηδάει. ", "השועל החום המהיר קופץ. ", "तेज़ भूरी लोमड़ी कूदती है। ",
+  ];
+  let html = "";
+  for (let i = 0; i < 90; i++) {
+    html += `<h2 id="s${i}">${i + 1}. ${sentence(5)}</h2>`;
+    if (i % 4 === 0) html += `<div class="side"><b>${sentence(3)}</b> ${sentence(18)}</div>`;
+    for (let j = 0; j < 4; j++) {
+      html += `<p class="${["", "wide", "caps", ""][j]}">${sentence(30)} <a href="#s${j}">${sentence(3)}</a>
+        <em>${sentence(8)}</em> <code>f(${j})</code><sup>${j}</sup> ${sentence(40)}</p>`;
+    }
+    const other = others[i % others.length];
+    html += `<p class="${/[\u0590-\u06ff]/.test(other) ? "right" : ""}">${other.repeat(6)}</p>`;
+    if (i % 6 === 0) {
+      html += `<pre>${sentence(20)}\n    ${sentence(20)}\n\t${sentence(30)}</pre>
+        <div class="columns">${sentence(150)}</div>`;
+    }
+    if (i % 5 === 0) {
+      html += `<ol><li>${sentence(9)}<li>${sentence(20)}<ul><li>${sentence(5)}<li>${sentence(7)}</ul></ol>
+        <blockquote>${sentence(35)}</blockquote>`;
+    }
+  }
+  document.write(html);
+</script>
+</html>

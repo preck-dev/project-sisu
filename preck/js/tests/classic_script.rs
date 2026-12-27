@@ -108,7 +108,8 @@ fn a_value_that_nobody_wants_is_not_converted() {
         let script = compile_script(cx, "Symbol('no JSVal')", "a.js", 1);
         execute_script(cx, &script, None).expect("the value is dropped");
         rooted!(&in(cx) let mut rval = UndefinedValue());
-        assert!(execute_script(cx, &script, Some(rval.handle_mut())).is_err());
+        execute_script(cx, &script, Some(rval.handle_mut())).expect("a symbol has a value");
+        assert!(rval.get().is_symbol());
     });
 }
 
@@ -194,12 +195,14 @@ fn a_parse_error_is_kept_and_thrown_when_the_script_runs() {
 }
 
 #[test]
-fn an_exception_that_cannot_be_reported_does_not_stay_pending() {
+fn a_thrown_symbol_is_reported_and_does_not_stay_pending() {
     in_a_realm(|cx| {
         let script = compile_script(cx, "throw Symbol('thrown')", "a.js", 1);
         assert!(execute_script(cx, &script, None).is_err());
         rooted!(&in(cx) let mut value = UndefinedValue());
-        assert!(error_info_from_exception_stack(cx, value.handle_mut()).is_none());
+        let info = error_info_from_exception_stack(cx, value.handle_mut()).expect("a report");
+        assert_eq!(info.message, "uncaught exception: Symbol(thrown)");
+        assert!(value.get().is_symbol());
         // SAFETY: a live context.
         assert!(!unsafe { JS_IsExceptionPending(cx) });
     });

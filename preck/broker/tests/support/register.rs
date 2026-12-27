@@ -14,12 +14,8 @@ use servo_constellation_traits::{
 };
 use servo_url::ServoUrl;
 
-/// `page` of `webview` registers a service worker, and the gate passes it on.
-pub fn register_a_service_worker(
-    record: &Arc<ProcessRecord>,
-    webview: WebViewId,
-    page: PipelineId,
-) {
+/// `page` registers a service worker.
+pub fn registration() -> ScriptToConstellationMessage {
     let address = ServoUrl::parse("http://www.own.example/page.html").expect("an address");
     let job = Job::create_job(
         JobType::Register,
@@ -30,8 +26,16 @@ pub fn register_a_service_worker(
         None,
         address.origin(),
     );
-    let register = ScriptToConstellationMessage::ServiceWorkerAlgorithm(
-        ServiceWorkerAlgorithm::StartRegister(job),
-    );
-    assert!(constellation::rule(record, (webview, page, register)).is_some());
+    ScriptToConstellationMessage::ServiceWorkerAlgorithm(ServiceWorkerAlgorithm::StartRegister(job))
+}
+
+/// `page` of `webview` registers a service worker, and the gate passes it on. The program has
+/// service workers on.
+#[allow(dead_code)] // `rules.rs` has them off.
+pub fn register_a_service_worker(
+    record: &Arc<ProcessRecord>,
+    webview: WebViewId,
+    page: PipelineId,
+) {
+    assert!(constellation::rule(record, (webview, page, registration())).is_some());
 }

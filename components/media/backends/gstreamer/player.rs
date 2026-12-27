@@ -55,6 +55,73 @@ const RELEASE_ATTEMPTS: u32 = 10;
 /// player is being dropped.
 const SEEK_POLL: time::Duration = time::Duration::from_millis(10);
 
+/// How long the position of a playing stream may stand at its end before the end is
+/// taken for lost. See `end_is_lost`.
+const LOST_END_PATIENCE: time::Duration = time::Duration::from_secs(1);
+
+/// How far before the duration a stream that has lost its end can stand.
+const LOST_END_MARGIN: gstreamer::ClockTime = gstreamer::ClockTime::from_mseconds(100);
+
+fn is_near_the_end(position: gstreamer::ClockTime, duration: gstreamer::ClockTime) -> bool {
+    position.saturating_add(LOST_END_MARGIN) >= duration
+}
+
+/// GStreamer now and then does not pass the end of a small file on to its sinks. The
+/// pipeline then stays playing with its position at the end, and no end of the stream is
+/// reported (GStreamer 1.24, issue #1455).
+///
+/// Tells from two looks at the position, `LOST_END_PATIENCE` apart, whether that happened.
+/// `input_ended` says that the pipeline has been given the end of the stream.
+fn end_is_lost(
+    input_ended: bool,
+    playing: bool,
+    before: gstreamer::ClockTime,
+    now: Option<gstreamer::ClockTime>,
+    duration: gstreamer::ClockTime,
+) -> bool {
+    input_ended && playing && now == Some(before) && is_near_the_end(before, duration)
+}
+
+/// Looks at `pipeline` again after `LOST_END_PATIENCE`, and calls `report_end` if it has
+/// lost the end of its stream.
+fn watch_for_lost_end(
+    pipeline: &gstreamer::Element,
+    input_ended: Arc<AtomicBool>,
+    position: gstreamer::ClockTime,
+    report_end: impl FnOnce() + Send + 'static,
+) {
+    let Some(duration) = pipeline.query_duration::<gstreamer::ClockTime>() else {
+        return;
+    };
+    if !input_ended.load(Ordering::SeqCst) || !is_near_the_end(position, duration) {
+        return;
+    }
+    // A player that is dropped meanwhile must not be kept.
+    let pipeline = pipeline.downgrade();
+    let spawned = thread::Builder::new()
+        .name("PlayerLostEnd".to_owned())
+        .spawn(move || {
+            thread::sleep(LOST_END_PATIENCE);
+            let Some(pipeline) = pipeline.upgrade() else {
+                return;
+            };
+            let (_, state, pending) = pipeline.state(gstreamer::ClockTime::ZERO);
+            if end_is_lost(
+                input_ended.load(Ordering::SeqCst),
+                state == gstreamer::State::Playing && pending == gstreamer::State::VoidPending,
+                position,
+                pipeline.query_position::<gstreamer::ClockTime>(),
+                duration,
+            ) {
+                log::warn!("GStreamer lost the end of a media stream");
+                report_end();
+            }
+        });
+    if spawned.is_err() {
+        log::warn!("No thread to watch for the end of a media stream");
+    }
+}
+
 fn metadata_from_media_info(media_info: &gstreamer_play::PlayMediaInfo) -> Result<Metadata, ()> {
     let dur = media_info.duration();
     let duration = if let Some(dur) = dur {
@@ -170,6 +237,9 @@ struct PlayerInner {
     /// Set when the player is being dropped. No `seek_data` waits from then on.
     #[conditional_malloc_size_of]
     closing: Arc<AtomicBool>,
+    /// Set while the pipeline has been given the end of its stream. See `end_is_lost`.
+    #[conditional_malloc_size_of]
+    input_ended: Arc<AtomicBool>,
     audio_track: TrackChoice,
     video_track: TrackChoice,
 }
@@ -222,6 +292,11 @@ impl PlayerInner {
 
         self.playback_rate.set(playback_rate);
 
+        // A change of the rate is a seek. See `lacks_index`.
+        if self.lacks_index() {
+            return Ok(());
+        }
+
         // The new playback rate will not be passed to the pipeline if the
         // current GstPlay state is less than GST_STATE_PAUSED, which will be
         // set immediately before the initial gstreamer_play_MESSAGE_MEDIA_INFO_UPDATED
@@ -248,6 +323,7 @@ impl PlayerInner {
     }
 
     pub fn stop(&mut self) -> Result<(), PlayerError> {
+        self.input_ended.store(false, Ordering::SeqCst);
         self.player.stop();
         self.audio_track.player_stopped();
         self.video_track.player_stopped();
@@ -283,7 +359,7 @@ impl PlayerInner {
                 if let PlayerSource::Seekable(source) = source {
                     source
                         .push_end_of_stream()
-                        .map(|_| ())
+                        .map(|_| self.input_ended.store(true, Ordering::SeqCst))
                         .map_err(|_| PlayerError::EOSFailed)
                 } else {
                     Ok(())
@@ -293,8 +369,14 @@ impl PlayerInner {
         }
     }
 
+    /// Whether the resource is one that `matroskademux` cannot seek in. A seek that fails is a
+    /// fatal error to GstPlay, so the player must not be told to seek.
+    fn lacks_index(&self) -> bool {
+        matches!(&self.source, Some(PlayerSource::Seekable(source)) if source.lacks_index())
+    }
+
     pub fn seek(&mut self, time: f64) -> Result<(), PlayerError> {
-        if self.stream_type != StreamType::Seekable {
+        if self.stream_type != StreamType::Seekable || self.lacks_index() {
             return Err(PlayerError::NonSeekableStream);
         }
         if let Some(ref metadata) = self.last_metadata &&
@@ -305,9 +387,11 @@ impl PlayerInner {
             return Err(PlayerError::SeekOutOfRange);
         }
 
-        let time = time * 1_000_000_000.;
-        self.player
-            .seek(gstreamer::ClockTime::from_nseconds(time as u64));
+        let Some(target) = seek_target(time) else {
+            gstreamer::warning!(self.cat, obj = &self.player, "Trying to seek out of range");
+            return Err(PlayerError::SeekOutOfRange);
+        };
+        self.player.seek(target);
         Ok(())
     }
 
@@ -330,6 +414,7 @@ impl PlayerInner {
             if self.enough_data.load(Ordering::Relaxed) {
                 return Err(PlayerError::EnoughData);
             }
+            self.input_ended.store(false, Ordering::SeqCst);
             return source
                 .push_buffer(data)
                 .map(|_| ())
@@ -384,15 +469,16 @@ impl PlayerInner {
     }
 
     pub fn seekable(&self) -> Vec<Range<f64>> {
+        // Not even what is buffered can be sought.
+        if self.lacks_index() {
+            return vec![];
+        }
+
         // if the servosrc is seekable, we should return the duration of the media
         if let Some(metadata) = self.last_metadata.as_ref() &&
-            metadata.is_seekable &&
-            let Some(duration) = metadata.duration
+            metadata.is_seekable
         {
-            return vec![Range {
-                start: 0.0,
-                end: duration.as_secs_f64(),
-            }];
+            return vec![seekable_range(metadata.duration)];
         }
 
         // if the servosrc is not seekable, we should return the buffered range
@@ -654,12 +740,18 @@ impl GStreamerPlayer {
         }
 
         if let Some(ref audio_renderer) = self.audio_renderer {
-            let audio_sink =
-                gstreamer::ElementFactory::make("appsink")
-                    .build()
-                    .map_err(|error| {
-                        PlayerError::Backend(format!("appsink creation failed: {error:?}"))
-                    })?;
+            // The renderer reads 32-bit floats. Without caps the pipeline hands over what the
+            // decoder makes, which with `playbin` need not be that, and the page hears silence.
+            let caps = gstreamer::Caps::builder("audio/x-raw")
+                .field("format", gstreamer_audio::AUDIO_FORMAT_F32.to_str())
+                .field("layout", "interleaved")
+                .build();
+            let audio_sink = gstreamer::ElementFactory::make("appsink")
+                .property("caps", &caps)
+                .build()
+                .map_err(|error| {
+                    PlayerError::Backend(format!("appsink creation failed: {error:?}"))
+                })?;
 
             pipeline.set_property("audio-sink", &audio_sink);
 
@@ -756,6 +848,7 @@ impl GStreamerPlayer {
             enough_data: Arc::new(AtomicBool::new(false)),
             seek_lock: None,
             closing: Arc::new(AtomicBool::new(false)),
+            input_ended: Arc::new(AtomicBool::new(false)),
             audio_track: TrackChoice::first(true),
             // Disabled above if there is nothing to show video with.
             video_track: TrackChoice::first(self.video_renderer.is_some()),
@@ -764,8 +857,12 @@ impl GStreamerPlayer {
         let inner = self.inner.borrow();
         let inner = inner.as_ref().unwrap();
         let observer = self.observer.clone();
+        let input_ended = inner.lock().unwrap().input_ended.clone();
         // Handle `end-of-stream` signal.
         signal_adapter.connect_end_of_stream(move |_| {
+            // The end was not lost. The pipeline stays playing with its position at the end,
+            // which `watch_for_lost_end` would otherwise report a second time.
+            input_ended.store(false, Ordering::SeqCst);
             let _ = notify!(observer, PlayerEvent::EndOfStream);
         });
 
@@ -797,10 +894,22 @@ impl GStreamerPlayer {
         });
 
         let observer = self.observer.clone();
-        // Handle `position-update` signal.
+        let pipeline = inner.lock().unwrap().player.pipeline().downgrade();
+        let input_ended = inner.lock().unwrap().input_ended.clone();
+        // Handle `position-update` signal. It only comes when the position has changed.
         signal_adapter.connect_position_updated(move |_, position| {
-            if let Some(seconds) = position.map(|p| p.seconds_f64()) {
-                let _ = notify!(observer, PlayerEvent::PositionChanged(seconds));
+            let Some(position) = position else {
+                return;
+            };
+            let _ = notify!(
+                observer,
+                PlayerEvent::PositionChanged(position.seconds_f64())
+            );
+            let observer = observer.clone();
+            if let Some(pipeline) = pipeline.upgrade() {
+                watch_for_lost_end(&pipeline, input_ended.clone(), position, move || {
+                    let _ = notify!(observer, PlayerEvent::EndOfStream);
+                });
             }
         });
 
@@ -833,6 +942,9 @@ impl GStreamerPlayer {
                     .query_duration::<gstreamer::ClockTime>()
                     .map(time::Duration::from);
             }
+
+            // The demuxer says that it can seek also where it cannot.
+            metadata.is_seekable &= !inner.lacks_index();
 
             if inner.last_metadata.as_ref() == Some(&metadata) {
                 return;
@@ -1005,6 +1117,7 @@ impl GStreamerPlayer {
                         let enough_data_ = inner.enough_data.clone();
                         let enough_data__ = inner.enough_data.clone();
                         let closing = inner.closing.clone();
+                        let input_ended = inner.input_ended.clone();
                         let seek_channel = Arc::new(Mutex::new(SeekChannel::new(closing.clone())));
                         inner.seek_lock = Some(seek_channel.lock().unwrap().sender());
                         servosrc.set_callbacks(
@@ -1034,6 +1147,7 @@ impl GStreamerPlayer {
                                         return false;
                                     };
                                     let (ret, ack_channel) = if servosrc_.set_seek_offset(offset) {
+                                        input_ended.store(false, Ordering::SeqCst);
                                         let _ = notify!(
                                             observer___,
                                             PlayerEvent::SeekData(
@@ -1327,9 +1441,46 @@ fn flush_sink_pads(pipeline: &gstreamer::Element) {
     }
 }
 
+/// What can be sought in a seekable resource. A length that is not known yet is Infinity to the
+/// page, which may seek all the same: with no range, the element would drop that seek (issue
+/// #1488).
+fn seekable_range(duration: Option<time::Duration>) -> Range<f64> {
+    Range {
+        start: 0.0,
+        end: duration.map_or(f64::INFINITY, |duration| duration.as_secs_f64()),
+    }
+}
+
+/// Where GStreamer is told to go for a time in seconds, `None` for one that it cannot be told.
+/// While the length is unknown, no end cuts what a page asks for, such as `Number.MAX_VALUE`:
+/// `ClockTime` panics at `u64::MAX`, and GStreamer's seek takes a signed number.
+fn seek_target(time: f64) -> Option<gstreamer::ClockTime> {
+    let nanoseconds = time * 1_000_000_000.;
+    (nanoseconds < i64::MAX as f64).then(|| gstreamer::ClockTime::from_nseconds(nanoseconds as u64))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_too_large_for_the_clock_is_not_sought() {
+        assert_eq!(seek_target(f64::MAX), None);
+        assert_eq!(seek_target(1e101), None);
+        assert_eq!(
+            seek_target(1.5),
+            Some(gstreamer::ClockTime::from_mseconds(1500))
+        );
+    }
+
+    #[test]
+    fn a_resource_of_unknown_length_can_be_sought() {
+        assert_eq!(seekable_range(None), 0.0..f64::INFINITY);
+        assert_eq!(
+            seekable_range(Some(time::Duration::from_millis(1500))),
+            0.0..1.5
+        );
+    }
 
     /// Runs `_await` twice on a thread of its own and returns what it got.
     fn await_twice(channel: SeekChannel) -> mpsc::Receiver<[bool; 2]> {
@@ -1353,6 +1504,24 @@ mod tests {
             done.recv_timeout(time::Duration::from_secs(10)),
             Ok([true, true])
         );
+    }
+
+    #[test]
+    fn a_playing_stream_that_stands_at_its_end_has_lost_it() {
+        let milliseconds = gstreamer::ClockTime::from_mseconds;
+        let duration = milliseconds(5008);
+        let stuck = milliseconds(5006);
+        assert!(end_is_lost(true, true, stuck, Some(stuck), duration));
+        // More data may come.
+        assert!(!end_is_lost(false, true, stuck, Some(stuck), duration));
+        // Paused, or waiting for something.
+        assert!(!end_is_lost(true, false, stuck, Some(stuck), duration));
+        // Still playing.
+        assert!(!end_is_lost(true, true, stuck, Some(duration), duration));
+        assert!(!end_is_lost(true, true, stuck, None, duration));
+        // Stands still far from the end.
+        let early = milliseconds(4000);
+        assert!(!end_is_lost(true, true, early, Some(early), duration));
     }
 
     #[test]

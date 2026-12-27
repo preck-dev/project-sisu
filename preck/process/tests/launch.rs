@@ -298,6 +298,120 @@ fn a_child_that_ends_before_it_has_started_is_an_error() {
     assert!(message.contains("ended before it could start"), "{message}");
 }
 
+/// Set in the program that the next test starts: the folder in which it and its child meet.
+#[cfg(target_os = "linux")]
+const HELD_FOLDER: &str = "PRECK_TEST_HELD_START";
+
+/// Issue #1910: a time in which the launcher and its child did not run is not taken from the
+/// child's time to start. The test stops both for longer than that time, in a program of their own,
+/// as a computer that sleeps and a debugger that reads them do.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_start_that_was_held_is_not_given_up() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+
+    if let Some(folder) = std::env::var_os(HELD_FOLDER) {
+        let folder = PathBuf::from(folder);
+        let (reply, replies) = ipc::channel::<String>().unwrap();
+        let probe = Probe {
+            log: folder.join("log"),
+            reply,
+            end_before_started: false,
+            descriptors: None,
+            say: None,
+        };
+        let mut process = Launcher::new()
+            .program(Some(folder.join("child")))
+            .start_timeout(Duration::from_secs(4))
+            .spawn(ChildKind::Content, Confinement::Open, probe)
+            .expect("a child that was held starts");
+        replies.recv().expect("the child answers");
+        process.wait();
+        return;
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path();
+    // A child that connects only a second after it is told to go on.
+    std::fs::write(
+        folder.join("child"),
+        format!(
+            "#!/bin/sh\n: > '{0}/waiting'\nwhile [ ! -e '{0}/go' ]; do sleep 0.05; done\n\
+             sleep 1\nexec '{CHILD}' \"$@\"\n",
+            folder.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(folder.join("child"), PermissionsExt::from_mode(0o700)).unwrap();
+
+    let mut launcher = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "a_start_that_was_held_is_not_given_up",
+            "--exact",
+            "--nocapture",
+        ])
+        .env(HELD_FOLDER, folder)
+        // A group of its own, so that the launcher and its child can be stopped together.
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let signal = |name: &str, group: u32| {
+        let status = Command::new("kill")
+            .args([name, "--", &format!("-{group}")])
+            .status()
+            .unwrap();
+        assert!(status.success(), "kill {name}: {status}");
+    };
+
+    let started = Instant::now();
+    while !folder.join("waiting").exists() {
+        assert!(started.elapsed() < Duration::from_secs(30), "no child");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    signal("-STOP", launcher.id());
+    std::thread::sleep(Duration::from_secs(6));
+    signal("-CONT", launcher.id());
+    std::fs::write(folder.join("go"), "").unwrap();
+
+    let status = launcher.wait().unwrap();
+    assert!(status.success(), "{status}");
+}
+
+/// Issue #1910: a child that is slow to connect while the launcher runs, as one on a busy
+/// machine is, is not given up after 15 seconds. The launcher is as a program gets it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_that_is_slow_to_connect_is_not_given_up() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let child = directory.path().join("child");
+    std::fs::write(
+        &child,
+        format!("#!/bin/sh\nsleep 17\nexec '{CHILD}' \"$@\"\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&child, PermissionsExt::from_mode(0o700)).unwrap();
+    let (reply, replies) = ipc::channel::<String>().unwrap();
+    let probe = Probe {
+        log: directory.path().join("log"),
+        reply,
+        end_before_started: false,
+        descriptors: None,
+        say: None,
+    };
+
+    let mut process = Launcher::new()
+        .program(Some(child))
+        .spawn(ChildKind::Content, Confinement::Open, probe)
+        .expect("a slow child starts");
+
+    replies.recv().expect("the child answers");
+    process.wait();
+}
+
 /// The log helper itself keeps what it is given in order.
 #[test]
 fn the_log_keeps_its_order() {

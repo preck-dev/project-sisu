@@ -32,6 +32,11 @@ static INITIALIZATION: Once = Once::new();
 /// variables that are no uniforms. A page is told no larger size for a uniform block.
 pub const LARGEST_VARIABLE: usize = 1024 * 1024;
 
+/// The most steps that ANGLE may take for one shader: allocations, visits of nodes and written text.
+/// It counts the same for the same source, so the script and the thread refuse the same shaders.
+/// That is about 50 times the longest shader of three.js.
+const MOST_WORK: u64 = 10_000_000;
+
 /// The most processor time that the translation of one shader may take the script.
 pub const LONGEST_TRANSLATION: Duration = Duration::from_secs(1);
 
@@ -167,12 +172,15 @@ impl ShaderTarget<'_> {
 
             FragmentPrecisionHigh: 1,
             MaxVariableSizeInBytes: LARGEST_VARIABLE,
+            MaxTranslationWork: MOST_WORK,
             ..Default::default()
         };
         if self.webgl_version == WebGLVersion::WebGL2 {
             resources.MinProgramTexelOffset = limits.min_program_texel_offset as c_int;
             resources.MaxProgramTexelOffset = limits.max_program_texel_offset as c_int;
             resources.MaxDrawBuffers = limits.max_draw_buffers as c_int;
+            resources.MaxVertexUniformBlocks = limits.max_vertex_uniform_blocks as c_int;
+            resources.MaxFragmentUniformBlocks = limits.max_fragment_uniform_blocks as c_int;
         }
         resources
     }
@@ -194,6 +202,8 @@ impl ShaderTarget<'_> {
 
         options.set_limitExpressionComplexity(1);
         options.set_limitCallStackDepth(1);
+        // Counts each block that is declared, and each element of an array of blocks (#1579).
+        options.set_validatePerStageMaxUniformBlocks(1);
 
         if self.api_type != GlType::Gles {
             // GLSL ES 3.00 allows `invariant` in the vertex shader only. Desktop GL before 4.20,

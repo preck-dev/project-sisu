@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html class="reftest-wait">
+<!-- Training page: pictures in three formats. They are made here, then read and drawn at other sizes. -->
+<meta charset="utf-8">
+<title>pictures</title>
+<style>
+  body { margin: 0; }
+  img { margin: 4px; object-fit: cover; }
+</style>
+<body>
+<script src="words.js"></script>
+<script>
+  const canvas = document.createElement("canvas");
+  const pen = canvas.getContext("2d");
+  const addresses = [];
+  for (const [width, height] of [[1200, 800], [640, 480], [150, 150]]) {
+    canvas.width = width;
+    canvas.height = height;
+    const sky = pen.createLinearGradient(0, 0, width, height);
+    sky.addColorStop(0, "#58c");
+    sky.addColorStop(1, "#fb7");
+    pen.fillStyle = sky;
+    pen.fillRect(0, 0, width, height);
+    for (let i = 0; i < 900; i++) {
+      pen.fillStyle = `hsla(${random(360)}, 60%, 50%, .5)`;
+      pen.fillRect(random(width), random(height), 3 + random(40), 3 + random(25));
+    }
+    for (const kind of ["image/jpeg", "image/webp", "image/png"]) {
+      const address = canvas.toDataURL(kind);
+      if (address.startsWith(`data:${kind}`)) addresses.push(address);
+    }
+  }
+  let failed = 0;
+  const loaded = addresses.map((address, i) => new Promise((done) => {
+    const picture = new Image(200 + 90 * (i % 5), 240);
+    picture.onload = done;
+    picture.onerror = () => done(failed++);
+    picture.src = address;
+    document.body.append(picture);
+  }));
+  Promise.all(loaded).then(() => {
+    console.log(`training script: ${addresses.length} parts ran, ${failed} failed`);
+    requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.className = ""));
+  });
+</script>
+</html>

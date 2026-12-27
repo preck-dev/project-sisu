@@ -140,8 +140,8 @@ fn a_loop_that_does_not_end_is_stopped_and_the_next_file_still_runs() {
 #[test]
 fn a_short_file_is_stopped_sooner_than_the_limits_say() {
     // Two files that never end. Both are stopped by the limits, but `short.js` is called short, so
-    // its limits are divided by 1000 (2 ms, or 200 loop turns) and `long.js` keeps the whole
-    // 2 s (or 200,000 turns). The test compares the two times that the program itself reports
+    // its limits are divided by 1000 (2 ms, or 20,000 loop turns) and `long.js` keeps the whole
+    // 2 s (or 20,000,000 turns). The test compares the two times that the program itself reports
     // for the two files, not a time on its own clock against a fixed bound, so that the speed or
     // the load of the machine does not decide it: both files are slowed down by the same load. A
     // stop that does not work makes `short.js` take as long as `long.js` (or the run does not end,
@@ -159,7 +159,7 @@ fn a_short_file_is_stopped_sooner_than_the_limits_say() {
         "--abort-ms",
         "2000",
         "--loop-limit",
-        "200000",
+        "20000000",
         "--short",
         "short.js",
         "--short-divisor",

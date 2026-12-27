@@ -87,7 +87,7 @@ pub enum EnvironmentBlendMode {
 
 // The messages that are sent from the content thread to the session thread.
 #[derive(Debug, Serialize, Deserialize)]
-enum SessionMsg {
+pub enum SessionMsg {
     CreateLayer(ContextId, LayerInit, GenericSender<Result<LayerId, Error>>),
     DestroyLayer(ContextId, LayerId),
     SetLayers(Vec<(ContextId, LayerId)>),

@@ -4,7 +4,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The join between the window that Iced made and the accessibility interface of the system.
+//! The join between the windows that Iced made and the accessibility interface of the system,
+//! one adapter for each window.
 //!
 //! On Windows this is AccessKit's adapter for UI Automation, attached to the window from
 //! outside: Iced is not changed and does not know. The adapter takes over the window's message
@@ -22,7 +23,7 @@ use std::sync::{Mutex, OnceLock};
 use accesskit::{ActionRequest, TreeUpdate};
 use iced::futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use iced::futures::{SinkExt, Stream, StreamExt};
-use iced::window::Window;
+use iced::window::{self, Window};
 
 /// What comes from the system's side.
 #[derive(Clone, Debug)]
@@ -49,8 +50,8 @@ pub enum Published {
 // The adapter speaks from wherever the system calls it. What it says goes through one channel,
 // made when it is first needed and read by a subscription of the window.
 type Channel = (
-    UnboundedSender<FromPlatform>,
-    Mutex<Option<UnboundedReceiver<FromPlatform>>>,
+    UnboundedSender<(window::Id, FromPlatform)>,
+    Mutex<Option<UnboundedReceiver<(window::Id, FromPlatform)>>>,
 );
 static CHANNEL: OnceLock<Channel> = OnceLock::new();
 
@@ -61,8 +62,8 @@ fn channel() -> &'static Channel {
     })
 }
 
-/// What the system asks of the window, one after the other, as the window's own messages.
-pub fn events() -> impl Stream<Item = FromPlatform> {
+/// What the system asks of the windows, one after the other, each with the window it is for.
+pub fn events() -> impl Stream<Item = (window::Id, FromPlatform)> {
     iced::stream::channel(16, async |mut output| {
         let receiver = channel().1.lock().ok().and_then(|mut slot| slot.take());
         if let Some(mut receiver) = receiver {
@@ -82,71 +83,94 @@ pub const HIDE_UNTIL_INSTALLED: bool = cfg!(windows);
 /// Attaches the adapter to the window. Call it on the thread that owns the window, before the
 /// window is shown for the first time: AccessKit's adapter requires both. Says whether there is
 /// an adapter now; on a system that has none yet it says no, and the window works as it did.
-pub fn install(window: &dyn Window) -> Result<bool, String> {
-    platform::install(window)
+pub fn install(id: window::Id, window: &dyn Window) -> Result<bool, String> {
+    platform::install(id, window)
+}
+
+/// Takes the adapter of a window that has been closed away.
+pub fn remove(id: window::Id) {
+    platform::remove(id);
 }
 
 /// Gives the adapter the latest trees, the window's first. Call it on the thread that owns the
 /// window.
-pub fn publish(updates: Vec<TreeUpdate>) -> Published {
-    platform::publish(updates)
+pub fn publish(id: window::Id, updates: Vec<TreeUpdate>) -> Published {
+    platform::publish(id, updates)
 }
 
 /// Gives the adapter trees of the page, which the engine sent, in the order it sent them. Call
 /// it on the thread that owns the window, after the window's own tree with the node that they
 /// hang from has been given (`publish`): a tree of a page that no node of the window holds
 /// stops AccessKit.
-pub fn publish_page(updates: Vec<TreeUpdate>) -> Published {
-    platform::publish_page(updates)
+pub fn publish_page(id: window::Id, updates: Vec<TreeUpdate>) -> Published {
+    platform::publish_page(id, updates)
 }
 
 #[cfg(windows)]
 mod platform {
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
+    use std::collections::{HashMap, HashSet};
     use std::ffi::c_void;
 
     use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
     use accesskit_windows::{HWND, SubclassingAdapter};
-    use iced::window::Window;
     use iced::window::raw_window_handle::RawWindowHandle;
+    use iced::window::{self, Window};
 
     use super::{FromPlatform, Published, channel};
 
     thread_local! {
-        static ADAPTER: RefCell<Option<SubclassingAdapter>> = const { RefCell::new(None) };
-        /// The latest trees, for the moment an assistive tool first asks.
-        static LATEST: RefCell<Option<Vec<TreeUpdate>>> = const { RefCell::new(None) };
-        /// Whether the adapter has been given the window's own tree.
-        static STARTED: Cell<bool> = const { Cell::new(false) };
+        static ADAPTERS: RefCell<HashMap<window::Id, SubclassingAdapter>> = RefCell::default();
+        /// The latest trees of each window, for the moment an assistive tool first asks.
+        static LATEST: RefCell<HashMap<window::Id, Vec<TreeUpdate>>> = RefCell::default();
+        /// The windows whose adapter has been given the window's own tree.
+        static STARTED: RefCell<HashSet<window::Id>> = RefCell::default();
     }
 
-    fn notify(event: FromPlatform) {
-        let _ = channel().0.unbounded_send(event);
+    fn started(id: window::Id) -> bool {
+        STARTED.with_borrow(|started| started.contains(&id))
     }
 
-    struct Activation;
+    fn start(id: window::Id) {
+        STARTED.with_borrow_mut(|started| started.insert(id));
+    }
+
+    fn has_adapter(id: window::Id) -> bool {
+        ADAPTERS.with_borrow(|adapters| adapters.contains_key(&id))
+    }
+
+    fn notify(id: window::Id, event: FromPlatform) {
+        let _ = channel().0.unbounded_send((id, event));
+    }
+
+    struct Activation(window::Id);
 
     impl ActivationHandler for Activation {
         fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
             // Only the window's own tree can be handed over here. Any tree of a page is sent
             // right after, when the window hears `Activated` and publishes again.
-            let first = LATEST
-                .with_borrow(|latest| latest.as_ref().and_then(|updates| updates.first().cloned()));
-            STARTED.set(first.is_some());
-            notify(FromPlatform::Activated);
+            let first = LATEST.with_borrow(|latest| {
+                latest
+                    .get(&self.0)
+                    .and_then(|updates| updates.first().cloned())
+            });
+            if first.is_some() {
+                start(self.0);
+            }
+            notify(self.0, FromPlatform::Activated);
             first
         }
     }
 
-    struct Actions;
+    struct Actions(window::Id);
 
     impl ActionHandler for Actions {
         fn do_action(&mut self, request: ActionRequest) {
-            notify(FromPlatform::Action(request));
+            notify(self.0, FromPlatform::Action(request));
         }
     }
 
-    pub fn install(window: &dyn Window) -> Result<bool, String> {
+    pub fn install(id: window::Id, window: &dyn Window) -> Result<bool, String> {
         let handle = window
             .window_handle()
             .map_err(|error| format!("the window has no handle: {error}"))?;
@@ -155,14 +179,22 @@ mod platform {
         };
         let hwnd = HWND(handle.hwnd.get() as *mut c_void);
         // Panics if the window is already visible, which is why the window is opened hidden.
-        let adapter = SubclassingAdapter::new(hwnd, Activation, Actions);
-        ADAPTER.with_borrow_mut(|slot| *slot = Some(adapter));
+        let adapter = SubclassingAdapter::new(hwnd, Activation(id), Actions(id));
+        ADAPTERS.with_borrow_mut(|adapters| adapters.insert(id, adapter));
         Ok(true)
     }
 
-    pub fn publish(updates: Vec<TreeUpdate>) -> Published {
-        LATEST.with_borrow_mut(|latest| *latest = Some(updates.clone()));
-        if ADAPTER.with_borrow(|slot| slot.is_none()) {
+    pub fn remove(id: window::Id) {
+        LATEST.with_borrow_mut(|latest| latest.remove(&id));
+        STARTED.with_borrow_mut(|started| started.remove(&id));
+        // Dropped outside the borrow: taking an adapter away can call back into the program.
+        let adapter = ADAPTERS.with_borrow_mut(|adapters| adapters.remove(&id));
+        drop(adapter);
+    }
+
+    pub fn publish(id: window::Id, updates: Vec<TreeUpdate>) -> Published {
+        LATEST.with_borrow_mut(|latest| latest.insert(id, updates.clone()));
+        if !has_adapter(id) {
             return Published::NoAdapter;
         }
 
@@ -170,12 +202,12 @@ mod platform {
         for (index, update) in updates.into_iter().enumerate() {
             // The trees of a page may only follow the window's tree, which holds the node they
             // hang from.
-            if index > 0 && !STARTED.get() {
+            if index > 0 && !started(id) {
                 break;
             }
             let mut used = false;
-            let events = ADAPTER.with_borrow_mut(|slot| {
-                slot.as_mut().and_then(|adapter| {
+            let events = ADAPTERS.with_borrow_mut(|adapters| {
+                adapters.get_mut(&id).and_then(|adapter| {
                     adapter.update_if_active(|| {
                         used = true;
                         update
@@ -183,7 +215,7 @@ mod platform {
                 })
             });
             if used && index == 0 {
-                STARTED.set(true);
+                start(id);
             }
             sent |= used;
             // Outside the borrow: telling the system can make it ask the window something at
@@ -202,18 +234,18 @@ mod platform {
     /// Trees of the page, after the window's own tree has been used. They are not kept for a
     /// later assistive tool: the window makes its own tree again when one asks, and the engine
     /// is asked for the page's tree again then.
-    pub fn publish_page(updates: Vec<TreeUpdate>) -> Published {
-        if ADAPTER.with_borrow(|slot| slot.is_none()) {
+    pub fn publish_page(id: window::Id, updates: Vec<TreeUpdate>) -> Published {
+        if !has_adapter(id) {
             return Published::NoAdapter;
         }
-        if !STARTED.get() {
+        if !started(id) {
             return Published::Waiting;
         }
         let mut sent = false;
         for update in updates {
             let mut used = false;
-            let events = ADAPTER.with_borrow_mut(|slot| {
-                slot.as_mut().and_then(|adapter| {
+            let events = ADAPTERS.with_borrow_mut(|adapters| {
+                adapters.get_mut(&id).and_then(|adapter| {
                     adapter.update_if_active(|| {
                         used = true;
                         update
@@ -236,19 +268,21 @@ mod platform {
 #[cfg(not(windows))]
 mod platform {
     use accesskit::TreeUpdate;
-    use iced::window::Window;
+    use iced::window::{self, Window};
 
     use super::Published;
 
-    pub fn install(_window: &dyn Window) -> Result<bool, String> {
+    pub fn install(_id: window::Id, _window: &dyn Window) -> Result<bool, String> {
         Ok(false)
     }
 
-    pub fn publish(_updates: Vec<TreeUpdate>) -> Published {
+    pub fn remove(_id: window::Id) {}
+
+    pub fn publish(_id: window::Id, _updates: Vec<TreeUpdate>) -> Published {
         Published::NoAdapter
     }
 
-    pub fn publish_page(_updates: Vec<TreeUpdate>) -> Published {
+    pub fn publish_page(_id: window::Id, _updates: Vec<TreeUpdate>) -> Published {
         Published::NoAdapter
     }
 }

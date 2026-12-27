@@ -18,9 +18,10 @@
 
 use url::Url;
 
-use super::memory::{Memory, WindowKind};
+use super::memory::Memory;
 use crate::site::name_of_host;
 use crate::strings::broken as words;
+use crate::window_kind::WindowKind;
 
 /// What the browser lacks, and a page may need (NM7).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -33,7 +33,8 @@ fn one_run(run: &str, folder: &Path) {
         // Kept at the start; the mode is switched during the run, and counts at the close.
         "switched" => {
             assert!(marker.exists(), "kept while the setting is off");
-            app.loaded.profile = app.loaded.profile.clone().in_mode(Mode::PrivacyFirst);
+            let profile = app.loaded.borrow().profile.clone();
+            app.loaded.borrow_mut().profile = profile.in_mode(Mode::PrivacyFirst);
             drop(app);
             assert!(!marker.exists(), "deleted at the close");
         },

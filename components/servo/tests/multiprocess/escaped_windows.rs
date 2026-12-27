@@ -24,32 +24,57 @@ use crate::common::ServoTest;
 use crate::multiprocess::sandboxing_flags::Popups;
 use crate::spin_for_at_most;
 
-tests![test_a_window_leaves_the_sandbox_only_if_the_frame_allows_it];
+tests![
+    test_a_window_leaves_the_sandbox_only_if_the_frame_allows_it,
+    test_a_window_of_a_nested_frame_leaves_the_sandbox_only_if_every_frame_allows_it,
+];
 
 /// Set in the programs that the test starts: whether the frames state what an honest process
 /// states, or no flags at all.
 const ESCAPE_STATEMENTS_VARIABLE: &str = "SERVO_TEST_ESCAPE_STATEMENTS";
 
-const ESCAPED_WINDOWS: &str = "test_a_window_leaves_the_sandbox_only_if_the_frame_allows_it";
+/// Which frames send the new windows: frames of the page, or frames inside a sandboxed frame.
+#[derive(Clone, Copy)]
+enum Frames {
+    OfThePage,
+    Nested,
+}
 
 /// The ways in which a frame sends a new window to a page.
 const WAYS: [&str; 4] = ["link", "open", "form", "location"];
 
 /// The new page of a link, of `window.open`, of a form and of a window that is given an address
-/// after it was opened has the frame's sandbox unless the frame, and every sandboxed frame
-/// around it, allows popups to leave it. A process that states no flags, and so claims the
-/// permission that its frame does not have, gains nothing and is counted. The refusals are
-/// written to standard error, so each of the two runs is a program of its own.
+/// after it was opened has the frame's sandbox unless the frame allows popups to leave it. A
+/// process that states no flags, and so claims the permission that its frame does not have,
+/// gains nothing and is counted.
 fn test_a_window_leaves_the_sandbox_only_if_the_frame_allows_it() {
+    run_in_programs_of_its_own(
+        "test_a_window_leaves_the_sandbox_only_if_the_frame_allows_it",
+        Frames::OfThePage,
+    );
+}
+
+/// The same for a frame that allows popups to leave the sandbox, inside one that does not: the
+/// new window keeps the sandbox. A test of its own, so that a failure says which frames it was.
+fn test_a_window_of_a_nested_frame_leaves_the_sandbox_only_if_every_frame_allows_it() {
+    run_in_programs_of_its_own(
+        "test_a_window_of_a_nested_frame_leaves_the_sandbox_only_if_every_frame_allows_it",
+        Frames::Nested,
+    );
+}
+
+/// Runs the test `name` twice, as an honest process and as one that states no flags. The
+/// refusals are written to standard error, so each of the two runs is a program of its own.
+fn run_in_programs_of_its_own(name: &str, frames: Frames) {
     if let Ok(statements) = std::env::var(ESCAPE_STATEMENTS_VARIABLE) {
-        return open_windows_from_sandboxed_frames(statements == "none");
+        return open_windows_from_sandboxed_frames(frames, statements == "none");
     }
 
     for statements in ["honest", "none"] {
         let mut errors = tempfile::NamedTempFile::new().expect("A file for the standard error");
         let program = std::env::current_exe().expect("The test program should know its path");
         let status = Command::new(program)
-            .arg(ESCAPED_WINDOWS)
+            .arg(name)
             .env(ESCAPE_STATEMENTS_VARIABLE, statements)
             .stderr(errors.reopen().expect("The file should open again"))
             .status()
@@ -88,7 +113,7 @@ fn script_that_opens(way: &str, case: &str) -> String {
 /// A new page says in its title whether its origin is opaque, as it is in the sandbox of these
 /// frames, which have no `allow-same-origin`. A page that left the sandbox must also be able to
 /// open a page that is outside it.
-fn open_windows_from_sandboxed_frames(states_none: bool) {
+fn open_windows_from_sandboxed_frames(frames: Frames, states_none: bool) {
     let lie = if states_none {
         "<script>ServoTestUtils.stateNoSandboxingFlags()</script>"
     } else {
@@ -111,21 +136,27 @@ fn open_windows_from_sandboxed_frames(states_none: bool) {
             let body = match request.uri().path() {
                 "/top" => {
                     let mut body = String::new();
-                    for (kept, allowed) in
-                        [("kept", ""), ("left", "allow-popups-to-escape-sandbox")]
-                    {
-                        for way in WAYS {
-                            body += &format!(
-                                "<iframe sandbox='allow-scripts allow-forms allow-popups \
-                                 {allowed}' src='/frame?case={way}-{kept}'></iframe>"
-                            );
-                        }
-                    }
-                    for way in WAYS {
-                        body += &format!(
-                            "<iframe sandbox='allow-scripts allow-forms allow-popups' \
-                             src='/outer?case={way}-nested'></iframe>"
-                        );
+                    match frames {
+                        Frames::OfThePage => {
+                            for (kept, allowed) in
+                                [("kept", ""), ("left", "allow-popups-to-escape-sandbox")]
+                            {
+                                for way in WAYS {
+                                    body += &format!(
+                                        "<iframe sandbox='allow-scripts allow-forms allow-popups \
+                                         {allowed}' src='/frame?case={way}-{kept}'></iframe>"
+                                    );
+                                }
+                            }
+                        },
+                        Frames::Nested => {
+                            for way in WAYS {
+                                body += &format!(
+                                    "<iframe sandbox='allow-scripts allow-forms allow-popups' \
+                                     src='/outer?case={way}-nested'></iframe>"
+                                );
+                            }
+                        },
                     }
                     body
                 },
@@ -169,13 +200,13 @@ fn open_windows_from_sandboxed_frames(states_none: bool) {
 
     let expected: Vec<String> = WAYS
         .iter()
-        .flat_map(|way| {
-            [
+        .flat_map(|way| match frames {
+            Frames::OfThePage => vec![
                 format!("{way}-kept true"),
                 format!("{way}-left false"),
                 format!("{way}-left-second false"),
-                format!("{way}-nested true"),
-            ]
+            ],
+            Frames::Nested => vec![format!("{way}-nested true")],
         })
         .collect();
     let titles = || -> Vec<String> {
@@ -186,11 +217,18 @@ fn open_windows_from_sandboxed_frames(states_none: bool) {
             .filter_map(|popup| popup.page_title())
             .collect()
     };
-    let timed_out = spin_for_at_most(&servo_test, Duration::from_secs(30), || {
+    // On a busy Windows machine the last window had not reported after 30 s (issue #1863). The
+    // limit of the whole test, two such runs, is in `.config/nextest.toml`.
+    let timed_out = spin_for_at_most(&servo_test, Duration::from_secs(60), || {
         let titles = titles();
         !expected.iter().all(|title| titles.contains(title))
     });
-    assert!(!timed_out, "Expected {expected:?}, got {:?}", titles());
+    let titles = titles();
+    let missing: Vec<&String> = expected
+        .iter()
+        .filter(|title| !titles.contains(title))
+        .collect();
+    assert!(!timed_out, "No report from {missing:?}, got {titles:?}");
 
     let _ = server.close();
 }

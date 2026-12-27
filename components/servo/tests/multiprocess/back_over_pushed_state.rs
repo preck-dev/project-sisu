@@ -22,7 +22,7 @@ use servo_config::opts;
 use url::Url;
 
 use crate::common::{ServoTest, evaluate_javascript};
-use crate::spin_for_at_most;
+use crate::{first_page_seen, page_limit, spin_for_at_most};
 
 tests![test_back_over_a_pushed_state_in_several_processes];
 
@@ -77,7 +77,7 @@ fn test_back_over_a_pushed_state_in_several_processes() {
         .build();
     // The constellation tells the tab its address after it has told the first process.
     let is_at = |url: &Url| {
-        !spin_for_at_most(&servo_test, Duration::from_secs(5), || {
+        !spin_for_at_most(&servo_test, page_limit(Duration::from_secs(5)), || {
             tab.url().as_ref() != Some(url)
         })
     };
@@ -95,6 +95,7 @@ fn test_back_over_a_pushed_state_in_several_processes() {
     };
 
     assert!(is_at(&first));
+    first_page_seen();
     let result = evaluate_javascript(
         &servo_test,
         tab.clone(),

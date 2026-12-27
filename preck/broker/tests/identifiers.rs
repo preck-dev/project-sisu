@@ -28,6 +28,7 @@ use net_traits::blob_url_store::{BlobBuf, BlobResolver, BlobURLStoreError, UrlWi
 use net_traits::filemanager_thread::{
     FileManagerThreadError, FileManagerThreadMsg, GetTokenForFileReply, RelativePos,
 };
+use net_traits::policy_container::BlobUrlPolicy;
 use net_traits::request::{
     InsecureRequestsPolicy, Origin, PreloadId, PreloadKey, PreloadedResources, RedirectMode,
     Referrer, RequestBuilder, RequestClient, RequestId, RequestMode,
@@ -231,7 +232,10 @@ fn check_19_a_request_is_the_processs_when_it_was_passed_on_and_not_when_it_was_
     let followed = builder.id;
     let answer = net_traits::response::ResponseInit {
         url: from,
-        headers: http::HeaderMap::new(),
+        headers: http::HeaderMap::from_iter([(
+            http::header::LOCATION,
+            http::HeaderValue::from_str(to.as_str()).expect("a header"),
+        )]),
         status_code: 302,
         referrer: None,
         location_url: Some(Ok(to)),
@@ -480,7 +484,10 @@ fn check_12_a_redirect_does_not_use_the_number_of_a_kept_answer_again() {
         builder.preload_id = Some(keep.clone());
         let answer = net_traits::response::ResponseInit {
             url: own(),
-            headers: http::HeaderMap::new(),
+            headers: http::HeaderMap::from_iter([(
+                http::header::LOCATION,
+                http::HeaderValue::from_str(to.as_str()).expect("a header"),
+            )]),
             status_code: 302,
             referrer: None,
             location_url: Some(Ok(to.clone())),
@@ -1153,6 +1160,20 @@ fn blob_arms(of: &ImmutableOrigin) -> Vec<(&'static str, CoreResourceMsg, Answer
             answered_with_an_origin_error(dec_ref_answer),
         ),
         (
+            "SetBlobURLPolicy",
+            CoreResourceMsg::ToFileManager(FileManagerThreadMsg::SetBlobURLPolicy(
+                id,
+                Box::new(BlobUrlPolicy {
+                    policy_container: Default::default(),
+                    insecure_requests_policy: InsecureRequestsPolicy::DoNotUpgrade,
+                    upgrade_insecure_navigations_set: Default::default(),
+                }),
+                o(),
+            )),
+            // Nothing waits for it.
+            Box::new(|| true),
+        ),
+        (
             "ActivateBlobURL",
             CoreResourceMsg::ToFileManager(FileManagerThreadMsg::ActivateBlobURL(
                 id,
@@ -1715,6 +1736,119 @@ fn check_24_a_claim_sent_to_a_shared_worker_is_the_managers_and_no_other() {
     assert_eq!(another.refused(), 1);
 }
 
+/// Check 24, `take_back_claim` in `src/files.rs` (issue #1143): the claim that was handed to a
+/// shared worker manager that did not start is revoked, although the manager's record is closed
+/// before the request with the claim is dropped.
+#[test]
+fn check_24_a_claim_of_a_manager_that_did_not_start_is_revoked() {
+    let (page, manager) = (holding_one_site(), holding_one_site());
+    let blob = Uuid::new_v4();
+    let address = url(&format!(
+        "blob:{}/{blob}",
+        origin(&own()).ascii_serialization()
+    ));
+    let (network_revoke, revoked) = watched::<CoreResourceMsg>();
+    let (network_refresh, refreshed) = watched::<CoreResourceMsg>();
+    let first = Uuid::new_v4();
+    let given = give_a_token(&page, blob, first, network_revoke, network_refresh);
+    let claim = claim_through(&address, first, given.revoke_sender, given.refresh_sender);
+    let sent = Uuid::new_v4();
+    let transfer = thread::spawn(move || claim.into_transfer());
+    answer_refresh(&refreshed, sent);
+    let transfer = transfer.join().expect("the transfer");
+    assert!(files::hand_over_claim(&page, &manager, &transfer));
+
+    let guard = transfer.transfer_guard();
+    files::take_back_claim(&manager, &guard);
+    assert!(!manager.holds_token(blob, sent));
+    manager.close();
+    drop(transfer);
+    drop(guard);
+    loop {
+        match revoked.recv_timeout(PATIENCE) {
+            Ok(CoreResourceMsg::RevokeTokenForFile(request)) if request.token == sent => break,
+            Ok(_) => {},
+            Err(error) => panic!("the token was not revoked: {error}"),
+        }
+    }
+}
+
+/// Check 24, `token_rule` and `pass_token_message` in `src/files.rs` (issue #1143): as the test
+/// below, with the revocation on the page's own gate for tokens, which a thread of the first
+/// process reads.
+#[test]
+fn check_24_a_token_revoked_through_its_gate_while_handed_over_goes_one_way_only() {
+    const ROUNDS: usize = 2_000;
+    let (page, manager) = (holding_one_site(), holding_one_site());
+    // Each round is refused once, more times than end a process, and all of them are to run.
+    page.never_end_for_testing();
+    let blob = Uuid::new_v4();
+    let address = url(&format!(
+        "blob:{}/{blob}",
+        origin(&own()).ascii_serialization()
+    ));
+    let (network_revoke, revoked) = watched::<CoreResourceMsg>();
+    let (network_refresh, refreshed) = watched::<CoreResourceMsg>();
+    let first = Uuid::new_v4();
+    let given = give_a_token(&page, blob, first, network_revoke, network_refresh);
+    let gate = given.revoke_sender.clone();
+    let claim = claim_through(&address, first, given.revoke_sender, given.refresh_sender);
+    let sent = Uuid::new_v4();
+    let transfer = thread::spawn(move || claim.into_transfer());
+    answer_refresh(&refreshed, sent);
+    let transfer = transfer.join().expect("the transfer");
+
+    // The gate takes a moment to read, which differs from machine to machine. The hand-over
+    // waits longer after a round that it won and shorter after one that it lost, so that it
+    // comes to run at the time at which the gate does.
+    let mut delay = Duration::ZERO;
+    let step = Duration::from_micros(2);
+    let (mut handed_over_rounds, mut revoked_rounds) = (0, 0);
+    for round in 1..=ROUNDS {
+        let marker = Uuid::new_v4();
+        page.grant_token(blob, sent);
+        page.grant_token(blob, marker);
+        manager.take_token(blob, sent);
+        gate.send(revoke(blob, sent)).expect("the gate");
+        gate.send(revoke(blob, marker)).expect("the gate");
+        let start = Instant::now();
+        while start.elapsed() < delay {
+            std::hint::spin_loop();
+        }
+        let handed_over = files::hand_over_claim(&page, &manager, &transfer);
+        // The gate reads in order: at the marker's revocation the one before it has been
+        // passed on or refused.
+        let mut passed_on = false;
+        loop {
+            match revoked.recv_timeout(PATIENCE) {
+                Ok(CoreResourceMsg::RevokeTokenForFile(request)) if request.token == marker => {
+                    break;
+                },
+                Ok(CoreResourceMsg::RevokeTokenForFile(request)) if request.token == sent => {
+                    passed_on = true;
+                },
+                Ok(_) => {},
+                Err(error) => panic!("round {round}: the gate passes nothing on: {error}"),
+            }
+        }
+        assert_ne!(
+            handed_over, passed_on,
+            "round {round}: the token went both ways, or no way"
+        );
+        if handed_over {
+            handed_over_rounds += 1;
+            delay += step;
+        } else {
+            revoked_rounds += 1;
+            delay = delay.saturating_sub(step);
+        }
+    }
+    assert!(
+        handed_over_rounds > 0 && revoked_rounds > 0,
+        "one side won every round: {handed_over_rounds} and {revoked_rounds}"
+    );
+}
+
 /// Check 24, `hand_over_claim` and `pass_token_message` in `src/files.rs` (issue #1099): a page's
 /// process revokes a token while the first process hands it to a shared worker's manager, each on
 /// a thread of its own. The token is taken once: either the revocation is passed on and nothing is
@@ -1745,11 +1879,17 @@ fn check_24_a_token_that_is_revoked_while_it_is_handed_over_goes_one_way_only() 
     // The two threads start each round together. They spin, to start within a few instructions
     // of each other, and yield now and then for a machine with few processors.
     let (started, finished) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    // A round that does not end, because a thread has failed or hangs, fails the test.
     let wait_for = |counter: &AtomicUsize, round: usize| {
+        let since = Instant::now();
         let mut spins = 0u32;
         while counter.load(Ordering::Acquire) < round {
             spins += 1;
             if spins.is_multiple_of(1024) {
+                assert!(
+                    since.elapsed() < PATIENCE,
+                    "round {round}: the other thread did not get there"
+                );
                 thread::yield_now();
             }
             std::hint::spin_loop();
@@ -2139,10 +2279,13 @@ fn check_50_a_page_that_has_closed_and_still_asks_for_files_does_not_end_its_pro
 
     never_ends::never_ends(&record, || refused(page_view, closed));
     never_ends::never_ends(&record, || refused(frame_view, own_frame));
-    // Half of what ends the process for each of the two that count, so that both have to.
-    for _ in 0..MOST_REFUSALS_IN_WINDOW / 2 {
+    // A third of what ends the process for each of the three that count, so that all have to.
+    // The last is a window that the process never held a page of (#1489).
+    let never_held = webview();
+    for _ in 0..MOST_REFUSALS_IN_WINDOW.div_ceil(3) {
         refused(page_view, given_away);
         refused(frame_view, never_a_page);
+        refused(never_held, closed);
     }
     assert!(record.why_to_end(Duration::from_secs(60)).is_some());
 }

@@ -6,6 +6,7 @@
 //! A form is sent once: nothing sends it again without the person asking (issue #926).
 mod common;
 
+use std::cell::Cell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::rc::Rc;
@@ -170,6 +171,8 @@ struct Tab {
     delegate: Rc<WebViewDelegateImpl>,
     url: Url,
     requests: Requests,
+    /// The last page waited for was the notice.
+    after_notice: Cell<bool>,
 }
 
 impl Tab {
@@ -192,16 +195,43 @@ impl Tab {
             delegate,
             url,
             requests,
+            after_notice: Cell::new(false),
         };
         tab.wait_for(path.trim_start_matches('/').split('?').next().unwrap());
         tab
     }
 
+    /// Wait until the page with this title is the tab's page and has loaded. The title and the
+    /// status are not enough: until the tab shows the new page, the status is still the old
+    /// page's `Complete` (issue #1619). So the address is looked at too: it has the title as its
+    /// path, and the notice stands at the address of the answer it replaces.
+    ///
+    /// The address does not tell that answer from the notice, and the answer's title may arrive
+    /// before the answer takes the notice's place. So the page after the notice must also have
+    /// started since the notice was waited for.
     fn wait_for(&self, title: &str) {
         spin_for(&self.servo_test, title, || {
             self.webview.page_title().as_deref() == Some(title) &&
-                self.webview.load_status() == LoadStatus::Complete
+                self.webview.load_status() == LoadStatus::Complete &&
+                self.webview.url().is_some_and(|url| {
+                    let path = &url.path()[1..];
+                    match title {
+                        NOTICE => matches!(path, "answer" | "slow"),
+                        _ => path == title,
+                    }
+                }) &&
+                (title == NOTICE ||
+                    !self.after_notice.get() ||
+                    self.delegate
+                        .load_statuses
+                        .borrow()
+                        .contains(&LoadStatus::Started))
         });
+        // Not cleared at a press: a second press may follow the start of the first one's answer.
+        if title == NOTICE {
+            self.delegate.load_statuses.borrow_mut().clear();
+        }
+        self.after_notice.set(title == NOTICE);
     }
 
     fn run(&self, script: &str) -> Option<JSValue> {

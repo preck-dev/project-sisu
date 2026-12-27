@@ -35,11 +35,13 @@ use std::thread;
 use std::time::Duration;
 
 use background_hang_monitor_api::{HangAlert, MonitoredComponentId, MonitoredComponentType};
+use crossbeam_channel::Sender;
 use profile_traits::{mem, time};
 use servo_base::generic_channel::{self, GenericSender};
 use servo_base::id::PipelineNamespaceRequest;
 
 use crate::Refused;
+use crate::admit::NamespaceAsked;
 use crate::answers::PROCESS_HAS_ENDED;
 use crate::gate::failed;
 use crate::record::{NAMESPACE_RATE, NamespaceRate, ProcessRecord};
@@ -367,11 +369,37 @@ const NAMESPACE_LOOK: Duration = Duration::from_millis(200);
 /// the answer), so a queue that grows is the first process running out of them.
 pub const MOST_HELD_NAMESPACE_REQUESTS: usize = 4;
 
+/// Where a namespace gate passes a request that it lets through.
+pub trait NamespaceTarget: Send + 'static {
+    /// Pass `request` on; `false` if nothing reads it any more.
+    fn pass(&self, request: PipelineNamespaceRequest) -> bool;
+}
+
+impl NamespaceTarget for GenericSender<PipelineNamespaceRequest> {
+    fn pass(&self, request: PipelineNamespaceRequest) -> bool {
+        self.send(request).is_ok()
+    }
+}
+
+/// The constellation's queue, which is told whose each request is (check 64).
+pub(crate) struct NamedAsker {
+    pub(crate) record: Arc<ProcessRecord>,
+    pub(crate) asked: Sender<NamespaceAsked>,
+}
+
+impl NamespaceTarget for NamedAsker {
+    fn pass(&self, request: PipelineNamespaceRequest) -> bool {
+        self.asked
+            .send((Arc::clone(&self.record), Ok(request)))
+            .is_ok()
+    }
+}
+
 /// The namespace gate of the process, at the rate [`NAMESPACE_RATE`] and holding at most
 /// [`MOST_HELD_NAMESPACE_REQUESTS`].
 pub fn namespace_gate(
     record: &Arc<ProcessRecord>,
-    target: GenericSender<PipelineNamespaceRequest>,
+    target: impl NamespaceTarget,
 ) -> GenericSender<PipelineNamespaceRequest> {
     namespace_gate_at(NAMESPACE_RATE, MOST_HELD_NAMESPACE_REQUESTS, record, target)
 }
@@ -405,7 +433,7 @@ pub fn namespace_gate_at(
     rate: NamespaceRate,
     most_held: usize,
     record: &Arc<ProcessRecord>,
-    target: GenericSender<PipelineNamespaceRequest>,
+    target: impl NamespaceTarget,
 ) -> GenericSender<PipelineNamespaceRequest> {
     let Some((sender, receiver)) = generic_channel::channel() else {
         return failed(
@@ -424,13 +452,17 @@ pub fn namespace_gate_at(
                 if record.is_closed() {
                     return;
                 }
+                // What is held for the rate is what the process has sent already (#1334).
+                if record.broke_the_rules() {
+                    held.clear();
+                }
                 // How long to wait for the next request; none if nothing is held (then block).
                 let look = match held.front() {
                     None => None,
                     Some(_) => match record.namespace_wait(rate, true) {
                         Ok(()) => {
                             if let Some(request) = held.pop_front() {
-                                if target.send(request).is_err() {
+                                if !target.pass(request) {
                                     // The constellation has gone: the first process is shutting
                                     // down.
                                     return;

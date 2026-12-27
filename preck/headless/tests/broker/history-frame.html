@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) Preck.Dev
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<meta charset="utf-8">
+<title>A frame with a history</title>
+<!-- The frame of frame-history.html. It says when it has loaded, when its state changes and when
+     it is put away, and does what a message tells it to. It may be of another site. -->
+<form method="post" enctype="text/plain" action="/upload"><input name="typed"></form>
+<script>
+  const n = new URLSearchParams(location.search).get("n");
+  const state = () => JSON.stringify(history.state);
+  // What a script of the page finds while the page is parsed.
+  const parsed = state();
+  const input = document.querySelector("input");
+  const say = (kind, more) => top.postMessage({ n, kind, ...more }, "*");
+  const report = kind => say(kind, { state: state(), parsed, hash: location.hash });
+  addEventListener("load", () => report("loaded"));
+  addEventListener("popstate", () => report("popped"));
+  addEventListener("pagehide", () => say("hidden"));
+  addEventListener("message", ({ data: [command, value] }) => {
+    if (command === "push") {
+      history.pushState({ v: value }, "", "#" + value);
+      say("pushed");
+    } else if (command === "back") {
+      history.back();
+    } else if (command === "type") {
+      input.value = value;
+      say("typed");
+    } else if (command === "post") {
+      document.forms[0].action = value;
+      document.forms[0].submit();
+    } else if (command === "mark") {
+      window.marked = true;
+      say("marked");
+    } else if (command === "ask") {
+      say("answer", { marked: !!window.marked, typed: input.value });
+    }
+  });
+</script>

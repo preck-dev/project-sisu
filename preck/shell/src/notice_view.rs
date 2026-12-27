@@ -16,7 +16,7 @@
 //! animation: it appears and goes in one step (NM3).
 
 use iced::advanced::widget;
-use iced::widget::{Container, button, column, container, row, text};
+use iced::widget::{Container, button, column, container, row, text, text_input};
 use iced::{Element, Fill, Padding};
 
 use crate::access::{Part, State};
@@ -31,6 +31,11 @@ const OURS_ID: &str = "ours";
 
 fn line_button_id(index: usize) -> widget::Id {
     widget::Id::from(format!("line-button-{index}"))
+}
+
+/// The field for the proxy's password, which is Iced's own.
+pub fn password_id() -> widget::Id {
+    widget::Id::new("proxy-password")
 }
 
 fn ours_button_id(index: usize) -> widget::Id {
@@ -75,7 +80,7 @@ fn ringed<'a, M: 'a>(
 fn heading_icon(which: Which) -> Icon {
     match which {
         Which::Failure(_) | Which::Proxy => Icon::Failed,
-        Which::Certificate | Which::Ask => Icon::NotSecure,
+        Which::Certificate | Which::Ask | Which::NoLockdown => Icon::NotSecure,
     }
 }
 
@@ -105,6 +110,8 @@ pub fn page<M: Clone + 'static>(
     focus: Option<usize>,
     scale: f32,
     press: fn(usize) -> M,
+    password: &str,
+    typed: fn(String) -> M,
 ) -> Element<'static, M> {
     let picture = container(Picture::new(
         heading_icon(screen.which),
@@ -133,6 +140,23 @@ pub fn page<M: Clone + 'static>(
     ];
     if !screen.buttons.is_empty() {
         let buttons = row(screen.buttons.iter().enumerate().map(|(index, action)| {
+            if *action == Action::PasswordField {
+                return ringed(
+                    paint,
+                    container(
+                        text_input(&action.words(), password)
+                            .id(password_id())
+                            .secure(true)
+                            .on_input(typed)
+                            .size(look::TEXT)
+                            .padding(look::GAP)
+                            .width(look::FAILED_COLUMN / 2.0)
+                            .style(paint.field()),
+                    )
+                    .id(ours_button_id(index)),
+                    focus == Some(index),
+                );
+            }
             let mut face = row![].spacing(look::GAP).align_y(iced::Center);
             if let Some(icon) = action_icon(action) {
                 face = face.push(Picture::new(icon, look::FAILED_BUTTON_ICON, scale));
@@ -270,6 +294,7 @@ mod tests {
         assert_eq!(heading_icon(Which::Proxy), Icon::Failed);
         assert_eq!(heading_icon(Which::Certificate), Icon::NotSecure);
         assert_eq!(heading_icon(Which::Ask), Icon::NotSecure);
+        assert_eq!(heading_icon(Which::NoLockdown), Icon::NotSecure);
     }
 
     #[test]

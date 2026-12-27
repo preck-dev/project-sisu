@@ -6,7 +6,7 @@
 
 # Design: proxy settings
 
-- **Status:** a specification. Of section 8, steps 2 to 7, 9 and 11 are built ([#580](https://github.com/Preckster/project-sisu/issues/580), [#581](https://github.com/Preckster/project-sisu/issues/581), [#584](https://github.com/Preckster/project-sisu/issues/584), [#582](https://github.com/Preckster/project-sisu/issues/582), [#583](https://github.com/Preckster/project-sisu/issues/583), [#587](https://github.com/Preckster/project-sisu/issues/587), [#586](https://github.com/Preckster/project-sisu/issues/586), [#588](https://github.com/preck-dev/project-sisu/issues/588)); what section 1 measured is from before them
+- **Status:** a specification. Of section 8, steps 2 to 7 and 9 to 11 are built ([#580](https://github.com/Preckster/project-sisu/issues/580), [#581](https://github.com/Preckster/project-sisu/issues/581), [#584](https://github.com/Preckster/project-sisu/issues/584), [#582](https://github.com/Preckster/project-sisu/issues/582), [#583](https://github.com/Preckster/project-sisu/issues/583), [#587](https://github.com/Preckster/project-sisu/issues/587), [#586](https://github.com/Preckster/project-sisu/issues/586), [#588](https://github.com/preck-dev/project-sisu/issues/588), [#589](https://github.com/preck-dev/project-sisu/issues/589)); what section 1 measured is from before them
 - **Date:** 22 December 2026
 - **Issue:** [#539](https://github.com/Preckster/project-sisu/issues/539), part 1
 - **Builds on:** [settings](ux/settings.md) (the group "Network" of General is its half of this design) and [own requests](own-requests.md), rules UR2 and UC7
@@ -78,7 +78,7 @@ The same holds for the window's own settings file. **A file that is there and ca
 
 **XP8. `.onion` names never go to the system's resolver.** Without a proxy, a `.onion` address fails at once with its own message. With one, it goes to the proxy, and an exception never matches it.[^rfc7686]
 
-**XP9. The password is kept in memory only.** The address and user name are stored in the settings file; the password is asked for when the proxy first wants it in a run of the browser. A password written in an environment variable (`http://user:password@host`), which works today, is used from there and not asked for; it is never shown or stored. No password is given to pages, content processes, the developer tools or the log. A `407` asks for it only when it comes from the proxy itself; a `407` from a site is an ordinary failed request.
+**XP9. The password is kept in memory only.** The address and user name are stored in the settings file; the password is asked for when the proxy first wants it in a run of the browser. A password written in an environment variable (`http://user:password@host`), which works today, is used from there and not asked for; it is never shown or stored. No password is given to pages, content processes, the developer tools or the log. A `407` asks for it only when it comes from the proxy itself; a `407` from a site is an ordinary failed request. In the answer to `CONNECT` (and in SOCKS5) the refusal is the proxy's own. In the answer to a forwarded request it may be a site's that the proxy passed on, so it asks only while the proxy has not yet served a request that was sent with the typed password. A request that it served without one does not count: a proxy may let some sites through freely. Until a password is known, none is sent for a user name of the settings. After a question that was not answered, only a navigation asks again. A WebSocket uses the password and does not ask for it.
 
 **XP10. A change closes the old road first.** When the configuration changes, idle connections are dropped, requests in flight and WebSockets are closed, and media stops, before anything is sent under the new one. No restart. A load that is cut off this way fails; the part of it that had arrived is not taken for the whole answer and is not served from the cache. The HTTP client and the certificate verifier are made anew (XP14). A change of the preferences that names the same configuration closes nothing.
 
@@ -141,7 +141,7 @@ The list is read once in a run, like the system's roots. If Windows writes a lon
 | `file://host/…` | The system (Windows) | Refused (XP16) |
 | Update and list checks, crash and site reports | Not built | Door (XP17) |
 | Developer tools server, WebDriver, the headless program's control port | They listen, or talk to this computer only | Not requests; unchanged |
-| Another program that the person opens a file or link with | That program | Outside the browser; the settings sentence says "this browser" |
+| Another program that the person opens a file or link with | That program | Outside the browser; the settings sentence says "this browser", and a line under the choice says it of downloads that are opened ([#1664](https://github.com/preck-dev/project-sisu/issues/1664)) |
 | The system's own traffic (time, its updates) | The system | Outside the browser |
 
 ## 5. The system's settings

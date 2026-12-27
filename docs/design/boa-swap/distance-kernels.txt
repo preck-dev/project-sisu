@@ -1,0 +1,164 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The kernels: run_kernels.sh, seven runs in turns
+boa 1 BENCH fib(27) 72 ms checksum 196418
+boa 1 BENCH sieve(2e6) 819 ms checksum 148933
+boa 1 BENCH objects(3e5) 762 ms checksum 750052
+boa 1 BENCH arrays(2e5) 423 ms checksum 288109
+boa 1 BENCH strings(4e4) 154 ms checksum 579317
+boa 1 BENCH json(2e4 x5) 437 ms checksum 100020
+boa 1 BENCH total 2667 ms
+sm-nojit 1 BENCH fib(27) 76 ms checksum 196418
+sm-nojit 1 BENCH sieve(2e6) 589 ms checksum 148933
+sm-nojit 1 BENCH objects(3e5) 444 ms checksum 750052
+sm-nojit 1 BENCH arrays(2e5) 177 ms checksum 288109
+sm-nojit 1 BENCH strings(4e4) 82 ms checksum 579317
+sm-nojit 1 BENCH json(2e4 x5) 122 ms checksum 100020
+sm-nojit 1 BENCH total 1490 ms
+sm 1 BENCH fib(27) 4 ms checksum 196418
+sm 1 BENCH sieve(2e6) 12 ms checksum 148933
+sm 1 BENCH objects(3e5) 8 ms checksum 750052
+sm 1 BENCH arrays(2e5) 15 ms checksum 288109
+sm 1 BENCH strings(4e4) 21 ms checksum 579317
+sm 1 BENCH json(2e4 x5) 113 ms checksum 100020
+sm 1 BENCH total 173 ms
+boa 1 BENCH fib(27) 72 ms checksum 196418
+boa 1 BENCH sieve(2e6) 812 ms checksum 148933
+boa 1 BENCH objects(3e5) 751 ms checksum 750052
+boa 1 BENCH arrays(2e5) 432 ms checksum 288109
+boa 1 BENCH strings(4e4) 156 ms checksum 579317
+boa 1 BENCH json(2e4 x5) 439 ms checksum 100020
+boa 1 BENCH total 2662 ms
+sm-nojit 1 BENCH fib(27) 84 ms checksum 196418
+sm-nojit 1 BENCH sieve(2e6) 593 ms checksum 148933
+sm-nojit 1 BENCH objects(3e5) 414 ms checksum 750052
+sm-nojit 1 BENCH arrays(2e5) 174 ms checksum 288109
+sm-nojit 1 BENCH strings(4e4) 81 ms checksum 579317
+sm-nojit 1 BENCH json(2e4 x5) 122 ms checksum 100020
+sm-nojit 1 BENCH total 1468 ms
+sm 1 BENCH fib(27) 4 ms checksum 196418
+sm 1 BENCH sieve(2e6) 18 ms checksum 148933
+sm 1 BENCH objects(3e5) 9 ms checksum 750052
+sm 1 BENCH arrays(2e5) 16 ms checksum 288109
+sm 1 BENCH strings(4e4) 18 ms checksum 579317
+sm 1 BENCH json(2e4 x5) 110 ms checksum 100020
+sm 1 BENCH total 175 ms
+boa 1 BENCH fib(27) 71 ms checksum 196418
+boa 1 BENCH sieve(2e6) 808 ms checksum 148933
+boa 1 BENCH objects(3e5) 742 ms checksum 750052
+boa 1 BENCH arrays(2e5) 424 ms checksum 288109
+boa 1 BENCH strings(4e4) 153 ms checksum 579317
+boa 1 BENCH json(2e4 x5) 438 ms checksum 100020
+boa 1 BENCH total 2636 ms
+sm-nojit 1 BENCH fib(27) 76 ms checksum 196418
+sm-nojit 1 BENCH sieve(2e6) 591 ms checksum 148933
+sm-nojit 1 BENCH objects(3e5) 413 ms checksum 750052
+sm-nojit 1 BENCH arrays(2e5) 173 ms checksum 288109
+sm-nojit 1 BENCH strings(4e4) 81 ms checksum 579317
+sm-nojit 1 BENCH json(2e4 x5) 122 ms checksum 100020
+sm-nojit 1 BENCH total 1456 ms
+sm 1 BENCH fib(27) 5 ms checksum 196418
+sm 1 BENCH sieve(2e6) 16 ms checksum 148933
+sm 1 BENCH objects(3e5) 9 ms checksum 750052
+sm 1 BENCH arrays(2e5) 15 ms checksum 288109
+sm 1 BENCH strings(4e4) 18 ms checksum 579317
+sm 1 BENCH json(2e4 x5) 107 ms checksum 100020
+sm 1 BENCH total 170 ms
+boa 1 BENCH fib(27) 76 ms checksum 196418
+boa 1 BENCH sieve(2e6) 816 ms checksum 148933
+boa 1 BENCH objects(3e5) 745 ms checksum 750052
+boa 1 BENCH arrays(2e5) 437 ms checksum 288109
+boa 1 BENCH strings(4e4) 157 ms checksum 579317
+boa 1 BENCH json(2e4 x5) 435 ms checksum 100020
+boa 1 BENCH total 2666 ms
+sm-nojit 1 BENCH fib(27) 77 ms checksum 196418
+sm-nojit 1 BENCH sieve(2e6) 589 ms checksum 148933
+sm-nojit 1 BENCH objects(3e5) 426 ms checksum 750052
+sm-nojit 1 BENCH arrays(2e5) 173 ms checksum 288109
+sm-nojit 1 BENCH strings(4e4) 81 ms checksum 579317
+sm-nojit 1 BENCH json(2e4 x5) 127 ms checksum 100020
+sm-nojit 1 BENCH total 1473 ms
+sm 1 BENCH fib(27) 9 ms checksum 196418
+sm 1 BENCH sieve(2e6) 20 ms checksum 148933
+sm 1 BENCH objects(3e5) 14 ms checksum 750052
+sm 1 BENCH arrays(2e5) 20 ms checksum 288109
+sm 1 BENCH strings(4e4) 19 ms checksum 579317
+sm 1 BENCH json(2e4 x5) 110 ms checksum 100020
+sm 1 BENCH total 192 ms
+boa 1 BENCH fib(27) 72 ms checksum 196418
+boa 1 BENCH sieve(2e6) 817 ms checksum 148933
+boa 1 BENCH objects(3e5) 754 ms checksum 750052
+boa 1 BENCH arrays(2e5) 423 ms checksum 288109
+boa 1 BENCH strings(4e4) 155 ms checksum 579317
+boa 1 BENCH json(2e4 x5) 438 ms checksum 100020
+boa 1 BENCH total 2659 ms
+sm-nojit 1 BENCH fib(27) 90 ms checksum 196418
+sm-nojit 1 BENCH sieve(2e6) 607 ms checksum 148933
+sm-nojit 1 BENCH objects(3e5) 446 ms checksum 750052
+sm-nojit 1 BENCH arrays(2e5) 187 ms checksum 288109
+sm-nojit 1 BENCH strings(4e4) 83 ms checksum 579317
+sm-nojit 1 BENCH json(2e4 x5) 123 ms checksum 100020
+sm-nojit 1 BENCH total 1536 ms
+sm 1 BENCH fib(27) 3 ms checksum 196418
+sm 1 BENCH sieve(2e6) 13 ms checksum 148933
+sm 1 BENCH objects(3e5) 9 ms checksum 750052
+sm 1 BENCH arrays(2e5) 15 ms checksum 288109
+sm 1 BENCH strings(4e4) 19 ms checksum 579317
+sm 1 BENCH json(2e4 x5) 110 ms checksum 100020
+sm 1 BENCH total 169 ms
+boa 1 BENCH fib(27) 71 ms checksum 196418
+boa 1 BENCH sieve(2e6) 833 ms checksum 148933
+boa 1 BENCH objects(3e5) 745 ms checksum 750052
+boa 1 BENCH arrays(2e5) 423 ms checksum 288109
+boa 1 BENCH strings(4e4) 157 ms checksum 579317
+boa 1 BENCH json(2e4 x5) 431 ms checksum 100020
+boa 1 BENCH total 2660 ms
+sm-nojit 1 BENCH fib(27) 76 ms checksum 196418
+sm-nojit 1 BENCH sieve(2e6) 587 ms checksum 148933
+sm-nojit 1 BENCH objects(3e5) 414 ms checksum 750052
+sm-nojit 1 BENCH arrays(2e5) 173 ms checksum 288109
+sm-nojit 1 BENCH strings(4e4) 81 ms checksum 579317
+sm-nojit 1 BENCH json(2e4 x5) 123 ms checksum 100020
+sm-nojit 1 BENCH total 1454 ms
+sm 1 BENCH fib(27) 5 ms checksum 196418
+sm 1 BENCH sieve(2e6) 17 ms checksum 148933
+sm 1 BENCH objects(3e5) 9 ms checksum 750052
+sm 1 BENCH arrays(2e5) 15 ms checksum 288109
+sm 1 BENCH strings(4e4) 19 ms checksum 579317
+sm 1 BENCH json(2e4 x5) 110 ms checksum 100020
+sm 1 BENCH total 175 ms
+boa 1 BENCH fib(27) 71 ms checksum 196418
+boa 1 BENCH sieve(2e6) 825 ms checksum 148933
+boa 1 BENCH objects(3e5) 756 ms checksum 750052
+boa 1 BENCH arrays(2e5) 425 ms checksum 288109
+boa 1 BENCH strings(4e4) 156 ms checksum 579317
+boa 1 BENCH json(2e4 x5) 435 ms checksum 100020
+boa 1 BENCH total 2668 ms
+sm-nojit 1 BENCH fib(27) 75 ms checksum 196418
+sm-nojit 1 BENCH sieve(2e6) 582 ms checksum 148933
+sm-nojit 1 BENCH objects(3e5) 414 ms checksum 750052
+sm-nojit 1 BENCH arrays(2e5) 174 ms checksum 288109
+sm-nojit 1 BENCH strings(4e4) 81 ms checksum 579317
+sm-nojit 1 BENCH json(2e4 x5) 122 ms checksum 100020
+sm-nojit 1 BENCH total 1448 ms
+sm 1 BENCH fib(27) 4 ms checksum 196418
+sm 1 BENCH sieve(2e6) 17 ms checksum 148933
+sm 1 BENCH objects(3e5) 9 ms checksum 750052
+sm 1 BENCH arrays(2e5) 16 ms checksum 288109
+sm 1 BENCH strings(4e4) 21 ms checksum 579317
+sm 1 BENCH json(2e4 x5) 110 ms checksum 100020
+sm 1 BENCH total 177 ms
+
+# The collection pause: gc_pause.py, five runs
+| Nodes | Build | one collection that frees nothing, ms | the collection that frees the tree, ms | making the tree, ms | longest stop, ms |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 0 | boa | 0.5 [0.5 to 0.7] | 0.5 [0.4 to 0.6] | 0.0 [0.0 to 0.0] | 0.0 [0.0 to 0.0] |
+| 0 | sm-nojit | 0.4 [0.4 to 0.5] | 0.3 [0.2 to 0.4] | 0.0 [0.0 to 0.0] | 0.0 [0.0 to 0.0] |
+| 100,000 | boa | 26.7 [26.5 to 27.1] | 20.8 [20.6 to 21.3] | 531.0 [527.0 to 534.0] | 32.1 [31.6 to 32.3] |
+| 100,000 | sm-nojit | 20.2 [20.0 to 21.0] | 6.9 [6.9 to 7.0] | 248.0 [244.0 to 253.0] | 2.8 [2.7 to 3.7] |
+| 1,000,000 | boa | 349.3 [343.6 to 356.1] | 285.1 [269.5 to 287.8] | 6,398.0 [6,318.0 to 6,435.0] | 329.3 [328.3 to 335.2] |
+| 1,000,000 | sm-nojit | 261.0 [254.0 to 263.8] | 66.3 [65.3 to 67.7] | 2,659.0 [2,636.0 to 2,684.0] | 149.9 [146.9 to 152.1] |

@@ -131,7 +131,7 @@ impl MessagePort {
 
         // Step 1 is the transfer argument.
 
-        let target_port = self.entangled_port.borrow();
+        let target_port = *self.entangled_port.borrow();
 
         // Step 3
         let mut doomed = false;
@@ -156,7 +156,9 @@ impl MessagePort {
         // Step 5
         let data = structuredclone::write(cx, message, Some(transfer))?;
 
-        if doomed {
+        // What is sent is decided by the port's state after the write: a port that is closed or transferred by now
+        // sends nothing. `post_messageport_msg` sees for itself whether the other port is still there.
+        if doomed || self.detached.get() {
             // TODO: The spec says to optionally report such a case to a dev console.
             return Ok(());
         }
@@ -336,7 +338,11 @@ impl MessagePortMethods<crate::DomTypeHolder> for MessagePort {
     /// <https://html.spec.whatwg.org/multipage/#dom-messageport-close>
     fn Close(&self, cx: &mut JSContext) {
         // Set this's [[Detached]] internal slot value to true.
-        self.detached.set(true);
+        // A port that was detached already is closed, or was sent on: it is entangled with
+        // nothing, and what has its number now is not this object.
+        if self.detached.replace(true) {
+            return;
+        }
 
         let global = self.global();
         global.close_message_port(self.message_port_id());

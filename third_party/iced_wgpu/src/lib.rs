@@ -54,7 +54,7 @@ pub use iced_graphics::core;
 pub use wgpu;
 
 pub use engine::Engine;
-pub use window::compositor::{adapter_info, loss};
+pub use window::compositor::{adapter_info, adapter_luid, loss, luid_to_be_taken};
 pub use layer::Layer;
 pub use primitive::Primitive;
 pub use settings::Settings;

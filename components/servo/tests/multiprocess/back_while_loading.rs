@@ -15,7 +15,7 @@ use servo_config::opts;
 use url::Url;
 
 use crate::common::{ServoTest, WebViewDelegateImpl};
-use crate::spin_for_at_most;
+use crate::{first_page_seen, page_limit, spin_for_at_most};
 
 tests![test_back_from_a_page_that_loads_in_several_processes];
 
@@ -64,13 +64,14 @@ fn test_back_from_a_page_that_loads_in_several_processes() {
         .build();
     let limit = Duration::from_secs(5);
     let waits_for = |url: &Url, status: LoadStatus| {
-        !spin_for_at_most(&servo_test, limit, || {
+        !spin_for_at_most(&servo_test, page_limit(limit), || {
             tab.url().as_ref() != Some(url) || tab.load_status() != status
         })
     };
     let first = at("localhost", "/first");
     let next = at("127.0.0.1", "/next");
     assert!(waits_for(&first, LoadStatus::Complete));
+    first_page_seen();
     tab.load(next.clone());
     assert!(waits_for(&next, LoadStatus::HeadParsed));
     tab.go_back(1);

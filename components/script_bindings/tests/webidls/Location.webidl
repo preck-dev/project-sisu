@@ -5,5 +5,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // `D::Location`: https://html.spec.whatwg.org/multipage/#location
+// The members that another origin reaches, and no more. Each records what it was called with.
 [Exposed=Window]
-interface Location {};
+interface Location {
+  [CrossOriginWritable] attribute DOMString href;
+  [CrossOriginCallable] undefined replace(DOMString url);
+};

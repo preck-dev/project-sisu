@@ -10,9 +10,12 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use accesskit::Action as AccessAction;
+use iced::futures::channel::mpsc;
+use iced::futures::{SinkExt, Stream, StreamExt};
 use iced::keyboard::key::Named;
 use iced::widget::operation;
 use iced::widget::scrollable::{AbsoluteOffset, RelativeOffset};
@@ -26,10 +29,13 @@ use crate::first_run_view::{self, Press};
 use crate::paint::Paint;
 use crate::settings::tree::Mode;
 use crate::settings::window as settings_window;
-use crate::{appearance, fonts, look, strings};
+use crate::{appearance, fonts, look, one_screen, strings};
 
 /// The exit code that the program ends with.
 static CODE: AtomicU8 = AtomicU8::new(0);
+
+/// The screen of the folder, held until the program ends (rule FR12).
+static CLAIM: OnceLock<one_screen::Claim> = OnceLock::new();
 
 /// The frames that are drawn before each step of a check, so that what the step before changed
 /// is on the screen.
@@ -51,6 +57,8 @@ enum Message {
     /// Only Windows tells us of a contrast theme.
     #[cfg_attr(not(windows), allow(dead_code))]
     Contrast(Option<look::SystemColours>, bool),
+    /// Another start asked for the screen.
+    Called,
     Frame,
     Screenshot(Screenshot),
 }
@@ -109,6 +117,14 @@ struct FirstRun {
 
 /// Opens the screen and runs until it is finished or closed. The exit code says which.
 pub fn run(options: Options) -> Result<u8, iced::Error> {
+    if let Some(folder) = options.profile.as_deref().filter(|_| !options.no_profile) {
+        let Some(claim) = one_screen::claim(folder) else {
+            eprintln!("preck-shell: first-run: the screen is already open for this profile");
+            return Ok(0);
+        };
+        // Nothing else sets it: the program runs one screen.
+        let _ = CLAIM.set(claim);
+    }
     // The size of the drawing, unless one was asked for.
     let (width, height) = if options.size == Options::default().size {
         (look::FIRST_RUN_WIDTH, look::FIRST_RUN_HEIGHT)
@@ -219,9 +235,11 @@ impl FirstRun {
     }
 
     fn publish(&self) {
-        if self.attached {
+        if self.attached &&
+            let Some(window) = self.window
+        {
             let tree = first_run::tree(&self.screen, first_run::https_only_is_built());
-            bridge::publish(vec![tree]);
+            bridge::publish(window, vec![tree]);
         }
     }
 
@@ -313,7 +331,7 @@ impl FirstRun {
             },
             Message::Opened(id) => {
                 self.window = Some(id);
-                window::run(id, |window| bridge::install(window)).map(Message::Attached)
+                window::run(id, move |window| bridge::install(id, window)).map(Message::Attached)
             },
             Message::Attached(result) => {
                 self.attached = result.unwrap_or_else(|error| {
@@ -374,6 +392,21 @@ impl FirstRun {
                 self.restyle();
                 Task::none()
             },
+            Message::Called => {
+                eprintln!("preck-shell: first-run: another start asked for the screen");
+                match self.window {
+                    // Where the system does not let a window take the front, it marks it.
+                    Some(id) => Task::batch([
+                        window::minimize(id, false),
+                        window::gain_focus(id),
+                        window::request_user_attention(
+                            id,
+                            Some(window::UserAttention::Informational),
+                        ),
+                    ]),
+                    None => Task::none(),
+                }
+            },
             Message::Frame => self.check_frame(),
             Message::Screenshot(screenshot) => {
                 if let Some(path) = self.picture.take() &&
@@ -414,8 +447,10 @@ impl FirstRun {
         let mut subscriptions = vec![
             event::listen_with(input_of),
             window::open_events().map(Message::Opened),
-            Subscription::run(bridge::events).map(Message::Platform),
+            // The screen is the only window of its program.
+            Subscription::run(bridge::events).map(|(_, event)| Message::Platform(event)),
             system::theme_changes().map(Message::Dark),
+            Subscription::run(calls).map(|()| Message::Called),
         ];
         #[cfg(windows)]
         subscriptions.push(
@@ -427,6 +462,23 @@ impl FirstRun {
         }
         Subscription::batch(subscriptions)
     }
+}
+
+/// The other starts that ask for the screen: a thread waits for them.
+fn calls() -> impl Stream<Item = ()> {
+    iced::stream::channel(1, async |mut output| {
+        let (sender, mut receiver) = mpsc::unbounded();
+        std::thread::spawn(move || {
+            while CLAIM.get().is_some_and(one_screen::Claim::wait_for_call) &&
+                sender.unbounded_send(()).is_ok()
+            {}
+        });
+        while receiver.next().await.is_some() {
+            if output.send(()).await.is_err() {
+                break;
+            }
+        }
+    })
 }
 
 /// A key or a press of the pointer. The system's key for closing the window is the system's.
@@ -461,9 +513,9 @@ fn input_of(event: iced::Event, _status: event::Status, _window: window::Id) -> 
     }
 }
 
-/// On Windows the window that opens after this one is another program's: this one, which the
-/// person has just pressed, lets it come to the front.
-fn allow_the_next_window_to_the_front() {
+/// On Windows the window that comes to the front next is another program's: this one, which the
+/// person has just pressed or started, lets it.
+pub fn allow_the_next_window_to_the_front() {
     #[cfg(windows)]
     {
         use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};

@@ -511,7 +511,7 @@ fn a_content_process_that_asks_for_what_it_does_not_hold_is_refused_and_it_is_lo
             "a navigation to a page that it was not given: a network error that says it was the broker (true)",
             "a navigation to a page of its own site that it was not given: a network error that says it was the broker (true)",
             "a navigation to its own page, that the network follows the redirects of: a network error that says it was the broker (true)",
-            "a navigation to its own page: a response that leads to www.third.example",
+            "a navigation to its own page: a response that leads to login.own.example",
             "a second navigation to its own page: a network error that says it was the broker (true)",
             "a navigation straight to the site that the redirect led to: a network error that says it was the broker (true)",
             "a redirect that the network did not answer with: a network error that says it was the broker (true)",
@@ -783,7 +783,7 @@ fn a_content_process_that_asks_for_what_it_does_not_hold_is_refused_and_it_is_lo
         .map(|refusal| refusal.line())
         .unwrap_or_default();
     assert!(
-        line.contains("http://www.third.example/page.html"),
+        line.contains("http://login.own.example/page.html"),
         "{line}"
     );
 }

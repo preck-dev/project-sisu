@@ -59,7 +59,7 @@ Read in `webgl_thread.rs` and in `glow` 0.17, command by command. "The driver" m
 | `GetCurrentVertexAttrib` | The address of room for four values | The name is the thread's own, and has four |
 | `GetActiveUniforms`, `GetUniformIndices` | The address of a list and its length; the address of room | The room is as long as the list, and GL has one value for each entry |
 | `GetActiveUniformBlockParameter` | The address of room, with no length | The one name with several values gets the room that the driver says it needs; GL has one value for the others |
-| `GetActiveUniformBlockName`, `GetTransformFeedbackVarying`, `GetShaderInfoLog`, `GetProgramInfoLog`, `LinkProgram` | The address of room for a name or a log, and its length | The length is that of the room |
+| `GetActiveUniformBlockName`, `GetTransformFeedbackVarying`, `LinkProgram` | The address of room for a name or a log, and its length | The length is that of the room |
 | `InvalidateFramebuffer`, `InvalidateSubFramebuffer`, `DrawBuffers`, `TransformFeedbackVaryings` | The address of a list and its length | Address and length come from one list |
 | `GetShaderPrecisionFormat`, `GetProgramActiveUniforms`, `GetProgramValidateStatus`, `CreateBuffer`, `CreateTexture` and the other commands that make an object | The address of room of a fixed size | The name is the thread's own, or GL has no longer answer to it |
 | `CompileShader` | The address of the source and its length | Address and length come from one string, which the thread translated from the page's source itself ([#1216](1216-shaders-translated-by-the-thread.md)) |

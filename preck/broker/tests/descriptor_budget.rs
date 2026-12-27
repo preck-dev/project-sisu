@@ -159,18 +159,27 @@ impl Process {
     fn ask(&self, count: usize) -> usize {
         let held_before = self.held.lock().unwrap().len();
         let refused_before = self.record.refused();
-        for _ in 0..count {
-            self.gate
-                .send(fetch(RequestMode::CorsMode, self.callback.clone()))
-                .expect("the gate takes it");
-        }
+        // The gate reads no further while the process takes no answer, so the requests are sent
+        // from a thread of their own and the answers are taken meanwhile.
+        let (gate, callback) = (self.gate.clone(), self.callback.clone());
+        let sender = thread::spawn(move || {
+            for _ in 0..count {
+                gate.send(fetch(RequestMode::CorsMode, callback.clone()))
+                    .expect("the gate takes it");
+            }
+        });
+        let mut answered = 0;
         wait_until("the gate to have read every request", || {
+            while self.answers.try_recv().is_ok() {
+                answered += 1;
+            }
             self.held.lock().unwrap().len() - held_before + self.record.refused() - refused_before ==
                 count
         });
+        sender.join().expect("every request was sent");
         let held = self.held.lock().unwrap().len() - held_before;
         // A refused request is answered: an error, and its end.
-        for _ in 0..2 * (count - held) {
+        for _ in answered..2 * (count - held) {
             self.answers
                 .try_recv_timeout(Duration::from_secs(10))
                 .unwrap_or_else(|_| panic!("a refusal was not answered"));

@@ -164,10 +164,7 @@ impl TimeRangesMethods<crate::DomTypeHolder> for TimeRanges {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-timeranges-end>
-    fn End(&self, index: u32) -> Fallible<Finite<f64>> {
-        self.ranges
-            .end(index)
-            .map(Finite::wrap)
-            .map_err(|_| Error::IndexSize(None))
+    fn End(&self, index: u32) -> Fallible<f64> {
+        self.ranges.end(index).map_err(|_| Error::IndexSize(None))
     }
 }

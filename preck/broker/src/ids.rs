@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use servo_base::id::{CookieStoreId, HistoryStateId};
+use servo_url::ImmutableOrigin;
 
 /// The number of a record, which says whose a thing is. One for each record, never reused.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -35,6 +36,10 @@ impl Owner {
     pub(crate) fn next() -> Owner {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Owner(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    pub(crate) fn number(self) -> u64 {
+        self.0
     }
 }
 
@@ -90,3 +95,25 @@ pub(crate) static HISTORY_STATES: LazyLock<Owners<HistoryStateId>> = LazyLock::n
 
 /// The cookie listeners that a process has registered. They go with the process.
 pub(crate) static COOKIE_LISTENERS: LazyLock<Owners<CookieStoreId>> = LazyLock::new(Owners::new);
+
+/// The namespaces of the threads of service worker managers, each with the manager's origin
+/// (check 64). A namespace is never given twice, and an entry stays: a service worker's port can
+/// outlive its manager.
+pub(crate) struct ServiceWorkerNamespaces(Mutex<HashMap<u32, ImmutableOrigin>>);
+
+impl ServiceWorkerNamespaces {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u32, ImmutableOrigin>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn note(&self, namespace: u32, origin: ImmutableOrigin) {
+        self.lock().insert(namespace, origin);
+    }
+
+    pub(crate) fn origin_of(&self, namespace: u32) -> Option<ImmutableOrigin> {
+        self.lock().get(&namespace).cloned()
+    }
+}
+
+pub(crate) static SERVICE_WORKER_NAMESPACES: LazyLock<ServiceWorkerNamespaces> =
+    LazyLock::new(|| ServiceWorkerNamespaces(Mutex::new(HashMap::new())));

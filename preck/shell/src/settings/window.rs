@@ -31,11 +31,11 @@ use super::proxy;
 use super::store::Store;
 use super::tree::Build;
 use crate::address::parse_address;
-use crate::broken::memory::WindowKind;
 use crate::commands::Command;
 use crate::look::Scheme;
 use crate::strings::settings as words;
 use crate::tab::saved::SavedTabs;
+use crate::window_kind::WindowKind;
 
 /// The things of the page that this browser carries out today.
 pub const SHOWN: &[&str] = &[
@@ -160,6 +160,9 @@ pub struct Loaded {
     pub fixed: Read,
     /// A write failed, or there is no folder to write to.
     pub not_kept: bool,
+    /// How many times [`Loaded::keep`] has changed the profile, so that a page of settings knows
+    /// when what it holds is old.
+    pub changes: u64,
 }
 
 /// Opens the profile in `directory` (the folder of `--profile`), and reads the file beside the
@@ -196,12 +199,14 @@ pub fn load(
         profile,
         unreadable,
         fixed: read,
+        changes: 0,
     }
 }
 
 impl Loaded {
     /// Writes the settings (rule EN3), unless the file could not be read in this run.
     pub fn keep(&mut self, profile: &Profile) {
+        self.changes += u64::from(self.profile != *profile);
         self.profile = profile.clone();
         let Some(store) = &self.store else {
             return;
@@ -221,16 +226,16 @@ impl Loaded {
     /// tabs of last time: otherwise nothing of them is kept on disk, and a file left from a time
     /// when it did is taken away, as it is when there is no tab to keep. Nothing is touched where
     /// the file of the settings could not be read.
-    pub fn remember_tabs(&self, tabs: &SavedTabs) {
+    pub fn remember_tabs(&self, windows: &[SavedTabs]) {
         let Some(store) = &self.store else {
             return;
         };
         if self.unreadable.is_some() {
             return;
         }
-        if !opens_last_tabs(&self.profile, &context()) || tabs.is_empty() {
+        if !opens_last_tabs(&self.profile, &context()) || windows.iter().all(SavedTabs::is_empty) {
             self.forget_tabs();
-        } else if let Err(error) = store.write_last_tabs(tabs) {
+        } else if let Err(error) = store.write_last_tabs(windows) {
             eprintln!("preck-shell: the tabs could not be remembered: {error}");
         }
     }
@@ -239,22 +244,25 @@ impl Loaded {
     /// #1032): whatever `startup.open` says, and only for that one start. Answers whether all of
     /// them will come back, which is what the window may say. Nothing of a private window is
     /// kept, and nothing where there is no profile or its settings could not be read.
-    pub fn keep_for_restart(&self, tabs: &SavedTabs, window: WindowKind) -> bool {
+    pub fn keep_for_restart(&self, windows: &[SavedTabs], window: WindowKind) -> bool {
         let Some(store) = &self.store else {
             return false;
         };
         if self.unreadable.is_some() {
             return false;
         }
-        let mut kept = tabs.clone();
-        kept.retain(|address| parse_address(address).is_ok());
-        let written = if window == WindowKind::Private || kept.is_empty() {
+        let mut kept = windows.to_vec();
+        for tabs in &mut kept {
+            tabs.retain(|address| parse_address(address).is_ok());
+        }
+        let count = |windows: &[SavedTabs]| windows.iter().map(|w| w.tabs.len()).sum::<usize>();
+        let written = if window == WindowKind::Private || count(&kept) == 0 {
             store.clear_tabs_after_restart().map(|()| false)
         } else {
             store.write_tabs_after_restart(&kept).map(|()| true)
         };
         match written {
-            Ok(written) => written && kept.tabs.len() == tabs.tabs.len(),
+            Ok(written) => written && count(&kept) == count(windows),
             Err(error) => {
                 eprintln!("preck-shell: the tabs could not be kept for the next start: {error}");
                 false
@@ -271,7 +279,7 @@ impl Loaded {
     }
 
     /// The tabs that [`Loaded::keep_for_restart`] kept, once.
-    pub fn take_tabs_after_restart(&self) -> Option<SavedTabs> {
+    pub fn take_tabs_after_restart(&self) -> Option<Vec<SavedTabs>> {
         if self.unreadable.is_some() {
             return None;
         }
@@ -480,10 +488,10 @@ mod tests {
         let loaded = profile_in(folder.path());
         assert!(!opens_last_tabs(&loaded.profile, &context()));
         let tabs = SavedTabs::read("https://example.org/\nhttps://example.net/\n");
-        assert!(loaded.keep_for_restart(&tabs, WindowKind::Ordinary));
+        assert!(loaded.keep_for_restart(std::slice::from_ref(&tabs), WindowKind::Ordinary));
         let next = profile_in(folder.path());
         assert!(next.restarts_with_tabs());
-        assert_eq!(next.take_tabs_after_restart(), Some(tabs));
+        assert_eq!(next.take_tabs_after_restart(), Some(vec![tabs]));
         let after = profile_in(folder.path());
         assert!(!after.restarts_with_tabs());
         assert_eq!(after.take_tabs_after_restart(), None);
@@ -494,14 +502,14 @@ mod tests {
         let folder = folder();
         let loaded = profile_in(folder.path());
         let tabs = SavedTabs::read("https://example.org/\n");
-        assert!(!loaded.keep_for_restart(&tabs, WindowKind::Private));
+        assert!(!loaded.keep_for_restart(&[tabs], WindowKind::Private));
         assert!(!loaded.restarts_with_tabs());
         assert_eq!(loaded.take_tabs_after_restart(), None);
     }
 
     #[test]
     fn the_tabs_are_not_promised_where_they_do_not_all_come_back() {
-        let tabs = SavedTabs::read("https://example.org/\n");
+        let tabs = [SavedTabs::read("https://example.org/\n")];
         // No profile folder.
         assert!(
             !load(None, None, &Default::default()).keep_for_restart(&tabs, WindowKind::Ordinary)
@@ -520,13 +528,13 @@ mod tests {
         let emptied = folder();
         let loaded = profile_in(emptied.path());
         assert!(loaded.keep_for_restart(&tabs, WindowKind::Ordinary));
-        assert!(!loaded.keep_for_restart(&SavedTabs::default(), WindowKind::Ordinary));
+        assert!(!loaded.keep_for_restart(&[SavedTabs::default()], WindowKind::Ordinary));
         assert!(!loaded.restarts_with_tabs());
         // One of them has an address that a start would not open: the rest are kept, and the
         // window does not say that the tabs come back.
         let some = SavedTabs::read("https://example.org/\nftp://example.org/\n");
-        assert!(!loaded.keep_for_restart(&some, WindowKind::Ordinary));
-        assert_eq!(loaded.take_tabs_after_restart(), Some(tabs));
+        assert!(!loaded.keep_for_restart(&[some], WindowKind::Ordinary));
+        assert_eq!(loaded.take_tabs_after_restart(), Some(tabs.to_vec()));
     }
 
     /// Issue #963: About says what `--version` says.
@@ -728,6 +736,37 @@ mod tests {
             loaded.keep(&page.profile);
             assert_eq!(told(&loaded.profile), "none");
             assert_eq!(std::fs::read_to_string(&file).expect("the file"), damaged);
+        }
+    }
+
+    #[test]
+    fn while_a_proxy_is_set_the_page_says_that_opened_downloads_do_not_use_it() {
+        use crate::settings::page::{OpenAt, Page};
+        use crate::settings::profile::change;
+        for (choice, named, windows, says) in [
+            ("none", true, false, false),
+            ("manual", false, false, true),
+            ("manual", false, true, true),
+            ("system", true, false, true),
+            ("system", false, false, false),
+        ] {
+            let mut context = context();
+            context.system.windows = windows;
+            context.system.named = named.then(proxy::Named::default);
+            let profile = change(&context, &Profile::new(&context), proxy::CHOICE, choice).after;
+            let page = Page::open(
+                context,
+                keymap(),
+                profile,
+                Default::default(),
+                OpenAt::Proxy,
+            );
+            assert_eq!(
+                page.lines_of(thing(proxy::CHOICE))
+                    .contains(&words::PROXY_OPENED_DOWNLOADS.to_owned()),
+                says,
+                "{choice}, named: {named}, windows: {windows}"
+            );
         }
     }
 

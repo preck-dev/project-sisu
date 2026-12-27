@@ -28,7 +28,7 @@ use servo_config::opts;
 use url::Url;
 
 use crate::common::{ServoTest, evaluate_javascript};
-use crate::{CONTENT_PROCESS_LIST_VARIABLE, content_processes};
+use crate::{CONTENT_PROCESS_LIST_VARIABLE, content_processes, first_page_seen, page_limit};
 
 tests![
     test_typed_address_cuts_ties_in_one_process,
@@ -49,6 +49,8 @@ tests![
     test_typed_address_discarded_pages_in_several_processes,
     test_typed_address_discarded_notice_in_one_process,
     test_typed_address_discarded_notice_in_several_processes,
+    test_typed_address_history_states_in_one_process,
+    test_typed_address_history_states_in_several_processes,
 ];
 
 fn test_typed_address_cuts_ties_in_one_process() {
@@ -123,6 +125,14 @@ fn test_typed_address_discarded_notice_in_several_processes() {
     in_several_processes(Part::NoticeBeforeTheCut);
 }
 
+fn test_typed_address_history_states_in_one_process() {
+    in_one_process(Part::HistoryStates);
+}
+
+fn test_typed_address_history_states_in_several_processes() {
+    in_several_processes(Part::HistoryStates);
+}
+
 fn in_one_process(part: Part) {
     test(part, false, || 0);
 }
@@ -145,6 +155,11 @@ onmessage = e => {
     }
 };
 </script></body>";
+
+/// A frame that opens a tab when it is sent an `open` event.
+const OPENS: &[u8] = b"<!DOCTYPE html><script>
+addEventListener('open', e => open('', e.detail));
+</script><body>page</body>";
 
 /// Keeps the tabs that pages open, which may open tabs of their own.
 struct Tabs {
@@ -217,6 +232,8 @@ impl Browser {
                 }
                 let body: &[u8] = if path == "/asks" {
                     ASKS
+                } else if path == "/opens" {
+                    OPENS
                 } else {
                     b"<!DOCTYPE html><body>page</body>"
                 };
@@ -284,6 +301,7 @@ impl Browser {
 
     /// Wait until `expression` is `wanted` in the page of `webview`.
     fn until(&self, webview: &WebView, expression: &str, wanted: &str) {
+        let limit = page_limit(Duration::from_secs(20));
         let start = Instant::now();
         loop {
             let answer = evaluate_javascript(
@@ -292,10 +310,11 @@ impl Browser {
                 format!("String({expression})"),
             );
             if answer == Ok(JSValue::String(wanted.into())) {
+                first_page_seen();
                 return;
             }
             assert!(
-                start.elapsed() < Duration::from_secs(20),
+                start.elapsed() < limit,
                 "{expression}: {answer:?}, not {wanted}"
             );
             self.wait(Duration::from_millis(50));
@@ -432,6 +451,8 @@ enum Part {
     DiscardedBeforeTheCut,
     /// The notice about a form, discarded before the cut.
     NoticeBeforeTheCut,
+    /// The history states of the pages that the cut ends.
+    HistoryStates,
 }
 
 /// Run `part`. `content_processes` counts the content processes started so far.
@@ -445,15 +466,42 @@ fn test(part: Part, multiprocess: bool, content_processes: impl Fn() -> usize) {
             openers_and_empty_pages(&browser, multiprocess, content_processes)
         },
         Part::LateTies => late_ties(&browser, multiprocess, content_processes),
-        Part::LeftPage => left_page_opens_no_tab(&browser, "open('', 'afterwards')"),
-        Part::LeftFrame => left_page_opens_no_tab(&browser, "frames[0].open('', 'afterwards')"),
+        Part::LeftPage => left_page_opens_no_tab(&browser, "open('', 'afterwards')", false),
+        // The frame's own script opens the tab: `frames[0].open()` would open it for the page
+        // around the frame, and be refused as the page's own.
+        Part::LeftFrame => left_page_opens_no_tab(
+            &browser,
+            "frames[0].dispatchEvent(new CustomEvent('open', { detail: 'afterwards' }))",
+            true,
+        ),
         Part::SavedOpenersAndHistory => saved_openers_and_history(&browser),
         Part::FramesAcrossSites => frames_across_sites(&browser),
         Part::DiscardedBeforeTheCut => {
             discarded_before_the_cut(&browser, multiprocess, content_processes)
         },
         Part::NoticeBeforeTheCut => notice_before_the_cut(&browser),
+        Part::HistoryStates => history_states_after_the_cut(&browser),
     }
+}
+
+/// The page that the cut ends, and that is loaded again on the way back, has its history states.
+fn history_states_after_the_cut(browser: &Browser) {
+    let opener = browser.tab(browser.one("/opener"));
+    let popup = browser.popup(&opener, &browser.one("/popup"), "p");
+    browser.run(
+        &popup,
+        "history.replaceState('first', ''); history.pushState('second', '', '/pushed')",
+    );
+    browser.types(&popup, &browser.other("/typed"));
+
+    popup.go_back(1);
+    browser.shows(&popup, &browser.one("/pushed"));
+    // The cut has ended the page: this is a new one, with no opener.
+    assert_eq!(browser.ask(&popup, "window.opener === null"), "true");
+    assert_eq!(browser.ask(&popup, "history.state"), "second");
+    popup.go_back(1);
+    browser.shows(&popup, &browser.one("/popup"));
+    assert_eq!(browser.ask(&popup, "history.state"), "first");
 }
 
 /// The messages about another event loop's frames are judged by the tab of the page that asks.
@@ -711,21 +759,28 @@ fn late_ties(browser: &Browser, multiprocess: bool, content_processes: impl Fn()
     }
 }
 
-/// A page that has been left opens no tab with `script`.
-fn left_page_opens_no_tab(browser: &Browser, script: &str) {
+/// A page that has been left opens no tab with `script`. With `frame_opens_one_before`, the
+/// frame that the script asks is seen to open a tab while the page is still shown.
+fn left_page_opens_no_tab(browser: &Browser, script: &str, frame_opens_one_before: bool) {
     let slow = browser.other("/slow");
     let left = browser.tab(browser.one("/left"));
     // The frame has its own page before the tab leaves: it is then the frame's current page, and
     // only the page around it says that it has been left.
     browser.run(
         &left,
-        "const f = document.createElement('iframe'); f.src = '/frame'; document.body.append(f)",
+        "const f = document.createElement('iframe'); f.src = '/opens'; document.body.append(f)",
     );
     browser.until(
         &left,
         "frames[0].document && frames[0].document.body && frames[0].document.body.textContent",
         "page",
     );
+    if frame_opens_one_before {
+        browser.opens(
+            &left,
+            "frames[0].dispatchEvent(new CustomEvent('open', { detail: 'before' }))",
+        );
+    }
     let count = browser.opened.borrow().len();
     left.load(slow.clone());
     left.evaluate_javascript(

@@ -25,6 +25,20 @@ their message passes.
 | A region of shared memory of `UpdateImages` or `AddFont` | 1 each | When the region is dropped: painting copies the bytes and drops it, or the message is dropped |
 | The sender of a `GenerateImageKey` | 3 (check 55) | When painting has answered |
 
+**Not counted: the region of a display list's data** (issue #1285; more than 64 KiB of items go in
+shared memory). It is not in the message that the router reads, but follows on the list's data
+channel, and `Gate:paint` copies and drops it, one list at a time. On Linux the first process has no
+descriptor for it until then. On Windows the handle is in the first process from the moment it is
+sent: the fork counts it among the handles that the child has in transit
+(`MOST_IN_TRANSIT_FOR_A_CHILD`) until it is read, and a list that is dropped unread has the handle
+closed (`DisplayListDataReceiver`, `IpcReceiver::discard` in the fork). That never waits for the
+sender: the data of a message larger than the pipe is not read. The limit: what arrives only in
+part, or in the instant of the drop, stays until the child ends.
+
+**Its size is bounded:** the first process copies at most 256 MiB of items out of a region
+(`MOST_SHARED_ITEMS_BYTES`). A list with more is refused as unreadable, before any copy. Without
+this the only limit would be the transport's, 2 GiB for one message.
+
 The count of a region goes with the region (`GenericSharedMemory::hold`), so it cannot be given
 back while the descriptor is open. **No copy is made before the message waits** any more; #713
 copied every picture and font on the router thread, which all processes share, and what waited

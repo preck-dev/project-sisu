@@ -167,8 +167,8 @@ pub fn from_media(message: &FromMedia) -> Result<(), Reason> {
         FromMedia::Buffered {
             buffered, seekable, ..
         } => {
-            ranges_are_within_limits(buffered)?;
-            ranges_are_within_limits(seekable)
+            ranges_are_within_limits(buffered, false)?;
+            ranges_are_within_limits(seekable, true)
         },
         FromMedia::Taken { .. } => Ok(()),
         FromMedia::Pong => Ok(()),
@@ -211,11 +211,16 @@ fn event_is_within_limits(event: &Event) -> Result<(), Reason> {
     fine.then_some(()).ok_or(Reason::OutOfRange)
 }
 
-fn ranges_are_within_limits(ranges: &TimeRanges) -> Result<(), Reason> {
+/// A start is a number; so is an end, unless `endless` allows Infinity.
+pub(crate) fn range_is_within_limits((start, end): (f64, f64), endless: bool) -> bool {
+    start.is_finite() && (end.is_finite() || endless && end == f64::INFINITY)
+}
+
+fn ranges_are_within_limits(ranges: &TimeRanges, endless: bool) -> Result<(), Reason> {
     (ranges.len() <= MAX_RANGES &&
         ranges
             .iter()
-            .all(|(start, end)| start.is_finite() && end.is_finite()))
+            .all(|&range| range_is_within_limits(range, endless)))
     .then_some(())
     .ok_or(Reason::OutOfRange)
 }

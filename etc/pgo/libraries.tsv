@@ -1,0 +1,19 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The public libraries that the training page `pages/script.html` loads (build.py reads this file).
+# They are fetched when a profile is recorded and are not in the repository. Tab-separated:
+# the name on the page, the package at registry.npmjs.org, its version, the SHA-256 sum of the
+# package, and the file in it.
+jquery	jquery	3.7.1	68a9f787516da47c680e09c187bcbac4536b6f85d90eb882844e12919e583f53	package/dist/jquery.min.js
+lodash	lodash	4.17.21	6a087ac9e5702a0c9d60fbcd48696012646ec8df1491dea472b150e79fcaf804	package/lodash.min.js
+moment	moment	2.30.1	52219a9fee5e1faade4c72536c173c54cedd5e2619272dd0c251a30aeafcde8c	package/min/moment.min.js
+react	react	18.3.1	8d9bed01a672e7eaf387942d781ad47c6a43089a30a0306060f9fd5ac7870347	package/umd/react.production.min.js
+react-dom	react-dom	18.3.1	031d4427a99f2f3f6cac18bbbf308594a67e4f47d10f4896fdec446505b040e0	package/umd/react-dom.production.min.js
+react-dom-server	react-dom	18.3.1	031d4427a99f2f3f6cac18bbbf308594a67e4f47d10f4896fdec446505b040e0	package/umd/react-dom-server-legacy.browser.production.min.js
+vue	vue	3.4.31	01cb6ef41fdf1e2c1944bce553c254e216f507ed20ec1bd993766bf9554caf0f	package/dist/vue.global.prod.js
+d3	d3	7.9.0	7e36605710a2ba54846797c8c6d888911341b215ae53257dc32a49a0b824355e	package/dist/d3.min.js
+three	three	0.150.1	d80de4da248b91ec3d7de3e3ba1c58f83414ecbad697035335abe0f2066d8fa9	package/build/three.min.js

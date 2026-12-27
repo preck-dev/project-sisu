@@ -36,9 +36,7 @@ jobs:
   sign-off:
     name: Sign-off
     runs-on: ubuntu-24.04
-    # A release into main reads some hundred commits, and each one is fetched
-    # on its own (filter: tree:0, below): 10 minutes were not enough for 472.
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Check out the history, without any files
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,18 +129,39 @@ jobs:
             echo "Commits accepted by id in $exceptions_path (read from $exceptions_from): $(grep -c . <<<"$exceptions" || true)"
           fi
 
+          # One git command reads all the messages. The clone has no trees, and
+          # a command for each commit fetches from GitHub each time, more than
+          # a second for each. Every field ends in a NUL, which no message can
+          # hold. The messages go through a file, so that a git that fails
+          # stops the check.
+          messages="$(mktemp)"
+          git log --no-walk=unsorted --stdin -z --format='%H%x00%h  %s%x00%B' \
+            <<<"$commits" >"$messages"
+
+          # read takes bytes (LC_ALL=C): in a UTF-8 locale it would take the
+          # NUL after an incomplete character as part of that character, and a
+          # commit would go unread. The count below stops the check if any
+          # commit did.
           missing=0
-          for commit in $commits; do
-            if git show -s --format=%B "$commit" \
-                | grep -Eq '^Signed-off-by: .+ <[^<> ]+@[^<> ]+>[[:space:]]*$'; then
-              echo "ok       $(git show -s --format='%h  %s' "$commit")"
+          checked=0
+          while LC_ALL=C IFS= read -r -d '' commit \
+              && LC_ALL=C IFS= read -r -d '' title \
+              && LC_ALL=C IFS= read -r -d '' message; do
+            checked=$((checked + 1))
+            if grep -Eq '^Signed-off-by: .+ <[^<> ]+@[^<> ]+>[[:space:]]*$' <<<"$message"; then
+              echo "ok       $title"
             elif grep -qxF -- "$commit" <<<"$exceptions"; then
-              echo "excepted $(git show -s --format='%h  %s' "$commit")  (listed in $exceptions_path)"
+              echo "excepted $title  (listed in $exceptions_path)"
             else
-              echo "MISSING  $(git show -s --format='%h  %s' "$commit")"
+              echo "MISSING  $title"
               missing=$((missing + 1))
             fi
-          done
+          done <"$messages"
+
+          if [ "$checked" -ne "$(wc -l <<<"$commits")" ]; then
+            echo "Read $checked commit(s), not all of the commits to check."
+            exit 1
+          fi
 
           if [ "$missing" -ne 0 ]; then
             echo

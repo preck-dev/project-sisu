@@ -11,6 +11,8 @@ use crate::drawing::DrawingWatch;
 #[derive(Clone)]
 pub(crate) struct RenderNotifier {
     painter_id: PainterId,
+    /// Which of the painter's WebRender instances this reports for.
+    generation: u32,
     paint_proxy: PaintProxy,
     /// The render backend owns a notifier, so this hears of its end (#968).
     drawing: DrawingWatch,
@@ -19,11 +21,13 @@ pub(crate) struct RenderNotifier {
 impl RenderNotifier {
     pub(crate) fn new(
         painter_id: PainterId,
+        generation: u32,
         paint_proxy: PaintProxy,
         drawing: DrawingWatch,
     ) -> RenderNotifier {
         RenderNotifier {
             painter_id,
+            generation,
             paint_proxy,
             drawing,
         }
@@ -40,6 +44,7 @@ impl webrender_api::RenderNotifier for RenderNotifier {
     fn clone(&self) -> Box<dyn webrender_api::RenderNotifier> {
         Box::new(RenderNotifier::new(
             self.painter_id,
+            self.generation,
             self.paint_proxy.clone(),
             self.drawing.clone(),
         ))
@@ -58,6 +63,7 @@ impl webrender_api::RenderNotifier for RenderNotifier {
             self.painter_id,
             document_id,
             frame_ready_params.render,
+            self.generation,
         ));
     }
 }
@@ -89,7 +95,7 @@ mod tests {
             event_loop_waker: Box::new(NoWake),
         };
         // The render backend owns a notifier, so its panic drops one.
-        let notifier = RenderNotifier::new(PainterId::next(), paint_proxy, drawing.clone());
+        let notifier = RenderNotifier::new(PainterId::next(), 0, paint_proxy, drawing.clone());
         let thread = std::thread::spawn(move || {
             let _notifier = notifier;
             panic!("the render backend ends");

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html class="reftest-wait">
+<!-- Training page: what is drawn (borders, corners, shadows, gradients, pictures, SVG, canvas, layers). -->
+<meta charset="utf-8">
+<title>paint</title>
+<style>
+  body { margin: 0; font: 13px sans-serif; background: linear-gradient(#fff, #e8eef8); }
+  div.b { display: inline-block; width: 110px; height: 80px; margin: 8px; vertical-align: top; overflow: hidden; }
+  .k0 { border: 3px dashed #c33; border-radius: 12px; }
+  .k1 { box-shadow: 0 3px 9px rgba(0, 0, 0, .4), inset 0 0 4px #06c; background: #fff; }
+  .k2 { background: radial-gradient(circle at 30% 30%, #ff8, #c40 70%); border-radius: 50%; }
+  .k3 { background: conic-gradient(red, gold, green, red); opacity: .6; }
+  .k4 { transform: rotate(8deg) scale(.9); background: #9cf; border: 1px solid #036; }
+  .k5 { clip-path: polygon(50% 0, 100% 100%, 0 100%); background: #393; }
+  .k6 { filter: blur(1px) saturate(1.4); background: repeating-linear-gradient(45deg, #eee 0 6px, #aac 6px 12px); }
+  .k7 { border-style: solid double groove ridge; border-width: 5px; border-color: #f00 #0a0 #00f #aa0; }
+  .k8 { mix-blend-mode: multiply; background: #fc9; text-shadow: 1px 1px 2px #000; color: #fff; }
+  .k9 { overflow: scroll; outline: 2px solid #90c; text-decoration: underline wavy red; }
+  @keyframes move { to { transform: translateX(40px); opacity: .3; } }
+  .m { animation: move .4s linear 2 alternate; background: #468; color: #fff; }
+</style>
+<body>
+<script src="words.js"></script>
+<script>
+  const picture = document.createElement("canvas");
+  picture.width = picture.height = 64;
+  const pen = picture.getContext("2d");
+  for (let i = 0; i < 64; i++) {
+    pen.fillStyle = `hsl(${i * 5}, 80%, 50%)`;
+    pen.fillRect(i, i / 2, 40, 9);
+    pen.beginPath();
+    pen.arc(i, 40, 9, 0, 6);
+    pen.stroke();
+  }
+  pen.fillStyle = "#000";
+  pen.fillText("picture", 4, 20);
+  const address = picture.toDataURL();
+  const point = () => `${random(400)} ${random(150)}`;
+  document.write(many(260, (i) => `<div class="b k${i % 10} ${i % 17 ? "" : "m"}">${
+    i % 3 ? sentence(6) : `<img src="${address}" width="${40 + i % 50}">`}</div>`) +
+    `<svg width="800" height="300" viewBox="0 0 400 150"><defs><linearGradient id="g"><stop stop-color="#08f"/>
+      <stop offset="1" stop-color="#f0a"/></linearGradient></defs>
+      ${many(120, (i) => `<path d="M${point()} C${point()} ${point()} ${point()}" fill="none" stroke="url(#g)"
+        stroke-width="${1 + i % 4}"/><circle cx="${random(400)}" cy="${random(150)}" r="${i % 9}" fill-opacity=".4"/>`)}
+      <text x="20" y="80" font-size="30">drawn</text></svg>`);
+  let frames = 0;
+  requestAnimationFrame(function step() {
+    if (++frames < 60) requestAnimationFrame(step);
+    else finished();
+  });
+</script>
+</html>

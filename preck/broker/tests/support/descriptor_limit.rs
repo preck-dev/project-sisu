@@ -19,19 +19,24 @@
 /// Raise the soft limit on open descriptors to 8,192, or to the hard limit if that is lower.
 #[cfg(unix)]
 pub fn raise() {
-    const MOST: libc::rlim_t = 8192;
+    raise_to(8192);
+}
+
+/// Raise the soft limit on open descriptors to `most`, or to the hard limit if that is lower.
+#[cfg(unix)]
+pub fn raise_to(most: libc::rlim_t) {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
     };
     // SAFETY: `getrlimit` writes a `rlimit` into the pointer, which is valid for the call.
     #[allow(unsafe_code)]
-    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 || limit.rlim_cur >= MOST {
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 || limit.rlim_cur >= most {
         return;
     }
     limit.rlim_cur = match limit.rlim_max {
-        libc::RLIM_INFINITY => MOST,
-        hard => hard.min(MOST),
+        libc::RLIM_INFINITY => most,
+        hard => hard.min(most),
     };
     // SAFETY: as above; the pointer is valid for the call.
     #[allow(unsafe_code)]

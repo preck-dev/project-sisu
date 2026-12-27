@@ -4,7 +4,7 @@
 
 use std::io::Write;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use embedder_traits::resources::ResourceBytes;
@@ -22,11 +22,11 @@ use net_traits::{
     FetchMetadata, FetchResponseMsg, FilteredMetadata, Metadata, NetworkError, ResourceFetchTiming,
     ResourceTimingType,
 };
-use paint_api::{CrossProcessPaintApi, PaintMessage};
+use paint_api::{CrossProcessPaintApi, PaintMessage, image_keys_in_a_batch};
 use pixels::{DecodedRasterImage, DefaultImageCodec, ImageCodec};
 // For dummy Font Resolver
 use resvg::usvg::Font;
-use servo_base::id::{PipelineId, TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
+use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
 use servo_base::threadpool::ThreadPool;
 use servo_url::ServoUrl;
 use uuid::Uuid;
@@ -65,7 +65,7 @@ impl resvg::usvg::FontResolver for DummyFontResolver {
     }
 }
 
-fn create_test_image_cache() -> (Arc<dyn ImageCache>, Receiver<PipelineId>) {
+fn create_test_image_cache() -> (Arc<dyn ImageCache>, Receiver<u32>) {
     create_test_image_cache_with(
         Arc::new(DefaultImageCodec::default()),
         Arc::new(DummyFontResolver::new()),
@@ -75,11 +75,11 @@ fn create_test_image_cache() -> (Arc<dyn ImageCache>, Receiver<PipelineId>) {
 fn create_test_image_cache_with(
     image_decoder: Arc<dyn ImageCodec>,
     font_resolver: Arc<dyn FontResolver>,
-) -> (Arc<dyn ImageCache>, Receiver<PipelineId>) {
+) -> (Arc<dyn ImageCache>, Receiver<u32>) {
     let (sender, receiver) = unbounded();
     let paint_api = CrossProcessPaintApi::dummy_with_callback(Some(Box::new(move |msg| {
-        if let PaintMessage::GenerateImageKeysForPipeline(_, pipeline_id) = msg {
-            let _ = sender.send(pipeline_id);
+        if let PaintMessage::GenerateImageKeysForPipeline(_, _, waiting) = msg {
+            let _ = sender.send(waiting);
         }
     })));
 
@@ -88,13 +88,71 @@ fn create_test_image_cache_with(
     (cache, receiver)
 }
 
-fn handle_pending_key_requests(cache: &Arc<dyn ImageCache>, receiver: &Receiver<PipelineId>) {
-    while let Ok(_pipeline_id) = receiver.try_recv() {
-        let keys: Vec<_> = (0..10)
-            .map(|i| ImageKey::new(webrender_api::IdNamespace(42), i as u32))
-            .collect();
-        cache.dispatch_fill_key_cache_with_batch_of_keys(keys);
+fn handle_pending_key_requests(cache: &Arc<dyn ImageCache>, receiver: &Receiver<u32>) {
+    while let Ok(waiting) = receiver.try_recv() {
+        cache.dispatch_fill_key_cache_with_batch_of_keys(batch_of_keys(waiting));
     }
+}
+
+/// The batch that `Paint` answers with, at the preference's default.
+fn batch_of_keys(waiting: u32) -> Vec<ImageKey> {
+    (0..image_keys_in_a_batch(waiting, 10))
+        .map(|i| ImageKey::new(webrender_api::IdNamespace(42), i as u32))
+        .collect()
+}
+
+/// Issue #1656: the keys for many images at once take few round trips, not one for every ten.
+#[test]
+fn test_many_images_waiting_for_keys_take_few_batches() {
+    const IMAGES: usize = 250;
+    let (cache, key_receiver) = create_test_image_cache();
+    let origin = mock_origin();
+    let (sender, receiver) = unbounded();
+    for n in 0..IMAGES {
+        let url = ServoUrl::parse(&format!("http://example.com/{n}.jpeg")).unwrap();
+        let id = match cache.get_cached_image_status(url, &origin, None) {
+            ImageCacheResult::ReadyForRequest(id) => id,
+            _ => panic!("Expected ReadyForRequest"),
+        };
+        cache.add_listener(create_test_listener(id, sender.clone()));
+        for response in [
+            FetchResponseMsg::ProcessResponse(create_request_id(), Ok(create_test_metadata(None))),
+            FetchResponseMsg::ProcessResponseChunk(create_request_id(), jpeg_image_bytes().into()),
+            FetchResponseMsg::ProcessResponseEOF(create_request_id(), Ok(()), create_timing()),
+        ] {
+            cache.notify_pending_response(id, response);
+        }
+    }
+
+    // No key is given before every image is decoded and waits for one.
+    let first = key_receiver
+        .recv_timeout(Duration::from_secs(30))
+        .expect("Expected a request for keys");
+    let decoded_by = Instant::now() + Duration::from_secs(30);
+    while cache.number_of_images_waiting_for_keys() < IMAGES {
+        assert!(Instant::now() < decoded_by, "the images were not decoded");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cache.dispatch_fill_key_cache_with_batch_of_keys(batch_of_keys(first));
+
+    let mut batches = 1;
+    let mut loaded = 0;
+    let loaded_by = Instant::now() + Duration::from_secs(30);
+    while loaded < IMAGES {
+        assert!(Instant::now() < loaded_by, "{loaded} of {IMAGES} loaded");
+        while let Ok(waiting) = key_receiver.try_recv() {
+            batches += 1;
+            cache.dispatch_fill_key_cache_with_batch_of_keys(batch_of_keys(waiting));
+        }
+        while let Ok(response) = receiver.try_recv() {
+            if matches!(response, ImageResponse::Loaded(..)) {
+                loaded += 1;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // The first batch of 10, then 100, 100 and 40.
+    assert_eq!(batches, 4);
 }
 
 fn create_test_listener(id: PendingImageId, sender: Sender<ImageResponse>) -> ImageLoadListener {
@@ -674,7 +732,7 @@ fn is_svg_shown(source: &[u8]) -> bool {
 
 fn is_picture_shown(
     cache: &Arc<dyn ImageCache>,
-    key_receiver: &Receiver<PipelineId>,
+    key_receiver: &Receiver<u32>,
     name: &str,
     mime_type: mime::Mime,
     source: &[u8],
@@ -1554,7 +1612,7 @@ fn test_svg_with_a_circle_has_the_limit_of_the_work_too() {
 /// Load an SVG at `url`, and wait until it is there.
 fn load_svg(
     cache: &Arc<dyn ImageCache>,
-    key_receiver: &Receiver<PipelineId>,
+    key_receiver: &Receiver<u32>,
     url: &ServoUrl,
 ) -> PendingImageId {
     load_svg_source(cache, key_receiver, url, svg_image_bytes())
@@ -1563,7 +1621,7 @@ fn load_svg(
 /// Load an SVG with this source at `url`, and wait until it is there.
 fn load_svg_source(
     cache: &Arc<dyn ImageCache>,
-    key_receiver: &Receiver<PipelineId>,
+    key_receiver: &Receiver<u32>,
     url: &ServoUrl,
     source: Vec<u8>,
 ) -> PendingImageId {
@@ -1605,7 +1663,7 @@ fn request_svg(cache: &Arc<dyn ImageCache>, url: &ServoUrl, source: Vec<u8>) -> 
 /// Rasterize an SVG for the inline SVG with the given id, and wait until that is done.
 fn rasterize_svg(
     cache: &Arc<dyn ImageCache>,
-    key_receiver: &Receiver<PipelineId>,
+    key_receiver: &Receiver<u32>,
     image_id: PendingImageId,
     svg_id: Uuid,
 ) {

@@ -44,6 +44,10 @@ const SHARED_WORKER_FRAME_PAGE: &str = include_str!("../tests/broker/shared-work
 const SHARED_WORKER_FRAME_INNER: &str =
     include_str!("../tests/broker/shared-worker-frame-inner.html");
 const SHARED_WORKER_QUIET_SCRIPT: &str = include_str!("../tests/broker/shared-worker-quiet.js");
+/// The page and the script of the check that the font channel of a service worker's manager is a
+/// gate of the first process (issue #1307).
+const SERVICE_WORKER_PAGE: &str = include_str!("../tests/broker/service-worker.html");
+const SERVICE_WORKER_SCRIPT: &str = include_str!("../tests/broker/service-worker.js");
 /// The page of the check that a page's WebXR registry is a gate of the first process (issue #400,
 /// check 38).
 const WEBXR_PAGE: &str = include_str!("../tests/broker/webxr.html");
@@ -91,6 +95,12 @@ const LEFT_BIG_PAGE: &str = include_str!("../tests/broker/left-big.html");
 /// The pages of the check of going back over a frame (issue #740).
 const BACK_FRAMES_PAGE: &str = include_str!("../tests/broker/back-frames.html");
 const BACK_FRAME: &str = include_str!("../tests/broker/back-frame.html");
+/// The pages of the check of history in a frame (issue #832).
+const FRAME_HISTORY_PAGE: &str = include_str!("../tests/broker/frame-history.html");
+const HISTORY_FRAME: &str = include_str!("../tests/broker/history-frame.html");
+const HISTORY_AWAY_PAGE: &str = include_str!("../tests/broker/history-away.html");
+/// The addresses of `/history-once` that were answered once.
+static ANSWERED_ONCE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 const BACK_TWO_FRAMES_PAGE: &str = include_str!("../tests/broker/back-two-frames.html");
 /// The pages of the check of `frame-ancestors` below a sandboxed frame (issue #659).
 const OPAQUE_TOP_PAGE: &str = include_str!("../tests/broker/opaque-top.html");
@@ -483,6 +493,7 @@ fn serve(
                 b"moved",
             );
         }
+        thread::sleep(pause);
         return respond(
             &mut stream,
             200,
@@ -600,6 +611,20 @@ fn serve(
             "text/html; charset=utf-8",
             &[("Cache-Control", "no-store")],
             WEBXR_PAGE.as_bytes(),
+        ),
+        "/service-worker.html" => respond(
+            &mut stream,
+            200,
+            "text/html; charset=utf-8",
+            &[("Cache-Control", "no-store")],
+            SERVICE_WORKER_PAGE.as_bytes(),
+        ),
+        "/service-worker.js" => respond(
+            &mut stream,
+            200,
+            "text/javascript; charset=utf-8",
+            &[("Cache-Control", "no-store")],
+            SERVICE_WORKER_SCRIPT.as_bytes(),
         ),
         "/shared-worker-quiet.js" => respond(
             &mut stream,
@@ -786,6 +811,61 @@ fn serve(
             &[("Cache-Control", "no-store")],
             BACK_FRAME.as_bytes(),
         ),
+        "/frame-history.html" => respond(
+            &mut stream,
+            200,
+            "text/html; charset=utf-8",
+            &[("Cache-Control", "no-store")],
+            FRAME_HISTORY_PAGE.as_bytes(),
+        ),
+        "/history-frame.html" => respond(
+            &mut stream,
+            200,
+            "text/html; charset=utf-8",
+            &[("Cache-Control", "no-store")],
+            HISTORY_FRAME.as_bytes(),
+        ),
+        "/history-away.html" => respond(
+            &mut stream,
+            200,
+            "text/html; charset=utf-8",
+            &[("Cache-Control", "no-store")],
+            HISTORY_AWAY_PAGE.as_bytes(),
+        ),
+        // The page for the first request of an address. Later ones are answered with no document,
+        // or sent to another address, as the query says (issue #832).
+        "/history-once" => {
+            let again = {
+                let mut answered = ANSWERED_ONCE
+                    .lock()
+                    .unwrap_or_else(|lock| lock.into_inner());
+                let again = answered.iter().any(|address| *address == target);
+                answered.push(target.to_string());
+                again
+            };
+            if !again {
+                respond(
+                    &mut stream,
+                    200,
+                    "text/html; charset=utf-8",
+                    &[("Cache-Control", "no-store")],
+                    HISTORY_FRAME.as_bytes(),
+                )
+            } else if target.contains("then=nothing") {
+                respond(&mut stream, 204, "text/plain", &[], b"")
+            } else {
+                respond(
+                    &mut stream,
+                    302,
+                    "text/plain",
+                    &[
+                        ("Location", "/history-frame.html?n=moved"),
+                        ("Cache-Control", "no-store"),
+                    ],
+                    b"moved",
+                )
+            }
+        },
         _ if path.starts_with("/unending/") => {
             crate::unending::answer(&mut stream, target, CROSS_SITE_PIXEL)
         },
@@ -1002,6 +1082,18 @@ fn serve(
             &[("Cache-Control", "no-store")],
             SHARED_WORKER_SCRIPT.as_bytes(),
         ),
+        // A redirect to another site's page of the history check (issue #832).
+        "/history-elsewhere" => {
+            let port = stream.local_addr()?.port();
+            let location = format!("http://localhost:{port}/history-frame.html?n=i");
+            respond(
+                &mut stream,
+                302,
+                "text/plain",
+                &[("Location", &location), ("Cache-Control", "no-store")],
+                b"elsewhere",
+            )
+        },
         // A redirect to the same server by another name, which is another site to the browser:
         // the smoke test's check that a page that a redirect leads to another site can use its
         // cookies and storage (issue #95).
@@ -1578,5 +1670,20 @@ mod tests {
             (200, b"hello".as_slice())
         );
         assert_eq!(server.hits()[0].path, "/a.txt");
+
+        let start = std::time::Instant::now();
+        let late = http::request(
+            &address,
+            "POST",
+            "/upload?delay=200",
+            Some(b"sent"),
+            Duration::from_secs(5),
+        )
+        .expect("request");
+        assert!(start.elapsed() >= Duration::from_millis(200));
+        assert_eq!(
+            (late.status, late.body.as_slice()),
+            (200, b"sent".as_slice())
+        );
     }
 }

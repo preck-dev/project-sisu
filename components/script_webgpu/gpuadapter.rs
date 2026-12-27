@@ -22,7 +22,7 @@ use script_bindings::reflector::{DomGlobalGeneric, Reflector, reflect_dom_object
 use script_bindings::routed_promise::RoutedPromiseListener;
 use script_bindings::{DomTypes, cformat};
 use webgpu_traits::{
-    AdapterInfo, DeviceDescriptor, DeviceType, Features, Limits, QueueDescriptor,
+    DeviceDescriptor, DeviceType, Features, Limits, PageAdapterInfo, QueueDescriptor,
     RequestDeviceError, WebGPU, WebGPUAdapter, WebGPUDeviceResponse, WebGPURequest,
 };
 
@@ -102,7 +102,7 @@ where
         extensions: HandleObject,
         features: Features,
         limits: Limits,
-        info: AdapterInfo,
+        info: PageAdapterInfo,
         adapter: WebGPUAdapter,
     ) -> DomRoot<Self> {
         let features = GPUSupportedFeatures::Constructor(cx, global, None, features).unwrap();
@@ -124,18 +124,15 @@ where
     fn create_adapter_info(
         cx: &mut js::context::JSContext,
         global: &D::GlobalScope,
-        info: AdapterInfo,
+        info: PageAdapterInfo,
         features: &GPUSupportedFeatures<D>,
     ) -> DomRoot<GPUAdapterInfo<D>> {
         // Step 2. If the vendor is known, set adapterInfo.vendor to the name of adapter’s vendor as
         // a normalized identifier string. To preserve privacy, the user agent may instead set
         // adapterInfo.vendor to the empty string or a reasonable approximation of the vendor as a
         // normalized identifier string.
-        let vendor = if info.vendor != 0 {
-            info.vendor.to_string().into()
-        } else {
-            DOMString::new()
-        };
+        // The WebGPU thread has made it coarse already (issue #1741).
+        let vendor = info.vendor.into();
 
         // Step 3. If the architecture is known, set adapterInfo.architecture to a normalized
         // identifier string representing the family or class of adapters to which adapter belongs.
@@ -150,17 +147,15 @@ where
         // representing a vendor-specific identifier for adapter. To preserve privacy, the user
         // agent may instead set adapterInfo.device to to the empty string or a reasonable
         // approximation of a vendor-specific identifier as a normalized identifier string.
-        let device = if info.device != 0 {
-            info.device.to_string().into()
-        } else {
-            DOMString::new()
-        };
+        // Empty: the number of the device names the exact model (issue #1741).
+        let device = DOMString::new();
 
         // Step 5. If a description is known, set adapterInfo.description to a description of the
         // adapter as reported by the driver. To preserve privacy, the user agent may instead set
         // adapterInfo.description to the empty string or a reasonable approximation of a
         // description.
-        let description = info.name.clone().into();
+        // The WebGPU thread has made it coarse already (issue #1741).
+        let description = info.description.into();
 
         // Step 6. If "subgroups" is supported, set subgroupMinSize to the smallest supported
         // subgroup size. Otherwise, set this value to 4.

@@ -292,7 +292,11 @@ fn check_f31_a_callback_that_is_never_read_does_not_stop_the_thread_that_answers
     wait_until("the constellation to answer all of them", || {
         answered.load(Ordering::SeqCst) == asks
     });
-    assert!(record.answers().dropped() + record.answers().unsent() > 0);
+    // The constellation is done when the answers are in the first process's senders. They are
+    // counted when the process's router has read them from there, which may be later.
+    wait_until("an answer to be queued or dropped", || {
+        record.answers().dropped() + record.answers().unsent() > 0
+    });
 }
 
 #[test]
@@ -662,6 +666,7 @@ fn check_f31_a_process_that_does_not_read_does_not_stop_the_embedder() {
         Box::new(NoWaker),
         record.answers().scope_of("embedder"),
         Some,
+        |_| {},
     )
     .expect("a way to the embedder");
     // The embedder, a stand-in: it answers each message in the thread that takes it (the main
@@ -671,10 +676,14 @@ fn check_f31_a_process_that_does_not_read_does_not_stop_the_embedder() {
         let answered = Arc::clone(&answered);
         thread::spawn(move || {
             while let Ok(message) = from_process.recv() {
+                let message_is_marker = matches!(message, EmbedderMsg::TakenByTheWindow(..));
                 if let EmbedderMsg::GetSelectedBluetoothDevice(_, _, reply) = message {
                     let _ = reply.send(Some("x".repeat(ANSWER)));
                 }
-                answered.fetch_add(1, Ordering::SeqCst);
+                // The gate's marker is no message of the process (#719).
+                if !message_is_marker {
+                    answered.fetch_add(1, Ordering::SeqCst);
+                }
             }
         });
     }
@@ -705,6 +714,7 @@ fn check_f31_a_process_that_does_not_read_does_not_stop_the_embedder() {
 fn few_unsent() -> AnswerBounds {
     AnswerBounds {
         unsent_bytes: UNSENT_BYTES,
+        large_unsent_bytes: 0,
         ..AnswerBounds::default()
     }
 }

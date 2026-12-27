@@ -23,7 +23,7 @@ tracing = ["dep:tracing"]
 
 [dependencies]
 aws-lc-rs = { workspace = true, optional = true }
-async-compression = { workspace = true, features = ["brotli", "gzip", "tokio", "zlib", "zstd"] }
+async-compression = { workspace = true, features = ["brotli", "gzip", "tokio", "zlib"] }
 async-recursion = { workspace = true }
 async-tungstenite = { workspace = true }
 base64 = { workspace = true }
@@ -57,6 +57,7 @@ malloc_size_of = { workspace = true }
 malloc_size_of_derive = { workspace = true }
 mime = { workspace = true }
 mime_guess = { workspace = true }
+mzstd = { workspace = true }
 net_traits = { workspace = true }
 nom = { workspace = true }
 paint_api = { workspace = true }
@@ -159,3 +160,8 @@ path = "tests/proxy_change.rs"
 [[test]]
 name = "unreadable_messages"
 path = "tests/unreadable_messages.rs"
+
+# Its own program: it counts what the whole process takes from the allocator.
+[[test]]
+name = "zstd_memory"
+path = "tests/zstd_memory.rs"

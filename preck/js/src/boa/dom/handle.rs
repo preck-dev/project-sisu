@@ -192,8 +192,7 @@ impl<T: Trace + 'static> Clone for Dom<T> {
 #[cfg(debug_assertions)]
 impl<T: Trace + 'static> Drop for Dom<T> {
     fn drop(&mut self) {
-        // While the collector drops values, a handle is given back by its sweep (`Gc::drop` does
-        // nothing then), and reading the object through the handle is not allowed.
+        // While the collector drops values, reading the object through the handle is not allowed.
         if boa_gc::finalizer_safe() {
             super::live::assert_on_heap_thread(self.as_ptr().cast(), "dropped");
         }
@@ -233,8 +232,8 @@ impl<T: Trace + 'static> Finalize for Dom<T> {}
 
 // SAFETY: a `Dom` holds one handle, and each method hands the call on to that handle's own
 // implementation. All three are needed: `trace_non_roots` is what makes a `Dom` in a traced
-// field not a root, `trace` keeps its target alive, and `run_finalizer` gives the handle back
-// when the object that holds it is swept.
+// field not a root and `trace` keeps its target alive. The handle is given back when it is
+// dropped, also in a sweep.
 unsafe impl<T: Trace + 'static> Trace for Dom<T> {
     unsafe fn trace(&self, tracer: &mut Tracer) {
         // SAFETY: as for the caller, which is the collector.

@@ -59,6 +59,7 @@ mod responders;
 mod servo;
 mod servo_delegate;
 mod site_data_manager;
+mod time_zone;
 mod unbuilt_gates;
 mod user_content_manager;
 mod webview;
@@ -83,7 +84,8 @@ pub use net_traits::CookieSource;
 pub use net_traits::pub_domains::is_reg_domain;
 pub use paint::WebRenderDebugOption;
 pub use paint_api::rendering_context::{
-    OffscreenRenderingContext, RenderingContext, SoftwareRenderingContext, WindowRenderingContext,
+    OffscreenRenderingContext, RenderingContext, SoftwareRenderingContext, SystemDriver,
+    WindowRenderingContext,
 };
 pub use pixels::{DecodedRasterImage, ImageCodec, ImageFrame, ImageMetadata, PixelFormat};
 // Expose our profile traits for servoshell, so we can instrument code there, but don't
@@ -102,6 +104,12 @@ pub use servo_constellation::PrivateSession;
 pub use servo_geometry::{
     DeviceIndependentIntRect, DeviceIndependentPixel, convert_rect_to_css_pixel,
 };
+#[cfg(all(
+    feature = "media-gstreamer",
+    target_os = "linux",
+    not(target_env = "ohos")
+))]
+pub use servo_media_gstreamer::choose_playback_pipeline;
 #[doc(hidden)]
 pub use servo_tracing;
 pub use servo_url::ServoUrl;

@@ -34,5 +34,57 @@
     clear();
   }
 
-  run("media reclaim kept", [unstarted]);
+  // A new player shows the first picture of the file before it is told where to go on. That
+  // picture must not replace the one that was shown, also when the seek brings none of its own.
+  // The file is red for a second and a half and then blue. The element is brought to its end by
+  // seeks: after playing to the end the picture is the first one again.
+  async function soughtToTheEnd(source) {
+    step = "a video at its end that lost its player";
+    var ended = place(video("media-red-blue.webm", { preload: "auto" }));
+    await next(ended, "loadeddata");
+    await lengthKnown(ended);
+    async function seek(time) {
+      var done = next(ended, "seeked");
+      ended.currentTime = time;
+      await done;
+      await sleep(500);
+    }
+    await seek(2);
+    await seek(ended.duration);
+    expect("its picture at the end", picture(ended), "blue");
+    scrollTo(0, 1e6);
+    place(document.createElement("span"));
+    scrollTo(0, 1e6);
+    var held = await fill(source, VIDEOS);
+    // Every player is in use: a seek to where the element is needs none, and is answered.
+    step = "sought to the end again";
+    ended.scrollIntoView();
+    await seek(ended.duration);
+    expect("its picture after the seek", picture(ended), "blue");
+    drop(held.splice(0, 1));
+
+    // The test server gives this file whole only, so the new player starts at the beginning.
+    step = "played again from its end";
+    var playing = next(ended, "playing");
+    ended.play();
+    await playing;
+    expect("it plays from the start", ended.currentTime < 1.5, true);
+    await until("its picture from the start", function () { return picture(ended) === "red"; });
+
+    step = "sought back after it lost its player at its end";
+    ended.pause();
+    await seek(ended.duration);
+    scrollTo(0, 1e6);
+    var one = video(source, { loop: "" });
+    document.body.appendChild(one);
+    await one.play();
+    ended.scrollIntoView();
+    drop([one]);
+    await seek(1);
+    expect("its position", Math.abs(ended.currentTime - 1) < 0.1, true);
+    expect("its picture", picture(ended), "red");
+    clear();
+  }
+
+  run("media reclaim kept", [unstarted, soughtToTheEnd], 60000);
 </script>

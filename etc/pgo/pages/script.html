@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html class="reftest-wait">
+<!-- Training page: public libraries (../libraries.tsv) and a script of our own that uses them and
+     the language. Each part runs by itself; the title and the console say how many failed. -->
+<meta charset="utf-8">
+<title>script</title>
+<div id="place"></div>
+<script src="libraries/jquery.js"></script>
+<script src="libraries/lodash.js"></script>
+<script src="libraries/moment.js"></script>
+<!-- React plans its work with a MessageChannel, and the browser cannot copy its messages with Boa yet.
+     Without one it takes a timer. -->
+<script>MessageChannel = undefined;</script>
+<script src="libraries/react.js"></script>
+<script src="libraries/react-dom.js"></script>
+<script src="libraries/react-dom-server.js"></script>
+<script src="libraries/vue.js"></script>
+<script src="libraries/d3.js"></script>
+<script src="libraries/three.js"></script>
+<script id="own">
+"use strict";
+(function () {
+  const page = typeof document === "object" && typeof document.createElement === "function" &&
+    document.getElementById("place");
+  const failed = [];
+  let sink = 0;
+  let seed = 12345;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const parts = {
+    classes() {
+      class Shape {
+        #name;
+        static made = 0;
+        constructor(name) { this.#name = name; Shape.made++; }
+        get name() { return this.#name; }
+        set name(value) { this.#name = String(value); }
+        area() { return 0; }
+        toString() { return `${this.name}: ${this.area().toFixed(2)}`; }
+      }
+      class Circle extends Shape {
+        constructor(radius) { super("circle"); this.radius = radius; }
+        area() { return Math.PI * this.radius ** 2; }
+      }
+      class Box extends Shape {
+        constructor(width, height = width) { super("box"); Object.assign(this, { width, height }); }
+        area() { return this.width * this.height; }
+      }
+      for (let i = 0; i < 4000; i++) {
+        const shape = i % 3 ? new Box(i, i + 1) : new Circle(i);
+        if (i % 7 === 0) shape.name = "s" + i;
+        sink += shape.toString().length;
+      }
+    },
+    closures() {
+      const counter = () => { let n = 0; return { up: (by = 1) => (n += by), value: () => n }; };
+      const all = Array.from({ length: 200 }, counter);
+      for (let round = 0; round < 40; round++) for (const c of all) c.up(round);
+      const compose = (...fs) => (x) => fs.reduceRight((v, f) => f(v), x);
+      const f = compose((x) => x + 1, (x) => x * 2, Math.sqrt);
+      for (let i = 0; i < 10000; i++) sink += f(i);
+      sink += all.reduce((sum, c) => sum + c.value(), 0);
+    },
+    numbers() {
+      const fib = (n) => (n < 2 ? n : fib(n - 1) + fib(n - 2));
+      sink += fib(19);
+      const sieve = new Uint8Array(40000);
+      for (let i = 2; i * i < sieve.length; i++) {
+        if (!sieve[i]) for (let j = i * i; j < sieve.length; j += i) sieve[j] = 1;
+      }
+      let hash = 0;
+      for (let i = 0; i < 60000; i++) hash = ((hash << 5) - hash + (i ^ (i >>> 3))) | 0;
+      const m = [], n = 24;
+      for (let i = 0; i < n; i++) { m.push([]); for (let j = 0; j < n; j++) m[i].push(random()); }
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+        let s = 0;
+        for (let k = 0; k < n; k++) s += m[i][k] * m[k][j];
+        sink += s;
+      }
+      // No `%` of two BigInts: the counting build writes a random, huge count for it (../build.py, `check`).
+      sink += hash + Number(2n ** 64n / 97n);
+    },
+    objects() {
+      const people = [];
+      for (let i = 0; i < 3000; i++) {
+        people.push({ id: i, name: "n" + (i * 7919 % 3001), age: i % 90, tags: ["a" + i % 5, "b" + i % 3] });
+      }
+      const older = people.filter(({ age }) => age > 40).map(({ id, ...rest }) => ({ key: id, ...rest }));
+      older.sort((a, b) => a.age - b.age || (a.name < b.name ? -1 : 1));
+      const groups = {};
+      for (const person of older) (groups[person.tags[0]] ??= []).push(person);
+      for (const key in groups) if (Object.hasOwn(groups, key)) sink += groups[key].length;
+      for (const [key, value] of Object.entries(older[0])) sink += key.length + String(value).length;
+      const text = JSON.stringify({ people, groups: Object.keys(groups) });
+      sink += JSON.parse(text, (key, value) => (key === "age" ? value + 1 : value)).people.length;
+      const frozen = Object.freeze({ a: { b: { c: 1 } } });
+      for (let i = 0; i < 5000; i++) sink += frozen?.a?.b?.c ?? 0;
+      delete people[0].tags;
+    },
+    collections() {
+      const map = new Map(), set = new Set(), weak = new WeakMap();
+      for (let i = 0; i < 8000; i++) {
+        map.set("k" + i % 1000, (map.get("k" + i % 1000) || 0) + i);
+        set.add(i % 777);
+        const key = {};
+        weak.set(key, i);
+        sink += weak.get(key);
+      }
+      for (const [key, value] of map) sink += key.length + value % 3;
+      set.forEach((value) => { sink += value; });
+      const list = [...set].concat([...map.values()]);
+      list.sort((a, b) => b - a);
+      sink += list.indexOf(5) + list.slice(3, 40).reverse().join().length + list.splice(2, 10).length;
+    },
+    text() {
+      const words = "the quick brown fox jumps over the lazy dog, and then it sleeps for a while".split(" ");
+      const marks = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+      let text = "";
+      for (let i = 0; i < 4000; i++) text += words[Math.floor(random() * words.length)] + (i % 13 ? " " : ".\n");
+      sink += text.replace(/\b(\w)(\w*)\b/g, (all, a, b) => a.toUpperCase() + b).length;
+      sink += (text.match(/(?:fox|dog)[ ,.]+(\w+)/g) || []).length;
+      for (const line of text.split("\n")) {
+        const at = line.indexOf("lazy");
+        sink += at >= 0 ? line.charCodeAt(at) : line.trim().toLowerCase().length;
+        if (/^\s*the\s+/i.test(line)) sink += line.substring(4).length;
+      }
+      sink += encodeURIComponent(text.slice(0, 2000)).length;
+      sink += (text + '<a href="x">&</a>').replace(/[&<>"]/g, (c) => marks[c]).length;
+      const url = /^(?<scheme>https?):\/\/(?<host>[^/:]+)(?::(\d+))?(\/[^?#]*)?(?:\?([^#]*))?/;
+      for (let i = 0; i < 800; i++) {
+        sink += url.exec(`https://h${i}.example.com:80${i % 10}/a/b?x=${i}`).groups.host.length;
+      }
+    },
+    iterators() {
+      function* numbers(limit) {
+        for (let i = 0; i < limit; i++) { const skip = yield i; if (skip) i += skip; }
+      }
+      for (const n of numbers(6000)) sink += n;
+      const [first, , third = 3, ...others] = numbers(50);
+      sink += first + third + others.length;
+      const proxy = new Proxy({}, { get: (target, name) => (typeof name === "string" ? name.length : 0), has: () => true });
+      for (let i = 0; i < 2000; i++) sink += proxy["p" + i] + ("q" in proxy);
+    },
+    errors() {
+      const check = (n) => { if (n % 4 === 0) throw new TypeError("bad " + n); return n; };
+      for (let i = 0; i < 2000; i++) {
+        try { sink += check(i); } catch (error) {
+          sink += error instanceof TypeError ? error.message.length : 0;
+        } finally { sink++; }
+      }
+      outer: for (let i = 0; i < 200; i++) {
+        for (let j = 0; j < 50; j++) {
+          if (j > i % 50) continue outer;
+          switch (j % 5) { case 0: sink++; break; case 1: case 2: sink += 2; default: sink--; }
+        }
+      }
+    },
+    older() {
+      function Animal(name) { this.name = name; }
+      Animal.prototype.say = function () { return arguments.length + this.name; };
+      function Dog() { Animal.apply(this, arguments); }
+      Dog.prototype = Object.create(Animal.prototype, { constructor: { value: Dog } });
+      for (var i = 0; i < 6000; i++) {
+        var dog = new Dog("d" + i);
+        sink += dog.say(1, 2).length + (dog instanceof Animal);
+      }
+      var bound = Animal.prototype.say.bind({ name: "bound" });
+      for (i = 0; i < 3000; i++) sink += bound.call(null, i).length;
+      sink += new Date(2024, 1, 29, 12).toISOString().length + Date.UTC(2020, 5) % 7;
+    },
+    promises() {
+      const waits = [];
+      for (let i = 0; i < 600; i++) waits.push(Promise.resolve(i).then((n) => n * 2));
+      (async () => { for (const wait of waits) sink += await wait; })();
+    },
+    lodash() {
+      const rows = _.range(1500).map((i) => ({ i, group: i % 7, name: _.padStart(i, 5, "0") }));
+      const sums = _(rows).filter((r) => r.i % 2).groupBy("group").mapValues((l) => _.sumBy(l, "i"));
+      sink += sums.toPairs().sortBy(1).value().length + _.uniqBy(rows, "group").length;
+      sink += _.isEqual(rows, _.cloneDeep(rows)) + _.camelCase("some words of text").length;
+      sink += _.template("<% for (const n of ns) { %><b><%- n %></b><% } %>")({ ns: _.range(300) }).length;
+      sink += _.merge({}, { a: { b: 1 } }, { a: { c: [1, 2] } }).a.c.length;
+    },
+    moment() {
+      for (let i = 0; i < 300; i++) {
+        const day = moment.utc([2020, 0, 1]).add(i, "days");
+        sink += day.format("dddd, MMMM Do YYYY, h:mm:ss a").length + day.diff(moment.utc([2019, 5, 1]), "weeks");
+        sink += moment.utc("2021-03-" + String(1 + i % 28).padStart(2, "0"), "YYYY-MM-DD", true).isValid();
+      }
+    },
+    react() {
+      const e = React.createElement;
+      const Row = React.memo(({ row, on }) => e("tr", { className: on ? "on" : null, onClick() {} },
+        row.map((c, i) => e("td", { key: i, style: { width: i } }, c))));
+      const Table = ({ step }) => {
+        const [on] = React.useState(3);
+        const rows = React.useMemo(() => _.range(120).map((i) => [i, "cell " + i * step, i % 3 ? null : e("b", null, "x")]), [step]);
+        React.useEffect(() => { sink++; }, [step]);
+        return e("table", null, e("tbody", null, rows.map((row, i) => e(Row, { key: (i * 7 + step) % 120, row, on: i === on }))));
+      };
+      for (let i = 0; i < 8; i++) sink += ReactDOMServer.renderToString(e(Table, { step: i })).length;
+      if (page) {
+        const place = page.appendChild(document.createElement("div"));
+        const root = ReactDOM.createRoot(place);
+        for (let i = 1; i < 12; i++) ReactDOM.flushSync(() => root.render(e(Table, { step: i })));
+        if (place.querySelectorAll("tr").length !== 120) throw new Error("React drew nothing");
+      }
+    },
+    vue() {
+      const state = Vue.reactive({ rows: _.range(150).map((i) => ({ i, on: false })), filter: 2 });
+      const shown = Vue.computed(() => state.rows.filter((r) => r.i % state.filter === 0));
+      const stop = Vue.watchEffect(() => { sink += shown.value.length; });
+      for (let i = 2; i < 30; i++) { state.filter = i; sink += shown.value.length; }
+      stop();
+      if (page) {
+        const place = page.appendChild(document.createElement("div"));
+        state.filter = 1;
+        Vue.createApp({
+          setup: () => ({ shown }),
+          template: '<ul><li v-for="r in shown" :key="r.i" :class="{ on: r.on }" @click="r.on = !r.on">{{ r.i }} <i v-if="r.i % 3">x</i></li></ul>',
+        }).mount(place);
+        if (place.querySelectorAll("li").length !== 150) throw new Error("Vue drew nothing");
+      }
+    },
+    d3() {
+      const data = d3.range(400).map((i) => ({ x: i, y: Math.sin(i / 20) * 50 + random() }));
+      const x = d3.scaleLinear().domain(d3.extent(data, (d) => d.x)).range([0, 600]);
+      const y = d3.scaleLinear().domain(d3.extent(data, (d) => d.y)).nice().range([200, 0]);
+      const line = d3.line().x((d) => x(d.x)).y((d) => y(d.y)).curve(d3.curveMonotoneX);
+      for (let i = 0; i < 6; i++) sink += line(data).length;
+      const parent = d3.stratify().id((d) => d).parentId((d) => (d ? Math.floor((d - 1) / 3) : null));
+      sink += d3.tree().size([300, 300])(parent(d3.range(300))).descendants().length;
+      sink += d3.rollups(data, (l) => d3.mean(l, (d) => d.y), (d) => d.x % 10).length;
+      sink += d3.scaleTime().domain([new Date(2020, 0), new Date(2021, 0)]).ticks(12).map(d3.timeFormat("%b %Y")).join().length;
+      if (page) {
+        const svg = d3.select(page).append("svg").attr("width", 600).attr("height", 200);
+        for (let i = 0; i < 5; i++) {
+          svg.selectAll("circle").data(data.slice(i * 20)).join("circle")
+            .attr("cx", (d) => x(d.x)).attr("cy", (d) => y(d.y)).attr("r", i + 1);
+        }
+      }
+    },
+    three() {
+      const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1.5, 0.1, 100);
+      camera.position.set(3, 4, 5);
+      camera.lookAt(0, 0, 0);
+      for (let i = 0; i < 120; i++) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: i }));
+        mesh.position.set(i % 10, i % 7, i % 5);
+        mesh.rotation.set(i, i / 2, 0);
+        scene.add(mesh);
+      }
+      for (let i = 0; i < 6; i++) { scene.rotation.y = i; scene.updateMatrixWorld(true); }
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(0.1, 0.1), camera);
+      sink += ray.intersectObjects(scene.children).length;
+      sink += new THREE.SphereGeometry(1, 24, 16).attributes.position.count;
+    },
+    jquery() {
+      if (!page) return;
+      const box = jQuery("<div class='box'>").appendTo(page);
+      for (let i = 0; i < 250; i++) {
+        box.append(jQuery("<p>").addClass("p" + i % 5).attr("data-n", i).text("paragraph " + i));
+      }
+      box.on("click", "p.p1", function () { sink += jQuery(this).data("n"); });
+      box.find("p.p1").first().trigger("click");
+      box.find("p:nth-child(3n)").css({ color: "red", marginLeft: 4 }).toggleClass("third").end()
+        .children(".p2").hide().filter("[data-n='7']").show();
+      if (box.find("p").length !== 250) throw new Error("jQuery made nothing");
+    },
+  };
+  let ran = 0;
+  for (let round = 0; round < 1; round++) {
+    for (const name in parts) {
+      try { parts[name](); ran++; } catch (error) { failed.push(name + ": " + error); }
+    }
+  }
+  const said = `training script: ${ran} parts ran, ${failed.length} failed ${failed.slice(0, 5).join("; ")}`;
+  if (page) { document.title = said; document.documentElement.className = ""; }
+  if (typeof console === "object") console.log(said);
+})();
+</script>
+</html>

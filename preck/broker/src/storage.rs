@@ -19,11 +19,15 @@ use storage_traits::cache_storage::{CacheStorageThreadMessage, CacheStorageThrea
 use storage_traits::client_storage::{
     ClientStorageThreadHandle, ClientStorageThreadMessage, StorageProxyMap,
 };
-use storage_traits::indexeddb::{IndexedDBThreadMsg, SyncOperation};
+use storage_traits::indexeddb::{
+    AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
+    BackendError, ConnectionMsg, IndexedDBThreadMsg, SyncOperation, TxnCompleteMsg,
+};
 use storage_traits::webstorage_thread::WebStorageThreadMsg;
 
 use crate::Refused;
 use crate::budget::{DESCRIPTORS_OF_A_CHANNEL, HeldDescriptors};
+use crate::gate::Owed;
 use crate::record::ProcessRecord;
 
 pub const WEB_STORAGE: &str = "web-storage";
@@ -264,12 +268,122 @@ pub fn indexed_db_rule(
     message: IndexedDBThreadMsg,
 ) -> Option<IndexedDBThreadMsg> {
     match check_indexed_db(record, &message) {
+        // A request beyond what the gate may hold open is answered at once (#1628). The sender
+        // is the first process's own here, so this thread does not wait for the process.
+        Ok(())
+            if matches!(message, IndexedDBThreadMsg::Async(..)) &&
+                record.answers().channel(INDEXED_DB).nearly_full() =>
+        {
+            if let IndexedDBThreadMsg::Async(.., operation) = message {
+                operation.notify_error(BackendError::QuotaExceeded);
+            }
+            record.refuse_asked(
+                INDEXED_DB,
+                "Async",
+                "it has too many IndexedDB requests under way at once".to_owned(),
+            );
+            None
+        },
         Ok(()) => Some(message),
         // Dropped: the reply channel in the message closes, and what waits for it sees that.
         Err(refused) => {
             record.refuse(INDEXED_DB, refused.message, refused.reason);
             None
         },
+    }
+}
+
+/// What the process is owed for an IndexedDB message that was turned away (#1628): an error for
+/// whatever waits, as nothing else tells a page that no answer is coming. The senders are the
+/// ones that the process wrote, so the job is for the thread that writes its answers.
+///
+/// The job keeps the one sender that it writes into and what it writes there, and nothing else
+/// of the message: a value to store, names and the storage handle are dropped here.
+pub fn answer_indexed_db_turned_away(message: IndexedDBThreadMsg, _: &str) -> Option<Owed> {
+    let error = BackendError::QuotaExceeded;
+    match message {
+        IndexedDBThreadMsg::Sync(operation) => answer_sync_turned_away(operation, error),
+        IndexedDBThreadMsg::Async(.., operation) => match operation {
+            AsyncOperation::ReadOnly(operation) => Some(match operation {
+                AsyncReadOnlyOperation::GetKey { callback, .. } => {
+                    Owed::new(callback, [Err(error)])
+                },
+                AsyncReadOnlyOperation::GetItem { callback, .. } => {
+                    Owed::new(callback, [Err(error)])
+                },
+                AsyncReadOnlyOperation::GetAllKeys { callback, .. } => {
+                    Owed::new(callback, [Err(error)])
+                },
+                AsyncReadOnlyOperation::GetAllItems { callback, .. } => {
+                    Owed::new(callback, [Err(error)])
+                },
+                AsyncReadOnlyOperation::Count { callback, .. } => Owed::new(callback, [Err(error)]),
+                AsyncReadOnlyOperation::Iterate { callback, .. } => {
+                    Owed::new(callback, [Err(error)])
+                },
+            }),
+            AsyncOperation::ReadWrite(operation) => Some(match operation {
+                AsyncReadWriteOperation::PutItem { callback, .. } => {
+                    Owed::new(callback, [Err(error)])
+                },
+                AsyncReadWriteOperation::RemoveItem { callback, .. } => {
+                    Owed::new(callback, [Err(error)])
+                },
+                AsyncReadWriteOperation::Clear(callback) => Owed::new(callback, [Err(error)]),
+            }),
+            AsyncOperation::Schema(operation) => Some(owed_for_schema(operation, error)),
+        },
+        IndexedDBThreadMsg::AsyncSchemaOperation { operation, .. } => {
+            Some(owed_for_schema(operation, error))
+        },
+        IndexedDBThreadMsg::EndPrivateSession |
+        IndexedDBThreadMsg::EngineTxnBatchComplete { .. } |
+        IndexedDBThreadMsg::CollectMemoryReport(_) => None,
+    }
+}
+
+fn answer_sync_turned_away(operation: SyncOperation, error: BackendError) -> Option<Owed> {
+    Some(match operation {
+        SyncOperation::GetDatabases(sender, _) => Owed::new(sender, [Err(error)]),
+        SyncOperation::UpgradeVersion(sender, ..) | SyncOperation::Version(sender, ..) => {
+            Owed::new(sender, [Err(error)])
+        },
+        SyncOperation::GetObjectStore(sender, ..) => Owed::new(sender, [Err(error)]),
+        SyncOperation::Commit(sender, origin, db_name, txn) |
+        SyncOperation::Abort(sender, origin, db_name, txn) => Owed::new(
+            sender,
+            [TxnCompleteMsg {
+                origin,
+                db_name,
+                txn,
+                result: Err(error),
+            }],
+        ),
+        SyncOperation::CreateTransaction { sender, .. } => Owed::new(sender, [Err(error)]),
+        SyncOperation::OpenDatabase(sender, _, name, _, id, _) => {
+            Owed::new(sender, [ConnectionMsg::DatabaseError { name, id, error }])
+        },
+        SyncOperation::DeleteDatabase(sender, ..) => Owed::new(sender, [Err(error)]),
+        // Nothing waits for these.
+        SyncOperation::UpgradeTransactionFinished { .. } |
+        SyncOperation::RequestHandled { .. } |
+        SyncOperation::TxnMaybeCommit { .. } |
+        SyncOperation::TransactionFinished { .. } |
+        SyncOperation::CloseDatabase(..) |
+        SyncOperation::AbortPendingUpgrades { .. } |
+        SyncOperation::NotifyEndOfVersionChange { .. } |
+        SyncOperation::Exit(_) => return None,
+    })
+}
+
+fn owed_for_schema(operation: AsyncSchemaOperation, error: BackendError) -> Owed {
+    match operation {
+        AsyncSchemaOperation::CreateIndex { callback, .. } |
+        AsyncSchemaOperation::RenameIndex { callback, .. } |
+        AsyncSchemaOperation::DeleteIndex { callback, .. } |
+        AsyncSchemaOperation::CreateObjectStore { callback, .. } |
+        AsyncSchemaOperation::RenameObjectStore { callback, .. } |
+        AsyncSchemaOperation::DeleteObjectStore { callback } => Owed::new(callback, [error]),
     }
 }
 

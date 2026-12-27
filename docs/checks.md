@@ -80,6 +80,14 @@ python3 etc/ci/check_no_openprocess.py
 
 What it does in full, and why: [Dependencies](checks/dependencies.md).
 
+<a id="licence-pages"></a>
+**Licence pages.** A licence file that a package does not hold itself is copied into `etc/licences/`, and no page is made with a download (issue #1950). `about.toml` names the copy and its SHA-256 sum. There is one now, `etc/licences/iced-LICENSE`, for the `iced_*` packages. **Renew a copy** when such a package moves to a new version:
+
+1. Take the commit that the new package names in its `.cargo_vcs_info.json` (in Cargo's cache, `~/.cargo/registry/src/*/iced_core-<version>/`).
+2. Download the file at that commit over the copy, without changing a byte: `curl -fsSL -o etc/licences/iced-LICENSE https://raw.githubusercontent.com/iced-rs/iced/<commit>/LICENSE`.
+3. If the file has changed, put `sha256sum etc/licences/iced-LICENSE` into each entry of `about.toml` that names it, and a changed copyright line into `etc/ci/licence_pages.py`. Write the commit into the comment in `about.toml`.
+4. `python3 etc/ci/licence_pages.py write`, and commit the pages.
+
 **No new C or C++ unseen** (issue #1244): every crate that can bring C, C++ or assembly into a program is on a list ([what the step does](checks/dependencies.md#no-new-c-or-c-unseen)).
 
 ### Sign-off

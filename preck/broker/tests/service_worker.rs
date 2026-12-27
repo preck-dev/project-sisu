@@ -144,7 +144,7 @@ fn say_as_the_worker(
                 preserve_drawing_buffer: false,
             };
             let message = WebGLMsg::CreateContext(
-                painter,
+                webview,
                 WebGLVersion::WebGL2,
                 Size2D::new(1, 1),
                 attributes,
@@ -328,9 +328,9 @@ fn check_50_a_service_worker_excuses_no_other_window_or_site() {
     PipelineNamespace::install(PipelineNamespaceId(9));
     let (window_a, window_b) = (window(3), window(4));
     let a = pipeline(20);
-    // The page is an iframe's, and each window keeps a page that was left: once a page has
-    // gone, the gate counts no refusal for a window that the process does not hold (#1366,
-    // #1425).
+    // The page is an iframe's, and each window keeps a page that was left. In a window with no
+    // page of the process the gate refuses before it looks at the site, and does not count
+    // that if the page that has gone was in it (#1366, #1425, #1489).
     let process = || {
         let record = ProcessRecord::quiet("test");
         record.set_own_namespace(a.namespace_id);

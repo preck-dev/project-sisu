@@ -21,6 +21,10 @@ on:
         description: "The tag of an existing release to build and attach the files to, for example v0.2.0"
         required: true
         type: string
+      plain:
+        description: "Build once, without a recorded profile: about an hour sooner, and the program is slower"
+        type: boolean
+        default: false
 
 # The one permission that this workflow needs more than the others: to attach files to
 # a release. Nothing else is granted. The token is given (as GH_TOKEN) only to the two
@@ -43,7 +47,8 @@ jobs:
   windows:
     name: Windows zip of the browser window
     runs-on: windows-2022
-    timeout-minutes: 150
+    # The window is built twice (issue #561).
+    timeout-minutes: 240
     env:
       # Each download is checked against a SHA-256 sum before it is unpacked (the same
       # version as in build-windows.yml).
@@ -207,14 +212,31 @@ jobs:
       # into the zip: the script that collects the files is told which programs to take.
       # `PRECK_RELEASE_TAG` makes the program call itself by the number alone. Every other build
       # adds its commit (issue #963).
+      # `etc\pgo\build.py` runs the build twice (issue #561): the first program counts what it
+      # does while it opens our training pages, and the compiler gets the counts for the second,
+      # which is the one that is published. The counts are attached to the release, because no
+      # second recording is the same. A tag from before the script is built once, as before.
       - name: Build the browser window, release mode (.\mach build --release --media-stack dummy -p preck-shell)
         env:
           PRECK_RELEASE_TAG: ${{ env.TAG }}
+          PLAIN: ${{ inputs.plain }}
         run: |
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force target\release | Out-Null
           New-Item -ItemType File -Force target\release\servoshell.exe | Out-Null
-          .\mach build --release --media-stack dummy --locked -p preck-shell
-          if ($LASTEXITCODE -ne 0) { throw 'mach build --release -p preck-shell failed' }
+          if ($env:PLAIN -eq 'true' -or -not (Test-Path etc\pgo\build.py)) {
+            'One build, without a recorded profile'
+            .\mach build --release --media-stack dummy --locked -p preck-shell
+            if ($LASTEXITCODE -ne 0) { throw 'mach build --release -p preck-shell failed' }
+          } else {
+            $work = Join-Path $env:RUNNER_TEMP 'profile-build'
+            $out = Join-Path $env:RUNNER_TEMP 'release-files'
+            python etc\pgo\build.py --work $work --program target\release\preck-shell.exe --as preck-shell '--' `
+              .\mach build --release --media-stack dummy --locked -p preck-shell
+            if ($LASTEXITCODE -ne 0) { throw 'the build with a recorded profile failed' }
+            New-Item -ItemType Directory -Force $out | Out-Null
+            Copy-Item "$work\merged.profdata" "$out\$env:ASSET.profdata"
+          }
 
       # Issue #1251: the program's zlib is zlib-rs only because a release build is linked with
       # LTO. Without it the C zlib that ANGLE's crate puts on the link line would be taken,
@@ -365,19 +387,27 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $out = Join-Path $env:RUNNER_TEMP 'release-files'
-          gh release upload $env:TAG "$out\$env:ASSET.zip" "$out\$env:ASSET.zip.sha256" --clobber --repo $env:GITHUB_REPOSITORY
+          $names = @("$env:ASSET.zip", "$env:ASSET.zip.sha256")
+          # The recorded profile that the program was built with, if it was (issue #561).
+          if (Test-Path "$out\$env:ASSET.profdata") { $names += "$env:ASSET.profdata" }
+          gh release upload $env:TAG @($names | ForEach-Object { "$out\$_" }) --clobber --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
 
           # Read back what the release now holds, and compare it with what was made.
           $assets = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[] | [.name, .size, .state] | @tsv'
           if ($LASTEXITCODE -ne 0) { throw 'gh release view failed' }
           $assets
-          foreach ($name in "$env:ASSET.zip", "$env:ASSET.zip.sha256") {
+          foreach ($name in $names) {
             $size = (Get-Item (Join-Path $out $name)).Length
             if (-not ($assets | Where-Object { $_ -eq "$name`t$size`tuploaded" })) { throw "The release does not show $name as uploaded with $size bytes" }
           }
+          # A profile of an earlier run would not belong to this program.
+          if ("$env:ASSET.profdata" -notin $names -and ($assets | Where-Object { $_.StartsWith("$env:ASSET.profdata`t") })) {
+            gh release delete-asset $env:TAG "$env:ASSET.profdata" --yes --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -ne 0) { throw 'gh release delete-asset failed' }
+          }
           $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$env:TAG"
-          "Attached $env:ASSET.zip and $env:ASSET.zip.sha256 to $url" | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          "Attached $($names -join ', ') to $url" | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
 
   # Issue #621: a release build gives a child process only the variables of the release
   # list (no PATH, TEMP or TMP; docs/design/process-split.md, 3.7), and the checks of pull
@@ -472,12 +502,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'mach build --release -p preck-headless failed' }
 
       - name: Headless smoke test with content processes (preck-headless smoke)
+        timeout-minutes: 15
         run: |
           target\release\preck-headless.exe smoke
           if ($LASTEXITCODE -ne 0) { throw 'preck-headless smoke of the release build failed' }
 
       - name: Headless smoke test with locked down content processes (preck-headless smoke --sandbox)
         if: ${{ !cancelled() }}
+        timeout-minutes: 15
         run: |
           target\release\preck-headless.exe smoke --sandbox
           if ($LASTEXITCODE -ne 0) { throw 'preck-headless smoke --sandbox of the release build failed' }

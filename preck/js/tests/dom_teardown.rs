@@ -187,25 +187,30 @@ struct Holder {
     hidden: RefCell<Option<Dom<Leaked>>>,
 }
 
-/// What a [`Holder`] leaks.
+/// What a [`Holder`] leaks: it holds itself in a field that is not traced.
 #[repr(C)]
 #[derive(Trace, Finalize)]
 struct Leaked {
     canary: Canary,
+    #[unsafe_ignore_trace]
+    itself: RefCell<Option<Dom<Leaked>>>,
 }
 
 // SAFETY: both are `#[repr(C)]`, aligned to 8, and made in the call of `Dom::new` only.
 unsafe impl DomStruct for Holder {}
 unsafe impl DomStruct for Leaked {}
 
-/// Makes a `Leaked` that nothing can free any more: a `Holder` holds it in a field that is not
-/// traced, and is dropped and collected.
+/// Makes a `Leaked` that no collection can free: it is a circle of handles that are not traced.
+/// The `Holder` that also held it is dropped and collected.
 fn leak_on_purpose(name: &'static str) {
+    let leaked = Dom::new(Leaked {
+        canary: Canary(name),
+        itself: RefCell::new(None),
+    });
+    *leaked.itself.borrow_mut() = Some(leaked.clone());
     let holder = Dom::new(Holder {
         canary: Canary("holder"),
-        hidden: RefCell::new(Some(Dom::new(Leaked {
-            canary: Canary(name),
-        }))),
+        hidden: RefCell::new(Some(leaked)),
     });
     drop(holder);
     force_collect();

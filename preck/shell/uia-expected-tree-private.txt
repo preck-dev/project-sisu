@@ -1,0 +1,37 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The accessibility tree of a private window, as Windows' UI Automation reports it, for the window
+# that `preck-shell --check-private-look` leaves open: two new tabs (rule PM4 of
+# docs/design/ux/windows.md). The window is named "Private window", and its first item is the text
+# "Private window". The page holds the words of section 4. The form of a line is that of
+# uia-expected-tree.txt.
+Window "Private window"
+  Text "Private window"
+  Tab "Tabs"
+    TabItem "New tab"
+    TabItem "New tab"
+    Button "Open a new tab"
+  Pane ""
+    MenuBar "System Menu Bar"
+      MenuItem "System"
+    Button "Minimize"
+    Button "Maximize"
+    Button "Close"
+  ToolBar "Navigation"
+    Button "Back"
+    Button "Forward"
+    Button "Reload"
+    Button "Site information"
+    Edit "Address"
+    Button "Bookmark this page"
+    Button "Menu"
+  Group "Page"
+    Document "Private window"
+      Text "Forgotten when you close all private windows: the pages you visit, cookies and site data, cached files, and your answers to sites."
+      Text "Kept: files you download, bookmarks you add, and changes to settings. A downloaded file that you open may appear in the system's list of recent files."
+      Text "Not hidden: A private window does not make you anonymous. The sites you visit still see your IP address, and know who you are if you sign in. Your internet provider, your employer or school, and whoever runs your network can still see which sites you connect to. Programs on this computer can watch what you do, and the system may keep traces of its own, such as names of sites it looked up or memory it saved to disk."
+  StatusBar "Status"

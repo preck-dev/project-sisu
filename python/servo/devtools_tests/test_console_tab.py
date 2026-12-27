@@ -137,6 +137,25 @@ class TestConsoleTab:
                 "prototype"
             ] == {"type": "null"}
 
+    def test_console_log_preview_stops_at_the_most_objects(self, run_servoshell):
+        run_servoshell(url="data:text/html,")
+
+        # 17 objects inside one another: the preview shows 16 (issue #1482).
+        value = evaluate_and_capture_console_log_output(
+            """
+            let nested = {};
+            for (let i = 1; i < 17; i++) {
+                nested = { a: nested };
+            }
+            console.log(nested);
+            """
+        )["arguments"][0]
+
+        for _ in range(15):
+            value = value["preview"]["ownProperties"]["a"]["value"]
+        assert value["class"] == "Object"
+        assert value["preview"]["ownProperties"]["a"]["value"] == "[\u2026]"
+
     def test_console_log_object_prototype_failure(self, run_servoshell):
         run_servoshell(url="data:text/html,")
 

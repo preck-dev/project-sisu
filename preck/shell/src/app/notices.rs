@@ -39,6 +39,15 @@ impl App {
                 }
                 self.set_focus(Focus::Page)
             },
+            NoticePressed::UsePassword(password) => {
+                if let Some(engine) = &self.engine {
+                    if let Some(asks) = &self.tabs.active().page.proxy_asks {
+                        engine.use_proxy_password(asks.proxy.clone(), password);
+                    }
+                    engine.reload();
+                }
+                self.set_focus(Focus::Page)
+            },
             NoticePressed::GoBack => {
                 if self.tabs.active().page.can_go_back {
                     if let Some(engine) = &self.engine {
@@ -71,13 +80,42 @@ impl App {
         }
     }
 
+    /// The stop of the page of ours that is the field for the proxy's password.
+    pub(super) fn password_stop(&self) -> Option<usize> {
+        self.ours()?
+            .buttons
+            .iter()
+            .position(|action| *action == notice::Action::PasswordField)
+    }
+
+    /// Enter in the field for the password presses the button beside it. Space is a character
+    /// there, and a press of the field itself does nothing.
+    pub(super) fn submit_password(&mut self) -> Option<Task<Message>> {
+        let index = self.password_stop()?;
+        (self.focus == Focus::Stop(index)).then(|| self.notice_press(index + 1))
+    }
+
+    /// Gives the keyboard of Iced to the field for the password, or takes it from it, when the
+    /// window's keyboard goes to a stop of the page of ours.
+    pub(super) fn password_focus_task(&self, focus: Focus) -> Option<Task<Message>> {
+        let field = self.password_stop()?;
+        let Focus::Stop(index) = focus else {
+            return None;
+        };
+        Some(if index == field {
+            operation::focus(notice_view::password_id())
+        } else {
+            widget::operate(widget::operation::focusable::unfocus::<Message>())
+        })
+    }
+
     /// Presses a button of the line under the toolbar.
     pub(super) fn line_press(&mut self, index: usize) -> Task<Message> {
         match self.notice.press_line(&self.line_host(), index) {
             LinePressed::Nothing => Task::none(),
             // The address goes on the clipboard, and the line says "Copied." (NM9). The keyboard
             // stays on the button.
-            LinePressed::Copy(address) => iced::clipboard::write(address),
+            LinePressed::Copy(address) => self.copy(address),
             // A button that is gone cannot keep the keyboard: it goes to the page (NK5).
             LinePressed::Closed => self.set_focus(Focus::Page),
         }

@@ -18,6 +18,7 @@ use std::time::Duration;
 use common::*;
 use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 use preck_media::{Channels, FromMedia, RemoteBackend, Starter, Timeouts, ToMedia};
+use servo_media::{Backend, ClientContextId};
 use servo_media_dummy::DummyBackend;
 use servo_media_player::{PlayerEvent, StreamType};
 
@@ -27,15 +28,18 @@ struct Handed {
     starts: AtomicUsize,
     /// The number of starts there were when each process was said to be lost.
     lost: Mutex<Vec<usize>>,
+    /// The page of each start.
+    pages: Mutex<Vec<ClientContextId>>,
 }
 
 impl Starter for Handed {
-    fn start(&self) -> Option<Channels> {
+    fn start(&self, page: ClientContextId) -> Option<Channels> {
+        self.pages.lock().unwrap().push(page);
         self.starts.fetch_add(1, Ordering::SeqCst);
         self.next.lock().unwrap().recv().ok().flatten()
     }
 
-    fn lost(&self) {
+    fn lost(&self, _: ClientContextId) {
         let starts = self.starts.load(Ordering::SeqCst);
         self.lost.lock().unwrap().push(starts);
     }
@@ -47,6 +51,7 @@ fn backend(timeouts: Timeouts) -> (RemoteBackend, Arc<Handed>, Sender<Option<Cha
         next: Mutex::new(next),
         starts: Default::default(),
         lost: Default::default(),
+        pages: Default::default(),
     });
     let backend =
         RemoteBackend::starting(starter.clone(), types(), Box::new(DummyBackend), timeouts);
@@ -114,6 +119,78 @@ fn a_process_that_cannot_be_started_is_an_error_and_not_one_that_is_lost() {
     let second = Element::new(&backend, 1, StreamType::Seekable);
     hand.send(None).unwrap();
     second.wait_for_error();
+    assert_eq!(starter.starts.load(Ordering::SeqCst), 2);
+}
+
+/// Each page has a media process, and so a pipe for its sound, of its own.
+#[test]
+fn each_page_has_a_media_process_of_its_own() {
+    let (backend, starter, hand) = backend(patient());
+    let _first = Element::new(&backend, 1, StreamType::Seekable);
+    let (channels, from_first, _to_content) = silent();
+    hand.send(Some(channels)).unwrap();
+    assert!(is_create(from_first.try_recv_timeout(PATIENCE).unwrap()));
+
+    let _other = Element::new(&backend, 2, StreamType::Seekable);
+    let (channels, from_other, _to_other) = silent();
+    hand.send(Some(channels)).unwrap();
+    assert!(is_create(from_other.try_recv_timeout(PATIENCE).unwrap()));
+
+    let _second = Element::new(&backend, 1, StreamType::Seekable);
+    assert!(is_create(from_first.try_recv_timeout(PATIENCE).unwrap()));
+    assert_eq!(starter.starts.load(Ordering::SeqCst), 2);
+    let pages = starter.pages.lock().unwrap();
+    assert_ne!(pages[0], pages[1]);
+}
+
+/// The documents of a page share its media process, and each is suspended alone.
+#[test]
+fn a_document_of_a_page_is_suspended_alone() {
+    let (backend, starter, hand) = backend(patient());
+    let first = Element::of_page(&backend, 1, 2, StreamType::Seekable);
+    let second = Element::of_page(&backend, 1, 3, StreamType::Seekable);
+    let (channels, from_content, _to_content) = silent();
+    hand.send(Some(channels)).unwrap();
+    first.player.lock().unwrap().play().unwrap();
+    second.player.lock().unwrap().play().unwrap();
+
+    backend.suspend(&ClientContextId::build(2, 1));
+    // The last thing said, so that all before it has come when it does.
+    second.player.lock().unwrap().stop().unwrap();
+    let mut paused = 0;
+    loop {
+        match from_content.try_recv_timeout(PATIENCE).unwrap() {
+            ToMedia::Pause { .. } => paused += 1,
+            ToMedia::Stop { .. } => break,
+            _ => {},
+        }
+    }
+    assert_eq!(paused, 1);
+    assert!(first.player.lock().unwrap().paused());
+    assert_eq!(starter.starts.load(Ordering::SeqCst), 1);
+}
+
+/// A page that is closed makes no player that would replace its lost connection. It is dropped
+/// when another page needs one, with its threads: the writer's end of the channel closes.
+#[test]
+fn a_lost_connection_of_a_page_is_not_kept() {
+    let (backend, starter, hand) = backend(patient());
+    let first = Element::new(&backend, 1, StreamType::Seekable);
+    let (channels, from_first, to_content) = silent();
+    hand.send(Some(channels)).unwrap();
+    assert!(is_create(from_first.try_recv_timeout(PATIENCE).unwrap()));
+    drop(to_content);
+    first.wait_for_error();
+    drop(first);
+
+    let _other = Element::new(&backend, 2, StreamType::Seekable);
+    hand.send(None).unwrap();
+    until("the end of the lost connection", || {
+        matches!(
+            from_first.try_recv(),
+            Err(ipc_channel::TryRecvError::IpcError(_))
+        )
+    });
     assert_eq!(starter.starts.load(Ordering::SeqCst), 2);
 }
 

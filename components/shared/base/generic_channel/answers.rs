@@ -37,8 +37,9 @@
 //! reader asks the guard ([`AnswerScopeGuard::turned_away`]) afterwards: the message is refused
 //! whole, and may be answered (through the writer, never by the reading thread).
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ipc_channel::SerDeError;
@@ -65,7 +66,32 @@ pub trait AnswerOutbox: Send + Sync {
     /// `regions` pieces of shared memory in it. These wait under a bound of their own: what was
     /// kept for a port is handed over at once, and may be far more than the other answers.
     fn submit_port_messages(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool;
+
+    /// The same for the end of a stream that lost a message ([`EndOfStream`]): it is queued
+    /// whatever already waits. A sender has at most one, and the job holds the sender's count, so
+    /// there are no more of them than the process may have senders. `false` if the queue has
+    /// ended.
+    fn submit_end(&self, job: AnswerJob, bytes: usize) -> bool;
 }
+
+/// How a stream of answers of type `T` says that it was cut. A content process may hold other
+/// senders into the channel of a stream, and then it does not see the channel close when the first
+/// process drops its own: it is told in a message instead.
+pub struct EndOfStream<T> {
+    /// The two messages that end, in an error, the request that `message` answers: the response,
+    /// and the end.
+    pub messages: fn(&T) -> (T, T),
+    /// Whether a message is the response. If the process was given one, only the end is sent.
+    pub is_response: fn(&T) -> bool,
+}
+
+impl<T> Clone for EndOfStream<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for EndOfStream<T> {}
 
 /// What a scope gives for one sender that was read.
 pub struct AnswerPlace {
@@ -91,6 +117,9 @@ pub trait AnswerScope: Send + Sync {
     /// what a route of that router holds. A route that owned the scope could be the last owner of
     /// the router it is a route of.
     fn later(&self) -> LaterScope;
+
+    /// The [`EndOfStream`] of the type of answers `answers`, boxed, if it has one.
+    fn end_of_stream(&self, answers: TypeId) -> Option<Box<dyn Any>>;
 }
 
 /// Gives the scope that [`AnswerScope::later`] was asked of, or `None` if the process's answers
@@ -362,8 +391,9 @@ where
 /// written: [`note_region`]), and [`ANSWER_OVERHEAD`]. For an answer and, since the second review
 /// of #511, for a message that the first process sends to a process (`EventLoop::send`).
 ///
-/// Measuring serializes the answer, and serializing a sender or a shared memory region puts a copy
-/// of its descriptor into a list of the thread that the next `send` takes. The measure takes that
+/// Measuring serializes the answer (a shared memory region as its place only, so that none is
+/// copied), and serializing a sender puts a copy of its descriptor into a list of the thread that
+/// the next `send` takes. The measure takes that
 /// list out again with a `send` into a channel whose receiving end is gone (it fails, and the
 /// copies are closed), so that no descriptor is left in the list and none is sent with a later
 /// message of the thread. A [`GenericReceiver`](super::GenericReceiver) is **not** taken out of
@@ -380,6 +410,8 @@ pub struct MeasuredAnswer {
     pub bytes: usize,
     /// `Some` if the answer carries messages of a message port: its pieces of shared memory.
     pub port_regions: Option<usize>,
+    /// The regions of shared memory that the first process holds for the answer.
+    pub regions: usize,
 }
 
 /// [`answer_size`], and whether the answer is one for [`AnswerOutbox::submit_port_messages`].
@@ -405,6 +437,7 @@ pub fn measure_answer<T: Serialize>(answer: &T) -> MeasuredAnswer {
             .saturating_add(noted.bytes)
             .saturating_add(ANSWER_OVERHEAD),
         port_regions: noted.port_message.then_some(noted.regions),
+        regions: noted.regions,
     }
 }
 
@@ -439,6 +472,14 @@ fn current_sender<T: Serialize>(target: &Mutex<Option<IpcSender<T>>>) -> Option<
         .clone()
 }
 
+/// Write the end of a stream that was cut ([`EndOfStream`]). A failure is a process that is gone.
+fn send_end<T: Serialize>(sender: &IpcSender<T>, (response, end): (T, T), responded: &AtomicBool) {
+    if !responded.load(Ordering::Relaxed) {
+        let _ = sender.send(response);
+    }
+    let _ = sender.send(end);
+}
+
 /// Read `answers` on the process's router, and write each answer into `sender` through the
 /// process's queue (see the module). `stream` is `Some` for a stream of messages that carries
 /// receivers: see [`StreamOf`].
@@ -465,6 +506,11 @@ where
     // The route is on the process's own router: it is read at once, and what it does with each
     // answer does not wait. It ends, and `keep` is dropped, when every copy of the sending end
     // of `answers` is gone.
+    let end = scope
+        .end_of_stream(TypeId::of::<T>())
+        .and_then(|end| end.downcast::<EndOfStream<T>>().ok());
+    // Whether the process has been written the response of this stream.
+    let responded = Arc::new(AtomicBool::new(false));
     router.add_typed_route(
         answers,
         Box::new(move |received: Result<T, SerDeError>| {
@@ -492,6 +538,7 @@ where
                         MeasuredAnswer {
                             bytes: stream.bytes.saturating_add(ANSWER_OVERHEAD),
                             port_regions: None,
+                            regions: 0,
                         },
                     ),
                     Err(reason) => {
@@ -505,7 +552,13 @@ where
                     (answer, measured)
                 },
             };
+            // What ends the stream, if this answer is not written, and the same again for one
+            // that is not queued: the answer itself goes into the job.
+            let ending = end.as_ref().map(|end| (end.messages)(&answer));
+            let lost = end.as_ref().map(|end| (end.messages)(&answer));
+            let is_response = end.as_ref().is_some_and(|end| (end.is_response)(&answer));
             let write = Arc::clone(sender);
+            let written = Arc::clone(&responded);
             // Each queued answer holds the count of the sender, and the descriptor with it, until
             // it has been written or dropped.
             let held = Arc::clone(&keep);
@@ -521,6 +574,12 @@ where
                 // answers that are queued behind are not written.
                 if sender.send(answer).is_err() {
                     *write.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                    // The end is small, and is taken where a large message was given up.
+                    if let Some(ending) = ending {
+                        send_end(&sender, ending, &written);
+                    }
+                } else if is_response {
+                    written.store(true, Ordering::Relaxed);
                 }
             });
             let queued = match measured.port_regions {
@@ -529,7 +588,24 @@ where
             };
             if !queued {
                 // The answers already queued are written, and then the channel closes: the
-                // sender that the process wrote is dropped here and by the last of them.
+                // sender that the process wrote is dropped here and by the last of them. A stream
+                // that has an end says so first, behind what is queued.
+                if let Some(ending) = lost {
+                    let bytes = measure_answer(&ending.0).bytes + measure_answer(&ending.1).bytes;
+                    let write = Arc::clone(sender);
+                    let written = Arc::clone(&responded);
+                    let held = Arc::clone(&keep);
+                    outbox.submit_end(
+                        Box::new(move || {
+                            let _held = held;
+                            // `None` if a write failed, which has sent the end itself.
+                            if let Some(sender) = current_sender(&write) {
+                                send_end(&sender, ending, &written);
+                            }
+                        }),
+                        bytes,
+                    );
+                }
                 target = None;
             }
         }),

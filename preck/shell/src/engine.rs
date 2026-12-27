@@ -20,7 +20,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -28,17 +28,20 @@ use std::time::{Duration, Instant};
 use accesskit::{ActionRequest, TreeId, TreeUpdate};
 use dpi::PhysicalSize;
 use euclid::Scale;
+use iced::advanced::clipboard::Kind as ClipboardKind;
 use preck_blocker::hook::Hook;
+pub use servo::PrivateSession;
 use servo::{
-    ClipboardDelegate, ClipboardReader, DefaultClipboardDelegate, DeviceIntRect, DeviceIntSize,
-    DevicePoint, DeviceVector2D, Download, DownloadEvent, DownloadFetch, EmbedderControl,
-    EmbedderControlId, EventLoopWaker, Image, ImeEvent, InputEvent, InputEventId, InputEventResult,
-    InputMethodType, JSValue, KeyboardEvent, LinkLoad, LoadStatus, Modifiers, MouseButton,
-    MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NavigationRequest, Notification, Opts,
-    PermissionFeature, PermissionRequest, PermissionSource, PipelineId, PixelFormat, PrefValue,
-    Preferences, RefreshDriver, RenderingContext, Servo, ServoBuilder, ServoDelegate, ServoError,
-    SoftwareRenderingContext, StringRequest, TraversalId, WebResourceLoad, WebView, WebViewBuilder,
-    WebViewDelegate, WebViewId, WheelDelta, WheelEvent, WheelMode,
+    AuthenticationRequest, ClipboardDelegate, ClipboardReader, DefaultClipboardDelegate,
+    DeviceIntRect, DeviceIntSize, DevicePoint, DeviceVector2D, Download, DownloadEvent,
+    DownloadFetch, EmbedderControl, EmbedderControlId, EventLoopWaker, Image, ImeEvent, InputEvent,
+    InputEventId, InputEventResult, InputMethodType, JSValue, KeyboardEvent, LinkLoad, LoadStatus,
+    Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NavigationRequest,
+    Notification, Opts, PermissionFeature, PermissionRequest, PermissionSource, PipelineId,
+    PixelFormat, PrefValue, Preferences, RefreshDriver, RenderingContext, Servo, ServoBuilder,
+    ServoDelegate, ServoError, SoftwareRenderingContext, StringRequest, TraversalId,
+    WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate, WebViewId, WheelDelta, WheelEvent,
+    WheelMode,
 };
 use url::Url;
 
@@ -48,16 +51,20 @@ use crate::download::Head;
 use crate::download_transfer::{Incoming as FileEvent, Poll};
 use crate::notification::Incoming;
 use crate::pace::{Clock, Gather, Input};
-use crate::page::{LoadFailure, LoadFailureKind, PageState, load_error_line};
+use crate::page::{
+    LoadFailure, LoadFailureKind, PageState, ProxyAsk, ProxyQuestion, Secret, load_error_line,
+};
 use crate::permission::waiting::Waiting;
 use crate::permission::world::named_host;
 use crate::permission::{Answer, Closed, Feature, Kind, Outcome, Permissions, Route};
 use crate::settings::proxy;
+#[cfg(windows)]
+use crate::shared_picture::{Picture, Sender, Way};
 use crate::site_icon::SiteIcon;
 use crate::site_state::Seen;
 use crate::stats::FrameTiming;
-use crate::switch::WindowKind;
-use crate::{keep_awake, limit};
+use crate::window_kind::WindowKind;
+use crate::{keep_awake, limit, private_clipboard};
 
 mod clear;
 mod find;
@@ -155,8 +162,9 @@ impl PageWheel {
 pub struct Frame {
     pub width: u32,
     pub height: u32,
-    /// `width * height * 4` bytes, RGBA, top row first.
-    pub rgba: Vec<u8>,
+    /// `width * height * 4` bytes, RGBA, top row first. None where the window has the picture
+    /// as a shared texture (`--share-picture`).
+    pub rgba: Option<Vec<u8>>,
     pub timing: FrameTiming,
     /// From the start of the clock's last picture to the start of the engine's drawing.
     pub after_the_clock: Option<Duration>,
@@ -174,13 +182,24 @@ impl RefreshDriver for Paced {
 /// What the engine's delegate learns, shared with the [`Engine`].
 #[derive(Default)]
 struct Shared {
+    /// Whether the page is a private one: what it copies is kept out of the clipboard's
+    /// history.
+    private: bool,
+    /// The password that the person typed, and the proxy and user that asked for it, until the
+    /// engine asks for that one. It is the window's: every tab holds the same one.
+    proxy_password: Rc<RefCell<Option<(Url, Secret)>>>,
+    /// The proxy wanted a password and the window had none.
+    proxy_question: RefCell<ProxyQuestion>,
+    /// The proxy that a typed password was given to for this tab: a further question of the
+    /// same one means that it refused it.
+    proxy_password_given: RefCell<Option<Url>>,
     url: RefCell<Option<Url>>,
     title: RefCell<Option<String>>,
     status: Cell<Option<LoadStatus>>,
     changes: Cell<u64>,
     loads: Cell<u64>,
     frame_ready: Cell<bool>,
-    crashed: RefCell<Option<String>>,
+    crashed: RefCell<Option<Crash>>,
     /// Whether the window has asked for a page since the crash. The crash is shown until a
     /// document of what was asked for is there.
     asked_after_crash: Cell<bool>,
@@ -366,7 +385,8 @@ const CLIPBOARD_REFUSED: &str = "The window did not allow the page to read the c
 /// The clipboard, for a window that decides for pages (issue #334). The person's own paste is
 /// answered at once, from the system's clipboard; a page's read is put in the queue that the
 /// window takes (`Engine::take_permission_asks`) with the document that reads, and is answered
-/// when the window has decided. Writing and clearing are the system's.
+/// when the window has decided. Writing and clearing are the system's; a private page's text is
+/// written with the marks of [`private_clipboard`].
 struct ClipboardGate(Rc<Shared>);
 
 impl ClipboardDelegate for ClipboardGate {
@@ -404,7 +424,11 @@ impl ClipboardDelegate for ClipboardGate {
     }
 
     fn set_text(&self, webview: WebView, new_contents: String) {
-        DefaultClipboardDelegate.set_text(webview, new_contents);
+        if self.0.private {
+            private_clipboard::write(ClipboardKind::Standard, new_contents);
+        } else {
+            DefaultClipboardDelegate.set_text(webview, new_contents);
+        }
     }
 }
 
@@ -474,25 +498,36 @@ struct Delegate(Rc<Shared>, Option<Hook>);
 /// beacon, a report or a request of a shared worker on the way. The blocker is asked about them
 /// too (issue #787). There is no page on screen for which a stop would be counted. The page of
 /// the closed tab is remembered for them (`crate::closed_tabs`): a frame of another site does
-/// not know it.
-struct NoTab(
-    Option<Hook>,
-    Rc<RefCell<ClosedTabs<WebViewId>>>,
+/// not know it. Those of a private tab are asked about with what was chosen in private windows.
+struct NoTab {
+    blocker: Option<Hook>,
+    private_blocker: Option<Hook>,
+    closed: Rc<RefCell<ClosedTabs<WebViewId>>>,
     /// Set when the engine says that it draws no more.
-    Rc<Cell<bool>>,
-);
+    drawing_stopped: Rc<Cell<bool>>,
+    /// Set when the engine says that the processor draws the pages from now on.
+    pages_on_processor: Rc<Cell<bool>>,
+}
 
 impl ServoDelegate for NoTab {
     fn notify_error(&self, error: ServoError) {
-        if matches!(error, ServoError::DrawingStopped) {
-            self.2.set(true);
+        match error {
+            ServoError::DrawingStopped => self.drawing_stopped.set(true),
+            ServoError::PagesDrawnByProcessor => self.pages_on_processor.set(true),
+            _ => {},
         }
     }
 
     fn load_web_resource(&self, load: WebResourceLoad) {
-        if let Some(hook) = &self.0 {
-            let tab = load.request().webview_id.and_then(|id| {
-                self.1
+        let id = load.request().webview_id;
+        let hook = if id.is_some_and(|id| self.closed.borrow().was_private(&id)) {
+            &self.private_blocker
+        } else {
+            &self.blocker
+        };
+        if let Some(hook) = hook {
+            let tab = id.and_then(|id| {
+                self.closed
                     .borrow_mut()
                     .page_of(&id, Instant::now())
                     .map(str::to_owned)
@@ -680,6 +715,47 @@ impl WebViewDelegate for Delegate {
         }
     }
 
+    /// The proxy wants a password (rule XP9). It is given the one that the person has typed;
+    /// without one the request fails, and the page shown for that asks. A site that asks for a
+    /// sign-in is not answered: dropping the request says so.
+    fn request_authentication(&self, _webview: WebView, request: AuthenticationRequest) {
+        if !request.for_proxy() {
+            return;
+        }
+        let user = proxy::decode_user(request.url().username());
+        // The question names who the password is for, so without a name there is none.
+        if user.is_empty() {
+            return;
+        }
+        // Only to the one that asked before: with the system's settings, `http:` and `https:`
+        // can have a proxy each.
+        let proxy = request.url().clone();
+        let typed = self
+            .0
+            .proxy_password
+            .borrow_mut()
+            .take_if(|(asked, _)| *asked == proxy);
+        if let Some((_, password)) = typed {
+            *self.0.proxy_password_given.borrow_mut() = Some(proxy);
+            self.0.proxy_question.borrow_mut().password_given();
+            request.authenticate(user, password.0);
+            return;
+        }
+        // The question waits for the engine's page for the failed load, which comes after it.
+        let refused = self
+            .0
+            .proxy_password_given
+            .borrow_mut()
+            .take_if(|given| *given == proxy)
+            .is_some();
+        self.0.proxy_question.borrow_mut().ask(ProxyAsk {
+            proxy,
+            user,
+            refused,
+        });
+        self.0.changed();
+    }
+
     /// A page asks for something that needs the person's leave. It is put in the queue that the
     /// window takes (`Engine::take_permission_asks`); the page goes on while it waits.
     fn request_permission(&self, _webview: WebView, request: PermissionRequest) {
@@ -797,8 +873,8 @@ impl WebViewDelegate for Delegate {
         self.0.frame_ready.set(true);
     }
 
-    fn notify_crashed(&self, _webview: WebView, reason: String, _backtrace: Option<String>) {
-        *self.0.crashed.borrow_mut() = Some(reason);
+    fn notify_crashed(&self, _webview: WebView, reason: String, backtrace: Option<String>) {
+        *self.0.crashed.borrow_mut() = Some(Crash::new(reason, backtrace.as_deref()));
         *self.0.failure.borrow_mut() = None;
         self.0.asked_after_crash.set(false);
         self.0.changed();
@@ -821,6 +897,28 @@ impl WebViewDelegate for Delegate {
                     address: asked.question.address,
                 });
             }
+        }
+    }
+}
+
+/// A crash that the engine reported.
+struct Crash {
+    reason: String,
+    /// [`PageState::no_lockdown`].
+    no_lockdown: bool,
+}
+
+impl Crash {
+    /// A system that cannot lock a content process down has a page of its own, which advises
+    /// starting without `--sandbox`, so a content process must not be able to call it up. It
+    /// writes the reason of its own panic itself, and such a report always comes with a
+    /// backtrace; a process that could not be started is reported by the first process, without
+    /// one.
+    fn new(reason: String, backtrace: Option<&str>) -> Self {
+        let no_lockdown = backtrace.is_none() && reason.contains(preck_process::NO_PATH_RULE);
+        Self {
+            reason,
+            no_lockdown,
         }
     }
 }
@@ -874,6 +972,9 @@ fn read_failure(shared: &Rc<Shared>, webview: &WebView) {
                 .and_then(|failure| load_error_line(failure, wanted))
             {
                 eprintln!("{line}");
+            }
+            if failure.is_some() {
+                shared.proxy_question.borrow_mut().failure_read(document);
             }
             *shared.failure.borrow_mut() = failure;
             shared.failure_read.set(shared.failure_read.get() + 1);
@@ -1008,13 +1109,16 @@ pub struct Offered {
     /// The place of the tab whose navigation it was (the places of the views and of the tabs
     /// are the same).
     pub view: usize,
+    /// The private session of the page, if it is a private one.
+    pub private: Option<PrivateSession>,
     download: Download,
 }
 
 impl Offered {
-    fn from_engine(view: usize, download: Download) -> Offered {
+    fn from_engine(view: usize, download: Download, private: Option<PrivateSession>) -> Offered {
         Offered {
             head: head_of(&download.head),
+            private,
             view,
             download,
         }
@@ -1035,6 +1139,8 @@ impl Offered {
 struct View {
     webview: WebView,
     shared: Rc<Shared>,
+    /// A page of the private session.
+    private: bool,
 }
 
 impl View {
@@ -1063,11 +1169,28 @@ impl View {
             can_go_forward: self.webview.can_go_forward(),
             changes: self.shared.changes.get(),
             loads: self.shared.loads.get(),
-            crashed: self.shared.crashed.borrow().clone(),
+            crashed: self
+                .shared
+                .crashed
+                .borrow()
+                .as_ref()
+                .map(|crash| crash.reason.clone()),
+            no_lockdown: self
+                .shared
+                .crashed
+                .borrow()
+                .as_ref()
+                .is_some_and(|crash| crash.no_lockdown),
             failure: self.shared.failure.borrow().clone(),
             reading_failure: self.reading_failure(),
             failure_read: self.shared.failure_read.get(),
             icon: self.icon(),
+            proxy_asks: self
+                .shared
+                .failure
+                .borrow()
+                .as_ref()
+                .and_then(|_| self.shared.proxy_question.borrow().of_failure().cloned()),
         }
     }
 
@@ -1102,27 +1225,19 @@ impl View {
     }
 }
 
-/// Servo, with the pages of the window in it: one for each tab, all drawn into one rendering
-/// context, of which one is shown. Every call that does not name a tab is about the shown one.
-pub struct Engine {
-    // The pages go before the engine and the context, so that they are dropped first.
-    views: Vec<View>,
-    /// The number of the page that is shown.
-    active: usize,
+/// What the engines of all windows share: Servo itself, of which a process has one, and with it
+/// cookies, storage, the cache and the preferences (rule WN2 of `docs/design/ux/windows.md`).
+pub struct Core {
     servo: Servo,
-    context: Rc<SoftwareRenderingContext>,
+    /// Set until a window has taken note that the processor draws the pages now.
+    pages_on_processor: Rc<Cell<bool>>,
     blocker: Option<Hook>,
+    /// The blocker as private pages have it: with what was chosen in private windows.
+    private_blocker: RefCell<Option<Hook>>,
     /// The pages of the tabs that have been closed, for the blocker.
     closed: Rc<RefCell<ClosedTabs<WebViewId>>>,
     /// Whether the engine draws no more: the window says that it has to be started again.
     drawing_stopped: Rc<Cell<bool>>,
-    /// What every page is given when it is made: the scale, the zoom, and whether the page of the
-    /// window has the keyboard.
-    scale: Cell<f32>,
-    zoom: Cell<f32>,
-    keyboard: Cell<bool>,
-    /// Whether the window is minimised: no page is shown then ([`Engine::set_minimised`]).
-    minimised: Cell<bool>,
     /// The place that pages that are allowed to know the location are told, for every page
     /// (`engine/location.rs`).
     place: location::SharedPlace,
@@ -1131,6 +1246,38 @@ pub struct Engine {
     source: location::SharedSource,
     backend: location::SharedBackend,
     wake: location::Wake,
+    /// The folder of what websites keep, where the window keeps it. The last field, so that it
+    /// is dropped after the engine has written its files.
+    websites: Option<websites::Websites>,
+}
+
+/// The pages of one window in Servo: one for each tab, all drawn into the window's rendering
+/// context, of which one is shown. Every call that does not name a tab is about the shown one.
+/// What every window shares is reached through [`Core`].
+pub struct Engine {
+    /// See [`Shared::proxy_password`].
+    proxy_password: Rc<RefCell<Option<(Url, Secret)>>>,
+    // The pages go before the engine and the context, so that they are dropped first.
+    views: Vec<View>,
+    /// The number of the page that is shown.
+    active: usize,
+    core: Rc<Core>,
+    context: Rc<SoftwareRenderingContext>,
+    /// With `--share-picture`: what hands this window's picture to it as a shared texture.
+    #[cfg(windows)]
+    shared: Option<SharedPicture>,
+    /// What every page is given when it is made: the scale, the zoom, and whether the page of the
+    /// window has the keyboard.
+    scale: Cell<f32>,
+    zoom: Cell<f32>,
+    keyboard: Cell<bool>,
+    /// Whether the window is minimised: no page is shown then ([`Engine::set_minimised`]).
+    minimised: Cell<bool>,
+    /// The kind of the pages that are made from now on.
+    kind: WindowKind,
+    /// Set when the last private window goes: what is kept of closed private pages goes with
+    /// it (rule PV4).
+    forget_private: Cell<bool>,
     /// What times the pictures (issue #1224).
     clock: Clock,
     /// The pointer and the wheel, taken together for each picture.
@@ -1139,9 +1286,34 @@ pub struct Engine {
     gather_asked: Cell<Option<u64>>,
     /// A picture that was not drawn because the window is hidden is waited for.
     held: Arc<AtomicBool>,
-    /// The folder of what websites keep, where the window keeps it. The last field, so that it
-    /// is dropped after the engine has written its files.
-    websites: Option<websites::Websites>,
+    /// The window's graphics adapter and the pages', as they were last said (issue #1763).
+    adapters: Cell<Option<Adapters>>,
+    /// The pictures taken of this window, counted for [`lose_pages_card`].
+    frames_taken: Cell<u32>,
+}
+
+/// The LUIDs of the window's adapter and of the pages'.
+type Adapters = (Option<(u32, i32)>, Option<(u32, i32)>);
+
+impl std::ops::Deref for Engine {
+    type Target = Core;
+
+    fn deref(&self) -> &Core {
+        &self.core
+    }
+}
+
+/// A window that closes takes its pages with it. What they sent may still be on the way, so the
+/// blocker is told of each, as for a tab that is closed.
+impl Drop for Engine {
+    fn drop(&mut self) {
+        for view in &self.views {
+            self.remember_closed(view);
+        }
+        if self.forget_private.get() {
+            self.closed.borrow_mut().forget_private();
+        }
+    }
 }
 
 /// The program that runs the pages, if they are to run in content processes. Unset: they run in
@@ -1167,6 +1339,70 @@ pub fn draw_pages_on_the_card(high_performance: bool) {
     let _ = CARD_FOR_PAGES.set(high_performance);
 }
 
+/// Set if the card draws the pages because its driver is on the list (`card_list.rs`).
+static ONLY_LISTED: OnceLock<()> = OnceLock::new();
+
+/// Has the engine draw only on an adapter whose driver is on the list too: when it follows the
+/// window, and when it gets a new device after a loss. For a card that was taken from the list, and not asked for. Call it before the
+/// engine is started.
+pub fn follow_only_listed_adapters() {
+    let _ = ONLY_LISTED.set(());
+    SoftwareRenderingContext::draw_only_on(Some(is_listed));
+}
+
+/// Whether the pages may go to the adapter `luid`.
+fn may_follow(luid: (u32, i32)) -> bool {
+    ONLY_LISTED.get().is_none() || is_listed(luid)
+}
+
+/// Whether the driver of the adapter `luid` is on the list.
+fn is_listed(luid: (u32, i32)) -> bool {
+    SoftwareRenderingContext::driver_of_adapter(luid).is_some_and(|(vendor_id, version)| {
+        let driver = crate::card_list::Driver::of_windows(vendor_id, version, "");
+        crate::card_list::compare(
+            crate::card_list::TRIED,
+            crate::card_list::System::this(),
+            &driver,
+        )
+        .is_ok()
+    })
+}
+
+/// Set if the picture is to be handed to the window as a shared texture.
+static SHARE_PICTURE: OnceLock<()> = OnceLock::new();
+
+/// Has the engine hand its picture to the window as a shared texture and not as a copy through
+/// memory (`--share-picture`, issue #1225; Windows only). Where that cannot be done, the
+/// picture is copied. Call it before the engine is started.
+pub fn share_the_picture() {
+    let _ = SHARE_PICTURE.set(());
+}
+
+#[cfg(windows)]
+struct SharedPicture {
+    sender: RefCell<Sender>,
+    picture: Arc<Picture>,
+}
+
+/// Where `--lose-card` is with the pages' device.
+static PAGES_CARD: AtomicU8 = AtomicU8::new(PAGES_CARD_LEFT_ALONE);
+const PAGES_CARD_LEFT_ALONE: u8 = 0;
+const PAGES_CARD_TO_LOSE: u8 = 1;
+const PAGES_CARD_LOST: u8 = 2;
+const PAGES_CARD_REPLACED: u8 = 3;
+
+/// Has the engine's graphics device taken away once two pictures have been taken
+/// (`--lose-card` with `--card-for-pages`, issue #1416). The device itself is left as it is:
+/// the engine is only told that it is lost. Call it before the engine is started.
+pub fn lose_pages_card() {
+    PAGES_CARD.store(PAGES_CARD_TO_LOSE, Ordering::SeqCst);
+}
+
+/// Whether a picture has been taken from a device that replaced the one taken away.
+pub fn pages_card_replaced() -> bool {
+    PAGES_CARD.load(Ordering::SeqCst) == PAGES_CARD_REPLACED
+}
+
 /// What the engine draws the pages into: in software, unless the card was asked for. Either way
 /// `driver` times the pictures.
 fn page_context(
@@ -1190,6 +1426,12 @@ fn page_context(
             "preck-shell: pages are drawn on the system's graphics adapter: {}",
             context.gleam_gl_api().get_string(GL_RENDERER)
         );
+        if !cfg!(windows) {
+            eprintln!(
+                "preck-shell: the pages' graphics adapter: {}",
+                crate::drawing::adapters_note(None, None, false)
+            );
+        }
     }
     Ok(Rc::new(context))
 }
@@ -1208,10 +1450,17 @@ pub fn lock_down_content_processes() {
 
 /// The engine's options.
 fn options() -> Opts {
+    // No line of the engine's log unless it is asked for: the log is for developers, and
+    // private windows need this above all (issue #2023).
+    let quiet_log = std::env::var_os("RUST_LOG").is_none();
     let Some(program) = CONTENT_PROCESSES.get() else {
-        return Opts::default();
+        return Opts {
+            quiet_log,
+            ..Opts::default()
+        };
     };
     Opts {
+        quiet_log,
         multiprocess: true,
         content_process_program: program.clone(),
         // The default ends the whole program when the process of a page is lost. Without it the
@@ -1223,6 +1472,24 @@ fn options() -> Opts {
 }
 
 impl Engine {
+    /// The part of `--lose-card` for the pages' device, after a picture has been taken.
+    fn lose_or_find_pages_card(&self) {
+        match PAGES_CARD.load(Ordering::SeqCst) {
+            PAGES_CARD_TO_LOSE if self.frames_taken.get() >= 2 => {
+                eprintln!("preck-shell: the pages' graphics device is taken away");
+                PAGES_CARD.store(PAGES_CARD_LOST, Ordering::SeqCst);
+                self.context.lose_for_testing();
+                // The engine notices a loss when it next draws.
+                self.view().webview.paint();
+            },
+            PAGES_CARD_LOST if !self.context.is_device_lost() => {
+                eprintln!("preck-shell: a new graphics device draws the pages");
+                PAGES_CARD.store(PAGES_CARD_REPLACED, Ordering::SeqCst);
+            },
+            _ => {},
+        }
+    }
+
     /// Starts the engine with one page, at `size` physical pixels, showing `url`.
     ///
     /// `wake` is called, on any thread, whenever the engine wants [`Engine::spin`] to be called.
@@ -1270,8 +1537,40 @@ impl Engine {
         less_motion: bool,
         storage: Option<PathBuf>,
     ) -> Result<Self, EngineError> {
+        Engine::with_storage_of(
+            WindowKind::Ordinary,
+            blocker.clone(),
+            wake,
+            size,
+            scale,
+            url,
+            blocker,
+            proxy,
+            less_motion,
+            storage,
+        )
+    }
+
+    /// [`Engine::with_storage`] for a window of this `kind`: the first page is of it from its
+    /// first request. `private_blocker` is the blocker as private pages have it, which lets go
+    /// what was turned off in a private window.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_storage_of(
+        kind: WindowKind,
+        private_blocker: Option<Hook>,
+        wake: impl Fn() + Send + Sync + 'static,
+        size: PhysicalSize<u32>,
+        scale: f32,
+        url: Url,
+        blocker: Option<Hook>,
+        proxy: Option<&proxy::Preferences>,
+        less_motion: bool,
+        storage: Option<PathBuf>,
+    ) -> Result<Self, EngineError> {
         let keeper = keep_awake::of_this_system();
         Engine::build(
+            kind,
+            private_blocker,
             wake,
             size,
             scale,
@@ -1296,6 +1595,8 @@ impl Engine {
         keeper: Option<Box<dyn servo::WakeLockDelegate>>,
     ) -> Result<Self, EngineError> {
         Engine::build(
+            WindowKind::Ordinary,
+            blocker.clone(),
             wake,
             size,
             scale,
@@ -1310,6 +1611,8 @@ impl Engine {
 
     #[allow(clippy::too_many_arguments)]
     fn build(
+        kind: WindowKind,
+        private_blocker: Option<Hook>,
         wake: impl Fn() + Send + Sync + 'static,
         size: PhysicalSize<u32>,
         scale: f32,
@@ -1354,11 +1657,14 @@ impl Engine {
         servo.setup_logging();
         let closed: Rc<RefCell<ClosedTabs<WebViewId>>> = Rc::default();
         let drawing_stopped: Rc<Cell<bool>> = Rc::default();
-        servo.set_delegate(Rc::new(NoTab(
-            blocker.clone(),
-            closed.clone(),
-            drawing_stopped.clone(),
-        )));
+        let pages_on_processor: Rc<Cell<bool>> = Rc::default();
+        servo.set_delegate(Rc::new(NoTab {
+            blocker: blocker.clone(),
+            private_blocker: private_blocker.clone(),
+            closed: closed.clone(),
+            drawing_stopped: drawing_stopped.clone(),
+            pages_on_processor: pages_on_processor.clone(),
+        }));
         // The engine hands the window no request for a permission unless these are on (issue
         // #322): the window takes each request (`PermissionAsk`) and asks the person.
         for name in [
@@ -1378,35 +1684,90 @@ impl Engine {
             servo.set_preference(name, PrefValue::Bool(true));
         }
 
-        let mut engine = Engine {
-            views: Vec::new(),
-            active: 0,
+        let core = Rc::new(Core {
             servo,
-            context,
+            private_blocker: RefCell::new(private_blocker),
             blocker,
             closed,
             drawing_stopped,
-            scale: Cell::new(scale),
-            zoom: Cell::new(1.0),
-            keyboard: Cell::new(true),
-            minimised: Cell::new(false),
+            pages_on_processor,
             place: Rc::default(),
             source: Rc::default(),
             backend: Rc::new(RefCell::new(location::Backend::of_this_system())),
             wake,
-            clock,
-            gather: RefCell::default(),
-            gather_asked: Cell::new(None),
-            held: Arc::default(),
             websites,
-        };
+        });
+        let mut engine = Engine::over(core, context, clock, scale, 1.0);
+        engine.kind = kind;
         engine.set_less_motion(less_motion);
         limit::step("making the first page");
-        let first = engine.make_view(url, None);
-        // The first page is the one that is shown.
+        Ok(engine.with_first_page(url))
+    }
+
+    /// A window's part of the engine, with no page yet.
+    fn over(
+        core: Rc<Core>,
+        context: Rc<SoftwareRenderingContext>,
+        clock: Clock,
+        scale: f32,
+        zoom: f32,
+    ) -> Engine {
+        #[cfg(windows)]
+        let shared = SHARE_PICTURE.get().map(|()| {
+            let wake = core.wake.clone();
+            SharedPicture {
+                sender: RefCell::default(),
+                picture: Picture::new(move || wake()),
+            }
+        });
+        Engine {
+            #[cfg(windows)]
+            shared,
+            proxy_password: Rc::default(),
+            views: Vec::new(),
+            active: 0,
+            core,
+            context,
+            scale: Cell::new(scale),
+            zoom: Cell::new(zoom),
+            keyboard: Cell::new(true),
+            minimised: Cell::new(false),
+            kind: WindowKind::Ordinary,
+            forget_private: Cell::new(false),
+            clock,
+            gather: RefCell::default(),
+            adapters: Cell::default(),
+            gather_asked: Cell::new(None),
+            held: Arc::default(),
+            frames_taken: Cell::new(0),
+        }
+    }
+
+    /// Makes the first page of a window, which is the one that is shown.
+    fn with_first_page(mut self, url: Url) -> Engine {
+        let first = self.make_view(url, None);
         first.webview.show();
-        engine.views.push(first);
-        Ok(engine)
+        self.views.push(first);
+        self
+    }
+
+    /// The engine of one more window: the same Servo, and so the same cookies, storage and
+    /// cache (rule WN2), with pages, a rendering context and a clock of its own. It starts with
+    /// one page, at `size` physical pixels, showing `url`.
+    pub fn another_window(
+        &self,
+        size: PhysicalSize<u32>,
+        scale: f32,
+        url: Url,
+        kind: WindowKind,
+    ) -> Result<Engine, EngineError> {
+        let clock = Clock::default();
+        let driver = Rc::new(Paced(clock.clone()));
+        let context = page_context(size, driver)?;
+        let mut engine = Engine::over(self.core.clone(), context, clock, scale, self.zoom.get());
+        // Before the first page: it is of its window's kind from its first request.
+        engine.kind = kind;
+        Ok(engine.with_first_page(url))
     }
 
     /// Whether pages are told that the person wants less motion (the setting
@@ -1426,7 +1787,11 @@ impl Engine {
 
     /// A page of the engine that loads `url`, hidden: [`Engine::select_tab`] shows it.
     fn make_view(&self, url: Url, link: Option<LinkLoad>) -> View {
-        let shared = Rc::new(Shared::default());
+        let shared = Rc::new(Shared {
+            proxy_password: self.proxy_password.clone(),
+            private: self.kind.is_private(),
+            ..Shared::default()
+        });
         shared.requested.borrow_mut().push(url.to_string());
         let mut builder = WebViewBuilder::new(&self.servo, self.context.clone());
         if let Some(link) = link {
@@ -1435,7 +1800,15 @@ impl Engine {
         let webview = builder
             .url(url)
             .hidpi_scale_factor(Scale::new(self.scale.get()))
-            .delegate(Rc::new(Delegate(shared.clone(), self.blocker.clone())))
+            .private(self.kind.is_private())
+            .delegate(Rc::new(Delegate(
+                shared.clone(),
+                if self.kind.is_private() {
+                    self.private_blocker.borrow().clone()
+                } else {
+                    self.blocker.clone()
+                },
+            )))
             .clipboard_delegate(Rc::new(ClipboardGate(shared.clone())))
             // Positions come from the window's own place and from nowhere else (issue #372,
             // LO3): the engine's own source is never reached.
@@ -1452,7 +1825,29 @@ impl Engine {
         }
         // A page that is not shown is not in what the engine paints.
         webview.hide();
-        View { webview, shared }
+        View {
+            webview,
+            shared,
+            private: self.kind.is_private(),
+        }
+    }
+
+    /// What is kept of closed pages, which outlives the window.
+    #[cfg(test)]
+    pub(crate) fn closed_pages(&self) -> Rc<RefCell<ClosedTabs<WebViewId>>> {
+        self.closed.clone()
+    }
+
+    /// The last private window is going: what closed private pages left is
+    /// forgotten as this window's engine goes.
+    pub fn forget_private_at_close(&self) {
+        self.forget_private.set(true);
+    }
+
+    /// The kind of the pages that are opened from now on: a private page has the cookies,
+    /// storage and cache of the private session (`docs/design/ux/windows.md`, PV2).
+    pub fn set_window_kind(&mut self, kind: WindowKind) {
+        self.kind = kind;
     }
 
     /// The page that is shown.
@@ -1502,15 +1897,7 @@ impl Engine {
         let was_shown = index == self.active;
         // The page is dropped, which closes it: what it asked and nobody answered is refused.
         let view = self.views.remove(index);
-        // What it sent may still be on the way. There are no private windows yet.
-        if let Some(url) = view.webview.url() {
-            self.closed.borrow_mut().remember(
-                view.webview.id(),
-                url.to_string(),
-                WindowKind::Ordinary,
-                Instant::now(),
-            );
-        }
+        self.remember_closed(&view);
         drop(view);
         if index < self.active {
             self.active -= 1;
@@ -1520,6 +1907,26 @@ impl Engine {
             self.show_active();
         }
         true
+    }
+
+    /// Keeps what the blocker needs of a page that is going: what it sent may still be on the
+    /// way.
+    fn remember_closed(&self, view: &View) {
+        if view.private {
+            self.closed.borrow_mut().closed_private(view.webview.id());
+        }
+        if let Some(url) = view.webview.url() {
+            self.closed.borrow_mut().remember(
+                view.webview.id(),
+                url.to_string(),
+                if view.private {
+                    WindowKind::Private
+                } else {
+                    WindowKind::Ordinary
+                },
+                Instant::now(),
+            );
+        }
     }
 
     /// Shows the page with this number, and hides the one that was shown. The page that is shown
@@ -1647,11 +2054,15 @@ impl Engine {
             .iter()
             .enumerate()
             .flat_map(|(place, view)| {
+                // Taken while the private page is there, so that it is this page's session.
+                let private = view
+                    .private
+                    .then(|| self.servo.network_manager().private_session());
                 view.shared
                     .downloads
                     .take()
                     .into_iter()
-                    .map(move |download| Offered::from_engine(place, download))
+                    .map(move |download| Offered::from_engine(place, download, private))
             })
             .collect()
     }
@@ -1665,13 +2076,13 @@ impl Engine {
         referrer: Option<&str>,
         from_byte: Option<u64>,
         validator: Option<&str>,
+        private: Option<PrivateSession>,
     ) -> Result<Source, String> {
         let url = Url::parse(url).map_err(|error| error.to_string())?;
         let referrer = referrer.and_then(|referrer| Url::parse(referrer).ok());
         let file = self.servo.network_manager().fetch_download(DownloadFetch {
             url,
-            // The window has no private pages yet (issue #554).
-            private_session: None,
+            private_session: private,
             referrer,
             from_byte,
             validator: validator.map(str::to_owned),
@@ -1727,6 +2138,18 @@ impl Engine {
         self.drawing_stopped.get()
     }
 
+    /// Whether the processor has just taken over the drawing of the pages from a graphics
+    /// card that is lost (issue #1416). True once.
+    pub fn take_pages_on_processor(&self) -> bool {
+        self.pages_on_processor.take()
+    }
+
+    /// Makes the engine say that the processor draws the pages, for the test of the window.
+    #[doc(hidden)]
+    pub fn say_pages_on_processor_for_testing(&self) {
+        self.pages_on_processor.set(true);
+    }
+
     /// Ends the thread that draws the shown page, for the test of what follows.
     #[doc(hidden)]
     pub fn break_drawing_for_testing(&self) {
@@ -1768,11 +2191,23 @@ impl Engine {
     /// Changes the proxy while the engine runs. The three preferences change at once, so that no
     /// address is ever used with the exceptions of another.
     pub fn set_proxy(&self, proxy: &proxy::Preferences) {
+        // What was asked and typed was for the proxy that was set.
+        self.proxy_password.borrow_mut().take();
+        for view in &self.views {
+            view.shared.proxy_question.take();
+            view.shared.proxy_password_given.borrow_mut().take();
+            view.shared.changed();
+        }
         self.servo.set_preferences(vec![
             ("network_proxy_mode", PrefValue::Str(proxy.mode.to_owned())),
             ("network_proxy_url", PrefValue::Str(proxy.url.clone())),
             ("network_proxy_bypass", PrefValue::Str(proxy.bypass.clone())),
         ]);
+    }
+
+    /// What to answer when `proxy` ([`ProxyAsk::proxy`]) next asks for the password.
+    pub fn use_proxy_password(&self, proxy: Url, password: Secret) {
+        *self.proxy_password.borrow_mut() = Some((proxy, password));
     }
 
     /// Asks the engine to build a tree of the page for an assistive tool, which it does not do
@@ -2053,6 +2488,16 @@ impl Engine {
             .notify_input_event(InputEvent::Keyboard(event));
     }
 
+    /// Runs `script` in the shown page and hands `done` whether it answered `true`, once the
+    /// page's script has come to it (`--check-smooth`).
+    pub fn ask(&self, script: &str, done: impl FnOnce(bool) + 'static) {
+        self.view()
+            .webview
+            .evaluate_javascript(script, move |result| {
+                done(matches!(result, Ok(JSValue::Boolean(true))))
+            });
+    }
+
     /// The system's input method composed or committed some text for the field of the page that
     /// has the keyboard.
     pub fn ime(&self, event: ImeEvent) {
@@ -2087,8 +2532,115 @@ impl Engine {
         (!name.is_empty()).then_some(name)
     }
 
+    /// The picture that the window draws from the graphics card, where it is shared.
+    #[cfg(windows)]
+    pub fn shared_picture(&self) -> Option<Arc<Picture>> {
+        let shared = self.shared.as_ref()?;
+        (!matches!(shared.picture.way(), Way::Copy(_))).then(|| shared.picture.clone())
+    }
+
+    /// How the picture reaches the window, for `--check-smooth`.
+    pub fn picture_way(&self) -> String {
+        #[cfg(windows)]
+        if let Some(shared) = &self.shared {
+            match shared.picture.way() {
+                Way::Shared => return "shared on the graphics card".to_string(),
+                Way::Copy(why) => return format!("copied through memory ({why})"),
+                Way::Untried => {},
+            }
+        }
+        "copied through memory".to_string()
+    }
+
+    /// What is said of the pages' graphics adapter and the window's, for `--check-smooth`.
+    /// `None` unless the pages are drawn on the card.
+    pub fn adapters_note(&self) -> Option<String> {
+        if !self.context.draws_on_card() {
+            return None;
+        }
+        let processor = crate::drawing::said() == Some(crate::drawing::Drawer::Processor);
+        let note = crate::drawing::adapters_note(
+            iced_wgpu::adapter_luid(),
+            self.context.adapter_luid(),
+            processor,
+        );
+        Some(note.to_string())
+    }
+
+    /// Takes the pages to the adapter that the window draws on, also after the window has gone
+    /// to another device (issue #1763), and says on standard error where the two stand.
+    fn follow_window_adapter(&self) {
+        let Some(pages) = self.context.adapter_luid() else {
+            return;
+        };
+        let window = iced_wgpu::adapter_luid();
+        let processor = crate::drawing::said() == Some(crate::drawing::Drawer::Processor);
+        let has_device = iced_wgpu::adapter_info().is_some();
+        if !crate::drawing::window_has_answered(window, has_device, processor) {
+            return;
+        }
+        let now = (window, Some(pages));
+        let before = self.adapters.replace(Some(now));
+        if before == Some(now) {
+            return;
+        }
+        if let Some(luid) = window &&
+            may_follow(luid)
+        {
+            SoftwareRenderingContext::draw_beside(window);
+        }
+        eprintln!(
+            "preck-shell: the pages' graphics adapter: {}",
+            crate::drawing::adapters_note(window, Some(pages), processor)
+        );
+        // Sharing that was given up between two adapters can work again.
+        #[cfg(windows)]
+        if before.is_some_and(|(_, old)| old != Some(pages)) &&
+            let Some(shared) = &self.shared
+        {
+            shared.picture.try_again();
+        }
+        // The engine goes over when it next runs.
+        if self.context.adapter_changed() {
+            (self.wake)();
+        }
+    }
+
+    /// Hands what was just drawn to the window as a shared texture. `true` if the window needs
+    /// no copy of it.
+    fn share(&self) -> bool {
+        #[cfg(windows)]
+        if let Some(shared) = &self.shared {
+            match crate::drawing::said() {
+                Some(crate::drawing::Drawer::Card) => {
+                    let sent = shared
+                        .sender
+                        .borrow_mut()
+                        .send(&*self.context, &shared.picture);
+                    return sent && shared.picture.way() == Way::Shared;
+                },
+                Some(crate::drawing::Drawer::Processor) => shared
+                    .picture
+                    .give_up("the window is drawn by the processor".to_string()),
+                // The window has not drawn the page yet.
+                None => {},
+            }
+        }
+        false
+    }
+
     /// The next picture of the page, if the engine has drawn something new since the last call.
     pub fn take_frame(&self) -> Option<Frame> {
+        self.follow_window_adapter();
+        // The window lost the shared picture: it gets one by a copy, though nothing is new.
+        #[cfg(windows)]
+        if self
+            .shared
+            .as_ref()
+            .is_some_and(|shared| shared.picture.take_wants_copy())
+        {
+            self.view().shared.frame_ready.set(true);
+        }
         if !self.view().shared.frame_ready.get() {
             return None;
         }
@@ -2118,16 +2670,29 @@ impl Engine {
         let size = self.context.size();
         let area =
             DeviceIntRect::from_size(DeviceIntSize::new(size.width as i32, size.height as i32));
-        let image = self.context.read_to_image(area);
+        let image = if self.share() {
+            None
+        } else {
+            Some(self.context.read_to_image(area))
+        };
         // Servo wants the buffers swapped after every frame it draws.
         self.context.present();
-        let image = image?;
+        let (width, height, rgba) = match image {
+            Some(image) => {
+                let image = image?;
+                (image.width(), image.height(), Some(image.into_raw()))
+            },
+            None => (size.width, size.height, None),
+        };
         let read = Instant::now();
+        self.frames_taken
+            .set(self.frames_taken.get().saturating_add(1));
+        self.lose_or_find_pages_card();
 
         Some(Frame {
-            width: image.width(),
-            height: image.height(),
-            rgba: image.into_raw(),
+            width,
+            height,
+            rgba,
             timing: FrameTiming {
                 paint: painted - started,
                 read_back: read - painted,
@@ -2319,6 +2884,43 @@ mod wheel_tests {
         assert!(!lines(0.5, 1.0));
         assert!(!lines(1.0, -1.5));
         assert!(!PageWheel::Pixels { x: 0.0, y: 40.0 }.is_a_step());
+    }
+}
+
+#[cfg(test)]
+mod crash_tests {
+    use super::{Crash, PageState};
+    use crate::broken::failure::Kind;
+    use crate::notice::{self, Which};
+
+    /// The page of ours that the window has for this report.
+    fn shown(reason: &str, backtrace: Option<&str>) -> Which {
+        let crash = Crash::new(reason.to_owned(), backtrace);
+        let page = PageState {
+            crashed: Some(crash.reason),
+            no_lockdown: crash.no_lockdown,
+            ..PageState::default()
+        };
+        let screen = notice::State::default().screen(&page);
+        screen.expect("a page of ours").which
+    }
+
+    #[test]
+    fn only_a_report_without_a_backtrace_can_call_up_the_page_for_no_lockdown() {
+        let ours = preck_process::NO_PATH_RULE;
+        let words = format!("No process: {ours}: why");
+        assert_eq!(shown(&words, None), Which::NoLockdown);
+        assert_eq!(shown("another", None), Which::Failure(Kind::Crash));
+        // A content process's own panic, whatever it says, has the ordinary crash page.
+        for reason in [ours, words.as_str()] {
+            for backtrace in ["", "at a frame"] {
+                assert_eq!(
+                    shown(reason, Some(backtrace)),
+                    Which::Failure(Kind::Crash),
+                    "{reason:?} {backtrace:?}"
+                );
+            }
+        }
     }
 }
 

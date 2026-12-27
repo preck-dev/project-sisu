@@ -10,6 +10,8 @@
 // https://html.spec.whatwg.org/multipage/#the-window-object
 [Global=Window, Exposed=Window]
 interface Window : GlobalScope {
-  readonly attribute Window window;
+  [CrossOriginReadable] readonly attribute Window window;
   readonly attribute Document document;
+  // Records the window that it was called on, for the tests of what another origin may call.
+  [CrossOriginCallable] undefined postMessage(DOMString message);
 };

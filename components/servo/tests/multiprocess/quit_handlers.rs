@@ -26,7 +26,7 @@ use servo_config::opts;
 use url::Url;
 
 use crate::common::ServoTest;
-use crate::{spin_for_at_most, wait_for_title};
+use crate::{first_page_seen, page_limit, spin_for_at_most, wait_for_title};
 
 tests![
     test_the_last_handlers_run_on_quitting_in_one_process,
@@ -554,8 +554,11 @@ fn test_a_beacon_that_waits_for_a_turn_is_sent_after_its_page_is_closed() {
     // The network has at most 64 connections to one site, so no more reach the server. The page
     // makes all its requests in one task, so by the time it is left the 100 turns are taken
     // and the beacon has to wait.
-    spin_for_at_most(&servo_test, Duration::from_secs(10), || under_way() < 64);
+    spin_for_at_most(&servo_test, page_limit(Duration::from_secs(10)), || {
+        under_way() < 64
+    });
     assert!(under_way() >= 64, "{}", under_way());
+    first_page_seen();
 
     drop(tab);
     spin_for_at_most(&servo_test, Duration::from_secs(10), || {

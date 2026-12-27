@@ -1035,7 +1035,9 @@ pub trait WebViewDelegate {
     }
     /// The page of the webview, or the one that it was loading, panicked or lost its process.
     /// First string is the reason, second one is the backtrace. A frame or a page in the history
-    /// that is lost is not reported: the frame shows that in its own place.
+    /// that is lost is not reported: the frame shows that in its own place. For a page that was
+    /// still loading this is said once the crash page has taken the place of the page shown, or,
+    /// if the crash page is lost as well, with the page shown still there.
     fn notify_crashed(&self, _webview: WebView, _reason: String, _backtrace: Option<String>) {}
     /// Notifies the embedder about media session events
     /// (i.e. when there is metadata for the active media session, playback state changes...).

@@ -41,8 +41,10 @@ MAX_MINUTES = 300
 # A matrix has at most 256 entries, and a concurrency group holds at most 100 waiting jobs.
 MAX_PARTS = 100
 # The jobs of all runs share this many concurrency groups, and a group runs one job at a time.
-SLOTS = 16
+SLOTS = 32
 # The one group of the jobs on Linux arm64, beside the others: they are not counted among them.
+# A branch made when there were 16 places has its arm64 group at 16, which is a place like the others now:
+# its arm64 jobs take turns with the jobs there, and are counted there.
 ARM_SLOT = SLOTS
 # The places of a branch whose job.yml is older and names no place: its job_run.py took the run number in these.
 OLD_SLOTS = 10
@@ -331,13 +333,13 @@ def self_test() -> int:
     outputs = plan(**good)
     matrix = json.loads(outputs["matrix"])["include"]
     expect("parts", [entry["part"] for entry in matrix], list(range(1, 13)))
-    expect("slots", [entry["slot"] for entry in matrix], [8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3])
+    expect("slots", [entry["slot"] for entry in matrix], list(range(8, 20)))
     expect("runner", outputs["runner"], "ubuntu-24.04")
     expect("minutes of the job", outputs["job_minutes"], "105")
     expect("Windows", plan(**{**good, "system": "windows"})["runner"], "windows-2022")
     arm = plan(**{**good, "system": "linux-arm", "parts": "2"}, queue=lambda: [0] * SLOTS)
     expect("Linux arm64", arm["runner"], "ubuntu-24.04-arm")
-    expect("its one place", [entry["slot"] for entry in json.loads(arm["matrix"])["include"]], [16, 16])
+    expect("its one place", [entry["slot"] for entry in json.loads(arm["matrix"])["include"]], [32, 32])
     longest = plan(**{**good, "minutes": "300"})["job_minutes"]
     expect("the longest job is under GitHub's limit", int(longest) < 360, True)
     bad = {
@@ -362,15 +364,15 @@ def self_test() -> int:
 
     def busy(**empty: int) -> list[int]:
         """900 minutes in every place but the ones named (`p4=0`)."""
-        return [empty.get(f"p{place}", 900) for place in range(16)]
+        return [empty.get(f"p{place}", 900) for place in range(32)]
 
     # A part of 60 minutes counts 105. Place 4 is empty and takes two parts before place 2 (150) gets one.
     expect("the places with the least work", slots_of(busy(p2=150, p4=0, p5=200)), [4, 4, 2])
-    expect("places of two digits", slots_of(busy(p10=105, p15=0)), [15, 10, 15])
-    wanted = [8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-    expect("one part to each empty place", slots_of([0] * 16, "18"), wanted)
+    expect("places of two digits", slots_of(busy(p10=105, p31=0)), [31, 10, 31])
+    wanted = [*range(8, 32), *range(8), 8, 9]
+    expect("one part to each empty place", slots_of([0] * 32, "34"), wanted)
     expect("no list", slots_of(None), [8, 9, 10])
-    expect("no list, a later run", slots_of(None, run_number="17"), [2, 3, 4])
+    expect("no list, a later run", slots_of(None, run_number="33"), [2, 3, 4])
 
     # Two pages of runs, then the states one by one; run 1 is seen twice, as when it starts between two requests.
     runs = {
@@ -387,7 +389,10 @@ def self_test() -> int:
             {"name": "Part 3 (place 5, 105 min)", "status": "completed"},
             {"name": "Part 4 (place 12, 200 min)", "status": "pending"},
             # There is no such place.
-            {"name": "Part 5 (place 16, 10 min)", "status": "pending"},
+            {"name": "Part 5 (place 32, 10 min)", "status": "pending"},
+            {"name": "Part 6 (place 31, 50 min)", "status": "pending"},
+            # The arm64 group of a branch made when there were 16 places.
+            {"name": "Part 7 (place 16, 70 min)", "status": "pending"},
         ],
         # A branch with the older job.yml: (12 + 4) % 10 is place 6.
         2: [{"name": "Part 4", "status": "queued"}],
@@ -400,7 +405,8 @@ def self_test() -> int:
             return {"workflow_runs": runs.get(path.split("=", 1)[1], [])}
         return {"jobs": jobs.get(int(path.split("/")[2]), [])}
 
-    expect("the work in the queue", queued_work(answer), [0, 0, 0, 450, 0, 0, 105, 0, 0, 60, 0, 0, 200, 0, 0, 0])
+    queued = {3: 450, 6: 105, 9: 60, 12: 200, 16: 70, 31: 50}
+    expect("the work in the queue", queued_work(answer), [queued.get(place, 0) for place in range(32)])
 
     # The names that job.yml gives its parts are the ones that are read.
     workflow = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows", "job.yml")

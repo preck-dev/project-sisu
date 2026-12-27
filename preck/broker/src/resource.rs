@@ -11,33 +11,36 @@
 //! until someone has said which of the three it is. The table of
 //! `docs/design/process-broker.md` is this match.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use http::{HeaderName, HeaderValue, Method, header};
+use http::header::{self, LOCATION, REFERRER_POLICY};
+use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use net_traits::fetch::headers::{get_decode_and_split_header_value, is_forbidden_method};
 use net_traits::filemanager_thread::FileManagerThreadMsg;
+use net_traits::pub_domains::registered_domain_name;
 use net_traits::request::{
-    BodyChunkRequest, Destination, Origin, RedirectMode, RequestBuilder, RequestClient, RequestId,
-    RequestMode, RequestPurpose, ResponseTainting, get_cors_unsafe_header_names,
+    BodyChunkRequest, Destination, Origin, RedirectMode, Referrer, RequestBuilder, RequestClient,
+    RequestId, RequestMode, RequestPurpose, ResponseTainting, get_cors_unsafe_header_names,
     is_cors_safelisted_method,
 };
-use net_traits::response::ResponseInit;
+use net_traits::response::{PendingRedirect, ResponseInit};
 use net_traits::{
     CookieSource, CoreResourceMsg, FetchChannels, FetchResponseMsg, NetworkError,
     ResourceFetchTiming, ResourceTimingType, WebSocketNetworkEvent,
 };
 use profile_traits::generic_callback::GenericCallback as ProfileCallback;
 use servo_base::generic_channel::{
-    AnswerJob, GenericCallback, GenericSender, LaterScope, SendError, StreamOf, forward_ipc_stream,
+    GenericCallback, GenericSender, LaterScope, SendError, StreamOf, forward_ipc_stream,
     proxy_ipc_stream,
 };
 use servo_base::id::{CookieStoreId, HistoryStateId, PipelineId};
 use servo_url::{ImmutableOrigin, ServoUrl};
 
 use crate::budget::{DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_SENDER, MOST_WEBSOCKETS};
-use crate::gate::gate_answering_notify;
+use crate::gate::{Owed, gate_answering_notify};
 use crate::orb::OpaqueResponseBlocking;
-use crate::record::{ProcessRecord, navigation_key};
+use crate::record::{LiveRequest, ProcessRecord, navigation_key};
 use crate::{Refused, files};
 
 /// The channel's name in the log.
@@ -415,6 +418,29 @@ fn redirect_that_the_network_answered(
             ),
         ));
     }
+    if !matches!(answer.status_code, 301 | 302 | 303 | 307 | 308) {
+        return Err(Refused::new(
+            message,
+            format!(
+                "it followed a redirect with the status {}, which is not one of a redirect",
+                answer.status_code
+            ),
+        ));
+    }
+    // The address is read as the network reads it (`location_url_for_response`).
+    let goes_to = answer
+        .headers
+        .get(LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| ServoUrl::parse_with_base(Some(&answer.url), value).ok());
+    if let Some(Ok(location)) = &answer.location_url &&
+        goes_to.as_ref().map(navigation_key) != Some(navigation_key(location))
+    {
+        return Err(Refused::new(
+            message,
+            format!("it followed a redirect to {location}, and its answer reads as {goes_to:?}"),
+        ));
+    }
     let followed = match (&answer.location_url, builder.pipeline_id, using) {
         (Some(Ok(location)), Some(pipeline), Use::Look) => {
             record.is_answered_with(pipeline, &answer.url, location)
@@ -480,6 +506,27 @@ fn requests_of_the_process(
             ),
         )),
     }
+}
+
+/// **Check 19, a new request has a new number** (issue #1519). `Cancel` names a request by the
+/// number that the process made for it, so a `Fetch` or `FetchRedirect` may not have a number
+/// that a request of this process has or had ([`ProcessRecord::made_request`]). The engine makes a
+/// new one for each request that it sends, also for each redirect that it follows.
+fn request_number_is_new(
+    record: &ProcessRecord,
+    message: &'static str,
+    id: RequestId,
+) -> Result<(), Refused> {
+    if !record.made_request(&id) {
+        return Ok(());
+    }
+    Err(Refused::new(
+        message,
+        format!(
+            "it made a request with the number {}, which a request of its own has or had",
+            id.0
+        ),
+    ))
 }
 
 /// **Check 19, the pages of the process.** The network adds up the keep-alive bytes that the
@@ -586,7 +633,7 @@ fn history_state_of_the_process(
     ))
 }
 
-fn history_state_that_is_free(
+pub(crate) fn history_state_that_is_free(
     record: &ProcessRecord,
     message: &'static str,
     id: &HistoryStateId,
@@ -1318,11 +1365,13 @@ fn check_using(
         // origin must be one the process holds, and a navigation must be to one of its pages.
         // The navigation is checked last: it uses up the name that it was given for.
         CoreResourceMsg::Fetch(builder, channels) => {
+            request_number_is_new(record, "Fetch", builder.id)?;
             request_rules(record, "Fetch", builder, channels)?;
             a_navigation_has_the_headers_of_its_load(record, "Fetch", builder)?;
             navigation_to_a_named_address(record, "Fetch", builder, using)
         },
         CoreResourceMsg::FetchRedirect(builder, answer, _) => {
+            request_number_is_new(record, "FetchRedirect", builder.id)?;
             request_rules(record, "FetchRedirect", builder, &FetchChannels::Prefetch)?;
             a_navigation_has_the_headers_of_its_load(record, "FetchRedirect", builder)?;
             redirect_that_the_network_answered(record, "FetchRedirect", builder, answer, using)
@@ -1394,6 +1443,9 @@ fn check_using(
         CoreResourceMsg::StoreCacheToDisk(_) => first_process_only("StoreCacheToDisk"),
         CoreResourceMsg::CollectMemoryReport(_) => first_process_only("CollectMemoryReport"),
         CoreResourceMsg::Exit(_) => first_process_only("Exit"),
+        // What the gate writes itself, so that the file manager knows whose a thing is.
+        CoreResourceMsg::FileManagerForProcess(..) => first_process_only("FileManagerForProcess"),
+        CoreResourceMsg::ProcessFilesEnded(_) => first_process_only("ProcessFilesEnded"),
 
         // The identifiers that a process made (F1): the requests, the history states and the pages'
         // keep-alive records. The cookie listeners are with the cookies, above.
@@ -1431,17 +1483,20 @@ fn check_using(
 }
 
 /// Whether the process had the right to send `message`, which was read after its record was
-/// closed ([`crate::gate::Late`]): [`check`]. The number of a request that it had the right to
-/// make is noted, so that the `Cancel` that follows it is not counted either.
+/// closed ([`crate::gate::Late`]): [`check`].
 pub(crate) fn late(record: &ProcessRecord, message: &mut CoreResourceMsg) -> bool {
-    let honest = check(record, message).is_ok();
-    if honest &&
-        let CoreResourceMsg::Fetch(builder, _) | CoreResourceMsg::FetchRedirect(builder, ..) =
-            message
+    check(record, message).is_ok()
+}
+
+/// The number of a late request that the process had the right to make is noted, so that the
+/// `Cancel` that follows it is not counted either. (A request that goes on to [`rule`] is noted
+/// there: its number must be new when `rule` looks.)
+fn note_late(record: &ProcessRecord, message: &CoreResourceMsg) {
+    if let CoreResourceMsg::Fetch(builder, _) | CoreResourceMsg::FetchRedirect(builder, ..) =
+        message
     {
         record.note_request(builder.id);
     }
-    honest
 }
 
 /// Whether `message`, which [`check`] allows, may be passed on now that `record` may be closed.
@@ -1484,15 +1539,18 @@ pub(crate) fn late_keeping_alive(
             return false;
         }
         let CoreResourceMsg::Fetch(builder, FetchChannels::ResponseMsg(_)) = message else {
+            note_late(&record, message);
             return true;
         };
         let Ok(descriptors) = record.answers().hold_descriptors(DESCRIPTORS_OF_A_SENDER) else {
+            note_late(&record, message);
             return true;
         };
         // A callback of the first process: the network never waits for the process.
         let Ok(nobody) = GenericCallback::new(move |_| {
             let _held = &descriptors;
         }) else {
+            note_late(&record, message);
             return true;
         };
         let id = builder.id;
@@ -1508,56 +1566,50 @@ pub(crate) fn late_keeping_alive(
 }
 
 /// Answer a message that was not passed on, so that what waits for the answer does not wait for
-/// ever: a request gets a network error, a cookie question gets an empty answer. What has no one
-/// waiting is dropped, and a reply channel in it closes.
+/// ever (see [`refusal`]).
 pub fn answer_refusal(message: CoreResourceMsg, reason: &str) {
+    if let Some(refusal) = refusal(message, reason) {
+        refusal.write();
+    }
+}
+
+/// What a message that is not passed on is answered: a request gets a network error, a cookie
+/// question gets an empty answer. What has no one waiting is `None`, and a reply channel in it
+/// closes. Only the sender and the answer are kept, the rest of the message is dropped here.
+fn refusal(message: CoreResourceMsg, reason: &str) -> Option<Owed> {
+    let failed = |id, callback: GenericCallback<FetchResponseMsg>| {
+        let error = NetworkError::ResourceLoadError(format!("refused by the broker: {reason}"));
+        Owed::new(
+            callback,
+            [
+                FetchResponseMsg::ProcessResponse(id, Err(error.clone())),
+                FetchResponseMsg::ProcessResponseEOF(
+                    id,
+                    Err(error),
+                    ResourceFetchTiming::new(ResourceTimingType::Error),
+                ),
+            ],
+        )
+    };
     match message {
         CoreResourceMsg::Fetch(request, FetchChannels::ResponseMsg(callback)) => {
-            let error = NetworkError::ResourceLoadError(format!("refused by the broker: {reason}"));
-            let _ = callback.send(FetchResponseMsg::ProcessResponse(
-                request.id,
-                Err(error.clone()),
-            ));
-            let _ = callback.send(FetchResponseMsg::ProcessResponseEOF(
-                request.id,
-                Err(error),
-                ResourceFetchTiming::new(ResourceTimingType::Error),
-            ));
+            Some(failed(request.id, callback))
         },
-        CoreResourceMsg::FetchRedirect(request, _, callback) => {
-            let error = NetworkError::ResourceLoadError(format!("refused by the broker: {reason}"));
-            let _ = callback.send(FetchResponseMsg::ProcessResponse(
-                request.id,
-                Err(error.clone()),
-            ));
-            let _ = callback.send(FetchResponseMsg::ProcessResponseEOF(
-                request.id,
-                Err(error),
-                ResourceFetchTiming::new(ResourceTimingType::Error),
-            ));
-        },
+        CoreResourceMsg::FetchRedirect(request, _, callback) => Some(failed(request.id, callback)),
         CoreResourceMsg::Fetch(_, FetchChannels::WebSocket { event_sender, .. }) => {
-            let _ = event_sender.send(WebSocketNetworkEvent::Fail);
+            Some(Owed::new(event_sender, [WebSocketNetworkEvent::Fail]))
         },
-        CoreResourceMsg::GetCookieStringForUrl(_, reply, _) => {
-            let _ = reply.send(None);
-        },
-        CoreResourceMsg::GetCookiesForUrl(_, reply, _) => {
-            let _ = reply.send(Vec::new());
-        },
-        CoreResourceMsg::SetCookieForUrl(_, _, _, Some(reply)) => {
-            let _ = reply.send(());
-        },
+        CoreResourceMsg::GetCookieStringForUrl(_, reply, _) => Some(Owed::new(reply, [None])),
+        CoreResourceMsg::GetCookiesForUrl(_, reply, _) => Some(Owed::new(reply, [Vec::new()])),
+        CoreResourceMsg::SetCookieForUrl(_, _, _, Some(reply)) => Some(Owed::new(reply, [()])),
         // A history state that is not the process's is no state, as for a page that has none; a
         // page is waiting for each of these two.
-        CoreResourceMsg::GetHistoryState(_, reply) => {
-            let _ = reply.send(None);
-        },
+        CoreResourceMsg::GetHistoryState(_, reply) => Some(Owed::new(reply, [None])),
         CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(_, reply) => {
-            let _ = reply.send(0);
+            Some(Owed::new(reply, [0]))
         },
-        CoreResourceMsg::ToFileManager(message) => files::answer_refusal(message),
-        _ => {},
+        CoreResourceMsg::ToFileManager(message) => files::refusal(message),
+        _ => None,
     }
 }
 
@@ -1565,10 +1617,89 @@ pub fn answer_refusal(message: CoreResourceMsg, reason: &str) {
 enum Watching {
     /// A navigation of this pipeline: the address of each answer, and the one that a redirect
     /// leads to, are the network's word, and are put in the record (check 8).
-    Navigation(PipelineId),
+    Navigation(Navigation),
     /// Any other request: an opaque answer reaches the process only as far as ORB lets it (check
     /// 12).
     Opaque(Box<OpaqueResponseBlocking>),
+    /// The same for a script, whose address is noted (check 67).
+    Script(Box<OpaqueResponseBlocking>),
+}
+
+/// A navigation that was passed on, as far as its answers are read.
+struct Navigation {
+    pipeline: PipelineId,
+    /// The address list of the request that was passed on.
+    url_list: Vec<ServoUrl>,
+    /// The redirect led to another site, so the process is told nothing more.
+    taken_away: bool,
+}
+
+impl Navigation {
+    /// What to watch for in the answers to `builder`: `None` for a request that names no page.
+    fn watch(builder: &RequestBuilder) -> Option<Watching> {
+        let mut url_list: Vec<ServoUrl> = builder.url_list.iter().map(|url| url.url()).collect();
+        if url_list.is_empty() {
+            url_list.push(builder.url.url());
+        }
+        Some(Watching::Navigation(Navigation {
+            pipeline: builder.pipeline_id?,
+            url_list,
+            taken_away: false,
+        }))
+    }
+}
+
+/// Whether a redirect from `from` to `to` leads to a page that runs in another process.
+fn is_to_another_site(from: &ServoUrl, to: &ServoUrl) -> bool {
+    matches!(to.scheme(), "http" | "https") &&
+        registered_domain_name(from) != registered_domain_name(to)
+}
+
+/// **A redirect to another site** (#941). The page of that site runs in another process, which
+/// follows the redirect: this process is not told of it, does not come to hold the site and may
+/// not follow. `true` if someone takes the page over. If the answer is no such redirect, or no one
+/// does, it goes on to the process, which may not follow it all the same.
+fn leaves_for_another_site(
+    record: &ProcessRecord,
+    navigation: &Navigation,
+    response: &FetchResponseMsg,
+) -> bool {
+    let FetchResponseMsg::ProcessResponse(_, Ok(metadata)) = response else {
+        return false;
+    };
+    let metadata = metadata.metadata();
+    let Some(Ok(location)) = &metadata.location_url else {
+        return false;
+    };
+    if !is_to_another_site(&metadata.final_url, location) {
+        return false;
+    }
+    // The network reads the address to go to from the header, not from `location_url`.
+    let mut headers = HeaderMap::new();
+    if let Ok(value) = HeaderValue::from_str(location.as_str()) {
+        headers.insert(LOCATION, value);
+    }
+    if let Some(all) = &metadata.headers {
+        for value in all.0.get_all(REFERRER_POLICY) {
+            headers.append(REFERRER_POLICY, value.clone());
+        }
+    }
+    let mut url_list = navigation.url_list.clone();
+    url_list.push(metadata.final_url.clone());
+    record.redirected_to_another_site(
+        navigation.pipeline,
+        PendingRedirect {
+            response: ResponseInit {
+                url: metadata.final_url.clone(),
+                location_url: metadata.location_url.clone(),
+                headers,
+                referrer: metadata.referrer.clone(),
+                status_code: metadata.status.try_code().map_or(200, |code| code.as_u16()),
+            },
+            referrer_policy: metadata.referrer_policy,
+            url_list,
+        },
+    )
 }
 
 /// The network's answer to a navigation names an address: the one that answered (`final_url`) and,
@@ -1580,10 +1711,19 @@ fn note_answer(record: &ProcessRecord, pipeline: PipelineId, response: &FetchRes
     if let FetchResponseMsg::ProcessResponse(_, Ok(metadata)) = response {
         let metadata = metadata.metadata();
         let location = match &metadata.location_url {
-            Some(Ok(location)) => Some(location),
+            Some(Ok(location)) if !is_to_another_site(&metadata.final_url, location) => {
+                Some(location)
+            },
             _ => None,
         };
         record.hold_answer(pipeline, &metadata.final_url, location);
+        // What the redirect does to the method and the body of the load is for the
+        // constellation to keep, from the network's status.
+        if location.is_some() &&
+            let Some(status) = metadata.status.try_code()
+        {
+            record.redirected_within_the_site(pipeline, status.as_u16());
+        }
         if location.is_none() {
             record.page_answered(pipeline, &metadata.final_url);
         }
@@ -1602,6 +1742,7 @@ fn watching(
     record: &Arc<ProcessRecord>,
     target: GenericCallback<FetchResponseMsg>,
     mut watching: Watching,
+    live: LiveRequest,
 ) -> Result<GenericCallback<FetchResponseMsg>, SendError> {
     let record = Arc::clone(record);
     // The callback is a channel of the first process: two descriptors more for this request, as
@@ -1611,16 +1752,32 @@ fn watching(
         .hold_descriptors(DESCRIPTORS_OF_A_CHANNEL)
         .map_err(SendError::SerializationError)?;
     GenericCallback::new(move |received: Result<FetchResponseMsg, SendError>| {
-        let _held = &descriptors;
+        let _held = (&descriptors, &live);
         let Ok(response) = received else {
             return;
         };
         match &mut watching {
-            Watching::Navigation(pipeline) => {
-                note_answer(&record, *pipeline, &response);
+            Watching::Navigation(navigation) => {
+                if navigation.taken_away {
+                    return;
+                }
+                note_answer(&record, navigation.pipeline, &response);
+                if leaves_for_another_site(&record, navigation, &response) {
+                    navigation.taken_away = true;
+                    return;
+                }
                 let _ = target.send(response);
             },
             Watching::Opaque(blocking) => {
+                for out in blocking.feed(response) {
+                    let _ = target.send(out);
+                }
+            },
+            Watching::Script(blocking) => {
+                // Before the process has the script, which may import at once.
+                if let FetchResponseMsg::ProcessResponse(_, Ok(metadata)) = &response {
+                    record.script_answered(&metadata.metadata().final_url);
+                }
                 for out in blocking.feed(response) {
                     let _ = target.send(out);
                 }
@@ -1632,14 +1789,17 @@ fn watching(
 /// Where the network answers a prefetch: a callback of the first process that drops what it is
 /// given, and holds the prefetch's place and descriptors as long as the network holds it. `None`
 /// drops the prefetch, which is only a hint, so this is not recorded as a refusal.
-fn prefetching(record: &ProcessRecord) -> Option<GenericCallback<FetchResponseMsg>> {
+fn prefetching(
+    record: &ProcessRecord,
+    live: LiveRequest,
+) -> Option<GenericCallback<FetchResponseMsg>> {
     let slot = record.answers().prefetch_slot()?;
     let descriptors = record
         .answers()
         .hold_descriptors(DESCRIPTORS_OF_A_SENDER)
         .ok()?;
     GenericCallback::new(move |_| {
-        let _held = (&slot, &descriptors);
+        let _held = (&slot, &descriptors, &live);
     })
     .ok()
 }
@@ -1649,6 +1809,7 @@ fn prefetching(record: &ProcessRecord) -> Option<GenericCallback<FetchResponseMs
 fn websocket(
     record: &ProcessRecord,
     target: ProfileCallback<WebSocketNetworkEvent>,
+    live: LiveRequest,
 ) -> Result<ProfileCallback<WebSocketNetworkEvent>, String> {
     let slot = record
         .answers()
@@ -1659,7 +1820,7 @@ fn websocket(
         .answers()
         .hold_descriptors(DESCRIPTORS_OF_A_CHANNEL + 1)?;
     ProfileCallback::new(move |event: Result<WebSocketNetworkEvent, SendError>| {
-        let _held = (&slot, &descriptors);
+        let _held = (&slot, &descriptors, &live);
         if let Ok(event) = event {
             let _ = target.send(event);
         }
@@ -1725,13 +1886,18 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
         {
             // (A navigation that was passed on is for a pipeline: `navigation_to_a_named_address`
             // refuses one that names none.)
-            let Some(pipeline) = builder.pipeline_id else {
+            let Some(watch) = Navigation::watch(&builder) else {
                 return Some(CoreResourceMsg::Fetch(
                     builder,
                     FetchChannels::ResponseMsg(callback),
                 ));
             };
-            match watching(record, callback.clone(), Watching::Navigation(pipeline)) {
+            match watching(
+                record,
+                callback.clone(),
+                watch,
+                record.live_request(builder.id, builder.keep_alive),
+            ) {
                 Ok(callback) => Some(CoreResourceMsg::Fetch(
                     builder,
                     FetchChannels::ResponseMsg(callback),
@@ -1745,10 +1911,15 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
             }
         },
         CoreResourceMsg::FetchRedirect(builder, answer, callback) => {
-            let Some(pipeline) = builder.pipeline_id else {
+            let Some(watch) = Navigation::watch(&builder) else {
                 return Some(CoreResourceMsg::FetchRedirect(builder, answer, callback));
             };
-            match watching(record, callback.clone(), Watching::Navigation(pipeline)) {
+            match watching(
+                record,
+                callback.clone(),
+                watch,
+                record.live_request(builder.id, builder.keep_alive),
+            ) {
                 Ok(callback) => Some(CoreResourceMsg::FetchRedirect(builder, answer, callback)),
                 Err(error) => unwatched(
                     record,
@@ -1759,11 +1930,23 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
             }
         },
         CoreResourceMsg::Fetch(builder, FetchChannels::ResponseMsg(callback)) => {
-            let blocking = OpaqueResponseBlocking::new(&builder.method, &record.media);
+            let blocking = Box::new(OpaqueResponseBlocking::new(&builder.method, &record.media));
+            let answers = if matches!(
+                builder.destination,
+                Destination::Script |
+                    Destination::Worker |
+                    Destination::SharedWorker |
+                    Destination::ServiceWorker
+            ) {
+                Watching::Script(blocking)
+            } else {
+                Watching::Opaque(blocking)
+            };
             match watching(
                 record,
                 callback.clone(),
-                Watching::Opaque(Box::new(blocking)),
+                answers,
+                record.live_request(builder.id, builder.keep_alive),
             ) {
                 Ok(callback) => Some(CoreResourceMsg::Fetch(
                     builder,
@@ -1780,7 +1963,8 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
         // A prefetch carries no sender, so nothing has counted it. The network is given one of
         // the first process's, which throws the answer away and holds what the request costs.
         CoreResourceMsg::Fetch(builder, FetchChannels::Prefetch) => {
-            let callback = prefetching(record)?;
+            let live = record.live_request(builder.id, builder.keep_alive);
+            let callback = prefetching(record, live)?;
             Some(CoreResourceMsg::Fetch(
                 builder.purpose(RequestPurpose::ReadingAhead),
                 FetchChannels::ResponseMsg(callback),
@@ -1792,7 +1976,11 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
                 event_sender,
                 action_receiver,
             },
-        ) => match websocket(record, event_sender.clone()) {
+        ) => match websocket(
+            record,
+            event_sender.clone(),
+            record.live_request(builder.id, builder.keep_alive),
+        ) {
             Ok(event_sender) => Some(CoreResourceMsg::Fetch(
                 builder,
                 FetchChannels::WebSocket {
@@ -1945,10 +2133,10 @@ fn follow_body_stream(
 
 /// The answer that a request is owed when a sender in it turned it away (the process has as many
 /// senders that the first process answers into as it may): the refusal of [`answer_refusal`], a
-/// network error for a fetch, written by the thread that serves the process's answers.
-pub fn turned_away(message: CoreResourceMsg, why: &str) -> Option<AnswerJob> {
+/// network error for a fetch.
+pub fn turned_away(message: CoreResourceMsg, why: &str) -> Option<Owed> {
     let reason = format!("the first process answers for as many requests as it may: {why}");
-    Some(Box::new(move || answer_refusal(message, &reason)))
+    refusal(message, &reason)
 }
 
 /// The gate to the network of the process that `record` stands for: `rule` (the engine's is
@@ -1969,6 +2157,9 @@ where
 {
     let (record_after, network) = (Arc::clone(record), target.clone());
     let late = late_keeping_alive(Arc::clone(record), target.clone());
+    // Whether anything was passed on that the file manager counts as the process's.
+    let has_files = Arc::new(AtomicBool::new(false));
+    let had_files = Arc::clone(&has_files);
     // The request that the gate's thread is sending on.
     let sending = Arc::new(Mutex::new(None));
     let sent = Arc::clone(&sending);
@@ -1985,10 +2176,23 @@ where
                 ) => Some((builder.id, builder.keep_alive)),
                 _ => None,
             };
-            message
+            message.map(|message| match message {
+                CoreResourceMsg::ToFileManager(message) if is_counted(&message) => {
+                    has_files.store(true, Ordering::Relaxed);
+                    CoreResourceMsg::FileManagerForProcess(record.number(), message)
+                },
+                message => message,
+            })
         },
         turned_away,
         late,
+        // Every copy of the sender is gone: the process has ended, and all that it sent has been
+        // passed on before this.
+        move |record: &Arc<ProcessRecord>, network: &GenericSender<CoreResourceMsg>| {
+            if had_files.load(Ordering::Relaxed) {
+                let _ = network.send(CoreResourceMsg::ProcessFilesEnded(record.number()));
+            }
+        },
         move || {
             let id = sent.lock().unwrap_or_else(PoisonError::into_inner).take();
             if let Some((id, keep_alive)) = id &&
@@ -2055,6 +2259,22 @@ fn report_unreadable(record: &Arc<ProcessRecord>, message: &mut CoreResourceMsg)
     }
 }
 
+/// Whether the file manager counts what `message` makes, or gives up, as the process's.
+fn is_counted(message: &FileManagerThreadMsg) -> bool {
+    match message {
+        FileManagerThreadMsg::SelectFiles(..) |
+        FileManagerThreadMsg::PromoteMemory(..) |
+        FileManagerThreadMsg::AddSlicedURLEntry(..) |
+        FileManagerThreadMsg::DecRef(..) |
+        FileManagerThreadMsg::ActivateBlobURL(..) |
+        FileManagerThreadMsg::RevokeBlobURL(..) => true,
+        FileManagerThreadMsg::ReadFile(..) |
+        FileManagerThreadMsg::SetBlobURLPolicy(..) |
+        FileManagerThreadMsg::GetTokenForFile(..) |
+        FileManagerThreadMsg::RevokeTokenForFile(..) => false,
+    }
+}
+
 /// **Check 12, an answer that is kept for the Cache API.** With this mark on a request the network
 /// puts a handle into the answer with which the process asks for the body itself, past the filter
 /// of this gate, and the network does not look at the preference. The mark is taken off whatever
@@ -2066,6 +2286,51 @@ fn keep_nothing_for_the_cache_api(message: &mut CoreResourceMsg) {
         message
     {
         builder.retain_response_for_cache = false;
+    }
+}
+
+/// **Check 67, the referrer of a request** (issue #1601, F49). The network sends the referrer to
+/// the server and the content blocker takes it for the page that asks, so it is one that the
+/// asking page may give:
+///
+/// - an address of the process's own ([`ProcessRecord::may_give_as_referrer`]);
+/// - for a navigation, one of the origin of a load that the constellation sent this process: the
+///   page that made the load may run in another process;
+/// - for the import of a module, one of the origin of a script that the network answered this
+///   process with: it may be a script of another site.
+///
+/// Any other is **written over** with "no referrer", and nothing is refused: a page with a
+/// `<base>` of another site imports with that base as its referrer, and is not a broken page.
+fn only_a_referrer_of_its_own(record: &ProcessRecord, message: &mut CoreResourceMsg) {
+    let (CoreResourceMsg::Fetch(builder, _) | CoreResourceMsg::FetchRedirect(builder, ..)) =
+        message
+    else {
+        return;
+    };
+    let Some(referrer) = builder.referrer.to_url() else {
+        return;
+    };
+    let may = record.may_give_as_referrer(referrer) ||
+        match builder.mode {
+            RequestMode::Navigate => record.was_sent_referrer(referrer),
+            RequestMode::CorsMode => {
+                builder.method == Method::GET &&
+                    matches!(
+                        builder.destination,
+                        Destination::Script |
+                            Destination::Worker |
+                            Destination::SharedWorker |
+                            Destination::ServiceWorker |
+                            Destination::Json |
+                            Destination::Style |
+                            Destination::Text
+                    ) &&
+                    record.was_answered_script_of(referrer)
+            },
+            _ => false,
+        };
+    if !may {
+        builder.referrer = Referrer::NoReferrer;
     }
 }
 
@@ -2095,6 +2360,7 @@ pub fn rule(record: &Arc<ProcessRecord>, mut message: CoreResourceMsg) -> Option
             note_passed(record, &message);
             for_a_tab_of_the_process(record, &mut message);
             say_what_the_first_process_knows(record, &mut message);
+            only_a_referrer_of_its_own(record, &mut message);
             count_for_a_page_that_is_known(record, &mut message);
             if let Err(reason) = replace_body_stream(record, &message) {
                 let reason =

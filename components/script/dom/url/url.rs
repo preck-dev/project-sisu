@@ -195,6 +195,8 @@ impl URLMethods<crate::DomTypeHolder> for URL {
         let origin = global.origin();
 
         let id = blob.get_blob_url_id();
+        // The environment of the URL is the caller's, the entry is the blob's.
+        blob.global().set_blob_url_policy(id, global);
 
         DOMString::from(URL::unicode_serialization_blob_url(origin.immutable(), &id))
     }

@@ -8,7 +8,7 @@
 //! `docs/design/process-broker.md`).
 //!
 //! A 2D canvas lives in the **canvas thread of the first process**: the page's script sends it
-//! drawing commands, each with the number of its canvas (`CanvasMsg` is `(CanvasId, CanvasCommand)`),
+//! drawing commands, each with the number of its canvas (`CanvasMsg` is `(CanvasId, Vec<CanvasCommand>)`),
 //! and the thread draws into a pixel buffer that it keeps. The constellation makes the thread, and a
 //! canvas, when a page asks (`CreateCanvasPaintThread`), and answers with the sender to the thread,
 //! which was one for every process. The numbers are a counter. So a content process that had been
@@ -18,8 +18,6 @@
 //!   pixels** (`GetImageData`, `DrawImageInOther` into a canvas of its own and then read that);
 //! * **end the canvas thread for every page**: the thread looks a number up with `expect("Bogus
 //!   canvas id")`, so a number that was never made (or that was destroyed) panics it;
-//! * **overflow the first process's stack** with `ProcessBatchMessages` inside
-//!   `ProcessBatchMessages`, which the thread runs by recursion;
 //! * **fill the first process's memory** with canvases (the script's own limit on a canvas is 2^28
 //!   pixels, a process that has been taken over keeps none), or with one canvas made larger by
 //!   `Recreate`;
@@ -109,7 +107,7 @@ pub fn interpose_creation(
                 Some(gate) => Some(Some((gate, id))),
                 None => {
                     record.release_canvas(id.0);
-                    let _ = thread.send((id, CanvasCommand::Destroy));
+                    let _ = thread.send((id, vec![CanvasCommand::Destroy]));
                     Some(None)
                 },
             }
@@ -131,7 +129,7 @@ fn admit(
         rule,
         |record, target| {
             for id in record.take_canvases() {
-                let _ = target.send((CanvasId(id), CanvasCommand::Destroy));
+                let _ = target.send((CanvasId(id), vec![CanvasCommand::Destroy]));
             }
         },
         Some(Box::new(|record, message| check(record, message).is_ok())),
@@ -190,7 +188,6 @@ impl Plan {
         record: &ProcessRecord,
         id: CanvasId,
         command: &CanvasCommand,
-        in_a_batch: bool,
     ) -> Result<(), Refused> {
         let name: &'static str = command_name(command);
         self.held(record, name, id)?;
@@ -228,23 +225,6 @@ impl Plan {
             },
             CanvasCommand::DrawImageInOther(other, ..) => {
                 self.held(record, "DrawImageInOther", *other)
-            },
-            // A batch of commands is checked one by one, in order, and a batch inside a batch is
-            // refused: the thread runs a batch by recursion, which a process could use to
-            // overflow the first process's stack.
-            CanvasCommand::ProcessBatchMessages(commands) => {
-                if in_a_batch {
-                    return Err(Refused::new(
-                        "ProcessBatchMessages",
-                        "it put a batch of commands inside a batch, which the canvas thread runs \
-                         by recursion"
-                            .to_owned(),
-                    ));
-                }
-                for command in commands {
-                    self.command(record, id, command, true)?;
-                }
-                Ok(())
             },
             // What these name is the canvas that the message is for, which is held. What they
             // draw, and the memory that the commands carry, are the process's own (F34).
@@ -345,16 +325,18 @@ fn command_name(command: &CanvasCommand) -> &'static str {
         CanvasCommand::StrokeRect(..) => "StrokeRect",
         CanvasCommand::StrokePath(..) => "StrokePath",
         CanvasCommand::UpdateImage(_) => "UpdateImage",
-        CanvasCommand::ProcessBatchMessages(_) => "ProcessBatchMessages",
     }
 }
 
 /// What the rule would do with `message`, with nothing changed on the record: [`rule`] is what
 /// passes it on. Returns what the message does to the canvases that the process holds.
 fn plan(record: &ProcessRecord, message: &CanvasMsg) -> Result<Plan, Refused> {
-    let (id, command) = message;
+    let (id, commands) = message;
     let mut plan = Plan::default();
-    plan.command(record, *id, command, false)?;
+    // One by one and in order: a message may destroy a canvas and name it again.
+    for command in commands {
+        plan.command(record, *id, command)?;
+    }
     Ok(plan)
 }
 

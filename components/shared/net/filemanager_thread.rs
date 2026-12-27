@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::CoreResourceMsg;
 use crate::blob_url_store::{BlobBuf, BlobURLStoreError};
+use crate::policy_container::BlobUrlPolicy;
 
 /// A token modulating access to a file for a blob URL.
 #[derive(Clone, Debug)]
@@ -143,6 +144,10 @@ pub enum FileManagerThreadMsg {
         ImmutableOrigin,
         GenericSender<Result<(), BlobURLStoreError>>,
     ),
+
+    /// Keep what the maker of a blob URL had of policies with the entry. Sent when the address is
+    /// made; the entry has that of the latest address that was made for it.
+    SetBlobURLPolicy(Uuid, Box<BlobUrlPolicy>, ImmutableOrigin),
 
     /// Activate an internal FileID so it becomes valid as part of a Blob URL
     ActivateBlobURL(

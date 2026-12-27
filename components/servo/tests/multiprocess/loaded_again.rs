@@ -160,13 +160,19 @@ fn spin_a_while(servo_test: &ServoTest) {
     servo_test.spin(move || start.elapsed() < Duration::from_secs(2));
 }
 
+/// Waits until the page with this title is the tab's page and has loaded. The title and the
+/// status are not enough: a script tells the title straight away, and until the tab shows that
+/// page the status is still the old page's `Complete`. A test that goes back then goes back
+/// from the old page (issue #1619). So the address is looked at too, except for the notice,
+/// which stands at the address of the answer it replaces.
 fn wait_for_page(servo_test: &ServoTest, webview: &WebView, title: &str) {
     let start = Instant::now();
     let there = || {
         webview.page_title().as_deref() == Some(title) &&
-            webview.load_status() == LoadStatus::Complete
+            webview.load_status() == LoadStatus::Complete &&
+            (title == NOTICE || webview.url().is_some_and(|url| url.path()[1..] == *title))
     };
-    servo_test.spin(|| !there() && start.elapsed() < Duration::from_secs(10));
+    servo_test.spin(|| !there() && start.elapsed() < Duration::from_secs(30));
     assert!(there(), "gave up waiting for {title}");
 }
 
@@ -178,6 +184,16 @@ fn requests_for(requests: &Requests, path: &str) -> Vec<Request> {
         .filter(|request| request.path == path)
         .cloned()
         .collect()
+}
+
+/// Waits for the server to be asked for the page a second time. After Back the old page can
+/// be shown until the new one arrives, so `wait_for_page` can end on the old page, before the
+/// request for the new one is there (issue #1619).
+fn wait_for_second_request(servo_test: &ServoTest, requests: &Requests, path: &str) {
+    let start = Instant::now();
+    let there = || requests_for(requests, path).len() >= 2;
+    servo_test.spin(|| !there() && start.elapsed() < Duration::from_secs(30));
+    assert!(there(), "gave up waiting for the second request for {path}");
 }
 
 /// How the page under test leaves the memory.
@@ -286,6 +302,7 @@ fn a_page_is_loaded_again(gone: Gone) {
         assert!(requests_for(&requests, &path).len() == 1, "{asked}: first");
 
         leave_and_go_back(&servo_test, &webview, &url, gone);
+        wait_for_second_request(&servo_test, &requests, &path);
         wait_for_page(&servo_test, &webview, page);
         let got = requests_for(&requests, &path);
         assert!(got.len() == 2, "{asked}: {got:?}");
@@ -321,6 +338,7 @@ fn an_answer_is_loaded_again(gone: Gone) {
 
         let path = format!("/{page}");
         if redirected {
+            wait_for_second_request(&servo_test, &requests, &path);
             wait_for_page(&servo_test, &webview, page);
             let got = requests_for(&requests, &path);
             assert!(got.len() == 2, "{action}: {got:?}");

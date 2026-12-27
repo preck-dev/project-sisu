@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html class="reftest-wait">
+<!-- Training page: a long page that is scrolled, with parts that stay in place and one that scrolls by itself. -->
+<meta charset="utf-8">
+<title>scroll</title>
+<style>
+  body { margin: 0; font: 15px/1.4 sans-serif; }
+  nav { position: fixed; top: 0; width: 100%; background: rgba(255, 255, 255, .9); box-shadow: 0 1px 4px #888; z-index: 2; padding: 8px; }
+  section { padding: 50px 20px 10px; }
+  h2 { position: sticky; top: 36px; background: #fff; margin: 0; }
+  .picture { height: 160px; background: linear-gradient(90deg, #59c, #fc6); border-radius: 8px; }
+  #inner { height: 200px; overflow: auto; border: 1px solid #999; }
+</style>
+<body>
+<script src="words.js"></script>
+<script>
+  document.write(`<nav>${sentence(6)}</nav><div id="inner">${many(200, () => `<p>${sentence(8)}</p>`)}</div>
+    ${many(120, (i) => `<section><h2>${sentence(4)}</h2>${i % 3 ? "" : '<div class="picture"></div>'}
+      <p>${sentence(90)}</p><p>${sentence(60)}</p></section>`)}`);
+  let frame = 0;
+  requestAnimationFrame(function step() {
+    frame++;
+    scrollBy(0, frame < 150 ? 90 : -130);
+    document.getElementById("inner").scrollTop += 17;
+    if (frame < 220) requestAnimationFrame(step);
+    else finished();
+  });
+</script>
+</html>

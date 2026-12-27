@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use log::warn;
+use log::{info, warn};
 use servo::{
     EmbedderControl, EmbedderControlId, NewWindowTypeHint, PageKind, SimpleDialog,
     WebDriverCommandMsg, WebDriverUserPrompt, WebDriverUserPromptAction, WebViewId,
@@ -192,6 +192,7 @@ impl RunningAppState {
                     }
                 },
                 WebDriverCommandMsg::CloseWebView(webview_id, response_sender) => {
+                    info!(target: "preck::window", "{webview_id}: the WebDriver client closes it");
                     let Some(webview) = self.webview_by_id(webview_id) else {
                         continue;
                     };

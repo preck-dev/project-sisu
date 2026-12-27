@@ -64,6 +64,8 @@ fn state() -> State {
         line: None,
         ours: None,
         report: None,
+        private: false,
+        private_page: false,
         page_stops: 0,
         focus: Focus::Page,
         page_tree: None,
@@ -77,6 +79,7 @@ fn state() -> State {
         menu: None,
         tab_menu: None,
         group_menu: None,
+        close_question: None,
         menu_dot: false,
         star: Star::default(),
         find: None,
@@ -291,6 +294,8 @@ fn settings_state() -> State {
         line: None,
         ours: None,
         report: None,
+        private: false,
+        private_page: false,
         page_stops: 0,
         focus: Focus::Page,
         page_tree: None,
@@ -304,6 +309,7 @@ fn settings_state() -> State {
         menu: None,
         tab_menu: None,
         group_menu: None,
+        close_question: None,
         menu_dot: false,
         star: Star::default(),
         find: None,
@@ -344,6 +350,8 @@ fn page_of_ours(failure: &LoadFailure, bare: bool, open: bool) -> State {
     State {
         title: format!("{} - Preck", screen.heading),
         tabs: vec![screen.heading.clone()],
+        private: false,
+        private_page: false,
         page_stops: screen.buttons.len(),
         focus: if screen.buttons.is_empty() {
             Focus::Page

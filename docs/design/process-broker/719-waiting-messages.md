@@ -1,0 +1,85 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
+# What waits in the first process for a content process (#719)
+
+A gate reads one message at a time (#511). Where its reader took the message from the IPC router,
+the router emptied the channel at once into a queue without an end, so a content process that
+sent faster than the first process read filled its memory.
+
+**The rule: the gate waits.** With several processes, these readers hold a few messages and take
+more from the channel only when those have been taken. What is not read stays in the channel, and
+the process's own `send` blocks. Nothing is ended and no message is lost.
+
+| Reader | How it waits |
+|---|---|
+| The constellation: messages of script, media processes, hang alerts | `route_for_processes`, 16 messages (`WAITING_FOR_THE_CONSTELLATION`) and 16 MiB, shared memory counted (`WAITING_BYTES_FOR_THE_CONSTELLATION`); one larger message waits alone |
+| The constellation: requests for pipeline numbers | the queue behind the namespace gates holds 16 (`queue_for_processes`) |
+| The window (embedder) | the gate waits when the window is behind by 512 of its messages (`UNTAKEN_PER_GATE`) or 4 MiB of them, shared memory counted and 128 KiB more for each region of it (`UNTAKEN_BYTES_PER_GATE`, `REGION_WEIGHT_PER_GATE`): a region holds a descriptor, so about 32 pictures wait, however small |
+
+The window keeps one queue for the constellation's and the processes' messages, so their order
+holds: a new document is announced before the page's first message. The gate puts a marker behind
+every half of the bound and, before it puts the next marker, waits until the window has taken this
+one or the queue is gone. The window takes messages only when it runs its loop, so the number is
+large: a page that logs 10,000 lines is not held to a few in each round.
+
+**In total, for all processes.** The constellation's readers are one for all processes, so their
+bounds are what all of them together can have waiting there. The window's bound is for each
+process; its large messages, of 2 MiB and more, share 64 MiB besides (`UNTAKEN_BYTES_OF_ALL`), in
+the order in which they asked, and one larger than that waits alone. The marker behind such a
+message gives the room back when the window takes it or drops it. Only the window gives it back,
+and the window never waits for a gate.
+
+**Late through this wait is not counted.** While a gate waits, what the process sent meanwhile
+stays in the channel, and its page may be closed or left before it is read. After a wait of 1 s or
+more, a refusal about a window that the process held a page of is not counted towards ending the
+process, for `RELEASED_GRACE` (10 s). The message is still not passed on.
+
+Neither bound is one message: the constellation writes into the same queue without passing the gate, so a
+page's title that waits in the channel could come after the end of its load. A process that says
+more than the bound while the window is busy can still be overtaken so. A constellation reader that
+holds one message also lags the script: in tests under load, going back 21 entries was then refused
+as too far (the tests of trimmed history entries failed in 20 of 20 runs; with 16 in 8 of 20,
+with no bound in 7 of 20, so those tests are not steady under load either way, #1619). The tests of
+discarded entries failed in 20 of 20 runs with one message, in 4 with 16, in 3 with 64 and in 1
+with no bound; whether 16 is a little worse than no bound there is not settled by 20 runs.
+
+For each process there then waits, on these paths, at most the window's bound (and one message over it) in the window's queue and
+at most 16 in each of the constellation's readers, plus the ones in the gates' hands. A gate has
+read its message when it waits, so what the gates hold grows with the number of processes and has
+no bound but the size of a single message.
+The readers above are shared: a process that floods one can slow the others' messages, and they
+go on as the reader does. The constellation never sends into its own channels, and neither reader
+waits for a content process.
+
+**Nothing on the router's thread may send into these four channels of the constellation:** the
+send waits, and the thread is shared by all processes. A process's sender into one of them ends in
+a gate with a thread of its own, not in `admit_relay`.
+
+**Not covered yet** (#719 stays open):
+
+- a total for the window's messages under 2 MiB (up to 4 MiB for each process), and for what the
+  gates hold in their hands;
+- client storage and cache storage: the constellation sends into the same channels and must not
+  wait behind a process;
+- painting's queues;
+- the service worker managers' channels to the constellation;
+- the constellation's queue of redirected page loads (`redirect_receiver`, #941), which has no
+  bound;
+- the size of a single message;
+- what stays in the sockets: the kernel holds hundreds of small messages, and a message that
+  carries shared memory is small. Their regions are the first process's only when it reads them;
+- what the first process has sent towards a child (request bodies, #1530).
+
+**Test:** `preck/broker/tests/waiting_memory.rs`: a sender into a gate whose reader takes nothing
+gets at most a few messages of 1 MiB of data ahead (before, all 512 did), and with shared memory
+at most a few regions are mapped in the first process; all messages arrive once the reader goes
+on. For the window, through `admit_with`: at most 8 of 1 MiB with a window that reads nothing; 10,000 console lines reach a window that
+rounds every 16 ms within 5 s; at most about 32 pictures of 1 byte wait; measuring a message with shared memory takes no
+descriptor (`measure_descriptors.rs`); what is read late after a long wait is not counted; a document
+announced first is read first; and the gate goes on when the queue is dropped. Messages of 8 MiB, as data and as shared memory, wait for the
+constellation by their bytes, and four processes with messages of 24 MiB have two waiting for the
+window. These tests run on Linux only.

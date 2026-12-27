@@ -831,8 +831,11 @@ impl ImageCacheStore {
 
     fn fetch_more_image_keys(&mut self) {
         self.key_cache.cache = KeyCacheState::PendingBatch;
-        self.paint_api
-            .generate_image_key_async(self.webview_id, self.pipeline_id);
+        self.paint_api.generate_image_key_async(
+            self.webview_id,
+            self.pipeline_id,
+            self.key_cache.images_pending_keys.len(),
+        );
     }
 
     /// Insert received keys into the cache and complete the loading of images.
@@ -855,9 +858,7 @@ impl ImageCacheStore {
                 }
                 // It is important to fetch new image keys as we might have missed previous returns.
                 if !self.key_cache.images_pending_keys.is_empty() {
-                    self.paint_api
-                        .generate_image_key_async(self.webview_id, self.pipeline_id);
-                    self.key_cache.cache = KeyCacheState::PendingBatch
+                    self.fetch_more_image_keys();
                 }
             },
             KeyCacheState::PendingBatch | KeyCacheState::Ready(_) => {
@@ -1166,6 +1167,11 @@ impl ImageCache for ImageCacheImpl {
     #[cfg(feature = "test-util")]
     fn number_of_rasterize_tasks(&self) -> usize {
         self.store.lock().number_of_rasterize_tasks()
+    }
+
+    #[cfg(feature = "test-util")]
+    fn number_of_images_waiting_for_keys(&self) -> usize {
+        self.store.lock().key_cache.images_pending_keys.len()
     }
 
     fn get_image_key(&self) -> Option<WebRenderImageKey> {

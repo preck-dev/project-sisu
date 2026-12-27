@@ -13,5 +13,8 @@ mod scenario;
 
 #[test]
 fn test_links_that_a_new_tab_cannot_have() {
-    scenario::links_that_a_new_tab_cannot_have(common::ServoTest::new());
+    scenario::links_that_a_new_tab_cannot_have(
+        common::ServoTest::new(),
+        std::time::Duration::from_secs(16),
+    );
 }

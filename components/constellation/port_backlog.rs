@@ -76,6 +76,10 @@ impl PortBacklog {
         self.tasks = kept;
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.tasks.is_empty()
+    }
+
     /// The messages, for the global that takes the port. They are no longer counted.
     pub(crate) fn into_tasks(self) -> VecDeque<PortMessageTask> {
         self.tasks

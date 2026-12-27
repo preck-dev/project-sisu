@@ -20,9 +20,12 @@ use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessIdOfThread};
 
-/// `ProcessHandleInformation`, `ObjectNameInformation` and `ObjectTypesInformation`.
+/// `ProcessHandleInformation`, `ObjectBasicInformation`, `ObjectNameInformation`,
+/// `ObjectTypeInformation` and `ObjectTypesInformation`.
 const THE_HANDLES_OF_A_PROCESS: u32 = 51;
+const THE_BASICS_OF_A_HANDLE: u32 = 0;
 const THE_NAME_OF_AN_OBJECT: u32 = 1;
+const THE_TYPE_OF_AN_OBJECT: u32 = 2;
 const EVERY_TYPE_OF_OBJECT: u32 = 3;
 
 /// `FilePipeLocalInformation`, whose answer of ten words holds the state of the pipe and which
@@ -194,6 +197,39 @@ fn types(query: QueryObject) -> io::Result<Vec<(u32, String)>> {
         }
         Ok(found)
     }
+}
+
+/// The type of the object of `handle`, a handle of this process, and the access that the
+/// handle has.
+fn type_and_access_of(handle: RawHandle, query: QueryObject) -> io::Result<(String, u32)> {
+    // `PUBLIC_OBJECT_BASIC_INFORMATION`: 14 words of 32 bits, of which the second is the
+    // access. Windows answers only a buffer of just that size.
+    let mut basics = [0u32; 14];
+    // SAFETY: `basics` is writable and of the size that is given.
+    #[allow(unsafe_code)]
+    let status = unsafe {
+        query(
+            handle,
+            THE_BASICS_OF_A_HANDLE,
+            basics.as_mut_ptr().cast(),
+            mem::size_of_val(&basics) as u32,
+            ptr::null_mut(),
+        )
+    };
+    if status < 0 {
+        return Err(io::Error::other(format!("status {status:#x}")));
+    }
+    let answer = ask(|buffer, size, needed| {
+        // SAFETY: `buffer` is writable for `size` bytes.
+        #[allow(unsafe_code)]
+        unsafe {
+            query(handle, THE_TYPE_OF_AN_OBJECT, buffer, size, needed)
+        }
+    })?;
+    // SAFETY: the answer begins with a `UNICODE_STRING`, the name of the type.
+    #[allow(unsafe_code)]
+    let kind = unsafe { (*answer.as_ptr().cast::<Text>()).read() };
+    Ok((kind, basics[1]))
 }
 
 /// The name of the object of `handle`, a handle of this process, and, where it `is_a_file`,
@@ -413,6 +449,12 @@ fn held(process: RawHandle, pid: u32, first: Option<RawHandle>) -> io::Result<Ve
         },
     };
 
+    let questions = Questions {
+        object: query_object,
+        file: query_file,
+        section: query_section,
+        same_object,
+    };
     let mut held = Vec::new();
     for entry in entries(process, query_process)? {
         let copy = match copy_if_still_listed(
@@ -424,6 +466,32 @@ fn held(process: RawHandle, pid: u32, first: Option<RawHandle>) -> io::Result<Ve
             Listed::NotToBeCopied => None,
             Listed::Closed => continue,
         };
+        held.push(held_of(entry, copy, pid, &own, &types, &questions)?);
+    }
+    Ok(held)
+}
+
+/// What [`held_of`] asks Windows with.
+struct Questions {
+    object: QueryObject,
+    file: QueryFile,
+    section: QuerySection,
+    same_object: CompareObjects,
+}
+
+/// What there is to say of one handle. Where there is a `copy`, all of it is read from the
+/// copy, and nothing from the `entry` of the list: the process can have closed the handle after
+/// the list was made and have the same number for another object now, so that the entry and
+/// the copy are of two objects (issue #1718). Without a copy there is only what the entry says.
+fn held_of(
+    entry: Entry,
+    copy: Option<OwnedHandle>,
+    pid: u32,
+    own: &[usize],
+    types: &[(u32, String)],
+    questions: &Questions,
+) -> io::Result<Held> {
+    let Some(copy) = copy else {
         let kind = types
             .iter()
             .find(|(index, _)| *index == entry.type_index)
@@ -431,56 +499,67 @@ fn held(process: RawHandle, pid: u32, first: Option<RawHandle>) -> io::Result<Ve
                 || format!("(type {})", entry.type_index),
                 |(_, name)| name.clone(),
             );
-        let mut shared_with = Vec::new();
-        let mut pipe_end = None;
-        let mut memory_only = None;
-        let name = if let Some(copy) = copy {
-            // A number of the list that the copy has now was closed since the list was made.
-            for &mine in &own {
-                // SAFETY: the call compares two handles; a number that is no handle any more
-                // gives "not the same".
-                #[allow(unsafe_code)]
-                let same = mine != copy.as_raw_handle() as usize &&
-                    unsafe { same_object(mine as RawHandle, copy.as_raw_handle()) } != 0;
-                if same {
-                    shared_with.push(mine);
-                }
-            }
-            if kind == "Section" {
-                memory_only = is_memory_only(copy.as_raw_handle(), query_section);
-            }
-            if kind == "Thread" {
-                // SAFETY: the handle is that of a thread.
-                #[allow(unsafe_code)]
-                let of = unsafe { GetProcessIdOfThread(copy.as_raw_handle()) };
-                if of == pid {
-                    "of its own".to_owned()
-                } else {
-                    "of another process".to_owned()
-                }
-            } else {
-                let (name, end) = name_of(copy, kind == "File", query_object, query_file);
-                pipe_end = end;
-                name
-            }
-        } else {
-            "(cannot be copied)".to_owned()
-        };
-        held.push(Held {
+        return Ok(Held {
             kind,
-            name,
+            name: "(cannot be copied)".to_owned(),
             access: entry.access,
-            shared_with,
-            pipe_end,
-            memory_only,
+            shared_with: Vec::new(),
+            pipe_end: None,
+            memory_only: None,
         });
+    };
+    let (kind, access) = type_and_access_of(copy.as_raw_handle(), questions.object)?;
+    let mut shared_with = Vec::new();
+    let mut pipe_end = None;
+    let mut memory_only = None;
+    // A number of the list that the copy has now was closed since the list was made.
+    for &mine in own {
+        // SAFETY: the call compares two handles; a number that is no handle any more gives
+        // "not the same".
+        #[allow(unsafe_code)]
+        let same = mine != copy.as_raw_handle() as usize &&
+            unsafe { (questions.same_object)(mine as RawHandle, copy.as_raw_handle()) } != 0;
+        if same {
+            shared_with.push(mine);
+        }
     }
-    Ok(held)
+    if kind == "Section" {
+        memory_only = is_memory_only(copy.as_raw_handle(), questions.section);
+    }
+    let name = if kind == "Thread" {
+        // SAFETY: the handle is that of a thread.
+        #[allow(unsafe_code)]
+        let of = unsafe { GetProcessIdOfThread(copy.as_raw_handle()) };
+        if of == pid {
+            "of its own".to_owned()
+        } else {
+            "of another process".to_owned()
+        }
+    } else {
+        let (name, end) = name_of(copy, kind == "File", questions.object, questions.file);
+        pipe_end = end;
+        name
+    };
+    Ok(Held {
+        kind,
+        name,
+        access,
+        shared_with,
+        pipe_end,
+        memory_only,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, Listed, copy_if_still_listed};
+    use std::fs::File;
+    use std::mem;
+    use std::os::windows::io::OwnedHandle;
+
+    use super::{
+        CompareObjects, Entry, Listed, QueryFile, QueryObject, QuerySection, Questions,
+        copy_if_still_listed, held_of, of_a_library, types,
+    };
 
     fn entry(value: usize, type_index: u32, access: u32) -> Entry {
         Entry {
@@ -533,5 +612,49 @@ mod tests {
         ));
         assert!(matches!(outcome(&[false, true], &now), Listed::Copied(())));
         assert!(matches!(outcome(&[true], &[]), Listed::Copied(())));
+    }
+
+    #[test]
+    fn a_copy_of_another_object_than_the_entry_is_described_by_itself() {
+        // SAFETY: the four functions have these signatures.
+        #[allow(unsafe_code)]
+        let questions = unsafe {
+            Questions {
+                object: mem::transmute::<unsafe extern "system" fn() -> isize, QueryObject>(
+                    of_a_library("ntdll.dll\0", c"NtQueryObject"),
+                ),
+                file: mem::transmute::<unsafe extern "system" fn() -> isize, QueryFile>(
+                    of_a_library("ntdll.dll\0", c"NtQueryInformationFile"),
+                ),
+                section: mem::transmute::<unsafe extern "system" fn() -> isize, QuerySection>(
+                    of_a_library("ntdll.dll\0", c"NtQuerySection"),
+                ),
+                same_object: mem::transmute::<unsafe extern "system" fn() -> isize, CompareObjects>(
+                    of_a_library("kernelbase.dll\0", c"CompareObjectHandles"),
+                ),
+            }
+        };
+        let types = types(questions.object).expect("the types of objects");
+        let (packet, _) = types
+            .iter()
+            .find(|(_, name)| name == "WaitCompletionPacket")
+            .expect("a type of Windows");
+        // The list said that the number was a packet's; by the time of the copy it was that
+        // of a file, this program, opened to be read.
+        let listed = entry(8, *packet, 0xf0001);
+        let program = std::env::current_exe().expect("this program");
+        let file = OwnedHandle::from(File::open(&program).expect("this program opens"));
+
+        let held = held_of(listed, Some(file), 0, &[], &types, &questions).expect("a handle");
+        let file_name = program.file_name().expect("a name").to_string_lossy();
+        assert_eq!(held.kind, "File");
+        assert_eq!(held.access, 0x12_0089);
+        assert!(held.name.ends_with(&*file_name), "{}", held.name);
+
+        // With no copy there is only the entry.
+        let held = held_of(listed, None, 0, &[], &types, &questions).expect("a handle");
+        assert_eq!(held.kind, "WaitCompletionPacket");
+        assert_eq!(held.access, 0xf0001);
+        assert_eq!(held.name, "(cannot be copied)");
     }
 }

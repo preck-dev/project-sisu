@@ -164,6 +164,7 @@ surfman = { workspace = true, features = ["sm-x11"] }
 winit = { workspace = true }
 
 [target.'cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "macos"))'.dependencies]
+psm = { workspace = true }
 signal-hook-registry = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]

@@ -487,6 +487,11 @@ fn jsval_to_webdriver_inner(
     }
 }
 
+/// The most arrays and objects inside one another in the result of a script. The result goes to
+/// the first process in a message, and a message is read only up to a depth (#1482): each array or
+/// object is two levels of it.
+const MOST_CLONED_INSIDE_ONE_ANOTHER: usize = 100;
+
 /// <https://w3c.github.io/webdriver/#dfn-clone-an-object>
 fn clone_an_object(
     cx: &mut CurrentRealm,
@@ -500,6 +505,11 @@ fn clone_an_object(
         .iter()
         .any(|seen_value| seen_value.get().asBits_ == val.get().asBits_)
     {
+        return Err(JavaScriptEvaluationError::SerializationError(
+            JavaScriptEvaluationResultSerializationError::OtherJavaScriptError,
+        ));
+    }
+    if seen.len() >= MOST_CLONED_INSIDE_ONE_ANOTHER {
         return Err(JavaScriptEvaluationError::SerializationError(
             JavaScriptEvaluationResultSerializationError::OtherJavaScriptError,
         ));

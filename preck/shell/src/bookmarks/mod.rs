@@ -34,7 +34,7 @@ pub fn write_changes(page: &mut page::Page, store: Option<&store::Store>) -> std
         return Ok(());
     }
     match store {
-        Some(store) => store.write(&page.bookmarks),
+        Some(store) => store.write(&page.bookmarks.borrow()),
         None => Ok(()),
     }
 }

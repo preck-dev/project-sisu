@@ -213,7 +213,7 @@ fn pipeline(
             "it named {pipeline:?} of {webview:?}, a page that the first process did not put in it"
         ),
     )
-    .asked_by_a_page_if(record.has_gone(pipeline)))
+    .asked_by_a_page_if(record.has_gone_from(pipeline, webview)))
 }
 
 /// That the scroll node which a message names is one of the page that it names. Painting moves
@@ -251,7 +251,7 @@ fn numbered_pipeline(
             "it named the pipeline {namespace}:{index} of {webview:?}, a page that the first process did not put in it"
         ),
     )
-    .asked_by_a_page_if(record.has_gone_numbered(namespace, index)))
+    .asked_by_a_page_if(record.has_gone_numbered_from(namespace, index, webview)))
 }
 
 fn painter(
@@ -438,7 +438,7 @@ fn check_what_it_names(record: &ProcessRecord, message: &PaintMessage) -> Result
             pipeline_id,
             ..
         } => pipeline(record, "UpdateEpoch", *webview_id, *pipeline_id),
-        PaintMessage::GenerateImageKeysForPipeline(view, named) => {
+        PaintMessage::GenerateImageKeysForPipeline(view, named, _) => {
             pipeline(record, "GenerateImageKeysForPipeline", *view, *named)
         },
         PaintMessage::DelayNewFrameForCanvas(view, named, _, keys) => {
@@ -563,8 +563,8 @@ const DISPLAY_LIST_WAIT: Duration = Duration::from_secs(5);
 /// time: display lists ([`PaintMessage::SendDisplayList`], two channels each) and requests for
 /// image keys (one each). A waiting list holds two descriptors of the first process, and a
 /// waiting request for a key three, because its sender is already replaced (`interpose`). The
-/// message at the head may wait for [`DISPLAY_LIST_WAIT`] twice,
-/// or, unfinished, as long as the process lives.
+/// message at the head may wait for [`DISPLAY_LIST_WAIT`] twice. That holds for an unfinished one
+/// on Windows; elsewhere it waits as long as the process lives.
 ///
 /// The bound is far above what a process that keeps to the rules has waiting: it sends a list for
 /// each of its documents that changed, one after the other, and may be well ahead of the thread.
@@ -600,51 +600,62 @@ pub(crate) fn gate(
     let (hold, held) = unbounded::<HeldDescriptors>();
     // Counted up by the router thread, down by the process's own.
     let waiting = Arc::new(AtomicUsize::new(0));
-    let group = record.router_group();
+    let writer = record.unreadable_report();
     let api = {
         let record = Arc::clone(record);
         let waiting = Arc::clone(&waiting);
-        CrossProcessPaintApi::new_checked(queue, waker.clone_box(), group, move |message| {
-            let message = match message {
-                Ok(message) => message,
-                Err(error) => {
-                    // As a gate does (`gate.rs`): the process that sent it is at fault.
-                    record.refuse(CHANNEL, "(unreadable)", error.to_string());
+        let watch = move || writer.end_at_panic();
+        CrossProcessPaintApi::new_checked(
+            queue,
+            waker.clone_box(),
+            writer.group(),
+            watch,
+            move |message| {
+                // As in `gate.rs` (#1334).
+                if record.broke_the_rules() {
                     return None;
-                },
-            };
-            if carries_channels(&message) &&
-                waiting.load(Ordering::Relaxed) >= MOST_WAITING_WITH_CHANNELS
-            {
-                // Dropping the message closes its channels.
-                record.refuse_asked(
+                }
+                let message = match message {
+                    Ok(message) => message,
+                    Err(error) => {
+                        // As a gate does (`gate.rs`): the process that sent it is at fault.
+                        record.refuse(CHANNEL, "(unreadable)", error.to_string());
+                        return None;
+                    },
+                };
+                if carries_channels(&message) &&
+                    waiting.load(Ordering::Relaxed) >= MOST_WAITING_WITH_CHANNELS
+                {
+                    // Dropping the message closes its channels.
+                    record.refuse_asked(
                     CHANNEL,
                     variant_name(&message),
                     format!(
                         "{MOST_WAITING_WITH_CHANNELS} of its messages that carry a channel wait already"
                     ),
                 );
-                return None;
-            }
-            let message = rule(&record, message)?;
-            if matches!(message, PaintMessage::SendDisplayList { .. }) {
-                match record
-                    .answers()
-                    .hold_descriptors(DESCRIPTORS_OF_A_DISPLAY_LIST)
-                {
-                    // The thread has gone only if painting has.
-                    Ok(descriptors) => drop(hold.send(descriptors)),
-                    Err(reason) => {
-                        record.refuse_asked(CHANNEL, variant_name(&message), reason);
-                        return None;
-                    },
+                    return None;
                 }
-            }
-            if carries_channels(&message) {
-                waiting.fetch_add(1, Ordering::Relaxed);
-            }
-            Some(message)
-        })
+                let message = rule(&record, message)?;
+                if matches!(message, PaintMessage::SendDisplayList { .. }) {
+                    match record
+                        .answers()
+                        .hold_descriptors(DESCRIPTORS_OF_A_DISPLAY_LIST)
+                    {
+                        // The thread has gone only if painting has.
+                        Ok(descriptors) => drop(hold.send(descriptors)),
+                        Err(reason) => {
+                            record.refuse_asked(CHANNEL, variant_name(&message), reason);
+                            return None;
+                        },
+                    }
+                }
+                if carries_channels(&message) {
+                    waiting.fetch_add(1, Ordering::Relaxed);
+                }
+                Some(message)
+            },
+        )
     };
     let api = match api {
         Ok(api) => api,
@@ -699,11 +710,36 @@ fn serve(
         let Some(message) = message else {
             continue;
         };
+        // What waited in the queue is dropped once the process is to be ended (#1334), also if
+        // the decision fell while its data was read, or because of it.
+        // What the rule has taken off the record still goes (as `gives_back` in `gate.rs`).
+        let message = if record.broke_the_rules() {
+            let Some(message) = only_what_is_given_back(message) else {
+                continue;
+            };
+            message
+        } else {
+            message
+        };
         if painting.send(Ok(message)).is_err() {
             // Painting has gone: the first process is shutting down.
             break;
         }
         waker.wake();
+    }
+}
+
+/// What of `message` gives something back: the deletion of fonts and of images, which the rule
+/// has taken off the record. Nothing that adds or changes goes with it: what it changes may have
+/// been dropped, and WebRender panics at an update of an image that it does not have.
+fn only_what_is_given_back(message: PaintMessage) -> Option<PaintMessage> {
+    match message {
+        PaintMessage::RemoveFonts(..) => Some(message),
+        PaintMessage::UpdateImages(painter, mut updates) => {
+            updates.retain(|update| matches!(update, ImageUpdate::DeleteImage(_)));
+            (!updates.is_empty()).then_some(PaintMessage::UpdateImages(painter, updates))
+        },
+        _ => None,
     }
 }
 
@@ -744,6 +780,7 @@ fn with_its_data(
     if let Err(refused) = numbered_pipeline(record, "SendDisplayList", webview_id, named.0, named.1)
     {
         record.turn_away(CHANNEL, &refused);
+        display_list_data_receiver.discard_within(DISPLAY_LIST_WAIT);
         return None;
     }
     let display_list_data = display_list_data_receiver

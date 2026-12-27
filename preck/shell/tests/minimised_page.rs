@@ -20,6 +20,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "support/processes.rs"]
+mod processes;
+
 use dpi::PhysicalSize;
 use preck_shell::engine::Engine;
 use servo::{WakeLockDelegate, WakeLockType};
@@ -152,6 +155,8 @@ fn say(engine: &Engine) -> String {
 
 #[test]
 fn a_page_in_a_minimised_window_is_hidden_and_keeps_its_size() {
+    processes::as_asked();
+
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port on the loopback address");
     let port = listener.local_addr().unwrap().port();
     thread::spawn(move || serve(listener));

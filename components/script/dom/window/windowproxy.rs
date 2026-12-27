@@ -16,8 +16,11 @@ use itertools::Either;
 use js::JSCLASS_IS_GLOBAL;
 use js::context::JSContext;
 #[cfg(not(feature = "spidermonkey"))]
+use js::dom::interface::{Context, JsObject, JsResult, JsString, native_call};
+#[cfg(not(feature = "spidermonkey"))]
 use js::dom::{
-    MaybeUnreflectedDom, new_window_proxy_object, set_window_proxy_target, window_proxy_object,
+    MaybeUnreflectedDom, new_window_proxy_object, set_window_child_hook,
+    set_window_named_child_hook, set_window_proxy_target, window_proxy_object,
 };
 #[cfg(feature = "spidermonkey")]
 use js::gc::{HandleId, HandleObject, HandleValue, MutableHandleObject};
@@ -59,7 +62,6 @@ use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::DissimilarOriginWindowBinding::{
     self, DissimilarOriginWindowMethods,
 };
-#[cfg(feature = "spidermonkey")]
 use script_bindings::codegen::GenericBindings::HTMLIFrameElementBinding::HTMLIFrameElementMethods;
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 #[cfg(feature = "spidermonkey")]
@@ -101,9 +103,7 @@ use crate::browsing_context::{
     InitialBrowsingContextDetails, create_a_new_auxiliary_browsing_context_and_document,
     create_a_new_top_level_browsing_context_and_document,
 };
-use crate::dom::bindings::conversions::ToJSValConvertible;
-#[cfg(feature = "spidermonkey")]
-use crate::dom::bindings::conversions::root_from_handleobject;
+use crate::dom::bindings::conversions::{ToJSValConvertible, root_from_handleobject};
 use crate::dom::bindings::error::{Error, Fallible};
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::reflector::DomGlobal;
@@ -132,6 +132,91 @@ pub(crate) enum WindowOpenType {
     ExistingOrNone,
     NewAndUnrestricted,
     NewWithNoOpener,
+}
+
+/// The child frame of `window_proxy`'s window at `index`, if this thread has a `WindowProxy` for it. The page of
+/// that window may be in another script thread.
+fn child_window_proxy_at_index(
+    window_proxy: &WindowProxy,
+    index: u32,
+) -> Option<DomRoot<WindowProxy>> {
+    let browsing_context_id = if let Some(document) = window_proxy.document() {
+        document
+            .iframes()
+            .document_tree_browsing_context_ids()
+            .nth(index as usize)?
+    } else {
+        let parent_browsing_context_id = window_proxy.browsing_context_id();
+        let (result_sender, result_receiver) = generic_channel::channel().unwrap();
+        // Sent as the page that asks, as in `DissimilarOriginWindow::Length`.
+        let incumbent = GlobalScope::incumbent()?;
+        let _ = incumbent.script_to_constellation_chan().send(
+            ScriptToConstellationMessage::GetChildBrowsingContextId(
+                parent_browsing_context_id,
+                index as usize,
+                result_sender,
+            ),
+        );
+        result_receiver.recv().ok().flatten()?
+    };
+    ScriptThread::window_proxies().find_window_proxy(browsing_context_id)
+}
+
+/// The child frame of the window `global` at `index`, for `window[index]` on Boa: what
+/// `window_proxy_for_child_navigable_at_index` answers on SpiderMonkey.
+#[cfg(not(feature = "spidermonkey"))]
+fn child_window_at_index(
+    context: &mut Context,
+    global: &JsObject,
+    index: u32,
+) -> JsResult<Option<*mut js::jsapi::JSObject>> {
+    native_call(context, |cx| {
+        rooted!(&in(cx) let global = js::interop::object_to_pointer(cx, global));
+        let child = if let Ok(window) = root_from_handleobject::<Window>(cx, global.handle()) {
+            let id = window
+                .Document()
+                .iframes()
+                .document_tree_browsing_context_ids()
+                .nth(index as usize)?;
+            ScriptThread::window_proxies().find_window_proxy(id)?
+        } else {
+            let window =
+                root_from_handleobject::<DissimilarOriginWindow>(cx, global.handle()).ok()?;
+            child_window_proxy_at_index(&window.window_proxy(), index)?
+        };
+        Some(child.reflector().get_jsobject().get())
+    })
+}
+
+/// The child frame of the window `global` that a window of another origin finds by `name`: the first one with
+/// that target name, if its document is of `global`'s own origin (HTML's "document-tree child navigable target name
+/// property set"). A frame of another script thread is of another site, and is never found.
+#[cfg(not(feature = "spidermonkey"))]
+fn child_window_by_name(
+    context: &mut Context,
+    global: &JsObject,
+    name: &JsString,
+) -> JsResult<Option<*mut js::jsapi::JSObject>> {
+    native_call(context, |cx| {
+        rooted!(&in(cx) let global = js::interop::object_to_pointer(cx, global));
+        let window = root_from_handleobject::<Window>(cx, global.handle()).ok()?;
+        let name = DOMString::from(name.to_std_string().ok()?);
+        if name.is_empty() {
+            return None;
+        }
+        let document = window.Document();
+        // A document-tree child only: a window of another origin is not to learn the names in
+        // shadow trees.
+        let child = document
+            .iframes()
+            .document_tree_iframes()
+            .filter_map(|iframe| iframe.GetContentWindow())
+            .find(|child| child.get_name() == name)?;
+        if !child.document()?.origin().same_origin(&document.origin()) {
+            return None;
+        }
+        Some(child.reflector().get_jsobject().get())
+    })
 }
 
 #[dom_struct]
@@ -386,6 +471,9 @@ impl WindowProxy {
             0
         );
 
+        set_window_child_hook(child_window_at_index);
+        set_window_named_child_hook(child_window_by_name);
+
         let mut realm = AutoRealm::new_from_handle(cx, window_jsobject);
         let cx = &mut realm;
 
@@ -485,9 +573,9 @@ impl WindowProxy {
     }
 
     /// A `WindowProxy` for a browsing context of another script thread: the window of the browsing context is a
-    /// `DissimilarOriginWindow`, and the object is an empty one that points at its global, so that nothing can be
-    /// read from it (decision D5 of `docs/design/boa-swap/milestone-5.md`). What a page of another origin may read
-    /// of it is milestone 6e's.
+    /// `DissimilarOriginWindow`, and the object is a window proxy that points at its global and that no realm
+    /// reaches, so that nothing can be read from it (decision D5 of `docs/design/boa-swap/milestone-5.md`). What a
+    /// page of another origin may read of it is milestone 6e's.
     #[cfg(not(feature = "spidermonkey"))]
     #[expect(unsafe_code)]
     pub(crate) fn new_dissimilar_origin(
@@ -2428,24 +2516,7 @@ impl WindowOrDissimilarOriginWindow {
         &self,
         index: u32,
     ) -> Option<DomRoot<WindowProxy>> {
-        let window_proxy = self.window_proxy();
-        let browsing_context_id = if let Some(document) = window_proxy.document() {
-            document.iframes().at_insertion_index(index as usize)?
-        } else {
-            let parent_browsing_context_id = window_proxy.browsing_context_id();
-            let (result_sender, result_receiver) = generic_channel::channel().unwrap();
-            // Sent as the page that asks, as in `DissimilarOriginWindow::Length`.
-            let incumbent = GlobalScope::incumbent()?;
-            let _ = incumbent.script_to_constellation_chan().send(
-                ScriptToConstellationMessage::GetChildBrowsingContextId(
-                    parent_browsing_context_id,
-                    index as usize,
-                    result_sender,
-                ),
-            );
-            result_receiver.recv().ok().flatten()?
-        };
-        ScriptThread::window_proxies().find_window_proxy(browsing_context_id)
+        child_window_proxy_at_index(&self.window_proxy(), index)
     }
 
     /// <https://html.spec.whatwg.org/multipage/#document-tree-child-navigable-target-name-property-set>
@@ -2485,7 +2556,7 @@ impl WindowOrDissimilarOriginWindow {
         window
             .Document()
             .iframes()
-            .iter()
+            .document_tree_iframes()
             .filter_map(|iframe| iframe.GetContentWindow())
             .find(|window_proxy| window_proxy.get_name() == name)
     }

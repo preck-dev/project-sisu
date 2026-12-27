@@ -29,7 +29,7 @@ pub mod sound;
 
 pub use crate::protocol::{Event, FromMedia, TimeRanges, ToMedia, TypeTable};
 pub use crate::proxy::{Channels, RemoteBackend, Starter, Timeouts};
-pub use crate::request::{MediaChannels, MediaProcessRequest};
+pub use crate::request::{MediaChannels, MediaProcessRequest, Page};
 pub use crate::rules::Refusals;
 pub use crate::server::serve;
 

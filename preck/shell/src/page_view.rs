@@ -21,6 +21,8 @@ use iced::{Color, Element, Event, Length, Point, Rectangle, Size, mouse, touch, 
 
 use crate::drawing::{self, Draws};
 use crate::look;
+#[cfg(windows)]
+use crate::shared_picture::Picture;
 
 /// What happened over the page. Points are in logical pixels from the page's top left corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +89,8 @@ fn on_pixels(bounds: Rectangle, scale: f32) -> Rectangle {
 /// The page, as a widget.
 pub struct PageView<'a, Message> {
     frame: Option<&'a Handle>,
+    #[cfg(windows)]
+    shared: Option<std::sync::Arc<Picture>>,
     scale: f32,
     on_event: Box<dyn Fn(PageEvent) -> Message + 'a>,
     input: Option<InputField>,
@@ -103,11 +107,21 @@ impl<'a, Message> PageView<'a, Message> {
     ) -> Self {
         PageView {
             frame,
+            #[cfg(windows)]
+            shared: None,
             scale,
             on_event: Box::new(on_event),
             input: None,
             sign: None,
         }
+    }
+
+    /// The picture on the graphics card, where the engine shares it (issue #1225). It is
+    /// drawn under `frame`, which is there only until the shared one has been drawn once.
+    #[cfg(windows)]
+    pub fn shared(mut self, shared: Option<std::sync::Arc<Picture>>) -> Self {
+        self.shared = shared;
+        self
     }
 
     /// The sign to draw, while scrolling with the middle button.
@@ -183,6 +197,11 @@ where
                 Color::from_rgb8(red, green, blue)
             },
         );
+
+        #[cfg(windows)]
+        if let Some(shared) = &self.shared {
+            renderer.draw_shared(bounds, shared.clone());
+        }
 
         if let Some(frame) = self.frame {
             // The software renderer cuts the picture's corner down to a whole pixel, and a

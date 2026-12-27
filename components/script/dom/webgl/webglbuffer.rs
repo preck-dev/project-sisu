@@ -9,7 +9,6 @@ use std::rc::Rc;
 use dom_struct::dom_struct;
 use js::context::JSContext;
 use script_bindings::reflector::{DomObject, reflect_weak_referenceable_dom_object};
-use script_bindings::weakref::WeakRef;
 use servo_base::generic_channel::GenericSharedMemory;
 use servo_canvas_traits::webgl::{
     WebGLBufferId, WebGLCommand, WebGLError, WebGLResult, webgl_channel,
@@ -20,6 +19,7 @@ use crate::dom::bindings::codegen::Bindings::WebGLRenderingContextBinding::WebGL
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::webgl::webglobject::WebGLObject;
+use crate::dom::webgl::webglobjectsender::WebGLObjectSender;
 use crate::dom::webgl::webglrenderingcontext::{Operation, WebGLRenderingContext};
 use crate::script_bindings::inheritance::Castable;
 
@@ -28,13 +28,17 @@ fn target_is_copy_buffer(target: u32) -> bool {
         target == WebGL2RenderingContextConstants::COPY_WRITE_BUFFER
 }
 
-#[derive(JSTraceable, MallocSizeOf)]
-struct DroppableWebGLBuffer {
-    #[no_trace]
+/// The part of a [`WebGLBuffer`] that is needed to delete it.
+///
+/// The vertex arrays that point at the buffer share it. The collector may free them and the buffer
+/// in any order, and each has to count down.
+#[derive(MallocSizeOf)]
+pub(crate) struct DroppableWebGLBuffer {
     id: WebGLBufferId,
     marked_for_deletion: Cell<bool>,
     attached_counter: Cell<u32>,
-    context: WeakRef<WebGLRenderingContext>,
+    #[ignore_malloc_size_of = "Shared by the objects of the context"]
+    sender: Rc<WebGLObjectSender>,
 }
 
 impl DroppableWebGLBuffer {
@@ -42,13 +46,13 @@ impl DroppableWebGLBuffer {
         id: WebGLBufferId,
         marked_for_deletion: Cell<bool>,
         attached_counter: Cell<u32>,
-        context: WeakRef<WebGLRenderingContext>,
+        sender: Rc<WebGLObjectSender>,
     ) -> Self {
         Self {
             id,
             marked_for_deletion,
             attached_counter,
-            context,
+            sender,
         }
     }
 }
@@ -84,12 +88,18 @@ impl DroppableWebGLBuffer {
 
     pub(crate) fn delete(&self, operation_fallibility: Operation) {
         assert!(self.is_deleted());
-        if let Some(context) = self.context.root() {
-            let cmd = WebGLCommand::DeleteBuffer(self.id);
-            match operation_fallibility {
-                Operation::Fallible => context.send_command_ignored(cmd),
-                Operation::Infallible => context.send_command(cmd),
-            }
+        self.sender
+            .send(WebGLCommand::DeleteBuffer(self.id), operation_fallibility);
+    }
+
+    pub(crate) fn decrement_attached_counter(&self, operation_fallibility: Operation) {
+        self.set_attached_counter(
+            self.get_attached_counter()
+                .checked_sub(1)
+                .expect("refcount underflowed"),
+        );
+        if self.is_deleted() {
+            self.delete(operation_fallibility);
         }
     }
 
@@ -118,7 +128,9 @@ pub(crate) struct WebGLBuffer {
     capacity: Cell<usize>,
     /// <https://www.khronos.org/registry/OpenGL-Refpages/es2.0/xhtml/glGetBufferParameteriv.xml>
     usage: Cell<u32>,
-    droppable: DroppableWebGLBuffer,
+    #[no_trace]
+    #[conditional_malloc_size_of]
+    droppable: Rc<DroppableWebGLBuffer>,
 }
 
 impl WebGLBuffer {
@@ -128,12 +140,12 @@ impl WebGLBuffer {
             target: Default::default(),
             capacity: Default::default(),
             usage: Cell::new(WebGLRenderingContextConstants::STATIC_DRAW),
-            droppable: DroppableWebGLBuffer::new(
+            droppable: Rc::new(DroppableWebGLBuffer::new(
                 id,
                 Default::default(),
                 Default::default(),
-                WeakRef::new(context),
-            ),
+                context.object_sender(),
+            )),
         }
     }
 
@@ -143,9 +155,9 @@ impl WebGLBuffer {
     ) -> Option<DomRoot<Self>> {
         let (sender, receiver) = webgl_channel().unwrap();
         context.send_command(WebGLCommand::CreateBuffer(sender));
-        receiver
-            .recv()
-            .unwrap()
+        context
+            .answer(receiver)
+            .flatten()
             .map(|id| WebGLBuffer::new(cx, context, id))
     }
 
@@ -216,8 +228,8 @@ impl WebGLBuffer {
         self.droppable.mark_for_deletion(operation_fallibility);
     }
 
-    fn delete(&self, operation_fallibility: Operation) {
-        self.droppable.delete(operation_fallibility);
+    pub(crate) fn droppable(&self) -> Rc<DroppableWebGLBuffer> {
+        self.droppable.clone()
     }
 
     pub(crate) fn is_marked_for_deletion(&self) -> bool {
@@ -282,14 +294,8 @@ impl WebGLBuffer {
     }
 
     pub(crate) fn decrement_attached_counter(&self, operation_fallibility: Operation) {
-        self.set_attached_counter(
-            self.get_attached_counter()
-                .checked_sub(1)
-                .expect("refcount underflowed"),
-        );
-        if self.is_deleted() {
-            self.delete(operation_fallibility);
-        }
+        self.droppable
+            .decrement_attached_counter(operation_fallibility);
     }
 
     pub(crate) fn usage(&self) -> u32 {

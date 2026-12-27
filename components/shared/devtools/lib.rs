@@ -244,7 +244,7 @@ pub enum DebuggerValue {
         class: String,
         own_property_length: Option<u32>,
         preview: Option<Box<ObjectPreview>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default)]
         prototype: Option<Box<DebuggerValue>>,
     },
 }
@@ -340,7 +340,6 @@ pub struct NodeStyle {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, MallocSizeOf, PartialEq, Eq, Hash)]
-#[serde(tag = "type", rename_all = "camelCase")]
 pub enum AncestorData {
     Layer {
         actor_id: Option<String>,
@@ -763,4 +762,126 @@ pub struct FrameOffset {
     pub actor: String,
     pub column: u32,
     pub line: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::de::DeserializeOwned;
+
+    use super::*;
+
+    /// Writes and reads `sent` as a channel between processes does. `Debug` stands for equality:
+    /// it also tells `-0.0` from `0.0` and finds `NaN` equal to itself.
+    fn comes_back<T: Serialize + DeserializeOwned + fmt::Debug>(sent: T) {
+        let bytes = postcard::to_stdvec(&sent).expect("Could not write");
+        let (received, rest) = postcard::take_from_bytes::<T>(&bytes).expect("Could not read");
+        assert_eq!(format!("{received:?}"), format!("{sent:?}"));
+        assert!(rest.is_empty(), "{} bytes were not read", rest.len());
+    }
+
+    fn object(preview: Option<ObjectPreview>, prototype: Option<DebuggerValue>) -> DebuggerValue {
+        DebuggerValue::ObjectValue {
+            actor: Some("object1".to_owned()),
+            class: "Object".to_owned(),
+            own_property_length: Some(2),
+            preview: preview.map(Box::new),
+            prototype: prototype.map(Box::new),
+        }
+    }
+
+    fn property(value: DebuggerValue) -> PropertyDescriptor {
+        PropertyDescriptor {
+            name: "a".to_owned(),
+            value,
+            configurable: true,
+            enumerable: false,
+            writable: true,
+            is_accessor: false,
+        }
+    }
+
+    #[test]
+    fn a_void_value_comes_back() {
+        comes_back(DebuggerValue::VoidValue);
+    }
+
+    #[test]
+    fn a_null_value_comes_back() {
+        comes_back(DebuggerValue::NullValue(false));
+        comes_back(DebuggerValue::NullValue(true));
+    }
+
+    #[test]
+    fn a_boolean_value_comes_back() {
+        comes_back(DebuggerValue::BooleanValue(false));
+        comes_back(DebuggerValue::BooleanValue(true));
+    }
+
+    #[test]
+    fn a_number_value_comes_back() {
+        for number in [1.5, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            comes_back(DebuggerValue::NumberValue(number));
+        }
+    }
+
+    #[test]
+    fn a_string_value_comes_back() {
+        comes_back(DebuggerValue::StringValue("text".to_owned()));
+    }
+
+    #[test]
+    fn an_object_value_comes_back() {
+        // What follows in the same message shows whether the reader lost its place.
+        let without_prototype = object(None, None);
+        comes_back(vec![
+            without_prototype.clone(),
+            DebuggerValue::BooleanValue(true),
+        ]);
+        comes_back(object(None, Some(without_prototype.clone())));
+
+        let preview = ObjectPreview {
+            kind: "Object".to_owned(),
+            size: Some(1),
+            entries: Some(vec![(without_prototype.clone(), DebuggerValue::VoidValue)]),
+            own_properties: Some(vec![property(without_prototype.clone())]),
+            own_properties_length: Some(1),
+            function: Some(Box::new(FunctionPreview {
+                name: Some("f".to_owned()),
+                display_name: None,
+                parameter_names: vec!["x".to_owned()],
+                is_async: Some(false),
+                is_generator: None,
+            })),
+            array_length: Some(1),
+            items: Some(vec![without_prototype]),
+        };
+        comes_back(object(Some(preview), None));
+    }
+
+    #[test]
+    fn a_rule_in_a_layer_comes_back() {
+        comes_back(MatchedRule {
+            selector: "p".to_owned(),
+            stylesheet_index: 1,
+            block_id: 2,
+            ancestor_data: vec![AncestorData::Layer {
+                actor_id: None,
+                value: Some("base".to_owned()),
+            }],
+        });
+    }
+
+    /// `debugger.js` leaves out what an object does not have.
+    #[test]
+    fn an_object_is_read_from_the_debugger_without_a_prototype() {
+        let value = serde_json::from_str::<DebuggerValue>(r#"{"ObjectValue":{"class":"Object"}}"#)
+            .expect("Could not read");
+        assert!(matches!(
+            value,
+            DebuggerValue::ObjectValue {
+                prototype: None,
+                ..
+            }
+        ));
+    }
 }

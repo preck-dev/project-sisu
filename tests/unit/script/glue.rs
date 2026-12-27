@@ -29,7 +29,9 @@ use embedder_traits::resources::ResourceBytes;
 use layout::LayoutFactoryImpl;
 use net::image_cache::ImageCacheFactoryImpl;
 use pixels::DefaultImageCodec;
-use script::test::real_window::{RealWindow, Target, Thread, with_a_script_thread, with_a_window};
+use script::test::real_window::{
+    RealWindow, Target, Thread, enable_offscreen_canvas, with_a_script_thread, with_a_window,
+};
 
 /// Runs `test` in a real `Window` for `about:blank` (see the module's documentation).
 fn in_a_window(test: impl FnOnce(&mut RealWindow) + Send + 'static) {
@@ -561,30 +563,43 @@ fn a_page_that_holds_a_lot_ends_with_no_live_object() {
 }
 
 /// The `WindowProxy` of a frame whose page is in another script thread (decision D5 of
-/// `docs/design/boa-swap/milestone-5.md`): script reads nothing from it, not what the frame's page has and not what
-/// every object inherits, and it stays one object while its browsing context navigates to this thread and back.
+/// `docs/design/boa-swap/milestone-5.md`) is one of another origin: script gets `undefined` for `then` and for the
+/// symbols of HTML's `CrossOriginPropertyFallback`, a `null` prototype, what HTML's `CrossOriginProperties` lists,
+/// and a `SecurityError` for everything else, also for what every object inherits. It stays one object while its
+/// browsing context navigates to this thread, where it reaches the window of that page, and back.
 /// (A script of a page that reaches it through `iframe.contentWindow` waits for the getter.)
 #[test]
-fn the_window_proxy_of_another_thread_is_empty() {
+fn the_window_proxy_of_another_thread_is_of_another_origin() {
     in_a_window(|page| {
         let remote = page.add_remote_window("remote");
-        let empty = "
-            return typeof remote === 'object' && Object.getPrototypeOf(remote) === null &&
-                Reflect.ownKeys(remote).length === 0 && remote.document === undefined &&
-                remote.location === undefined && remote.window === undefined &&
-                remote.toString === undefined && remote !== globalThis;
+        let refused = "
+            const throws = (read) => {
+                try { read(); } catch (error) { return error.name === 'SecurityError'; }
+                return false;
+            };
+            return typeof remote === 'object' && remote !== globalThis &&
+                Object.getPrototypeOf(remote) === null &&
+                ['then', Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable]
+                    .every((key) => remote[key] === undefined) &&
+                ['document', 'toString', 'valueOf'].every((name) => throws(() => remote[name])) &&
+                remote.window === remote && remote.self === remote && remote.closed === false &&
+                typeof remote.location === 'object' && throws(() => remote.location.href) &&
+                Reflect.ownKeys(remote).map(String).join() === ['window', 'self', 'location', 'close',
+                    'closed', 'focus', 'blur', 'frames', 'length', 'top', 'opener', 'parent', 'postMessage',
+                    'then', Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable]
+                    .map(String).join();
             ";
-        page.check(empty);
+        page.check(refused);
         assert!(page.is_remote(&remote));
         page.check("globalThis.kept = remote; return true;");
 
         page.navigate_here(&remote);
         assert!(!page.is_remote(&remote));
-        page.check(empty);
+        page.check("return kept === remote && remote.document === document;");
 
         page.navigate_away(&remote);
         assert!(page.is_remote(&remote));
-        page.check(empty);
+        page.check(refused);
         page.check("return kept === remote;");
     });
 }
@@ -756,73 +771,296 @@ fn script_is_evaluated_on_the_global() {
     });
 }
 
-/// A stub that script can reach throws a `NotSupportedError` that names the milestone, and the page goes on (issue
-/// #631, decision D6 of `docs/design/boa-swap/milestone-5.md`): structured clones and the start of a worker.
+/// The language's own types are copied (issue #916), and what cannot be is a `DataCloneError`.
 #[test]
-fn a_stub_that_script_can_reach_throws() {
+fn a_value_of_the_language_is_cloned() {
     in_a_window(|page| {
         page.check(
             "
-            globalThis.isStub = (error, milestone) =>
-                error instanceof DOMException && error.name === 'NotSupportedError' &&
-                error.message.endsWith(`is not written for Boa yet (milestone ${milestone})`);
-            globalThis.stops = (milestone, run) => {
-                try { run(); } catch (error) { return isStub(error, milestone); }
-                return false;
-            };
-            return true;
+            const map = new Map([[1, new Set(['a'])]]);
+            const copy = structuredClone({ map });
+            return copy.map !== map && copy.map instanceof Map && copy.map.get(1).has('a');
             ",
         );
-        for code in [
-            "structuredClone({ a: 1 })",
-            "new MessageChannel().port1.postMessage('a')",
-            "new BroadcastChannel('a').postMessage('a')",
-            "history.pushState({ a: 1 }, '')",
-            "history.replaceState(null, '')",
-            "performance.mark('a', { detail: { a: 1 } })",
-        ] {
-            assert!(
-                page.eval_bool(&format!("stops('6d', () => {code})")),
-                "{code}"
-            );
-        }
-        for code in [
-            "new Worker('https://example.org/worker.js')",
-            "new SharedWorker('https://example.org/worker.js')",
-        ] {
-            assert!(
-                page.eval_bool(&format!("stops('7', () => {code})")),
-                "{code}"
-            );
-        }
-        // What is checked before the worker would start is still checked.
         page.check(
-            "try { new Worker('https://:0:0/'); } catch (error) { return error.name === 'SyntaxError'; }",
+            "
+            const state = { a: [1, 2] };
+            history.pushState(state, '');
+            return history.state !== state && history.state.a.join() === '1,2';
+            ",
         );
-        page.check("return document.body.localName === 'body';");
+        page.check("history.replaceState(new Date(5), ''); return history.state.getTime() === 5;");
+        page.check(
+            "new MessageChannel().port1.postMessage('a'); new BroadcastChannel('a').postMessage('a'); return true;",
+        );
+        page.check(
+            "try { structuredClone(() => 1); } catch (error) { return error.name === 'DataCloneError'; }",
+        );
+        for platform_object in ["window", "document"] {
+            page.check(&format!(
+                "try {{ structuredClone({platform_object}); }} \
+                 catch (error) {{ return error.name === 'DataCloneError'; }}"
+            ));
+        }
     });
 }
 
-/// `import()` rejects with the same error, in the realm of the page (issue #631).
+/// A window proxy is a `DataCloneError`, whichever window it is for: the page's own, one of a frame in another
+/// script thread, and that one after its browsing context has navigated to a page of this thread (issue #916).
+#[test]
+fn a_window_proxy_is_not_cloned() {
+    in_a_window(|page| {
+        const REFUSED: &str = "
+            const refused = copy => {
+                try { copy(); return false; } catch (error) { return error.name === 'DataCloneError'; }
+            };
+            const wrong = [window, other].flatMap((proxy, number) => [
+                () => structuredClone(proxy),
+                () => structuredClone({ deep: [new Map([[1, proxy]])] }),
+                () => postMessage(proxy, '*'),
+                () => new MessageChannel().port1.postMessage(proxy),
+                () => history.pushState(proxy, ''),
+                () => structuredClone(null, { transfer: [proxy] }),
+            ].map((copy, way) => refused(copy) ? '' : number + ':' + way)).join('');
+            if (wrong || other === window) throw new Error('copied: ' + wrong);
+            return true;
+        ";
+        let remote = page.add_remote_window("other");
+        page.check(REFUSED);
+        page.navigate_here(&remote);
+        page.check(REFUSED);
+    });
+}
+
+/// A transferred buffer and port arrive, and the sender's are detached (issue #916).
+#[test]
+fn an_object_is_transferred() {
+    enable_offscreen_canvas();
+    in_a_window(|page| {
+        page.check(
+            "
+            const buffer = new Uint8Array([7]).buffer;
+            const copy = structuredClone(buffer, { transfer: [buffer] });
+            return buffer.byteLength === 0 && new Uint8Array(copy)[0] === 7;
+            ",
+        );
+        page.check(
+            "
+            const port = new MessageChannel().port1;
+            const copy = structuredClone({ port }, { transfer: [port] });
+            return copy.port instanceof MessagePort && copy.port !== port;
+            ",
+        );
+        page.check(
+            "
+            const port = new MessageChannel().port1;
+            structuredClone(null, { transfer: [port] });
+            try { structuredClone(null, { transfer: [port] }); }
+            catch (error) { return error.name === 'DataCloneError'; }
+            ",
+        );
+        page.check(
+            "
+            const buffer = new ArrayBuffer(1);
+            try { structuredClone(null, { transfer: [buffer, {}] }); }
+            catch (error) { return error.name === 'DataCloneError' && buffer.byteLength === 1; }
+            ",
+        );
+        page.check(
+            "
+            const canvas = new OffscreenCanvas(3, 2);
+            const copy = structuredClone(canvas, { transfer: [canvas] });
+            return copy instanceof OffscreenCanvas && copy !== canvas && copy.width === 3 && copy.height === 2 &&
+                canvas.width === 0 && canvas.height === 0;
+            ",
+        );
+    });
+}
+
+/// A copied `ImageBitmap` leaves the first one as it is, and a transferred one is detached. A task resolves the
+/// promise that makes one, so this test has a script thread.
+#[test]
+fn an_image_bitmap_is_transferred() {
+    in_a_thread(|thread| {
+        let page = thread.load_about_blank();
+        thread.with_window(page, |window| {
+            window
+                .evaluate_on_global(
+                    "createImageBitmap(new ImageData(3, 2)).then(bitmap => { globalThis.bitmap = bitmap; });",
+                )
+                .expect("the script runs");
+        });
+        thread.run_tasks();
+        thread.with_window(page, |window| {
+            window.check(
+                "
+                const second = structuredClone(bitmap);
+                if (!(second instanceof ImageBitmap && second !== bitmap && second.width === 3 && bitmap.width === 3))
+                    return false;
+                const copy = structuredClone(bitmap, { transfer: [bitmap] });
+                return copy instanceof ImageBitmap && copy !== bitmap && copy.width === 3 && copy.height === 2 &&
+                    bitmap.width === 0;
+                ",
+            );
+        });
+    });
+}
+
+/// A transferred stream is locked, and a locked one is not transferred.
+#[test]
+fn a_stream_is_transferred() {
+    in_a_window(|page| {
+        // A transferred stream is piped to its copy through two ports, and the pipe is still open at the end,
+        // where it must keep nothing (issue #1875).
+        page.check(
+            "
+            const stream = new ReadableStream();
+            const copy = structuredClone(stream, { transfer: [stream] });
+            return copy instanceof ReadableStream && copy !== stream && stream.locked && !copy.locked;
+            ",
+        );
+        page.check(
+            "
+            const stream = new WritableStream();
+            const copy = structuredClone(stream, { transfer: [stream] });
+            return copy instanceof WritableStream && copy !== stream && stream.locked && !copy.locked;
+            ",
+        );
+        page.check(
+            "
+            const stream = new TransformStream();
+            const copy = structuredClone(stream, { transfer: [stream] });
+            return copy instanceof TransformStream && copy !== stream && stream.readable.locked &&
+                stream.writable.locked && !copy.readable.locked && !copy.writable.locked;
+            ",
+        );
+        page.check(
+            "
+            const stream = new ReadableStream();
+            stream.getReader();
+            try { structuredClone(stream, { transfer: [stream] }); }
+            catch (error) { return error.name === 'DataCloneError'; }
+            ",
+        );
+    });
+}
+
+/// The bytes of a transferred object are not trusted: its interface and its numbers have to name one that the message
+/// carries, once.
+#[test]
+fn a_transferred_object_that_the_bytes_name_wrongly_is_not_received() {
+    // The numbers of `StructuredCloneTags`.
+    const PORT: u32 = 0xFFFF_8004;
+    const BITMAP: u32 = 0xFFFF_800C;
+    in_a_window(|page| {
+        assert!(page.reads_a_transferred_port(&[PORT], |index| index));
+        // No transferable interface.
+        assert!(!page.reads_a_transferred_port(&[7], |index| index));
+        // No index, and one that the message does not carry.
+        assert!(!page.reads_a_transferred_port(&[PORT], |_| 0));
+        assert!(!page.reads_a_transferred_port(&[PORT], |index| index + 1));
+        // The same object twice.
+        assert!(!page.reads_a_transferred_port(&[PORT, PORT], |index| index));
+        // A port's numbers for another interface.
+        assert!(!page.reads_a_transferred_port(&[BITMAP], |index| index));
+    });
+}
+
+/// A transferred object that a message carries beside its bytes, and that the bytes do not name, is not dropped
+/// without a word. A table of copied objects is no reason to refuse the message.
+#[test]
+fn a_message_with_transferred_objects_is_not_read() {
+    in_a_window(|page| {
+        assert!(page.reads_a_message_that_carries(None));
+        assert!(page.reads_a_message_that_carries(Some("empty")));
+        assert!(page.reads_a_message_that_carries(Some("blobs")));
+        assert!(!page.reads_a_message_that_carries(Some("ports")));
+        assert!(!page.reads_a_message_that_carries(Some("offscreen_canvases")));
+    });
+}
+
+/// One message with a transferred and a copied platform object beside a moved buffer (issue #916).
+#[test]
+fn a_message_holds_transferred_and_copied_objects() {
+    in_a_window(|page| {
+        page.check(
+            "
+            const port = new MessageChannel().port1;
+            const blob = new Blob(['abc']);
+            const buffer = new Uint8Array([7]).buffer;
+            const copy = structuredClone({ port, blob, buffer }, { transfer: [port, buffer] });
+            return copy.port instanceof MessagePort && copy.port !== port && copy.blob !== blob &&
+                copy.blob.size === 3 && buffer.byteLength === 0 && new Uint8Array(copy.buffer)[0] === 7;
+            ",
+        );
+    });
+}
+
+/// `structuredClone` of the platform objects that a script can make at once: each copy is another object of the same
+/// interface with the same value. `ImageBitmap` is in `an_image_bitmap_is_transferred`; `CryptoKey` needs a secure
+/// context and the feature `subtlecrypto`, and is left to the web platform tests.
+#[test]
+fn platform_objects_are_copied() {
+    in_a_window(|page| {
+        page.check(
+            "
+            const made = [
+                [new Blob(['abc']), o => o.size],
+                [new File(['abcd'], 'f.txt'), o => o.name + o.size],
+                [new DOMPoint(1, 2, 3, 4), o => o.y],
+                [new DOMPointReadOnly(1, 2, 3, 4), o => o.z],
+                [new DOMRect(1, 2, 3, 4), o => o.width],
+                [new DOMRectReadOnly(1, 2, 3, 4), o => o.height],
+                [new DOMQuad({ x: 7 }), o => o.p1.x],
+                [new DOMMatrix([1, 2, 3, 4, 5, 6]), o => o.f],
+                [new DOMMatrixReadOnly([1, 2, 3, 4, 5, 6]), o => o.e],
+                [new DOMException('m', 'AbortError'), o => o.name + o.message],
+                [new QuotaExceededError('m', { quota: 5, requested: 6 }), o => o.quota + ',' + o.requested],
+                [new ImageData(new Uint8ClampedArray([9, 8, 7, 6]), 1), o => o.data.join()],
+                [Object.assign(document.createElement('input'), { type: 'file' }).files, o => o.length],
+            ];
+            const wrong = made.filter(([object, value]) => {
+                const copy = structuredClone(object);
+                return copy === object || Object.getPrototypeOf(copy) !== Object.getPrototypeOf(object) ||
+                    value(copy) !== value(object);
+            });
+            if (wrong.length) throw new Error(wrong.map(([object]) => object.constructor.name).join());
+            return true;
+            ",
+        );
+        page.check(
+            "
+            const point = new DOMPoint(1, 2);
+            const copy = structuredClone({ a: point, b: point });
+            return copy.a === copy.b && copy.a !== point;
+            ",
+        );
+        page.check(
+            "try { structuredClone(new Headers()); } catch (error) { return error.name === 'DataCloneError'; }",
+        );
+    });
+}
+
+/// An `import()` that cannot be resolved rejects in the realm of the page, and `import.meta` of an inline module
+/// script is the document's (issue #1820).
 #[test]
 fn an_import_of_a_page_rejects() {
     in_a_window(|page| {
         page.evaluate_on_global(
-            "import('./a.js').then(() => { globalThis.refused = 'loaded'; }, error => { globalThis.refused = error; });",
+            "import('a').then(() => { globalThis.refused = 'loaded'; }, error => { globalThis.refused = error; });",
         )
         .expect("the script runs");
-        page.check(
-            "
-            return refused instanceof DOMException && refused.name === 'NotSupportedError' &&
-                refused.message === 'importing a module is not written for Boa yet (milestone 6c)';
-            ",
+        page.check("return refused instanceof TypeError;");
+        page.run_module_script(
+            "globalThis.meta = [import.meta.url, import.meta.resolve('https://a.test/x')];",
         );
+        page.check("return meta.join() === 'about:blank,https://a.test/x';");
     });
 }
 
-/// A module script does not run, and its error is reported to the window (issue #631).
+/// An inline module script runs as a module, and what it throws after a top-level `await` is reported (issue #1820).
 #[test]
-fn a_module_script_is_reported() {
+fn an_inline_module_script_runs() {
     in_a_window(|page| {
         page.check(
             "
@@ -831,11 +1069,40 @@ fn a_module_script_is_reported() {
             return true;
             ",
         );
-        page.run_module_script("globalThis.ran = true;");
+        page.run_module_script(
+            "var local = 1; globalThis.ran = this === undefined && local === 1;",
+        );
+        page.check("return ran && !('local' in globalThis) && seen.length === 0;");
+        page.run_module_script("await null; globalThis.waited = true; throw 'late';");
+        page.check("return waited && seen.join() === 'late';");
+    });
+}
+
+/// A module script that is not parsed, asks for what cannot be resolved, is of a type that nobody knows or throws
+/// is reported to the window, and nothing of a module whose graph fails runs (issue #1820).
+#[test]
+fn the_errors_of_a_module_script_reach_the_window() {
+    in_a_window(|page| {
         page.check(
             "
-            return seen.length === 1 && seen[0] instanceof DOMException && seen[0].name === 'NotSupportedError' &&
-                seen[0].message.endsWith('(milestone 6c)') && !('ran' in globalThis);
+            globalThis.seen = [];
+            addEventListener('error', event => seen.push(event.error));
+            return true;
+            ",
+        );
+        for code in [
+            "var = 1;",
+            "globalThis.ran = true; import 'bare';",
+            "globalThis.ran = true; import 'https://example.org/a.js' with { type: 'nothing' };",
+            "globalThis.ran = true; import 'https://example.org/a.js' with { kind: 'json' };",
+            "throw new RangeError('thrown');",
+        ] {
+            page.run_module_script(code);
+        }
+        page.check(
+            "
+            return seen.map(error => error.constructor.name).join() ===
+                'SyntaxError,TypeError,TypeError,SyntaxError,RangeError' && !('ran' in globalThis);
             ",
         );
     });
@@ -851,6 +1118,113 @@ fn in_a_thread(test: impl FnOnce(&mut Thread) + Send + 'static) {
         )),
         test,
     );
+}
+
+/// A page that is left with streams that are still busy keeps nothing (issue #1875). What the streams' handlers
+/// share holds promises, values and objects of the page, and each of these would keep its window: nothing of the
+/// page is alive after the collection with which its thread ends. (While the thread runs, at most its first page
+/// stays, held by the maps of `preck-js`: issue #1820.)
+#[test]
+fn a_left_page_with_open_streams_is_freed() {
+    const PAGES: &[(&str, &str)] = &[
+        (
+            "an open pipe",
+            "new ReadableStream().pipeTo(new WritableStream());",
+        ),
+        (
+            "a write that does not end",
+            "new ReadableStream({ start(c) { c.enqueue({}); } })
+                .pipeTo(new WritableStream({ write() { return new Promise(() => {}); } }));",
+        ),
+        (
+            "an abort of the sink that does not end",
+            "new ReadableStream({ start(c) { c.error({}); } })
+                .pipeTo(new WritableStream({ abort() { return new Promise(() => {}); } }))
+                .catch(() => {});",
+        ),
+        (
+            "a pipe with a signal",
+            "new ReadableStream().pipeTo(new WritableStream(), { signal: new AbortController().signal });",
+        ),
+        ("a transform stream", "new TransformStream();"),
+        (
+            "a pipe through a transform",
+            "new ReadableStream().pipeThrough(new TransformStream());",
+        ),
+        ("a tee", "new ReadableStream().tee();"),
+        ("a byte tee", "new ReadableStream({ type: 'bytes' }).tee();"),
+        // The window holds the branches, as a page does that goes on to use the other one.
+        (
+            "a tee with one branch cancelled",
+            "window.kept = new ReadableStream().tee(); kept[0].cancel({});",
+        ),
+        (
+            "a byte tee with one branch cancelled",
+            "window.kept = new ReadableStream({ type: 'bytes' }).tee(); kept[0].cancel({});",
+        ),
+        (
+            "a transferred readable stream",
+            "const stream = new ReadableStream();
+            window.kept = structuredClone(stream, { transfer: [stream] });",
+        ),
+        (
+            "a transferred writable stream",
+            "const stream = new WritableStream();
+            window.kept = structuredClone(stream, { transfer: [stream] });",
+        ),
+        (
+            "a transferred transform stream",
+            "const stream = new TransformStream();
+            window.kept = structuredClone(stream, { transfer: [stream] });",
+        ),
+        (
+            "a pipe aborted while a write does not end",
+            "const controller = new AbortController();
+            window.kept = new Promise(() => {});
+            new ReadableStream({ start(c) { c.enqueue({}); } })
+                .pipeTo(
+                    new WritableStream({
+                        // The abort comes while the write is on its way.
+                        write() { queueMicrotask(() => controller.abort({})); return kept; },
+                    }),
+                    { signal: controller.signal },
+                );",
+        ),
+        // The abort comes from inside the write, so the shutdown waits for the abort of the sink, which waits
+        // for the write (issue #1915).
+        (
+            "a pipe aborted inside a write that does not end",
+            "const controller = new AbortController();
+            window.kept = new Promise(() => {});
+            new ReadableStream({ start(c) { c.enqueue({}); } })
+                .pipeTo(
+                    new WritableStream({ write() { controller.abort({}); return kept; } }),
+                    { signal: controller.signal },
+                );",
+        ),
+    ];
+    let mut kept = Vec::new();
+    // Each page in a thread of its own, whose end fails if a DOM object is left.
+    for &(name, script) in PAGES {
+        let run = std::panic::catch_unwind(move || {
+            in_a_thread(move |thread| {
+                let page = thread.load_about_blank();
+                thread.with_window(page, |window| {
+                    // As the browser runs a script: with an entry on the settings stack, so that no microtask
+                    // runs in the middle of it.
+                    window.evaluate_on_global(script).expect("the script runs");
+                    window.collect();
+                });
+                thread.run_tasks();
+                thread.exit(page);
+                thread.run_tasks();
+            });
+        });
+        if run.is_err() {
+            kept.push(name);
+        }
+    }
+    assert!(kept.is_empty(), "left pages that are not freed: {kept:#?}");
 }
 
 /// The callback of a `FinalizationRegistry` runs after a collection, in a task of the page (issue #705).

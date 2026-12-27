@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>-webkit-line-clamp leaves out the end margins of the last block that is shown, as in Chrome</title>
+<link rel="stylesheet" href="/fonts/ahem.css">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<style>
+  body { margin: 0; font: 20px/20px Ahem; }
+  .box { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; width: 200px; }
+  .m { margin-bottom: 10px; }
+  .s { margin-bottom: 6px; }
+</style>
+
+<div class="box" data-height="40" data-scroll-height="70" data-name="A block">
+  <div class="m">X<br>X</div><div>X</div>
+</div>
+<div class="box" data-height="40" data-scroll-height="60" data-name="A clamp point inside of a block">
+  <div class="m">X<br>X<br>X</div>
+</div>
+<div class="box" data-height="40" data-scroll-height="70" data-name="Nested blocks, the outer margin is larger">
+  <div class="m"><div class="s">X<br>X</div></div><div>X</div>
+</div>
+<div class="box" data-height="40" data-scroll-height="66" data-name="Nested blocks, the inner margin is larger">
+  <div class="s"><div class="m">X<br>X</div></div><div id="after-nested">X</div>
+</div>
+<div class="box" data-height="40" data-scroll-height="66" data-name="A clamp point before the last child of a block">
+  <div class="m"><div class="s">X<br>X</div><div>X</div></div>
+</div>
+<div class="box" data-height="45" data-scroll-height="75" data-name="A block with padding around the last block">
+  <div class="m" style="padding-bottom: 5px"><div class="s">X<br>X</div></div><div>X</div>
+</div>
+<div class="box" data-height="40" data-scroll-height="55" data-name="A negative margin">
+  <div style="margin-bottom: -5px">X<br>X</div><div>X</div>
+</div>
+<div class="box" data-height="40" data-scroll-height="60" data-name="A block inside of an inline box">
+  <span><div class="m">X<br>X</div></span>X
+</div>
+<div class="box" data-height="70" data-scroll-height="100" data-name="A block with a height">
+  <div class="m" style="height: 70px">X<br>X</div><div>X</div>
+</div>
+<div class="box" data-height="50" data-scroll-height="50" data-name="A box that hides nothing keeps the margin">
+  <div class="m">X<br>X</div>
+</div>
+<div class="box" data-height="40" data-scroll-height="66" data-name="A float after nested blocks">
+  <div class="s"><div class="m">X<br>X</div></div><div id="float-after-nested" style="float: left; width: 10px; height: 10px"></div>X
+</div>
+
+<script>
+for (const box of document.querySelectorAll(".box")) {
+  promise_test(async () => {
+    await document.fonts.ready;
+    assert_equals(box.offsetHeight, Number(box.dataset.height), "height");
+    assert_equals(box.scrollHeight, Number(box.dataset.scrollHeight), "scrollHeight");
+  }, box.dataset.name);
+}
+
+promise_test(async () => {
+  await document.fonts.ready;
+  const after = document.getElementById("after-nested");
+  assert_equals(after.getBoundingClientRect().top - after.parentElement.getBoundingClientRect().top, 46);
+}, "Hidden content after a block starts after that block's own margin");
+
+promise_test(async () => {
+  await document.fonts.ready;
+  const float = document.getElementById("float-after-nested");
+  assert_equals(float.getBoundingClientRect().top - float.parentElement.getBoundingClientRect().top, 46);
+}, "A hidden float after a block starts after that block's own margin");
+</script>

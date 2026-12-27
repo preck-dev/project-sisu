@@ -8,5 +8,7 @@
 interface TimeRanges {
   readonly attribute unsigned long length;
   [Throws] double start(unsigned long index);
-  [Throws] double end(unsigned long index);
+  // Unrestricted, unlike the specification: a resource of unknown length can be sought in up to
+  // Infinity, as in Chrome.
+  [Throws] unrestricted double end(unsigned long index);
 };

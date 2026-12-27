@@ -13,17 +13,20 @@
 //! (`cargo test -p preck-shell --no-default-features`). The window hands it clicks, requests and
 //! presses, and does what it answers: allows or refuses what the engine asked, draws the question.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use super::location::{Source, System};
-use super::world::TAKE_BACK_WEEKS;
+use super::world::{Kept, TAKE_BACK_WEEKS};
 use super::{
     Answer, Closed, Date, Feature, Kind, OFFERED, Open, Outcome, Page, Pressed, Question,
     Remembered, RowFacts, Saved, Stored, TabId, TakenBack, World,
 };
 use crate::settings::profile::{Answer as Line, Context, Lists, Profile, TakenBackNote};
 use crate::settings::window::Loaded;
+use crate::window_kind::WindowKind;
 
 /// The first tab that the window has, which has this number (`tab.rs`: the number of the first tab
 /// of a window is 0).
@@ -38,6 +41,22 @@ pub const STATE_BLOCK: &str = "blocked";
 /// "Block", which is never taken back (rule PU1), and that is long ago for an "Always allow".
 fn no_day() -> Date {
     Date::from_ymd(1970, 1, 1)
+}
+
+/// The part of [`Permissions`] that the windows of a profile share: what was answered, and the
+/// lines of the profile's list that this component does not know.
+#[derive(Clone, Debug, Default)]
+pub struct Answers {
+    kept: Kept,
+    others: Rc<RefCell<Vec<Line>>>,
+}
+
+impl Answers {
+    /// The last private window was closed: what was answered in private windows goes (rule
+    /// PA9).
+    pub fn forget_private(&self) {
+        self.kept.forget_private();
+    }
 }
 
 /// The permission questions of the window. Every call that does not name a tab is about the tab
@@ -62,9 +81,11 @@ pub struct Permissions {
     parked: BTreeMap<TabId, (Option<Open>, Option<String>)>,
     /// Lines of the profile's list of answers that are not about a kind of this component. They are
     /// written back as they were read.
-    others: Vec<Line>,
+    others: Rc<RefCell<Vec<Line>>>,
     /// The minute in which the day was last looked at.
     minute: u64,
+    /// The pages are a private window's (rule PA9).
+    private: bool,
 }
 
 impl Permissions {
@@ -91,16 +112,44 @@ impl Permissions {
             showing: 0,
             address: None,
             parked: BTreeMap::new(),
-            others: Vec::new(),
+            others: Default::default(),
             minute: 0,
+            private: false,
         }
+    }
+
+    /// Says what kind of window this is, before it shows its first page: a private window's
+    /// answers are kept apart, in memory only (rule PA9).
+    pub fn set_window(&mut self, window: WindowKind) {
+        self.private = window.is_private();
+        let page = self.page_at("about:blank");
+        self.world.set_page(self.tab, page);
+    }
+
+    /// The page at `address`, as this kind of window has it.
+    fn page_at(&self, address: &str) -> Page {
+        if self.private {
+            Page::at(address).in_private_window()
+        } else {
+            Page::at(address)
+        }
+    }
+
+    /// A window of its own, with its questions and tabs, over answers that other windows of
+    /// the profile read and write too.
+    pub fn over(answers: &Answers) -> Permissions {
+        let mut permissions = Permissions::new();
+        permissions.world.share(answers.kept.clone());
+        permissions.others = answers.others.clone();
+        permissions
     }
 
     // ---------- the tabs ----------
 
     /// A tab is opened behind the one in front, showing no page of the web yet.
     pub fn open_tab(&mut self, id: TabId) {
-        self.world.open_tab(id, Page::at("about:blank"), false);
+        let page = self.page_at("about:blank");
+        self.world.open_tab(id, page, false);
         self.parked.insert(id, (None, None));
     }
 
@@ -257,7 +306,8 @@ impl Permissions {
     /// allowance that is not used lasts. What has gone unused for long enough is taken back at
     /// once (rule PU4); the kinds of what was taken back are returned.
     pub fn load(&mut self, lists: &Lists, no_ask: &[Kind], weeks: u32) -> Vec<(String, Kind)> {
-        self.others.clear();
+        let mut others = self.others.borrow_mut();
+        others.clear();
         let mut saved = Vec::new();
         for line in &lists.answers {
             match (
@@ -288,9 +338,10 @@ impl Permissions {
                         Source::Place
                     },
                 }),
-                _ => self.others.push(line.clone()),
+                _ => others.push(line.clone()),
             }
         }
+        drop(others);
         let notes: Vec<TakenBack> = lists
             .taken_back
             .iter()
@@ -329,7 +380,7 @@ impl Permissions {
                     saved.source == Source::System)
                     .then(|| Line::SYSTEM.to_owned()),
             })
-            .chain(self.others.iter().cloned())
+            .chain(self.others.borrow().iter().cloned())
             .collect();
         lists.taken_back = self
             .world
@@ -400,7 +451,7 @@ impl Permissions {
             return None;
         }
         self.address = address.map(str::to_owned);
-        let page = Page::at(address.unwrap_or("about:blank"));
+        let page = self.page_at(address.unwrap_or("about:blank"));
         let host_was = self.world.page_host(self.tab);
         self.now();
         self.world.set_page(self.tab, page);

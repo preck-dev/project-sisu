@@ -2473,14 +2473,13 @@ fn solve_inline_margins_avoiding_floats(
 }
 
 /// Where a block with the clamp point of `-webkit-line-clamp` in it ends: its state, and
-/// that of its block formatting context, right after the content before that point.
+/// that of its block formatting context, right after the content before that point. The end
+/// margins of that content are left out, as in Chrome, so no margin is kept here.
 struct ClampPoint {
     block_position: Au,
-    margin: CollapsedMargin,
     baselines: Baselines,
     last_margin_collapses_with_parent_end_margin: bool,
     bfc_block_position: Au,
-    bfc_margin: CollapsedMargin,
 }
 
 /// State that we maintain when placing blocks.
@@ -2698,17 +2697,15 @@ impl<'container> PlacementState<'container> {
     pub(crate) fn note_clamp_point(&mut self, state: &SequentialLayoutState) {
         self.clamp_point.get_or_insert(ClampPoint {
             block_position: self.current_block_direction_position,
-            margin: self.current_margin,
             baselines: self.inflow_baselines,
             last_margin_collapses_with_parent_end_margin: self
                 .last_in_flow_margin_collapses_with_parent_end_margin,
             bfc_block_position: state.bfc_relative_block_position,
-            bfc_margin: state.current_margin,
         });
     }
 
-    /// If the clamp point was reached in this container, end it there. The content after it
-    /// keeps its place.
+    /// If the clamp point was reached in this container, end it there, without the end margin
+    /// of the last block that is shown. The content after it keeps its place.
     pub(crate) fn end_at_clamp_point(&mut self, state: Option<&mut SequentialLayoutState>) {
         let (Some(point), Some(state)) = (self.clamp_point.take(), state) else {
             return;
@@ -2718,9 +2715,9 @@ impl<'container> PlacementState<'container> {
             line_clamp.add_content_end(content_end);
         }
         state.bfc_relative_block_position = point.bfc_block_position;
-        state.current_margin = point.bfc_margin;
+        state.current_margin = CollapsedMargin::zero();
         self.current_block_direction_position = point.block_position;
-        self.current_margin = point.margin;
+        self.current_margin = CollapsedMargin::zero();
         self.inflow_baselines = point.baselines;
         self.last_in_flow_margin_collapses_with_parent_end_margin =
             point.last_margin_collapses_with_parent_end_margin;

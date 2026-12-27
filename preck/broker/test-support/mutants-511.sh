@@ -82,7 +82,7 @@ mutant "a dropped answer does not close its sender" \
 
 mutant "a fetch that is turned away is not answered" \
     preck/broker/src/resource.rs \
-    's/Some(Box::new(move || answer_refusal(message, &reason)))/{ let _ = (\&message, \&reason); None }/' \
+    's/^    refusal(message, &reason)/    { let _ = (\&message, \&reason); None }/' \
     "${bounds[@]}" check_f31_a_fetch_that_is_turned_away_is_answered
 
 send=(cargo test -p preck-broker --test send_queue)

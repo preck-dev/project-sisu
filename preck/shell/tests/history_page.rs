@@ -64,7 +64,7 @@ fn three_pages_are_visited_found_deleted_and_taken_back_across_restarts() {
 
     // The first start: nothing was visited, and the page says so. Three pages are visited.
     let (store, mut page) = start(folder.path());
-    assert!(page.history.is_empty());
+    assert!(page.history.borrow().is_empty());
     assert_eq!(
         describe(&page).last().map(|item| item.name.as_str()),
         Some("No page has been visited yet.")
@@ -84,7 +84,7 @@ fn three_pages_are_visited_found_deleted_and_taken_back_across_restarts() {
     visit(&store, &mut page, "about:settings", "Settings", NOW);
     visit(&store, &mut page, "mailto:a@example.org", "x", NOW);
     assert!(folder.path().join(FILE).exists());
-    assert_eq!(page.history.len(), 3);
+    assert_eq!(page.history.borrow().len(), 3);
     drop(page);
 
     // The second start: all three are kept, the one visited last first, each with its time.
@@ -104,20 +104,28 @@ fn three_pages_are_visited_found_deleted_and_taken_back_across_restarts() {
         ]
     );
     // The times are those of the zone of the page, here UTC.
-    for entry in page.rows() {
+    for entry in &page.rows() {
         assert!(names(&items).contains(&page.time_of(entry).as_str()));
     }
 
     // They are found on the page by search: every word must be in the title or the address.
     type_into(&mut page, "rust BOOK");
-    let found: Vec<&str> = page.rows().iter().map(|entry| entry.name()).collect();
+    let rows = page.rows();
+    let found: Vec<&str> = rows.iter().map(|entry| entry.name()).collect();
     assert_eq!(found, ["Rust book reviews", "The Rust Book"]);
     type_into(&mut page, " reviews");
-    let found: Vec<&str> = page.rows().iter().map(|entry| entry.name()).collect();
+    let rows = page.rows();
+    let found: Vec<&str> = rows.iter().map(|entry| entry.name()).collect();
     assert_eq!(found, ["Rust book reviews"]);
 
     // And through the address field, with the words "History" at the end of the row.
-    let rows = suggest(&[], &Bookmarks::default(), &page.history, "rust", NOW);
+    let rows = suggest(
+        &[],
+        &Bookmarks::default(),
+        &page.history.borrow(),
+        "rust",
+        NOW,
+    );
     let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
     assert_eq!(titles.len(), 2);
     assert!(titles.contains(&"The Rust Book") && titles.contains(&"Rust book reviews"));
@@ -127,7 +135,7 @@ fn three_pages_are_visited_found_deleted_and_taken_back_across_restarts() {
             .any(|row| row.name() == "The Rust Book, doc.rust-lang.org/book, history")
     );
     // Nothing typed, nothing suggested (rule G3).
-    assert!(suggest(&[], &Bookmarks::default(), &page.history, "", NOW).is_empty());
+    assert!(suggest(&[], &Bookmarks::default(), &page.history.borrow(), "", NOW).is_empty());
 
     // One page is deleted with the keys a person uses: Tab to its "Delete", Enter. The line says
     // so, and "Undo" is there.
@@ -146,8 +154,8 @@ fn three_pages_are_visited_found_deleted_and_taken_back_across_restarts() {
 
     // The third start: it is gone, and the other two are there.
     let (store, mut page) = start(folder.path());
-    assert!(page.history.get(REVIEWS).is_none());
-    assert_eq!(page.history.len(), 2);
+    assert!(page.history.borrow().get(REVIEWS).is_none());
+    assert_eq!(page.history.borrow().len(), 2);
 
     // A whole site goes with "Delete all from this site", and "Undo" gives it back, with both
     // visits of a page that was seen twice.
@@ -165,19 +173,19 @@ fn three_pages_are_visited_found_deleted_and_taken_back_across_restarts() {
         "Other",
         NOW - 20,
     );
-    assert_eq!(page.history.get(GUIDE).unwrap().visits.len(), 2);
+    assert_eq!(page.history.borrow().get(GUIDE).unwrap().visits.len(), 2);
     page.click(Stop::More(GUIDE.to_owned()));
     page.click(Stop::DeleteSite(GUIDE.to_owned()));
     assert_eq!(page.line.as_deref(), Some("Deleted 2 pages of example.org"));
-    assert_eq!(page.history.len(), 1);
+    assert_eq!(page.history.borrow().len(), 1);
     page.click(Stop::Undo);
-    assert_eq!(page.history.len(), 3);
-    assert_eq!(page.history.get(GUIDE).unwrap().visits.len(), 2);
+    assert_eq!(page.history.borrow().len(), 3);
+    assert_eq!(page.history.borrow().get(GUIDE).unwrap().visits.len(), 2);
     write_changes(&mut page, Some(&store)).expect("written");
     drop(page);
     let (_store, page) = start(folder.path());
-    assert_eq!(page.history.len(), 3);
-    assert_eq!(page.history.get(GUIDE).unwrap().visits.len(), 2);
+    assert_eq!(page.history.borrow().len(), 3);
+    assert_eq!(page.history.borrow().get(GUIDE).unwrap().visits.len(), 2);
 
     // A row of the suggestions that is a page of the history is taken out with Shift+Delete
     // (`forget`), and stays out after a restart.
@@ -186,8 +194,8 @@ fn three_pages_are_visited_found_deleted_and_taken_back_across_restarts() {
     write_changes(&mut page, Some(&store)).expect("written");
     drop(page);
     let (_store, page) = start(folder.path());
-    assert!(page.history.get(GUIDE).is_none());
-    assert_eq!(page.history.len(), 2);
+    assert!(page.history.borrow().get(GUIDE).is_none());
+    assert_eq!(page.history.borrow().len(), 2);
 }
 
 #[test]
@@ -204,7 +212,7 @@ fn a_page_that_is_a_bookmark_is_offered_once_and_as_the_bookmark() {
         NOW - 60,
     );
     visit(&store, &mut page, REVIEWS, "Example reviews", NOW - 30);
-    let rows = suggest(&[], &bookmarks, &page.history, "example", NOW);
+    let rows = suggest(&[], &bookmarks, &page.history.borrow(), "example", NOW);
     let kinds: Vec<(Kind, &str)> = rows
         .iter()
         .map(|row| (row.kind, row.url.as_str()))
@@ -264,7 +272,7 @@ fn with_the_setting_off_nothing_is_written_on_a_visit() {
     );
     assert_eq!(listing(folder.path()), before);
     assert_eq!(std::fs::read(folder.path().join(FILE)).unwrap(), written);
-    assert_eq!(page.history.len(), 1);
+    assert_eq!(page.history.borrow().len(), 1);
     // The page says why no page is being added.
     assert!(
         names(&describe(&page))
@@ -275,7 +283,7 @@ fn with_the_setting_off_nothing_is_written_on_a_visit() {
     page.click(Stop::Delete(BOOK.to_owned()));
     write_changes(&mut page, Some(&store)).expect("written");
     let (_store, page) = start(folder.path());
-    assert!(page.history.is_empty());
+    assert!(page.history.borrow().is_empty());
 }
 
 /// Presses Tab on the page until the keyboard is on the stop.
@@ -306,7 +314,7 @@ fn the_last_hour_is_cleared_with_the_keys_of_the_form_and_the_rest_is_kept_acros
         "Example Domain: the guide",
         NOW - 60,
     );
-    assert_eq!(page.history.len(), 3);
+    assert_eq!(page.history.borrow().len(), 3);
 
     // The form opens with the last hour chosen and nothing ticked; "Clear" does nothing yet.
     page.open_clearing();
@@ -330,7 +338,7 @@ fn the_last_hour_is_cleared_with_the_keys_of_the_form_and_the_rest_is_kept_acros
     tab_to(&mut page, Stop::ClearYes);
     page.press(Key::Enter);
     assert_eq!(page.line.as_deref(), Some("Choose what to clear."));
-    assert_eq!(page.history.len(), 3);
+    assert_eq!(page.history.borrow().len(), 3);
     assert!(page.take_clear().is_none());
     write_changes(&mut page, Some(&store)).expect("nothing to write");
 
@@ -345,7 +353,7 @@ fn the_last_hour_is_cleared_with_the_keys_of_the_form_and_the_rest_is_kept_acros
     tab_to(&mut page, Stop::ClearYes);
     page.press(Key::Enter);
     assert_eq!(page.line.as_deref(), Some("Cleared: history."));
-    assert_eq!(page.history.len(), 1);
+    assert_eq!(page.history.borrow().len(), 1);
     let request = page.take_clear().expect("the window is asked");
     assert_eq!(request.range, Range::LastHour);
     assert_eq!(request.since, Some(NOW - 3600));
@@ -354,19 +362,19 @@ fn the_last_hour_is_cleared_with_the_keys_of_the_form_and_the_rest_is_kept_acros
 
     // The restart reads what is kept: only the page from two hours ago.
     let (store, mut page) = start(folder.path());
-    assert_eq!(page.history.len(), 1);
-    assert!(page.history.get(BOOK).is_some());
+    assert_eq!(page.history.borrow().len(), 1);
+    assert!(page.history.borrow().get(BOOK).is_some());
 
     // "Everything" takes the rest, and the file with it.
     page.open_clearing();
     page.click(Stop::Range(Range::Everything));
     page.click(Stop::Box(Data::History));
     page.click(Stop::ClearYes);
-    assert!(page.history.is_empty());
+    assert!(page.history.borrow().is_empty());
     write_changes(&mut page, Some(&store)).expect("written");
     drop(page);
     let (_store, page) = start(folder.path());
-    assert!(page.history.is_empty());
+    assert!(page.history.borrow().is_empty());
 }
 
 /// The button "Clear browsing data" of Settings, Privacy and protection is pressed with the keys, and the
@@ -403,13 +411,13 @@ fn the_button_of_settings_asks_the_window_for_the_form() {
 fn no_file_is_made_before_a_visit_and_no_profile_means_memory_only() {
     let folder = tempfile::tempdir().expect("a folder");
     let (_store, page) = start(folder.path());
-    assert!(page.history.is_empty());
+    assert!(page.history.borrow().is_empty());
     assert!(listing(folder.path()).is_empty());
 
     let mut page = open(None);
     page.visit(BOOK, Some("The Rust Book"), NOW);
     write_changes(&mut page, None).expect("nothing to write");
-    assert_eq!(page.history.len(), 1);
+    assert_eq!(page.history.borrow().len(), 1);
 }
 
 /// A file that cannot be read is left exactly as it is, and the page says so.

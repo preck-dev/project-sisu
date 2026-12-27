@@ -31,10 +31,10 @@ use boa_engine::prelude::JsData;
 use boa_engine::property::PropertyKey;
 use boa_engine::realm::Realm;
 use boa_engine::value::raw_handles;
-use boa_engine::{Context, JsString, JsValue, Source};
+use boa_engine::{Context, JsBigInt, JsString, JsSymbol, JsValue, Source};
 use boa_gc::{Finalize, Trace};
 
-use super::jsapi::{JSClass, JSObject, JSString, jsid};
+use super::jsapi::{JSClass, JSObject, JSString, Symbol, jsid};
 
 /// The data of an object made with `JS_NewObject`: its class, so that the class's finalizer can
 /// be called when Boa frees the object, the realm that it was made in, and its own address, which
@@ -104,16 +104,23 @@ pub(crate) unsafe fn object_from_raw(object: NonNull<JSObject>) -> JsObject {
 
 // --- Strings ------------------------------------------------------------------------------------
 
-/// The strings that this thread has handed out as pointers, and the number of collections that
-/// the thread had made when the first of them was added.
+/// The strings, symbols and big integers that this thread has handed out as pointers, and the number
+/// of collections that the thread had made when the first of them was added.
 struct Young {
     collections: usize,
     strings: Vec<JsString>,
+    symbols: Vec<JsSymbol>,
+    bigints: Vec<JsBigInt>,
 }
 
 thread_local! {
     static YOUNG: RefCell<Young> = const {
-        RefCell::new(Young { collections: 0, strings: Vec::new() })
+        RefCell::new(Young {
+            collections: 0,
+            strings: Vec::new(),
+            symbols: Vec::new(),
+            bigints: Vec::new(),
+        })
     };
     static REALMS: RefCell<Option<RealmMap>> = const { RefCell::new(None) };
 }
@@ -129,15 +136,37 @@ thread_local! {
 /// makes strings and no allocation of the collector keeps them all until it makes one.
 pub(crate) fn string_to_raw(string: JsString) -> *mut JSString {
     let raw = raw_string_pointer(&string);
+    keep_young(|young| young.strings.push(string));
+    raw
+}
+
+/// Adds to the thread's list of what was handed out as a pointer, emptying it first if there has
+/// been a collection since it was begun (see [`string_to_raw`]).
+fn keep_young(add: impl FnOnce(&mut Young)) {
     YOUNG.with(|young| {
         let mut young = young.borrow_mut();
         let collections = boa_gc::control::collections();
         if young.collections != collections {
             young.collections = collections;
             young.strings.clear();
+            young.symbols.clear();
+            young.bigints.clear();
         }
-        young.strings.push(string);
+        add(&mut young);
     });
+}
+
+/// The pointer for `symbol`, valid for as long as one from [`string_to_raw`] is.
+pub(crate) fn symbol_to_raw(symbol: JsSymbol) -> *mut Symbol {
+    let raw = raw_handles::symbol_as_raw(&symbol).as_ptr().cast();
+    keep_young(|young| young.symbols.push(symbol));
+    raw
+}
+
+/// The pointer for `bigint`, valid for as long as one from [`string_to_raw`] is.
+pub(crate) fn bigint_to_raw(bigint: JsBigInt) -> *mut c_void {
+    let raw = raw_handles::bigint_as_raw(&bigint).as_ptr();
+    keep_young(|young| young.bigints.push(bigint));
     raw
 }
 
@@ -252,9 +281,9 @@ fn realm_map(ctx: &mut Context) -> Option<(JsValue, JsObject, JsObject)> {
     Some((map, get, set))
 }
 
-/// Remembers that `global` is the global object of `realm`, so that `AutoRealm::new` on it
-/// enters `realm` from any other realm. One entry for each realm, not for each object, and the
-/// entry goes with the global.
+/// Remembers that `global` is the global object of `realm`, so that `AutoRealm::new` on it, or on an object with
+/// its `Object.prototype`, enters `realm` from any other realm. Two entries for each realm, none for each object,
+/// and they go with the realm.
 pub(crate) fn register_realm(ctx: &mut Context, global: &JsObject, realm: &Realm) {
     let Some((map, _, set)) = realm_map(ctx) else {
         return;
@@ -265,19 +294,25 @@ pub(crate) fn register_realm(ctx: &mut Context, global: &JsObject, realm: &Realm
             realm: realm.clone(),
         },
     );
-    let _ = set.call(
-        &map,
-        &[JsValue::from(global.clone()), JsValue::from(holder)],
-        ctx,
-    );
+    // The `Object.prototype` of the realm stands for its plain objects (`realm_of_prototypes`).
+    let object_prototype = realm.intrinsics().constructors().object().prototype();
+    for key in [global.clone(), object_prototype] {
+        let _ = set.call(
+            &map,
+            &[JsValue::from(key), JsValue::from(holder.clone())],
+            ctx,
+        );
+    }
 }
 
 /// The realm to enter for `object`, which `AutoRealm::new` is asked to enter. In order: the realm
 /// of a wrapper, which records its world's; the realm that an object made with `JS_NewObject`
 /// was made in; the realm of a function, which Boa says (`GetFunctionRealm`: it follows bound
-/// functions and proxies); the realm of a global object that this thread made or started with;
-/// the current realm, for any other object (a plain object, a revoked proxy of a function). Boa
-/// cannot say better (`stand-in-slice-1.md`, row 7).
+/// functions and proxies); the realm of a global object that this thread made or started with,
+/// or of the first one whose global object or `Object.prototype` is in the object's chain of
+/// prototypes (a plain object of another page, a revoked proxy); the current realm, for an
+/// object with neither. An object whose prototype script set to another realm's is taken for
+/// that realm's (`stand-in-slice-1.md`, row 7).
 pub(crate) fn realm_of(ctx: &mut Context, object: &JsObject) -> Realm {
     #[cfg(target_pointer_width = "64")]
     if let Some(realm) = super::dom::wrapper_realm(object) {
@@ -292,21 +327,42 @@ pub(crate) fn realm_of(ctx: &mut Context, object: &JsObject) -> Realm {
         return data.realm.clone();
     }
     if object.is_callable() {
-        // A revoked proxy is the one function without a realm: the current one.
-        return object
-            .get_function_realm(ctx)
-            .unwrap_or_else(|_| ctx.realm().clone());
+        // A revoked proxy is the one function that Boa gives no realm for: see below.
+        if let Ok(realm) = object.get_function_realm(ctx) {
+            return realm;
+        }
     }
-    let found = realm_map(ctx)
-        .and_then(|(map, get, _)| get.call(&map, &[JsValue::from(object.clone())], ctx).ok());
-    found
-        .and_then(|found| found.as_object())
-        .and_then(|holder| {
-            holder
+    realm_of_prototypes(ctx, object).unwrap_or_else(|| ctx.realm().clone())
+}
+
+/// How far [`realm_of_prototypes`] follows a chain: a bound, so that no chain that a page builds can hold it.
+const PROTOTYPES_FOLLOWED: usize = 1000;
+
+/// The realm of the first object that the realm map knows, among `object` and the chain of its prototypes: a
+/// global object, or the `Object.prototype` of its realm. Only the stored slot is read, so no script runs. Boa
+/// puts the `Object.prototype` of the realm that makes a proxy in that slot, which no operation of a proxy reads
+/// and revoking leaves, so this finds the realm of a revoked proxy too.
+///
+/// The walk ends with nothing at a window proxy or a `Location`: the slot of such a proxy has the
+/// `Object.prototype` of whatever realm was current when it was made, which need not be its window's.
+fn realm_of_prototypes(ctx: &mut Context, object: &JsObject) -> Option<Realm> {
+    let (map, get, _) = realm_map(ctx)?;
+    let mut next = Some(object.clone());
+    for _ in 0..PROTOTYPES_FOLLOWED {
+        let object = next?;
+        #[cfg(target_pointer_width = "64")]
+        if super::dom::is_window_guarded(&object) {
+            return None;
+        }
+        let found = get.call(&map, &[JsValue::from(object.clone())], ctx).ok()?;
+        if let Some(holder) = found.as_object() {
+            return holder
                 .downcast_ref::<RealmHolder>()
-                .map(|h| h.realm.clone())
-        })
-        .unwrap_or_else(|| ctx.realm().clone())
+                .map(|h| h.realm.clone());
+        }
+        next = object.prototype();
+    }
+    None
 }
 
 /// The realm that `AutoRealm::new` and `EnterRealm` enter for `object`: [`realm_of`] it, but the current realm for a

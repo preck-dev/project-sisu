@@ -10,9 +10,10 @@
 //! itself and everything else in the unused bit patterns of a `NaN`. A `JSVal` does not keep
 //! what it points to alive; a `rooted!` slot or a `Heap` does (see `gc`).
 
+use std::ffi::c_void;
 use std::fmt;
 
-use super::jsapi::{JSObject, JSString};
+use super::jsapi::{JSObject, JSString, Symbol};
 // The names that the scripting crates need, one module for each issue of milestone 4 (`script/`, decision D4).
 #[allow(unused_imports)] // Empty until an issue of milestone 4 adds names.
 pub use super::script::clone::jsval::*;
@@ -37,18 +38,23 @@ pub use super::script::window_proxy::jsval::*;
 #[allow(unused_imports)] // Empty until an issue of milestone 4 adds names.
 pub use super::script::workers::jsval::*;
 
-const TAG_SHIFT: u32 = 47;
-const TAG_MAX_DOUBLE: u64 = 0x1FFF0;
+// The tag is the upper 16 bits and the payload the lower 48: a user address on aarch64 Linux has 48 bits
+// (issue #1476), one more than on x86-64. The highest bits of a double that is not tagged are those of
+// -infinity (`0xFFF0`), because every `NaN` is made the canonical one, so the fifteen tags above it are free.
+const TAG_SHIFT: u32 = 48;
+const TAG_MAX_DOUBLE: u64 = 0xFFF0;
 const TAG_INT32: u64 = TAG_MAX_DOUBLE | 1;
 const TAG_BOOLEAN: u64 = TAG_MAX_DOUBLE | 2;
 const TAG_UNDEFINED: u64 = TAG_MAX_DOUBLE | 3;
 const TAG_NULL: u64 = TAG_MAX_DOUBLE | 4;
 const TAG_STRING: u64 = TAG_MAX_DOUBLE | 6;
+const TAG_SYMBOL: u64 = TAG_MAX_DOUBLE | 7;
+const TAG_BIGINT: u64 = TAG_MAX_DOUBLE | 9;
 const TAG_OBJECT: u64 = TAG_MAX_DOUBLE | 0xC;
 const PAYLOAD_MASK: u64 = (1 << TAG_SHIFT) - 1;
 
-/// A JavaScript value: undefined, null, a boolean, a 32-bit integer, a double, a string or an
-/// object. Symbols and big integers are not part of this slice.
+/// A JavaScript value: undefined, null, a boolean, a 32-bit integer, a double, a string, a symbol,
+/// a big integer or an object.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct JSVal {
@@ -113,7 +119,7 @@ fn pointer_payload(p: *const u8) -> u64 {
     let bits = p as usize as u64;
     assert!(
         bits & !PAYLOAD_MASK == 0,
-        "pointer does not fit in 47 bits: {p:p}"
+        "pointer does not fit in 48 bits: {p:p}"
     );
     bits
 }
@@ -121,6 +127,18 @@ fn pointer_payload(p: *const u8) -> u64 {
 /// A string. The string must be kept alive by a root or a `Heap` while the value is in use.
 pub fn StringValue(s: &JSString) -> JSVal {
     build(TAG_STRING, pointer_payload((s as *const JSString).cast()))
+}
+
+/// A symbol. The symbol must be kept alive by a root or a `Heap` while the value is in use.
+pub(crate) fn SymbolValue(symbol: *mut Symbol) -> JSVal {
+    // Not always an address: Boa's well-known symbols are small numbers, which fit too.
+    build(TAG_SYMBOL, pointer_payload(symbol.cast_const().cast()))
+}
+
+/// A big integer, by the address that `raw_handles` gives it. It must be kept alive by a root or a
+/// `Heap` while the value is in use.
+pub(crate) fn BigIntValue(bigint: *mut c_void) -> JSVal {
+    build(TAG_BIGINT, pointer_payload(bigint.cast_const().cast()))
 }
 
 /// An object. The object must be kept alive by a root or a `Heap` while the value is in use.
@@ -187,6 +205,16 @@ impl JSVal {
         self.tag() == TAG_STRING
     }
 
+    /// Is it a symbol?
+    pub fn is_symbol(&self) -> bool {
+        self.tag() == TAG_SYMBOL
+    }
+
+    /// Is it a big integer?
+    pub fn is_bigint(&self) -> bool {
+        self.tag() == TAG_BIGINT
+    }
+
     /// Is it an object?
     pub fn is_object(&self) -> bool {
         self.tag() == TAG_OBJECT
@@ -204,7 +232,7 @@ impl JSVal {
 
     /// Does it point to something the collector manages?
     pub fn is_gcthing(&self) -> bool {
-        self.is_string() || self.is_object()
+        self.is_string() || self.is_symbol() || self.is_bigint() || self.is_object()
     }
 
     /// The boolean. Panics if it is not one.
@@ -241,6 +269,18 @@ impl JSVal {
         (self.asBits_ & PAYLOAD_MASK) as usize as *mut JSString
     }
 
+    /// The symbol. Panics if it is not one.
+    pub(crate) fn to_symbol(self) -> *mut Symbol {
+        assert!(self.is_symbol());
+        (self.asBits_ & PAYLOAD_MASK) as usize as *mut Symbol
+    }
+
+    /// The big integer. Panics if it is not one.
+    pub(crate) fn to_bigint(self) -> *mut c_void {
+        assert!(self.is_bigint());
+        (self.asBits_ & PAYLOAD_MASK) as usize as *mut c_void
+    }
+
     /// The object. Panics if it is not one.
     pub fn to_object(&self) -> *mut JSObject {
         assert!(self.is_object());
@@ -274,6 +314,10 @@ impl fmt::Debug for JSVal {
             write!(f, "{}f64", self.to_double())
         } else if self.is_string() {
             write!(f, "string@{:p}", self.to_string())
+        } else if self.is_symbol() {
+            write!(f, "symbol@{:p}", self.to_symbol())
+        } else if self.is_bigint() {
+            write!(f, "bigint@{:p}", self.to_bigint())
         } else {
             write!(f, "object@{:p}", self.to_object())
         }
@@ -299,5 +343,23 @@ mod tests {
         assert!(UInt32Value(5).is_int32());
         assert!(!Int32Value(1).is_double());
         assert!(!DoubleValue(1.0).is_int32());
+        assert!(DoubleValue(f64::NEG_INFINITY).is_double());
+        assert!(DoubleValue(-f64::NAN).is_double());
+    }
+
+    /// The highest address of a 48-bit user space, as aarch64 Linux gives to the heap and to stacks. The
+    /// pointers are made of numbers and never followed, so this also runs where no address is that high.
+    #[test]
+    fn a_pointer_of_48_bits_round_trips() {
+        let address = 0xFFFF_FFFF_FFF0_usize;
+
+        let object = ObjectValue(address as *mut JSObject);
+        assert!(object.is_object() && !object.is_double());
+        assert_eq!(object.to_object() as usize, address);
+        assert_eq!(object.to_object_or_null() as usize, address);
+
+        let private = PrivateValue(address as *const std::ffi::c_void);
+        assert!(private.is_double());
+        assert_eq!(private.to_private() as usize, address);
     }
 }

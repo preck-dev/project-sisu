@@ -6,9 +6,10 @@
 
 //! A restart brings the tabs back into their groups, both ways (rule GR11 of
 //! `docs/design/ux/tab-groups.md`): with the setting "the tabs from last time", and after a
-//! restart that the window asked for because the engine drew no more (rule TB12). The engine
-//! can be started once in a process, so each run is this test program again, told by a variable
-//! what to do. It needs no display.
+//! restart that the window asked for because the engine drew no more (rule TB12); and both ways
+//! with two windows (rule WN8 of `docs/design/ux/windows.md`). The engine can be started once in
+//! a process, so each run is this test program again, told by a variable what to do. It needs
+//! no display.
 
 use std::path::Path;
 use std::process::Command;
@@ -27,6 +28,8 @@ const FOLDER: &str = "PRECK_WINDOW_RESTART_FOLDER";
 const ONE: &str = "http://127.0.0.1:9/one";
 const TWO: &str = "http://127.0.0.1:9/two";
 const THREE: &str = "http://127.0.0.1:9/three";
+/// The tab of the second window.
+const FOUR: &str = "http://127.0.0.1:9/four";
 
 fn kept() -> SavedTabs {
     SavedTabs {
@@ -52,6 +55,31 @@ fn groups(app: &App) -> Vec<(String, Option<Group>)> {
         .collect()
 }
 
+/// The second window of the file comes back too, its tab loaded or not as the first one's are,
+/// and putting it away takes it out of what is kept.
+fn second_window(app: &mut App, unloaded: bool) {
+    let mut more = std::mem::take(&mut app.more_windows);
+    assert_eq!(more.len(), 1);
+    let (saved, waits) = more.remove(0);
+    assert_eq!(waits, unloaded);
+    let (mut other, _) = app.another_with(saved, waits);
+    assert_eq!(SavedTabs::of(&other.tabs).addresses(), [FOUR]);
+    assert_eq!(
+        other.tabs.iter().any(|tab| tab.unloaded.is_some()),
+        unloaded
+    );
+    let all = |app: &App| {
+        let open = app.program.open_tabs.borrow();
+        open.all()
+            .iter()
+            .flat_map(SavedTabs::addresses)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(all(app), [ONE, TWO, THREE, FOUR]);
+    other.put_tabs_away();
+    assert_eq!(all(app), [ONE, TWO, THREE]);
+}
+
 fn one_run(run: &str, folder: &Path) {
     let options = Options {
         profile: Some(folder.to_owned()),
@@ -69,6 +97,10 @@ fn one_run(run: &str, folder: &Path) {
         ],
         "{run}"
     );
+    if run.starts_with("two-windows") {
+        second_window(&mut app, run.ends_with("after-restart"));
+        return;
+    }
     if run != "after-restart" {
         return;
     }
@@ -106,10 +138,22 @@ fn a_restart_brings_the_tabs_back_into_their_groups() {
         one_run(&run, Path::new(&folder));
         return;
     }
-    for run in ["last-tabs", "after-restart"] {
+    for run in [
+        "last-tabs",
+        "after-restart",
+        "two-windows-last-tabs",
+        "two-windows-after-restart",
+    ] {
         let folder = tempfile::tempdir().expect("a folder");
         let mut loaded = settings_window::load(Some(folder.path()), None, &Default::default());
-        if run == "last-tabs" {
+        let mut windows = vec![kept()];
+        if run.starts_with("two-windows") {
+            windows.push(SavedTabs {
+                groups: Vec::new(),
+                tabs: vec![(FOUR.to_owned(), None)],
+            });
+        }
+        if run.ends_with("last-tabs") {
             let asked = change(
                 &settings_window::context(),
                 &loaded.profile,
@@ -118,13 +162,13 @@ fn a_restart_brings_the_tabs_back_into_their_groups() {
             )
             .after;
             loaded.keep(&asked);
-            loaded.remember_tabs(&kept());
+            loaded.remember_tabs(&windows);
         } else {
             loaded
                 .store
                 .as_ref()
                 .expect("a folder")
-                .write_tabs_after_restart(&kept())
+                .write_tabs_after_restart(&windows)
                 .expect("written");
         }
         let status = Command::new(std::env::current_exe().expect("this program"))

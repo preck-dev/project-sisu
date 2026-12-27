@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>A script element that another document adopted is fetched for that document</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/#prepare-the-script-element">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/common/utils.js"></script>
+<body>
+<script>
+  "use strict";
+  // What was asked for is read from the server, so nothing here depends on the script being run.
+  async function newFrame(t, header) {
+    const frame = document.createElement("iframe");
+    frame.src = "resources/script-adopted-fetch-frame.html" + (header ? `?pipe=header(${header})` : "");
+    const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame);
+    t.add_cleanup(() => frame.remove());
+    await loaded;
+    return frame.contentDocument;
+  }
+
+  // Makes a script element in one document and puts it into another. Answers with the kept request, or null.
+  async function request(t, type, maker, target) {
+    const url = new URL(`resources/script-adopted-fetch.py?key=${token()}`, location.href).href;
+    const script = maker.createElement("script");
+    if (type === "module") {
+      script.type = "module";
+    }
+    script.src = url;
+    const ended = new Promise(resolve => {
+      script.addEventListener("load", resolve);
+      script.addEventListener("error", resolve);
+    });
+    t.add_cleanup(() => script.remove());
+    target.body.append(script);
+    await ended;
+    return (await fetch(`${url}&read`)).json();
+  }
+
+  for (const type of ["classic", "module"]) {
+    promise_test(async t => {
+      const frame = await newFrame(t);
+      assert_not_equals(frame.URL, document.URL);
+      assert_equals((await request(t, type, document, frame)).referrer, frame.URL);
+    }, `${type}: the referrer is the frame that the script moved into`);
+
+    promise_test(async t => {
+      const frame = await newFrame(t);
+      assert_equals((await request(t, type, frame, document)).referrer, document.URL);
+    }, `${type}: the referrer is the page that the script moved into from a frame`);
+
+    promise_test(async t => {
+      const frame = await newFrame(t, "Referrer-Policy,no-referrer");
+      assert_equals((await request(t, type, document, frame)).referrer, "");
+    }, `${type}: the referrer policy of the frame that the script moved into holds`);
+
+    promise_test(async t => {
+      const frame = await newFrame(t, "Referrer-Policy,no-referrer");
+      assert_equals((await request(t, type, frame, document)).referrer, document.URL);
+    }, `${type}: the referrer policy of the frame that made the script does not hold`);
+
+    promise_test(async t => {
+      const frame = await newFrame(t, "Content-Security-Policy,script-src 'none'");
+      assert_equals(await request(t, type, document, frame), null);
+    }, `${type}: the content security policy of the frame that the script moved into blocks it`);
+
+    promise_test(async t => {
+      const frame = await newFrame(t, "Content-Security-Policy,script-src 'none'");
+      assert_not_equals(await request(t, type, frame, document), null);
+    }, `${type}: the content security policy of the frame that made the script does not block it`);
+  }
+</script>

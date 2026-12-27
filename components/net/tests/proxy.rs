@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use embedder_traits::AuthenticationResponse;
 use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
@@ -70,6 +72,7 @@ fn proxy(uri: &str) -> Route {
         protocol: Protocol::Http {
             authorization: None,
         },
+        ask: Some(String::new()),
     })
 }
 
@@ -78,6 +81,7 @@ fn socks(uri: &str) -> Route {
     Route::Proxy(ProxyAddress {
         uri: uri.parse().unwrap(),
         protocol: Protocol::Socks5 { credentials: None },
+        ask: Some(String::new()),
     })
 }
 
@@ -529,7 +533,7 @@ fn test_the_password_of_the_proxy_is_not_given_to_a_destination() {
 }
 
 /// A 407 to a request that the proxy was asked to forward is the proxy's own. It fails the
-/// request: it is not a page, and the password prompt for it is not built.
+/// request: it is not a page, and nobody is there to ask.
 #[test]
 fn test_a_407_of_the_proxy_fails_a_forwarded_request() {
     let (address, _heads) = fake_proxy(&["HTTP/1.1 407 Proxy Authentication Required\r\n\
@@ -1513,34 +1517,410 @@ fn test_the_password_is_not_in_the_handshake_of_a_direct_websocket() {
     );
 }
 
-/// A 407 of the proxy opens no prompt, to a request that it forwards and to `CONNECT`: what is
-/// typed into a prompt for the page would go to the wrong place.
-#[test]
-fn test_a_407_of_the_proxy_opens_no_prompt() {
-    for scheme in ["http", "https"] {
-        let (address, _heads) = fake_proxy(&["HTTP/1.1 407 Proxy Authentication Required\r\n\
-             Proxy-Authenticate: Basic\r\nContent-Length: 0\r\n\r\n"]);
-        // Only its certificates are used, and it is asked nothing.
-        let (server, _, asked) = site_of_407(false);
-        let url = ServoUrl::parse(&format!("{scheme}://destination.invalid/")).unwrap();
-        let traversable = TraversableForUserPrompts::TraversableNavigable(Default::default());
-        let (response, prompts, context) = navigate_to_407(
-            manual(&address, ""),
-            &server,
-            UrlWithBlobClaim::from_url_without_having_claimed_blob(url),
-            traversable,
-        );
-        server.close();
+/// The password that the proxies of these tests want.
+const SECRET: &str = "s3cret-Pa55-of-the-proxy";
 
-        assert_eq!(prompts, 0, "{scheme}");
-        assert_eq!(asked.load(Ordering::SeqCst), 0, "{scheme}");
+/// A password that they refuse.
+const REFUSED: &str = "refused-Pa55-of-the-proxy";
+
+/// `name` and `password`, as `Proxy-Authorization` carries them.
+fn basic(password: &str) -> String {
+    STANDARD.encode(format!("name:{password}"))
+}
+
+fn secret_basic() -> String {
+    basic(SECRET)
+}
+
+/// Whether `words` hold a password of these tests, as it is typed or as it is sent.
+fn tells(words: &str) -> bool {
+    [SECRET, REFUSED]
+        .iter()
+        .any(|password| words.contains(password) || words.contains(&basic(password)))
+}
+
+/// An HTTP proxy that wants `name` and [`SECRET`] of every request, forwarded or `CONNECT`. It
+/// answers a forwarded request with 200 itself and opens a tunnel to `site` on this computer.
+/// It reports every request head.
+fn picky_proxy(site: u16) -> (String, Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (sender, heads) = channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut from_browser = stream.unwrap();
+            let sender = sender.clone();
+            std::thread::spawn(move || {
+                let Some(head) = read_head(&mut from_browser) else {
+                    return;
+                };
+                let _ = sender.send(head.clone());
+                if !head.contains(&secret_basic()) {
+                    let _ = from_browser.write_all(
+                        b"HTTP/1.1 407 Proxy Authentication Required\r\n\
+                          Proxy-Authenticate: Basic\r\nContent-Length: 0\r\n\
+                          Connection: close\r\n\r\n",
+                    );
+                } else if head.starts_with("CONNECT ") {
+                    let mut to_site = TcpStream::connect(("localhost", site)).unwrap();
+                    from_browser.write_all(TUNNEL.as_bytes()).unwrap();
+                    let mut from_site = to_site.try_clone().unwrap();
+                    let mut to_browser = from_browser.try_clone().unwrap();
+                    std::thread::spawn(move || std::io::copy(&mut from_browser, &mut to_site));
+                    std::io::copy(&mut from_site, &mut to_browser).ok();
+                } else {
+                    let _ = from_browser.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: no-store\r\n\
+                          Connection: close\r\n\r\nok",
+                    );
+                }
+            });
+        }
+    });
+    (address, heads)
+}
+
+/// Has the questions for a password of `context` answered with `passwords`, one each, and no
+/// answer when they are used up. Reports of each question whether it is the proxy's, and the
+/// address that it shows.
+fn answering(
+    context: &mut FetchContext,
+    passwords: &'static [Option<&'static str>],
+) -> Receiver<(bool, String)> {
+    let (embedder_proxy, messages) = create_generic_embedder_proxy_and_receiver();
+    Arc::get_mut(&mut context.state).unwrap().embedder_proxy = embedder_proxy;
+    let (sender, questions) = channel();
+    std::thread::spawn(move || {
+        let mut passwords = passwords.iter();
+        while let Ok(message) = messages.recv() {
+            if let NetToEmbedderMsg::RequestAuthentication(_, url, for_proxy, responder) = message {
+                let _ = sender.send((for_proxy, url.to_string()));
+                let answer = passwords.next().copied().flatten();
+                let _ = responder.send(answer.map(|password| AuthenticationResponse {
+                    username: "name".into(),
+                    password: password.into(),
+                }));
+            }
+        }
+    });
+    questions
+}
+
+/// A request of a web view, by a navigation or not.
+fn ask_for(context: &mut FetchContext, url: &str, navigation: bool) -> Response {
+    let url = ServoUrl::parse(url).unwrap();
+    let mut request = RequestBuilder::new(
+        Some(TEST_WEBVIEW_ID),
+        UrlWithBlobClaim::from_url_without_having_claimed_blob(url),
+        Referrer::NoReferrer,
+    )
+    .destination(if navigation {
+        Destination::Document
+    } else {
+        Destination::Image
+    })
+    .mode(if navigation {
+        RequestMode::Navigate
+    } else {
+        RequestMode::NoCors
+    })
+    .origin(mock_origin())
+    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .policy_container(Default::default())
+    .build();
+    request.traversable_for_user_prompts =
+        TraversableForUserPrompts::TraversableNavigable(Default::default());
+    fetch_with_context(request, context)
+}
+
+fn served(response: &Response) -> bool {
+    response.get_network_error().is_none() &&
+        response.actual_response().status == http::StatusCode::OK
+}
+
+/// The proxy's own 407 asks for the password, to a request that it forwards and to `CONNECT`,
+/// and the request goes again. The next one is sent with it, and nobody is asked twice.
+#[test]
+fn test_a_407_of_the_proxy_asks_for_the_password() {
+    for scheme in ["http", "https"] {
+        let handler =
+            |_: HyperRequest<Incoming>, _: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {};
+        let (server, url) = make_ssl_server(handler);
+        let site = url.url().port().unwrap();
+        let (address, heads) = picky_proxy(site);
+        let mut context = context(manual(&format!("http://name@{address}"), ""));
+        for certificate in server.certificates.iter().flatten() {
+            context.state.override_manager.add_override(certificate);
+        }
+        let questions = answering(&mut context, &[Some(SECRET)]);
+        let url = format!("{scheme}://localhost:{site}/");
+
+        let response = ask_for(&mut context, &url, true);
+        assert!(served(&response), "{scheme}: {response:?}");
+        assert_eq!(
+            questions.try_iter().collect::<Vec<_>>(),
+            [(true, format!("http://name@{address}/"))],
+            "{scheme}"
+        );
+        let sent: Vec<String> = heads.try_iter().collect();
+        assert_eq!(sent.len(), 2, "{scheme}: {sent:?}");
+        assert!(
+            !sent[0].contains("Proxy-Authorization"),
+            "{scheme}: {sent:?}"
+        );
+
+        let response = ask_for(&mut context, &url, true);
+        assert!(served(&response), "{scheme}: {response:?}");
+        assert_eq!(questions.try_iter().count(), 0, "{scheme}");
         assert!(
             context.state.auth_cache.read().entries.is_empty(),
             "{scheme}"
         );
-        assert!(
-            response.get_network_error().is_some(),
-            "{scheme}: {response:?}"
-        );
+        server.close();
     }
+}
+
+#[test]
+fn test_a_password_that_the_proxy_refuses_is_asked_for_again() {
+    let (address, _heads) = picky_proxy(1);
+    let mut context = context(manual(&format!("http://name@{address}"), ""));
+    let questions = answering(&mut context, &[Some("wrong"), Some(SECRET)]);
+    let response = ask_for(&mut context, "http://destination.invalid/", true);
+    assert!(served(&response), "{response:?}");
+    assert_eq!(questions.try_iter().count(), 2);
+}
+
+#[test]
+fn test_after_no_answer_only_a_navigation_asks_again() {
+    let (address, _heads) = picky_proxy(1);
+    let mut context = context(manual(&format!("http://name@{address}"), ""));
+    let questions = answering(&mut context, &[None, Some(SECRET)]);
+    let url = "http://destination.invalid/";
+
+    assert!(
+        ask_for(&mut context, url, false)
+            .get_network_error()
+            .is_some()
+    );
+    assert_eq!(questions.try_iter().count(), 1);
+    assert!(
+        ask_for(&mut context, url, false)
+            .get_network_error()
+            .is_some()
+    );
+    assert_eq!(questions.try_iter().count(), 0);
+    let response = ask_for(&mut context, url, true);
+    assert!(served(&response), "{response:?}");
+    assert_eq!(questions.try_iter().count(), 1);
+}
+
+#[test]
+fn test_a_password_that_is_written_is_never_asked_for() {
+    let (address, _heads) = picky_proxy(1);
+    let mut context = context(system(&[(
+        "all_proxy",
+        &format!("http://name:old@{address}"),
+    )]));
+    let questions = answering(&mut context, &[Some(SECRET)]);
+    let response = ask_for(&mut context, "http://destination.invalid/", true);
+    assert!(response.get_network_error().is_some(), "{response:?}");
+    assert_eq!(questions.try_iter().count(), 0);
+}
+
+/// An HTTP proxy that gives the next of `replies` to each request, one request to a
+/// connection, and reports every request head.
+fn proxy_in_turn(replies: &'static [&'static str]) -> (String, Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (sender, heads) = channel();
+    std::thread::spawn(move || {
+        for (stream, reply) in listener.incoming().zip(replies) {
+            let mut stream = stream.unwrap();
+            let Some(head) = read_head(&mut stream) else {
+                return;
+            };
+            let _ = sender.send(head);
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    (address, heads)
+}
+
+const SERVED: &str = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\
+                      Connection: close\r\n\r\n";
+
+const WANTS_PASSWORD: &str = "HTTP/1.1 407 Proxy Authentication Required\r\n\
+                              Proxy-Authenticate: Basic\r\nContent-Length: 0\r\n\
+                              Connection: close\r\n\r\n";
+
+/// A proxy that lets some sites through without a password still asks for it: what it served
+/// without one says nothing about the next 407.
+#[test]
+fn test_a_407_after_a_request_served_without_a_password_asks() {
+    let (address, heads) = proxy_in_turn(&[SERVED, WANTS_PASSWORD, SERVED]);
+    let mut context = context(manual(&format!("http://name@{address}"), ""));
+    let questions = answering(&mut context, &[Some(SECRET)]);
+    let url = "http://destination.invalid/";
+    assert!(served(&ask_for(&mut context, url, true)));
+    assert_eq!(questions.try_iter().count(), 0);
+    let response = ask_for(&mut context, url, true);
+    assert!(served(&response), "{response:?}");
+    assert_eq!(questions.try_iter().count(), 1);
+    let sent: Vec<String> = heads.try_iter().collect();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent[2].contains(&secret_basic()), "{sent:?}");
+}
+
+/// A proxy that has forwarded a request with the given password wants no other one: a 407 that
+/// comes later is taken for the site's.
+#[test]
+fn test_a_later_407_through_a_proxy_that_served_asks_nothing() {
+    let (address, _heads) = proxy_in_turn(&[WANTS_PASSWORD, SERVED, WANTS_PASSWORD]);
+    let mut context = context(manual(&format!("http://name@{address}"), ""));
+    let questions = answering(&mut context, &[Some(SECRET)]);
+    let url = "http://destination.invalid/";
+    assert!(served(&ask_for(&mut context, url, true)));
+    assert_eq!(questions.try_iter().count(), 1);
+    assert!(
+        ask_for(&mut context, url, true)
+            .get_network_error()
+            .is_some()
+    );
+    assert_eq!(questions.try_iter().count(), 0);
+}
+
+/// A SOCKS5 proxy that wants `name` and [`SECRET`], and answers what comes through it itself.
+fn picky_socks() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            assert_eq!(read_bytes(&mut stream, 1), [5]);
+            if !read_counted(&mut stream).contains(&2) {
+                stream.write_all(&[5, 0xff]).unwrap();
+                continue;
+            }
+            stream.write_all(&[5, 2]).unwrap();
+            assert_eq!(read_bytes(&mut stream, 1), [1]);
+            let user = read_counted(&mut stream);
+            let password = read_counted(&mut stream);
+            if user != b"name" || password != SECRET.as_bytes() {
+                stream.write_all(&[1, 1]).unwrap();
+                continue;
+            }
+            stream.write_all(&[1, 0]).unwrap();
+            assert_eq!(read_bytes(&mut stream, 4), [5, 1, 0, 3]);
+            read_counted(&mut stream);
+            read_bytes(&mut stream, 2);
+            stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).unwrap();
+            read_head(&mut stream).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        }
+    });
+    address
+}
+
+#[test]
+fn test_a_socks5_proxy_is_asked_for_the_password() {
+    let address = picky_socks();
+    let mut context = context(manual(&format!("socks5://name@{address}"), ""));
+    let questions = answering(&mut context, &[Some("wrong"), Some(SECRET)]);
+    let response = ask_for(&mut context, "http://destination.invalid/", true);
+    assert!(served(&response), "{response:?}");
+    assert_eq!(questions.try_iter().count(), 2);
+}
+
+/// Every record of the log that holds the password, and how many records there were.
+struct Log {
+    records: AtomicUsize,
+    telling: Mutex<Vec<String>>,
+}
+
+impl log::Log for Log {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record) {
+        self.records.fetch_add(1, Ordering::SeqCst);
+        let line = record.args().to_string();
+        if tells(&line) {
+            self.telling.lock().push(line);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// The password is in no log, developer tool or answer to a page, and not among the sign-ins to
+/// servers, which are written to a file (XP9): forwarded, through `CONNECT` and over SOCKS5,
+/// accepted and refused. All that a content process is sent of a load (`FetchResponseMsg`) is
+/// made from the `Response`. One test, because a process has one logger.
+#[test]
+fn test_the_answered_password_is_told_to_the_proxy_alone() {
+    static LOG: Log = Log {
+        records: AtomicUsize::new(0),
+        telling: Mutex::new(Vec::new()),
+    };
+    log::set_logger(&LOG).unwrap();
+    log::set_max_level(log::LevelFilter::Trace);
+
+    let handler =
+        |_: HyperRequest<Incoming>, _: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {};
+    let (server, url) = make_ssl_server(handler);
+    let site = url.url().port().unwrap();
+    let (address, heads) = picky_proxy(site);
+    let forwarding = format!("http://name@{address}");
+    let socks = format!("socks5://name@{}", picky_socks());
+    let plain = "http://destination.invalid/".to_owned();
+    let secure = format!("https://localhost:{site}/");
+
+    for (case, proxy, url) in [
+        ("forwarded", &forwarding, &plain),
+        ("CONNECT", &forwarding, &secure),
+        ("SOCKS5", &socks, &plain),
+    ] {
+        // Each answer, and how often the person is asked: a refused password asks again.
+        let answers: [(&'static [Option<&'static str>], usize); 2] =
+            [(&[Some(SECRET)], 1), (&[Some(REFUSED)], 2)];
+        for (passwords, asked) in answers {
+            let mut context = context(manual(proxy, ""));
+            for certificate in server.certificates.iter().flatten() {
+                context.state.override_manager.add_override(certificate);
+            }
+            let (devtools, tools) = crossbeam_channel::unbounded();
+            context.devtools_chan = Some(devtools);
+            let questions = answering(&mut context, passwords);
+            let response = ask_for(&mut context, url, true);
+            assert_eq!(served(&response), asked == 1, "{case}: {response:?}");
+            assert_eq!(questions.try_iter().count(), asked, "{case}");
+
+            let told: Vec<String> = tools
+                .try_iter()
+                .map(|message| format!("{message:?}"))
+                .collect();
+            assert!(asked == 2 || !told.is_empty(), "{case}");
+            for words in told.iter().chain([
+                &format!("{response:?}"),
+                &format!("{:?}", context.state.road().proxy),
+            ]) {
+                assert!(!tells(words), "{case}: {words}");
+            }
+            assert!(context.state.auth_cache.read().entries.is_empty(), "{case}");
+        }
+    }
+    // Both were sent, so that the checks look for something that was there.
+    let sent: Vec<String> = heads.try_iter().collect();
+    for password in [SECRET, REFUSED] {
+        assert!(sent.iter().any(|head| head.contains(&basic(password))));
+    }
+    assert!(LOG.records.load(Ordering::SeqCst) > 0);
+    assert_eq!(*LOG.telling.lock(), Vec::<String>::new());
+    server.close();
 }

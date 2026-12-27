@@ -41,7 +41,7 @@ use crate::shell::handles_held;
 #[cfg(target_os = "linux")]
 use crate::shell::take_refusals;
 use crate::shell::{
-    Shell, end_content_processes, find_servoshell, give_back_broker_refusals,
+    PAGE_LOG, Shell, end_content_processes, find_servoshell, give_back_broker_refusals,
     running_content_processes, take_broker_passes, take_broker_refusals,
 };
 use crate::webdriver::Client;
@@ -137,11 +137,9 @@ pub fn run(options: &SmokeOptions) -> Result<Vec<CheckResult>> {
         report(check_page(&server, page, options));
     }
     report(check_unreachable(&options.load));
-    // Only on Linux is the engine built with a media library, and only under `--sandbox` for now.
+    // Only on Linux is the engine built with a media library.
     #[cfg(target_os = "linux")]
-    if options.load.shell.sandbox {
-        report(check_video_plays(&server, &options.load));
-    }
+    report(check_video_plays(&server, &options.load));
     report(check_taken_port(&options.load));
     // In one process and in several: the frame says the same.
     report(check_frame_of_another_site_loads(&server, &options.load));
@@ -188,6 +186,9 @@ pub fn run(options: &SmokeOptions) -> Result<Vec<CheckResult>> {
     ] {
         report(check_back_over_a_frame(&server, first, mid, &options.load));
     }
+    for frame in ["same", "other"] {
+        report(check_frame_history(&server, frame, &options.load));
+    }
     report(check_new_addresses_over_two_frames(&server, &options.load));
     // In both modes, so that what WebDriver does in several processes is what it does in one.
     report(check_webdriver_cookies(&server, &options.load));
@@ -227,6 +228,10 @@ pub fn run(options: &SmokeOptions) -> Result<Vec<CheckResult>> {
         report(check_file_request_is_refused(&server, &options.load));
         report(check_shared_worker_is_refused(&server, &options.load));
         report(check_shared_worker_forgets_a_closed_page(
+            &server,
+            &options.load,
+        ));
+        report(check_service_worker_font_channel_is_a_gate(
             &server,
             &options.load,
         ));
@@ -879,6 +884,64 @@ fn check_shared_worker_forgets_a_closed_page(
     result
 }
 
+/// The font channel of a service worker manager's process is its own gate of the first process
+/// (issue #1307). Service workers are off by default, so the run switches them on. The worker
+/// loads a system font by its name. Without the gate nothing is refused either, so the line that
+/// the first process writes under the manager's name when the first request passes is what this
+/// check looks for.
+fn check_service_worker_font_channel_is_a_gate(
+    server: &Server,
+    options: &LoadOptions,
+) -> CheckResult {
+    let mut result = CheckResult {
+        name: "broker: a service worker manager's font channel is a gate of its own".to_owned(),
+        problems: Vec::new(),
+    };
+    let mut options = options.clone();
+    options.shell.preferences.extend([
+        "dom_serviceworker_enabled=true".to_owned(),
+        "dom_fontface_enabled=true".to_owned(),
+        // Without it there is no storage key, and `register` rejects before a worker starts.
+        "dom_indexeddb_enabled=true".to_owned(),
+    ]);
+    let url = server.url("/service-worker.html");
+    let _ = take_broker_passes();
+    let (page, refusals) = refusals_caused_by(|| {
+        Run::start(&options).and_then(|mut run| {
+            let page = collect_page_when(&mut run, &url, PAGE_PATIENCE, |page| {
+                !page.text.contains("waiting")
+            });
+            run.finish();
+            page
+        })
+    });
+    match page {
+        Ok(page) if page.text.contains("worker: registered") => {},
+        Ok(page) => result.problems.push(format!(
+            "the page did not register its worker: it says {:?}",
+            page.text.trim()
+        )),
+        Err(error) => result
+            .problems
+            .push(format!("could not load the page: {error}")),
+    }
+    if !refusals.is_empty() {
+        result
+            .problems
+            .push(format!("the first process refused: {refusals:?}"));
+    }
+    let passes = take_broker_passes();
+    if !passes.iter().any(|line| {
+        line.starts_with("preck-broker: content process ServiceWorkerManager(http://127.0.0.1:") &&
+            line.ends_with(": first message passed on fonts")
+    }) {
+        result.problems.push(format!(
+            "no message passed on the fonts channel of the service worker's manager: it is not its own gate (the channel lines were {passes:?})"
+        ));
+    }
+    result
+}
+
 /// The channels of a shared worker's manager on which the smoke test's worker causes a message
 /// to pass under the manager's name (check 37): the constellation's, and the one for a pipeline
 /// namespace.
@@ -1053,11 +1116,13 @@ fn check_opaque_answers_of_another_site(server: &Server, options: &LoadOptions) 
     result
 }
 
-/// A short clip begins to play, with the events and the size that it should have, and its frame
-/// reaches the screenshot (issue #460). Its end is not waited for: the player does not always
-/// report it (issue #1270). It plays in a media process, under `--sandbox`. Without the lockdown
-/// the content process now and then ends with a memory fault while the video plays (issue #1487),
-/// so the check does not run there until that is mended.
+/// A short clip plays to its end, with the events and the size that it should have, and its
+/// frame reaches the screenshot (issues #460 and #1270). With `--sandbox` it plays in a media
+/// process, by default in the content process, and with `--single-process` in servoshell's own
+/// process.
+/// The playback pipeline is the window's: servoshell calls `servo::choose_playback_pipeline()` as
+/// each of its processes starts, the media process too (issue #1487). This program only starts
+/// servoshell and has no media library of its own.
 #[cfg(target_os = "linux")]
 fn check_video_plays(server: &Server, options: &LoadOptions) -> CheckResult {
     let mut result = CheckResult {
@@ -1065,7 +1130,7 @@ fn check_video_plays(server: &Server, options: &LoadOptions) -> CheckResult {
         problems: Vec::new(),
     };
     let expectation = Expectation {
-        contains: vec!["video 2x2: loadedmetadata canplay playing".to_owned()],
+        contains: vec!["video 2x2: loadedmetadata canplay playing ended".to_owned()],
         // The clip's green as the decoder turns it back into RGB.
         pixels: vec![(100, 100, [0x00, 0x7d, 0x01])],
         ..Expectation::default()
@@ -1339,18 +1404,20 @@ fn check_frame_navigates_itself(
         problems: Vec::new(),
     };
     let url = server.url(&format!("/self-navigation.html?chain={chain}"));
-    // The history is 2 long at the start: the tab showed `about:blank` before this page.
+    // The history is 1 long at the start: this page took the place of the `about:blank` that the
+    // tab began with (issue #1170).
     let wanted = format!(
-        "frame {}: first: first GET - length 2 events 1; reload: first GET - length 2 events 2; \
-         link: link GET - length 3 events 3; get: form GET - length 4 events 4; post: post POST \
-         q=sent length 5 events 5; location: loc GET - length 6 events 6; away: away GET - length \
-         7 events 7; back: loc GET - length 7 events 7{}.",
+        "frame {}: first: first GET - length 1 events 1; reload: first GET - length 1 events 2; \
+         link: link GET - length 2 events 3; get: form GET - length 3 events 4; post: post POST \
+         q=sent length 4 events 5; location: loc GET - length 5 events 6; away: away GET - length \
+         6 events 7; back: loc GET - length 6 events 8{}.",
         chain.replace(',', " in "),
-        // Two loads asked for in a row: the second alone is shown. Then one that the frame has
-        // gone Back from before it was answered: nothing loads, and the next load works.
+        // Back loads the page before again (issue #832). Then two loads asked for in a row: the
+        // second alone is shown. Then one that the frame has gone Back from before it was
+        // answered: only the page gone back to loads, and the next load works.
         if chain == "b" {
-            "; twice: two GET - length 7 events 8; left: loc GET - length 7 events 8; \
-             link: link GET - length 7 events 9"
+            "; twice: two GET - length 6 events 9; left, loaded loc: loc GET - length 6 events \
+             10; link: link GET - length 6 events 11"
         } else {
             ""
         }
@@ -1585,8 +1652,8 @@ fn check_back_over_a_frame(
     };
     let wanted = format!(
         "back frame: before answer 1, document {}; during answer 3, document {}; after answer 1, \
-         document {0}; load events 1 1 1 1; kept answer 1, document {0}, load events 0, loaded \
-         again 0 times; new address going back during the load, answer 7, document {}, load \
+         document {0}; load events 1 1 1 1; one step answer 1, document {0}, load events 1, \
+         loaded again 1 times; new address going back during the load, answer 7, document {}, load \
          events 1, Back answer 6, document {}, then answer 5, document {}; going forward during \
          the load, answer 10, document {}, load events 1, Back answer 7, document {}, then answer \
          6, document {}; over a shown page during the load, load events 1; removed during the \
@@ -1643,6 +1710,74 @@ fn check_page_with_one_step_of_history(
     });
     match page {
         Ok(page) if page.text.contains(wanted) => {},
+        Ok(page) => result
+            .problems
+            .push(format!("expected {wanted:?}, got {:?}", page.text.trim())),
+        Err(error) => result
+            .problems
+            .push(format!("could not load the page: {error}")),
+    }
+    if !refusals.is_empty() {
+        result
+            .problems
+            .push(format!("the first process refused: {refusals:?}"));
+    }
+    result
+}
+
+/// History in a frame of a page that stays loads the frame's document again, with its
+/// `history.state`, and keeps a document that a form was sent to (issue #832). `frame` says
+/// whether the frame is of the page's own origin (`same`) or of another site (`other`).
+fn check_frame_history(server: &Server, frame: &str, options: &LoadOptions) -> CheckResult {
+    let mut result = CheckResult {
+        name: format!("frames: history in a frame of {frame} origin"),
+        problems: Vec::new(),
+    };
+    let url = server.url(&format!("/frame-history.html?where={frame}"));
+    // Also a frame whose site's process has ended, which is loaded again in another one, has
+    // the states of its entries: the first process sends them (issue #1454).
+    let another_process = concat!(
+        r##"m loaded {"v":"two"} {"v":"two"}#two, 1 load; "##,
+        r##"back: m popped {"v":"one"}#one, 0 load; "##,
+        r##"forward: m popped {"v":"two"}#two, 0 load; "##,
+        r##"back: m popped {"v":"one"}#one, 0 load"##,
+    );
+    let before = concat!(
+        "frame history: b loaded null null, 1 load; length +3; ",
+        r##"back: a loaded {"v":"two"} {"v":"two"}#two, 1 load; typed ""; "##,
+        r##"back: a popped {"v":"one"}#one, 0 load; "##,
+        "back: a popped null, 0 load; ",
+        "forward 3: b loaded null null, 1 load; ",
+        r##"back 2: a loaded {"v":"one"} {"v":"one"}#one, 1 load; "##,
+        "forward 2: b loaded null null, 1 load; ",
+        r##"frame's back: a loaded {"v":"two"} {"v":"two"}#two, 1 load; "##,
+        "length +3; ",
+        "whole page: c marked true, 0 load, 0 loaded again; ",
+        "back to the form's answer: 0 load; forward: e loaded null null, 1 load; ",
+        "after 204: g still shown; ",
+        "moved: moved loaded null null#one, 1 load; ",
+    );
+    let elsewhere = concat!(
+        r##"i loaded {"v":"two"} {"v":"two"}#two, 1 load; "##,
+        "k loaded null null, 1 load",
+    );
+    let wanted = format!(
+        "{before}elsewhere: {elsewhere}; another process: {another_process}; \
+         q loaded null null, 1 load."
+    );
+    let (page, refusals) = refusals_caused_by(|| {
+        Run::start(options).and_then(|mut run| {
+            // The page pauses after each step for about 25 seconds in all.
+            let page = collect_page_when(&mut run, &url, 12 * PAGE_PATIENCE, |page| {
+                // The text is empty while the whole page is left for another one.
+                page.text.contains("frame history:") && !page.text.contains("waiting")
+            });
+            run.finish();
+            page
+        })
+    });
+    match page {
+        Ok(page) if page.text.contains(&wanted) => {},
         Ok(page) => result
             .problems
             .push(format!("expected {wanted:?}, got {:?}", page.text.trim())),
@@ -1953,12 +2088,25 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
     }
     // A page may finish after its load event (fetch.html does): read it until its rules hold.
     let url = server.url(&format!("/{name}.html"));
-    let loaded = Run::start(&options.load).and_then(|mut run| {
+    let mut load = options.load.clone();
+    if std::env::var_os("RUST_LOG").is_none() {
+        load.shell
+            .environment
+            .push(("RUST_LOG".to_owned(), PAGE_LOG.to_owned()));
+    }
+    let mut trouble: Vec<String> = Vec::new();
+    let loaded = Run::start(&load).and_then(|mut run| {
         let page = collect_page_when(&mut run, &url, PAGE_PATIENCE, |page| {
             expectation
                 .check(&page.text, &page.screenshot_png)
                 .is_empty()
         });
+        // Read before the run is over: the log goes with its profile.
+        trouble = run
+            .trouble()
+            .into_iter()
+            .map(|line| format!("servoshell log: {line}"))
+            .collect();
         run.finish();
         page
     });
@@ -1968,6 +2116,7 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
             result
                 .problems
                 .push(format!("could not load the page: {error}"));
+            result.problems.append(&mut trouble);
             return result;
         },
     };
@@ -1986,6 +2135,10 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
             .problems
             .push(format!("the page text was {:?}", shortened(&page.text)));
     }
+    // A page can also read wrong because its process ended and the crash page is shown.
+    if !result.problems.is_empty() {
+        result.problems.append(&mut trouble);
+    }
     result
 }
 
@@ -1993,10 +2146,11 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
 fn shortened(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let text = words.join(" ");
-    if text.chars().count() <= 200 {
+    // Long enough for a page that names the waits it has open (media-reclaim.js, issue #1855).
+    if text.chars().count() <= 1000 {
         return text;
     }
-    let mut cut: String = text.chars().take(200).collect();
+    let mut cut: String = text.chars().take(1000).collect();
     cut.push('…');
     cut
 }
@@ -2308,6 +2462,12 @@ fn check_heavy_frames_of_other_sites(
     let all_say = |text: &str| text.matches(&all).count() == totals.len();
     // (The load event has a bound of its own, `page_load_timeout`, set above.)
     let page = collect_text_when(&mut run, &url, HEAVY_PATIENCE, all_say);
+    if !page.as_ref().is_ok_and(|text| all_say(text)) {
+        let hits: Vec<Hit> = sites.iter().flat_map(Server::hits).collect();
+        result
+            .problems
+            .push(how_far(&hits, totals.iter().sum(), &mut run));
+    }
     let content = run.content_processes();
     run.finish();
     match page {
@@ -2352,7 +2512,7 @@ fn check_heavy_pages(server: &Server, options: &LoadOptions) -> Vec<CheckResult>
     .map(|(what, query, total)| {
         let name = format!("multi-process: a page of {what} at once loads them all");
         let url = server.url(&format!("/gallery.html?{query}"));
-        check_all_arrive(options, name, &url, total, 1)
+        check_all_arrive(server, options, name, &url, total, 1)
     })
     .collect()
 }
@@ -2360,6 +2520,7 @@ fn check_heavy_pages(server: &Server, options: &LoadOptions) -> Vec<CheckResult>
 /// Load `url` and wait until it says `frames` times that all `total` arrived.
 #[cfg(target_os = "linux")]
 fn check_all_arrive(
+    server: &Server,
     options: &LoadOptions,
     name: String,
     url: &str,
@@ -2382,9 +2543,16 @@ fn check_all_arrive(
     let all = format!("{total} of {total} fetched, 0 failed");
     let all_say = |text: &str| text.matches(&all).count() == frames;
     // Up to 100 rounds, and the work of a debug build.
+    let before = server.hits().len();
     let started = Instant::now();
     let page = collect_text_when(&mut run, url, HEAVY_PATIENCE, all_say);
     println!("        {}: {} s", result.name, started.elapsed().as_secs());
+    if !page.as_ref().is_ok_and(|text| all_say(text)) {
+        let hits = server.hits().split_off(before);
+        result
+            .problems
+            .push(how_far(&hits, total * frames, &mut run));
+    }
     run.finish();
     match page {
         Ok(text) if all_say(&text) => {},
@@ -2397,6 +2565,37 @@ fn check_all_arrive(
             .push(format!("could not load the page: {error}")),
     }
     result
+}
+
+/// How far a heavy page that did not get everything came (issue #1656): what it says now (a load
+/// that timed out leaves the session, so the page can still be read), and what became of its
+/// requests.
+#[cfg(target_os = "linux")]
+fn how_far(hits: &[Hit], total: usize, run: &mut Run) -> String {
+    let says = match run.client.page_text() {
+        Ok(text) => format!("{:?}", text.lines().next().unwrap_or_default()),
+        Err(error) => format!("nothing ({error})"),
+    };
+    format!("{}; the page says {says}", request_counts(hits, total))
+}
+
+/// Of the `total` requests of a heavy page: how many the server has answered, how many are open
+/// (it got them and has not written its answer), and how many it never got, because they wait
+/// for their turn in the content process or were lost on the way.
+#[cfg(target_os = "linux")]
+fn request_counts(hits: &[Hit], total: usize) -> String {
+    let asked: Vec<&Hit> = hits
+        .iter()
+        .filter(|hit| matches!(hit.path.as_str(), "/data.json" | "/cross-site/pixel.png"))
+        .filter(|hit| hit.query.split('&').any(|part| part.starts_with("n=")))
+        .collect();
+    let answered = asked.iter().filter(|hit| hit.answered).count();
+    format!(
+        "of {total} requests {answered} were answered, {} are open and {} never reached the \
+         server",
+        asked.len() - answered,
+        total.saturating_sub(asked.len())
+    )
 }
 
 /// What the server saw of the 400 fetches of `gallery.html`: which of them never reached it, and
@@ -3090,15 +3289,40 @@ mod tests {
         assert!(named_pages(&pages, &["media-reclai".to_owned()]).is_err());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_heavy_page_that_stops_says_what_became_of_its_requests() {
+        let hit = |path: &str, query: &str, answered| Hit {
+            run: 0,
+            path: path.to_owned(),
+            query: query.to_owned(),
+            answered,
+            conditional: false,
+            part_from: None,
+        };
+        let hits = [
+            hit("/data.json", "n=0", true),
+            hit("/cross-site/pixel.png", "delay=500&n=1", true),
+            hit("/cross-site/pixel.png", "delay=500&n=2", false),
+            // Not among the page's requests: the page itself, and the same file without a number.
+            hit("/gallery.html", "n=3", true),
+            hit("/data.json", "delay=500", true),
+        ];
+        assert_eq!(
+            request_counts(&hits, 5),
+            "of 5 requests 2 were answered, 1 are open and 2 never reached the server"
+        );
+    }
+
     #[test]
     fn long_page_text_is_cut_for_the_report() {
         assert_eq!(
             shortened("  Waiting for\n data.json "),
             "Waiting for data.json"
         );
-        let long = "ü".repeat(300);
+        let long = "ü".repeat(1100);
         let cut = shortened(&long);
-        assert_eq!(cut.chars().count(), 201);
+        assert_eq!(cut.chars().count(), 1001);
         assert!(cut.ends_with('…'));
     }
 }

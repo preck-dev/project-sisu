@@ -52,7 +52,7 @@ fn a_page_is_kept_found_edited_moved_deleted_and_taken_back_across_restarts() {
     // The first start: nothing is kept, and the page says how to keep a page. The star's press
     // (`keep`) keeps the page that is on screen.
     let (store, mut page) = start(folder.path());
-    assert!(page.bookmarks.is_empty());
+    assert!(page.bookmarks.borrow().is_empty());
     assert_eq!(
         describe(&page).last().map(|item| item.name.as_str()),
         Some(
@@ -83,7 +83,7 @@ fn a_page_is_kept_found_edited_moved_deleted_and_taken_back_across_restarts() {
     assert_eq!(page.rows().len(), 1);
     let items = describe(&page);
     assert!(names(&items).contains(&"Example Domain: the guide"));
-    let rows = suggest(&page.bookmarks, "exam gui");
+    let rows = suggest(&page.bookmarks.borrow(), "exam gui");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].url, GUIDE);
     assert_eq!(rows[0].shown, "example.org/guide/start");
@@ -91,7 +91,7 @@ fn a_page_is_kept_found_edited_moved_deleted_and_taken_back_across_restarts() {
         rows[0].name(),
         "Example Domain: the guide, example.org/guide/start, bookmark"
     );
-    assert!(suggest(&page.bookmarks, "exam python").is_empty());
+    assert!(suggest(&page.bookmarks.borrow(), "exam python").is_empty());
 
     // A press on its name opens the page.
     page.press(Key::Down);
@@ -113,10 +113,13 @@ fn a_page_is_kept_found_edited_moved_deleted_and_taken_back_across_restarts() {
 
     // The third start: the new name is kept, and the old one finds nothing.
     let (store, mut page) = start(folder.path());
-    assert_eq!(page.bookmarks.get(&[0]).map(Kept::name), Some("The guide"));
-    assert_eq!(suggest(&page.bookmarks, "the guide").len(), 1);
+    assert_eq!(
+        page.bookmarks.borrow().get(&[0]).map(Kept::name),
+        Some("The guide")
+    );
+    assert_eq!(suggest(&page.bookmarks.borrow(), "the guide").len(), 1);
     // The address still has the word "guide"; the old name's other words are gone.
-    assert!(suggest(&page.bookmarks, "domain").is_empty());
+    assert!(suggest(&page.bookmarks.borrow(), "domain").is_empty());
 
     // A folder is made and the page goes into it.
     page.open(OpenAt::Top);
@@ -124,7 +127,10 @@ fn a_page_is_kept_found_edited_moved_deleted_and_taken_back_across_restarts() {
     clear_field(&mut page);
     type_into(&mut page, "Reading");
     page.press(Key::Enter);
-    assert_eq!(page.bookmarks.get(&[1]).map(Kept::name), Some("Reading"));
+    assert_eq!(
+        page.bookmarks.borrow().get(&[1]).map(Kept::name),
+        Some("Reading")
+    );
     choose(&mut page, Stop::Edit(vec![0]));
     while page.focus != Stop::Folder {
         assert!(page.press(Key::Tab));
@@ -140,8 +146,8 @@ fn a_page_is_kept_found_edited_moved_deleted_and_taken_back_across_restarts() {
 
     // The fourth start: it is in the folder, and a search says so.
     let (store, mut page) = start(folder.path());
-    assert_eq!(page.bookmarks.items.len(), 1);
-    assert_eq!(page.bookmarks.count(), 1);
+    assert_eq!(page.bookmarks.borrow().items.len(), 1);
+    assert_eq!(page.bookmarks.borrow().count(), 1);
     page.open(OpenAt::Top);
     type_into(&mut page, "guide");
     let found = page.rows();
@@ -151,15 +157,19 @@ fn a_page_is_kept_found_edited_moved_deleted_and_taken_back_across_restarts() {
     // It is deleted, and the deletion is taken back, and deleted again, and that is kept.
     page.open(OpenAt::Top);
     choose(&mut page, Stop::Delete(vec![0, 0]));
-    assert_eq!(page.bookmarks.count(), 0);
+    assert_eq!(page.bookmarks.borrow().count(), 0);
     page.click(Stop::Undo);
-    assert_eq!(page.bookmarks.count(), 1);
+    assert_eq!(page.bookmarks.borrow().count(), 1);
     choose(&mut page, Stop::Delete(vec![0, 0]));
     write_changes(&mut page, Some(&store)).expect("written");
     drop(page);
     let (_store, page) = start(folder.path());
-    assert_eq!(page.bookmarks.count(), 0);
-    assert_eq!(page.bookmarks.items.len(), 1, "the empty folder is kept");
+    assert_eq!(page.bookmarks.borrow().count(), 0);
+    assert_eq!(
+        page.bookmarks.borrow().items.len(),
+        1,
+        "the empty folder is kept"
+    );
 }
 
 #[test]
@@ -171,9 +181,12 @@ fn the_star_of_a_kept_page_opens_the_page_with_that_bookmark_to_edit() {
     let Outcome::Already(path) = page.keep(None, GUIDE, 2) else {
         panic!("a second press adds nothing");
     };
-    assert_eq!(page.bookmarks.count(), 1);
+    assert_eq!(page.bookmarks.borrow().count(), 1);
     // A page with no title is named by its address.
-    assert_eq!(page.bookmarks.get(&path).map(Kept::name), Some(GUIDE));
+    assert_eq!(
+        page.bookmarks.borrow().get(&path).map(Kept::name),
+        Some(GUIDE)
+    );
     page.open(OpenAt::Edit(path));
     assert_eq!(page.focus, Stop::Name);
     let items = describe(&page);
@@ -202,7 +215,7 @@ fn only_pages_of_the_web_are_kept_and_a_damaged_file_is_left_alone() {
             "{address}"
         );
     }
-    assert!(page.bookmarks.is_empty());
+    assert!(page.bookmarks.borrow().is_empty());
 
     // A damaged file is not read, the page says so, and nothing is written over it.
     std::fs::write(folder.path().join(FILE), "{ damaged").expect("a file");
@@ -250,7 +263,7 @@ fn through_the_form(page: &mut Page, button: Stop, file: &str) {
 }
 
 fn folder_names(page: &Page, path: &[usize]) -> Vec<String> {
-    match page.bookmarks.get(path) {
+    match page.bookmarks.borrow().get(path) {
         Some(Kept::Folder(folder)) => folder
             .items
             .iter()
@@ -276,10 +289,13 @@ fn a_file_from_firefox_and_one_from_chrome_import_with_their_folders_and_our_exp
             "Imported 5 bookmarks into the folder Imported from bookmarks-firefox.html. 2 entries were left out: they are not pages of the web or files."
         )
     );
-    assert_eq!(page.bookmarks.items.len(), 2);
-    assert_eq!(page.bookmarks.get(&[0]).map(Kept::name), Some("Mine"));
+    assert_eq!(page.bookmarks.borrow().items.len(), 2);
     assert_eq!(
-        page.bookmarks.get(&[1]).map(Kept::name),
+        page.bookmarks.borrow().get(&[0]).map(Kept::name),
+        Some("Mine")
+    );
+    assert_eq!(
+        page.bookmarks.borrow().get(&[1]).map(Kept::name),
         Some("Imported from bookmarks-firefox.html")
     );
     assert_eq!(
@@ -290,7 +306,8 @@ fn a_file_from_firefox_and_one_from_chrome_import_with_their_folders_and_our_exp
         folder_names(&page, &[1, 1]),
         ["Tom & Jerry: the \"A\" page", "Reading"]
     );
-    let Some(Kept::Link(link)) = page.bookmarks.get(&[1, 1, 0]) else {
+    let bookmarks = page.bookmarks.borrow().clone();
+    let Some(Kept::Link(link)) = bookmarks.get(&[1, 1, 0]) else {
         panic!("a page");
     };
     assert_eq!(link.url, "https://example.org/a?x=1&y=2");
@@ -303,7 +320,7 @@ fn a_file_from_firefox_and_one_from_chrome_import_with_their_folders_and_our_exp
 
     // After a restart it is all there, and the page finds a page of it with the folders it is in.
     let (store, mut page) = start(folder.path());
-    assert_eq!(page.bookmarks.count(), 6);
+    assert_eq!(page.bookmarks.borrow().count(), 6);
     page.open(OpenAt::Top);
     type_into(&mut page, "rust");
     let found = page.rows();
@@ -332,7 +349,7 @@ fn a_file_from_firefox_and_one_from_chrome_import_with_their_folders_and_our_exp
         page.line.as_deref(),
         Some("Imported 4 bookmarks into the folder Imported from bookmarks-chrome.html.")
     );
-    assert_eq!(page.bookmarks.items.len(), 3);
+    assert_eq!(page.bookmarks.borrow().items.len(), 3);
     assert_eq!(
         folder_names(&page, &[2]),
         ["Bookmarks bar", "A page of Other bookmarks", "Empty folder"]
@@ -343,11 +360,13 @@ fn a_file_from_firefox_and_one_from_chrome_import_with_their_folders_and_our_exp
         folder_names(&page, &[2, 0, 1, 1]),
         ["A page on this computer"]
     );
-    let Some(Kept::Link(loose)) = page.bookmarks.get(&[2, 1]) else {
+    let bookmarks = page.bookmarks.borrow().clone();
+    let Some(Kept::Link(loose)) = bookmarks.get(&[2, 1]) else {
         panic!("a page");
     };
     assert_eq!(loose.url, "https://other.example.net/?a=1&b=2");
-    let Some(Kept::Link(raw)) = page.bookmarks.get(&[2, 0, 1, 0]) else {
+    let bookmarks = page.bookmarks.borrow().clone();
+    let Some(Kept::Link(raw)) = bookmarks.get(&[2, 0, 1, 0]) else {
         panic!("a page");
     };
     assert_eq!(raw.url, "https://news.example.org/world?edition=uk&ref=bar");
@@ -357,7 +376,7 @@ fn a_file_from_firefox_and_one_from_chrome_import_with_their_folders_and_our_exp
 
     // Export: the file is written once, is never replaced, and imports as what was exported.
     let (_store, mut page) = start(folder.path());
-    assert_eq!(page.bookmarks.count(), 10);
+    assert_eq!(page.bookmarks.borrow().count(), 10);
     let out = folder.path().join("out.html");
     through_the_form(&mut page, Stop::Export, &out.display().to_string());
     assert!(page.transfer.is_none());
@@ -372,7 +391,7 @@ fn a_file_from_firefox_and_one_from_chrome_import_with_their_folders_and_our_exp
     assert!(text.contains("<DT><H3 ADD_DATE=\"1700000001\">News</H3>"));
     assert!(text.contains("Tom &amp; Jerry: the &quot;A&quot; page"));
     let again = transfer::read(&out).expect("our file is read");
-    assert_eq!(again.items, page.bookmarks.items);
+    assert_eq!(again.items, page.bookmarks.borrow().items);
     assert_eq!((again.links, again.skipped), (10, 0));
     through_the_form(&mut page, Stop::Export, &out.display().to_string());
     assert_eq!(
@@ -385,9 +404,9 @@ fn a_file_from_firefox_and_one_from_chrome_import_with_their_folders_and_our_exp
     page.press(Key::Escape);
     assert_eq!(page.focus, Stop::Export);
     choose(&mut page, Stop::Delete(vec![2]));
-    assert_eq!(page.bookmarks.count(), 6);
+    assert_eq!(page.bookmarks.borrow().count(), 6);
     page.click(Stop::Undo);
-    assert_eq!(page.bookmarks.count(), 10);
+    assert_eq!(page.bookmarks.borrow().count(), 10);
 }
 
 #[test]
@@ -445,7 +464,7 @@ fn the_form_of_import_is_reached_by_tab_leaves_with_escape_and_says_why_it_refus
             "That is not a file of bookmarks. Browsers save one as an HTML file when asked to export their bookmarks."
         )
     );
-    assert!(page.bookmarks.is_empty());
+    assert!(page.bookmarks.borrow().is_empty());
     write_changes(&mut page, Some(&store)).expect("nothing to write");
     assert!(!folder.path().join(FILE).exists());
 
@@ -531,7 +550,7 @@ fn the_button_that_chooses_a_file_asks_for_the_file_window_and_puts_the_place_in
     assert!(page.press(Key::Enter));
     transfer::run(&mut page, 1_800_000_000);
     assert!(page.transfer.is_none(), "{:?}", page.transfer);
-    assert_eq!(page.bookmarks.count(), 6);
+    assert_eq!(page.bookmarks.borrow().count(), 6);
 
     // Typing the place still works after the button was there.
     page.open(OpenAt::Top);

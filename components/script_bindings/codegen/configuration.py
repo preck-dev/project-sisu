@@ -379,6 +379,11 @@ class Descriptor(DescriptorProvider):
 
         self.additionalTraits = [name for name in desc.get("additionalTraits", [])]
         self.bindingPath = f"{getModuleFromObject(self.interface)}::{ifaceName}_Binding"
+        # `[LegacyNamespace]`, which the parser does not know: the namespace that has the interface
+        # object. And for a namespace, a function of the engine that is called when it has been
+        # made. Both are written by the Boa back end only.
+        self.legacyNamespace: str | None = desc.get("legacyNamespace")
+        self.onCreate: str | None = desc.get("onCreate")
         self.outerObjectHook = desc.get("outerObjectHook", "None")
         self.proxy = False
         self.weakReferenceable = desc.get("weakReferenceable", False)

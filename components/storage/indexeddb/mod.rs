@@ -147,7 +147,11 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
             .into_iter()
             .map(|store_name| {
                 let key_generator_snapshot = if mode == IndexedDBTxnMode::Readwrite {
+                    // A number that cannot be read is not restored: nothing can be written
+                    // to that store either.
                     self.key_generator_current_number(&store_name)
+                        .ok()
+                        .flatten()
                         .map(|current_number| KeyGeneratorSnapshot {
                             store_name: store_name.clone(),
                             current_number,
@@ -431,6 +435,11 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
     }
 
     fn mark_request_handled(&mut self, txn: u64, request_id: u64) {
+        // The page may still be handling an error of a transaction that has finished:
+        // nothing would remove what was noted for it.
+        if !self.txn_info.contains_key(&txn) {
+            return;
+        }
         let current = self
             .handled_next_unhandled_request_id
             .get(&txn)
@@ -505,12 +514,23 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         candidates.into_iter().map(|(txn, _)| txn).collect()
     }
 
+    /// Forget the requests of a transaction that has ended, and answer each one that has not
+    /// run: a request that no engine will see still has a page waiting for it.
+    fn drop_transaction_requests(&mut self, txn: u64) {
+        let Some(transaction) = self.transactions.remove(&txn) else {
+            return;
+        };
+        for request in transaction.requests {
+            request.operation.notify_error(BackendError::Abort);
+        }
+    }
+
     fn finish_transaction(&mut self, txn: u64) {
         if let Some(info) = self.txn_info.get_mut(&txn) {
             info.live = false;
         }
         self.txn_info.remove(&txn);
-        self.transactions.remove(&txn);
+        self.drop_transaction_requests(txn);
         self.queued_readonly.retain(|queued| *queued != txn);
         self.queued_readwrite.retain(|queued| *queued != txn);
         self.queued_readonly_set.remove(&txn);
@@ -545,11 +565,13 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         // key generator for each object store in the transaction’s scope is
         // reverted to the value it had before the transaction was started.
         let res = self.restore_key_generators_after_abort(&key_generator_snapshots);
-        debug_assert!(res.is_ok(), "Restoring key generators should not fail.");
+        if let Err(error) = res {
+            error!("Could not restore the key generators: {error}");
+        }
 
         // Keep scheduling metadata until script reports TransactionFinished.
         // https://w3c.github.io/IndexedDB/#transaction-lifetime
-        self.transactions.remove(&txn);
+        self.drop_transaction_requests(txn);
         self.queued_readonly.retain(|queued| *queued != txn);
         self.queued_readwrite.retain(|queued| *queued != txn);
         self.queued_readonly_set.remove(&txn);
@@ -563,8 +585,10 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         self.pending_commit_callbacks.remove(&txn);
     }
 
-    fn key_generator_current_number(&self, store_name: &str) -> Option<i64> {
-        self.engine.key_generator_current_number(store_name)
+    fn key_generator_current_number(&self, store_name: &str) -> DbResult<Option<i64>> {
+        self.engine
+            .key_generator_current_number(store_name)
+            .map_err(|err| format!("{err:?}"))
     }
 
     fn set_key_generator_current_number(
@@ -594,9 +618,9 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
     /// <https://w3c.github.io/IndexedDB/#key-generator-construct>
     fn object_store(&self, store_name: &str) -> DbResult<IndexedDBObjectStore> {
         // A key generator has a current number.
-        let key_generator_current_number = self.key_generator_current_number(store_name);
+        let key_generator_current_number = self.key_generator_current_number(store_name)?;
         Ok(IndexedDBObjectStore {
-            key_path: self.key_path(store_name),
+            key_path: self.key_path(store_name)?,
             has_key_generator: key_generator_current_number.is_some(),
             key_generator_current_number,
             indexes: self.indexes(store_name)?,
@@ -611,8 +635,10 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
             .collect()
     }
 
-    fn key_path(&self, store_name: &str) -> Option<KeyPath> {
-        self.engine.key_path(store_name)
+    fn key_path(&self, store_name: &str) -> DbResult<Option<KeyPath>> {
+        self.engine
+            .key_path(store_name)
+            .map_err(|err| format!("{err:?}"))
     }
 
     fn object_store_names(&self) -> DbResult<Vec<String>> {
@@ -830,11 +856,12 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
             return false;
         }
 
-        for callback in self
-            .take_pending_commit_callbacks(transaction)
-            .into_iter()
-            .chain(abort_callbacks)
-        {
+        // The waiting requests are answered here, before the transaction is reported as
+        // aborted: the standard has their errors first.
+        let commit_callbacks = self.take_pending_commit_callbacks(transaction);
+        self.abort_transaction(transaction);
+
+        for callback in commit_callbacks.into_iter().chain(abort_callbacks) {
             if callback.send(message()).is_err() {
                 error!(
                     "Failed to send deferred abort completion for \
@@ -843,7 +870,6 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
             }
         }
 
-        self.abort_transaction(transaction);
         self.schedule_transactions(origin.clone(), database_name);
         true
     }
@@ -1135,6 +1161,8 @@ impl IndexedDBManager {
                         // Queues an operation for a transaction without starting it
                         db.queue_operation(&store_name, txn, mode, operation);
                         db.schedule_transactions(origin, &db_name);
+                    } else {
+                        operation.notify_error(BackendError::DbNotFound);
                     }
                 },
                 IndexedDBThreadMsg::EngineTxnBatchComplete {
@@ -1471,14 +1499,16 @@ impl IndexedDBManager {
             return debug_assert!(false, "Db should have been created");
         };
         db.finish_transaction(upgrade.transaction);
-        let res = db.set_version(upgrade.old);
-        debug_assert!(res.is_ok(), "Setting a db version should not fail.");
+        if let Err(error) = db.set_version(upgrade.old) {
+            error!("Could not restore the database version: {error}");
+        }
 
         // Step 4. Set connection’s object store set to the set of object stores
         // in database if database previously existed, or the empty set if
         // database was newly created.
-        let res = db.restore_object_stores(&upgrade.object_stores);
-        debug_assert!(res.is_ok(), "Restoring object stores should not fail.");
+        if let Err(error) = db.restore_object_stores(&upgrade.object_stores) {
+            error!("Could not restore the object stores: {error}");
+        }
     }
 
     /// Aborting the current upgrade for an origin.
@@ -1669,14 +1699,42 @@ impl IndexedDBManager {
             .get_mut(&key)
             .expect("Db should have been opened.");
 
+        // What the steps below read is read first: a damaged database fails the open request
+        // and starts no transaction.
+        let stored = db.object_store_names().and_then(|scope| {
+            let old_version = db.version().map_err(|err| format!("{err:?}"))?;
+            let object_stores = db.object_stores()?;
+            Ok((scope, old_version, object_stores))
+        });
+
         // Step 2: Let transaction be a new upgrade transaction with connection used as connection.
         let transaction = self.serial_number_counter;
         self.serial_number_counter += 1;
 
+        // Step 8: Set db’s version to version. This change is considered part of the
+        // transaction, and so if the transaction is aborted, this change is reverted.
+        let stored = stored.and_then(|stored| {
+            db.set_version(new_version)?;
+            Ok(stored)
+        });
         // Step 3: Set transaction’s scope to connection’s object store set.
-        let scope = db
-            .object_store_names()
-            .expect("Fetching object store names should not fail.");
+        // Step 7: Let old version be db’s version.
+        let (scope, old_version, object_stores) = match stored {
+            Ok(stored) => stored,
+            Err(error) => {
+                *processed = true;
+                let id = *id;
+                if let Err(error) = sender.send(ConnectionMsg::DatabaseError {
+                    id,
+                    name: db_name.clone(),
+                    error: BackendError::DbErr(error),
+                }) {
+                    debug!("Script exit during indexeddb database open {error:?}");
+                }
+                self.remove_connection(&key, &id);
+                return;
+            },
+        };
 
         // Step 4: Set db’s upgrade transaction to transaction.
         // Backend tracks the active upgrade transaction in `pending_upgrade` below.
@@ -1686,17 +1744,6 @@ impl IndexedDBManager {
         // Step 6: Start transaction.
         // Backend transactions are started by the scheduler when requests are queued;
         // newly created upgrade transactions are therefore initially inactive.
-
-        // Step 7: Let old version be db’s version.
-        let old_version = db.version().expect("DB should have a version.");
-        let object_stores = db
-            .object_stores()
-            .expect("Fetching object stores should not fail.");
-
-        // Step 8: Set db’s version to version. This change is considered part of the
-        // transaction, and so if the transaction is aborted, this change is reverted.
-        db.set_version(new_version)
-            .expect("Setting the version should not fail");
 
         // Step 9: Set request’s processed flag to true.
         *processed = true;
@@ -2020,9 +2067,23 @@ impl IndexedDBManager {
         let object_store_names = self
             .databases
             .get(&key)
-            .and_then(|db| db.object_store_names().ok())
-            .unwrap_or_default();
+            .map_or_else(|| Ok(Vec::new()), |db| db.object_store_names());
         *processed = true;
+        let object_store_names = match object_store_names {
+            Ok(names) => names,
+            Err(error) => {
+                let id = *id;
+                if let Err(error) = sender.send(ConnectionMsg::DatabaseError {
+                    id,
+                    name: db_name.clone(),
+                    error: BackendError::DbErr(error),
+                }) {
+                    debug!("Script exit during indexeddb database open {error:?}");
+                }
+                self.remove_connection(&key, &id);
+                return;
+            },
+        };
         if sender
             .send(ConnectionMsg::Connection {
                 name: db_name.clone(),
@@ -2317,17 +2378,11 @@ impl IndexedDBManager {
             },
             SyncOperation::GetObjectStore(sender, origin, db_name, store_name) => {
                 // FIXME:(arihant2math) Should we error out more aggressively here?
-                let result = self.get_database(origin, db_name).map(|db| {
-                    let key_generator_current_number = db.key_generator_current_number(&store_name);
-                    IndexedDBObjectStore {
-                        key_path: db.key_path(&store_name),
-                        has_key_generator: key_generator_current_number.is_some(),
-                        key_generator_current_number,
-                        indexes: db.indexes(&store_name).unwrap_or_default(),
-                        name: store_name,
-                    }
-                });
-                let _ = sender.send(result.ok_or(BackendError::DbNotFound));
+                let result = match self.get_database(origin, db_name) {
+                    Some(db) => db.object_store(&store_name).map_err(BackendError::DbErr),
+                    None => Err(BackendError::DbNotFound),
+                };
+                let _ = sender.send(result);
             },
             SyncOperation::Commit(callback, origin, db_name, txn) => {
                 // https://w3c.github.io/IndexedDB/#commit-a-transaction
@@ -2547,11 +2602,16 @@ impl IndexedDBManager {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use profile_traits::generic_callback::GenericCallback;
     use servo_base::generic_channel;
     use servo_base::threadpool::ThreadPool;
     use servo_url::ImmutableOrigin;
     use servo_url::origin::Scheme;
-    use storage_traits::indexeddb::{IndexedDBTxnMode, KeyPath};
+    use storage_traits::indexeddb::{
+        AsyncOperation, AsyncReadWriteOperation, IndexedDBTxnMode, KeyPath,
+    };
     use url::Host;
 
     use super::{IndexedDBDescription, IndexedDBEnvironment};
@@ -2601,6 +2661,68 @@ mod tests {
         assert_eq!(env.object_store_names().unwrap(), Vec::<String>::new());
     }
 
+    fn test_environment(base_dir: &tempfile::TempDir) -> IndexedDBEnvironment<SqliteEngine> {
+        let description = IndexedDBDescription {
+            name: "test_db".to_string(),
+            origin: test_origin(),
+        };
+        let engine = SqliteEngine::new(
+            base_dir.path().to_path_buf(),
+            true,
+            &description,
+            ThreadPool::global(),
+        )
+        .unwrap();
+        let (sender, _receiver) = generic_channel::channel().unwrap();
+        IndexedDBEnvironment::new(engine, sender)
+    }
+
+    #[test]
+    fn test_abort_answers_the_waiting_requests_before_it_reports_the_abort() {
+        let base_dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let mut env = test_environment(&base_dir);
+        env.register_transaction(1, IndexedDBTxnMode::Readwrite, vec![]);
+
+        // With one process a callback runs as it is sent to, so this is the order of sending.
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        for _ in 0..2 {
+            let sent = sent.clone();
+            let callback = GenericCallback::new(move |_| sent.lock().unwrap().push("request"))
+                .expect("Could not create callback");
+            env.queue_operation(
+                "books",
+                1,
+                IndexedDBTxnMode::Readwrite,
+                AsyncOperation::ReadWrite(AsyncReadWriteOperation::Clear(callback)),
+            );
+        }
+        let abort_sent = sent.clone();
+        let callback = GenericCallback::new(move |_| abort_sent.lock().unwrap().push("abort"))
+            .expect("Could not create callback");
+        env.pending_abort_callbacks
+            .entry(1)
+            .or_default()
+            .push(callback);
+
+        assert!(env.abort(&test_origin(), "test_db", 1));
+
+        assert_eq!(*sent.lock().unwrap(), ["request", "request", "abort"]);
+    }
+
+    #[test]
+    fn test_request_handled_after_the_transaction_finished_is_not_noted() {
+        let base_dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let mut env = test_environment(&base_dir);
+        env.register_transaction(1, IndexedDBTxnMode::Readwrite, vec![]);
+        env.finish_transaction(1);
+
+        env.mark_request_handled(1, 0);
+        env.mark_request_handled(1, 5);
+
+        assert!(env.handled_next_unhandled_request_id.is_empty());
+        assert!(env.handled_pending.is_empty());
+    }
+
     #[test]
     fn test_abort_transaction_restores_readwrite_key_generator_current_number() {
         let base_dir = tempfile::tempdir().expect("Failed to create temp dir");
@@ -2620,7 +2742,7 @@ mod tests {
         let mut env = IndexedDBEnvironment::new(engine, sender);
 
         env.create_object_store("books", None, true).unwrap();
-        assert_eq!(env.key_generator_current_number("books"), Some(1));
+        assert_eq!(env.key_generator_current_number("books"), Ok(Some(1)));
 
         env.register_transaction(1, IndexedDBTxnMode::Readwrite, vec!["books".to_string()]);
         env.set_key_generator_current_number("books", 345680)
@@ -2628,6 +2750,6 @@ mod tests {
 
         env.abort_transaction(1);
 
-        assert_eq!(env.key_generator_current_number("books"), Some(1));
+        assert_eq!(env.key_generator_current_number("books"), Ok(Some(1)));
     }
 }

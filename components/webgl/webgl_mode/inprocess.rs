@@ -2,10 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
 
 use log::debug;
 use paint_api::{CrossProcessPaintApi, PainterSurfmanDetailsMap, WebRenderExternalImageIdManager};
+use servo_base::id::WebViewId;
 use servo_canvas_traits::webgl::{WebGLContextId, WebGLMsg, WebGLThreads, webgl_channel};
 use surfman::Device;
 use surfman::chains::SwapChains;
@@ -20,6 +23,8 @@ pub struct WebGLComm {
     pub webgl_threads: WebGLThreads,
     pub swap_chains: SwapChains<WebGLContextId, Device>,
     pub busy_webgl_context_map: WebGLContextBusyMap,
+    /// Set to stop contexts from being made or restored ([`WebGLThreadInit`]).
+    pub no_more_contexts: Arc<AtomicBool>,
     #[cfg(feature = "webxr")]
     pub webxr_layer_grand_manager: WebXRLayerGrandManager<WebXRSurfman>,
     /// A `JoinHandle` which can be joined after sending the `WebGLMsg::Exit`
@@ -33,11 +38,13 @@ impl WebGLComm {
         paint_api: CrossProcessPaintApi,
         external_image_id_manager: WebRenderExternalImageIdManager,
         painter_surfman_details_map: PainterSurfmanDetailsMap,
+        tell_of_lost: impl Fn(Vec<(WebViewId, u64)>) + Send + 'static,
     ) -> WebGLComm {
         debug!("WebGLThreads::new()");
         let (sender, receiver) = webgl_channel::<WebGLMsg>().unwrap();
         let swap_chains = SwapChains::new();
         let busy_webgl_context_map = WebGLContextBusyMap::default();
+        let no_more_contexts = Arc::<AtomicBool>::default();
 
         #[cfg(feature = "webxr")]
         let webxr_init = crate::webxr::WebXRBridgeInit::new(sender.clone());
@@ -53,6 +60,8 @@ impl WebGLComm {
             webrender_swap_chains: swap_chains.clone(),
             painter_surfman_details_map,
             busy_webgl_context_map: busy_webgl_context_map.clone(),
+            no_more_contexts: no_more_contexts.clone(),
+            tell_of_lost: Box::new(tell_of_lost),
             #[cfg(feature = "webxr")]
             webxr_init,
         };
@@ -63,6 +72,7 @@ impl WebGLComm {
             webgl_threads: WebGLThreads(sender),
             swap_chains,
             busy_webgl_context_map,
+            no_more_contexts,
             #[cfg(feature = "webxr")]
             webxr_layer_grand_manager,
             join_handle,

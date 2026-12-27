@@ -19,8 +19,8 @@
 //! | `job_queue_clear` | [`job_queue_clear`], which drops the tasks that are queued without running them |
 //!
 //! What a promise job does when it runs is Boa's own (the engine runs the reaction in the realm it was made in);
-//! the rejection tracking that step 4 needs (the unhandled-rejection state of `promise.rs`) is read from the engine's
-//! account at the start of step 4 by `notify_rejection_tracker` (issue 8, `boa/promise`).
+//! the rejection tracking that step 4 needs (the unhandled-rejection state of `promise.rs`) is filled in as the engine
+//! tells the host, as on SpiderMonkey (issue 8, `boa/promise`).
 //! The tests of the queue are in `preck/js/src/boa/script/runtime.rs`, which has the logic: this file is the
 //! steps of HTML's algorithm around it, which need a `script` that builds (milestone 4, issue 14).
 
@@ -28,7 +28,6 @@ use js::context::JSContext;
 use js::realm::CurrentRealm;
 use js::rust::microtasks;
 
-use crate::boa::promise::notify_rejection_tracker;
 use crate::boa::runtime::finalization_registry::queue_registry_cleanups;
 use crate::dom::bindings::error::report_pending_exception;
 use crate::dom::bindings::root::DomRoot;
@@ -82,10 +81,6 @@ pub(crate) fn job_queue_microtask_checkpoint(
             report_pending_exception(&mut realm);
         });
     });
-
-    // What the host's rejection tracker is told, in the middle of the checkpoint, on SpiderMonkey: the lists of
-    // each global that step 4 reads (issue 8, `boa/promise`).
-    notify_rejection_tracker(cx);
 
     // Step 4. For each environment settings object settingsObject whose responsible
     // event loop is this event loop, notify about rejected promises given

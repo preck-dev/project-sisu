@@ -3,11 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
 use script_bindings::reflector::reflect_dom_object;
-use script_bindings::weakref::WeakRef;
 use servo_canvas_traits::webgl::{WebGLCommand, WebGLSyncId, webgl_channel};
 
 use crate::dom::bindings::codegen::Bindings::WebGL2RenderingContextBinding::WebGL2RenderingContextConstants as constants;
@@ -15,31 +15,24 @@ use crate::dom::bindings::refcounted::Trusted;
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::webgl::webglobject::WebGLObject;
+use crate::dom::webgl::webglobjectsender::WebGLObjectSender;
 use crate::dom::webgl::webglrenderingcontext::{Operation, WebGLRenderingContext};
-use crate::dom::webglrenderingcontext::capture_webgl_backtrace;
 
 #[derive(JSTraceable, MallocSizeOf)]
 struct DroppableWebGLSync {
-    context: WeakRef<WebGLRenderingContext>,
+    #[no_trace]
+    #[ignore_malloc_size_of = "Shared by the objects of the context"]
+    sender: Rc<WebGLObjectSender>,
     #[no_trace]
     sync_id: WebGLSyncId,
     marked_for_deletion: Cell<bool>,
 }
 
 impl DroppableWebGLSync {
-    fn send_with_fallibility(&self, command: WebGLCommand, fallibility: Operation) {
-        if let Some(root) = self.context.root() {
-            let result = root.sender().send(command, capture_webgl_backtrace());
-            if matches!(fallibility, Operation::Infallible) {
-                result.expect("Operation failed");
-            }
-        }
-    }
-
     fn delete(&self, operation_fallibility: Operation) {
         if self.is_valid() {
             self.marked_for_deletion.set(true);
-            self.send_with_fallibility(
+            self.sender.send(
                 WebGLCommand::DeleteSync(self.sync_id),
                 operation_fallibility,
             );
@@ -72,23 +65,26 @@ impl WebGLSync {
             client_wait_status: Cell::new(None),
             sync_status: Cell::new(None),
             droppable: DroppableWebGLSync {
-                context: WeakRef::new(context),
+                sender: context.object_sender(),
                 sync_id,
                 marked_for_deletion: Cell::new(false),
             },
         }
     }
 
-    pub(crate) fn new(cx: &mut JSContext, context: &WebGLRenderingContext) -> DomRoot<Self> {
+    pub(crate) fn new(
+        cx: &mut JSContext,
+        context: &WebGLRenderingContext,
+    ) -> Option<DomRoot<Self>> {
         let (sender, receiver) = webgl_channel().unwrap();
         context.send_command(WebGLCommand::FenceSync(sender));
-        let sync_id = receiver.recv().unwrap();
+        let sync_id = context.answer(receiver)?;
 
-        reflect_dom_object(
+        Some(reflect_dom_object(
             cx,
             Box::new(WebGLSync::new_inherited(context, sync_id)),
             &*context.global(),
-        )
+        ))
     }
 }
 
@@ -106,6 +102,10 @@ impl WebGLSync {
                 let task = task!(request_client_wait_status: move || {
                     let this = this.root();
                     let context = context.root();
+                    // The context may have been restored since this was asked for.
+                    if context.validate_ownership(&*this).is_err() {
+                        return;
+                    }
                     let (sender, receiver) = webgl_channel().unwrap();
                     context.send_command(WebGLCommand::ClientWaitSync(
                         this.id(),
@@ -113,7 +113,7 @@ impl WebGLSync {
                         timeout,
                         sender,
                     ));
-                    this.client_wait_status.set(Some(receiver.recv().unwrap()));
+                    this.client_wait_status.set(context.answer(receiver));
                 });
                 self.global()
                     .task_manager()
@@ -141,9 +141,12 @@ impl WebGLSync {
                 let task = task!(request_sync_status: move || {
                     let this = this.root();
                     let context = context.root();
+                    if context.validate_ownership(&*this).is_err() {
+                        return;
+                    }
                     let (sender, receiver) = webgl_channel().unwrap();
                     context.send_command(WebGLCommand::GetSyncParameter(this.id(), pname, sender));
-                    this.sync_status.set(Some(receiver.recv().unwrap()));
+                    this.sync_status.set(context.answer(receiver));
                 });
                 self.global()
                     .task_manager()

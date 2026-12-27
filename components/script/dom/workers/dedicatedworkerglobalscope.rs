@@ -70,8 +70,10 @@ use crate::dom::types::DebuggerGlobalScope;
 #[cfg(feature = "webgpu")]
 use crate::dom::webgpu::identityhub::IdentityHub;
 use crate::dom::worker::{TrustedWorkerAddress, Worker};
+#[cfg(not(feature = "spidermonkey"))]
+use crate::dom::workerglobalscope::ShutDownWorkerHeapOnDrop;
 use crate::dom::workerglobalscope::{
-    ScriptFetchContext, WorkerDevtoolsControlMsg, WorkerGlobalScope,
+    ClearJsRuntimeOnDrop, ScriptFetchContext, WorkerDevtoolsControlMsg, WorkerGlobalScope,
 };
 use crate::messaging::{CommonScriptMsg, ScriptEventLoopReceiver, ScriptEventLoopSender};
 use crate::realms::enter_auto_realm;
@@ -119,6 +121,10 @@ pub(crate) enum DedicatedWorkerControlMsg {
     AnimationFrameProviderUnsupported,
     SetNetworkOnlineState(bool),
     ServiceWorkerUpdateFound(ServiceWorkerRegistrationId),
+    /// These WebGL contexts, if they are of this worker or of one that it started, have lost
+    /// their graphics device.
+    #[cfg(feature = "webgl")]
+    LoseWebGLContexts(Vec<u64>),
 }
 
 #[derive(MallocSizeOf)]
@@ -467,7 +473,8 @@ impl DedicatedWorkerGlobalScope {
         let credentials = worker_options.credentials.convert();
 
         thread::Builder::new()
-            .name(format!("WW:{}", worker_url.debug_compact()))
+            // The name goes into the message of a panic and to the system: no address of a page.
+            .name("WW:dedicated".to_owned())
             .stack_size(SCRIPT_STACK_SIZE)
             .spawn(move || {
                 // First, before the thread has a heap (issue #1449).
@@ -500,6 +507,14 @@ impl DedicatedWorkerGlobalScope {
                     sender: own_sender.clone(),
                     main_thread_worker: worker.clone(),
                 };
+
+                // On Boa the heap is freed when this body is left, also by a panic. Locals are
+                // dropped from the last to the first, so this one comes before all that hold a
+                // handle to the heap.
+                // SAFETY: it is declared before them, and nothing the closure holds besides its
+                // locals is a handle to this heap.
+                #[cfg(not(feature = "spidermonkey"))]
+                let _shut_down_heap = unsafe { ShutDownWorkerHeapOnDrop::new() };
 
                 let runtime = unsafe {
                     Runtime::new_with_parent(Some(parent), Some(event_loop_sender.clone()))
@@ -591,6 +606,9 @@ impl DedicatedWorkerGlobalScope {
                     cx,
                     image_codec,
                 );
+                let worker_global_scope =
+                    dedicated_worker_global_scope.upcast::<WorkerGlobalScope>();
+                let _clear_js_runtime = ClearJsRuntimeOnDrop(worker_global_scope);
 
                 #[cfg(feature = "devtools")]
                 if devtools_enabled && let Some(debugger_global) = &debugger_global {
@@ -601,8 +619,6 @@ impl DedicatedWorkerGlobalScope {
                         Some(worker_id),
                     );
                 }
-                let worker_global_scope =
-                    dedicated_worker_global_scope.upcast::<WorkerGlobalScope>();
                 if let Some(control) = shared_worker_control {
                     // <https://html.spec.whatwg.org/multipage/#active-needed-worker>
                     // Step 2.2. If owner is a WorkerGlobalScope that is actively needed, then return true.
@@ -666,11 +682,6 @@ impl DedicatedWorkerGlobalScope {
                         CommonScriptMsg::CollectReports,
                     );
                 }
-
-                // Drop worker rAF state before destroying the JS runtime.
-                dedicated_worker_global_scope.clear_animation_frame_callbacks_and_unregister();
-                global_scope.tear_down();
-                worker_global_scope.clear_js_runtime();
             })
             .expect("Thread spawning failed")
     }
@@ -1021,6 +1032,10 @@ impl DedicatedWorkerGlobalScope {
             )) => {
                 self.upcast::<GlobalScope>()
                     .fire_update_found(cx, registration_id);
+            },
+            #[cfg(feature = "webgl")]
+            MixedMessage::Control(DedicatedWorkerControlMsg::LoseWebGLContexts(ids)) => {
+                self.upcast::<GlobalScope>().lose_webgl_contexts(&ids);
             },
             MixedMessage::AnimationFrameTick(_) => {
                 // Step 6.1.2. Run the animation frame callbacks for that

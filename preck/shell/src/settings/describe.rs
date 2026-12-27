@@ -781,6 +781,7 @@ fn server_fields(page: &Page, items: &mut Vec<Item>, depth: u8) {
     for (field, label) in [
         (ServerField::Host, words::SERVER_HOST),
         (ServerField::Port, words::SERVER_PORT),
+        (ServerField::User, words::SERVER_USER),
     ] {
         items.push(Item::new(depth + 1, region, Kind::Text, label));
         items.push(

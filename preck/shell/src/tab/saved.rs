@@ -6,7 +6,8 @@
 
 //! The tabs of last time as they are written (rules TB11 of `docs/design/ux/tabs.md` and GR11 of
 //! `docs/design/ux/tab-groups.md`): one address to a line, with a line before the tabs of a group
-//! and one after them. This is text only; `settings/store.rs` has the file.
+//! and one after them. The windows are apart by an empty line (rule WN8 of
+//! `docs/design/ux/windows.md`). This is text only; `settings/store.rs` has the file.
 
 use super::group::{Colour, clean_name};
 use super::{Content, Tab, Tabs};
@@ -182,6 +183,28 @@ impl SavedTabs {
     }
 }
 
+/// The text of the file for the tabs of every window: an empty line stands between two windows,
+/// so that a build from before there were several reads them as one. A window with no tab to keep
+/// is left out.
+pub fn text_of_windows(windows: &[SavedTabs]) -> String {
+    windows
+        .iter()
+        .filter(|window| !window.is_empty())
+        .map(SavedTabs::text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The tabs of each window that the text holds; see [`text_of_windows`].
+pub fn read_windows(text: &str) -> Vec<SavedTabs> {
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .split(|line| line.trim().is_empty())
+        .map(|window| SavedTabs::read(&window.join("\n")))
+        .filter(|window| !window.is_empty())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,6 +268,29 @@ mod tests {
                 tab("https://example.net/", None)
             ]
         );
+    }
+
+    #[test]
+    fn the_windows_are_apart_by_an_empty_line_and_read_back() {
+        let one = SavedTabs {
+            groups: Vec::new(),
+            tabs: vec![tab("https://one.example/", None)],
+        };
+        let windows = [two_groups(), SavedTabs::default(), one.clone()];
+        let text = text_of_windows(&windows);
+        assert_eq!(text, format!("{}\n{}", two_groups().text(), one.text()));
+        assert_eq!(read_windows(&text), [two_groups(), one.clone()]);
+        // With the line ends of Windows.
+        assert_eq!(
+            read_windows(&text.replace('\n', "\r\n")),
+            [two_groups(), one.clone()]
+        );
+        // A build from before reads the same text as one window.
+        assert_eq!(SavedTabs::read(&text).tabs.len(), 6);
+        // One window is written as it always was.
+        assert_eq!(text_of_windows(std::slice::from_ref(&one)), one.text());
+        assert!(read_windows("").is_empty());
+        assert_eq!(text_of_windows(&[SavedTabs::default()]), "");
     }
 
     #[test]

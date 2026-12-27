@@ -163,7 +163,7 @@ where
                     adapter.channel,
                     DOMString::from(format!(
                         "{} ({:?})",
-                        adapter.adapter_info.name, adapter.adapter_id.0
+                        adapter.adapter_info.description, adapter.adapter_id.0
                     )),
                     HandleObject::null(),
                     adapter.features,

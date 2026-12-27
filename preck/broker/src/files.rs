@@ -15,7 +15,9 @@ use std::sync::Arc;
 use std::thread;
 
 use embedder_traits::{EmbedderControlId, EmbedderControlResponse, FilePickerRequest};
-use net_traits::blob_url_store::{BlobURLStoreError, TransferableUrlWithBlobClaim};
+use net_traits::blob_url_store::{
+    BlobURLStoreError, BlobUrlTransferGuard, TransferableUrlWithBlobClaim,
+};
 use net_traits::filemanager_thread::{
     FileManagerThreadError, FileManagerThreadMsg, GetTokenForFileReply,
 };
@@ -27,7 +29,7 @@ use uuid::Uuid;
 
 use crate::Refused;
 use crate::budget::DESCRIPTORS_OF_A_CHANNEL;
-use crate::gate::try_gate_direct_then;
+use crate::gate::{Owed, try_gate_direct_then};
 use crate::record::{ProcessRecord, Shown, TokenGates};
 
 /// The channel's name in the log, for the two that carry the revoking and the refreshing of file
@@ -151,7 +153,7 @@ fn picker_of_a_page_of_the_process(
                 control.pipeline_id, control.webview_id
             ),
         )
-        .asked_by_a_page_if(record.has_gone(control.pipeline_id)));
+        .asked_by_a_page_if(record.has_gone_from(control.pipeline_id, control.webview_id)));
     }
     // Check 44: the picker comes up in the window, which may show another site by now.
     if record.shown_page(control.pipeline_id, control.webview_id) == Shown::No {
@@ -217,6 +219,9 @@ pub fn check(record: &ProcessRecord, message: &FileManagerThreadMsg) -> Result<(
         FileManagerThreadMsg::DecRef(_, origin, _) => {
             blob_of_a_held_origin(record, "DecRef", origin)
         },
+        FileManagerThreadMsg::SetBlobURLPolicy(_, _, origin) => {
+            blob_of_a_held_origin(record, "SetBlobURLPolicy", origin)
+        },
         FileManagerThreadMsg::ActivateBlobURL(_, _, origin) => {
             blob_of_a_held_origin(record, "ActivateBlobURL", origin)
         },
@@ -252,6 +257,7 @@ pub(crate) fn too_late(record: &ProcessRecord, message: &FileManagerThreadMsg) -
         FileManagerThreadMsg::PromoteMemory(..) |
         FileManagerThreadMsg::AddSlicedURLEntry(..) |
         FileManagerThreadMsg::DecRef(..) |
+        FileManagerThreadMsg::SetBlobURLPolicy(..) |
         FileManagerThreadMsg::ActivateBlobURL(..) |
         FileManagerThreadMsg::RevokeBlobURL(..) |
         FileManagerThreadMsg::GetTokenForFile(..) |
@@ -259,29 +265,32 @@ pub(crate) fn too_late(record: &ProcessRecord, message: &FileManagerThreadMsg) -
     }
 }
 
-/// Answer a message of the file manager that was not passed on, so that what waits for the answer
-/// does not wait for ever (or panic: some of the senders `expect` a reply).
-pub fn answer_refusal(message: FileManagerThreadMsg) {
+/// What a message of the file manager that is not passed on is answered, so that what waits for
+/// the answer does not wait for ever (or panic: some of the senders `expect` a reply).
+pub(crate) fn refusal(message: FileManagerThreadMsg) -> Option<Owed> {
     let refused = || BlobURLStoreError::InvalidOrigin;
     match message {
-        FileManagerThreadMsg::SelectFiles(_, _, callback) => {
-            let _ = callback.send(EmbedderControlResponse::FilePicker(None));
-        },
-        FileManagerThreadMsg::ReadFile(callback, ..) => {
-            let _ = callback.send(Err(FileManagerThreadError::BlobURLStoreError(refused())));
-        },
+        FileManagerThreadMsg::SelectFiles(_, _, callback) => Some(Owed::new(
+            callback,
+            [EmbedderControlResponse::FilePicker(None)],
+        )),
+        FileManagerThreadMsg::ReadFile(callback, ..) => Some(Owed::new(
+            callback,
+            [Err(FileManagerThreadError::BlobURLStoreError(refused()))],
+        )),
         FileManagerThreadMsg::AddSlicedURLEntry(_, _, _, reply, _) => {
-            let _ = reply.send(Err(refused()));
+            Some(Owed::new(reply, [Err(refused())]))
         },
         FileManagerThreadMsg::DecRef(_, _, reply) |
         FileManagerThreadMsg::ActivateBlobURL(_, reply, _) |
         FileManagerThreadMsg::RevokeBlobURL(_, _, reply) => {
-            let _ = reply.send(Err(refused()));
+            Some(Owed::new(reply, [Err(refused())]))
         },
         // Dropped: the reply channel closes, and the one that waits for the token sees that.
         FileManagerThreadMsg::GetTokenForFile(..) |
         FileManagerThreadMsg::PromoteMemory(..) |
-        FileManagerThreadMsg::RevokeTokenForFile(..) => {},
+        FileManagerThreadMsg::SetBlobURLPolicy(..) |
+        FileManagerThreadMsg::RevokeTokenForFile(..) => None,
     }
 }
 
@@ -361,6 +370,22 @@ pub fn hand_over_claim(
         true
     })
     .unwrap_or(true)
+}
+
+/// **Check 24, a claim whose manager did not start** (issue #1143). What [`hand_over_claim`] made
+/// the manager's is taken from it again, and the claim revokes and refreshes on the network's own
+/// channels from here on: when the request with its address is dropped, the token is revoked.
+/// The manager's gates would not pass that on, because its record is closed next. Call this
+/// before the record is closed, which lets the gates go.
+pub fn take_back_claim(manager: &ProcessRecord, claim: &BlobUrlTransferGuard) {
+    claim.with_claim(|claim| {
+        if let Some(gates) = manager
+            .token_gates()
+            .filter(|_| manager.take_token(claim.file_id, claim.token))
+        {
+            claim.set_channels(gates.network_revoke, gates.network_refresh);
+        }
+    });
 }
 
 fn late_token(record: &ProcessRecord, message: &mut CoreResourceMsg) -> bool {

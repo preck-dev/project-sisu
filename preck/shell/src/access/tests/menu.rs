@@ -93,6 +93,8 @@ fn mn8_and_mn13_the_tree_of_the_open_menu() {
              start the browser.\"",
             "    Button \"Restart now\"",
             "    MenuItem \"Open a new tab\"",
+            "    MenuItem \"New window\"",
+            "    MenuItem \"New private window\"",
             "    MenuItem \"Bookmarks\"",
             "    MenuItem \"History\"",
             "    MenuItem \"Downloads\"",

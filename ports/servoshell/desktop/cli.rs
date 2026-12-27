@@ -10,6 +10,14 @@ use crate::panic_hook;
 use crate::prefs::{ArgumentParsingResult, parse_command_line_arguments};
 
 pub fn main() {
+    // For every process of the browser: a content process and the media process start here too,
+    // and are not given the variable by their parent.
+    #[cfg(all(feature = "media-gstreamer", target_os = "linux"))]
+    // SAFETY: this is the start of the process, before anything makes a thread.
+    unsafe {
+        servo::choose_playback_pipeline()
+    };
+
     crate::crash_handler::install();
     crate::init_crypto();
 

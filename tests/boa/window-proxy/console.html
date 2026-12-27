@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>Logging a value that cannot be shown throws nothing (issue #1867)</title>
+<script>
+function check(name, value) {
+    try {
+        console.log(value);
+        console.log("%s", value);
+        console.log("W1867 PASS " + name);
+    } catch (error) {
+        console.log("W1867 FAIL " + name + ": " + error);
+    }
+}
+check("window", window);
+check("a getter that throws", { get a() { throw new Error("from the getter"); } });
+document.itself = document;
+check("a DOM object that holds itself", document);
+console.log("W1867 DONE");
+</script>

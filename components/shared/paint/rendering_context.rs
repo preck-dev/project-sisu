@@ -4,7 +4,7 @@
 
 #![deny(unsafe_code)]
 
-use std::cell::{Cell, RefCell, RefMut};
+use std::cell::{Cell, OnceCell, RefCell, RefMut};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,6 +26,8 @@ use surfman::{
     WindowingApiError,
 };
 use webrender_api::units::{DeviceIntRect, DevicePixel};
+
+use crate::window_adapter::{self, AdapterLuid};
 
 /// The `RenderingContext` trait defines a set of methods for managing
 /// an OpenGL or GLES rendering context.
@@ -89,17 +91,43 @@ pub trait RenderingContext {
     fn adapter(&self) -> Option<Adapter> {
         None
     }
-    /// Whether making the context current has said that its graphics device is lost. It stays
-    /// lost until [`Self::renew`]. A loss that only `glGetError` reports is not seen here.
+    /// Whether the graphics device is lost, by what making the context current has said or,
+    /// where the context reports resets (ANGLE), by its reset status. Asking may make the
+    /// context current. It stays lost until [`Self::renew`]. A loss that only `glGetError`
+    /// reports is not seen here.
     fn is_device_lost(&self) -> bool {
         false
+    }
+    /// Leaves this thread with no context current, so that what would delete the objects of a
+    /// context that cannot be made current does nothing, and takes no other context's.
+    fn make_no_context_current(&self) -> Result<(), Error> {
+        Err(Error::UnsupportedOnThisPlatform)
     }
     /// Replaces the device, the context and the surface by new ones of the same size. What was
     /// taken from the context before ([`Self::gleam_gl_api`], textures) is of no use then.
     fn renew(&self) -> Result<(), Error> {
         Err(Error::UnsupportedOnThisPlatform)
     }
+    /// Whether WebGL is on devices that [`Self::renew`] does not take away, so that its
+    /// contexts and pictures are still there afterwards.
+    fn webgl_outlives_renewal(&self) -> bool {
+        false
+    }
+    /// Whether the window has gone to another graphics adapter than the one that this
+    /// context's device was chosen for, so that [`Self::renew`] would follow it.
+    fn adapter_changed(&self) -> bool {
+        false
+    }
+    /// Like [`Self::renew`], with a device that draws on the processor in place of a card
+    /// that cannot be had or keeps being lost. Fails if this context draws on the processor
+    /// already, or cannot be made to.
+    fn renew_in_software(&self) -> Result<(), Error> {
+        Err(Error::UnsupportedOnThisPlatform)
+    }
 }
+
+/// Which of a connection's adapters a context takes its device from.
+type ChooseAdapter = fn(&Connection) -> Result<Adapter, Error>;
 
 /// A rendering context that uses the Surfman library to create and manage
 /// the OpenGL context and surface. This struct provides the default implementation
@@ -116,12 +144,27 @@ struct SurfmanRenderingContext {
     context: RefCell<Context>,
     refresh_driver: Option<Rc<dyn RefreshDriver>>,
     device_lost: Cell<bool>,
+    /// `glGetGraphicsResetStatus`, where the context was asked to report resets.
+    reset_status: Option<ResetStatus>,
+}
+
+/// The signature of `glGetGraphicsResetStatus`.
+type ResetStatus = unsafe extern "system" fn() -> u32;
+
+/// Call this before surfman destroys a surface of `context`: it deletes the framebuffer in
+/// whatever context is current, and another context gives out the same names, so a renewed one
+/// would lose its own. Leaves `context` current, or none if it cannot be.
+fn make_current_to_destroy(device: &Device, context: &Context) {
+    if device.make_context_current(context).is_err() {
+        let _ = device.make_no_context_current();
+    }
 }
 
 impl Drop for SurfmanRenderingContext {
     fn drop(&mut self) {
         let device = &mut self.device.borrow_mut();
         let context = &mut self.context.borrow_mut();
+        make_current_to_destroy(device, context);
         let _ = device.destroy_context(context);
     }
 }
@@ -138,18 +181,35 @@ impl SurfmanRenderingContext {
             ContextAttributeFlags::DEPTH |
             ContextAttributeFlags::STENCIL;
         let gl_api = connection.gl_api();
+        // A context that asks for it is told of a reset of its device (#1416). Without this
+        // ANGLE shows no sign of a lost context at all.
+        let mut reports_resets = ON_MESA || (cfg!(windows) && matches!(gl_api, GLApi::GLES));
         let version = match &gl_api {
             GLApi::GLES => surfman::GLVersion { major: 3, minor: 0 },
             GLApi::GL => surfman::GLVersion { major: 3, minor: 2 },
         };
-        let context_descriptor =
-            device.create_context_descriptor(&ContextAttributes { flags, version })?;
-
-        let mut context = device
-            .create_context(&context_descriptor, None)
-            .inspect_err(|_| {
-                print_diagnostics_information_on_context_creation_failure(&device, gl_api, version)
-            })?;
+        let create_context = |flags| {
+            let descriptor =
+                device.create_context_descriptor(&ContextAttributes { flags, version })?;
+            device.create_context(&descriptor, None)
+        };
+        let told_of_resets = reports_resets.then(|| {
+            create_context(flags | ContextAttributeFlags::RESET_NOTIFICATION).inspect_err(|error| {
+                warn!("No context that reports resets of the graphics device: {error:?}")
+            })
+        });
+        let mut context = match told_of_resets {
+            Some(Ok(context)) => context,
+            // A driver that cannot report them draws as well without.
+            _ => {
+                reports_resets = false;
+                create_context(flags).inspect_err(|_| {
+                    print_diagnostics_information_on_context_creation_failure(
+                        &device, gl_api, version,
+                    )
+                })?
+            },
+        };
 
         // `glow::Context::from_loader_function` immediately queries `GL_VERSION`, so the
         // context must be current.
@@ -177,6 +237,22 @@ impl SurfmanRenderingContext {
             })
         };
 
+        let reset_status_name = match gl_api {
+            GLApi::GL => "glGetGraphicsResetStatusARB",
+            GLApi::GLES => "glGetGraphicsResetStatusEXT",
+        };
+        // SAFETY: the signature of `GL_ARB_robustness` and `GL_EXT_robustness`.
+        #[expect(unsafe_code)]
+        let reset_status = reports_resets
+            .then(|| device.get_proc_address(&context, reset_status_name))
+            .filter(|address| !address.is_null())
+            .map(|address| unsafe {
+                std::mem::transmute::<*const std::ffi::c_void, ResetStatus>(address)
+            });
+        if reports_resets && reset_status.is_none() {
+            warn!("No {reset_status_name}: a lost graphics device may go unnoticed");
+        }
+
         Ok(SurfmanRenderingContext {
             gleam_gl,
             glow_gl: Arc::new(glow_gl),
@@ -184,7 +260,46 @@ impl SurfmanRenderingContext {
             context: RefCell::new(context),
             refresh_driver,
             device_lost: Cell::new(false),
+            reset_status,
         })
+    }
+
+    /// See [`RenderingContext::is_device_lost`].
+    fn is_device_lost(&self) -> bool {
+        // The reset status is that of the current context, so it is asked as this one is
+        // made current.
+        if self.reset_status.is_some() {
+            let _ = self.make_current();
+        }
+        self.device_lost.get()
+    }
+
+    /// Has the driver lose the context, with ANGLE's `GL_CHROMIUM_lose_context`. `false`
+    /// where that cannot be done, or would not be noticed.
+    fn lose_by_driver(&self) -> bool {
+        // Only ANGLE has it: elsewhere the address of a function that is not there need not
+        // be null.
+        if !cfg!(windows) || self.reset_status.is_none() || self.make_current().is_err() {
+            return false;
+        }
+        let address = self
+            .device
+            .borrow()
+            .get_proc_address(&self.context.borrow(), "glLoseContextCHROMIUM");
+        if address.is_null() {
+            return false;
+        }
+        // SAFETY: the signature of GL_CHROMIUM_lose_context.
+        #[expect(unsafe_code)]
+        let lose: unsafe extern "system" fn(u32, u32) = unsafe { std::mem::transmute(address) };
+        const GUILTY_CONTEXT_RESET: u32 = 0x8253;
+        const INNOCENT_CONTEXT_RESET: u32 = 0x8254;
+        // SAFETY: the context that the function was taken from is current.
+        #[expect(unsafe_code)]
+        unsafe {
+            lose(GUILTY_CONTEXT_RESET, INNOCENT_CONTEXT_RESET)
+        };
+        true
     }
 
     fn create_surface(&self, surface_type: SurfaceType<NativeWidget>) -> Result<Surface, Error> {
@@ -250,7 +365,19 @@ impl SurfmanRenderingContext {
         let framebuffer_id = self
             .framebuffer()
             .map_or(0, |framebuffer| framebuffer.0.into());
-        Framebuffer::read_framebuffer_to_image(&self.gleam_gl, framebuffer_id, source_rectangle)
+        let (image, lost) = Framebuffer::read_framebuffer_to_image(
+            &self.gleam_gl,
+            framebuffer_id,
+            source_rectangle,
+        );
+        if lost {
+            self.device_lost.set(true);
+        }
+        image
+    }
+
+    fn make_no_context_current(&self) -> Result<(), Error> {
+        self.device.borrow().make_no_context_current()
     }
 
     fn make_current(&self) -> Result<(), Error> {
@@ -266,6 +393,19 @@ impl SurfmanRenderingContext {
             Err(Error::MakeCurrentFailed(WindowingApiError::ContextLost))
         ) {
             self.device_lost.set(true);
+        }
+        // ANGLE makes a lost context current like any other: only the reset status tells.
+        if result.is_ok() &&
+            let Some(reset_status) = self.reset_status
+        {
+            // SAFETY: the context that the function was taken from is current.
+            #[expect(unsafe_code)]
+            let status = unsafe { reset_status() };
+            if status != gl::NO_ERROR {
+                warn!("The graphics device was reset (status {status:#x})");
+                self.device_lost.set(true);
+                return Err(Error::MakeCurrentFailed(lost));
+            }
         }
         result
     }
@@ -369,6 +509,17 @@ fn require_software(on_mesa: bool, renderer: &str) -> Result<(), Error> {
     Err(Error::DeviceOpenFailed)
 }
 
+/// What the system says of the graphics driver behind an adapter.
+#[derive(Clone, Debug)]
+pub struct SystemDriver {
+    /// OpenGL's `GL_VENDOR`, `GL_RENDERER` and `GL_VERSION`.
+    pub vendor: String,
+    pub renderer: String,
+    pub version: String,
+    /// See [`SoftwareRenderingContext::driver_of_adapter`].
+    pub adapter: Option<(u32, [u16; 4])>,
+}
+
 /// A software rendering context that uses a software OpenGL implementation to render
 /// Servo. This will generally have bad performance, but can be used in situations where
 /// it is more convenient to have consistent, but slower display output.
@@ -378,24 +529,191 @@ pub struct SoftwareRenderingContext {
     size: Cell<PhysicalSize<u32>>,
     /// Replaced as a whole when the device is lost.
     drawn: RefCell<DrawnWith>,
-    choose_adapter: fn(&Connection) -> Result<Adapter, Error>,
-    software: bool,
+    choose_adapter: Cell<ChooseAdapter>,
+    software: Cell<bool>,
+}
+
+/// Carries WebGL's pictures to the card, where WebRender draws on it and WebGL stays on the
+/// software renderer: Direct3D does not share a surface between two adapters, so the picture
+/// goes through the processor.
+struct WebGlCopier {
+    connection: Connection,
+    /// On the software adapter, as WebGL is, so that it can open WebGL's surfaces. Made for
+    /// the first picture: a window without WebGL needs no device for it.
+    reader: OnceCell<SurfmanRenderingContext>,
+    /// For each locked picture, the reader's name of it and the card's texture with the copy.
+    copies: RefCell<Vec<(u32, u32)>>,
+}
+
+impl WebGlCopier {
+    fn new(connection: Connection) -> Self {
+        WebGlCopier {
+            connection,
+            reader: OnceCell::new(),
+            copies: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// The adapter that WebGL is to take its devices from.
+    fn adapter(&self) -> Option<Adapter> {
+        self.connection.create_software_adapter().ok()
+    }
+
+    /// The reader, made now if there is none yet. Making it changes the current context.
+    fn reader(&self) -> Result<&SurfmanRenderingContext, Error> {
+        if let Some(reader) = self.reader.get() {
+            return Ok(reader);
+        }
+        let adapter = self.connection.create_software_adapter()?;
+        let reader = SurfmanRenderingContext::new(&self.connection, &adapter, None)?;
+        Ok(self.reader.get_or_init(|| reader))
+    }
+
+    /// Like [`SurfmanRenderingContext::create_texture`], with the texture a copy that `card`
+    /// can draw. It is 0 if the card's context cannot be had, as when its device is lost.
+    /// Leaves `card` current.
+    fn create_texture(
+        &self,
+        card: &SurfmanRenderingContext,
+        surface: Surface,
+    ) -> Option<(SurfaceTexture, u32, UntypedSize2D<i32>)> {
+        let reader = match self.reader() {
+            Ok(reader) => reader,
+            Err(error) => {
+                warn!("Could not read a picture of WebGL: {error:?}");
+                // surfman panics when a surface is dropped, and there is nothing that could
+                // destroy this one.
+                std::mem::forget(surface);
+                let _ = card.make_current();
+                return None;
+            },
+        };
+        if let Err(error) = reader.make_current() {
+            warn!("Could not read a picture of WebGL: {error:?}");
+        }
+        let (surface_texture, name, size) = reader.create_texture(surface)?;
+        // Making the surface texture can change which context is current.
+        let pixels = reader.make_current().is_ok().then(|| {
+            let gl = &reader.gleam_gl;
+            let framebuffer = gl.gen_framebuffers(1)[0];
+            gl.bind_framebuffer(gl::FRAMEBUFFER, framebuffer);
+            gl.framebuffer_texture_2d(
+                gl::FRAMEBUFFER,
+                gl::COLOR_ATTACHMENT0,
+                gl::TEXTURE_2D,
+                name,
+                0,
+            );
+            let pixels = gl.read_pixels(0, 0, size.width, size.height, gl::RGBA, gl::UNSIGNED_BYTE);
+            gl.delete_framebuffers(&[framebuffer]);
+            pixels
+        });
+        let copy = match (card.make_current(), pixels) {
+            (Ok(()), Some(pixels)) => upload(&card.gleam_gl, size, &pixels),
+            _ => 0,
+        };
+        self.copies.borrow_mut().push((name, copy));
+        Some((surface_texture, copy, size))
+    }
+
+    /// Like [`SurfmanRenderingContext::destroy_texture`], and deletes the copy.
+    fn destroy_texture(
+        &self,
+        card: &SurfmanRenderingContext,
+        surface_texture: SurfaceTexture,
+    ) -> Option<Surface> {
+        // There is no surface texture without the reader that made it.
+        let reader = self.reader.get()?;
+        let name = reader
+            .device
+            .borrow()
+            .surface_texture_object(&surface_texture)
+            .map_or(0, |texture| texture.0.get());
+        let copy = {
+            let mut copies = self.copies.borrow_mut();
+            let index = copies.iter().position(|(read, _)| *read == name);
+            index.map(|index| copies.swap_remove(index).1)
+        };
+        if let Some(copy) = copy &&
+            card.make_current().is_ok()
+        {
+            card.gleam_gl.delete_textures(&[copy]);
+        }
+        if let Err(error) = reader.make_current() {
+            warn!("Could not give back a picture of WebGL: {error:?}");
+            // surfman deletes the reader's name of the texture in whatever context is
+            // current, which would be the card's.
+            let _ = reader.make_no_context_current();
+        }
+        let surface = reader.destroy_texture(surface_texture);
+        let _ = card.make_current();
+        surface
+    }
+}
+
+/// A new texture of the current context with these RGBA pixels. What WebRender has bound, and
+/// how it has said that pixels are unpacked, is left as it was: it does not expect a change.
+fn upload(gl: &Rc<dyn Gl>, size: UntypedSize2D<i32>, pixels: &[u8]) -> u32 {
+    let mut texture_before = [0];
+    let mut buffer_before = [0];
+    let mut row_length_before = [0];
+    // SAFETY: each of the three is one integer.
+    #[expect(unsafe_code)]
+    unsafe {
+        gl.get_integer_v(gl::TEXTURE_BINDING_2D, &mut texture_before);
+        gl.get_integer_v(gl::PIXEL_UNPACK_BUFFER_BINDING, &mut buffer_before);
+        gl.get_integer_v(gl::UNPACK_ROW_LENGTH, &mut row_length_before);
+    }
+    gl.bind_buffer(gl::PIXEL_UNPACK_BUFFER, 0);
+    gl.pixel_store_i(gl::UNPACK_ROW_LENGTH, 0);
+
+    let texture = gl.gen_textures(1)[0];
+    gl.bind_texture(gl::TEXTURE_2D, texture);
+    for (name, value) in [
+        (gl::TEXTURE_MIN_FILTER, gl::LINEAR),
+        (gl::TEXTURE_MAG_FILTER, gl::LINEAR),
+        (gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE),
+        (gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE),
+    ] {
+        gl.tex_parameter_i(gl::TEXTURE_2D, name, value as i32);
+    }
+    gl.tex_image_2d(
+        gl::TEXTURE_2D,
+        0,
+        gl::RGBA as i32,
+        size.width,
+        size.height,
+        0,
+        gl::RGBA,
+        gl::UNSIGNED_BYTE,
+        Some(pixels),
+    );
+
+    gl.bind_texture(gl::TEXTURE_2D, texture_before[0] as u32);
+    gl.bind_buffer(gl::PIXEL_UNPACK_BUFFER, buffer_before[0] as u32);
+    gl.pixel_store_i(gl::UNPACK_ROW_LENGTH, row_length_before[0]);
+    texture
 }
 
 /// What of a [`SoftwareRenderingContext`] belongs to one graphics device.
 struct DrawnWith {
     surfman_rendering_info: SurfmanRenderingContext,
+    /// Only on the card on Windows: elsewhere WebGL is on the adapter that WebRender is on.
+    webgl_copier: Option<WebGlCopier>,
     swap_chain: SwapChain<Device>,
+    /// The window's adapter when this device was chosen.
+    asked: Option<AdapterLuid>,
 }
 
 impl DrawnWith {
     fn new(
         size: PhysicalSize<u32>,
         refresh_driver: Option<Rc<dyn RefreshDriver>>,
-        choose_adapter: fn(&Connection) -> Result<Adapter, Error>,
+        choose_adapter: ChooseAdapter,
         software: bool,
     ) -> Result<Self, Error> {
         let connection = Connection::new()?;
+        let asked = window_adapter::wanted();
         let adapter = choose_adapter(&connection)?;
         let surfman_rendering_info =
             SurfmanRenderingContext::new(&connection, &adapter, refresh_driver)?;
@@ -403,6 +721,8 @@ impl DrawnWith {
             let renderer = surfman_rendering_info.gleam_gl.get_string(gl::RENDERER);
             require_software(ON_MESA, &renderer)?;
         }
+        let webgl_copier =
+            (cfg!(windows) && !software).then(|| WebGlCopier::new(connection.clone()));
 
         let surfman_size = Size2D::new(size.width as i32, size.height as i32);
         let surface =
@@ -413,7 +733,9 @@ impl DrawnWith {
         let swap_chain = surfman_rendering_info.create_attached_swap_chain()?;
         Ok(DrawnWith {
             surfman_rendering_info,
+            webgl_copier,
             swap_chain,
+            asked,
         })
     }
 }
@@ -442,17 +764,40 @@ impl SoftwareRenderingContext {
         }
     }
 
-    /// Whether a context can be made on the system's graphics adapter. On Linux this
-    /// initialises the display for the card, after which the same process may not be able to
-    /// draw in software: ask in a process of its own.
-    pub fn try_system_adapter() -> Result<(), Error> {
-        Self::new_with_optional_refresh_driver(
-            PhysicalSize::new(1, 1),
-            None,
-            Connection::create_low_power_adapter,
-            false,
-        )
-        .map(drop)
+    /// Which driver answers on the system's graphics adapter, the one that
+    /// [`Self::new_on_system_adapter`] would take. An error where no context can be made there.
+    /// On Linux this initialises the display for the card, after which the same process may not
+    /// be able to draw in software: ask in a process of its own.
+    pub fn system_adapter_driver(high_performance: bool) -> Result<SystemDriver, Error> {
+        let adapter = if high_performance {
+            window_adapter::or_hardware
+        } else {
+            window_adapter::or_low_power
+        };
+        let context =
+            Self::new_with_optional_refresh_driver(PhysicalSize::new(1, 1), None, adapter, false)?;
+        context.make_current()?;
+        let gl_api = context.gleam_gl_api();
+        Ok(SystemDriver {
+            vendor: gl_api.get_string(gl::VENDOR),
+            renderer: gl_api.get_string(gl::RENDERER),
+            version: gl_api.get_string(gl::VERSION),
+            adapter: context.adapter_luid().and_then(Self::driver_of_adapter),
+        })
+    }
+
+    /// The maker's PCI number and the driver's version of the adapter `luid`. Only Windows
+    /// with ANGLE says them.
+    pub fn driver_of_adapter(luid: AdapterLuid) -> Option<(u32, [u16; 4])> {
+        #[cfg(all(windows, feature = "no-wgl"))]
+        {
+            window_adapter::dxgi::driver_of(luid)
+        }
+        #[cfg(not(all(windows, feature = "no-wgl")))]
+        {
+            let _ = luid;
+            None
+        }
     }
 
     pub fn new(size: PhysicalSize<u32>) -> Result<Self, Error> {
@@ -478,26 +823,74 @@ impl SoftwareRenderingContext {
 
     /// Like [`Self::new`], on the system's graphics adapter and not the software one: the card
     /// that saves power, or with `high_performance` the fast one. There is still no window.
+    /// Where [`Self::draw_beside`] has named the window's adapter, that one comes first.
     ///
-    /// What is drawn with this context reaches the card's driver. The engine draws no more
-    /// once that device is lost.
+    /// What is drawn with this context reaches the card's driver. Once that device is lost the
+    /// engine asks for a new one with [`RenderingContext::renew`]. On Windows WebGL stays on
+    /// the software renderer all the same, and its pictures are copied to the card.
     pub fn new_on_system_adapter(
         size: PhysicalSize<u32>,
         high_performance: bool,
         refresh_driver: Rc<dyn RefreshDriver>,
     ) -> Result<Self, Error> {
         let adapter = if high_performance {
-            Connection::create_hardware_adapter
+            window_adapter::or_hardware
         } else {
-            Connection::create_low_power_adapter
+            window_adapter::or_low_power
         };
         Self::new_with_optional_refresh_driver(size, Some(refresh_driver), adapter, false)
+    }
+
+    /// Names the graphics adapter that the embedder's window draws on, for every context on
+    /// a card in this process: new ones take it, and one that has another says so with
+    /// [`RenderingContext::adapter_changed`]. Only Windows with ANGLE can follow it.
+    pub fn draw_beside(adapter: Option<AdapterLuid>) {
+        window_adapter::want(adapter);
+    }
+
+    /// Has every context on a card in this process be on an adapter that `rule` permits,
+    /// also where the named one cannot be had and the system chooses another. Where none is
+    /// permitted, making or renewing such a context fails. Only Windows with ANGLE can tell
+    /// adapters apart; elsewhere the rule is not asked.
+    pub fn draw_only_on(rule: Option<fn(AdapterLuid) -> bool>) {
+        window_adapter::only(rule);
+    }
+
+    /// Whether this context was made to draw on a card, and not in software.
+    pub fn draws_on_card(&self) -> bool {
+        !self.software.get()
+    }
+
+    /// The adapter of this context's device. `None` where the processor draws, and where the
+    /// system gives adapters no LUID.
+    #[cfg(all(windows, feature = "no-wgl"))]
+    #[expect(unsafe_code)]
+    pub fn adapter_luid(&self) -> Option<AdapterLuid> {
+        if self.software.get() {
+            return None;
+        }
+        let drawn = self.drawn.borrow();
+        let native = drawn.surfman_rendering_info.device.borrow().native_device();
+        // SAFETY: the device comes with a reference for us.
+        unsafe { window_adapter::dxgi::adapter_of(native.d3d11_device) }
+    }
+
+    /// Only Windows with ANGLE names a context's adapter.
+    #[cfg(not(all(windows, feature = "no-wgl")))]
+    pub fn adapter_luid(&self) -> Option<AdapterLuid> {
+        None
+    }
+
+    /// The context of [`Self::new_on_system_adapter`] with nothing to time its pictures.
+    #[cfg(all(test, windows, feature = "no-wgl"))]
+    pub(crate) fn new_on_system_adapter_for_test(size: PhysicalSize<u32>) -> Result<Self, Error> {
+        Self::new_with_optional_refresh_driver(size, None, window_adapter::or_low_power, false)
     }
 
     fn new_with_optional_refresh_driver(
         size: PhysicalSize<u32>,
         refresh_driver: Option<Rc<dyn RefreshDriver>>,
-        choose_adapter: fn(&Connection) -> Result<Adapter, Error>,
+        choose_adapter: ChooseAdapter,
         software: bool,
     ) -> Result<Self, Error> {
         if size.width == 0 || size.height == 0 {
@@ -515,9 +908,52 @@ impl SoftwareRenderingContext {
                 choose_adapter,
                 software,
             )?),
+            choose_adapter: Cell::new(choose_adapter),
+            software: Cell::new(software),
+        })
+    }
+
+    fn renew_with(&self, choose_adapter: ChooseAdapter, software: bool) -> Result<(), Error> {
+        let new = DrawnWith::new(
+            self.size.get(),
+            self.refresh_driver(),
             choose_adapter,
             software,
-        })
+        )?;
+        drop(self.drawn.replace(new));
+        // Taking the old context down can leave no context current.
+        self.make_current()
+    }
+
+    /// For handing the picture to other Direct3D code without copying it through memory
+    /// (issue #1225). Calls `take` with the Direct3D 11 device of the context, an
+    /// `ID3D11Device` with a reference that `take` releases, and the DXGI share handle of the
+    /// surface that is being drawn into. The surface is not bound meanwhile, so what was drawn
+    /// is in it and nothing more is drawn until `take` has returned.
+    #[cfg(all(windows, feature = "no-wgl"))]
+    pub fn with_unbound_surface(
+        &self,
+        take: &mut dyn FnMut(*mut std::ffi::c_void, *mut std::ffi::c_void),
+    ) -> Result<(), Error> {
+        let drawn = self.drawn.borrow();
+        let rendering = &drawn.surfman_rendering_info;
+        rendering.make_current()?;
+        rendering.gleam_gl.flush();
+        let device = rendering.device.borrow();
+        let mut context = rendering.context.borrow_mut();
+        let Some(mut surface) = device.unbind_surface_from_context(&mut context)? else {
+            return Err(Error::Failed);
+        };
+        let share = surface.share_handle();
+        if let Some(share) = share {
+            take(device.native_device().d3d11_device.cast(), share.cast());
+        }
+        if let Err((error, returned)) = device.bind_surface_to_context(&mut context, surface) {
+            surface = returned;
+            let _ = device.destroy_surface(&mut context, &mut surface);
+            return Err(error);
+        }
+        share.map(drop).ok_or(Error::Failed)
     }
 
     /// Makes the context answer as one whose device is lost, until it is renewed. The device
@@ -530,12 +966,21 @@ impl SoftwareRenderingContext {
             .device_lost
             .set(true);
     }
+
+    /// Has the driver lose the context, which is then noticed as a driver's loss is. This is
+    /// only possible with ANGLE (Windows): `false` elsewhere.
+    #[doc(hidden)]
+    pub fn lose_by_driver_for_testing(&self) -> bool {
+        self.drawn.borrow().surfman_rendering_info.lose_by_driver()
+    }
 }
 
 impl Drop for DrawnWith {
     fn drop(&mut self) {
         let device = &mut self.surfman_rendering_info.device.borrow_mut();
         let context = &mut self.surfman_rendering_info.context.borrow_mut();
+        // The swap chain destroys the surface that is bound to the context.
+        make_current_to_destroy(device, context);
         let _ = self.swap_chain.destroy(device, context);
     }
 }
@@ -604,17 +1049,21 @@ impl RenderingContext for SoftwareRenderingContext {
         &self,
         surface: Surface,
     ) -> Option<(SurfaceTexture, u32, UntypedSize2D<i32>)> {
-        self.drawn
-            .borrow()
-            .surfman_rendering_info
-            .create_texture(surface)
+        let drawn = self.drawn.borrow();
+        match &drawn.webgl_copier {
+            Some(copier) => copier.create_texture(&drawn.surfman_rendering_info, surface),
+            None => drawn.surfman_rendering_info.create_texture(surface),
+        }
     }
 
     fn destroy_texture(&self, surface_texture: SurfaceTexture) -> Option<Surface> {
-        self.drawn
-            .borrow()
-            .surfman_rendering_info
-            .destroy_texture(surface_texture)
+        let drawn = self.drawn.borrow();
+        match &drawn.webgl_copier {
+            Some(copier) => copier.destroy_texture(&drawn.surfman_rendering_info, surface_texture),
+            None => drawn
+                .surfman_rendering_info
+                .destroy_texture(surface_texture),
+        }
     }
 
     fn connection(&self) -> Option<Connection> {
@@ -625,40 +1074,56 @@ impl RenderingContext for SoftwareRenderingContext {
         self.drawn.borrow().surfman_rendering_info.refresh_driver()
     }
 
+    /// The software adapter where the pages are on the card on Windows: WebGL, which
+    /// takes its device from this, does not reach the card's driver.
     fn adapter(&self) -> Option<Adapter> {
-        self.drawn.borrow().surfman_rendering_info.adapter()
+        let drawn = self.drawn.borrow();
+        match &drawn.webgl_copier {
+            Some(copier) => copier.adapter(),
+            None => drawn.surfman_rendering_info.adapter(),
+        }
+    }
+
+    /// On Windows WebGL is on the software adapter, with devices of its own, whatever draws
+    /// the pages.
+    fn webgl_outlives_renewal(&self) -> bool {
+        cfg!(all(windows, feature = "no-wgl"))
     }
 
     fn is_device_lost(&self) -> bool {
-        self.drawn.borrow().surfman_rendering_info.device_lost.get()
+        self.drawn.borrow().surfman_rendering_info.is_device_lost()
     }
 
-    /// The same kind of device again. On Windows the processor is taken if the card cannot be
-    /// had; Mesa's choice of the card stays with the display, so there is no such way on Linux.
+    fn make_no_context_current(&self) -> Result<(), Error> {
+        self.drawn
+            .borrow()
+            .surfman_rendering_info
+            .make_no_context_current()
+    }
+
+    fn adapter_changed(&self) -> bool {
+        let wanted = window_adapter::wanted();
+        !self.software.get() &&
+            wanted.is_some() &&
+            self.drawn.borrow().asked != wanted &&
+            self.adapter_luid() != wanted
+    }
+
+    /// The same kind of device again.
     fn renew(&self) -> Result<(), Error> {
-        let size = self.size.get();
-        let refresh_driver = self.refresh_driver();
-        let new = DrawnWith::new(
-            size,
-            refresh_driver.clone(),
-            self.choose_adapter,
-            self.software,
-        )
-        .or_else(|error| {
-            if self.software || ON_MESA {
-                return Err(error);
-            }
-            warn!("No new device on the card ({error:?}): drawing in software");
-            DrawnWith::new(
-                size,
-                refresh_driver,
-                Connection::create_software_adapter,
-                true,
-            )
-        })?;
-        drop(self.drawn.replace(new));
-        // Taking the old context down can leave no context current.
-        self.make_current()
+        self.renew_with(self.choose_adapter.get(), self.software.get())
+    }
+
+    /// Windows only in effect: Mesa's choice of the card stays with the display, so there is
+    /// no such way on Linux.
+    fn renew_in_software(&self) -> Result<(), Error> {
+        if ON_MESA || self.software.get() {
+            return Err(Error::UnsupportedOnThisPlatform);
+        }
+        self.renew_with(Connection::create_software_adapter, true)?;
+        self.choose_adapter.set(Connection::create_software_adapter);
+        self.software.set(true);
+        Ok(())
     }
 }
 
@@ -855,6 +1320,14 @@ impl RenderingContext for WindowRenderingContext {
     fn adapter(&self) -> Option<Adapter> {
         self.surfman_context.adapter()
     }
+
+    fn is_device_lost(&self) -> bool {
+        self.surfman_context.is_device_lost()
+    }
+
+    fn make_no_context_current(&self) -> Result<(), Error> {
+        self.surfman_context.make_no_context_current()
+    }
 }
 
 struct Framebuffer {
@@ -948,7 +1421,7 @@ impl Framebuffer {
         }
     }
 
-    fn read_to_image(&self, source_rectangle: DeviceIntRect) -> Option<RgbaImage> {
+    fn read_to_image(&self, source_rectangle: DeviceIntRect) -> (Option<RgbaImage>, bool) {
         Self::read_framebuffer_to_image(&self.gl, self.framebuffer_id, source_rectangle)
     }
 
@@ -956,7 +1429,7 @@ impl Framebuffer {
         gl: &Rc<dyn Gl>,
         framebuffer_id: u32,
         source_rectangle: DeviceIntRect,
-    ) -> Option<RgbaImage> {
+    ) -> (Option<RgbaImage>, bool) {
         gl.bind_framebuffer(gl::FRAMEBUFFER, framebuffer_id);
 
         // For some reason, OSMesa fails to render on the 3rd
@@ -989,11 +1462,13 @@ impl Framebuffer {
             top[y * stride..(y + 1) * stride].swap_with_slice(&mut bottom[..stride]);
         }
 
-        RgbaImage::from_raw(
+        let image = RgbaImage::from_raw(
             source_rectangle.width() as u32,
             source_rectangle.height() as u32,
             pixels,
-        )
+        );
+        // `GL_CONTEXT_LOST`: reading it has cleared it, so the caller has to note it.
+        (image, gl_error == 0x0507)
     }
 }
 
@@ -1163,7 +1638,11 @@ impl RenderingContext for OffscreenRenderingContext {
     }
 
     fn read_to_image(&self, source_rectangle: DeviceIntRect) -> Option<RgbaImage> {
-        self.framebuffer.borrow().read_to_image(source_rectangle)
+        let (image, lost) = self.framebuffer.borrow().read_to_image(source_rectangle);
+        if lost {
+            self.parent_context.surfman_context.device_lost.set(true);
+        }
+        image
     }
 
     fn refresh_driver(&self) -> Option<Rc<dyn RefreshDriver>> {
@@ -1172,6 +1651,14 @@ impl RenderingContext for OffscreenRenderingContext {
 
     fn adapter(&self) -> Option<Adapter> {
         self.parent_context.adapter()
+    }
+
+    fn is_device_lost(&self) -> bool {
+        self.parent_context.is_device_lost()
+    }
+
+    fn make_no_context_current(&self) -> Result<(), Error> {
+        self.parent_context.make_no_context_current()
     }
 }
 
@@ -1229,6 +1716,8 @@ mod test {
     use webrender_api::units::DeviceIntRect;
 
     use super::Framebuffer;
+    #[cfg(all(windows, feature = "no-wgl"))]
+    use super::{SurfaceType, SurfmanRenderingContext};
     use crate::rendering_context::{
         EGL_LISTS_VARIABLE, MESA_EGL_LIST, RenderingContext, SoftwareRenderingContext,
         require_software, software_variables,
@@ -1267,6 +1756,7 @@ mod test {
             let rect = Box2D::from_origin_and_size(Point2D::zero(), Size2D::new(SIZE, SIZE));
             let img = framebuffer
                 .read_to_image(rect.to_i32())
+                .0
                 .expect("Should have been able to read back image.");
             assert_eq!(img.width(), SIZE);
             assert_eq!(img.height(), SIZE);
@@ -1299,6 +1789,8 @@ mod test {
         let gl = context.gleam_gl_api();
         gl.clear_color(red, 0.0, 0.0, 1.0);
         gl.clear(gl::COLOR_BUFFER_BIT);
+        // A framebuffer that the context has lost can still give the right picture.
+        assert_eq!(gl.get_error(), gl::NO_ERROR);
         let image = context
             .read_to_image(DeviceIntRect::from_size(Size2D::new(4, 4)))
             .expect("a picture");
@@ -1331,6 +1823,57 @@ mod test {
             .expect("a picture");
         assert_eq!(whole.dimensions(), (16, 16));
         assert_eq!(draw(&context, 1.0), Rgba([255, 0, 0, 255]));
+    }
+
+    /// A loss that the driver itself brings about, not one that the context is told to claim.
+    /// The whole build takes ANGLE on Windows through this feature.
+    #[cfg(all(windows, feature = "no-wgl"))]
+    #[test]
+    fn a_context_that_the_driver_lost_says_so() {
+        let context = SoftwareRenderingContext::new(PhysicalSize::new(8, 8)).expect("a context");
+        assert_eq!(draw(&context, 1.0), Rgba([255, 0, 0, 255]));
+        assert!(!context.is_device_lost());
+
+        assert!(context.lose_by_driver_for_testing());
+        // Asked first, with nothing in between: a loss while a frame is drawn is found so.
+        assert!(context.is_device_lost());
+        assert!(matches!(
+            context.make_current(),
+            Err(surfman::Error::MakeCurrentFailed(
+                surfman::WindowingApiError::ContextLost
+            ))
+        ));
+
+        context.renew().expect("a new device");
+        assert!(!context.is_device_lost());
+        assert_eq!(draw(&context, 1.0), Rgba([255, 0, 0, 255]));
+    }
+
+    /// Where no loss can be brought about (Mesa), what can be seen is that the driver took
+    /// the request: the first context and the renewed one.
+    #[cfg(any(target_os = "linux", all(windows, feature = "no-wgl")))]
+    #[test]
+    #[expect(unsafe_code)]
+    fn a_context_is_told_of_a_reset_of_its_device() {
+        const RESET_NOTIFICATION_STRATEGY: u32 = 0x8256;
+        const LOSE_CONTEXT_ON_RESET: i32 = 0x8252;
+        let context = SoftwareRenderingContext::new(PhysicalSize::new(8, 8)).expect("a context");
+        for _ in 0..2 {
+            assert_eq!(draw(&context, 1.0), Rgba([255, 0, 0, 255]));
+            let mut strategy = [0];
+            // SAFETY: one integer for a name that has one.
+            unsafe {
+                context
+                    .gleam_gl_api()
+                    .get_integer_v(RESET_NOTIFICATION_STRATEGY, &mut strategy)
+            };
+            assert_eq!(strategy[0], LOSE_CONTEXT_ON_RESET);
+            let drawn = context.drawn.borrow();
+            assert!(drawn.surfman_rendering_info.reset_status.is_some());
+            drop(drawn);
+            assert!(!context.is_device_lost());
+            context.renew().expect("a new device");
+        }
     }
 
     #[test]
@@ -1371,5 +1914,104 @@ mod test {
         }
         // Windows and macOS ask for the software adapter by name.
         assert!(require_software(false, "ANGLE (Microsoft Basic Render Driver)").is_ok());
+    }
+
+    /// WebGL's side of a context on the card: a device from the context's adapter draws into
+    /// a surface, which the context then gets as a texture of its own. The runners have no
+    /// card, so that the two adapters are then the same kind of device is not seen here.
+    #[cfg(all(windows, feature = "no-wgl"))]
+    #[test]
+    fn a_picture_of_webgl_is_copied_to_the_card() {
+        let context = SoftwareRenderingContext::new_with_optional_refresh_driver(
+            PhysicalSize::new(8, 8),
+            None,
+            Connection::create_low_power_adapter,
+            false,
+        )
+        .expect("a context");
+        let connection = context.connection().expect("a connection");
+        let adapter = context.adapter().expect("an adapter");
+        let webgl = SurfmanRenderingContext::new(&connection, &adapter, None).expect("WebGL");
+        let surface = webgl
+            .create_surface(SurfaceType::Generic {
+                size: Size2D::new(4, 2),
+            })
+            .expect("a surface");
+        webgl.bind_surface(surface).expect("bound");
+        webgl.make_current().expect("current");
+        webgl.prepare_for_rendering();
+        let gl = &webgl.gleam_gl;
+        gl.clear_color(1.0, 0.0, 0.0, 1.0);
+        gl.clear(gl::COLOR_BUFFER_BIT);
+        // A green corner, so that a picture upside down is seen.
+        gl.enable(gl::SCISSOR_TEST);
+        gl.scissor(0, 0, 1, 1);
+        gl.clear_color(0.0, 1.0, 0.0, 1.0);
+        gl.clear(gl::COLOR_BUFFER_BIT);
+        gl.flush();
+        let surface = webgl
+            .device
+            .borrow()
+            .unbind_surface_from_context(&mut webgl.context.borrow_mut())
+            .expect("unbound")
+            .expect("a surface");
+
+        context.make_current().expect("current");
+        let gl = context.gleam_gl_api();
+        let bound_before = gl.gen_textures(1)[0];
+        gl.bind_texture(gl::TEXTURE_2D, bound_before);
+        let has_reader = || {
+            let drawn = context.drawn.borrow();
+            drawn
+                .webgl_copier
+                .as_ref()
+                .map(|c| c.reader.get().is_some())
+        };
+        assert_eq!(has_reader(), Some(false), "made before there is a picture");
+        let (surface_texture, copy, size) = context.create_texture(surface).expect("a texture");
+        assert_eq!(has_reader(), Some(true));
+        assert_eq!((size.width, size.height), (4, 2));
+        assert_eq!(
+            context
+                .drawn
+                .borrow()
+                .webgl_copier
+                .as_ref()
+                .map(|copier| copier.copies.borrow().len()),
+            Some(1)
+        );
+
+        // The context of the pages is current again, with what it had bound.
+        let mut bound = [0];
+        // SAFETY: one integer.
+        #[expect(unsafe_code)]
+        unsafe {
+            gl.get_integer_v(gl::TEXTURE_BINDING_2D, &mut bound)
+        };
+        assert_eq!(bound[0] as u32, bound_before);
+        let framebuffer = gl.gen_framebuffers(1)[0];
+        gl.bind_framebuffer(gl::FRAMEBUFFER, framebuffer);
+        gl.framebuffer_texture_2d(
+            gl::FRAMEBUFFER,
+            gl::COLOR_ATTACHMENT0,
+            gl::TEXTURE_2D,
+            copy,
+            0,
+        );
+        let pixel = |x, y| gl.read_pixels(x, y, 1, 1, gl::RGBA, gl::UNSIGNED_BYTE);
+        assert_eq!(pixel(0, 0), [0, 255, 0, 255]);
+        assert_eq!(pixel(3, 1), [255, 0, 0, 255]);
+        assert_eq!(gl.get_error(), gl::NO_ERROR);
+        gl.delete_framebuffers(&[framebuffer]);
+
+        let mut surface = context
+            .destroy_texture(surface_texture)
+            .expect("the surface again");
+        assert_eq!(gl.is_texture(copy), 0);
+        webgl
+            .device
+            .borrow_mut()
+            .destroy_surface(&mut webgl.context.borrow_mut(), &mut surface)
+            .expect("destroyed");
     }
 }

@@ -28,7 +28,7 @@ tests![
 
 /// The page that is left. Its frame is of another site, and so of another script thread.
 const OLD: &str = r#"<!DOCTYPE html><body><script>
-addEventListener('pageshow', (event) => event.persisted && navigator.sendBeacon('/shown'));
+addEventListener('pageshow', () => navigator.sendBeacon('/shown'));
 const frame = document.createElement('iframe');
 frame.src = `http://127.0.0.1:${location.port}/told`;
 document.body.append(frame);
@@ -111,6 +111,8 @@ fn test_a_page_in_history_cannot_fire_beforeunload(multiprocess: bool) {
     run(&servo_test, &webview, HOLD);
     assert!(wait_for_title(&servo_test, &webview, "loaded"));
 
+    assert_eq!(taken(&servo_test, &shown), 1);
+
     // While the page is shown it may ask.
     run(&servo_test, &webview, "ask(); 'run'");
     assert_eq!(taken(&servo_test, &told), 1);
@@ -129,7 +131,7 @@ fn test_a_page_in_history_cannot_fire_beforeunload(multiprocess: bool) {
     run(&servo_test, &webview, "ask(); 'run'");
     assert_eq!(taken(&servo_test, &told), 0);
 
-    // It was still there to be asked for.
+    // Back in a frame loads the document of the older entry again (issue #832).
     run(
         &servo_test,
         &webview,

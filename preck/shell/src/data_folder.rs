@@ -72,7 +72,20 @@ impl Nothing {
 #[derive(Debug)]
 pub struct Held {
     pub folder: PathBuf,
-    _lock: File,
+    _lock: Lock,
+}
+
+/// The locked file. It is unlocked in so many words, not only closed (issue #1694): while
+/// another thread starts a program, the new process has a copy of every open file until it has
+/// become that program, and a lock that was only closed stays with the copy that long.
+#[derive(Debug)]
+struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Closing the file, which comes next, is all that is left if this fails.
+        let _ = self.0.unlock();
+    }
 }
 
 #[derive(Debug)]
@@ -131,6 +144,7 @@ fn claim(folder: &Path) -> Result<Option<Held>, Nothing> {
         Err(TryLockError::WouldBlock) => return Ok(None),
         Err(TryLockError::Error(error)) => return Err(cannot(error)),
     }
+    let lock = Lock(lock);
     // A newer program may have been here between the look and the lock.
     let marked = check_version(folder)?;
     // The engine ends the program where it cannot make or write its files: every folder that is
@@ -355,6 +369,16 @@ mod tests {
             open(&folder, None, SOON),
             Opened::Nothing(Nothing::InUse(_))
         ));
+        drop(first);
+        let _second = held(&folder);
+    }
+
+    #[test]
+    fn a_folder_is_free_although_a_copy_of_its_lock_file_is_still_open() {
+        let (_directory, folder) = folder();
+        let first = held(&folder);
+        // What a process that is being started has: the same open file, not a new one.
+        let _copy = first._lock.0.try_clone().expect("a copy");
         drop(first);
         let _second = held(&folder);
     }

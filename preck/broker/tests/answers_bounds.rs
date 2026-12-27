@@ -224,7 +224,14 @@ fn number_of(answer: &[u8]) -> u32 {
 #[test]
 fn check_f31_the_unsent_answers_are_bounded_in_bytes() {
     let _one = ipc();
-    let record = ProcessRecord::quiet("bytes");
+    // Without the room for large answers: every answer is under the queue's bound.
+    let record = ProcessRecord::quiet_with_answer_bounds(
+        "bytes",
+        AnswerBounds {
+            large_unsent_bytes: 0,
+            ..AnswerBounds::default()
+        },
+    );
     let service = service(&record, "test", true);
     let (reply, _unread) = channel::<Vec<u8>>().expect("a channel");
     let before = resident();
@@ -471,6 +478,7 @@ fn check_f31_a_stream_that_is_dropped_ends_and_has_no_hole() {
         "gap",
         AnswerBounds {
             unsent_bytes: 64 * 1024,
+            large_unsent_bytes: 0,
             ..AnswerBounds::default()
         },
     );
@@ -524,6 +532,7 @@ fn check_f31_a_stream_that_is_dropped_ends_and_never_resumes() {
         "resume",
         AnswerBounds {
             unsent_bytes: 64 * 1024,
+            large_unsent_bytes: 0,
             ..AnswerBounds::default()
         },
     );
@@ -797,9 +806,9 @@ fn check_f31_one_gate_cannot_take_all_the_senders_of_a_process() {
 /// Round 2 of the second review (A): an answer in shared memory costs its **length**, not the
 /// index that the message holds. The writer is stopped by an answer of 4 MiB into a sender that
 /// is never read, and 48 answers of 16 MiB of shared memory follow into senders that are never
-/// read either: the bound of 32 MiB lets one of them wait behind the first, and the others are
-/// dropped, **and what the first process holds does not grow with them** (it held 768 MiB while
-/// the queue said 4 MiB).
+/// read either: the bound of 32 MiB lets one of them wait behind the first, the bound of the large
+/// answers (256 MiB, #1617) fifteen more, and the others are dropped, **and what the first process
+/// holds does not grow with them** (it held 768 MiB while the queue said 4 MiB).
 #[test]
 fn check_f31_an_answer_in_shared_memory_is_counted_by_its_length() {
     let _one = ipc();
@@ -837,7 +846,7 @@ fn check_f31_an_answer_in_shared_memory_is_counted_by_its_length() {
         unsent + dropped == asks + 1 && unsent == answers.unsent()
     });
     assert!(
-        answers.dropped() >= asks - 1,
+        answers.dropped() >= asks - 16,
         "{} of {asks} answers of 16 MiB were dropped: they were counted at a few bytes each",
         answers.dropped()
     );
@@ -847,13 +856,14 @@ fn check_f31_an_answer_in_shared_memory_is_counted_by_its_length() {
         answers.unsent_bytes()
     );
     assert!(
-        answers.unsent_bytes() <= answers.bounds().unsent_bytes + size,
+        answers.unsent_bytes() <=
+            answers.bounds().unsent_bytes + answers.bounds().large_unsent_bytes,
         "{} bytes wait",
         answers.unsent_bytes()
     );
     let grown = resident().saturating_sub(before);
     assert!(
-        grown < 64 << 20,
+        grown < 352 << 20,
         "the first process holds {} MiB more for a process that reads nothing",
         grown >> 20
     );
@@ -867,7 +877,7 @@ fn check_f31_an_answer_in_shared_memory_is_counted_by_its_length() {
             )
         })
         .count();
-    assert!(closed >= asks - 1, "{closed} senders were closed");
+    assert!(closed >= asks - 16, "{closed} senders were closed");
 }
 
 /// Round 2 of the review (P2 of the Reviewer): measuring an answer must not take what it carries

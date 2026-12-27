@@ -26,6 +26,7 @@ pub mod http_loader;
 pub mod image_cache;
 pub mod local_directory_listing;
 pub mod protocols;
+mod proxy_login;
 pub mod request_interceptor;
 pub mod resource_thread;
 pub mod subresource_integrity;
@@ -35,6 +36,7 @@ mod svg_work;
 #[cfg(feature = "test-util")]
 pub mod test_util;
 mod websocket_loader;
+mod zstd_reader;
 
 /// An implementation of the [Fetch specification](https://fetch.spec.whatwg.org/)
 pub mod fetch {
@@ -47,7 +49,7 @@ pub mod fetch {
 
 /// A module for re-exports of items used in unit tests.
 pub mod test {
-    pub use crate::decoder::{BodyStreamError, DECODER_BUFFER_SIZE, map_decode_error};
+    pub use crate::decoder::{BodyStreamError, DECODER_BUFFER_SIZE, Decoder, map_decode_error};
     pub use crate::hosts::parse_hostsfile;
     pub use crate::http_loader::HttpState;
 }

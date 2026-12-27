@@ -377,7 +377,7 @@ fn three_tabs_switch_close_reopen_and_are_there_after_a_restart() {
         written.addresses(),
         [address("one"), address("two"), address("three")]
     );
-    loaded.remember_tabs(&written);
+    loaded.remember_tabs(std::slice::from_ref(&written));
 
     // Closing the shown tab shows the tab that the list names and no other, also not for a
     // moment the neighbour, which may be in a folded group (rule GR9).
@@ -408,7 +408,7 @@ fn three_tabs_switch_close_reopen_and_are_there_after_a_restart() {
     let store = again.store.expect("the profile has a folder");
     assert_eq!(
         store.last_tabs(),
-        written,
+        std::slice::from_ref(&written),
         "all three tabs and the group are there at the next start, as they were left"
     );
 
@@ -416,7 +416,7 @@ fn three_tabs_switch_close_reopen_and_are_there_after_a_restart() {
     let mut off = window::load(Some(folder.path()), None, &BTreeSet::new());
     let not_asked = change(&window::context(), &off.profile, "startup.open", "new_tab").after;
     off.keep(&not_asked);
-    off.remember_tabs(&written);
+    off.remember_tabs(&[written]);
     assert!(
         store.last_tabs().is_empty(),
         "the file of the tabs is taken away while the setting does not ask for them"

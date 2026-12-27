@@ -15,10 +15,9 @@
 //! 1. A `RootedTraceableBox` that is a field of an object in the collector is traced like any
 //!    field: its `Heap` is not a root, so a cycle through it is freed once nothing outside holds
 //!    it, and the target is freed in the same collection. (A box that did not report its
-//!    contents, or did not hand `run_finalizer` on, would leak them: Boa does not take a handle
-//!    back from an object that is swept unless the object's `Trace` does.) If the owner is
-//!    swept while what its box holds lives on for another reason, the box gives its handle back,
-//!    and that is freed once the reason is gone.
+//!    contents would make them a root for as long as the owner is there, and a cycle through it
+//!    would stay for good.) If the owner is swept while what its box holds lives on for another
+//!    reason, the box gives its handle back, and that is freed once the reason is gone.
 //! 2. The same box outside the collector is a root.
 //! 3. A raw value root on the `Heap` of an object in the collector keeps the value alive after
 //!    the object is freed, until the root is removed.

@@ -93,6 +93,12 @@ pub enum Command {
     /// Open the page of all downloads in this tab (`docs/design/ux/downloads.md`, rule DL7). The
     /// downloads button and the panel's "Show all downloads" send it too.
     OpenDownloads,
+    /// Open another window over the same profile (`docs/design/ux/windows.md`, rule WN1).
+    NewWindow,
+    /// Close this window, with its tabs (rule WN7).
+    CloseWindow,
+    /// Open a private window (rule WN9).
+    NewPrivateWindow,
 }
 
 /// A key that is not a letter or a digit.
@@ -241,6 +247,13 @@ const ZOOM_RESET_KEYS: [Shortcut; 1] = [ctrl(Key::Char('0'))];
 /// Downloads has Ctrl+J, the key that both Firefox (on Windows) and Chrome list for it
 /// (`docs/design/ux/commands.md`, note 16).
 const DOWNLOADS_KEYS: [Shortcut; 1] = [ctrl(Key::Char('j'))];
+// The keys of windows (`docs/design/ux/windows.md`, rule WN9).
+const NEW_WINDOW_KEYS: [Shortcut; 1] = [ctrl(Key::Char('n'))];
+const CLOSE_WINDOW_KEYS: [Shortcut; 1] = [ctrl_shift(Key::Char('w'))];
+/// Chrome's key and Firefox's: a person who presses the key of their old browser must not end up
+/// typing into an ordinary window.
+const NEW_PRIVATE_WINDOW_KEYS: [Shortcut; 2] =
+    [ctrl_shift(Key::Char('n')), ctrl_shift(Key::Char('p'))];
 
 /// How many tabs have a command of their own by number: the first eight (rule TB6). The last tab
 /// has one more.
@@ -248,7 +261,7 @@ pub const NUMBERED_TABS: u8 = 8;
 
 impl Command {
     /// Every command, in the order the document lists them.
-    pub const ALL: [Command; 41] = [
+    pub const ALL: [Command; 44] = [
         Command::Back,
         Command::Forward,
         Command::Reload,
@@ -290,6 +303,9 @@ impl Command {
         Command::ZoomOut,
         Command::ZoomReset,
         Command::OpenDownloads,
+        Command::NewWindow,
+        Command::CloseWindow,
+        Command::NewPrivateWindow,
     ];
 
     /// The name the code uses, which is also the name of the control that sends it.
@@ -338,6 +354,9 @@ impl Command {
             Command::ZoomOut => "zoom.out",
             Command::ZoomReset => "zoom.reset",
             Command::OpenDownloads => "downloads.open",
+            Command::NewWindow => "window.new",
+            Command::CloseWindow => "window.close",
+            Command::NewPrivateWindow => "window.new_private",
         }
     }
 
@@ -378,6 +397,9 @@ impl Command {
             Command::ZoomOut => strings::find::ZOOM_OUT,
             Command::ZoomReset => strings::find::ZOOM_RESET,
             Command::OpenDownloads => strings::OPEN_DOWNLOADS,
+            Command::NewWindow => strings::menu::NEW_WINDOW,
+            Command::CloseWindow => strings::CLOSE_WINDOW_COMMAND,
+            Command::NewPrivateWindow => strings::menu::NEW_PRIVATE_WINDOW,
         }
     }
 
@@ -425,6 +447,9 @@ impl Command {
             Command::ZoomOut => &ZOOM_OUT_KEYS,
             Command::ZoomReset => &ZOOM_RESET_KEYS,
             Command::OpenDownloads => &DOWNLOADS_KEYS,
+            Command::NewWindow => &NEW_WINDOW_KEYS,
+            Command::CloseWindow => &CLOSE_WINDOW_KEYS,
+            Command::NewPrivateWindow => &NEW_PRIVATE_WINDOW_KEYS,
         }
     }
 
@@ -475,7 +500,10 @@ impl Command {
             Command::ZoomIn |
             Command::ZoomOut |
             Command::ZoomReset => true,
-            Command::OpenDownloads => true,
+            Command::OpenDownloads |
+            Command::NewWindow |
+            Command::CloseWindow |
+            Command::NewPrivateWindow => true,
         }
     }
 

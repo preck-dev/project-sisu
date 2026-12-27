@@ -19,6 +19,7 @@ use js::context::JSContext;
 use js::realm::CurrentRealm;
 use js::rust::describe_scripted_caller;
 use log::warn;
+use net_traits::policy_container::csp_lists_by_self_origin;
 use script_bindings::str::DOMString;
 use servo_constellation_traits::{LoadData, LoadOrigin};
 use url::Url;
@@ -356,8 +357,17 @@ impl CspReporting for Option<CspList> {
             return true;
         };
 
-        let (is_base_allowed, violations) =
-            csp_list.is_base_allowed_for_document(base, self_origin);
+        let self_origins = global.policy_container().self_origins.clone();
+        let mut is_base_allowed = CheckResult::Allowed;
+        let mut violations = Vec::new();
+        for (part, self_origin) in csp_lists_by_self_origin(csp_list, &self_origins, self_origin) {
+            let (part_result, part_violations) =
+                part.is_base_allowed_for_document(base, &self_origin);
+            if part_result == CheckResult::Blocked {
+                is_base_allowed = part_result;
+            }
+            violations.extend(part_violations);
+        }
 
         global.report_csp_violations(cx, violations, None, None);
 

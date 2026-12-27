@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use script_bindings::cell::{DomRefCell, Ref};
 use script_bindings::weakref::WeakRef;
@@ -14,12 +15,14 @@ use servo_canvas_traits::webgl::{
 use crate::dom::bindings::codegen::Bindings::WebGL2RenderingContextBinding::WebGL2RenderingContextConstants as constants2;
 use crate::dom::bindings::codegen::Bindings::WebGLRenderingContextBinding::WebGLRenderingContextConstants as constants;
 use crate::dom::bindings::root::{Dom, MutNullableDom};
-use crate::dom::webgl::webglbuffer::WebGLBuffer;
+use crate::dom::webgl::webglbuffer::{DroppableWebGLBuffer, WebGLBuffer};
+use crate::dom::webgl::webglobjectsender::WebGLObjectSender;
 use crate::dom::webgl::webglrenderingcontext::{Operation, WebGLRenderingContext};
 
 #[derive(JSTraceable, MallocSizeOf)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 pub(crate) struct VertexArrayObject {
+    context: WeakRef<WebGLRenderingContext>,
     ever_bound: Cell<bool>,
     vertex_attribs: DomRefCell<Box<[VertexAttribData]>>,
     element_array_buffer: MutNullableDom<WebGLBuffer>,
@@ -30,6 +33,7 @@ impl VertexArrayObject {
     pub(crate) fn new(context: &WebGLRenderingContext, id: Option<WebGLVertexArrayId>) -> Self {
         let max_vertex_attribs = context.limits().max_vertex_attribs as usize;
         Self {
+            context: WeakRef::new(context),
             ever_bound: Default::default(),
             vertex_attribs: DomRefCell::new(vec![Default::default(); max_vertex_attribs].into()),
             element_array_buffer: Default::default(),
@@ -79,7 +83,7 @@ impl VertexArrayObject {
         self.droppable.borrow_mut().element_array_buffer = self
             .element_array_buffer
             .get()
-            .map(|buffer| WeakRef::new(&*buffer));
+            .map(|buffer| buffer.droppable());
     }
 
     pub(crate) fn get_vertex_attrib(&self, index: u32) -> Option<Ref<'_, VertexAttribData>> {
@@ -113,7 +117,7 @@ impl VertexArrayObject {
             return Err(WebGLError::InvalidValue);
         }
 
-        let Some(context) = self.droppable.borrow().context.root() else {
+        let Some(context) = self.context.root() else {
             return Err(WebGLError::ContextLost);
         };
 
@@ -165,7 +169,7 @@ impl VertexArrayObject {
         }
 
         self.droppable.borrow_mut().vertex_attribs[index as usize] = DroppableVertexAttribData {
-            buffer: buffer.as_deref().map(WeakRef::new),
+            buffer: buffer.as_deref().map(WebGLBuffer::droppable),
         };
         *data = VertexAttribData {
             enabled_as_array: data.enabled_as_array,
@@ -293,18 +297,23 @@ impl VertexAttribPointerKind {
 
 /// The part of a [`VertexArrayObject`] needed to release its resources on drop.
 ///
-/// Buffers are held weakly because they may already have been collected by the
-/// time this is dropped. `VertexArrayObject` holds the traced references that
-/// keep them alive, and must keep these fields in sync with its own.
+/// Of the buffers it holds the part that is not the collector's, because the
+/// buffers may already have been collected by the time this is dropped.
+/// `VertexArrayObject` holds the traced references that keep them alive, and
+/// must keep these fields in sync with its own.
 #[derive(JSTraceable, MallocSizeOf)]
 struct DroppableVertexArrayObject {
-    context: WeakRef<WebGLRenderingContext>,
+    #[no_trace]
+    #[ignore_malloc_size_of = "Shared by the objects of the context"]
+    sender: Rc<WebGLObjectSender>,
     #[no_trace]
     id: Option<WebGLVertexArrayId>,
     is_deleted: bool,
     /// Parallel to `VertexArrayObject::vertex_attribs`.
     vertex_attribs: Box<[DroppableVertexAttribData]>,
-    element_array_buffer: Option<WeakRef<WebGLBuffer>>,
+    #[no_trace]
+    #[ignore_malloc_size_of = "Counted in the WebGLBuffer"]
+    element_array_buffer: Option<Rc<DroppableWebGLBuffer>>,
 }
 
 impl DroppableVertexArrayObject {
@@ -314,7 +323,7 @@ impl DroppableVertexArrayObject {
         max_vertex_attribs: usize,
     ) -> Self {
         Self {
-            context: WeakRef::new(context),
+            sender: context.object_sender(),
             id,
             is_deleted: false,
             vertex_attribs: (0..max_vertex_attribs)
@@ -331,19 +340,17 @@ impl DroppableVertexArrayObject {
         }
         self.is_deleted = true;
 
-        if let Some(context) = self.context.root() {
-            context.send_with_fallibility(
-                WebGLCommand::DeleteVertexArray(self.id.unwrap()),
-                operation_fallibility,
-            );
-        }
+        self.sender.send(
+            WebGLCommand::DeleteVertexArray(self.id.unwrap()),
+            operation_fallibility,
+        );
 
         for attrib_data in &self.vertex_attribs {
-            if let Some(buffer) = attrib_data.buffer.as_ref().and_then(WeakRef::root) {
+            if let Some(buffer) = &attrib_data.buffer {
                 buffer.decrement_attached_counter(operation_fallibility);
             }
         }
-        if let Some(buffer) = self.element_array_buffer.as_ref().and_then(WeakRef::root) {
+        if let Some(buffer) = &self.element_array_buffer {
             buffer.decrement_attached_counter(operation_fallibility);
         }
     }
@@ -360,7 +367,9 @@ impl Drop for DroppableVertexArrayObject {
 /// The part of a [`VertexAttribData`] needed to release its buffer on drop.
 #[derive(Default, JSTraceable, MallocSizeOf)]
 struct DroppableVertexAttribData {
-    buffer: Option<WeakRef<WebGLBuffer>>,
+    #[no_trace]
+    #[ignore_malloc_size_of = "Counted in the WebGLBuffer"]
+    buffer: Option<Rc<DroppableWebGLBuffer>>,
 }
 
 #[derive(Clone, JSTraceable, MallocSizeOf)]

@@ -9,6 +9,7 @@
 
 use iced::widget::container;
 
+use super::places::Places;
 use super::*;
 use crate::animate::{self, Origin};
 use crate::motion;
@@ -78,17 +79,18 @@ impl Layer {
     }
 }
 
-/// `page` with what hangs over it, each in its own place. A stack keeps what a widget knows by
-/// its place, so the place is there also while nothing stands in it: what comes or goes does
-/// not make anything else start anew.
+/// `page` with what hangs over it, each in its own place. What a widget knows is kept by its
+/// place, so the place is there also while nothing stands in it: what comes or goes does not
+/// make anything else start anew. An empty place is not drawn (`places.rs`).
 pub(super) fn layered<'a, M: 'a>(
     page: Stack<'a, M>,
     mut hung: Vec<(Layer, Element<'a, M>)>,
-) -> Stack<'a, M> {
-    LAYERS.into_iter().fold(page, |page, layer| {
+) -> Element<'a, M> {
+    let places = LAYERS.map(|layer| {
         let here = hung.iter().position(|(at, _)| *at == layer);
-        page.push(here.map_or_else(|| Space::new().into(), |at| hung.swap_remove(at).1))
-    })
+        here.map(|at| hung.swap_remove(at).1)
+    });
+    Places::new(page, places).into()
 }
 
 impl App {
@@ -400,7 +402,9 @@ impl Drawn {
 mod tests {
     use std::time::{Duration, Instant};
 
+    use iced::advanced::{Layout, Renderer as _, renderer};
     use iced::widget::button;
+    use iced::{Color, Theme};
 
     use super::*;
     use crate::animate::tests::{Held, started};
@@ -416,7 +420,6 @@ mod tests {
             Stack::new().push(Space::new().width(Fill).height(Fill)),
             hung,
         )
-        .into()
     }
 
     /// When the widget in this place started, the page being under all of them.
@@ -444,6 +447,52 @@ mod tests {
             assert!(!held.picture(start + later * MS, None), "it came long ago");
             assert_eq!(start_of(&held, Layer::Menu), Some(start), "{status}");
         }
+    }
+
+    /// The areas of the layers that the software renderer is given for one picture of `element`.
+    fn layers(element: Element<'static, u32>) -> Vec<Size> {
+        let mut held = Held::new(element);
+        let node = held.layout();
+        let bounds = Rectangle::with_size(Size::new(600.0, 100.0));
+        held.renderer.reset(bounds);
+        held.element.as_widget().draw(
+            &held.tree,
+            &mut held.renderer,
+            &Theme::Light,
+            &renderer::Style {
+                text_color: Color::BLACK,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &bounds,
+        );
+        let iced_renderer::fallback::Renderer::Secondary(software) = &mut held.renderer else {
+            panic!("not the software renderer");
+        };
+        software
+            .layers()
+            .iter()
+            .map(|layer| layer.bounds.size())
+            .collect()
+    }
+
+    /// Issue #1569: the software renderer pays for each layer that has an area.
+    #[test]
+    fn an_empty_place_has_no_area_and_keeps_its_number() {
+        let with_area = |layers: &[Size]| {
+            layers
+                .iter()
+                .filter(|size| size.width > 0.0 && size.height > 0.0)
+                .count()
+        };
+        let nothing = layers(over_a_page(vec![]));
+        let open = layers(over_a_page(vec![menu()]));
+        // The window's own layer, under the page.
+        assert_eq!(with_area(&nothing), 1);
+        // The menu's place. The menu has not begun to come, so it has no layer of its own.
+        assert_eq!(with_area(&open), 2);
+        assert_eq!(open.len(), nothing.len());
+        assert_eq!(nothing.len(), 1 + LAYERS.len());
     }
 
     #[test]

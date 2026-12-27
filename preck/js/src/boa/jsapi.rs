@@ -233,7 +233,7 @@ pub enum PromiseState {
     Rejected = 2,
 }
 
-/// A symbol. Only ever used behind a pointer, which a `jsid` holds: the stand-in has no `JSVal` for one.
+/// A symbol. Only ever used behind a pointer, which a `jsid` or a `JSVal` holds.
 ///
 /// The "pointer" is whatever Boa's `JsSymbol` is made of: the address of the symbol, or, for a well-known
 /// symbol (`Symbol.iterator`), a small number that is no address. It is never read here.

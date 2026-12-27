@@ -19,6 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "support/processes.rs"]
+mod processes;
+
 use dpi::PhysicalSize;
 use preck_shell::engine::{Engine, PageButton};
 use preck_shell::pace::Screen;
@@ -172,6 +175,8 @@ fn takes_a_frame(engine: &Engine) -> bool {
 
 #[test]
 fn the_engine_keeps_to_the_windows_picture_clock() {
+    processes::as_asked();
+
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port on the loopback address");
     let port = listener.local_addr().unwrap().port();
     thread::spawn(move || serve(listener));

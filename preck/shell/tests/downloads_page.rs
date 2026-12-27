@@ -490,7 +490,7 @@ fn a_file_starts_shows_progress_stops_resumes_and_is_asked_for_again() {
     manager.press(&engine, failed.id, Action::Remove);
     assert!(row(&manager, "flaky name.txt").is_none());
     assert!(folder.path().join("flaky name.txt").is_file());
-    manager.clear();
+    manager.clear(preck_shell::window_kind::WindowKind::Ordinary);
     assert!(manager.list.is_empty());
     assert!(folder.path().join("whole.bin").is_file());
     engine.load(address("other"));

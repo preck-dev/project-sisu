@@ -9,17 +9,22 @@ use js::context::{JSContext, NoGC};
 use layout_api::ReflowPhasesRun;
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::domstring::DOMString;
+#[cfg(feature = "spidermonkey")]
+use script_bindings::reflector::DomObject;
 use script_bindings::root::DomRoot;
 use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
+use servo_config::prefs;
 use servo_constellation_traits::{ScriptToConstellationChan, ScriptToConstellationMessage};
 use time::Duration;
 use webrender_api::ExternalScrollId;
 
 use crate::dom::bindings::codegen::Bindings::ServoTestUtilsBinding::ServoTestUtilsMethods;
+use crate::dom::bindings::inheritance::Castable;
+use crate::dom::dompoint::DOMPoint;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::layoutresult::LayoutResult;
 use crate::dom::node::Node;
-use crate::dom::types::AccessibilityUpdateResult;
+use crate::dom::types::{AccessibilityUpdateResult, WorkerGlobalScope};
 use crate::navigation::state_no_sandboxing_flags;
 
 pub(crate) struct ServoTestUtils;
@@ -82,8 +87,38 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         state_no_sandboxing_flags();
     }
 
+    fn TurnOnServiceWorkersHere(_: &GlobalScope) {
+        let mut preferences = prefs::get().clone();
+        preferences.dom_serviceworker_enabled = true;
+        prefs::set(preferences);
+    }
+
     fn Panic(_: &GlobalScope) {
         panic!("explicit panic from script")
+    }
+
+    fn PanicWithAnUnfinishedObject(cx: &mut JSContext, global: &GlobalScope) {
+        let point = DOMPoint::new(cx, global, 0., 0., 0., 0.);
+        // As a `Wrap` that did not end leaves it: the JavaScript object holds the Rust object,
+        // which does not hold the JavaScript object. On Boa there is no such state.
+        #[cfg(feature = "spidermonkey")]
+        point.reflector().rootable().set(std::ptr::null_mut());
+        drop(point);
+        panic!("explicit panic with an unfinished object")
+    }
+
+    fn PanicWhenTheWorkerEnds(global: &GlobalScope) {
+        if let Some(worker) = global.downcast::<WorkerGlobalScope>() {
+            worker.panic_at_the_end();
+        }
+    }
+
+    fn PanickedRuntimes(_: &GlobalScope) -> DOMString {
+        #[cfg(feature = "spidermonkey")]
+        let (left, destroyed) = crate::engine::handle::runtimes_of_panicked_threads();
+        #[cfg(not(feature = "spidermonkey"))]
+        let (left, destroyed) = (0, 0);
+        format!("{left},{destroyed}").into()
     }
 
     fn SpeakForAnotherPage(global: &GlobalScope, times: u32) {

@@ -702,6 +702,9 @@ pub(crate) struct Document {
     status_code: Option<u16>,
     /// <https://html.spec.whatwg.org/multipage/#is-initial-about:blank>
     is_initial_about_blank: Cell<bool>,
+    /// Where the fragment of the address scrolled the page once it had loaded, if nothing had
+    /// scrolled it before.
+    scrolled_by_fragment: Cell<Option<(f32, f32)>>,
     /// Set if this is our page that says that a form has to be sent again (issue #926): since
     /// when it has been shown.
     #[no_trace]
@@ -919,7 +922,7 @@ impl Document {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#unloading-document-cleanup-steps>
-    fn unloading_cleanup_steps(&self, cx: &mut JSContext) {
+    fn unloading_cleanup_steps(&self, cx: &mut JSContext, left: bool) {
         // > https://fullscreen.spec.whatwg.org/#model
         // > "Whenever the unloading document cleanup steps run with a document, fully exit fullscreen document."
         self.overlay_handler().fully_exit_fullscreen(cx);
@@ -948,7 +951,7 @@ impl Document {
             self.timers.clear();
 
             // Ensure the constellation discards all bfcache information for this document.
-            let msg = ScriptToConstellationMessage::DiscardDocument;
+            let msg = ScriptToConstellationMessage::DiscardDocument { left };
             let _ = global_scope.script_to_constellation_chan().send(msg);
         }
 
@@ -2700,7 +2703,8 @@ impl Document {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#unload-a-document>
-    pub(crate) fn unload(&self, cx: &mut JSContext) {
+    /// `replaced`: another page has taken this one's place.
+    pub(crate) fn unload(&self, cx: &mut JSContext, replaced: bool) {
         if self.window_detached() {
             return;
         }
@@ -2738,7 +2742,7 @@ impl Document {
         // TODO: Step 8, decrease the event loop's termination nesting level by 1.
 
         // Step 18. Run any unloading document cleanup steps for oldDocument that are defined by this specification and other applicable specifications.
-        self.unloading_cleanup_steps(cx);
+        self.unloading_cleanup_steps(cx, replaced);
 
         // https://w3c.github.io/FileAPI/#lifeTime
         self.window.as_global_scope().clean_up_all_file_resources();
@@ -2889,7 +2893,12 @@ impl Document {
                 document.global().performance(cx).queue_navigation_entry();
 
                 if let Some(fragment) = document.url().fragment() {
+                    let before = window.scroll_offset(cx);
                     document.scroll_to_the_fragment(cx, fragment);
+                    if before.x == 0. && before.y == 0. {
+                        let after = window.scroll_offset(cx);
+                        document.scrolled_by_fragment.set(Some((after.x, after.y)));
+                    }
                 }
             }));
 
@@ -2911,6 +2920,10 @@ impl Document {
         if pref!(dom_webxr_sessionavailable) && self.window.is_top_level() {
             self.window.Navigator(cx).Xr(cx).dispatch_sessionavailable();
         }
+    }
+
+    pub(crate) fn scrolled_by_fragment(&self) -> Option<(f32, f32)> {
+        self.scrolled_by_fragment.get()
     }
 
     pub(crate) fn completely_loaded(&self) -> bool {
@@ -3000,10 +3013,10 @@ impl Document {
     ) {
         {
             let mut scripts = self.asap_scripts_set.borrow_mut();
-            let idx = scripts
-                .iter()
-                .position(|entry| &**entry == element)
-                .unwrap();
+            // A script that is not in the set is one that `abort` has taken out: it does not run.
+            let Some(idx) = scripts.iter().position(|entry| &**entry == element) else {
+                return;
+            };
             scripts.swap_remove(idx);
         }
         element.execute(cx, result);
@@ -3258,7 +3271,7 @@ impl Document {
 
         // Step 6. Run any unloading document cleanup steps for document that
         // are defined by this specification and other applicable specifications.
-        self.unloading_cleanup_steps(cx);
+        self.unloading_cleanup_steps(cx, false);
         self.release_wake_locks_of_destroyed_document();
 
         // Step 7. Remove any tasks whose document is document from any task queue
@@ -3495,6 +3508,9 @@ impl Document {
         self.interactive_time
             .borrow_mut()
             .set_navigation_start(navigation_start);
+        self.navigation_timing
+            .navigation_start
+            .set(Some(navigation_start));
     }
 
     pub(crate) fn get_interactive_metrics(&self) -> Ref<'_, ProgressiveWebMetrics> {
@@ -4931,6 +4947,7 @@ impl Document {
             visibility_state: Cell::new(DocumentVisibilityState::Visible),
             status_code,
             is_initial_about_blank: Cell::new(is_initial_about_blank),
+            scrolled_by_fragment: Cell::new(None),
             resubmission_notice: Default::default(),
             allow_declarative_shadow_roots: Cell::new(allow_declarative_shadow_roots),
             inherited_insecure_requests_policy: Cell::new(inherited_insecure_requests_policy),
@@ -8322,11 +8339,10 @@ impl PendingInOrderScriptVec {
 
     fn loaded(&self, element: &HTMLScriptElement, result: ScriptResult) {
         let mut scripts = self.scripts.borrow_mut();
-        let entry = scripts
-            .iter_mut()
-            .find(|entry| &*entry.element == element)
-            .unwrap();
-        entry.loaded(result);
+        // A script that is not in the list is one that `abort` has taken out: it does not run.
+        if let Some(entry) = scripts.iter_mut().find(|entry| &*entry.element == element) {
+            entry.loaded(result);
+        }
     }
 
     fn take_next_ready_to_be_executed(&self) -> Option<(DomRoot<HTMLScriptElement>, ScriptResult)> {

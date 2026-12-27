@@ -26,6 +26,8 @@ use fonts_traits::{
     SystemFontServiceProxySender,
 };
 use ipc_channel::ipc;
+#[cfg(windows)]
+use paint_api::DisplayListDataReceiver;
 #[cfg(target_os = "linux")]
 use paint_api::ImageUpdate;
 use paint_api::display_list::{
@@ -66,6 +68,9 @@ use webrender_api::{
 
 #[path = "support/descriptor_limit.rs"]
 mod descriptor_limit;
+#[cfg(windows)]
+#[path = "support/open_handles.rs"]
+mod open_handles;
 
 /// Held by each test that makes the first process hold thousands of descriptors: together they
 /// would pass the limit, and one of them counts them.
@@ -279,7 +284,7 @@ fn announce(process: &Process) -> Announced {
             webview_id: process.webview,
             display_list_descriptor: descriptor(process),
             display_list_info_receiver: info_receiver,
-            display_list_data_receiver: data_receiver,
+            display_list_data_receiver: data_receiver.into(),
         })
         .expect("sending");
     Announced { info, data }
@@ -480,7 +485,7 @@ fn announce_and_leave(process: &Process, way: &GenericCallback<PaintMessage>) {
         webview_id: process.webview,
         display_list_descriptor: descriptor(process),
         display_list_info_receiver: info_receiver,
-        display_list_data_receiver: data_receiver,
+        display_list_data_receiver: data_receiver.into(),
     })
     .expect("sending");
 }
@@ -1090,7 +1095,6 @@ fn check_18_a_list_that_is_too_deep_does_not_end_the_process() {
         process
             .api
             .send_display_list(process.webview, &info(&process, epoch), list);
-        assert!(!is_painted(&process, &painted, epoch));
     };
     // One more that counts ends the process.
     for _ in 1..MOST_REFUSALS_IN_WINDOW {
@@ -1100,9 +1104,12 @@ fn check_18_a_list_that_is_too_deep_does_not_end_the_process() {
     }
     let grace = Duration::from_secs(60);
     send(1, MOST_NESTED + 1, MOST_NESTED + 1);
+    assert!(!is_painted(&process, &painted, 1));
     assert_eq!(process.record.refused(), MOST_REFUSALS_IN_WINDOW);
     assert_eq!(process.record.why_to_end(grace), None);
     send(2, 0, 1);
+    // The process is not listened to from here on, so nothing that it sends could be waited for.
+    assert!(painted.recv_timeout(Duration::from_secs(1)).is_err());
     assert_eq!(process.record.refused(), MOST_REFUSALS_IN_WINDOW + 1);
     assert!(process.record.why_to_end(grace).is_some());
 }
@@ -1275,7 +1282,7 @@ fn painted_items(
             webview_id: process.webview,
             display_list_descriptor: descriptor,
             display_list_info_receiver: info_receiver,
-            display_list_data_receiver: data_receiver,
+            display_list_data_receiver: data_receiver.into(),
         })
         .expect("sending");
     info_sender.send(info(process, 1)).expect("sending");
@@ -1432,7 +1439,7 @@ fn check_18_a_display_list_names_only_the_images_of_its_process() {
                 webview_id: own_process.webview,
                 display_list_descriptor: descriptor,
                 display_list_info_receiver: info_receiver,
-                display_list_data_receiver: data_receiver,
+                display_list_data_receiver: data_receiver.into(),
             })
             .expect("sending");
         info_sender.send(info(&own_process, 1)).expect("sending");
@@ -1668,6 +1675,162 @@ fn figures() {
             whole[lists * 95 / 100],
         );
     }
+}
+
+/// Issue #1285: the items of a very long page's list are not copied through the channel, so
+/// sending them does not wait for the reader. They arrive as they were sent.
+#[test]
+fn the_items_of_a_long_display_list_are_sent_without_waiting_for_the_reader() {
+    in_several_processes();
+    // As much as a very long page's list has, and nothing that repeats at a block's length.
+    let items: Vec<u8> = (0..8_000_000u32).map(|n| (n % 251) as u8).collect();
+    let (sender, receiver) = generic_channel::channel().expect("a channel");
+    let (sent, when_sent) = unbounded();
+    let message = payload(&items);
+    let sending = thread::spawn(move || {
+        sender.send(message).expect("sending");
+        sent.send(()).expect("telling");
+    });
+
+    when_sent
+        .recv_timeout(AT_ONCE)
+        .expect("the send waits for the reader");
+    let received: SerializableDisplayListPayload = receiver.recv().expect("receiving");
+    assert!(received.items_data == items, "the items are not as sent");
+    sending.join().expect("the sender");
+}
+
+/// Items long enough to go in shared memory.
+#[cfg(windows)]
+fn long_items() -> SerializableDisplayListPayload {
+    payload(&vec![7; 100_000])
+}
+
+/// Poll until this program has no more than `bound` handles.
+#[cfg(windows)]
+fn handles_fall_to(bound: usize) {
+    let start = Instant::now();
+    while open_handles::count() > bound {
+        assert!(
+            start.elapsed() < LONG,
+            "{} handles, at most {bound} are allowed",
+            open_handles::count()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Issue #1285: a list for a page that has gone is not read, and leaves no shared memory behind.
+#[cfg(windows)]
+#[test]
+fn lists_for_a_page_that_has_gone_leave_no_handles_behind() {
+    let _alone = many_descriptors();
+    let (painting, _painted) = window();
+    let process = process(1, &painting);
+    let gone = PipelineId {
+        namespace_id: process.page.namespace_id,
+        index: Index::new(2).expect("an index"),
+    };
+    let url = ServoUrl::parse("http://www.own.example/").expect("an address");
+    process.record.hold_pipeline(gone, process.webview, &url);
+    process
+        .record
+        .release_pipeline_at(gone, Instant::now() - Duration::from_secs(11));
+    let lists = 500;
+    let before = open_handles::count();
+    // The lists wait behind a silent one until all of their data is written.
+    let silent = announce(&process);
+    for _ in 0..lists {
+        let announced = announce(&process);
+        announced.info.send(info_of(gone, 1)).expect("sending");
+        announced.data.send(long_items()).expect("sending");
+    }
+    assert!(open_handles::count() >= before + lists, "nothing is held");
+    drop(silent);
+    refused_within(&process.record, lists, LONG);
+    // The margin is for the tests that run beside.
+    handles_fall_to(before + lists / 2);
+}
+
+/// The data may be sent after the information has shown that the list is not wanted: the gate
+/// still takes it, so that nothing is written to a receiver that closes under it.
+#[cfg(windows)]
+#[test]
+fn the_data_of_a_list_for_a_page_that_has_gone_is_still_taken() {
+    let (painting, _painted) = window();
+    let process = process(1, &painting);
+    let announced = announce(&process);
+    let never_made = PipelineId {
+        namespace_id: process.page.namespace_id,
+        index: Index::new(77).expect("an index"),
+    };
+    announced
+        .info
+        .send(info_of(never_made, 1))
+        .expect("sending");
+    refused_within(&process.record, 1, AT_ONCE);
+    thread::sleep(Duration::from_millis(200));
+    announced
+        .data
+        .send(long_items())
+        .expect("the receiver is closed");
+}
+
+/// However a list is dropped, on the router thread too: data that has arrived is thrown away.
+#[cfg(windows)]
+#[test]
+fn a_receiver_that_is_dropped_leaves_no_handles_behind() {
+    let _alone = many_descriptors();
+    in_several_processes();
+    let lists = 500;
+    let before = open_handles::count();
+    let sent: Vec<_> = (0..lists)
+        .map(|_| {
+            let (sender, receiver) = generic_channel::channel().expect("a channel");
+            sender.send(long_items()).expect("sending");
+            (sender, DisplayListDataReceiver::from(receiver))
+        })
+        .collect();
+    assert!(open_handles::count() >= before + lists, "nothing is held");
+    drop(sent);
+    handles_fall_to(before + lists / 2);
+}
+
+/// A display list that is the last thing held against its process (check 50) is not painted,
+/// though it would pass without its text (issue #1334).
+#[test]
+fn a_display_list_that_breaks_the_rules_for_the_last_time_is_not_painted() {
+    let (painting, painted) = window();
+    let process = process(1, &painting);
+    for _ in 1..preck_broker::MOST_REFUSALS_IN_WINDOW {
+        process
+            .record
+            .refuse("test", "test", "on purpose".to_owned());
+    }
+    let list = text_list(process.page, &[(instance_key(4), 1, false)]);
+    let (payload, descriptor) = list.into_data();
+    let (info_sender, info_receiver) = generic_channel::channel().expect("a channel");
+    let (data_sender, data_receiver) = generic_channel::channel().expect("a channel");
+    raw(&process.api)
+        .send(PaintMessage::SendDisplayList {
+            webview_id: process.webview,
+            display_list_descriptor: descriptor,
+            display_list_info_receiver: info_receiver,
+            display_list_data_receiver: data_receiver.into(),
+        })
+        .expect("sending");
+    info_sender.send(info(&process, 1)).expect("sending");
+    data_sender
+        .send(SerializableDisplayListPayload {
+            items_data: payload.items_data,
+            spatial_tree: payload.spatial_tree,
+        })
+        .expect("sending");
+    assert!(painted.recv_timeout(Duration::from_secs(1)).is_err());
+    assert_eq!(
+        process.record.refused(),
+        preck_broker::MOST_REFUSALS_IN_WINDOW
+    );
 }
 
 /// A message with one picture of one pixel, in a region of its own.

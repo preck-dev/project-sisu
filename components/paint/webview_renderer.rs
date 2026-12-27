@@ -204,6 +204,27 @@ impl WebViewRenderer {
         }
     }
 
+    /// Takes up all that is a painter's own, when this `WebView` moves to another one.
+    pub(crate) fn move_to(
+        &mut self,
+        refresh_driver: Rc<BaseRefreshDriver>,
+        document: DocumentId,
+        drawing: DrawingWatch,
+        pinch_zoom_property_binding_key: PropertyBindingKey<LayoutTransform>,
+    ) {
+        self.refresh_driver = refresh_driver;
+        self.set_webrender(document, drawing);
+        self.pinch_zoom_property_binding_key = pinch_zoom_property_binding_key;
+        self.observing_scroll_glides = false;
+        self.observe_scroll_glides();
+    }
+
+    /// Takes up the document and the watch of a new WebRender.
+    pub(crate) fn set_webrender(&mut self, document: DocumentId, drawing: DrawingWatch) {
+        self.webrender_document = document;
+        self.drawing = drawing;
+    }
+
     fn hit_test(&self, webrender_api: &RenderApi, point: DevicePoint) -> Vec<PaintHitTestResult> {
         Painter::hit_test_at_point_with_api_and_document(
             webrender_api,

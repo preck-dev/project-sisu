@@ -849,13 +849,13 @@ class CommandBase(object):
             # storage SQL implementation, which is only for development and CI.
             if build_type is None or not build_type.is_prod():
                 features.append("storage-sql-conformance")
-        elif use_boa and command in ("check", "clippy", "fix", "test", "nextest", "bench", "llvm-cov"):
+        elif use_boa and command in ("build", "check", "clippy", "fix", "test", "nextest", "bench", "llvm-cov"):
             # `mach build`, `check`, `clippy` and `cargo-fix` of one package (`-p`) and `mach test-unit`, which
             # names every package, leave the engine's features alone: a package may not have them. The features
             # that the person asked for with `--features` are passed on as they are, for example
             # `./mach build -p preck-shell --features media-gstreamer` (docs/building.md). Cargo ends with
             # an error when none of the named packages has one of them.
-            if command in ("check", "clippy", "fix"):
+            if command in ("build", "check", "clippy", "fix"):
                 # With the default features still on, both engines would be on, and that is SpiderMonkey's build.
                 if "--no-default-features" not in itertools.takewhile(lambda arg: arg != "--", cargo_args):
                     name = "cargo-fix" if command == "fix" else command

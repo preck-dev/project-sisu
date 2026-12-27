@@ -235,6 +235,14 @@ mod tests {
         fn drawer(&self) -> crate::drawing::Drawer {
             crate::drawing::Drawer::Card
         }
+
+        #[cfg(windows)]
+        fn draw_shared(
+            &mut self,
+            _bounds: Rectangle,
+            _picture: std::sync::Arc<crate::shared_picture::Picture>,
+        ) {
+        }
     }
 
     impl image::Renderer for Drawn {

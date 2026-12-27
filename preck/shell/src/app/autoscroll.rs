@@ -85,7 +85,10 @@ impl App {
         if pressed {
             self.middle.model.end();
             if button == mouse::Button::Middle &&
-                settings_window::scrolls_with_middle_button(&self.loaded.profile, &self.context)
+                settings_window::scrolls_with_middle_button(
+                    &self.loaded.borrow().profile,
+                    &self.context,
+                )
             {
                 let place = self.autoscroll_place();
                 self.middle.model.press((point.x, point.y), place, id);

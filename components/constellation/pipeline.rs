@@ -15,6 +15,8 @@ use script_traits::{
 };
 use servo_base::generic_channel::SendError;
 use servo_base::id::{BrowsingContextId, HistoryStateId, PipelineId, WebViewId, WorkerId};
+#[cfg(feature = "multiprocess")]
+use servo_constellation_traits::TargetSnapshotParams;
 use servo_constellation_traits::{LoadData, ServiceWorkerManagerFactory};
 use servo_url::{ImmutableOrigin, OriginSnapshot, ServoUrl};
 
@@ -107,6 +109,11 @@ pub struct Pipeline {
     /// The child browsing contexts of this pipeline (these are iframes in the document).
     pub children: Vec<BrowsingContextId>,
 
+    /// Those of [`Self::children`] whose `<iframe>`s are in the document tree, in insertion order,
+    /// as the page's script thread said. What another page finds in this one by `length` and by
+    /// number: HTML's "document-tree child navigables".
+    pub document_tree_children: Vec<BrowsingContextId>,
+
     /// The Load Data used to create this pipeline.
     pub load_data: LoadData,
 
@@ -117,6 +124,18 @@ pub struct Pipeline {
 
     /// The active history state for this pipeline.
     pub history_state_id: Option<HistoryStateId>,
+
+    /// For a page that history loaded again: the history states that the document before
+    /// stored. This one cannot read them itself, so it is sent their data.
+    pub inherited_history_states: FxHashSet<HistoryStateId>,
+
+    /// When the document was last left, counted over all tabs: the pages that history keeps
+    /// alive are let go of in this order (issue #1170).
+    pub left_at: Option<u64>,
+
+    /// For a page that history loaded again: where the one before was scrolled to, until this
+    /// one has loaded.
+    pub scroll_to_restore: Option<(f32, f32)>,
 
     /// The sandbox flags that the constellation knows this page to be limited by: those it was
     /// made with. A window or nested frame that it makes gets no fewer (`sandbox_limits.rs`).
@@ -142,6 +161,11 @@ pub struct Pipeline {
     /// no active document, the [`Pipeline`] will never be unthrottled. Throttled pipelines do
     /// not update animations and their timers are slowed.
     has_active_document: bool,
+
+    /// What the page was made with, for the process that takes its load over after a redirect to
+    /// another site (issue #941).
+    #[cfg(feature = "multiprocess")]
+    pub(crate) target_snapshot_params: TargetSnapshotParams,
 }
 
 impl Drop for Pipeline {
@@ -160,6 +184,7 @@ impl Pipeline {
         webview_hidden: bool,
         is_in_its_tab: bool,
     ) -> Result<Self, SendError> {
+        let sandboxing_flags = new_pipeline_info.target_snapshot_params.sandboxing_flags;
         // The process holds the page before it is sent it, so that what the page says in its
         // first moments is already its own (docs/design/process-broker.md, F4).
         event_loop.hold_pipeline(
@@ -168,6 +193,7 @@ impl Pipeline {
             &new_pipeline_info.load_data.url,
             new_pipeline_info.parent_info.is_some(),
             is_in_its_tab,
+            sandboxing_flags,
         );
         let tab_page = match new_pipeline_info.parent_info {
             Some(parent) => constellation.tab_page_of(parent),
@@ -183,7 +209,8 @@ impl Pipeline {
             return Err(error);
         }
 
-        Ok(Self::new_already_spawned(
+        #[cfg_attr(not(feature = "multiprocess"), expect(unused_mut))]
+        let mut pipeline = Self::new_already_spawned(
             new_pipeline_info.new_pipeline_id,
             new_pipeline_info.browsing_context_id,
             new_pipeline_info.webview_state.id,
@@ -195,7 +222,13 @@ impl Pipeline {
             new_pipeline_info.parent_info.is_some(),
             is_in_its_tab,
             tab_page,
-        ))
+            sandboxing_flags,
+        );
+        #[cfg(feature = "multiprocess")]
+        {
+            pipeline.target_snapshot_params = new_pipeline_info.target_snapshot_params;
+        }
+        Ok(pipeline)
     }
 
     /// Creates a new `Pipeline`, after it has been spawned in its [`EventLoop`].
@@ -212,10 +245,18 @@ impl Pipeline {
         is_frame: bool,
         is_in_its_tab: bool,
         frame_of: Option<TabPage>,
+        sandboxing_flags: SandboxingFlagSet,
     ) -> Self {
         // For a page that the process made in its own iframe, the pipeline was not sent by
         // `spawn`: it is the process's from the moment the constellation knows it.
-        event_loop.hold_pipeline(id, webview_id, &load_data.url, is_frame, is_in_its_tab);
+        event_loop.hold_pipeline(
+            id,
+            webview_id,
+            &load_data.url,
+            is_frame,
+            is_in_its_tab,
+            sandboxing_flags,
+        );
         // A page at the top of a tab that was not sent by `spawn` has an address of its own.
         let tab_page = match frame_of {
             Some(tab_page) => Some(tab_page),
@@ -235,6 +276,7 @@ impl Pipeline {
             is_frame,
             tab_page,
             children: vec![],
+            document_tree_children: vec![],
             animation_state: AnimationState::NoAnimationsPresent,
             document_callbacks_active: false,
             worker_callbacks_active: FxHashSet::default(),
@@ -242,7 +284,10 @@ impl Pipeline {
             load_data,
             document_origin_details: None,
             history_state_id: None,
-            sandboxing_flags: SandboxingFlagSet::empty(),
+            inherited_history_states: Default::default(),
+            left_at: None,
+            scroll_to_restore: None,
+            sandboxing_flags,
             completely_loaded: false,
             load_finished: false,
             load_status: LoadStatus::Started,
@@ -250,6 +295,9 @@ impl Pipeline {
             focus_sequence: FocusSequenceNumber::default(),
             // Assume that every new Pipeline has an active document until told otherwise.
             has_active_document: true,
+            // A page that was not sent by `spawn` is an `about:blank`, which is not fetched.
+            #[cfg(feature = "multiprocess")]
+            target_snapshot_params: Default::default(),
         };
 
         if webview_hidden {
@@ -339,8 +387,28 @@ impl Pipeline {
         self.children.push(browsing_context_id);
     }
 
+    /// Keeps what the page's script thread says its document tree has of [`Self::children`].
+    pub fn set_document_tree_children(&mut self, sent: Vec<BrowsingContextId>) {
+        self.document_tree_children = Self::children_among(&self.children, sent);
+    }
+
+    /// Those of `sent` that are in `children`, each once, in the order of `sent`. The list is
+    /// the sender's to choose, and this runs on the thread that serves every tab: it takes
+    /// time in proportion to the two lengths, not to their product.
+    fn children_among(
+        children: &[BrowsingContextId],
+        mut sent: Vec<BrowsingContextId>,
+    ) -> Vec<BrowsingContextId> {
+        let mut not_yet_named: FxHashSet<_> = children.iter().copied().collect();
+        sent.retain(|id| not_yet_named.remove(id));
+        sent.shrink_to_fit();
+        sent
+    }
+
     /// Remove a child browsing context.
     pub fn remove_child(&mut self, browsing_context_id: BrowsingContextId) {
+        self.document_tree_children
+            .retain(|id| *id != browsing_context_id);
         match self
             .children
             .iter()
@@ -399,5 +467,34 @@ impl Pipeline {
             self.id,
             throttled,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use servo_base::id::{BrowsingContextId, PipelineNamespace, PipelineNamespaceId};
+
+    use super::Pipeline;
+
+    #[test]
+    fn a_long_list_of_document_tree_children_is_checked_at_once() {
+        PipelineNamespace::install(PipelineNamespaceId(1));
+        let children: Vec<_> = (0..100_000).map(|_| BrowsingContextId::new()).collect();
+
+        let before = Instant::now();
+        let kept = Pipeline::children_among(&children, children.clone());
+        assert!(before.elapsed() < Duration::from_secs(2));
+        assert_eq!(kept, children);
+    }
+
+    #[test]
+    fn a_document_tree_child_is_one_of_the_children_and_named_once() {
+        PipelineNamespace::install(PipelineNamespaceId(1));
+        let [first, second, unknown] = std::array::from_fn(|_| BrowsingContextId::new());
+
+        let kept = Pipeline::children_among(&[first, second], vec![second, unknown, second, first]);
+        assert_eq!(kept, [second, first]);
     }
 }

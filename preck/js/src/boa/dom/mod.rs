@@ -153,6 +153,7 @@ pub use self::inherit::{DomStruct, Inherits};
 pub use self::live::{live_objects, live_wrappers};
 pub use self::mutable::{DomOnceCell, MutDom, MutNullableDom, UnrootedDom};
 pub use self::named_properties::{WindowNamedGetter, new_named_properties_object};
+pub(crate) use self::proxy::is_legacy_platform_object;
 pub use self::reflector::{
     AssociatedMemory, AssociatedMemorySize, DomObject, HasPrototype, PAGE_WORLD,
     PrototypeInitializer, Reflector, ReflectorBase, rooted_heap_handle,
@@ -169,14 +170,18 @@ pub use self::trusted::{Trusted, destruct_trusted, sweep_trusted, trusted_entrie
 pub use self::weak::{
     DOMTracker, MutableWeakRef, WeakRef, WeakRefEntry, WeakRefVec, WeakReferenceable,
 };
-pub(crate) use self::window_proxy::outer_object;
-pub use self::window_proxy::{
-    WindowAccessCheck, check_window_access, create_window_checked_handler, is_window_proxy,
-    new_window_proxy_object, reuse_window_proxy, set_window_access_check, set_window_proxy_target,
-    window_proxy_global, window_proxy_object, window_proxy_target,
-};
 #[cfg(target_pointer_width = "64")]
-pub(crate) use self::window_proxy::{is_unreachable_window_proxy, proxied_global};
+pub(crate) use self::window_proxy::type_error as window_type_error;
+pub use self::window_proxy::{
+    CrossOriginKind, CrossOriginProperty, WindowAccessCheck, check_window_access,
+    create_window_checked_handler, is_window_proxy, new_window_proxy_object, reuse_window_proxy,
+    set_cross_origin_properties, set_window_access_check, set_window_child_hook,
+    set_window_named_child_hook, set_window_proxy_target, window_proxy_global, window_proxy_object,
+    window_proxy_target,
+};
+pub(crate) use self::window_proxy::{
+    is_unreachable_window_proxy, is_window_guarded, outer_object, proxied_global,
+};
 pub use self::world::{
     ContextAccess, install_world, set_world_document, set_world_exposure,
     set_world_interface_object, set_world_principals, set_world_prototype,

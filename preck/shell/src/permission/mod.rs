@@ -33,7 +33,7 @@ mod tests;
 pub use date::Date;
 pub use kind::{Feature, Form, Kind, Route};
 pub use question::{Open, Pressed, Question};
-pub use window::Permissions;
+pub use window::{Answers, Permissions};
 pub use world::{
     Answer, Closed, Outcome, Page, Remembered, RowFacts, RowState, Saved, Stored, TabId, TakenBack,
     World,

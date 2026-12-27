@@ -9,6 +9,7 @@ use servo_base::generic_channel::{self, GenericReceiver};
 use webgpu_traits::{WebGPU, WebGPUMsg};
 use wgpu_thread::WGPU;
 
+mod adapter_info;
 mod poll_thread;
 mod wgpu_thread;
 

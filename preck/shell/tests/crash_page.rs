@@ -23,6 +23,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[path = "support/processes.rs"]
+mod processes;
+
 use dpi::PhysicalSize;
 use preck_shell::broken::failure::Kind;
 use preck_shell::engine::{Engine, run_pages_in_content_processes};
@@ -205,6 +209,8 @@ fn text(engine: &Engine) -> String {
 #[test]
 fn a_tab_whose_content_process_ends_shows_that_it_crashed_and_the_other_goes_on() {
     run_pages_in_content_processes(Some(env!("CARGO_BIN_EXE_preck-shell").into()));
+    // Under the system's lockdown too where the run asks for it.
+    processes::as_asked();
 
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port on the loopback address");
     let port = listener.local_addr().unwrap().port();
@@ -480,11 +486,32 @@ fn a_tab_whose_content_process_ends_shows_that_it_crashed_and_the_other_goes_on(
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[test]
 fn the_option_multiprocess_starts_a_content_process() {
+    check_location_with("--multiprocess");
+}
+
+/// `preck-shell --sandbox` alone runs its pages in content processes, and on Linux they say that
+/// they are locked down. (The Windows lockdown writes no line.)
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[test]
+fn the_option_sandbox_starts_a_locked_down_content_process() {
+    let written = check_location_with("--sandbox");
+    if cfg!(target_os = "linux") {
+        assert!(
+            written.contains("preck-lockdown: content process "),
+            "no content process said that it is locked down:\n{written}"
+        );
+    }
+}
+
+/// Runs `preck-shell --check-location` with `option` and returns what it wrote to stderr, after
+/// requiring that it started a content process and ended with success.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn check_location_with(option: &str) -> String {
     // A file and not a pipe: nothing has to read it while the browser runs, and a content process
     // that outlives the browser holds nothing up.
-    let log = Path::new(env!("CARGO_TARGET_TMPDIR")).join("crash_page-multiprocess.stderr");
+    let log = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("crash_page{option}.stderr"));
     let mut shell = Command::new(env!("CARGO_BIN_EXE_preck-shell"))
-        .args(["--check-location", "--multiprocess"])
+        .args(["--check-location", option])
         .env("RUST_LOG", "servo_constellation::process_manager=debug")
         .stdout(Stdio::null())
         .stderr(File::create(&log).expect("a file for what preck-shell writes"))
@@ -519,4 +546,5 @@ fn the_option_multiprocess_starts_a_content_process() {
         "content process seen: {seen}. After {waited:?} preck-shell {state}. It wrote to \
          stderr:\n{written}"
     );
+    written.into_owned()
 }

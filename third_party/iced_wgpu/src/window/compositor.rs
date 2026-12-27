@@ -56,6 +56,75 @@ pub fn adapter_info() -> Option<wgpu::AdapterInfo> {
     ADAPTER.lock().ok()?.clone()
 }
 
+static LUID: Mutex<Option<(u32, i32)>> = Mutex::new(None);
+
+/// The LUID of the adapter of the latest device, where Direct3D 12 draws.
+pub fn adapter_luid() -> Option<(u32, i32)> {
+    *LUID.lock().ok()?
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn luid_of(device: &wgpu::Device) -> Option<(u32, i32)> {
+    // SAFETY: the raw device is only asked for its adapter's name.
+    unsafe { device.as_hal::<wgpu::hal::api::Dx12>() }.map(|device| {
+        let luid = unsafe { device.raw_device().GetAdapterLuid() };
+        (luid.LowPart, luid.HighPart)
+    })
+}
+
+#[cfg(not(windows))]
+fn luid_of(_device: &wgpu::Device) -> Option<(u32, i32)> {
+    None
+}
+
+/// The flags of the window's instance. Not the default, which in a debug build turns on
+/// Direct3D 12's debug layer, and that holds for the whole process.
+fn instance_flags() -> wgpu::InstanceFlags {
+    if cfg!(feature = "strict-assertions") {
+        wgpu::InstanceFlags::debugging()
+    } else {
+        wgpu::InstanceFlags::empty()
+    }
+}
+
+/// The LUID of the adapter that a window would take now, asked before there is a window: with
+/// the same backends and the same power preference, which Direct3D 12 needs no surface for.
+/// Without `stand_in`, `None` for an adapter that runs on the processor, which a window
+/// does not take either.
+pub fn luid_to_be_taken(stand_in: bool) -> Option<(u32, i32)> {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all()),
+        flags: instance_flags(),
+        ..Default::default()
+    });
+    futures::executor::block_on(async {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::from_env()
+                    .unwrap_or(wgpu::PowerPreference::HighPerformance),
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            })
+            .await
+            .ok()?;
+        let info = adapter.get_info();
+        if info.backend != wgpu::Backend::Dx12
+            || (!stand_in && info.device_type == wgpu::DeviceType::Cpu)
+        {
+            return None;
+        }
+        let (device, _queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults(),
+                ..Default::default()
+            })
+            .await
+            .ok()?;
+        luid_of(&device)
+    })
+}
+
 /// Takes the device away. Direct3D 12 removes it, as when its driver fails, and `wgpu` is told
 /// nothing. Elsewhere `wgpu` destroys it.
 fn take_away(device: &wgpu::Device) {
@@ -190,11 +259,7 @@ impl Compositor {
         let instance = wgpu::util::new_instance_with_webgpu_detection(
             &wgpu::InstanceDescriptor {
                 backends: settings.backends,
-                flags: if cfg!(feature = "strict-assertions") {
-                    wgpu::InstanceFlags::debugging()
-                } else {
-                    wgpu::InstanceFlags::empty()
-                },
+                flags: instance_flags(),
                 ..Default::default()
             },
         )
@@ -338,6 +403,10 @@ impl Compositor {
                             panic!("wgpu error: {error}\n");
                         }
                     }));
+
+                    if let Ok(mut latest) = LUID.lock() {
+                        *latest = luid_of(&device);
+                    }
 
                     let mut engine = Engine::new(
                         &adapter,

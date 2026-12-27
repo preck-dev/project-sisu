@@ -8,6 +8,7 @@
 
 use servo_config::opts;
 
+use crate::FIRST_PAGE_LIMIT;
 use crate::common::ServoTest;
 
 #[path = "../unopenable_link/scenario.rs"]
@@ -16,9 +17,11 @@ mod scenario;
 tests![test_links_that_a_new_tab_cannot_have_in_several_processes];
 
 fn test_links_that_a_new_tab_cannot_have_in_several_processes() {
-    scenario::links_that_a_new_tab_cannot_have(ServoTest::new_with_builder(|builder| {
+    let servo_test = ServoTest::new_with_builder(|builder| {
         let mut opts = opts::Opts::default();
         opts.multiprocess = true;
         builder.opts(opts)
-    }));
+    });
+    let deadline = FIRST_PAGE_LIMIT + std::time::Duration::from_secs(4);
+    scenario::links_that_a_new_tab_cannot_have(servo_test, deadline);
 }

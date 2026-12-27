@@ -8,16 +8,19 @@
 
 use std::ptr::NonNull;
 
+use boa_engine::value::raw_handles;
 use boa_engine::{JsError, JsNativeError, JsValue};
 
 use super::context::JSContext;
 #[cfg(target_pointer_width = "64")]
 use super::dom::outer_object;
 use super::jsval::{
-    BooleanValue, DoubleValue, Int32Value, JSVal, NullValue, ObjectValue, StringValue,
-    UndefinedValue,
+    BigIntValue, BooleanValue, DoubleValue, Int32Value, JSVal, NullValue, ObjectValue, StringValue,
+    SymbolValue, UndefinedValue,
 };
-use super::object::{object_from_raw, object_to_raw, string_from_raw, string_to_raw};
+use super::object::{
+    bigint_to_raw, object_from_raw, object_to_raw, string_from_raw, string_to_raw, symbol_to_raw,
+};
 
 /// Stores `error` as the exception that is pending on the context.
 pub(crate) fn set_pending(cx: &mut JSContext, error: JsError) {
@@ -32,12 +35,12 @@ pub(crate) fn set_pending_type_error(cx: &mut JSContext, message: &str) {
     );
 }
 
-/// The `JSVal` for a Boa value. A string or an object is a pointer (see `object.rs`) that nothing
-/// keeps alive yet: store the result in a rooting slot before anything else can allocate.
+/// The `JSVal` for a Boa value. A string, a symbol, a big integer or an object is a pointer (see
+/// `object.rs`) that nothing keeps alive yet: store the result in a rooting slot before anything else
+/// can allocate.
 ///
-/// Boa has no `JSVal` for symbols and big integers in this slice, so for those it sets a
-/// `TypeError` as the pending exception and returns `None`.
-pub(crate) fn to_jsval(cx: &mut JSContext, value: &JsValue) -> Option<JSVal> {
+/// Every value has one, so the result is always `Some`.
+pub(crate) fn to_jsval(_cx: &mut JSContext, value: &JsValue) -> Option<JSVal> {
     if value.is_undefined() {
         Some(UndefinedValue())
     } else if value.is_null() {
@@ -53,21 +56,20 @@ pub(crate) fn to_jsval(cx: &mut JSContext, value: &JsValue) -> Option<JSVal> {
         // SAFETY: the pointer stays valid until the next collection: the caller roots the result
         // before anything else can allocate.
         Some(StringValue(unsafe { &*raw }))
-    } else if let Some(o) = value.as_object() {
-        Some(ObjectValue(object_to_raw(&o)))
+    } else if let Some(symbol) = value.as_symbol() {
+        Some(SymbolValue(symbol_to_raw(symbol)))
+    } else if let Some(bigint) = value.as_bigint() {
+        Some(BigIntValue(bigint_to_raw(bigint)))
     } else {
-        set_pending_type_error(
-            cx,
-            "this slice of the stand-in has no value for symbols and big integers",
-        );
-        None
+        let object = value.as_object().expect("no other kind of value is left");
+        Some(ObjectValue(object_to_raw(&object)))
     }
 }
 
 /// The Boa value for a `JSVal`.
 ///
 /// # Safety
-/// An object or string in `value` must be alive, as on SpiderMonkey.
+/// What `value` points at must be alive, as on SpiderMonkey.
 pub(crate) unsafe fn from_jsval(value: JSVal) -> JsValue {
     if value.is_undefined() {
         JsValue::undefined()
@@ -83,6 +85,14 @@ pub(crate) unsafe fn from_jsval(value: JSVal) -> JsValue {
         let string = NonNull::new(value.to_string()).expect("a string value has a string");
         // SAFETY: the caller promises that the string is alive.
         JsValue::from(unsafe { string_from_raw(string) })
+    } else if value.is_symbol() {
+        let symbol = NonNull::new(value.to_symbol()).expect("a symbol value has a symbol");
+        // SAFETY: the caller promises that the symbol is alive.
+        JsValue::from(unsafe { raw_handles::symbol_ref_from_raw(symbol.cast()) })
+    } else if value.is_bigint() {
+        let bigint = NonNull::new(value.to_bigint()).expect("a big integer value has one");
+        // SAFETY: the caller promises that the big integer is alive.
+        JsValue::from(unsafe { raw_handles::bigint_ref_from_raw(bigint) })
     } else {
         let object = NonNull::new(value.to_object()).expect("an object value has an object");
         // SAFETY: the caller promises that the object is alive.

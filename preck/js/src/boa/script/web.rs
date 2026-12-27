@@ -25,15 +25,14 @@
 //!   the text of `Function.prototype.toString` (SpiderMonkey also puts a function expression in parentheses);
 //!   an error has its name and message and no file or line, which Boa does not record; an object of no class
 //!   of its own is `({key:value, …})` of its own enumerable data properties with string keys (SpiderMonkey
-//!   also writes accessors, as `get key() {…}`, and symbol keys; neither engine calls a getter). Symbols and
-//!   big integers have no `JSVal` in the stand-in, so they are met only as the value of a property.
+//!   also writes accessors, as `get key() {…}`, and symbol keys; neither engine calls a getter).
 //! - **`GetBuiltinClass`** says `Other` for a map iterator and a set iterator, whose types Boa keeps to itself,
 //!   and `Object` for the objects that Boa makes as ordinary ones and SpiderMonkey gives a class of their own
 //!   (`Math`, `JSON`).
 //! - **`IsArgumentsObject`** (and `ESClass::Arguments`) asks Boa's `Object.prototype.toString` for the built-in
 //!   tag, which is the one place where Boa tells an arguments object from another. So an arguments object that
-//!   has, or inherits, a `Symbol.toStringTag`, or has a proxy among its prototypes, is not recognised: reading
-//!   the tag would run script, which this function must not.
+//!   has, or inherits, a `Symbol.toStringTag`, or has a proxy, a window proxy or a `Location` among its
+//!   prototypes, is not recognised: reading the tag would run script, which this function must not.
 //! - **`JS_GetFunctionId` and `JS_GetFunctionDisplayId`** both give the function's own `name` property, which
 //!   holds the name that the standard infers (`var f = function () {}` is named `f`); SpiderMonkey's first
 //!   function gives only a name that was written in the function itself. **`JS_GetFunctionArity`** is the
@@ -115,6 +114,14 @@ fn is_arguments(ctx: &mut Context, object: &JsObject) -> bool {
     let mut link = Some(object.clone());
     while let Some(current) = link {
         if current.is::<Proxy>() || current.borrow().properties().get(&tag).is_some() {
+            return false;
+        }
+        // A window proxy, a `Location` and an object with indexed or named properties answer for their tag
+        // themselves, and a getter of the page can be there.
+        #[cfg(target_pointer_width = "64")]
+        if crate::boa::dom::is_window_guarded(&current) ||
+            crate::boa::dom::is_legacy_platform_object(&current)
+        {
             return false;
         }
         link = current.prototype();

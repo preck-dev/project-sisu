@@ -16,6 +16,9 @@ impl App {
             return Task::none();
         };
         engine.spin();
+        if engine.take_pages_on_processor() {
+            self.card_said = Some(strings::PAGES_BY_PROCESSOR);
+        }
         // What the blocker stopped, and the documents that began, for the site button's count.
         for seen in engine.take_seen() {
             // A new document ends what the engine said of the last one, for the line (NM5): on a
@@ -27,10 +30,15 @@ impl App {
                 // What was asked of the old document is gone with it (rules PQ9 and PG6).
                 self.new_document = true;
             }
-            self.blocked_days.see(&seen, blocked_days::today());
+            // A private window adds nothing to the count (rule PV2).
+            if !self.kind.is_private() {
+                self.blocked_days
+                    .borrow_mut()
+                    .see(&seen, blocked_days::today());
+            }
             self.site.see(seen);
         }
-        self.blocked_days.save_soon();
+        self.blocked_days.borrow_mut().save_soon();
         // The addresses that a page sent the tab to and that the browser cannot open (NM8): the
         // tab stayed where it was, and the line says so.
         for address in engine.take_refused() {
@@ -62,7 +70,10 @@ impl App {
             let started = Instant::now();
             let (width, height, timing) = (frame.width, frame.height, frame.timing);
             let after_the_clock = frame.after_the_clock;
-            self.frame = Some(Handle::from_rgba(width, height, frame.rgba));
+            // With no pixels the window draws the shared texture.
+            self.frame = frame
+                .rgba
+                .map(|rgba| Handle::from_rgba(width, height, rgba));
             self.frames += 1;
             let image = started.elapsed();
             self.stats.record(timing, image, width, height);
@@ -304,7 +315,7 @@ impl App {
             },
             Action::Screenshot(path) => {
                 self.screenshot_path = Some(path);
-                screenshot_task()
+                self.screenshot_task()
             },
             Action::Finish(result) => {
                 // The tree the window describes itself with must have a node for each of its
@@ -340,7 +351,7 @@ impl App {
                         EXIT_CODE.store(1, Ordering::Relaxed);
                     },
                 }
-                if passed && self.options.stats && self.frame.is_some() {
+                if passed && self.options.stats && self.frames > 0 {
                     // Time some redraws of the whole window first; the report comes after.
                     limit::step("timing redraws of the window");
                     return self.bench_round(Bench::default(), None);
@@ -372,7 +383,7 @@ impl App {
         }
         bench.started = Some(Instant::now());
         self.bench = Some(bench);
-        screenshot_task()
+        self.screenshot_task()
     }
 
     pub(super) fn page_event(&mut self, event: PageEvent) -> Task<Message> {
@@ -384,9 +395,7 @@ impl App {
                 self.apply_size();
                 if first {
                     // The window is open now, so it can be asked for its scale.
-                    return window::oldest()
-                        .and_then(window::scale_factor)
-                        .map(Message::Scale);
+                    return self.window_task(|id| window::scale_factor(id).map(Message::Scale));
                 }
             },
             PageEvent::Moved(point) => {

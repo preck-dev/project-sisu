@@ -129,12 +129,12 @@ pub fn describe(page: &Page) -> Vec<Item> {
         items.push(Item::new(1, Kind::Text, sentence));
         return items;
     }
-    let total = page.found().len();
+    let total = page.found_count();
     if total > rows.len() {
         items.push(Item::new(1, Kind::Text, words::showing(rows.len(), total)));
     }
     let mut days: Vec<(Day, Vec<&Entry>)> = Vec::new();
-    for entry in rows {
+    for entry in &rows {
         let day = page.day_of(entry);
         match days.last_mut() {
             Some((last, entries)) if *last == day => entries.push(entry),

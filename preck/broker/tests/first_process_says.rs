@@ -16,7 +16,7 @@ use http::{HeaderMap, HeaderName, HeaderValue};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{
     InsecureRequestsPolicy, Origin, RedirectMode, Referrer, RequestBuilder, RequestClient,
-    RequestMode,
+    RequestId, RequestMode,
 };
 use net_traits::response::ResponseInit;
 use net_traits::{CoreResourceMsg, FetchChannels, FetchMetadata, FetchResponseMsg, Metadata};
@@ -433,7 +433,10 @@ fn redirect(builder: RequestBuilder) -> CoreResourceMsg {
         builder,
         ResponseInit {
             url: url(OWN),
-            headers: HeaderMap::new(),
+            headers: HeaderMap::from_iter([(
+                http::header::LOCATION,
+                http::HeaderValue::from_str(url(NEXT).as_str()).expect("a header"),
+            )]),
             status_code: 302,
             referrer: None,
             location_url: Some(Ok(url(NEXT))),
@@ -739,7 +742,10 @@ fn check_46_the_first_process_writes_whether_a_navigation_is_the_persons() {
             let builder = request(&world, RequestMode::Navigate).user_activation(says);
             let passed_on = passed(&world, fetch(builder.clone())).expect("passes");
             assert_eq!(passed_on.user_activation, by_the_person);
-            let followed = passed(&world, redirect(builder)).expect("passes");
+            // A redirect is followed with a number of its own.
+            let mut next = builder;
+            next.id = RequestId::default();
+            let followed = passed(&world, redirect(next)).expect("passes");
             assert_eq!(followed.user_activation, by_the_person);
             // No other request is a navigation of the person's.
             let builder = request(&world, RequestMode::NoCors).user_activation(says);

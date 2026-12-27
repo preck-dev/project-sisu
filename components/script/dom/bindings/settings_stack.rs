@@ -30,6 +30,14 @@ pub(crate) unsafe fn trace(tracer: *mut JSTracer) {
     })
 }
 
+/// Boa: empties the stack of a thread that is at its end. An entry is pushed for the time a script runs, and a panic
+/// in the script leaves it there, with its handle to the global.
+#[cfg(not(feature = "spidermonkey"))]
+pub(crate) fn clear() {
+    // Taken out first, so that the stack is not borrowed while the handles are dropped.
+    drop(STACK.take());
+}
+
 pub(crate) fn is_execution_stack_empty() -> bool {
     STACK.with(|stack| stack.borrow().is_empty())
 }

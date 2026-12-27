@@ -15,7 +15,9 @@
 //! ([`World::set_today`], for the eight weeks), so the tables of the specification, which were
 //! worked by a throwaway model, are unit tests of it (`tests.rs`, rule PT1).
 
+use std::cell::{Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
 
 use super::date::Date;
 use super::kind::{Feature, Form, Kind, Route};
@@ -412,6 +414,31 @@ impl Tab {
     }
 }
 
+/// What was answered to sites: what every window of a profile reads and writes.
+#[derive(Clone, Debug, Default)]
+pub struct Kept(Rc<RefCell<Store>>);
+
+impl Kept {
+    /// The last private window was closed (rule PA9).
+    pub(super) fn forget_private(&self) {
+        let mut store = self.0.borrow_mut();
+        store.private_kept.clear();
+        store.dismissals.retain(|(private, _, _), _| !private);
+    }
+}
+
+#[derive(Debug, Default)]
+struct Store {
+    /// The profile: "Block" and "Always allow" of ordinary windows.
+    kept: BTreeMap<(String, Kind), Entry>,
+    taken_back: BTreeMap<(String, Kind), Date>,
+    /// Memory: what was answered in private windows (rule PA9).
+    private_kept: BTreeMap<(String, Kind), Entry>,
+    /// Memory: how often a question was closed without an answer, for private or not, host,
+    /// kind (rule PG7).
+    dismissals: BTreeMap<(bool, String, Kind), u32>,
+}
+
 /// The tabs, the answers and the clocks.
 #[derive(Debug)]
 pub struct World {
@@ -422,17 +449,10 @@ pub struct World {
     offered: Vec<Kind>,
     /// The kinds that the setting says no site may ask for (section 16).
     no_ask: BTreeSet<Kind>,
-    /// The profile: "Block" and "Always allow" of ordinary windows.
-    kept: BTreeMap<(String, Kind), Entry>,
-    taken_back: BTreeMap<(String, Kind), Date>,
-    /// Memory: what was answered in private windows (rule PA9).
-    private_kept: BTreeMap<(String, Kind), Entry>,
+    answers: Kept,
     /// Memory: "Allow this time", for a tab, a host and a kind (rule PA4), with the source that
     /// the position came from when it was given (rule LO5).
     once: BTreeMap<(TabId, String, Kind), Source>,
-    /// Memory: how often a question was closed without an answer, for private or not, host,
-    /// kind (rule PG7).
-    dismissals: BTreeMap<(bool, String, Kind), u32>,
     tabs: BTreeMap<TabId, Tab>,
     /// The place that the person chose, as the question shows it (rule LQ1): one for every tab.
     place: Option<String>,
@@ -453,17 +473,19 @@ impl World {
             weeks: TAKE_BACK_WEEKS,
             offered: offered.to_vec(),
             no_ask: BTreeSet::new(),
-            kept: BTreeMap::new(),
-            taken_back: BTreeMap::new(),
-            private_kept: BTreeMap::new(),
+            answers: Kept::default(),
             once: BTreeMap::new(),
-            dismissals: BTreeMap::new(),
             tabs: BTreeMap::new(),
             place: None,
             source: Source::Place,
             system: None,
             changed: false,
         }
+    }
+
+    /// Reads and writes these answers instead of its own.
+    pub fn share(&mut self, answers: Kept) {
+        self.answers = answers;
     }
 
     /// Where the position comes from (rule LO1), and for the system's service, which system's it
@@ -607,8 +629,12 @@ impl World {
         self.once.retain(|(tab_id, _, _), _| *tab_id != id);
         // Rule PA9: the last private window takes the private answers with it.
         if tab.page.private && !self.tabs.values().any(|other| other.page.private) {
-            self.private_kept.clear();
-            self.dismissals.retain(|(private, _, _), _| !private);
+            self.answers.0.borrow_mut().private_kept.clear();
+            self.answers
+                .0
+                .borrow_mut()
+                .dismissals
+                .retain(|(private, _, _), _| !private);
         }
     }
 
@@ -617,8 +643,8 @@ impl World {
     pub fn restart(&mut self) {
         self.tabs.clear();
         self.once.clear();
-        self.private_kept.clear();
-        self.dismissals.clear();
+        self.answers.0.borrow_mut().private_kept.clear();
+        self.answers.0.borrow_mut().dismissals.clear();
         self.now = 0;
         self.take_back();
     }
@@ -672,7 +698,7 @@ impl World {
             return;
         }
         let key = (tab.page.host.clone(), Kind::Notifications);
-        if let Some(entry) = self.kept.get_mut(&key) &&
+        if let Some(entry) = self.answers.0.borrow_mut().kept.get_mut(&key) &&
             entry.answer == Stored::Always &&
             entry.last_use != self.today
         {
@@ -707,12 +733,14 @@ impl World {
                 .is_some_and(|at| self.now.saturating_sub(at) < CLIPBOARD_GESTURE_MS)
     }
 
-    fn store(&self, private: bool) -> &BTreeMap<(String, Kind), Entry> {
-        if private {
-            &self.private_kept
-        } else {
-            &self.kept
-        }
+    fn store(&self, private: bool) -> Ref<'_, BTreeMap<(String, Kind), Entry>> {
+        Ref::map(self.answers.0.borrow(), |answers| {
+            if private {
+                &answers.private_kept
+            } else {
+                &answers.kept
+            }
+        })
     }
 
     /// What is remembered for the page of this tab and one kind (rule PA2).
@@ -885,7 +913,10 @@ impl World {
         let private = tab.page.private;
         let host = tab.page.host.clone();
         if open.iter().any(|kind| {
-            self.dismissals
+            self.answers
+                .0
+                .borrow()
+                .dismissals
                 .get(&(private, host.clone(), *kind))
                 .copied()
                 .unwrap_or(0) >=
@@ -927,9 +958,10 @@ impl World {
         let kinds = tab.open.as_deref()?;
         let host = &tab.page.host;
         let taken_back = !tab.page.private &&
-            kinds
-                .iter()
-                .any(|kind| self.taken_back.contains_key(&(host.clone(), *kind)));
+            kinds.iter().any(|kind| {
+                let answers = self.answers.0.borrow();
+                answers.taken_back.contains_key(&(host.clone(), *kind))
+            });
         Some(Question::for_source(
             kinds,
             host,
@@ -963,10 +995,11 @@ impl World {
                 Answer::Once => {
                     // An answer given now takes the place of the one that was waiting for its
                     // source, whatever that was (rule LO5).
+                    let mut answers = self.answers.0.borrow_mut();
                     let store = if private {
-                        &mut self.private_kept
+                        &mut answers.private_kept
                     } else {
-                        &mut self.kept
+                        &mut answers.kept
                     };
                     if *kind == Kind::Location &&
                         store.get(&key).is_some_and(|entry| entry.source != source)
@@ -989,17 +1022,30 @@ impl World {
                         source,
                     };
                     if private {
-                        self.private_kept.insert(key.clone(), entry);
+                        let mut answers = self.answers.0.borrow_mut();
+                        answers.private_kept.insert(key.clone(), entry);
                     } else {
-                        self.kept.insert(key.clone(), entry);
+                        let mut answers = self.answers.0.borrow_mut();
+                        answers.kept.insert(key.clone(), entry);
                         self.changed = true;
                     }
                 },
             }
-            if !private && self.taken_back.remove(&key).is_some() {
+            if !private &&
+                self.answers
+                    .0
+                    .borrow_mut()
+                    .taken_back
+                    .remove(&key)
+                    .is_some()
+            {
                 self.changed = true;
             }
-            self.dismissals.remove(&(private, host.clone(), *kind));
+            self.answers
+                .0
+                .borrow_mut()
+                .dismissals
+                .remove(&(private, host.clone(), *kind));
         }
         let tab = self.tabs.get_mut(&id)?;
         let next = World::next_question(tab);
@@ -1017,6 +1063,9 @@ impl World {
             tab.closed_here.insert(*kind);
             tab.asked.insert(*kind);
             *self
+                .answers
+                .0
+                .borrow_mut()
                 .dismissals
                 .entry((private, host.clone(), *kind))
                 .or_insert(0) += 1;
@@ -1035,15 +1084,22 @@ impl World {
         let private = tab.page.private;
         let key = (host.clone(), kind);
         if private {
-            self.private_kept.remove(&key);
-        } else if self.kept.remove(&key).is_some() {
+            self.answers.0.borrow_mut().private_kept.remove(&key);
+        } else if self.answers.0.borrow_mut().kept.remove(&key).is_some() {
             self.changed = true;
         }
         self.once.remove(&(id, host.clone(), kind));
         // The answer was given for this tab and no other, but "Remove" is for the host.
         self.once
             .retain(|(_, once_host, once_kind), _| !(once_host == &host && *once_kind == kind));
-        if !private && self.taken_back.remove(&key).is_some() {
+        if !private &&
+            self.answers
+                .0
+                .borrow_mut()
+                .taken_back
+                .remove(&key)
+                .is_some()
+        {
             self.changed = true;
         }
         for other in self.tabs.values_mut() {
@@ -1092,8 +1148,9 @@ impl World {
         }
         let host = tab.page.host.clone();
         let source = self.source;
+        let mut answers = self.answers.0.borrow_mut();
         for kind in kinds {
-            if let Some(entry) = self.kept.get_mut(&(host.clone(), *kind)) &&
+            if let Some(entry) = answers.kept.get_mut(&(host.clone(), *kind)) &&
                 entry.answer == Stored::Always &&
                 (*kind != Kind::Location || entry.source == source) &&
                 entry.last_use != self.today
@@ -1155,7 +1212,8 @@ impl World {
     pub fn take_back(&mut self) -> Vec<(String, Kind)> {
         let limit = i64::from(self.weeks) * 7;
         let today = self.today;
-        let due: Vec<(String, Kind)> = self
+        let mut answers = self.answers.0.borrow_mut();
+        let due: Vec<(String, Kind)> = answers
             .kept
             .iter()
             .filter(|(_, entry)| {
@@ -1164,8 +1222,8 @@ impl World {
             .map(|(key, _)| key.clone())
             .collect();
         for key in &due {
-            self.kept.remove(key);
-            self.taken_back.insert(key.clone(), today);
+            answers.kept.remove(key);
+            answers.taken_back.insert(key.clone(), today);
             self.changed = true;
         }
         due
@@ -1187,7 +1245,11 @@ impl World {
                 } else if tab.asked.contains(&kind) {
                     RowState::Asked
                 } else if !tab.page.private &&
-                    self.taken_back.contains_key(&(tab.page.host.clone(), kind))
+                    self.answers
+                        .0
+                        .borrow()
+                        .taken_back
+                        .contains_key(&(tab.page.host.clone(), kind))
                 {
                     RowState::TakenBack
                 } else {
@@ -1214,7 +1276,10 @@ impl World {
 
     /// What the profile keeps for ordinary windows (rule PA8), in a fixed order.
     pub fn saved(&self) -> Vec<Saved> {
-        self.kept
+        self.answers
+            .0
+            .borrow()
+            .kept
             .iter()
             .map(|((host, kind), entry)| Saved {
                 host: host.clone(),
@@ -1228,7 +1293,10 @@ impl World {
 
     /// The notes of what was taken back.
     pub fn notes(&self) -> Vec<TakenBack> {
-        self.taken_back
+        self.answers
+            .0
+            .borrow()
+            .taken_back
             .iter()
             .map(|((host, kind), day)| TakenBack {
                 host: host.clone(),
@@ -1241,7 +1309,8 @@ impl World {
     /// Takes what the profile holds, as it was when it was read, and as it is after the person
     /// removed an answer in Settings. Does not count as a change to be written.
     pub fn load(&mut self, saved: &[Saved], notes: &[TakenBack]) {
-        self.kept = saved
+        let mut answers = self.answers.0.borrow_mut();
+        answers.kept = saved
             .iter()
             .map(|line| {
                 (
@@ -1254,7 +1323,7 @@ impl World {
                 )
             })
             .collect();
-        self.taken_back = notes
+        answers.taken_back = notes
             .iter()
             .map(|note| ((note.host.clone(), note.kind), note.day))
             .collect();

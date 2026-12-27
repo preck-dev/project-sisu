@@ -557,7 +557,9 @@ fn what_is_too_long_or_not_finite_is_cut_before_it_is_sent() {
         } = content.receive()
         {
             assert_eq!(buffered, vec![(0.0, 1.0); MAX_RANGES]);
-            assert_eq!(seekable, vec![(0.0, 1.0); MAX_RANGES]);
+            // What can be sought may be without an end.
+            assert_eq!(seekable[0], (0.0, f64::INFINITY));
+            assert_eq!(seekable[1..], vec![(0.0, 1.0); MAX_RANGES - 1]);
             break;
         }
     }

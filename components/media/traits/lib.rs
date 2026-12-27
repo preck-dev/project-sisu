@@ -15,6 +15,11 @@ impl ClientContextId {
     pub fn build(a: u32, b: u32) -> ClientContextId {
         ClientContextId(a, NonZeroU32::new(b).unwrap())
     }
+
+    /// The two numbers that [`ClientContextId::build`] was given.
+    pub fn parts(&self) -> (u32, NonZeroU32) {
+        (self.0, self.1)
+    }
 }
 
 #[derive(Debug)]

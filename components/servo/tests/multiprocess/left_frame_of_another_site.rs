@@ -19,7 +19,7 @@ use servo::WebViewBuilder;
 use servo_config::opts;
 
 use crate::common::ServoTest;
-use crate::spin_for_at_most;
+use crate::{first_page_seen, page_limit, spin_for_at_most};
 
 tests![
     test_a_frame_of_another_site_is_left_in_one_process,
@@ -76,8 +76,10 @@ fn test_a_frame_of_another_site_is_left(multiprocess: bool) {
 
     let told = |beacon: &str| {
         let has_it = || beacons.lock().unwrap().iter().any(|told| told == beacon);
-        spin_for_at_most(&servo_test, Duration::from_secs(8), || !has_it());
+        let limit = page_limit(Duration::from_secs(8));
+        spin_for_at_most(&servo_test, limit, || !has_it());
         assert!(has_it(), "no {beacon}: {:?}", beacons.lock().unwrap());
+        first_page_seen();
     };
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(base.join("one").unwrap())

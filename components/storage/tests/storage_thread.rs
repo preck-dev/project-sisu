@@ -21,7 +21,10 @@ use storage_traits::client_storage::{
     ClientStorageThreadHandle, ClientStorageThreadMessage, StorageIdentifier, StorageProxyMap,
     StorageType,
 };
-use storage_traits::indexeddb::{IndexedDBThreadMsg, IndexedDBTxnMode, SyncOperation};
+use storage_traits::indexeddb::{
+    AsyncSchemaOperation, BackendError, IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath,
+    SyncOperation,
+};
 use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
 
@@ -323,5 +326,51 @@ fn test_a_transaction_asked_of_an_ended_private_session_is_refused() {
     let (sender, receiver) = generic_channel::channel().unwrap();
     GenericSend::send(&threads, WebStorageThreadMsg::Exit(sender)).unwrap();
     receiver.recv().unwrap();
+    shutdown_storage_group(&public_threads);
+}
+
+/// An index operation on a database that is gone is answered with an error, as the operations on
+/// object stores are (#1731).
+#[test]
+fn test_an_index_operation_on_a_database_that_is_gone_is_answered() {
+    let (_directory, threads, public_threads) = private_threads();
+    let (callback, errors) = idb_callback();
+    let name = || "index".to_string();
+    for operation in [
+        AsyncSchemaOperation::CreateIndex {
+            callback: callback.clone(),
+            index_name: name(),
+            key_path: KeyPath::String("key".to_string()),
+            unique: false,
+            multi_entry: false,
+        },
+        AsyncSchemaOperation::RenameIndex {
+            callback: callback.clone(),
+            index_name: name(),
+            new_name: name(),
+        },
+        AsyncSchemaOperation::DeleteIndex {
+            callback: callback.clone(),
+            index_name: name(),
+        },
+    ] {
+        GenericSend::send(
+            &threads,
+            IndexedDBThreadMsg::AsyncSchemaOperation {
+                origin: origin(),
+                database_name: "gone".to_string(),
+                store_name: "store".to_string(),
+                operation,
+                transaction_serial_number: 1,
+            },
+        )
+        .unwrap();
+        let error = errors
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("an answer");
+        assert!(matches!(error, BackendError::DbNotFound), "{error:?}");
+    }
+
+    shutdown_storage_group(&threads);
     shutdown_storage_group(&public_threads);
 }

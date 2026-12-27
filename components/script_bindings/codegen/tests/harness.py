@@ -114,6 +114,20 @@ def generate_real_set(engine: str) -> dict[str, str]:
     )
 
 
+def generate_shared_set(engine: str) -> dict[str, str]:
+    """`generate_real_set` without the files that are for Boa only (`skip-unless ENGINE_BOA`): what both engines
+    are given, for the tests that compare their outputs."""
+    webidls = os.path.join(_temporary.name, "shared-webidls")
+    if not os.path.exists(webidls):
+        os.makedirs(webidls)
+        source = os.path.join(SCRIPT_BINDINGS, "webidls")
+        for name in os.listdir(source):
+            with open(os.path.join(source, name), encoding="utf-8") as file:
+                if "// skip-unless ENGINE_BOA\n" not in file.read():
+                    shutil.copy(os.path.join(source, name), webidls)
+    return generate(engine, f"shared-{engine}", webidls, os.path.join(CODEGEN, "Bindings.conf"), all_features=True)
+
+
 def golden_files(engine: str) -> dict[str, str]:
     """The golden files of an engine, by the path of the output file that each is for."""
     base = os.path.join(GOLDEN, engine)

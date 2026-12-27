@@ -29,6 +29,7 @@ mod admit;
 mod budget;
 mod gate;
 mod gpu;
+mod handed_ports;
 mod ids;
 mod images;
 mod lifeline;
@@ -58,30 +59,32 @@ pub mod webxr;
 pub use webrender_api::ImageKey;
 
 pub use crate::admit::{
-    Admitted, AdmittedWorker, admit, admit_callback, admit_font_service, admit_hang_monitor,
-    admit_memory_profiler, admit_namespace_requests, admit_paint, admit_relay,
-    admit_resource_threads, admit_script_to_constellation, admit_service_worker_manager,
-    admit_storage_threads, admit_time_profiler, admit_with, admit_worker,
-    admit_worker_script_to_constellation, may_start_worker, worker_origin,
+    Admitted, AdmittedWorker, NamespaceAsked, admit, admit_callback, admit_font_service,
+    admit_hang_monitor, admit_memory_profiler, admit_namespace_requests, admit_paint,
+    admit_paint_relay, admit_relay, admit_resource_threads, admit_script_to_constellation,
+    admit_service_worker_manager, admit_storage_threads, admit_time_profiler, admit_with,
+    admit_worker, admit_worker_script_to_constellation, may_start_worker, worker_origin,
 };
 pub use crate::answers::{
-    AnswerBounds, Answers, ChannelAnswers, MOST_ANSWER_CHANNELS, MOST_UNSENT_BYTES,
-    MOST_UNSENT_PORT_BYTES, ProcessSender,
+    AnswerBounds, Answers, ChannelAnswers, MOST_ANSWER_CHANNELS, MOST_LARGE_UNSENT_BYTES,
+    MOST_UNSENT_BYTES, MOST_UNSENT_PORT_BYTES, ProcessSender,
 };
 pub use crate::budget::{
     DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget,
     GUARANTEED_DESCRIPTORS, HeldDescriptors, LEAST_DESCRIPTORS, MOST_PREFETCHES, MOST_WEBSOCKETS,
 };
 pub use crate::gate::{
-    TurnedAway, gate, gate_answering, gate_direct, gate_direct_notify, gate_direct_then,
+    Owed, TurnedAway, gate, gate_answering, gate_direct, gate_direct_notify, gate_direct_then,
 };
 pub use crate::gpu::{
     MOST_CANVAS_AREA, MOST_CANVAS_PIXELS, MOST_CANVAS_SIDE, MOST_CANVASES, MOST_IMAGE_KEYS,
     MOST_PENDING_REPLIES, MOST_WEBGL_AREA, MOST_WEBGL_CONTEXTS, MOST_WEBGL_PIXELS,
 };
+pub use crate::handed_ports::MOST_PASSED_ON_PORTS;
 pub use crate::lifeline::{
-    CHANNEL as LIFELINE_CHANNEL, LifelineRead, LifelineTimes, wait_within_thread_limit,
-    watch as watch_lifeline, watch_reading as watch_lifeline_reading, what_was_read,
+    CHANNEL as LIFELINE_CHANNEL, LifelineRead, LifelineTimes, read_lifeline,
+    wait_within_thread_limit, watch as watch_lifeline, watch_reading as watch_lifeline_reading,
+    what_was_read,
 };
 pub use crate::media::admit as admit_media_process;
 pub use crate::page::PageAddress;

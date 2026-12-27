@@ -25,7 +25,7 @@ use servo_config::opts;
 use url::Url;
 
 use crate::common::{ServoTest, evaluate_javascript};
-use crate::spin_for_at_most;
+use crate::{first_page_seen, page_limit, spin_for_at_most};
 
 tests![
     test_indexeddb_stored_values_in_one_process,
@@ -240,9 +240,10 @@ fn run_step(multiprocess: bool, step: &str) {
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(url)
         .build();
-    spin_for_at_most(&servo_test, Duration::from_secs(15), || {
+    spin_for_at_most(&servo_test, page_limit(Duration::from_secs(15)), || {
         webview.load_status() != LoadStatus::Complete
     });
+    first_page_seen();
 
     evaluate_javascript(&servo_test, webview.clone(), format!("run({step}); null"))
         .expect("the script runs");

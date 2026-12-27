@@ -32,6 +32,9 @@
 
 #![cfg(feature = "boa")]
 
+#[cfg(all(not(feature = "spidermonkey"), target_pointer_width = "64"))]
+mod wasm_common;
+
 /// The variable with which the parent test asks `child_checks` to run.
 const CHILD_VARIABLE: &str = "PRECK_NO_NEW_MACHINE_CODE_CHILD";
 
@@ -424,6 +427,28 @@ mod linux {
             "Wasmtime's machine-code compiler is refused under the ban",
             native.is_err(),
         );
+
+        // The same through `js::wasm`, which is what `WebAssembly` is in a page.
+        #[cfg(all(not(feature = "spidermonkey"), target_pointer_width = "64"))]
+        {
+            use super::wasm_common::{self, Builder, I32};
+            let context = &mut wasm_common::context();
+            let both = [wasm_common::get(0), wasm_common::call(0)].concat();
+            let module = Builder::default().import("f", &[I32], &[I32]).function(
+                "through",
+                &[I32],
+                &[I32],
+                &both,
+            );
+            wasm_common::declare(context, "MODULE", &module);
+            report.check(
+                "`js::wasm` compiles, instantiates and calls in both directions",
+                wasm_common::eval(
+                    context,
+                    "instantiate(MODULE, { env: { f: x => x * 2 } }).through(21)",
+                ) == "42",
+            );
+        }
 
         println!("\n{} checks, {} failed.", report.count, report.failures);
         assert_eq!(report.failures, 0, "a check of the ban failed");

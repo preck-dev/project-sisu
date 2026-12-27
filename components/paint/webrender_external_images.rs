@@ -79,6 +79,18 @@ impl WebGLExternalImages {
     }
 }
 
+/// WebRender can panic between locking a picture and unlocking it, on a lost device. The pictures
+/// that are still locked are given back with it: a window that is renewed has the same WebGL
+/// contexts, which would otherwise stay busy and keep their pictures.
+impl Drop for WebGLExternalImages {
+    fn drop(&mut self) {
+        let locked: Vec<_> = self.locked_front_buffers.keys().copied().collect();
+        for id in locked {
+            self.unlock_swap_chain(id);
+        }
+    }
+}
+
 impl WebRenderExternalImageApi for WebGLExternalImages {
     fn lock(&mut self, id: u64) -> (ExternalImageSource<'_>, Size2D<i32>) {
         let (texture_id, size) = self.lock_swap_chain(WebGLContextId(id)).unwrap_or_default();
@@ -87,5 +99,88 @@ impl WebRenderExternalImageApi for WebGLExternalImages {
 
     fn unlock(&mut self, id: u64) {
         self.unlock_swap_chain(WebGLContextId(id));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use dpi::PhysicalSize;
+    use paint_api::rendering_context::SoftwareRenderingContext;
+    use paint_api::{
+        CrossProcessPaintApi, PainterSurfmanDetails, PainterSurfmanDetailsMap,
+        WebRenderExternalImageIdManager,
+    };
+    use servo_base::generic_channel::channel;
+    use servo_base::id::{TEST_PAINTER_ID, TEST_WEBVIEW_ID};
+    use servo_canvas_traits::webgl::{GLContextAttributes, WebGLMsg, WebGLVersion};
+    use webgl::WebGLComm;
+
+    use super::*;
+
+    #[test]
+    fn a_picture_that_is_still_locked_is_given_back_with_the_images() {
+        let rendering_context: Rc<dyn RenderingContext> = Rc::new(
+            SoftwareRenderingContext::new(PhysicalSize::new(8, 8)).expect("a rendering context"),
+        );
+        let painters = PainterSurfmanDetailsMap::default();
+        painters.insert(
+            TEST_PAINTER_ID,
+            PainterSurfmanDetails {
+                connection: rendering_context.connection().expect("a connection"),
+                adapter: rendering_context.adapter().expect("an adapter"),
+            },
+        );
+        let comm = WebGLComm::new(
+            CrossProcessPaintApi::dummy(),
+            WebRenderExternalImageIdManager::default(),
+            painters,
+            |_| {},
+        );
+        let threads = comm.webgl_threads;
+        let create = || {
+            let (sender, receiver) = channel().expect("a channel");
+            threads
+                .0
+                .send(WebGLMsg::CreateContext(
+                    TEST_WEBVIEW_ID,
+                    WebGLVersion::WebGL1,
+                    Size2D::new(4, 4),
+                    GLContextAttributes {
+                        alpha: true,
+                        depth: false,
+                        stencil: false,
+                        antialias: false,
+                        premultiplied_alpha: true,
+                        preserve_drawing_buffer: false,
+                    },
+                    sender,
+                ))
+                .expect("the thread is there");
+            let created = receiver.recv().expect("the thread answers");
+            created.expect("a context").sender.context_id()
+        };
+
+        let id = create();
+        threads
+            .0
+            .send(WebGLMsg::SwapBuffers(vec![id], None, 0))
+            .expect("the thread is there");
+        // The thread has swapped once it answers what came after.
+        create();
+
+        let busy = comm.busy_webgl_context_map;
+        let mut images = WebGLExternalImages::new(
+            threads.clone(),
+            rendering_context.clone(),
+            comm.swap_chains,
+            busy.clone(),
+        );
+        assert!(images.lock_swap_chain(id).is_some(), "a picture");
+        assert_eq!(busy.read().get(&id), Some(&1));
+        drop(images);
+        assert_eq!(busy.read().get(&id), Some(&0));
+
+        threads.exit();
+        comm.join_handle.join().expect("the thread ends well");
     }
 }

@@ -46,6 +46,13 @@ pub mod rust {
 }
 /// Re-exported by `js::gc`.
 pub mod gc {
+    /// A pointer with several owners, each of which the collector counts: what an `Rc` is where what it holds
+    /// has handles of the collector (a `Heap`, a `Dom`). An `Rc` with more than one owner reports nothing (see the
+    /// module's documentation), so those handles are roots and a cycle through them is never freed. A `Shared` is
+    /// an allocation of the collector: each owner holds a `Gc` of it and reports that, and the contents are
+    /// traced once. `mozjs` has no such name: `script` writes `Rc` there.
+    pub type Shared<T> = boa_gc::Gc<T>;
+
     /// A GC-safe default for a type, if there is one. `mozjs`'s `js::gc::Initialize`, which a type that is
     /// held in a rooting slot implements (`Slottable` of `htmlslotelement.rs`). Boa's rooting slots start from
     /// a value that the caller gives, so nothing in the stand-in calls it; it is here so that the impls of

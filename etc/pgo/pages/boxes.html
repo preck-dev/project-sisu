@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html>
+<!-- Training page: the ways to place boxes (tables, flex, grid, floats, positions), under many selectors. -->
+<meta charset="utf-8">
+<title>boxes</title>
+<style>
+  :root { --gap: 8px; --line: #bbb; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px sans-serif; }
+  header { position: sticky; top: 0; display: flex; gap: var(--gap); background: #234; color: #fff; padding: 10px; }
+  header > * { flex: 1 1 auto; }
+  header > :last-child { margin-left: auto; flex: 0 0 120px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--gap); padding: var(--gap); }
+  .card { border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; min-height: 90px; position: relative; }
+  .card:nth-child(3n + 1) { background: #f6f6ff; }
+  .card:not(.plain) > h3::before { content: "* "; color: #c40; }
+  .card .foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; }
+  .card .badge { position: absolute; right: 4px; top: 4px; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border: 1px solid var(--line); padding: 2px 6px; }
+  tr:nth-child(even) td { background: #fafafa; }
+  td[data-n$="7"] { font-weight: bold; }
+  .area { display: grid; grid-template: "nav main side" auto "nav foot foot" 40px / 160px 1fr 20%; }
+  .area nav { grid-area: nav; }
+  .area main { grid-area: main; min-width: 0; }
+  .area aside { grid-area: side; }
+  .area footer { grid-area: foot; }
+  .floats div { float: left; width: 23%; margin: 1%; }
+  .floats::after { content: ""; display: block; clear: both; }
+  .inline span { display: inline-block; width: 80px; vertical-align: middle; }
+  form label { display: block; margin: 4px; }
+  input, select, button { font: inherit; }
+  @media (min-width: 700px) { .card { padding: 12px; } }
+  @media print { header { display: none; } }
+</style>
+<body>
+<script src="words.js"></script>
+<script>
+  const cards = (n) => `<section class="cards">${many(n, (i) => `<article class="card ${i % 4 ? "" : "plain"}">
+    <h3>${sentence(3)}</h3><span class="badge">${i}</span><p>${sentence(8 + i % 15)}</p>
+    <div class="foot"><a href="#">more</a><small>${i} min</small></div></article>`)}</section>`;
+  const cell = (i, j) => {
+    if (i % 9 === 0 && j === 1) return `<td colspan="2">${sentence(2)}</td>`;
+    if (i % 9 === 0 && j === 2) return "";
+    return `<td data-n="${i * j}">${j % 3 ? random(1000) : sentence(2)}</td>`;
+  };
+  const table = (rows, columns) => `<table><thead><tr>${many(columns, (i) => `<th>${words[i]}</th>`)}</tr></thead>
+    <tbody>${many(rows, (i) => `<tr>${many(columns, (j) => cell(i, j))}</tr>`)}</tbody></table>`;
+  document.write(`<header><b>name</b><nav>${many(8, (i) => `<a href="#">${words[i]}</a> `)}</nav><span>menu</span></header>
+    ${cards(150)}${table(140, 8)}
+    <div class="area"><nav><ul>${many(40, () => `<li>${sentence(2)}</li>`)}</ul></nav>
+      <main>${cards(40)}${table(40, 5)}</main><aside>${many(12, () => `<p>${sentence(12)}</p>`)}</aside>
+      <footer>${sentence(9)}</footer></div>
+    <div class="floats">${many(80, () => `<div>${sentence(12)}</div>`)}</div>
+    <div class="inline">${many(300, (i) => `<span>${words[i % 20]}</span> `)}</div>
+    <form>${many(40, (i) => `<label>${words[i % 20]} <input value="${i}"> <input type="checkbox">
+      <select><option>a<option>b</select> <button>go</button></label>`)}</form>`);
+</script>
+</html>

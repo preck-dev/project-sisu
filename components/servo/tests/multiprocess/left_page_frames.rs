@@ -20,7 +20,7 @@ use servo_config::opts;
 use url::Url;
 
 use crate::common::{ServoTest, evaluate_javascript};
-use crate::{comes_true, spin_for_at_most, wait_for_title};
+use crate::{comes_true, first_page_seen, page_limit, spin_for_at_most, wait_for_title};
 
 tests![
     test_a_frame_cannot_take_the_next_page_in_one_process,
@@ -150,7 +150,7 @@ fn wait_for_beacons(
         .flat_map(|who| told.iter().map(move |what| format!("{who}-{what}")))
         .collect();
     expected.sort();
-    spin_for_at_most(servo_test, Duration::from_secs(8), || {
+    spin_for_at_most(servo_test, page_limit(Duration::from_secs(8)), || {
         let received = beacons.lock().unwrap();
         !expected.iter().all(|beacon| received.contains(beacon))
     });
@@ -158,6 +158,7 @@ fn wait_for_beacons(
     let mut received = std::mem::take(&mut *beacons.lock().unwrap());
     received.sort();
     assert_eq!(received, expected);
+    first_page_seen();
     received
 }
 

@@ -34,7 +34,7 @@ use servo_base::Epoch;
 use servo_base::generic_channel::{GenericCallback, GenericSharedMemory, channel};
 use servo_base::id::{
     BrowsingContextId, HistoryStateId, PainterId, PipelineId, PipelineNamespace,
-    PipelineNamespaceId, WebViewId,
+    PipelineNamespaceId, ScriptEventLoopId, TEST_WEBVIEW_ID, WebViewId,
 };
 use servo_constellation_traits::{
     HistoryTraversalSource, IFrameLoadInfo, IFrameLoadInfoWithData, IFrameVisiblePart,
@@ -172,7 +172,7 @@ fn check_13_a_message_for_a_page_that_the_first_process_did_not_put_in_the_proce
             ("SetFinalUrl", M::SetFinalUrl(own())),
             ("ActivateDocument", M::ActivateDocument),
             ("TopLevelHeadParsed", M::TopLevelHeadParsed),
-            ("DiscardDocument", M::DiscardDocument),
+            ("DiscardDocument", M::DiscardDocument { left: true }),
             ("DiscardLeftPage", M::DiscardLeftPage),
             ("FireBeforeUnloadInFrames", M::FireBeforeUnloadInFrames),
             ("PostRedirectedToGet", M::PostRedirectedToGet),
@@ -452,6 +452,47 @@ fn passes(world: &World, message: M) -> bool {
 }
 
 #[test]
+fn check_14_a_log_line_or_a_crash_names_only_the_senders_own_event_loop() {
+    // `constellation::own_event_loop`, through the gate's `rule`.
+    use servo_constellation_traits::LogEntry;
+    let world = world();
+    let own = ScriptEventLoopId::new();
+    let another = ScriptEventLoopId::new();
+    world.record.set_event_loop(own);
+    let entries = || {
+        [
+            LogEntry::Panic("a".into(), "b".into()),
+            LogEntry::Error("a".into()),
+            LogEntry::Warn("a".into()),
+        ]
+    };
+    let logs = |named, entry| {
+        let message = M::LogEntry(named, None, entry);
+        constellation::rule(
+            &world.record,
+            (
+                servo_base::id::TEST_WEBVIEW_ID,
+                servo_base::id::TEST_PIPELINE_ID,
+                message,
+            ),
+        )
+        .is_some()
+    };
+
+    for entry in entries() {
+        assert!(logs(Some(own), entry), "its own event loop");
+    }
+    for entry in entries() {
+        assert!(logs(None, entry), "a thread with no number");
+    }
+    assert_eq!(world.record.refused(), 0);
+    for entry in entries() {
+        assert!(!logs(Some(another), entry), "another event loop");
+    }
+    assert_eq!(world.record.refused(), 3);
+}
+
+#[test]
 fn check_14_the_number_of_a_page_in_a_frame_is_used_once() {
     // `ProcessRecord::is_new_frame_page`, `note_frame_page`.
     let world = world();
@@ -610,7 +651,7 @@ fn closed_and_given_away(world: &World) -> ([PipelineId; 2], PipelineId) {
 /// the process. What it says for a page that was put into another process does.
 #[test]
 fn check_50_a_page_that_has_closed_does_not_end_its_process() {
-    // `constellation::check`, the first `if`; `ProcessRecord::has_gone`.
+    // `ProcessRecord::has_gone_from`; `ProcessRecord::has_gone`.
     let world = world();
     let record = &world.record;
     let (closed, given_away) = closed_and_given_away(&world);
@@ -631,7 +672,7 @@ fn check_50_a_page_that_has_closed_does_not_end_its_process() {
 /// The same for painting, which is told of a page by its pipeline or by WebRender's two numbers.
 #[test]
 fn check_50_a_page_that_has_closed_and_still_paints_does_not_end_its_process() {
-    // `paint::pipeline`, `paint::numbered_pipeline`; `ProcessRecord::has_gone_numbered`.
+    // `paint::pipeline`, `paint::numbered_pipeline`; `ProcessRecord::has_gone_numbered_from`.
     let messages: [fn(WebViewId, PipelineId) -> PaintMessage; 2] = [
         |view, page| PaintMessage::PipelineExited(view, page, PipelineExitSource::Script),
         |view, page| PaintMessage::SendInitialTransaction(view, page.into()),
@@ -689,6 +730,67 @@ fn check_50_a_closed_frame_with_a_number_of_the_process_does_not_end_it() {
     }
     for _ in 0..MOST_REFUSALS_IN_WINDOW {
         title(never_a_page);
+    }
+    assert!(record.why_to_end(Duration::from_secs(60)).is_some());
+}
+
+/// Issue #1489: what names a page that has closed is left out of the count only for the window
+/// that the page was in, which is the one that an honest process names. Another window counts,
+/// whether it was never the process's or still holds a page of it.
+#[test]
+fn check_50_a_closed_page_with_a_window_that_was_never_the_processs_counts() {
+    // `ProcessRecord::has_gone_from`, `has_gone_numbered_from`.
+    let world = world();
+    let record = &world.record;
+    let (closed, _) = closed_and_given_away(&world);
+    let title = |webview, page| (webview, page, M::TitleChanged(page, "a".into()));
+    let counts_at_both_gates = |webview, page: PipelineId| {
+        let to_painting = [
+            PaintMessage::PipelineExited(webview, page, PipelineExitSource::Script),
+            PaintMessage::SendInitialTransaction(webview, page.into()),
+        ];
+        let said = constellation::check(record, &title(webview, page)).expect_err("a closed page");
+        let mut counts = vec![said.counts];
+        for message in &to_painting {
+            counts.push(
+                paint::check(record, message)
+                    .expect_err("a closed page")
+                    .counts,
+            );
+        }
+        counts
+    };
+
+    for page in closed {
+        assert_eq!(counts_at_both_gates(world.foreign_webview, page), [true; 3]);
+        // The placeholder is no window of the process's: every worker names its own window.
+        assert_eq!(counts_at_both_gates(TEST_WEBVIEW_ID, page), [true; 3]);
+        // The page's own window.
+        assert_eq!(counts_at_both_gates(world.webview, page), [false; 3]);
+    }
+
+    // A window whose only page has closed, and which more windows have followed than the record
+    // keeps in its list of them: the page's own window is known for as long as the page is.
+    let long_ago = Instant::now() - RELEASED_GRACE * 2;
+    let window = || WebViewId::new(PainterId::from(IdNamespace(3)));
+    let (first_window, first) = (window(), pipeline(1, 1000));
+    record.hold_pipeline(first, first_window, &own());
+    record.release_pipeline_at(first, long_ago);
+    assert_eq!(counts_at_both_gates(first_window, first), [false; 3]);
+    // A window that holds another page of the process is not the one that this page was in.
+    assert!(record.holds_webview(world.webview));
+    assert_eq!(counts_at_both_gates(world.webview, first), [true; 3]);
+    for index in 1001..2100 {
+        let page = pipeline(1, index);
+        record.hold_pipeline(page, window(), &own());
+        record.release_pipeline_at(page, long_ago);
+    }
+    assert!(!record.has_held_webview(first_window));
+    assert_eq!(counts_at_both_gates(first_window, first), [false; 3]);
+
+    for _ in 0..MOST_REFUSALS_IN_WINDOW {
+        let message = title(world.foreign_webview, closed[0]);
+        assert!(constellation::rule(record, message).is_none());
     }
     assert!(record.why_to_end(Duration::from_secs(60)).is_some());
 }
@@ -1289,10 +1391,10 @@ fn check_16_only_a_navigation_that_the_constellation_named_for_the_page_is_answe
 
 #[test]
 fn check_16_an_address_that_the_network_gave_one_page_is_not_another_pages() {
-    // A page that a redirect leads to another site is that site's, for that page and no other
-    // (F17 says that the constellation does not yet move it to the other site's process).
+    // A page that a redirect leads to another address of its site is at that address, for that
+    // page and no other. (A redirect to another site is another process's page, #941.)
     let world = world();
-    let bank = url("https://shop.other.example/login");
+    let bank = url("https://login.own.example/login");
     let attacker = url("http://www.own.example/redirect.html");
     let second = pipeline(1, 2);
     world.record.hold_pipeline(second, world.webview, &own());
@@ -2368,14 +2470,14 @@ fn check_18_a_painting_message_names_only_the_pages_of_the_process() {
     assert_eq!(
         painting(
             &world,
-            PaintMessage::GenerateImageKeysForPipeline(world.webview, world.page)
+            PaintMessage::GenerateImageKeysForPipeline(world.webview, world.page, 1)
         ),
         Ok(())
     );
     assert!(
         painting(
             &world,
-            PaintMessage::GenerateImageKeysForPipeline(world.foreign_webview, world.page)
+            PaintMessage::GenerateImageKeysForPipeline(world.foreign_webview, world.page, 1)
         )
         .is_err()
     );
@@ -2487,7 +2589,7 @@ fn check_13_a_number_that_the_constellation_put_into_another_process_is_no_longe
         vec![
             ("TitleChanged", M::TitleChanged(made, "a".into())),
             ("PipelineExited", M::PipelineExited),
-            ("DiscardDocument", M::DiscardDocument),
+            ("DiscardDocument", M::DiscardDocument { left: true }),
             ("DiscardLeftPage", M::DiscardLeftPage),
             ("FireBeforeUnloadInFrames", M::FireBeforeUnloadInFrames),
             (
@@ -3160,6 +3262,32 @@ fn check_50_a_page_that_is_being_closed_makes_no_new_page() {
 }
 
 #[test]
+fn check_21_a_history_entry_names_no_state_of_another_process() {
+    // `constellation::check`: the constellation reads the state that an entry names.
+    let world = world();
+    // A number that no other test of this file makes: the states are one list for all of them.
+    let taken = HistoryStateId {
+        namespace_id: PipelineNamespaceId(OWN_NAMESPACE),
+        index: servo_base::id::Index::new(4_000_000).expect("an index"),
+    };
+    assert!(ProcessRecord::quiet("holder").claim_history_state(taken));
+    let elsewhere = HistoryStateId {
+        namespace_id: PipelineNamespaceId(OWN_NAMESPACE + 1),
+        index: servo_base::id::Index::new(4_000_001).expect("an index"),
+    };
+    for state in [taken, elsewhere] {
+        for message in [
+            M::PushHistoryState(state, own(), own()),
+            M::ReplaceHistoryState(state, own()),
+        ] {
+            assert!(says(&world, message).is_err(), "{state:?}");
+        }
+    }
+    let new = HistoryStateId::new();
+    assert_eq!(says(&world, M::PushHistoryState(new, own(), own())), Ok(()));
+}
+
+#[test]
 fn check_8_a_load_that_says_a_person_made_it_is_refused() {
     // Only the constellation says so: `constellation::load_data`.
     let world = world();
@@ -3320,6 +3448,40 @@ fn check_15_a_blank_page_is_noted_only_for_a_maker_that_the_record_knows() {
     let ghost = pipeline(OWN_NAMESPACE, 9999);
     let frame = blank_frame(&world, ghost, &own(), "about:blank", none);
     assert!(goes_to_fragment(&world, frame, "about:blank#a").is_err());
+}
+
+/// Issue #1489: the constellation says what a page is sandboxed with, and a new frame in it has
+/// that too, also when the process states nothing.
+#[test]
+fn check_15_a_new_frame_has_the_sandboxing_flags_of_the_page_around_it() {
+    // `ProcessRecord::sandboxing_of`, added in `constellation::rule`.
+    let world = world();
+    let none = SandboxingFlagSet::empty();
+    let scripts = SandboxingFlagSet::SANDBOXED_SCRIPTS_BROWSING_CONTEXT_FLAG;
+    let sandboxed_origin = SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG;
+    let frame_in_a_page_with = |index, sandboxing| {
+        let page = pipeline(1, index);
+        world
+            .record
+            .hold_page(page, world.webview, &own(), true, true, sandboxing);
+        blank_frame(&world, page, &own(), "about:blank", none)
+    };
+
+    let refused = replaces(
+        &world,
+        frame_in_a_page_with(50, scripts | sandboxed_origin),
+        &own(),
+    );
+    assert!(
+        refused.is_err(),
+        "a frame in a page with a sandboxed origin"
+    );
+    // An honest process: a sandbox that leaves the page its origin leaves the frame its own.
+    for (index, sandboxing) in [(51, none), (52, scripts)] {
+        let frame = frame_in_a_page_with(index, sandboxing);
+        assert_eq!(replaces(&world, frame, &own()), Ok(()), "{sandboxing:?}");
+    }
+    assert_eq!(world.record.refused(), 0);
 }
 
 #[test]

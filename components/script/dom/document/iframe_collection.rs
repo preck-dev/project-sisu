@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::cell::Ref;
+use std::cell::{Cell, Ref};
 use std::default::Default;
 use std::iter;
 
@@ -40,6 +40,12 @@ pub(crate) struct IFrameCollection {
     /// The same `<iframe>`s in [`Self::iframes`], but stored in insertion order for use
     /// in the `WindowProxy` subframe getter.
     iframes_in_insertion_order: DomRefCell<Vec<Dom<HTMLIFrameElement>>>,
+    /// Whether [`Self::document_tree_browsing_context_ids`] may differ from
+    /// [`Self::sent_document_tree_children`] by a new or a moved `<iframe>`.
+    document_tree_children_may_have_changed: Cell<bool>,
+    /// What the `Constellation` was last told of the document tree's child browsing contexts.
+    #[no_trace]
+    sent_document_tree_children: DomRefCell<Vec<BrowsingContextId>>,
 }
 
 impl IFrameCollection {
@@ -47,6 +53,8 @@ impl IFrameCollection {
         Self {
             iframes: Default::default(),
             iframes_in_insertion_order: Default::default(),
+            document_tree_children_may_have_changed: Default::default(),
+            sent_document_tree_children: Default::default(),
         }
     }
 
@@ -104,25 +112,50 @@ impl IFrameCollection {
             .and_then(|index| iframes.remove(index).size)
     }
 
-    /// Get the [`BrowsingContextId`] of the `<iframe>` element at the given
-    /// position in insertion order, filtering out `<iframe>`s that do not have
-    /// a browsing context.
-    pub(crate) fn at_insertion_index(&self, index: usize) -> Option<BrowsingContextId> {
-        self.iframes_in_insertion_order
-            .borrow()
-            .iter()
-            .filter_map(|iframe| iframe.browsing_context_id())
-            .nth(index)
+    /// The `<iframe>`s of the document tree, in tree order: those in shadow trees are left
+    /// out. A window's names are looked up in these.
+    pub(crate) fn document_tree_iframes(
+        &self,
+    ) -> impl Iterator<Item = DomRoot<HTMLIFrameElement>> + use<'_> {
+        self.iter()
+            .filter(|iframe| !iframe.upcast::<Node>().is_in_a_shadow_tree())
     }
 
-    /// Get a count of the iframes in this [`IframeCollection`] that have active browsing
-    /// contexts.
-    pub(crate) fn active_iframe_count(&self) -> usize {
+    /// The browsing contexts of the `<iframe>`s of the document tree, in the order in which
+    /// the `<iframe>`s were inserted: what a window's `length` and numbered members are about.
+    pub(crate) fn document_tree_browsing_context_ids(
+        &self,
+    ) -> impl Iterator<Item = BrowsingContextId> + use<> {
         self.iframes_in_insertion_order
             .borrow()
             .iter()
-            .filter(|iframe| iframe.browsing_context_id().is_some())
-            .count()
+            .filter(|iframe| !iframe.upcast::<Node>().is_in_a_shadow_tree())
+            .filter_map(|iframe| iframe.browsing_context_id())
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
+    /// Note that an `<iframe>` got a browsing context or was moved. The `Constellation` hears
+    /// of it from [`Self::send_document_tree_children`], once for all that a task does.
+    pub(crate) fn note_document_tree_children_may_have_changed(&self) {
+        self.document_tree_children_may_have_changed.set(true);
+    }
+
+    /// Tell the `Constellation` which child browsing contexts a script thread of another
+    /// site is to find in this page, if that is not what it was told before. A removed
+    /// `<iframe>` needs no word: the `Constellation` drops it itself.
+    pub(crate) fn send_document_tree_children(&self, window: &Window) {
+        if !self.document_tree_children_may_have_changed.replace(false) {
+            return;
+        }
+        let children: Vec<_> = self.document_tree_browsing_context_ids().collect();
+        if *self.sent_document_tree_children.borrow() == children {
+            return;
+        }
+        *self.sent_document_tree_children.borrow_mut() = children.clone();
+        window.send_to_constellation(ScriptToConstellationMessage::SetDocumentTreeChildren(
+            children,
+        ));
     }
 
     /// Get an iframe elment matching the provided browsing context id, if it exists.

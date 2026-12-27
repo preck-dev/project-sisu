@@ -197,7 +197,7 @@ fn a_process_whose_gates_cannot_be_made_is_not_to_be_started() {
     }
     let (painting, _port) = crossbeam_channel::unbounded();
     let (alerts, _alerted) = channel().expect("a channel");
-    let (namespaces, _asked) = channel().expect("a channel");
+    let (namespaces, _asked) = crossbeam_channel::unbounded();
     let (resources, _requests) = channel().expect("a channel");
     let (client_storage, _client) = channel().expect("a channel");
     let (indexed_db, _indexed) = channel().expect("a channel");

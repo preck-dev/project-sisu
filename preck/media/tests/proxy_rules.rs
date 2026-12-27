@@ -184,6 +184,57 @@ fn metadata() -> Metadata {
     }
 }
 
+/// A page may seek as soon as it has the metadata, before the media process has sent any
+/// range (issue #1488).
+#[test]
+fn what_can_be_sought_is_known_with_the_metadata() {
+    let media = Media::new();
+    for (duration, end) in [
+        (None, f64::INFINITY),
+        (Some(Duration::from_millis(1500)), 1.5),
+    ] {
+        let (element, player) = media.element();
+        media.send(FromMedia::Event {
+            player,
+            event: Event::MetadataUpdated(Metadata {
+                duration,
+                is_seekable: true,
+                ..metadata()
+            }),
+        });
+        element.wait_for("the metadata", |event| {
+            matches!(event, PlayerEvent::MetadataUpdated(_))
+        });
+        assert_eq!(element.player.lock().unwrap().seekable(), [0.0..end]);
+        // Or the next element is not the next message.
+        drop(element);
+        assert!(matches!(
+            media.receive(),
+            ToMedia::Destroy { player: of } if of == player
+        ));
+    }
+}
+
+/// An element asks what it can seek in as soon as it has the metadata, and a clip that is
+/// played again before the first `Buffered` message has to be sought to its start (issue #1270).
+#[test]
+fn a_seekable_clip_can_be_sought_as_soon_as_its_metadata_is_there() {
+    let media = Media::new();
+    let (element, player) = media.element();
+    media.send(FromMedia::Event {
+        player,
+        event: Event::MetadataUpdated(Metadata {
+            duration: Some(Duration::from_millis(96)),
+            is_seekable: true,
+            ..metadata()
+        }),
+    });
+    element.wait_for("the metadata", |event| {
+        matches!(event, PlayerEvent::MetadataUpdated(_))
+    });
+    assert_eq!(element.player.lock().unwrap().seekable(), [0.0..0.096]);
+}
+
 #[test]
 fn an_event_or_a_range_outside_the_limits() {
     let media = Media::new();
@@ -217,8 +268,10 @@ fn an_event_or_a_range_outside_the_limits() {
     for (buffered, seekable) in [
         (too_many.clone(), vec![]),
         (vec![], too_many),
-        (endless.clone(), vec![]),
-        (vec![], endless),
+        (endless, vec![]),
+        (vec![], vec![(0.0, f64::NEG_INFINITY)]),
+        (vec![], vec![(0.0, f64::NAN)]),
+        (vec![], vec![(f64::INFINITY, f64::INFINITY)]),
     ] {
         media.refused(|player| FromMedia::Buffered {
             player,

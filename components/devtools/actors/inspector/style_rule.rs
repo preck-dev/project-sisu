@@ -28,11 +28,30 @@ use crate::protocol::ClientRequest;
 
 const ELEMENT_STYLE_TYPE: u32 = 100;
 
+/// [`AncestorData`] as a devtools client reads it: an object with a `type`. The type itself cannot
+/// say so, since it goes between processes.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum AncestorDataMsg {
+    Layer {
+        actor_id: Option<String>,
+        value: Option<String>,
+    },
+}
+
+impl From<AncestorData> for AncestorDataMsg {
+    fn from(data: AncestorData) -> Self {
+        match data {
+            AncestorData::Layer { actor_id, value } => Self::Layer { actor_id, value },
+        }
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AppliedRule {
     actor: String,
-    ancestor_data: Vec<AncestorData>,
+    ancestor_data: Vec<AncestorDataMsg>,
     authored_text: String,
     css_text: String,
     pub declarations: Vec<AppliedDeclaration>,
@@ -214,7 +233,7 @@ impl StyleRuleActor {
             ancestor_data: self
                 .selector
                 .as_ref()
-                .map(|r| r.ancestor_data.clone())
+                .map(|r| r.ancestor_data.iter().cloned().map(Into::into).collect())
                 .unwrap_or_default(),
             authored_text: String::new(),
             css_text: String::new(), // TODO: Specify the css text
@@ -286,5 +305,22 @@ impl ActorEncode<StyleRuleActorMsg> for StyleRuleActor {
             from: self.name().into(),
             rule: self.applied(registry),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_reads_the_type_of_a_layer() {
+        let data = AncestorData::Layer {
+            actor_id: None,
+            value: Some("base".to_owned()),
+        };
+        assert_eq!(
+            serde_json::to_string(&AncestorDataMsg::from(data)).unwrap(),
+            r#"{"type":"layer","actor_id":null,"value":"base"}"#
+        );
     }
 }

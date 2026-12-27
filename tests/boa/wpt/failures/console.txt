@@ -1,0 +1,14 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The web platform tests and subtests that fail on the Boa build (issue #627). Read and written by
+# etc/ci/boa_wpt.py, which says what a line means; docs/checks.md, "Web platform tests on Boa".
+
+FAIL /console/console-count-logging.html "Console count method default parameter should work"
+FAIL /console/console-countReset-logging.html "console.countReset resets counts and logs a message for missing labels"
+FAIL /console/console-number-format-specifiers-symbol.html "Console numeric format specifiers on Symbols produce NaN"
+FAIL /console/console-timing-logging.html "Console timing methods produce observable timing log entries"
+FAIL /console/console-timing-missing-label-warnings.tentative.html "Missing-label timeLog/timeEnd produce observable warning output"

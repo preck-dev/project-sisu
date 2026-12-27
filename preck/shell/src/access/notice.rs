@@ -102,7 +102,13 @@ pub(super) fn notice_nodes(state: &State, layout: &Layout, nodes: &mut Vec<(Node
         }
         for (index, action) in screen.buttons.iter().enumerate() {
             let id = ours_button_node(index);
-            let mut node = Node::new(Role::Button);
+            // The field is told without what is in it.
+            let role = if *action == crate::notice::Action::PasswordField {
+                Role::PasswordInput
+            } else {
+                Role::Button
+            };
+            let mut node = Node::new(role);
             node.set_label(action.words());
             node.add_action(Action::Click);
             node.add_action(Action::Focus);

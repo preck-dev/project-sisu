@@ -69,8 +69,10 @@ impl CanvasPaintThread {
                     select! {
                         recv(msg_receiver) -> msg => {
                             match msg {
-                                Ok(Ok((canvas_id, command))) => {
-                                    canvas_paint_thread.process_command(command, canvas_id);
+                                Ok(Ok((canvas_id, commands))) => {
+                                    for command in commands {
+                                        canvas_paint_thread.process_command(command, canvas_id);
+                                    }
                                 },
                                 Ok(Err(e)) => {
                                     warn!("CanvasPaintThread message deserialization error: {e:?}");
@@ -334,11 +336,6 @@ impl CanvasPaintThread {
                 self.canvas(canvas_id).update_image_rendering(canvas_epoch);
             },
             CanvasCommand::PopClips(clips) => self.canvas(canvas_id).pop_clips(clips),
-            CanvasCommand::ProcessBatchMessages(messages) => {
-                for message in messages {
-                    self.process_command(message, canvas_id);
-                }
-            },
         }
     }
 
@@ -375,8 +372,6 @@ fn command_is_sound(command: &CanvasCommand) -> bool {
         CanvasCommand::FillRect(_, style, ..) |
         CanvasCommand::StrokeRect(_, style, ..) |
         CanvasCommand::StrokePath(_, style, ..) => style_is_whole(style),
-        // A batch is run command by command, and each is looked at as it is run.
-        CanvasCommand::ProcessBatchMessages(_) |
         CanvasCommand::Recreate(_) |
         CanvasCommand::Destroy |
         CanvasCommand::SetImageKey(_) |
@@ -856,13 +851,11 @@ mod tests {
                 composition(),
                 Transform2D::identity(),
             ),
-            CanvasCommand::ProcessBatchMessages(vec![
-                draw_image(short()),
-                CanvasCommand::ClearRect(
-                    Rect::new(Point2D::new(0., 0.), Size2D::new(1., 1.)),
-                    Transform2D::identity(),
-                ),
-            ]),
+            draw_image(short()),
+            CanvasCommand::ClearRect(
+                Rect::new(Point2D::new(0., 0.), Size2D::new(1., 1.)),
+                Transform2D::identity(),
+            ),
         ] {
             thread.process_command(command, id);
         }

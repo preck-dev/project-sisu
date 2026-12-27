@@ -42,7 +42,7 @@
 //! ```
 //!
 //! The process ends with `std::process::exit` as soon as the last line is written: shutting an
-//! engine down is not what is measured.
+//! engine down is not what is measured. Only on Windows `main` returns; its end says why.
 
 use std::io::Write as _;
 use std::time::Duration;
@@ -290,5 +290,9 @@ fn main() {
             step("after", expression, true);
         }
     });
-    std::process::exit(0);
+    // On Windows `exit` ends the process without the C library's handlers, and one of them writes the counts of a
+    // build with `-Cprofile-generate` (rust-lang/rust#77553). Returning runs them.
+    if !cfg!(windows) {
+        std::process::exit(0);
+    }
 }

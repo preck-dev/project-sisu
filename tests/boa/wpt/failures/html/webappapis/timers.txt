@@ -1,0 +1,10 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The web platform tests and subtests that fail on the Boa build (issue #627). Read and written by
+# etc/ci/boa_wpt.py, which says what a line means; docs/checks.md, "Web platform tests on Boa".
+
+FAIL /html/webappapis/timers/timer-nesting-not-inherited-in-microtask.html "Test that a timer scheduled during a microtask checkpoint does not inherit the timer nesting level of the task that just ran."

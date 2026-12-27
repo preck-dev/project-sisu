@@ -358,15 +358,19 @@ impl Live {
         }
         let ranges = {
             let player = self.player.lock().unwrap();
-            let pairs = |ranges: Vec<std::ops::Range<f64>>| -> TimeRanges {
+            // Only what can be sought may be without an end: the length is not known yet.
+            let pairs = |ranges: Vec<std::ops::Range<f64>>, endless: bool| -> TimeRanges {
                 ranges
                     .into_iter()
-                    .filter(|range| range.start.is_finite() && range.end.is_finite())
-                    .take(MAX_RANGES)
                     .map(|range| (range.start, range.end))
+                    .filter(|&range| rules::range_is_within_limits(range, endless))
+                    .take(MAX_RANGES)
                     .collect()
             };
-            (pairs(player.buffered()), pairs(player.seekable()))
+            (
+                pairs(player.buffered(), false),
+                pairs(player.seekable(), true),
+            )
         };
         if ranges == self.ranges {
             self.quiet = self.quiet.saturating_add(1);

@@ -23,6 +23,9 @@ pub struct PageState {
     pub loads: u64,
     /// Why the page crashed, if it did.
     pub crashed: Option<String>,
+    /// Whether that is because no content process was started: this system cannot lock one down.
+    /// Never to be read from the words of `crashed`, which a content process can write.
+    pub no_lockdown: bool,
     /// What the engine's own page for a load that failed says, while that page is on screen. The
     /// window shows a page of its own in its place (`broken/failure.rs`, section 5 of
     /// `docs/design/ux/broken-site.md`). `None` for a page that loaded.
@@ -36,6 +39,30 @@ pub struct PageState {
     pub failure_read: u64,
     /// The site's own icon, once the engine has handed one over for this page.
     pub icon: Option<crate::site_icon::SiteIcon>,
+    /// The proxy wanted a password for a load of this tab, and the window had none to give
+    /// (`docs/design/proxy.md`, rule XP9).
+    pub proxy_asks: Option<ProxyAsk>,
+}
+
+/// The question that the proxy's refusal brings up.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProxyAsk {
+    /// The address that the question came with: the proxy and the user name, no password.
+    pub proxy: url::Url,
+    /// The user name of the proxy that is set.
+    pub user: String,
+    /// A password that the person typed was refused.
+    pub refused: bool,
+}
+
+/// A password, or a part of one, which no `Debug` shows.
+#[derive(Clone, Default, Eq, PartialEq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Secret(..)")
+    }
 }
 
 /// What the window learns of a failed load from the engine's own page for it, which is all the
@@ -72,6 +99,76 @@ pub fn load_error_line(failure: &LoadFailure, wanted: bool) -> Option<String> {
             failure.reason
         )
     })
+}
+
+/// Where the proxy's question is (rule XP9). It waits for the engine's page for the load that
+/// failed, and from then on it belongs to that failure: a later failure for the same reason,
+/// as of a site's own `407` that the proxy passes on, asks nothing.
+#[cfg(feature = "window")]
+#[derive(Default)]
+pub(crate) struct ProxyQuestion {
+    waiting: Option<ProxyAsk>,
+    /// The document whose failure was read last, and the question that came with it.
+    of_failure: (u64, Option<ProxyAsk>),
+}
+
+#[cfg(feature = "window")]
+impl ProxyQuestion {
+    pub(crate) fn ask(&mut self, ask: ProxyAsk) {
+        self.waiting = Some(ask);
+    }
+
+    /// A question that no failure has taken is answered by this.
+    pub(crate) fn password_given(&mut self) {
+        self.waiting = None;
+    }
+
+    /// The failure of this document has been read. One document can be read twice.
+    pub(crate) fn failure_read(&mut self, document: u64) {
+        let asked = self.waiting.take();
+        if asked.is_some() || self.of_failure.0 != document {
+            self.of_failure = (document, asked);
+        }
+    }
+
+    pub(crate) fn of_failure(&self) -> Option<&ProxyAsk> {
+        self.of_failure.1.as_ref()
+    }
+}
+
+#[cfg(all(test, feature = "window"))]
+mod proxy_question_tests {
+    use super::*;
+
+    fn ask() -> ProxyAsk {
+        ProxyAsk {
+            proxy: url::Url::parse("http://ana@proxy.invalid/").unwrap(),
+            user: "ana".to_owned(),
+            refused: false,
+        }
+    }
+
+    #[test]
+    fn the_question_belongs_to_one_failure() {
+        let mut question = ProxyQuestion::default();
+        question.ask(ask());
+        assert_eq!(question.of_failure(), None);
+        question.failure_read(1);
+        assert_eq!(question.of_failure(), Some(&ask()));
+        question.failure_read(1);
+        assert_eq!(question.of_failure(), Some(&ask()));
+        question.failure_read(2);
+        assert_eq!(question.of_failure(), None);
+    }
+
+    #[test]
+    fn a_password_that_is_given_answers_the_waiting_question() {
+        let mut question = ProxyQuestion::default();
+        question.ask(ask());
+        question.password_given();
+        question.failure_read(1);
+        assert_eq!(question.of_failure(), None);
+    }
 }
 
 #[cfg(test)]

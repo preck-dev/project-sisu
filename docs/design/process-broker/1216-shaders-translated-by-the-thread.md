@@ -10,7 +10,7 @@ A page writes its shaders in the languages of WebGL. ANGLE translates them for t
 
 Before, the script did this in the content process and sent the translation. The WebGL thread looked at the lines with a `#` only ([#1158](1158-shader-languages.md)), so it relied on the sender for the rest.
 
-**Now the script sends the page's own source, and the thread translates it.** The driver gets nothing that ANGLE did not write in the first process. A source that is not valid in the languages of WebGL is refused, whoever sends it.
+**Now the script sends the page's own source, and the thread translates it.** The driver gets nothing that ANGLE did not write in the first process. Since [#1579](1579-bounds-for-the-translation.md) a second thread beside it translates, so that no page waits for the shader of another. A source that is not valid in the languages of WebGL is refused, whoever sends it.
 
 ## How it works
 
@@ -20,7 +20,7 @@ Before, the script did this in the content process and sent the translation. The
 * **A refused source** is not compiled. The script is not told: it sends a source only after it has found it valid.
 * **The check of the lines with a `#` is gone.** ANGLE refuses every other version and every unknown extension itself, and the text that it writes needs no check.
 * **A source has limits: for its macros and for its length** (`components/shared/canvas/shader_macros.rs`, below). They hold in the script and in the thread, because they are part of the one translation.
-* **The stack of the thread** is as large as the script's (8 MiB, not 2 MiB). ANGLE calls itself for the parts of a shader. The script translates a page's shader first, so one that is too deep fails there and not in the thread that all pages share.
+* **The stack of the thread** is 8 MiB, not 2 MiB. ANGLE calls itself for the parts of a shader. The script translates a page's shader first. With SpiderMonkey its thread has the same stack, so a shader that is too deep fails there and not in the thread that all pages share. On Boa the script's thread has 64 MiB and does not hold such a shader back; ANGLE refused or took every deep shader tried with 8 MiB (19 kinds, up to 90,000 levels).
 
 ## The limit for macros
 

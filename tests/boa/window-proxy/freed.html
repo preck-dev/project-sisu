@@ -1,0 +1,128 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>WebGL objects that script has let go are deleted (issue #1671)</title>
+<!-- The page cannot see what the graphics side holds. run.py reads in the log of the WebGL thread which commands
+     reached it, and compares them with DELETED there: change the two together.
+     Needs the preferences dom_testutils_enabled and dom_webgl2_enabled. -->
+<body>
+<script>
+const COUNT = 100;
+
+function report(name, passed) {
+    console.log(`W1671 ${passed ? "PASS" : "FAIL"} ${name}`);
+}
+
+async function collect() {
+    for (let i = 0; i < 2; i++) {
+        await TestUtils.gc();
+        // The objects are deleted after a task, not in the one that collects.
+        await new Promise(resolve => setTimeout(resolve, 20));
+    }
+}
+
+// A vertex array that points at the buffer. It is not the current one afterwards.
+function vertexArray(gl, buffer) {
+    const array = gl.createVertexArray();
+    gl.bindVertexArray(array);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    gl.bindVertexArray(null);
+    return array;
+}
+
+// One object of each kind, and two shaders.
+function objects(gl) {
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 16, 16, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+
+    const renderbuffer = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, renderbuffer);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA4, 16, 16);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+
+    const framebuffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    const program = gl.createProgram();
+    gl.attachShader(program, gl.createShader(gl.VERTEX_SHADER));
+    gl.attachShader(program, gl.createShader(gl.FRAGMENT_SHADER));
+
+    // The buffer and the vertex array are freed together, in an order that is the collector's.
+    const array = vertexArray(gl, gl.createBuffer());
+
+    return [
+        texture, renderbuffer, framebuffer, program, array, gl.createQuery(), gl.createSampler(),
+        gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), gl.createTransformFeedback(),
+    ];
+}
+
+const context = () => document.createElement("canvas").getContext("webgl2");
+
+function texturesOfOneContext() {
+    const gl = context();
+    return [gl.createTexture(), gl.createTexture()];
+}
+
+// A context that script keeps after its frame was removed. The global of such a frame has no more checkpoints, so
+// what was freed is deleted when the context makes another object.
+async function removedFrame() {
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const frameWindow = frame.contentWindow;
+    window.frameContext = frame.contentDocument.createElement("canvas").getContext("webgl2");
+    window.frameTextures = Array.from({ length: COUNT }, () => window.frameContext.createTexture());
+    frame.remove();
+    for (let i = 0; i < 500 && !frameWindow.closed; i++) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    report("the removed frame's page is gone", frameWindow.closed);
+
+    window.frameTextures = null;
+    await collect();
+    window.frameTexture = window.frameContext.createTexture();
+    // Waits for the WebGL thread, so all that was sent before is in its log. getError() would not: it asks that
+    // thread only after a draw.
+    window.frameContext.finish();
+}
+
+async function run() {
+    const gl = context();
+    report("the page has WebGL 2", gl !== null);
+
+    // Script keeps these, so they must not be deleted.
+    window.kept = [gl, objects(gl)];
+
+    window.buffers = [];
+    for (let i = 0; i < COUNT; i++) {
+        objects(gl);
+        // Deleted by script while a vertex array points at it: it goes with the vertex array, though
+        // script still has it.
+        const buffer = gl.createBuffer();
+        vertexArray(gl, buffer);
+        gl.deleteBuffer(buffer);
+        window.buffers.push(buffer);
+    }
+
+    // Two textures that outlive their context. Nothing may be sent for the one that is let go: the first process
+    // refuses a command for a context that is gone. The other one stays, and with it what the two share.
+    window.outlive = texturesOfOneContext();
+    await collect();
+    window.outlive.pop();
+    await collect();
+
+    await removedFrame();
+
+    report("no error", gl.getError() === gl.NO_ERROR);
+}
+
+run().catch(error => report(String(error), false)).then(() => console.log("W1671 DONE"));
+</script>

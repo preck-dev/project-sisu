@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use preck_shell::cli::{self, Command, Options};
 use preck_shell::data_folder::{self, Held, Nothing, Opened};
-use preck_shell::{address, content_process, drawing, first_run, licences, limit};
+use preck_shell::{address, card_list, content_process, drawing, first_run, licences, limit};
 
 /// The folder of this run, or why there is none. Looking writes nothing.
 fn folder_of(options: &Options) -> Result<PathBuf, Nothing> {
@@ -47,6 +47,8 @@ fn first_run_is_due(options: &Options) -> bool {
 /// it has ended with a mode, this program writes nothing, starts no engine and sends nothing
 /// (rule FR2).
 fn show_first_run() -> std::io::Result<std::process::ExitStatus> {
+    // A screen that is open already is another program's, and this start asks it to the front.
+    preck_shell::first_run_window::allow_the_next_window_to_the_front();
     std::process::Command::new(std::env::current_exe()?)
         .args(std::env::args_os().skip(1))
         .arg(first_run::SCREEN_OPTION)
@@ -59,8 +61,7 @@ fn show_first_run() -> std::io::Result<std::process::ExitStatus> {
 fn take_folder(options: &mut Options) -> Option<Option<Held>> {
     let opened = match folder_of(options) {
         Ok(folder) => {
-            // A run that ends by itself, and a page that belongs to this start, stay here.
-            let own = options.has_time_limit() || options.licences || options.welcome;
+            let own = options.stays_here();
             // A path is read from this program's working directory, so the first window is
             // given the whole address. What is no address is given as typed, to be refused.
             let typed = options.address.clone().unwrap_or_default();
@@ -98,6 +99,13 @@ fn main() -> ExitCode {
 }
 
 fn run() -> ExitCode {
+    // For every process of the browser: pages can run in this one and in those it starts.
+    #[cfg(all(feature = "window", feature = "media-gstreamer", target_os = "linux"))]
+    // SAFETY: this is the start of the process, before anything makes a thread.
+    unsafe {
+        servo::choose_playback_pipeline()
+    };
+
     // Before anything else: a program that was started to run pages for another one opens no
     // window and no profile, and reads no other argument (`content_process.rs`).
     if let Some(code) = content_process::run_if_asked() {
@@ -140,7 +148,8 @@ fn run() -> ExitCode {
         match show_first_run() {
             Ok(status) => match status.code().and_then(first_run::mode_of_exit) {
                 Some(mode) => finished = Some(mode),
-                // The person quit: an address that was given is dropped (rule FN10).
+                // The person quit: an address that was given is dropped (rule FN10). Or the
+                // screen is another start's, which was asked to the front (rule FR12).
                 None if status.success() => return ExitCode::SUCCESS,
                 None => {
                     eprintln!("preck-shell: the first-run screen ended with {status}");
@@ -158,15 +167,52 @@ fn run() -> ExitCode {
     // SAFETY: the program has started no thread yet.
     unsafe { drawing::choose(options.software) };
 
-    // What the engine draws with: before the first display is initialised, which on Linux is
-    // when that is settled.
-    let on_the_card =
-        drawing::pages_on_the_card(options.card_for_pages, drawing::card_starts, || {
+    // What the engine draws the pages with: before the first display is initialised, which on
+    // Linux is when that is settled.
+    let fast = drawing::fast_card_preferred();
+    let system = card_list::System::this();
+    let way = drawing::pages_on_the_card(
+        || {
+            let needed = card_list::needs_asking(
+                card_list::TRIED,
+                system,
+                options.software,
+                options.card_for_pages,
+                options.check_smooth,
+                drawing::PROBE_FIRST,
+            );
+            let asked = if needed {
+                // The driver that is asked is that of the adapter that the pages would take.
+                drawing::draw_pages_beside_the_window();
+                drawing::ask_driver(fast)
+            } else {
+                card_list::Asked::Not
+            };
+            let way = card_list::decide(
+                card_list::TRIED,
+                system,
+                options.software,
+                options.card_for_pages,
+                &asked,
+            );
+            eprintln!("preck-shell: {way}");
+            card_list::keep(card_list::report_lines(&asked, &way));
+            way
+        },
+        || {
             // SAFETY: the program has started no thread yet.
             unsafe { servo::SoftwareRenderingContext::ask_for_software_rendering() }
-        });
-    if on_the_card {
-        preck_shell::engine::draw_pages_on_the_card(drawing::fast_card_preferred());
+        },
+    );
+    if way.card {
+        preck_shell::engine::draw_pages_on_the_card(fast);
+        if way.by_the_list {
+            preck_shell::engine::follow_only_listed_adapters();
+        }
+        drawing::draw_pages_beside_the_window();
+    }
+    if options.share_picture {
+        preck_shell::engine::share_the_picture();
     }
 
     // A check of the window, and a run for a picture, ends by itself if it hangs, and says
@@ -245,11 +291,11 @@ fn run() -> ExitCode {
         }
         return match licences::write_page(Path::new(file)) {
             Ok(()) => {
-                eprintln!("preck-shell: wrote the licences to {file}");
+                eprintln!("preck-shell: wrote the licences to the file");
                 ExitCode::SUCCESS
             },
             Err(error) => {
-                eprintln!("preck-shell: cannot write {file}: {error}");
+                eprintln!("preck-shell: cannot write the licences to the file: {error}");
                 ExitCode::from(2)
             },
         };
@@ -296,6 +342,10 @@ fn run() -> ExitCode {
         preck_shell::panics::card_is_lost_on_purpose();
         iced_wgpu::loss::lose_after(2);
     }
+    let lose_pages_card = lose_card && options.card_for_pages;
+    if lose_pages_card {
+        preck_shell::engine::lose_pages_card();
+    }
 
     limit::step("starting the window");
     if let Err(error) = preck_shell::app::run(options) {
@@ -306,6 +356,10 @@ fn run() -> ExitCode {
     let code = preck_shell::app::exit_code() as u8;
     if lose_card && code == 0 && !iced_wgpu::loss::recovered() {
         eprintln!("preck-shell: no frame was shown after the graphics card was lost");
+        return ExitCode::from(1);
+    }
+    if lose_pages_card && code == 0 && !preck_shell::engine::pages_card_replaced() {
+        eprintln!("preck-shell: no page was drawn after its graphics device was lost");
         return ExitCode::from(1);
     }
     ExitCode::from(code)

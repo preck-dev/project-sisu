@@ -64,7 +64,6 @@ use js::jsapi::GCReason;
 #[cfg(feature = "spidermonkey")]
 use js::jsapi::JSContext as UnsafeJSContext;
 use js::jsval::UndefinedValue;
-use js::rust::ParentRuntime;
 use js::rust::wrappers2::JS_GC;
 #[cfg(feature = "spidermonkey")]
 use js::rust::wrappers2::{JS_AddInterruptCallback, SetWindowProxyClass};
@@ -75,7 +74,7 @@ use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::fetch::fetch_controller::FetchController;
 use net_traits::image_cache::{ImageCache, ImageCacheFactory, ImageCacheResponseMessage};
 use net_traits::pub_domains::is_same_site;
-use net_traits::request::{Referrer, RequestId, UpgradeInsecureNavigations};
+use net_traits::request::{InsecureRequestsPolicy, RequestId, UpgradeInsecureNavigations};
 use net_traits::response::ResponseInit;
 use net_traits::{
     FetchMetadata, FetchResponseMsg, Metadata, NetworkError, ResourceFetchTiming, ResourceThreads,
@@ -92,7 +91,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use script_bindings::cell::DomRefCell;
 use script_traits::{
     ConstellationInputEvent, DiscardBrowsingContext, DocumentActivity, InitialScriptState,
-    LeftPage, NewPipelineInfo, Painter, ScriptThreadMessage, UpdatePipelineIdReason, WebViewState,
+    LeftPage, NewPipelineInfo, Painter, RestoredHistoryState, ScriptThreadMessage,
+    UpdatePipelineIdReason, WebViewState,
 };
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
@@ -136,7 +136,7 @@ use webgpu_traits::{WebGPUDevice, WebGPUMsg};
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use crate::dom::bindings::codegen::Bindings::NavigatorBinding::NavigatorMethods;
 use crate::dom::bindings::codegen::Bindings::RTCPeerConnectionBinding::RTCPeerConnectionMethods;
-use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
+use crate::dom::bindings::codegen::Bindings::WindowBinding::{ScrollBehavior, WindowMethods};
 use crate::dom::bindings::conversions::{
     ConversionResult, FromJSValConvertible, StringificationBehavior,
 };
@@ -185,12 +185,12 @@ use crate::messaging::{
     ScriptThreadReceivers, ScriptThreadSenders,
 };
 use crate::mime::{APPLICATION, CHARSET, MimeExt, TEXT, XML};
-use crate::navigation::{InProgressLoad, NavigationListener};
+use crate::navigation::{InProgressLoad, NavigationListener, set_up_redirected_request};
 use crate::realms::enter_auto_realm;
 use crate::runtime::job_queue::{MicrotaskRunnable, job_queue_microtask_checkpoint};
 use crate::runtime::script_runtime::{
-    IntroductionType, Runtime, SCRIPT_STACK_SIZE, ScriptThreadEventCategory, ThreadSafeJSContext,
-    get_reports,
+    IntroductionType, ParentOfWorker, Runtime, SCRIPT_STACK_SIZE, ScriptThreadEventCategory,
+    ThreadSafeJSContext, get_reports,
 };
 use crate::scripting::fetching_options::ScriptFetchOptions;
 use crate::scripting::script_execution::{RethrowErrors, ScriptOptions};
@@ -669,7 +669,7 @@ impl ScriptThread {
         shared_state
     }
 
-    pub(crate) fn runtime_handle() -> ParentRuntime {
+    pub(crate) fn runtime_handle() -> ParentOfWorker {
         with_optional_script_thread(|script_thread| {
             script_thread.unwrap().js_runtime.prepare_for_new_child()
         })
@@ -1733,6 +1733,8 @@ impl ScriptThread {
         self.maybe_resolve_pending_screenshot_readiness_requests(cx);
 
         self.bound_held_tasks();
+        // For the frames that the rendering update has added or moved.
+        self.send_document_tree_children();
 
         // This must happen last to detect if any change above makes a rendering update necessary.
         self.maybe_schedule_rendering_opportunity_after_ipc_message(
@@ -1861,7 +1863,11 @@ impl ScriptThread {
     /// that loads the document again, for one that is shown before that is heard or that cannot
     /// be discarded.
     fn load_again_when_shown(&self, pipeline_id: PipelineId) {
-        // The whole page is asked for again, not only this document.
+        // The whole page is asked for again, not only this document. The task below loads the
+        // frame alone. It is used for a page that is shown again before that is heard, for a
+        // page that a form was sent to (it is not discarded), and for a frame that was left
+        // alone in a shown page and is kept (one that a form was sent to; history loads other
+        // frames again).
         if let Some(window) = self.documents.borrow().find_window(pipeline_id) {
             window.send_to_constellation(ScriptToConstellationMessage::DiscardLeftPage);
         }
@@ -1974,6 +1980,7 @@ impl ScriptThread {
         // TODO(#32003): A microtask checkpoint is only supposed to be performed after running a task.
         if !result.is_break() {
             self.perform_a_microtask_checkpoint(cx);
+            self.send_document_tree_children();
         }
 
         result
@@ -2300,6 +2307,9 @@ impl ScriptThread {
                 history_handling,
                 frame_request,
             ),
+            ScriptThreadMessage::RestoreScrollPosition(pipeline_id, x, y) => {
+                self.handle_restore_scroll_position(cx, pipeline_id, x, y)
+            },
             ScriptThreadMessage::UnloadDocument(pipeline_id) => {
                 self.handle_unload_document(cx, pipeline_id)
             },
@@ -2355,11 +2365,8 @@ impl ScriptThread {
                 new_pipeline_id,
                 reason,
             ),
-            ScriptThreadMessage::UpdateHistoryState(pipeline_id, history_state_id, url) => {
-                self.handle_update_history_state_msg(cx, pipeline_id, history_state_id, url)
-            },
-            ScriptThreadMessage::RemoveHistoryStates(pipeline_id, history_states) => {
-                self.handle_remove_history_states(cx, pipeline_id, history_states)
+            ScriptThreadMessage::UpdateHistoryState(pipeline_id, history_state_id, url, sent) => {
+                self.handle_update_history_state_msg(cx, pipeline_id, history_state_id, url, sent)
             },
             ScriptThreadMessage::FocusDocumentAsPartOfFocusingSteps(
                 pipeline_id,
@@ -2470,6 +2477,17 @@ impl ScriptThread {
             msg @ ScriptThreadMessage::ExitScriptThread => {
                 panic!("should have handled {:?} already", msg)
             },
+            #[cfg(feature = "webgl")]
+            ScriptThreadMessage::LoseWebGLContexts(ids) => {
+                for (_, document) in self.documents.borrow().iter() {
+                    document
+                        .window()
+                        .upcast::<GlobalScope>()
+                        .lose_webgl_contexts(&ids);
+                }
+            },
+            #[cfg(not(feature = "webgl"))]
+            ScriptThreadMessage::LoseWebGLContexts(..) => {},
             ScriptThreadMessage::SetScrollStates(pipeline_id, scroll_states) => {
                 self.handle_set_scroll_states(pipeline_id, scroll_states)
             },
@@ -3663,7 +3681,38 @@ impl ScriptThread {
     fn handle_unload_document(&self, cx: &mut JSContext, pipeline_id: PipelineId) {
         let document = self.documents.borrow().find_document(pipeline_id);
         if let Some(document) = document {
-            document.unload(cx);
+            // Before the page's own handlers, which may scroll it.
+            let window = document.window();
+            if window.is_top_level() {
+                let offset = window.scroll_offset(cx);
+                // Also at the top: that replaces the place of an earlier leaving.
+                let _ = self.senders.pipeline_to_constellation_sender.send((
+                    window.webview_id(),
+                    pipeline_id,
+                    ScriptToConstellationMessage::LeftScrolledAt(offset.x, offset.y),
+                ));
+            }
+            document.unload(cx, true);
+        }
+    }
+
+    fn handle_restore_scroll_position(
+        &self,
+        cx: &mut JSContext,
+        pipeline_id: PipelineId,
+        x: f32,
+        y: f32,
+    ) {
+        let window = self.documents.borrow().find_window(pipeline_id);
+        if let Some(window) = window {
+            // A page that has been scrolled meanwhile stays where it is. Where the fragment of
+            // its address took it by itself does not count.
+            let offset = window.scroll_offset(cx);
+            if (offset.x == 0. && offset.y == 0.) ||
+                window.Document().scrolled_by_fragment() == Some((offset.x, offset.y))
+            {
+                window.scroll(cx, x, y, ScrollBehavior::Instant);
+            }
         }
     }
 
@@ -3731,23 +3780,14 @@ impl ScriptThread {
         pipeline_id: PipelineId,
         history_state_id: Option<HistoryStateId>,
         url: ServoUrl,
+        sent: Option<RestoredHistoryState>,
     ) {
         let Some(window) = self.documents.borrow().find_window(pipeline_id) else {
             return warn!("update history state after pipeline {pipeline_id} closed.",);
         };
-        window.History(cx).activate_state(cx, history_state_id, url);
-    }
-
-    fn handle_remove_history_states(
-        &self,
-        cx: &mut JSContext,
-        pipeline_id: PipelineId,
-        history_states: Vec<HistoryStateId>,
-    ) {
-        let Some(window) = self.documents.borrow().find_window(pipeline_id) else {
-            return warn!("update history state after pipeline {pipeline_id} closed.",);
-        };
-        window.History(cx).remove_states(history_states);
+        window
+            .History(cx)
+            .activate_state(cx, history_state_id, url, sent);
     }
 
     /// The page that embeds `id`, which runs in another script thread, says what part of it
@@ -3930,6 +3970,10 @@ impl ScriptThread {
                 parser.abort(cx, AbortReason::PipelineExited);
             }
             document.event_handler().clear_custom_cursors();
+            // Events that have arrived and are not dispatched yet never will be.
+            document
+                .event_handler()
+                .clear_pending_events_and_notify_embedder(cx.no_gc());
             let window = document.window();
 
             if !document.window_detached() {
@@ -4333,6 +4377,19 @@ impl ScriptThread {
 
         self.post_create_realm(cx, incomplete.pipeline_id, &window);
 
+        // A `blob:` page upgrades what its maker upgrades, in a tab too: the maker's page may
+        // have it from the page around it, so its CSP list does not always say so.
+        let blob_policy = metadata.blob_url_policy.as_deref();
+        if let Some(blob_policy) = blob_policy {
+            window
+                .as_global_scope()
+                .upgrade_insecure_navigations_set_mut()
+                .extend(blob_policy.upgrade_insecure_navigations_set.iter().cloned());
+        }
+        let blob_insecure_requests_policy = blob_policy
+            .map(|blob_policy| blob_policy.insecure_requests_policy)
+            .filter(|policy| *policy == InsecureRequestsPolicy::Upgrade);
+
         let mut realm = enter_auto_realm(cx, &*window);
         let cx = &mut realm;
 
@@ -4417,10 +4474,12 @@ impl ScriptThread {
             // Only a nested document takes the policy over. A tab's page decides for itself,
             // whatever the page that led to it upgrades.
             // <https://w3c.github.io/webappsec-upgrade-insecure-requests/#nesting>
-            incomplete
-                .load_data
-                .inherited_insecure_requests_policy
-                .filter(|_| incomplete.parent_info.is_some()),
+            blob_insecure_requests_policy.or_else(|| {
+                incomplete
+                    .load_data
+                    .inherited_insecure_requests_policy
+                    .filter(|_| incomplete.parent_info.is_some())
+            }),
             incomplete.load_data.has_trustworthy_ancestor_origin,
             self.custom_element_reaction_stack.clone(),
             incomplete.load_data.creation_sandboxing_flag_set,
@@ -4446,6 +4505,14 @@ impl ScriptThread {
 
         // Step 10. Set window's associated Document to document.
         window.init_document(&document);
+        // The state of the history entry is there before the first script runs. A redirect
+        // makes another document of the entry, which the state is not for.
+        if let Some(state) = incomplete.history_state.take() &&
+            final_url.as_url()[..Position::AfterQuery] ==
+                incomplete.load_data.url.as_url()[..Position::AfterQuery]
+        {
+            window.History(cx).restore_loaded_state(cx, state);
+        }
         // A frame below this page may ask for its origin before the list is set, and for good
         // where nothing is parsed (an initial `about:blank`).
         document.tell_constellation_origin_details();
@@ -4513,6 +4580,25 @@ impl ScriptThread {
                 ScriptToConstellationMessage::ActivateDocument,
             ))
             .unwrap();
+
+        // Where a tab or frame goes is upgraded by the hosts that the constellation keeps for
+        // it, so it needs the maker's too. After the activation: before it, a new tab or frame
+        // has nothing to keep them in.
+        for tuple in blob_policy
+            .iter()
+            .flat_map(|blob_policy| &blob_policy.upgrade_insecure_navigations_set)
+        {
+            self.senders
+                .pipeline_to_constellation_sender
+                .send((
+                    webview_id,
+                    incomplete.pipeline_id,
+                    ScriptToConstellationMessage::AddTupleToUpgradeInsecureNavigationsSet(
+                        tuple.clone(),
+                    ),
+                ))
+                .unwrap();
+        }
 
         // Notify devtools that a new script global exists.
         #[cfg(feature = "devtools")]
@@ -4890,7 +4976,25 @@ impl ScriptThread {
             .borrow_mut()
             .push((incomplete.pipeline_id, context));
 
-        let request_builder = incomplete.request_builder();
+        // The navigation of another process was redirected here: the redirect is followed, with
+        // the address list that the request had come to.
+        let redirect = incomplete.redirect.take();
+        if let Some(redirect) = &redirect {
+            incomplete.url_list = redirect
+                .url_list
+                .iter()
+                .map(|url| UrlWithBlobClaim::from_url_without_having_claimed_blob(url.clone()))
+                .collect();
+        }
+        let mut request_builder = incomplete.request_builder();
+        let response_init = redirect.map(|redirect| {
+            set_up_redirected_request(
+                &mut request_builder,
+                redirect.response.referrer.clone(),
+                redirect.referrer_policy,
+            );
+            redirect.response
+        });
         self.navigation_fetches.borrow_mut().insert(
             incomplete.pipeline_id,
             FetchController::new(
@@ -4900,7 +5004,7 @@ impl ScriptThread {
             ),
         );
         NavigationListener::new(request_builder, self.senders.self_sender.clone())
-            .initiate_fetch(&self.resource_threads.core_thread, None);
+            .initiate_fetch(&self.resource_threads.core_thread, response_init);
         self.incomplete_loads.borrow_mut().push(incomplete);
     }
 
@@ -5086,18 +5190,11 @@ impl ScriptThread {
             ));
 
         let mut request_builder = incomplete_load.request_builder();
-        request_builder.referrer = metadata
-            .referrer
-            .clone()
-            .map(Referrer::ReferrerUrl)
-            .unwrap_or(Referrer::NoReferrer);
-        request_builder.referrer_policy = metadata.referrer_policy;
-        request_builder.origin = request_builder
-            .client
-            .as_ref()
-            .expect("Must have a client during redirect")
-            .origin
-            .clone();
+        set_up_redirected_request(
+            &mut request_builder,
+            metadata.referrer.clone(),
+            metadata.referrer_policy,
+        );
 
         let headers = metadata
             .headers
@@ -5376,6 +5473,27 @@ impl ScriptThread {
         for (_, document) in self.documents.borrow().iter() {
             document.queue_online_offline_events(online);
         }
+    }
+
+    /// Tell the `Constellation` of the frames that have come into or gone out of the document
+    /// trees of this thread's pages. This runs after each task, and before a message that
+    /// another event loop may answer by asking for `length` or a numbered frame.
+    fn send_document_tree_children(&self) {
+        for (_, document) in self.documents.borrow().iter() {
+            document
+                .iframes()
+                .send_document_tree_children(document.window());
+        }
+    }
+
+    /// [`Self::send_document_tree_children`] of the script thread that this runs on, if it
+    /// runs on one.
+    pub(crate) fn send_document_tree_children_now() {
+        with_optional_script_thread(|script_thread| {
+            if let Some(script_thread) = script_thread {
+                script_thread.send_document_tree_children();
+            }
+        })
     }
 
     pub(crate) fn enqueue_microtask(cx: &js::context::JSContext, job: Box<dyn MicrotaskRunnable>) {

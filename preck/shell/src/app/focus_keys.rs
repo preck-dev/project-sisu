@@ -70,6 +70,7 @@ impl App {
         }
         let moved = self
             .report_focus_task(focus)
+            .or_else(|| self.password_focus_task(focus))
             .or_else(|| self.side_focus_task(focus))
             .unwrap_or_else(|| focus_task(focus));
         let moved = scrolled.chain(moved);
@@ -246,8 +247,17 @@ impl App {
         }
         // A command whose keys the person changed answers to the new ones, and not to its own.
         let command = Command::for_shortcut(shortcut).filter(|command| {
-            !settings_window::keys_left(&self.loaded.profile, *command, &shortcut.describe())
+            !settings_window::keys_left(
+                &self.loaded.borrow().profile,
+                *command,
+                &shortcut.describe(),
+            )
         });
+        if command == Some(Command::GoToAddress) &&
+            let Some(task) = self.submit_password()
+        {
+            return task;
+        }
         match command {
             None => Task::none(),
             // Enter belongs to the address field, which sends the command itself when it has the
@@ -294,7 +304,8 @@ impl App {
             }
             return Task::none();
         }
-        match settings_window::command_for_keys(&self.loaded.profile, &chord) {
+        let command = settings_window::command_for_keys(&self.loaded.borrow().profile, &chord);
+        match command {
             // The keys that a command has of its own are read as shortcuts, which is where it is
             // run from.
             Some(command)

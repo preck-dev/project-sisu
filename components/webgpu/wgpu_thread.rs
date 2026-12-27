@@ -30,6 +30,7 @@ use wgpu_types::{
     ExternalTextureTransferFunction, InstanceDescriptor,
 };
 
+use crate::adapter_info::page_adapter_info;
 use crate::canvas_context::WebGpuExternalImageMap;
 use crate::poll_thread::Poller;
 
@@ -458,7 +459,8 @@ impl WGPU {
                             )
                             .map(|adapter_id| {
                                 // TODO: can we do this lazily
-                                let adapter_info = global.adapter_get_info(adapter_id);
+                                let adapter_info =
+                                    page_adapter_info(global.adapter_get_info(adapter_id));
                                 let limits = global.adapter_limits(adapter_id);
                                 let features = global.adapter_features(adapter_id);
                                 Adapter {

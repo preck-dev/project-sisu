@@ -37,7 +37,7 @@ The files in this section are the ones in the Windows download of a published bu
 
 | Library | Version | Files | Licence | Text | Source |
 | --- | --- | --- | --- | --- | --- |
-| ANGLE | the ANGLE sources of Firefox 153.3.0 ESR (commit `861fdeb0d32f`), built by the `mozangle` crate 0.7.1 | `libEGL.dll`, `libGLESv2.dll` | BSD 3-clause | `ANGLE-LICENSE.txt` | github.com/servo/mozangle and chromium.googlesource.com/angle/angle |
+| ANGLE | the ANGLE sources of Firefox 153.3.0 ESR (commit `861fdeb0d32f`), built by the `mozangle` crate 0.7.1 | `libEGL.dll`, `libGLESv2.dll` | BSD 3-clause | `ANGLE-LICENSE.txt` | github.com/Preckster/mozangle (our fork of github.com/servo/mozangle) and chromium.googlesource.com/angle/angle |
 | Microsoft Visual C++ runtime | the one of the Visual Studio 2022 on the build machine; not read from the DLLs | `msvcp140.dll`, `vcruntime140.dll` | Microsoft's terms for redistributable code | `Microsoft-VC-Redist.txt` (a pointer only: see [section 5](#5-what-is-not-settled)) | Microsoft |
 | Universal C runtime, forwarder | the one of the Windows SDK on the build machine | `api-ms-win-crt-runtime-l1-1-0.dll` | Microsoft's terms for redistributable code | `Microsoft-VC-Redist.txt` | Microsoft |
 
@@ -61,7 +61,6 @@ The files in this section are the ones in the Windows download of a published bu
 | AWS-LC | 5.16.0 (as its header says) | `aws-lc-sys` 0.48.0, for `aws-lc-rs` and rustls | Apache 2.0 or ISC; ISC (BoringSSL); MIT (fiat-crypto); Apache 2.0 or ISC or MIT-0 (s2n-bignum); BSD 3-clause (jitterentropy, used under the BSD licence) | `aws-lc/LICENSE`, put in the page as it is. AWS-LC's own code is Apache 2.0 or ISC, so the OpenSSL and SSLeay advertising clauses do not apply to it. |
 | ANGLE (the shader translator) | as the DLLs above | `mozangle` 0.7.1 | BSD 3-clause | The DLLs of section 1.1 are built from the same sources |
 | zlib | the sources in `libz-sys` 1.1.33 (their header says 1.4) | `libz-sys`, for `mozangle` | zlib licence | In ANGLE's `libGLESv2.dll` only; the programs' own zlib is zlib-rs ([below](#zlib)) |
-| Zstandard | 1.6.0 | `zstd-sys` 2.2.0 | BSD 3-clause (taken from the BSD or GPL 2.0 dual licence) | `zstd/LICENSE` |
 | SQLite | 3.55.0 | `libsqlite3-sys` 0.41.0 (feature `bundled`) | Public domain | The source files say so; the page repeats the sentence |
 | OpenType Sanitiser (OTS) | 9.2.0 | `fontsan` 0.8.0 | BSD 3-clause (OTS authors; Servo Project Developers) | Takes WOFF2 decoding from the Rust crate `wuff`, and unpacks WOFF with zlib-rs |
 
@@ -109,6 +108,7 @@ The same as [section 1.2](#12-code-compiled-into-the-programs), with these diffe
 | zlib (C) | none | | | Only ANGLE's DLLs hold it, and Linux has none. zlib-rs is compiled in, as on Windows; the system's Fontconfig still loads the system's `libz.so.1` for itself |
 | jemalloc | 5.4.0 | `tikv-jemalloc-sys` 0.8.0 | BSD 2-clause | `servoshell` only; `preck-shell` uses the system allocator. The notice is on the page. |
 | ANGLE (shader translator only) | as on Windows | `mozangle` | BSD 3-clause | No DLLs on Linux |
+| Stack switching (assembly) | 0.1.32 | `psm` | MIT or Apache 2.0 | `servoshell` only: its crash handler writes the stack trace on a stack of its own (issue #1882) |
 
 ## 3. macOS
 

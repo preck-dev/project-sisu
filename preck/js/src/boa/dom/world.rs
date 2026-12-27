@@ -103,11 +103,10 @@ pub(super) struct WorldData {
     /// such members, made once for the realm. Every wrapper of that interface in this world gets its own
     /// properties from the one holder (issue 16 of `docs/design/boa-swap/milestone-3.md`).
     holders: GcRefCell<Vec<Prototype>>,
-    /// The handlers of the proxies of interfaces that have indexed or named properties, by prototype id: one object
-    /// for each such interface, made once for the realm (issue 20), and the functions of `Reflect` that its traps
-    /// hand ordinary work to.
+    /// What the objects of interfaces that have indexed or named properties are made with, by prototype id: one
+    /// object for each such interface, made once for the realm (issue 20).
     handlers: GcRefCell<Vec<Prototype>>,
-    /// The functions of `Reflect` that the traps of proxies and observable arrays hand ordinary work to, taken
+    /// The functions of `Reflect` that the traps of observable arrays hand ordinary work to, taken
     /// when the world is made so that script cannot change them.
     reflect: Reflect,
     /// The observable arrays of the realm (issue 20): the traps that every array of the world shares, and for

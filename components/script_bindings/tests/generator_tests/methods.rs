@@ -42,7 +42,8 @@ use crate::dom::bindings::codegen::GenericBindings::{
     DOMTokenListBinding::DOMTokenList_Binding::DOMTokenListMethods,
     EventBinding::Event_Binding::EventMethods,
     EventTargetBinding::EventTarget_Binding::EventTargetMethods,
-    HeadersBinding::Headers_Binding::HeadersMethods, NodeBinding::Node_Binding::NodeMethods,
+    HeadersBinding::Headers_Binding::HeadersMethods,
+    LocationBinding::Location_Binding::LocationMethods, NodeBinding::Node_Binding::NodeMethods,
     StorageBinding::Storage_Binding::StorageMethods,
     TestArgumentsBinding::TestArguments_Binding::TestArgumentsMethods,
     TestAttributeExtrasBinding::TestAttributeExtras_Binding::TestAttributeExtrasMethods,
@@ -74,6 +75,12 @@ use crate::dom::bindings::codegen::GenericBindings::{
 };
 use crate::dom::types::*;
 use crate::helpers::unused;
+
+thread_local! {
+    /// What `Window::PostMessage` was called with: the address of the window and the message.
+    pub static POSTED: std::cell::RefCell<Vec<(usize, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
 
 impl consoleMethods<DomTypeHolder> for Console {
     fn Log(_global: &GlobalScope, _messages: Vec<HandleValue>) {
@@ -737,7 +744,29 @@ impl URLMethods<DomTypeHolder> for URL {
     }
 }
 
+impl LocationMethods<DomTypeHolder> for Location {
+    fn Href(&self) -> DOMString {
+        DOMString::from("about:blank")
+    }
+    fn SetHref(&self, url: DOMString) {
+        record(self, format!("href {}", String::from(url)));
+    }
+    fn Replace(&self, url: DOMString) {
+        record(self, format!("replace {}", String::from(url)));
+    }
+}
+
+/// Adds to [`POSTED`] that `object` was called with `what`.
+fn record<T>(object: &T, what: String) {
+    POSTED.with_borrow_mut(|posted| posted.push((object as *const T as usize, what)));
+}
+
 impl WindowMethods<DomTypeHolder> for Window {
+    fn PostMessage(&self, message: DOMString) {
+        POSTED.with_borrow_mut(|posted| {
+            posted.push((self as *const Window as usize, String::from(message)))
+        });
+    }
     fn Window(&self) -> DomRoot<Window> {
         DomRoot::from_ref(self)
     }

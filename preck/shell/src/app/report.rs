@@ -81,7 +81,7 @@ impl App {
             crate::site_button::Blocking::NotWorking => report_rules::Blocking::NotWorking,
         };
         facts.blocked = self.site.blocked_addresses();
-        facts.window = notice::WINDOW;
+        facts.window = self.kind;
         facts
     }
 
@@ -139,7 +139,7 @@ impl App {
         self.refresh_report_text();
         match pressed {
             ReportPressed::Nothing => Task::none(),
-            ReportPressed::Copy(text) => iced::clipboard::write(text),
+            ReportPressed::Copy(text) => self.copy(text),
             ReportPressed::Open(address) => {
                 let Ok(url) = Url::parse(address) else {
                     return Task::none();

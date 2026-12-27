@@ -181,6 +181,12 @@ impl Serialize for GenericSharedMemory {
             GenericSharedMemoryVariant::Ipc(memory) => {
                 // A measure of an answer counts the region by its length (see `answer_size`).
                 answers::note_region(memory.len());
+                if answers::measuring() {
+                    // Serializing a region copies it (a new descriptor and a new mapping), which
+                    // panics without descriptors left. A measure serializes the place of the
+                    // region (an index, as in the message) and leaves the region alone.
+                    return s.serialize_newtype_variant("GenericSharedMemory", 0, "Ipc", &0usize);
+                }
                 s.serialize_newtype_variant("GenericSharedMemory", 0, "Ipc", memory)
             },
             GenericSharedMemoryVariant::InProcess(arc) => {

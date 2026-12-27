@@ -66,6 +66,9 @@ pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     // SAFETY: both descriptors are new and have no other owner.
     #[expect(unsafe_code)]
     let (read, write) = unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
+    // A process whose standard streams were closed gets one of their numbers for a new pipe. The
+    // child's own streams are put there when it is started, so the pipe is moved above them.
+    let (read, write) = (above_the_streams(read)?, above_the_streams(write)?);
     // Only the reading end: the writer is to wait while the pipe is full.
     // SAFETY: `fcntl` takes numbers only.
     #[expect(unsafe_code)]
@@ -73,6 +76,28 @@ pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
         return Err(io::Error::last_os_error());
     }
     Ok((read, write))
+}
+
+/// `end`, or a copy of it with a number above those of the three standard streams.
+fn above_the_streams(end: OwnedFd) -> io::Result<OwnedFd> {
+    if end.as_raw_fd() > libc::STDERR_FILENO {
+        return Ok(end);
+    }
+    // SAFETY: `fcntl` takes numbers only.
+    #[expect(unsafe_code)]
+    let copy = unsafe {
+        libc::fcntl(
+            end.as_raw_fd(),
+            libc::F_DUPFD_CLOEXEC,
+            libc::STDERR_FILENO + 1,
+        )
+    };
+    if copy < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the descriptor is new and has no other owner.
+    #[expect(unsafe_code)]
+    Ok(unsafe { OwnedFd::from_raw_fd(copy) })
 }
 
 /// The first process's end of the pipe.
@@ -102,6 +127,12 @@ impl Reader {
     /// here and not by the media process, which may have been taken over.
     pub fn muted(&self) -> Arc<AtomicBool> {
         self.muted.clone()
+    }
+
+    /// [`muted`](Reader::muted) with a flag that the caller has already.
+    pub fn muted_by(mut self, muted: Arc<AtomicBool>) -> Reader {
+        self.muted = muted;
+        self
     }
 
     /// Takes what has arrived, at most one period, without waiting. The rest of the period is
@@ -188,13 +219,15 @@ impl Drop for Playing {
     }
 }
 
-/// [`play`] on a thread of its own. An error: there is no thread, and nothing reads the pipe.
+/// [`play`] on a thread of its own, made by `thread`. An error: there is no thread, and nothing
+/// reads the pipe.
 pub fn start(
+    thread: thread::Builder,
     reader: Reader,
     open: impl FnMut() -> Result<Box<dyn Device>, String> + Send + 'static,
 ) -> io::Result<Playing> {
     let playing = Playing(reader.stopped.clone());
-    thread::Builder::new()
+    thread
         .name("MediaSound".to_owned())
         .spawn(move || play(reader, open))?;
     Ok(playing)

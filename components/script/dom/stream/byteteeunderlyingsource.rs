@@ -21,6 +21,7 @@ use crate::dom::bindings::buffer_source::HeapBufferSource;
 use crate::dom::bindings::error::Error;
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
+use crate::dom::bindings::shared::Shared;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::promise::{Promise, RootedPromise, TracedPromise};
 use crate::dom::stream::byteteereadrequest::ByteTeeReadRequest;
@@ -43,8 +44,9 @@ pub(crate) enum ByteTeePullAlgorithm {
 /// <https://streams.spec.whatwg.org/#abstract-opdef-readablestreamdefaulttee>
 pub(crate) struct ByteTeeUnderlyingSource {
     reflector_: Reflector,
-    #[conditional_malloc_size_of]
-    reader: Rc<RefCell<ReaderType>>,
+    #[cfg_attr(feature = "spidermonkey", conditional_malloc_size_of)]
+    #[cfg_attr(feature = "boa", ignore_malloc_size_of = "Shared with the collector")]
+    reader: Shared<RefCell<ReaderType>>,
     stream: Dom<ReadableStream>,
     branch_1: MutNullableDom<ReadableStream>,
     branch_2: MutNullableDom<ReadableStream>,
@@ -59,9 +61,9 @@ pub(crate) struct ByteTeeUnderlyingSource {
     #[conditional_malloc_size_of]
     canceled_2: Rc<Cell<bool>>,
     #[ignore_malloc_size_of = "Mozjs"]
-    reason_1: Rc<Heap<Value>>,
+    reason_1: Shared<Heap<Value>>,
     #[ignore_malloc_size_of = "Mozjs"]
-    reason_2: Rc<Heap<Value>>,
+    reason_2: Shared<Heap<Value>>,
     cancel_promise: TracedPromise,
     #[conditional_malloc_size_of]
     reader_version: Rc<Cell<u64>>,
@@ -74,15 +76,15 @@ impl ByteTeeUnderlyingSource {
     #[cfg_attr(crown, expect(crown::unrooted_must_root))]
     pub(crate) fn new(
         cx: &mut JSContext,
-        reader: Rc<RefCell<ReaderType>>,
+        reader: Shared<RefCell<ReaderType>>,
         stream: &ReadableStream,
         reading: Rc<Cell<bool>>,
         read_again_for_branch_1: Rc<Cell<bool>>,
         read_again_for_branch_2: Rc<Cell<bool>>,
         canceled_1: Rc<Cell<bool>>,
         canceled_2: Rc<Cell<bool>>,
-        reason_1: Rc<Heap<Value>>,
-        reason_2: Rc<Heap<Value>>,
+        reason_1: Shared<Heap<Value>>,
+        reason_2: Shared<Heap<Value>>,
         cancel_promise: &RootedPromise,
         reader_version: Rc<Cell<u64>>,
         tee_cancel_algorithm: ByteTeeCancelAlgorithm,
@@ -124,7 +126,7 @@ impl ByteTeeUnderlyingSource {
     pub(crate) fn forward_reader_error(
         &self,
         cx: &mut JSContext,
-        this_reader: Rc<RefCell<ReaderType>>,
+        this_reader: Shared<RefCell<ReaderType>>,
     ) {
         let this_reader = this_reader.borrow();
         match &*this_reader {

@@ -17,7 +17,10 @@ impl App {
     /// The button and, while it is open, the panel: what the window shows of downloads in its
     /// toolbar (rule DL5). None before the first download of the window.
     pub(super) fn downloads_bar(&self) -> Option<DownloadBar> {
-        let mut bar = DownloadBar::of(&self.downloads.list, self.downloads_open)?;
+        let mut bar = DownloadBar::of(
+            self.downloads.borrow().list_of(self.kind),
+            self.downloads_open,
+        )?;
         if let Some(panel) = bar.panel.as_mut() {
             panel.menu = self.downloads_menu;
         }
@@ -28,14 +31,11 @@ impl App {
     pub(super) fn downloads_screen(&self) -> Option<DownloadScreen> {
         (self.tabs.active().content == Content::Downloads).then(|| {
             let zone = jiff::tz::TimeZone::system();
-            let mut screen = DownloadScreen::page(&self.downloads.list).arranged(
-                &self.downloads_search,
-                &zone,
-                history::now(),
-            );
+            let mut screen = DownloadScreen::page(self.downloads.borrow().list_of(self.kind))
+                .arranged(&self.downloads_search, &zone, history::now());
             // While the panel is open the menu is the panel's.
             screen.menu = self.downloads_menu.filter(|_| !self.downloads_open);
-            screen.time_left(|id| self.downloads.seconds_left(id));
+            screen.time_left(|id| self.downloads.borrow().seconds_left(id));
             screen
         })
     }
@@ -104,7 +104,7 @@ impl App {
         // The menu of a row that has gone is not open.
         self.downloads_menu = self
             .downloads_menu
-            .filter(|id| self.downloads.list.get(*id).is_some());
+            .filter(|id| self.downloads.borrow().get(*id).is_some());
         let page = page.zip(self.downloads_screen());
         let panel = panel.zip(self.downloads_bar().and_then(|bar| bar.panel));
         let follow = |focus: &mut Focus| match (*focus, &page, &panel) {
@@ -160,7 +160,10 @@ impl App {
             if let Some(engine) = &app.engine {
                 for offered in engine.take_downloads() {
                     let view = offered.view;
-                    app.downloads.accept(offered);
+                    let mut downloads = app.downloads.borrow_mut();
+                    let id = downloads.accept(offered);
+                    downloads.belongs_to(id, app.number);
+                    drop(downloads);
                     // The tab stays on its page (rule DL1): what an address that turned out to
                     // be a file left in the field goes.
                     if let Some(tab) = app.tabs.get_mut(view) {
@@ -168,11 +171,16 @@ impl App {
                     }
                 }
             }
-            app.downloads.tick();
+            app.downloads.borrow_mut().tick();
         });
         // The announcements for a screen reader are the line at the foot of the page, which the
         // tree reads as the status.
-        if let Some(said) = self.downloads.take_said().pop() {
+        if let Some(said) = self
+            .downloads
+            .borrow_mut()
+            .take_said(self.number, self.kind)
+            .pop()
+        {
             self.downloads_said = Some(said);
         }
     }
@@ -227,16 +235,16 @@ impl App {
             DownloadPress::Search => self.downloads_menu = None,
             DownloadPress::OpenFolder => {
                 self.downloads_menu = None;
-                self.downloads.open_folder();
+                self.downloads.borrow().open_folder();
             },
             DownloadPress::Clear => {
                 self.downloads_menu = None;
-                self.downloads.clear();
+                self.downloads.borrow_mut().clear(self.kind);
             },
             DownloadPress::Row(id, action) => {
                 self.downloads_menu = None;
                 if let Some(engine) = self.engine.as_ref() {
-                    self.downloads.press(engine, id, action);
+                    self.downloads.borrow_mut().press(engine, id, action);
                 }
             },
         }
@@ -331,7 +339,7 @@ impl App {
         ] {
             let _ = std::fs::remove_file(folder.join(name));
         }
-        self.downloads.clear();
+        self.downloads.borrow_mut().clear(self.kind);
         let server = check_downloads::serve()
             .map_err(|error| format!("the server of the test could not start: {error}"))?;
         self.script = Some(Script::downloads(
@@ -359,7 +367,8 @@ impl App {
             page_rows: page.as_ref().map_or(0, |page| page.rows.len()),
             rows: self
                 .downloads
-                .list
+                .borrow()
+                .list_of(self.kind)
                 .all()
                 .map(|row| check_downloads::RowFact {
                     name: row.name.clone(),
@@ -421,8 +430,12 @@ mod tests {
                 contrast: appearance::contrast(),
             };
             let mut app = App::without_engine(Options::default(), system).0;
-            app.downloads.list = crate::download_list::List::in_memory();
-            let first = app.downloads.list.add(entry(folder.path(), "a.zip"));
+            app.downloads.borrow_mut().list = crate::download_list::List::in_memory();
+            let first = app
+                .downloads
+                .borrow_mut()
+                .list
+                .add(entry(folder.path(), "a.zip"));
             if panel {
                 let _ = app.toggle_downloads();
             } else {
@@ -447,7 +460,10 @@ mod tests {
 
             // Another starts.
             app.change_downloads(|app| {
-                app.downloads.list.add(entry(folder.path(), "b.zip"));
+                app.downloads
+                    .borrow_mut()
+                    .list
+                    .add(entry(folder.path(), "b.zip"));
             });
             assert_eq!(held(&app), Some(pause), "panel: {panel}");
             assert_eq!(app.question_from, app.focus);
@@ -457,7 +473,10 @@ mod tests {
                 app.focus = stop(&app, pause).expect("Pause");
                 let _ = app.open_tab_menu(0, true);
                 app.change_downloads(|app| {
-                    app.downloads.list.add(entry(folder.path(), "c.zip"));
+                    app.downloads
+                        .borrow_mut()
+                        .list
+                        .add(entry(folder.path(), "c.zip"));
                 });
                 let back = app.tab_menu.as_ref().expect("the menu").back;
                 assert_ne!(back, kept);
@@ -468,9 +487,9 @@ mod tests {
             }
 
             // The first ends, as the window takes it in.
-            app.downloads.end_transfer_of(first);
+            app.downloads.borrow_mut().end_transfer_of(first);
             let deadline = Instant::now() + Duration::from_secs(60);
-            while app.downloads.is_busy() {
+            while app.downloads.borrow().is_busy() {
                 assert!(Instant::now() < deadline, "the transfer did not end");
                 std::thread::sleep(Duration::from_millis(10));
                 app.pump_downloads();
@@ -486,7 +505,7 @@ mod tests {
             app.downloads_menu = Some(first);
             app.focus = stop(&app, DownloadPress::Row(first, Action::Remove)).expect("Remove");
             app.change_downloads(|app| {
-                app.downloads.list.remove(first);
+                app.downloads.borrow_mut().list.remove(first);
             });
             let safe = if panel {
                 DownloadPress::ShowAll
@@ -507,10 +526,10 @@ mod tests {
             contrast: appearance::contrast(),
         };
         let mut app = App::without_engine(Options::default(), system).0;
-        app.downloads.list = crate::download_list::List::in_memory();
+        app.downloads.borrow_mut().list = crate::download_list::List::in_memory();
         let mut finished = entry(folder.path(), "a.zip");
         finished.state = State::Finished;
-        app.downloads.list.add(finished);
+        app.downloads.borrow_mut().list.add(finished);
         let _ = app.open_downloads();
         let clear = app
             .downloads_screen()

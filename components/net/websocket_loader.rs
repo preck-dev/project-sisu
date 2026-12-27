@@ -186,6 +186,7 @@ fn setup_dom_listener(
 
     let group = unreadable_report.group();
     dom_action_receiver.set_callback_in_group(group, move |message| {
+        let _end = unreadable_report.end_at_panic();
         // The process writes these, and this runs on the router, which is one thread for every
         // process: an action that cannot be read ends this WebSocket only.
         let dom_action = match message {

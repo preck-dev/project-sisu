@@ -21,13 +21,15 @@
 
 use std::sync::{Mutex, OnceLock, mpsc};
 
+use boa_engine::gc::force_collect;
 use boa_engine::{JsValue, js_string};
 use js::context::JSContext;
+use js::conversions::jsstr_to_string;
 use js::dom::testing;
 use js::jsapi::{CallArgs, NativeCall};
 use js::jsval::Int32Value;
 use js::rooted;
-use js::rust::wrappers2::JS_NewPlainObject;
+use js::rust::wrappers2::{JS_NewPlainObject, JS_ValueToSource};
 use js::rust::{HandleValue, JSEngine, JSEngineHandle, MutableHandleValue, Runtime};
 
 /// A handle to the engine, which starts once in a process: a thread of its own owns it for as long as the process
@@ -166,21 +168,51 @@ fn new_target_of_a_call_that_is_not_a_construction_is_refused() {
     });
 }
 
+/// The source text of a value, as the console writes it.
+fn source(cx: &mut JSContext, value: HandleValue) -> String {
+    // SAFETY: the handle holds a live value.
+    let string = unsafe { JS_ValueToSource(cx, value) };
+    let string = std::ptr::NonNull::new(string).expect("the value has a source text");
+    // SAFETY: the string was just made, and nothing has allocated since.
+    unsafe { jsstr_to_string(cx, string) }
+}
+
 #[test]
-fn a_value_that_has_no_jsval_is_a_type_error_and_no_call() {
+fn symbols_and_big_integers_are_values_that_their_slots_keep_alive() {
     with_runtime(|cx| {
         // SAFETY: the object is rooted at once.
         rooted!(&in(cx) let callee = unsafe { JS_NewPlainObject(cx) });
         let callee_object =
             // SAFETY: the object is rooted and alive.
             unsafe { js::interop::pointer_to_object(std::ptr::NonNull::new(callee.get()).unwrap()) };
-        // A big integer, which the stand-in has no `JSVal` for.
-        let big = JsValue::from(boa_engine::JsBigInt::from(7));
-        let call = NativeCall::new(cx, &callee_object, &JsValue::undefined(), &[big], None);
-        assert!(call.is_none());
-        // SAFETY: a live context.
-        assert!(unsafe { js::rust::wrappers2::JS_IsExceptionPending(cx) });
-        // SAFETY: a live context.
-        unsafe { js::rust::wrappers2::JS_ClearPendingException(cx) };
+        // Nothing but the call's slots holds these once a collection has passed.
+        let symbol =
+            JsValue::from(boa_engine::JsSymbol::new(Some(js_string!("kept"))).expect("a symbol"));
+        let big = JsValue::from(boa_engine::JsBigInt::from(1234567));
+        let call = NativeCall::new(
+            cx,
+            &callee_object,
+            &symbol,
+            std::slice::from_ref(&big),
+            None,
+        )
+        .expect("the values have values");
+        drop((symbol, big));
+        force_collect();
+        // The first pointer handed out after a collection empties the thread's list.
+        let other = JsValue::from(boa_engine::JsBigInt::from(7));
+        let _other_call =
+            NativeCall::new(cx, &callee_object, &other, &[], None).expect("the values have values");
+        // Takes over the memory of anything that was freed too early.
+        let _fillers: Vec<_> = (0..64).map(|_| boa_engine::JsBigInt::from(999)).collect();
+        // SAFETY: `call` is alive to the end of the test, and is not moved.
+        let args = unsafe { call.args() };
+        let this = HandleValue::from_raw(args.thisv());
+        let first = HandleValue::from_raw(args.get(0));
+        assert!(this.get().is_symbol());
+        assert!(first.get().is_bigint());
+        assert!(this.get().is_gcthing() && first.get().is_gcthing());
+        assert_eq!(source(cx, first), "1234567n");
+        assert_eq!(source(cx, this), "Symbol(\"kept\")");
     });
 }

@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use http::header::{CONTENT_TYPE, HeaderValue};
@@ -28,9 +29,12 @@ tests![test_messages_for_a_port_on_its_way];
 /// 1280 by 720 and 16 of 3840 by 2160 pixels, each with one message after them, and last 100 more
 /// small messages than one process may have waiting.
 const PAGE: &str = r#"<!doctype html><title>starting</title><script>
+    const note = what => fetch(`note?${what}`);
+    addEventListener("unhandledrejection", event => note(`page:rejected:${event.reason}`));
     async function send(name, number, make, after = 0) {
         const worker = new Worker(`worker.js?${name}&${number + after}`);
         const channel = new MessageChannel();
+        worker.onerror = event => note(`${name}:worker-error:${event.message}`);
         worker.postMessage(null, [channel.port2]);
         for (let i = 0; i < number; i++) {
             const [value, transfer] = await make(i);
@@ -41,7 +45,9 @@ const PAGE: &str = r#"<!doctype html><title>starting</title><script>
         const counted = new Promise(resolve => worker.onmessage = event => resolve(event.data));
         await fetch("sent-" + name);
         if (after) channel.port1.postMessage({ i: number });
-        return counted;
+        const result = await counted;
+        note(`${name}:counted=${result}`);
+        return result;
     }
     function picture(width, height) {
         return async i => {
@@ -72,11 +78,14 @@ const WORKER: &str = r#"
         return request.responseText == "1";
     }
     while (!sent()) {}
+    const note = what => fetch(`note?${which}:${what}`);
     onmessage = event => {
+        note("port-taken");
         let count = 0;
         let inOrder = true;
         let last;
         event.ports[0].onmessage = message => {
+            if (!count) note(`first=${message.data.i}`);
             inOrder &&= message.data.i == count;
             count++;
             clearTimeout(last);
@@ -87,6 +96,17 @@ const WORKER: &str = r#"
     };
     "#;
 
+/// What the server has heard about one of the page's sends.
+#[derive(Default)]
+struct Heard {
+    /// The page has sent everything.
+    sent: AtomicBool,
+    /// The worker has asked whether it has.
+    asked: AtomicBool,
+    /// The worker was told that it has, and goes on to take the port.
+    let_go: AtomicBool,
+}
+
 fn test_messages_for_a_port_on_its_way() {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut opts = opts::Opts::default();
@@ -94,26 +114,34 @@ fn test_messages_for_a_port_on_its_way() {
         opts.hard_fail = false;
         builder.opts(opts)
     });
+    // What the page and its workers say of themselves, in the order in which it was heard.
+    let notes: Arc<Mutex<Vec<String>>> = Arc::default();
+    let server_notes = notes.clone();
     // After Servo: the server takes its async runtime, which only Servo may start.
-    let sent_flags: [(&str, AtomicBool); 4] =
-        ["pictures", "frames", "large", "small"].map(|name| (name, AtomicBool::new(false)));
+    let sends: Arc<[(&str, Heard); 4]> =
+        Arc::new(["pictures", "frames", "large", "small"].map(|name| (name, Heard::default())));
+    let server_sends = sends.clone();
     let (server, url) = make_server(
         move |request: HyperRequest<Incoming>,
               response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
             let path = request.uri().path();
             let flag = |prefix: &str| {
                 let name = path.strip_prefix(prefix)?;
-                sent_flags.iter().find(|(flag, _)| *flag == name)
+                server_sends.iter().find(|(send, _)| *send == name)
             };
             let (kind, body) = if path == "/worker.js" {
                 ("text/javascript", WORKER.to_owned())
-            } else if let Some((_, sent)) = flag("/ready-") {
-                (
-                    "text/plain",
-                    u8::from(sent.load(Ordering::SeqCst)).to_string(),
-                )
-            } else if let Some((_, sent)) = flag("/sent-") {
-                sent.store(true, Ordering::SeqCst);
+            } else if path == "/note" {
+                let note = request.uri().query().unwrap_or_default();
+                server_notes.lock().unwrap().push(note.to_owned());
+                ("text/plain", String::new())
+            } else if let Some((_, send)) = flag("/ready-") {
+                let sent = send.sent.load(Ordering::SeqCst);
+                send.asked.store(true, Ordering::SeqCst);
+                send.let_go.fetch_or(sent, Ordering::SeqCst);
+                ("text/plain", u8::from(sent).to_string())
+            } else if let Some((_, send)) = flag("/sent-") {
+                send.sent.store(true, Ordering::SeqCst);
                 ("text/plain", String::new())
             } else {
                 ("text/html", PAGE.to_owned())
@@ -142,7 +170,24 @@ fn test_messages_for_a_port_on_its_way() {
     }
     // All the pictures, with the message after them, and of the small messages as many as may
     // wait.
-    assert_eq!(title, "300 61 17 16384");
+    // This once ran into the limit above with the title still "starting" (issue #1808). The
+    // server's flags and notes tell how far the page and its workers came. A send with
+    // "port-taken" and no "first" got no message; one that stops short is counted short.
+    let heard: Vec<String> = sends
+        .iter()
+        .map(|(name, send)| {
+            let [sent, asked, let_go] =
+                [&send.sent, &send.asked, &send.let_go].map(|flag| flag.load(Ordering::SeqCst));
+            format!("{name}: sent {sent}, asked {asked}, let go {let_go}")
+        })
+        .collect();
+    assert_eq!(
+        title,
+        "300 61 17 16384",
+        "heard {heard:?}, notes {:?}, crashes: {}",
+        notes.lock().unwrap(),
+        delegate.crashes.get()
+    );
     assert_eq!(delegate.crashes.get(), 0);
     drop(server);
 }

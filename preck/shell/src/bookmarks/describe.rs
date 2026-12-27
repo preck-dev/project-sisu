@@ -151,16 +151,16 @@ pub fn describe(page: &Page) -> Vec<Item> {
         return items;
     }
     // The pages of a part, those in closed folders too.
-    let on_bar = page
-        .bookmarks
+    let bookmarks = page.bookmarks.borrow();
+    let on_bar = bookmarks
         .bar()
-        .and_then(|at| page.bookmarks.items.get(at))
+        .and_then(|at| bookmarks.items.get(at))
         .map_or(0, Kept::links);
     let split = rows.iter().take_while(|row| row.bar).count();
     let (bar, other) = rows.split_at(split);
     for (name, count, part) in [
         (words::BAR, on_bar, bar),
-        (words::OTHER, page.bookmarks.count() - on_bar, other),
+        (words::OTHER, bookmarks.count() - on_bar, other),
     ] {
         if part.is_empty() {
             continue;
@@ -176,8 +176,9 @@ pub fn describe(page: &Page) -> Vec<Item> {
 fn list(page: &Page, name: &str, rows: &[Row], items: &mut Vec<Item>) {
     items.push(Item::new(1, Kind::List, name));
     let count = rows.len();
+    let bookmarks = page.bookmarks.borrow();
     for (number, row) in rows.iter().enumerate() {
-        let Some(kept) = page.bookmarks.get(&row.path) else {
+        let Some(kept) = bookmarks.get(&row.path) else {
             continue;
         };
         let indent = u8::try_from(row.indent).unwrap_or(u8::MAX);
@@ -342,8 +343,9 @@ mod tests {
     #[test]
     fn each_part_has_its_heading_its_count_and_its_own_list() {
         let mut page = page();
-        let bar = page.bookmarks.ensure_bar(words::BAR, 4);
+        let bar = page.bookmarks.borrow_mut().ensure_bar(words::BAR, 4);
         page.bookmarks
+            .borrow_mut()
             .add_link(&bar, "On the bar", "https://a.test/", 5);
         let items = describe(&page);
         let from = items

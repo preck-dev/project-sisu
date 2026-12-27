@@ -312,12 +312,12 @@ impl WebXRContexts<WebXRSurfman> for WebGLThread {
     }
 
     fn context(&mut self, context_id: WebXRContextId) -> Option<&mut Context> {
-        let data = self.make_current_if_needed_mut(context_id.into())?;
+        let data = self.make_current_if_needed_mut(context_id.into()).ok()?;
         Some(&mut data.ctx)
     }
 
     fn bindings(&mut self, context_id: WebXRContextId) -> Option<&glow::Context> {
-        let data = self.make_current_if_needed(context_id.into())?;
+        let data = self.make_current_if_needed(context_id.into()).ok()?;
         Some(&data.gl)
     }
 }
@@ -328,8 +328,8 @@ mod tests {
 
     use euclid::default::Size2D;
     use paint_api::CrossProcessPaintApi;
+    use servo_base::id::TEST_WEBVIEW_ID;
     use servo_canvas_traits::webgl::{GLContextAttributes, WebGLVersion};
-    use webrender_api::IdNamespace;
 
     use super::*;
     use crate::WebGLComm;
@@ -386,6 +386,7 @@ mod tests {
             CrossProcessPaintApi::dummy(),
             Default::default(),
             Default::default(),
+            |_| {},
         );
         let thread = &comm.webgl_threads.0;
 
@@ -401,7 +402,7 @@ mod tests {
         let (reply, answer) = webgl_channel().expect("a channel");
         thread
             .send(WebGLMsg::CreateContext(
-                PainterId::from(IdNamespace(2)),
+                TEST_WEBVIEW_ID,
                 WebGLVersion::WebGL1,
                 Size2D::new(1, 1),
                 GLContextAttributes {

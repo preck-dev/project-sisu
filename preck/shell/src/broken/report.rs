@@ -16,8 +16,8 @@
 
 use url::Url;
 
-use super::memory::WindowKind;
 use crate::strings::broken as words;
+use crate::window_kind::WindowKind;
 
 /// Whether the report page exists. It is the second pull request of issue #291, so until it does
 /// the window offers no "Report this site" button, and no sentence that introduces one: a

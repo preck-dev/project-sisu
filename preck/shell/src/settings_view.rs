@@ -136,6 +136,7 @@ fn open_field(page: &Page) -> Option<&'static str> {
         },
         Stop::Field(ServerField::Host) => Some(words::SERVER_HOST),
         Stop::Field(ServerField::Port) => Some(words::SERVER_PORT),
+        Stop::Field(ServerField::User) => Some(words::SERVER_USER),
         Stop::Thing(place::ID) => page
             .placing
             .as_ref()

@@ -25,7 +25,7 @@ impl App {
     /// that was allowed under the other source be asked again (rule LO5), and a page that
     /// watches is told nothing more.
     pub(super) fn apply_source(&mut self) {
-        let source = settings_window::source(&self.loaded.profile, &self.context);
+        let source = settings_window::source(&self.loaded.borrow().profile, &self.context);
         self.permissions
             .set_source(source, crate::permission::location::System::this());
         if let Some(engine) = &self.engine {
@@ -37,7 +37,7 @@ impl App {
     /// there is none. A page that watches is told when it is on screen (LP3), so a place that is
     /// chosen in Settings reaches it when Back shows the page again.
     pub(super) fn apply_place(&mut self) {
-        let place = settings_window::place(&self.loaded.profile, &self.context);
+        let place = settings_window::place(&self.loaded.borrow().profile, &self.context);
         // The question for the location names the place as it is kept (rule LQ1).
         self.permissions.set_place(
             place
@@ -99,7 +99,7 @@ impl App {
     pub(super) fn start_place_check(&mut self) -> Result<(), String> {
         let server = check_place::serve()
             .map_err(|error| format!("the server of the test could not start: {error}"))?;
-        if self.loaded.profile.own.contains_key(place::ID) {
+        if self.loaded.borrow().profile.own.contains_key(place::ID) {
             return Err(
                 "the page test of the place needs a profile that has no place chosen: give \
                  --profile a new folder"
@@ -155,8 +155,8 @@ impl App {
             field_matches: field.map(|field| field.matches.clone()).unwrap_or_default(),
             field_chosen: field.and_then(|field| field.chosen),
             by_keyboard: self.by_keyboard,
-            kept: self.loaded.profile.own.get(place::ID).cloned(),
-            in_file: self.loaded.store.as_ref().and_then(|store| {
+            kept: self.loaded.borrow().profile.own.get(place::ID).cloned(),
+            in_file: self.loaded.borrow().store.as_ref().and_then(|store| {
                 store
                     .open(&self.context)
                     .profile

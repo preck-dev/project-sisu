@@ -9,9 +9,9 @@
 //! is written and read only on the user's own acts, a position or a notification follows only the
 //! user's "allow", and a document that is named as the one that asks is one of the process's own.
 //!
-//! The channel to the embedder is a callback, not a sender, so it has no gate of its own; the
+//! The channel to the embedder is a callback, not a sender, so its gate is not made by `gate`: the
 //! rule runs in the callback (`ScriptToEmbedderChan::new_checked` in `servo-embedder-traits`),
-//! on the router thread of the first process, which is where the gate's thread is for the others.
+//! on a thread of the process's own, which passes on one message at a time (#719).
 //!
 //! [`check`] has **no wildcard arm**: a new variant of `EmbedderMsg` does not compile until
 //! someone has said what is checked of it
@@ -137,18 +137,20 @@ fn window_held(
     Err(Refused::new(
         message,
         format!("it spoke for the window {webview:?}, of which it holds no page"),
-    ))
+    )
+    .asked_by_a_page_if(record.late_for_the_window(webview)))
 }
 
-/// **Check 50, a page that has closed.** For a refusal of a message that names `page`: it does not
-/// count towards ending the process if the process had that page and the constellation has closed
-/// it. The closed page may have been the window's last one of the process, so this is asked of
-/// [`window_held`]'s refusals too.
+/// **Check 50, a page that has closed.** For a refusal of a message that names `page` and
+/// `webview`: it does not count towards ending the process if the process had that page in that
+/// window and the constellation has closed it. The closed page may have been the window's last
+/// one of the process, so this is asked of [`window_held`]'s refusals too.
 fn not_counted_if_closed(
     record: &ProcessRecord,
     page: PipelineId,
+    webview: WebViewId,
 ) -> impl FnOnce(Refused) -> Refused {
-    move |refused| refused.asked_by_a_page_if(record.has_gone(page))
+    move |refused| refused.asked_by_a_page_if(record.has_gone_from(page, webview))
 }
 
 /// **Check 44, what the window shows now.** What shows something in a window, or asks the person
@@ -159,7 +161,12 @@ fn not_counted_if_closed(
 /// **Late is not refused.** A page that has just been left, and a frame that was made in one, need
 /// not know it: [`rule`] drops the message ([`Timing::TooLate`]) and answers it, and does not count
 /// it.
-fn shown_now(message: &'static str, webview: WebViewId, shown: Shown) -> Result<Timing, Refused> {
+fn shown_now(
+    record: &ProcessRecord,
+    message: &'static str,
+    webview: WebViewId,
+    shown: Shown,
+) -> Result<Timing, Refused> {
     match shown {
         Shown::Now => return Ok(Timing::InTime),
         Shown::Lately | Shown::MadeOutOfTab => return Ok(Timing::TooLate),
@@ -170,7 +177,8 @@ fn shown_now(message: &'static str, webview: WebViewId, shown: Shown) -> Result<
         format!(
             "it spoke for the window {webview:?}, which shows no page of its own now (a page that was left, in the session history)"
         ),
-    ))
+    )
+    .asked_by_a_page_if(record.late_for_the_window(webview)))
 }
 
 /// As [`window_held`], and the window shows a page of the process now ([`shown_now`]).
@@ -180,7 +188,7 @@ fn window_shows_it(
     webview: WebViewId,
 ) -> Result<Timing, Refused> {
     window_held(record, message, webview)?;
-    shown_now(message, webview, record.shown_in(webview))
+    shown_now(record, message, webview, record.shown_in(webview))
 }
 
 /// As [`window_shows_it`], for the end of fullscreen, which is passed on for a page that was just
@@ -194,7 +202,7 @@ fn window_shows_it_or_did(
     window_held(record, message, webview)?;
     match record.shown_in(webview) {
         Shown::Lately => Ok(Timing::InTime),
-        shown => shown_now(message, webview, shown),
+        shown => shown_now(record, message, webview, shown),
     }
 }
 
@@ -206,6 +214,7 @@ fn control_shown(
 ) -> Result<Timing, Refused> {
     control_held(record, message, id)?;
     shown_now(
+        record,
         message,
         id.webview_id,
         record.shown_page(id.pipeline_id, id.webview_id),
@@ -246,7 +255,7 @@ fn control_held(
             id.pipeline_id, id.webview_id
         ),
     )
-    .asked_by_a_page_if(record.has_gone(id.pipeline_id)))
+    .asked_by_a_page_if(record.has_gone_from(id.pipeline_id, id.webview_id)))
 }
 
 /// **Check 26, for a watch of the position.** The same, for the pair that names a watch.
@@ -265,7 +274,7 @@ fn watch_held(
             id.pipeline_id, id.webview_id
         ),
     )
-    .asked_by_a_page_if(record.has_gone(id.pipeline_id)))
+    .asked_by_a_page_if(record.has_gone_from(id.pipeline_id, id.webview_id)))
 }
 
 /// **Check 27, what is the first process's own.** Developer tools and Bluetooth are started by
@@ -308,7 +317,8 @@ fn top_page_held(
         format!(
             "it spoke for the top of the window {webview:?}, and it holds no page there that is the window's page now or is loading (an iframe, a page that was left, or one that was closed)"
         ),
-    ))
+    )
+    .asked_by_a_page_if(record.late_for_the_window(webview)))
 }
 
 /// **Check 15, the address that comes with an icon** (#1627): an address that a page at the top of
@@ -328,7 +338,8 @@ fn address_of_an_icon(
             format!(
                 "it gave an icon for {url}, which no page of it at the top of the window {webview:?} may say it is at"
             ),
-        )),
+        )
+        .asked_by_a_page_if(record.late_for_the_window(webview))),
     }
 }
 
@@ -354,7 +365,8 @@ fn accessibility_of_the_active_page(
             "it sent the accessibility tree {tree_id:?}, epoch {}, for the window {webview:?}, and it holds no active top-level page there with that tree and an epoch that the constellation set",
             epoch.0
         ),
-    ))
+    )
+    .asked_by_a_page_if(record.late_for_the_window(webview)))
 }
 
 /// **Check 28, writing to the clipboard.** A write or a clear is passed on only within
@@ -417,7 +429,7 @@ fn read_of_the_clipboard(
             document_that_asks(record, "GetClipboardText", webview, source)?;
             // One that is too late is not passed on, and uses up nothing.
             let shown = record.shown_page(source.pipeline_id, webview);
-            if shown_now("GetClipboardText", webview, shown)? == Timing::TooLate {
+            if shown_now(record, "GetClipboardText", webview, shown)? == Timing::TooLate {
                 return Ok(Timing::TooLate);
             }
             if record.use_activation(source.pipeline_id, webview, READ_WINDOW) {
@@ -475,7 +487,7 @@ fn document_that_asks(
                 source.pipeline_id
             ),
         )
-        .asked_by_a_page_if(record.has_gone(source.pipeline_id)));
+        .asked_by_a_page_if(record.has_gone_from(source.pipeline_id, webview)));
     }
     match record.is_frame(source.pipeline_id) {
         // A page that was closed lately is not known any more: it says what it says.
@@ -553,7 +565,7 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
         // is one must have been put at that address.
         EmbedderMsg::MiddleClickedLink(webview, pipeline, link, document, load) => {
             let timing = window_shows_it(record, name, *webview)
-                .map_err(not_counted_if_closed(record, *pipeline))?;
+                .map_err(not_counted_if_closed(record, *pipeline, *webview))?;
             if timing == Timing::TooLate {
                 return Ok(Timing::TooLate);
             }
@@ -564,7 +576,7 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
                         "it named the page {pipeline:?}, which is not a page of its own in the window {webview:?}"
                     ),
                 )
-                .asked_by_a_page_if(record.has_gone(*pipeline)));
+                .asked_by_a_page_if(record.has_gone_from(*pipeline, *webview)));
             }
             // The constellation passes the origin on to the process of the new tab, which may make
             // the request for it (check 7), so it is not the sender's to choose.
@@ -647,8 +659,11 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
             let (SimpleDialogRequest::Alert { id, .. } |
             SimpleDialogRequest::Confirm { id, .. } |
             SimpleDialogRequest::Prompt { id, .. }) = dialog;
-            window_held(record, name, *webview)
-                .map_err(not_counted_if_closed(record, id.pipeline_id))?;
+            window_held(record, name, *webview).map_err(not_counted_if_closed(
+                record,
+                id.pipeline_id,
+                *webview,
+            ))?;
             let timing = control_shown(record, name, id)?;
             if id.webview_id != *webview {
                 return Err(Refused::new(
@@ -674,7 +689,7 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
             match reader {
                 ClipboardReader::Person => held?,
                 ClipboardReader::Page(source) => {
-                    held.map_err(not_counted_if_closed(record, source.pipeline_id))?
+                    held.map_err(not_counted_if_closed(record, source.pipeline_id, *webview))?
                 },
             }
             return read_of_the_clipboard(record, *webview, reader);
@@ -691,12 +706,12 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
                 )
             };
             window_held(record, name, *webview)
-                .map_err(not_counted_if_closed(record, source.pipeline_id))
+                .map_err(not_counted_if_closed(record, source.pipeline_id, *webview))
                 .and_then(|()| document_that_asks(record, name, *webview, source))
                 .map_err(outlived)?;
             // One that is too late is not asked, so it opens no question.
             let shown = record.shown_page(source.pipeline_id, *webview);
-            if shown_now(name, *webview, shown).map_err(outlived)? == Timing::TooLate {
+            if shown_now(record, name, *webview, shown).map_err(outlived)? == Timing::TooLate {
                 return Ok(Timing::TooLate);
             }
             if !record.open_question() {
@@ -759,6 +774,7 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
         // `LoadFinished`. Which document is the tab's page is the constellation's to say too.
         EmbedderMsg::NotifyLoadStatusChanged(..) |
         EmbedderMsg::NotifyNewDocument(..) |
+        EmbedderMsg::TakenByTheWindow(..) |
         EmbedderMsg::OnDevtoolsStarted(..) |
         EmbedderMsg::ClipboardReadRefused(..) |
         EmbedderMsg::RequestDevtoolsConnection(_) |
@@ -903,6 +919,14 @@ pub fn rule(record: &Arc<ProcessRecord>, message: EmbedderMsg) -> Option<Embedde
             None
         },
         Ok(Timing::InTime) => Some(match message {
+            // **Check 67:** the window hands this referrer back with the load of the new tab,
+            // whose process may then name it.
+            EmbedderMsg::MiddleClickedLink(webview, pipeline, link, document, mut load) => {
+                load.referrer = load
+                    .referrer
+                    .filter(|referrer| record.may_give_as_referrer(referrer));
+                EmbedderMsg::MiddleClickedLink(webview, pipeline, link, document, load)
+            },
             EmbedderMsg::RequestPermission(webview, feature, source, callback) => {
                 match watch_the_answer(record, webview, feature, callback.clone()) {
                     Ok(watched) => {

@@ -74,6 +74,12 @@ pub enum IndexedDBTxnMode {
     Versionchange,
 }
 
+/// How deep the arrays of a key may be nested. A deeper one is not a key, so that none is stored
+/// that could not be read back: reading takes a frame of the stack for each level, and a damaged
+/// database could name millions of them. A message between processes is read only to 256 levels,
+/// and each array of a key takes two of them, so the limit leaves room for what is around a key.
+pub const MAX_KEY_DEPTH: usize = 100;
+
 /// <https://www.w3.org/TR/IndexedDB-3/#key-type>
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
 pub enum IndexedDBKeyType {
@@ -443,9 +449,9 @@ pub enum AsyncSchemaOperation {
 impl AsyncSchemaOperation {
     pub fn notify_error(&self, error: BackendError) {
         match self {
-            AsyncSchemaOperation::CreateIndex { .. } |
-            AsyncSchemaOperation::RenameIndex { .. } |
-            AsyncSchemaOperation::DeleteIndex { .. } => {},
+            AsyncSchemaOperation::CreateIndex { callback, .. } |
+            AsyncSchemaOperation::RenameIndex { callback, .. } |
+            AsyncSchemaOperation::DeleteIndex { callback, .. } |
             AsyncSchemaOperation::CreateObjectStore { callback, .. } |
             AsyncSchemaOperation::RenameObjectStore { callback, .. } |
             AsyncSchemaOperation::DeleteObjectStore { callback, .. } => {

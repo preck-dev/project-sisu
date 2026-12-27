@@ -4,6 +4,7 @@
 
 //! Enum wrappers to be able to select different channel implementations at runtime.
 
+use std::collections::VecDeque;
 use std::fmt::Display;
 use std::marker::PhantomData;
 use std::panic::Location;
@@ -28,8 +29,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 mod answers;
 pub use answers::{
     ANSWER_OVERHEAD, AnswerJob, AnswerOutbox, AnswerPlace, AnswerScope, AnswerScopeGuard,
-    LaterScope, MeasuredAnswer, StreamOf, answer_size, forward_ipc_stream, measure_answer,
-    note_held_region, note_port_message, proxy_ipc_sender, proxy_ipc_stream, read_answers_through,
+    EndOfStream, LaterScope, MeasuredAnswer, StreamOf, answer_size, forward_ipc_stream,
+    measure_answer, note_held_region, note_port_message, proxy_ipc_sender, proxy_ipc_stream,
+    read_answers_through,
 };
 mod callback;
 pub use callback::GenericCallback;
@@ -301,6 +303,8 @@ impl<T: Serialize> MallocSizeOf for GenericSender<T> {
 pub enum SendError {
     Disconnected,
     SerializationError(String),
+    /// The process that was to receive could not be started, and why.
+    NotStarted(String),
 }
 
 impl From<IpcError> for SendError {
@@ -520,6 +524,15 @@ where
         }
     }
 
+    /// Whether part of a message from another process has arrived and not all of it: see
+    /// `IpcReceiver::has_begun_message`.
+    pub fn has_begun_message(&self) -> bool {
+        match &self.0 {
+            GenericReceiverVariants::Ipc(receiver) => receiver.has_begun_message(),
+            GenericReceiverVariants::Crossbeam(_) => false,
+        }
+    }
+
     /// Route to a crossbeam receiver, preserving any errors.
     ///
     /// For `Crossbeam` receivers this is a no-op, while for `Ipc` receivers
@@ -563,16 +576,45 @@ where
     where
         T: Send + 'static,
     {
+        self.route_waiting(bound, None)
+    }
+
+    /// As [`route_bounded`](Self::route_bounded), and **at most `bytes` wait in the queue**, shared
+    /// memory counted (#719). One message that is larger waits alone, so none is refused.
+    pub fn route_bounded_bytes(self, bound: usize, bytes: usize) -> RoutedReceiver<T>
+    where
+        T: Send + 'static,
+    {
+        self.route_waiting(bound, Some(bytes))
+    }
+
+    fn route_waiting(self, bound: usize, bytes: Option<usize>) -> RoutedReceiver<T>
+    where
+        T: Send + 'static,
+    {
         match self.0 {
             GenericReceiverVariants::Ipc(ipc_receiver) => {
-                let (crossbeam_sender, crossbeam_receiver) =
-                    crossbeam_channel::bounded(bound.max(1));
+                let bound = bound.max(1);
+                // With a bound in bytes, this thread waits for both bounds itself and the queue
+                // has none: only a queue without one is empty once its receiver is dropped, so
+                // that the wait ends. A bounded one keeps its messages and their number.
+                let (crossbeam_sender, crossbeam_receiver) = match bytes {
+                    Some(_) => crossbeam_channel::unbounded(),
+                    None => crossbeam_channel::bounded(bound),
+                };
                 let spawned = std::thread::Builder::new()
                     .name("RouteBounded".to_owned())
                     .spawn(move || {
+                        // The sizes of what was put into the queue last. This thread alone puts
+                        // into it, so the last `len` of them are of what waits there.
+                        let mut sizes = VecDeque::new();
                         loop {
-                            let message = match ipc_receiver.recv() {
-                                Ok(message) => Ok(message),
+                            let mut size = 0;
+                            let message = match ipc_receiver.recv_sized() {
+                                Ok((message, its_size)) => {
+                                    size = its_size;
+                                    Ok(message)
+                                },
                                 // Every sender is gone, or the socket is: the end.
                                 Err(IpcError::Disconnected | IpcError::Io(_)) => break,
                                 // A message that does not read as what the channel carries is
@@ -580,6 +622,27 @@ where
                                 // does, and the next one is read.
                                 Err(error) => Err(error.into()),
                             };
+                            if let Some(bytes) = bytes {
+                                // A queue that is dropped discards what waits in it, so this ends.
+                                let mut pause = Duration::from_micros(20);
+                                loop {
+                                    while sizes.len() > crossbeam_sender.len() {
+                                        sizes.pop_front();
+                                    }
+                                    let waiting: usize = sizes.iter().sum();
+                                    let full_of_bytes =
+                                        waiting != 0 && waiting.saturating_add(size) > bytes;
+                                    if sizes.len() < bound && !full_of_bytes {
+                                        break;
+                                    }
+                                    std::thread::sleep(pause);
+                                    // A reader takes a few small messages in a moment, and waits
+                                    // for more if this thread sleeps long.
+                                    let longest = if full_of_bytes { 16_000 } else { 1_000 };
+                                    pause = (pause * 2).min(Duration::from_micros(longest));
+                                }
+                                sizes.push_back(size);
+                            }
                             if crossbeam_sender.send(message).is_err() {
                                 break;
                             }

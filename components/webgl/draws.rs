@@ -4,7 +4,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! What a draw reads, checked before the draw reaches the graphics driver (#1064,
+//! What a draw reads, and what transform feedback writes of it, checked before the draw reaches
+//! the graphics driver (#1064 and #1580,
 //! `docs/design/process-broker/1064-what-a-webgl-draw-reads.md`).
 //!
 //! WebGL says which draws are an error because of the buffers that they read, and the same draws
@@ -18,9 +19,12 @@
 #![expect(unsafe_code)]
 
 use std::cell::Cell;
+use std::num::NonZeroU32;
 use std::rc::Rc;
 
-use glow::{self as gl, Context as Gl, HasContext, NativeBuffer, NativeVertexArray};
+use glow::{
+    self as gl, Context as Gl, HasContext, NativeBuffer, NativeTransformFeedback, NativeVertexArray,
+};
 use log::{debug, warn};
 use rustc_hash::FxHashMap;
 use servo_canvas_traits::webgl::{
@@ -215,6 +219,45 @@ struct Program {
     /// One bit for each attribute.
     attributes: u64,
     uniform_blocks: Vec<UniformBlock>,
+    /// The bytes that transform feedback writes for one vertex, for each buffer that it writes
+    /// to. `None` if that is not known.
+    captured: Option<Rc<[u64]>>,
+}
+
+/// The bytes of a varying of `type_` that transform feedback captures. Desktop GL has more, such
+/// as `gl_SkipComponents1`, which have no size here.
+fn captured_bytes(type_: u32) -> Option<u64> {
+    let components = match type_ {
+        gl::FLOAT | gl::INT | gl::UNSIGNED_INT => 1,
+        gl::FLOAT_VEC2 | gl::INT_VEC2 | gl::UNSIGNED_INT_VEC2 => 2,
+        gl::FLOAT_VEC3 | gl::INT_VEC3 | gl::UNSIGNED_INT_VEC3 => 3,
+        gl::FLOAT_VEC4 | gl::INT_VEC4 | gl::UNSIGNED_INT_VEC4 | gl::FLOAT_MAT2 => 4,
+        gl::FLOAT_MAT2x3 | gl::FLOAT_MAT3x2 => 6,
+        gl::FLOAT_MAT2x4 | gl::FLOAT_MAT4x2 => 8,
+        gl::FLOAT_MAT3 => 9,
+        gl::FLOAT_MAT3x4 | gl::FLOAT_MAT4x3 => 12,
+        gl::FLOAT_MAT4 => 16,
+        _ => return None,
+    };
+    Some(components * 4)
+}
+
+/// [`Program::captured`] of a program that has just been linked.
+fn captured_by(gl: &Gl, id: WebGLProgramId, info: &ProgramLinkInfo) -> Option<Rc<[u64]>> {
+    let varyings = (0..info.transform_feedback_length.max(0).unsigned_abs())
+        .map(|index| {
+            let varying = unsafe { gl.get_transform_feedback_varying(id.glow(), index) }?;
+            let size = u64::try_from(varying.size).ok().filter(|size| *size > 0)?;
+            captured_bytes(varying.tftype)?.checked_mul(size)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if varyings.is_empty() {
+        return None;
+    }
+    if info.transform_feedback_mode.unsigned_abs() == gl::SEPARATE_ATTRIBS {
+        return Some(varyings.into());
+    }
+    Some([varyings.iter().sum()].into())
 }
 
 impl Program {
@@ -244,6 +287,7 @@ impl Program {
         }
         Program {
             attributes,
+            captured: None,
             uniform_blocks: info
                 .active_uniform_blocks
                 .iter()
@@ -263,19 +307,44 @@ impl Program {
     }
 }
 
-/// The part of a buffer that a uniform buffer binding names.
+/// The part of a buffer that an indexed binding of uniform buffers or of transform feedback
+/// names.
 #[derive(Clone, Copy, Debug)]
-struct UniformBinding {
+struct IndexedBinding {
     buffer: WebGLBufferId,
     offset: u64,
-    /// `u64::MAX` for the whole buffer, however long it is when a draw reads it.
+    /// `u64::MAX` for the whole buffer, however long it is when a draw uses it.
     size: u64,
+}
+
+/// What this thread knows of one transform feedback object.
+#[derive(Debug, Default)]
+struct TransformFeedback {
+    bindings: FxHashMap<u32, IndexedBinding>,
+    /// `Some` while it is active.
+    capture: Option<Capture>,
+}
+
+/// An active transform feedback.
+#[derive(Debug)]
+struct Capture {
+    paused: bool,
+    /// The primitives that it was begun with.
+    mode: u32,
+    /// The program that it was begun with, and [`Program::captured`] of it then. The latter is
+    /// `None`, and no vertex has room, once the name stands for something else.
+    program: Option<WebGLProgramId>,
+    captured: Option<Rc<[u64]>>,
+    /// The vertices that fitted into the buffers when it was begun: a driver may have taken their
+    /// sizes then.
+    room: u64,
+    written: u64,
 }
 
 /// The vertices that a draw names.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Vertices {
-    Range { first: i32, count: i32 },
+    Range { mode: u32, first: i32, count: i32 },
     Indexed { count: i32, type_: u32, offset: u32 },
 }
 
@@ -352,7 +421,12 @@ pub(crate) struct DrawState {
     last_buffer: u32,
     /// What is bound to each target but `ELEMENT_ARRAY_BUFFER`, which each vertex array has.
     bound: FxHashMap<u32, WebGLBufferId>,
-    uniform_bindings: FxHashMap<u32, UniformBinding>,
+    uniform_bindings: FxHashMap<u32, IndexedBinding>,
+    /// By GL's name; 0 is the default one.
+    transform_feedbacks: FxHashMap<u32, TransformFeedback>,
+    transform_feedback: u32,
+    /// Whether GL says if transform feedback is active. A desktop GL older than 4.0 may not.
+    knows_active_feedback: bool,
     /// `None` is GL's own vertex array 0.
     vertex_arrays: FxHashMap<Option<NativeVertexArray>, VertexArray>,
     default_vertex_array: Option<NativeVertexArray>,
@@ -374,7 +448,7 @@ pub(crate) struct DrawState {
 ///
 /// # Safety
 /// The context of `gl` must be current, and `call` sound.
-unsafe fn succeeds(gl: &Gl, name: &str, call: impl FnOnce()) -> bool {
+pub(crate) unsafe fn succeeds(gl: &Gl, name: &str, call: impl FnOnce()) -> bool {
     // An error that is still there would be taken for one of this call. GL can keep several, and
     // a context that is lost answers with one for ever.
     for _ in 0..8 {
@@ -407,6 +481,12 @@ impl DrawState {
         } else {
             Restart::Never
         };
+        let knows_active_feedback = is_webgl2 &&
+            unsafe {
+                succeeds(gl, "GetBooleanv(TRANSFORM_FEEDBACK_ACTIVE)", || {
+                    gl.get_parameter_bool(gl::TRANSFORM_FEEDBACK_ACTIVE);
+                })
+            };
         let max_element_index = if is_webgl2 {
             u32::try_from(limits.max_element_index).unwrap_or(u32::MAX)
         } else {
@@ -420,6 +500,7 @@ impl DrawState {
             uniform_offset_alignment: limits.uniform_buffer_offset_alignment.max(1),
             max_element_index,
             restart,
+            knows_active_feedback,
             ..Default::default()
         };
         state.add_vertex_array(None);
@@ -570,19 +651,25 @@ impl DrawState {
         // No draw is made then that reads the binding that it still has.
         let id = id.filter(|_| is_taken);
         self.note_bound(target, id);
-        if target != gl::UNIFORM_BUFFER {
-            return;
-        }
+        let bindings = if target == gl::UNIFORM_BUFFER {
+            &mut self.uniform_bindings
+        } else {
+            &mut self
+                .transform_feedbacks
+                .entry(self.transform_feedback)
+                .or_default()
+                .bindings
+        };
         let Some(buffer) = id else {
-            self.uniform_bindings.remove(&index);
+            bindings.remove(&index);
             return;
         };
         let (offset, size) = range.map_or((0, u64::MAX), |(offset, size)| {
             (offset.unsigned_abs().into(), size.unsigned_abs().into())
         });
-        self.uniform_bindings.insert(
+        bindings.insert(
             index,
-            UniformBinding {
+            IndexedBinding {
                 buffer,
                 offset,
                 size,
@@ -821,10 +908,33 @@ impl DrawState {
     /// GL uses the name of a deleted program again.
     pub(crate) fn program_created(&mut self, id: WebGLProgramId) {
         self.programs.remove(&id);
+        self.stop_captures_of(id);
     }
 
-    pub(crate) fn program_linked(&mut self, id: WebGLProgramId, info: &ProgramLinkInfo) {
-        let program = info.linked.then(|| Rc::new(Program::new(info)));
+    /// `id` is no longer the program that a transform feedback was begun with, so nothing is known
+    /// of what that one would write: until it is begun again, it allows no draw that writes. GL
+    /// should refuse such a link, and should not resume with such a program, but this does not
+    /// rely on it.
+    fn stop_captures_of(&mut self, id: WebGLProgramId) {
+        for feedback in self.transform_feedbacks.values_mut() {
+            if let Some(capture) = &mut feedback.capture &&
+                capture.program == Some(id)
+            {
+                capture.captured = None;
+            }
+        }
+    }
+
+    /// After a link that GL took, whether it succeeded or not. One that GL refuses, as for a program
+    /// that a paused transform feedback uses, leaves the program as it was.
+    pub(crate) fn program_linked(&mut self, gl: &Gl, id: WebGLProgramId, info: &ProgramLinkInfo) {
+        self.stop_captures_of(id);
+        let program = info.linked.then(|| {
+            Rc::new(Program {
+                captured: captured_by(gl, id, info),
+                ..Program::new(info)
+            })
+        });
         if self.program_in_use == Some(id) {
             self.executable = program.clone();
         }
@@ -868,10 +978,146 @@ impl DrawState {
         known.binding.set(binding);
     }
 
+    // Transform feedback
+    //
+    // GL is asked what a call has done, not whether it gave an error: the error is the page's.
+
+    fn current_transform_feedback(gl: &Gl) -> u32 {
+        unsafe { gl.get_parameter_i32(gl::TRANSFORM_FEEDBACK_BINDING) }.unsigned_abs()
+    }
+
+    pub(crate) fn bind_transform_feedback(&mut self, gl: &Gl, target: u32, id: u32) {
+        let native = NonZeroU32::new(id).map(NativeTransformFeedback);
+        unsafe { gl.bind_transform_feedback(target, native) };
+        self.transform_feedback = Self::current_transform_feedback(gl);
+    }
+
+    pub(crate) fn delete_transform_feedback(&mut self, gl: &Gl, id: u32) {
+        let Some(native) = NonZeroU32::new(id).map(NativeTransformFeedback) else {
+            return;
+        };
+        unsafe { gl.delete_transform_feedback(native) };
+        // GL does not delete an active one.
+        if !unsafe { gl.is_transform_feedback(native) } {
+            self.transform_feedbacks.remove(&id);
+        }
+        self.transform_feedback = Self::current_transform_feedback(gl);
+    }
+
+    /// Where GL does not say whether it is active, it is not begun.
+    pub(crate) fn begin_transform_feedback(&mut self, gl: &Gl, mode: u32) {
+        if !self.knows_active_feedback {
+            warn!("BeginTransformFeedback: this GL does not say whether it is active");
+            return;
+        }
+        unsafe { gl.begin_transform_feedback(mode) };
+        if !unsafe { gl.get_parameter_bool(gl::TRANSFORM_FEEDBACK_ACTIVE) } {
+            return;
+        }
+        let captured = self
+            .executable
+            .as_ref()
+            .and_then(|program| program.captured.clone());
+        let room = self.room(captured.as_deref());
+        let program = self.program_in_use;
+        // One that is active already stays as it was begun.
+        self.transform_feedbacks
+            .entry(self.transform_feedback)
+            .or_default()
+            .capture
+            .get_or_insert(Capture {
+                paused: false,
+                mode,
+                program,
+                captured,
+                room,
+                written: 0,
+            });
+    }
+
+    /// `EndTransformFeedback`, `PauseTransformFeedback` or `ResumeTransformFeedback`; `call` is
+    /// the one that is made.
+    pub(crate) fn change_transform_feedback(&mut self, gl: &Gl, call: impl FnOnce()) {
+        // It was never begun then, and such a GL may not have the last two.
+        if !self.knows_active_feedback {
+            return;
+        }
+        call();
+        let Some(feedback) = self.transform_feedbacks.get_mut(&self.transform_feedback) else {
+            return;
+        };
+        if !unsafe { gl.get_parameter_bool(gl::TRANSFORM_FEEDBACK_ACTIVE) } {
+            feedback.capture = None;
+        } else if let Some(capture) = &mut feedback.capture {
+            capture.paused = unsafe { gl.get_parameter_bool(gl::TRANSFORM_FEEDBACK_PAUSED) };
+        }
+    }
+
+    /// The vertices that fit into the buffers that are bound to the current transform feedback,
+    /// if `captured` is what is written to them for one vertex.
+    fn room(&self, captured: Option<&[u64]>) -> u64 {
+        let feedback = self.transform_feedbacks.get(&self.transform_feedback);
+        let room_of = |(index, bytes): (u32, &u64)| {
+            let binding = feedback?.bindings.get(&index)?;
+            let len = self.buffers.get(&binding.buffer)?.len;
+            len.saturating_sub(binding.offset)
+                .min(binding.size)
+                .checked_div(*bytes)
+        };
+        captured
+            .and_then(|captured| {
+                (0..)
+                    .zip(captured)
+                    .map(|buffer| room_of(buffer).unwrap_or(0))
+                    .min()
+            })
+            .unwrap_or(0)
+    }
+
+    /// How many vertices the current transform feedback has written after a draw of `vertices`,
+    /// `instances` times. `None` if it writes nothing, `Err` if WebGL refuses the draw.
+    fn written_after(
+        &self,
+        vertices: Vertices,
+        instances: u64,
+    ) -> Result<Option<u64>, &'static str> {
+        let Some(capture) = self
+            .transform_feedbacks
+            .get(&self.transform_feedback)
+            .and_then(|feedback| feedback.capture.as_ref())
+            .filter(|capture| !capture.paused)
+        else {
+            return Ok(None);
+        };
+        let Vertices::Range { mode, count, .. } = vertices else {
+            return Err("an indexed draw while transform feedback is active");
+        };
+        if mode != capture.mode {
+            return Err("other primitives than transform feedback was begun with");
+        }
+        if self.program_in_use != capture.program {
+            return Err("another program than transform feedback was begun with");
+        }
+        let count = u64::try_from(count).map_err(|_| "a negative count")?;
+        // Only whole primitives are written.
+        let count = match mode {
+            gl::LINES => count - count % 2,
+            gl::TRIANGLES => count - count % 3,
+            _ => count,
+        };
+        let written = capture
+            .written
+            .saturating_add(count.saturating_mul(instances));
+        if written > capture.room.min(self.room(capture.captured.as_deref())) {
+            return Err("a buffer of transform feedback is too small");
+        }
+        Ok(Some(written))
+    }
+
     // Draws
 
-    /// Whether a draw of `vertices`, `instances` times, reads only what is in the buffers that it
-    /// names. If not, it must not reach GL.
+    /// Whether a draw of `vertices`, `instances` times, reads and writes only what is in the
+    /// buffers that it names. If not, it must not reach GL.
     pub(crate) fn allows(&mut self, gl: &Gl, vertices: Vertices, instances: i32) -> bool {
         let result = self.check(gl, vertices, instances);
         if let Err(reason) = result {
@@ -895,6 +1141,17 @@ impl DrawState {
             set_index,
             enabled: false,
         };
+    }
+
+    /// As on a desktop GL that does not know `TRANSFORM_FEEDBACK_ACTIVE`.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn forget_active_feedback(&mut self) {
+        self.knows_active_feedback = false;
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn transform_feedback_is_default(&self) -> bool {
+        self.transform_feedback == 0 && self.transform_feedbacks.keys().all(|id| *id == 0)
     }
 
     /// The buffer, the offset and the size of a uniform buffer binding; `u64::MAX` is the size of
@@ -932,9 +1189,11 @@ impl DrawState {
             .vertex_arrays
             .get(&self.vertex_array)
             .ok_or("no vertex array is bound")?;
+        let written = self.written_after(vertices, instances)?;
+
         // One more than the highest vertex that is read.
         let vertices = match vertices {
-            Vertices::Range { first, count } => {
+            Vertices::Range { first, count, .. } => {
                 let first = u64::try_from(first).map_err(|_| "a negative first vertex")?;
                 let count = u64::try_from(count).map_err(|_| "a negative count")?;
                 // Some drivers restart at the number of a vertex too.
@@ -988,6 +1247,14 @@ impl DrawState {
             if held < needed {
                 return Err("a vertex is not in the buffer of an attribute");
             }
+        }
+        if let Some(written) = written &&
+            let Some(capture) = self
+                .transform_feedbacks
+                .get_mut(&self.transform_feedback)
+                .and_then(|feedback| feedback.capture.as_mut())
+        {
+            capture.written = written;
         }
         Ok(())
     }

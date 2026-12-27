@@ -825,8 +825,8 @@ pub enum ScriptToConstellationMessage {
     CompleteMessagePortTransfer(MessagePortRouterId, Vec<MessagePortId>),
     /// The results of attempting to complete the transfer of a batch of ports.
     MessagePortTransferResult(
-        /* The router whose transfer of ports succeeded, if any */
-        Option<MessagePortRouterId>,
+        /* The router that the ports were sent to */
+        MessagePortRouterId,
         /* The ids of ports transferred successfully */
         Vec<MessagePortId>,
         /* The ids, and buffers, of ports whose transfer failed */
@@ -926,6 +926,9 @@ pub enum ScriptToConstellationMessage {
         PipelineId,
         GenericSender<Option<(BrowsingContextId, Option<PipelineId>)>>,
     ),
+    /// The child browsing contexts of the sender's page whose `<iframe>`s are in the document
+    /// tree, in the order in which they were inserted. The two messages below are answered from this.
+    SetDocumentTreeChildren(Vec<BrowsingContextId>),
     /// Get the count of child browsing contexts for a given browsing context.
     GetChildBrowsingContextCount(BrowsingContextId, GenericSender<usize>),
     /// Get the nth child browsing context ID for a given browsing context, when sorted in
@@ -1017,12 +1020,19 @@ pub enum ScriptToConstellationMessage {
     /// A log entry, with the top-level browsing context id and thread name
     LogEntry(Option<ScriptEventLoopId>, Option<String>, LogEntry),
     /// Discard the document.
-    DiscardDocument,
+    DiscardDocument {
+        /// It was told to unload because another page took its place. `false` when it is
+        /// destroyed or its window closes.
+        left: bool,
+    },
     /// A document of this pipeline's page gave up what it kept for a page that was left (issue
     /// #736), or has more tasks waiting than are kept (issue #795): discard the top-level page of
     /// the sender, if that page is still away, so that it is loaded again when it is shown, with
     /// the frames of other sites in it.
     DiscardLeftPage,
+    /// The sender's page, at the top of its web view, is left while scrolled to this place: a
+    /// page that history loads in its stead is put there again.
+    LeftScrolledAt(f32, f32),
     /// Discard the browsing context.
     DiscardTopLevelBrowsingContext,
     /// The sender's page is about to be left, and has frames: fire `beforeunload` in those of
@@ -1076,6 +1086,29 @@ pub enum ScriptToConstellationMessage {
     ReleaseWakeLock(WakeLockType),
     /// Add tuple to upgrade insecure navigations set to keep in sync with global scope.
     AddTupleToUpgradeInsecureNavigationsSet(UpgradeInsecureNavigations),
+}
+
+impl ScriptToConstellationMessage {
+    /// Call `visit` with the number of each message port that the message carries to whoever is
+    /// given it, also of those in the messages that wait inside the ports. A message only names a
+    /// port that it sends on (`MessagePortShipped`) or takes (`CompleteMessagePortTransfer`):
+    /// those are not carried.
+    pub fn for_each_carried_port(&self, visit: &mut dyn FnMut(MessagePortId)) {
+        match self {
+            Self::MessagePortTransferResult(_, _, failed) => {
+                for info in failed.values() {
+                    for task in &info.port_message_queue {
+                        task.data.for_each_port(visit);
+                    }
+                }
+            },
+            Self::RerouteMessagePort(_, task) => task.data.for_each_port(visit),
+            Self::PostMessage { data, .. } => data.for_each_port(visit),
+            Self::ForwardDOMMessage(message, _) => message.data.for_each_port(visit),
+            Self::ConnectSharedWorker(request) => request.port.for_each_port(visit),
+            _ => {},
+        }
+    }
 }
 
 impl fmt::Debug for ScriptToConstellationMessage {

@@ -15,13 +15,13 @@ A new crate of this kind cannot come in unseen: the `Dependencies` check compare
 | Part | Input from the web | Goes with SpiderMonkey? | Recommendation | Work |
 | --- | --- | --- | --- | --- |
 | [zlib](#zlib) | Yes: fonts | In part | **Done** (#1251), except in ANGLE's Windows DLL | Done |
-| [Zstandard](#zstandard) | Yes: every answer from the network | No | **Next** ([issue text](#the-issue-to-open-next)) | 1 day |
+| [Zstandard](#zstandard) | Yes: every answer from the network | No | **Done** (#1514) | Done |
 | [Font check](#the-font-check) (OTS) | Yes: fonts of pages | No | After Windows draws the fonts of pages with Skrifa | 1 to 2 days, and that step first |
 | [ANGLE](#angle) | Yes: WebGL shaders and drawing | No | Keep for now; the largest part after the engine | Not estimated |
 | [SQLite](#sqlite) | Yes: what pages store | No | Keep; look again when Turso can change tables `WITHOUT ROWID` | 2 to 3 days then |
 | [AWS-LC](#aws-lc-https) | Yes: every HTTPS connection | No | Keep, until a replacement has been audited | 1 day then |
 | [jemalloc](#jemalloc) | No code reads input | No | Keep; it is in no program that is published today | Under half a day |
-| [`psm`, `stacker`, Wasmtime](#what-comes-with-boa) | No code reads input | No: they come with Boa | Keep | None |
+| [`psm`, `stacker`, Wasmtime](#what-comes-with-boa) | No code reads input | No: they come with Boa (`psm` is also in `servoshell` on Linux) | Keep | None |
 | [GLSL Optimizer](#glsl-optimizer-not-in-a-build) | No | No | Nothing to do: it is not in the programs | None |
 
 **The work** is in days as this team has worked so far, from the first pull request to the merge of the last. HarfBuzz took 1 day (#53, #70), FreeType under 3 (#52 to #108), and zlib had its pull request and measurements within a day (#1251). ANGLE has no figure because nothing of its kind has been done here.
@@ -38,9 +38,11 @@ A new crate of this kind cannot come in unseen: the `Dependencies` check compare
 
 ## Zstandard
 
-- **Used by:** the network only (`components/net/decoder.rs`), to unpack an answer with `Content-Encoding: zstd`. The library is C with one file of assembly, about 59,000 lines, and we use it only to unpack.
+**Swapped with #1514:** `mzstd` 0.2.19 unpacks, through the adapter `components/net/zstd_reader.rs`, and the C library is in no published build. What came of it is [below](#after-the-swap); the rest of this section is the comparison that led to it.
+
+- **Used by:** the network only (`components/net/decoder.rs`), to unpack an answer with `Content-Encoding: zstd`. The C library was C with one file of assembly, about 59,000 lines, and we used it only to unpack.
 - **A page reaches** all of the unpacking, from any server, in the first process.
-- **More than HTTP allows:** the browser takes windows of up to 128 MiB, the default of `async-compression`. [RFC 9659](https://www.rfc-editor.org/rfc/rfc9659) limits them to 8 MiB for HTTP. Four web platform tests expect the refusal and fail today (`big-window-zstd-body.tentative.https.any`). `ZstdDecoder::new_for_http` has the limit, with the C library too.
+- **More than HTTP allows:** with the C library the browser took windows of up to 128 MiB, the default of `async-compression`. [RFC 9659](https://www.rfc-editor.org/rfc/rfc9659) limits them to 8 MiB for HTTP, and the adapter does too.
 
 Four decoders in Rust, as of 24 December 2026:
 
@@ -73,11 +75,38 @@ Two runs of 24 December 2026, on Linux machines of GitHub's. The damaged frames 
 
 - **Refusing more than the C library is not a fault by itself.** The library's fast path does not check that each Huffman stream ends where it should; `mzstd` says so in its tests and copies it on purpose. [RFC 8878](https://www.rfc-editor.org/rfc/rfc8878#section-4.2.2) calls such a stream faulty. The first run did not record the reasons. The second counted them on 12.2 million other damaged frames (`zstd-trial why`): `zrip` refused 84,246 that the C library takes, every one as a "corrupt Huffman stream", and `structured-zstd` refused as many, all for the end of such a stream. `mzstd` refused none of them.
 - **The 30 of `mzstd`** were not looked at one by one. The shortest is a frame in a format from before Zstandard 1.0. The C library of the first run could read those; the browser's cannot, and the trial now leaves them out too. In the second run, without them, `mzstd` refused one frame of 4.8 million that the C library takes. It is in today's format, and why it was refused is not known.
-- **The slow result of `mzstd`** is one file, the licence page at level 3: 776 MB a second, against 5,203 for C. The same file at level 19 gave 4,200. The second run shows the same (787 against 3,703), so it is no accident of the measurement. The cause is not known. It is still far faster than a network.
+- **The slow result of `mzstd`** is one file, the licence page at level 3: 776 MB a second, against 5,203 for C. The same file at level 19 gave 4,200. The second run shows the same (787 against 3,703). It is the allocator, not the decoding: see [after the swap](#after-the-swap).
 - **The fuzzer** searches for new paths, which the random damage above does not. It ran once for each decoder on 25 December, for 25 minutes at most, and stops at its first find. `zrip`: 2.4 million inputs, no find. `mzstd`: no crash and no panic of its own; it stopped after 480,000 inputs at a frame that it takes and the C library refuses. `structured-zstd` stopped at the same kind of frame after 760,000. `ruzstd` gave other output than the C library after 300.
 - **That find is harmless.** The frame is empty (content size 0) and ends in a block that repeats one byte zero times; shortened, it is `28 b5 2f fd a1 00 00 00 00 00 00 00 00 03 00 00 00`. The C library (1.5.7) contradicts itself on it: it refuses the frame in pieces of 1 or 5 bytes, and takes it whole, with no output.
 
 **Recommendation:** `mzstd`. Of the four it is the closest to the C library in what it takes and in speed, so a page that works today keeps working, and it has no `unsafe` of its own. Against it: it is the youngest, and mostly one person's work. So its version is pinned, the fuzzer runs before the swap lands, and the adapter keeps the crate in one place. If `mzstd` fails there or is given up, `zrip` takes its place: it is nearly as fast, has no `unsafe` of its own either, and made no wrong answer. `ruzstd` is out for taking damaged frames and for its speed, `structured-zstd` for its `unsafe` and its memory.
+
+### After the swap
+
+Measured on 25 December 2026 on Linux.
+
+**Time**, through the browser's own decoder, on `dev` without and with the swap. MB of output a second, the best run; the lowest and highest of the levels 1, 3, 9 and 19 (`zstd -q -LEVEL --check`):
+
+| Page | Size | C library | `mzstd` | Slower by |
+| --- | --- | --- | --- | --- |
+| The licence page | 1.3 MB | 3,249 to 3,591 | 2,794 to 3,183 | 11 to 14% |
+| `f32.wast.js` of the web platform tests | 2.1 MB | 3,684 to 4,586 | 3,146 to 3,665 | 15 to 20% |
+| `pdf.worker.js` | 1.7 MB | 1,159 to 1,257 | 1,126 to 1,234 | 2 to 4% |
+| These and `Cargo.lock`, one after the other | 8 MB | 2,175 to 2,689 | 2,000 to 2,508 | 7 to 8% |
+| `Cargo.lock` | 358 KB | 1,512 to 1,614 | 763 to 788 | **about half** |
+
+**The two slow cases are the allocator's doing.** A profile of each shows much of the time in the kernel, giving out fresh pages (58% for the trial's page, 35% for `Cargo.lock`). The same programs, with glibc told to keep freed memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=33554432:glibc.malloc.trim_threshold=134217728`), on another machine:
+
+| Case | Memory given back as usual | Memory kept |
+| --- | --- | --- |
+| The trial, licence page at level 3, measured first: `mzstd` (C) | 629 (2,746) | 2,051 (2,234) |
+| The browser's decoder, `Cargo.lock` at level 3 | 872 | 1,494 |
+
+The trial's page is also not slow when it is not the first that the process measures: 1,931, against 1,973 for C. So there is nothing to mend in the decoding. `Cargo.lock` costs about 0.2 ms more for each answer on glibc. It was left so: the ways round it are to keep decoders between answers or to change the allocator's settings. The published builds are for Windows, whose allocator was not measured.
+
+**Memory:** an answer of 9 KB that unpacks to 256 MiB raised the peak of the process by 18.8 MiB on one machine and by about 40 MiB on GitHub's runners, most likely from what the allocator keeps (`components/net/tests/zstd_memory.rs`).
+
+**The fuzzer:** 13.5 hours and 18.66 million inputs on `mzstd` with no find, when this was written. The rest of the 24 hours is noted on the pull request of #1514.
 
 ## The font check
 
@@ -151,7 +180,7 @@ Two runs of 24 December 2026, on Linux machines of GitHub's. The damaged frames 
 
 | Crate | What is not Rust | Why |
 | --- | --- | --- |
-| `psm` | One file of assembly for each processor | Reads and switches the stack |
+| `psm` | One file of assembly for each processor | Reads and switches the stack. `servoshell` on Linux has it without Boa too: its crash handler writes the stack trace on a stack of its own, as the stack that a signal is handled on can be too small for that (issue #1882) |
 | `stacker` | Three lines of C, on Windows only | Reads the current fibre. Boa's syntax tree uses the crate so that deeply nested scripts do not overflow the stack |
 | `wasmtime` | One function of C, on Linux only | Asks which unwinder is linked. On Windows its build script compiles nothing |
 
@@ -160,22 +189,6 @@ None of them reads input. **Recommendation:** keep them; the check has them on i
 ## GLSL Optimizer: not in a build
 
 `glslopt` is a build dependency of WebRender. It runs on the machine that builds the browser, over WebRender's own shaders, and no page and no user's computer ever meets it. [licences-native.md](../licences-native.md) had it among the libraries inside the programs; that is corrected with this page.
-
-## The issue to open next
-
-One issue is proposed. The other small one, zlib, was #1251.
-
-> **Rust swaps: mzstd in place of the C library for Zstandard**
->
-> `zstd-sys` unpacks every answer with `Content-Encoding: zstd`, from any server, in the process with the user's rights. [rust-swaps.md](#zstandard) compares four decoders in Rust and recommends `mzstd`.
->
-> - [ ] `components/net/decoder.rs` unpacks with `mzstd`, without `--cfg async_compression_unstable`. Only the unpacking is compiled in, if the crate allows it.
-> - [ ] A window over 8 MiB is refused (RFC 9659). The four results of `big-window-zstd-body.tentative.https.any` pass, and their expectations go.
-> - [ ] A wrong checksum, a frame that is cut off and a damaged frame are network errors, each with a test. Several frames in one answer, an empty body and pieces of one byte work as they do today, each with a test.
-> - [ ] A small answer that unpacks to very much takes no more memory than the window and the buffers. A test measures it.
-> - [ ] The trial's fuzzer has run on `mzstd` for 24 hours in all, and each find is mended or explained. If one cannot be, the swap uses `zrip`. First the fuzz target lets the known harmless case pass, or every run stops at it: a frame that the candidate takes is a find only if the C library also refuses it in one piece.
-> - [ ] `zstd-sys`, `zstd-safe` and `zstd` are out of the published builds, `etc/ci/native_code.txt`, `licences-native.md` and the licence pages.
-> - [ ] The time to unpack a large page is measured before and after, at several levels. The slow result of the trial (the licence page at level 3, about a fifth of the C library's speed in both runs) is explained, and mended if it can be.
 
 ## What was not looked at
 

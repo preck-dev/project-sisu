@@ -162,11 +162,11 @@ fn after_a_click_history_has_a_ring_on_its_field_only() {
     let row = |page: &history_page::Page, wanted: fn(&history_page::Stop) -> bool| {
         page.stops().into_iter().find(&wanted).expect("a row")
     };
-    let mut menu = page.clone();
+    let mut menu = page.copy();
     menu.click(row(&menu, |stop| {
         matches!(stop, history_page::Stop::More(_))
     }));
-    let mut deleted = page.clone();
+    let mut deleted = page.copy();
     deleted.click(row(&deleted, |stop| {
         matches!(stop, history_page::Stop::Delete(_))
     }));
@@ -201,9 +201,9 @@ fn after_a_click_bookmarks_have_a_ring_on_a_field_only() {
     let mut bookmarks = Bookmarks::default();
     bookmarks.add_link(&[], "Example", "https://example.org/", 1);
     let filled = bookmarks_page::Page::new(bookmarks, None);
-    let mut import = filled.clone();
+    let mut import = filled.copy();
     import.click(bookmarks_page::Stop::Import);
-    let mut edit = filled.clone();
+    let mut edit = filled.copy();
     edit.click(bookmarks_page::Stop::More(vec![0]));
     edit.click(bookmarks_page::Stop::Edit(vec![0]));
     let mut fields = 0;

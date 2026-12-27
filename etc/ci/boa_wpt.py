@@ -13,8 +13,10 @@ Usage, from the root of a checkout with a built servoshell (`./mach build --feat
     python3 etc/ci/boa_wpt.py update LOG [LOG ...] write the list from raw logs of complete runs
     python3 etc/ci/boa_wpt.py --self-test
 
-The list, tests/boa/wpt/failures.txt, names what fails on Boa. `tests/wpt/meta` describes SpiderMonkey and is not
-asked what to expect. A line is
+The list names what fails on Boa. It is one file for each directory of DIRECTORIES,
+tests/boa/wpt/failures/<directory>.txt (`dom/events` has `failures/dom/events.txt`), so that two branches that work on
+different directories do not change the same file. A line is in the file of its test's directory; a directory of which
+nothing fails has no file. `tests/wpt/meta` describes SpiderMonkey and is not asked what to expect. A line is
 
     STATUS /test/id                  the test itself (its harness) does not end with OK or PASS
     STATUS /test/id "subtest name"   the subtest does not pass; the name is a JSON string
@@ -30,12 +32,14 @@ does not differ again is printed as a warning and does not fail.
 import argparse
 import json
 import os
+import pathlib
 import subprocess
 import sys
+import tempfile
 
 DIRECTORIES = ("console", "html/webappapis/timers", "dom/events", "dom/nodes")
 PROCESSES = 4
-EXPECTED = os.path.join("tests", "boa", "wpt", "failures.txt")
+EXPECTED = os.path.join("tests", "boa", "wpt", "failures")
 # More tests than this that differ are a real change, not chance: they are not run again.
 RERUN_AT_MOST = 40
 # The results of a test or a subtest that are not a failure. SKIP is a test that the runner did not run.
@@ -197,10 +201,38 @@ def new_list(logs, old):
     return {k: v for k, v in lines.items() if k[1] is None or k[0] not in flaky_tests}
 
 
-def write_list(path, lines):
-    ordered = sorted(lines, key=lambda k: (k[0], k[1] is not None, k[1] or ""))
-    with open(path, "w", encoding="utf-8", newline="\n") as file:
-        file.write(HEADER + "\n" + "".join(format_line(key, lines[key]) + "\n" for key in ordered))
+def directory_of(test):
+    """The directory of DIRECTORIES that a test is in, or None."""
+    return max((d for d in DIRECTORIES if test.startswith(f"/{d}/")), key=len, default=None)
+
+
+def list_files(folder):
+    """The files of the list that there are: {directory: path}."""
+    files = {}
+    for root, _, names in os.walk(folder):
+        for name in names:
+            if name.endswith(".txt"):
+                path = os.path.join(root, name)
+                files[os.path.relpath(path, folder)[: -len(".txt")].replace(os.sep, "/")] = path
+    return dict(sorted(files.items()))
+
+
+def write_list(folder, lines):
+    """Writes each line into the file of its directory, and removes the file of a directory without a line."""
+    parts = {}
+    for key in sorted(lines, key=lambda k: (k[0], k[1] is not None, k[1] or "")):
+        directory = directory_of(key[0])
+        if directory is None:
+            raise ValueError(f"{key[0]} is in none of the directories of the list ({', '.join(DIRECTORIES)})")
+        parts.setdefault(directory, []).append(format_line(key, lines[key]) + "\n")
+    for directory, path in list_files(folder).items():
+        if directory not in parts:
+            os.remove(path)
+    for directory, part in parts.items():
+        path = os.path.join(folder, *directory.split("/")) + ".txt"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as file:
+            file.write(HEADER + "\n" + "".join(part))
 
 
 def load_log(path):
@@ -208,9 +240,20 @@ def load_log(path):
         return read_log(file)
 
 
-def load_list(path):
-    with open(path, encoding="utf-8") as file:
-        return parse_list(file.read())
+def load_list(folder):
+    """The lines of all the files of the list. A directory without a file has none."""
+    lines = {}
+    for directory, path in list_files(folder).items():
+        with open(path, encoding="utf-8") as file:
+            try:
+                part = parse_list(file.read())
+            except ValueError as error:
+                raise ValueError(f"{path}: {error}") from error
+        for key, status in part.items():
+            if directory_of(key[0]) != directory:
+                raise ValueError(f"{path}: a line in the wrong file: {format_line(key, status)}")
+            lines[key] = status
+    return lines
 
 
 def run_tests(logs, name, tests):
@@ -376,6 +419,40 @@ def self_test():
     expect("what was flaky", made(one("OK", y="PASS"), old={y: FLAKY, ("/b.html", None): "FAIL"}), {y: FLAKY})
     expect("a flaky test stays one line", made(one("OK", y="FAIL"), old=whole), whole)
 
+    def files(folder):
+        return {name: parse_list(pathlib.Path(path).read_text("utf-8")) for name, path in list_files(folder).items()}
+
+    def error_of(function, *arguments):
+        try:
+            function(*arguments)
+        except ValueError as error:
+            return str(error)
+        return ""
+
+    events = ("/dom/events/a.html", None)
+    nodes = ("/dom/nodes/b.html", "y")
+    console = ("/console/c.html", None)
+    with tempfile.TemporaryDirectory() as folder:
+        expect("no file at all", load_list(folder), {})
+        expect("no folder", load_list(os.path.join(folder, "none")), {})
+        write_list(folder, {events: "ERROR", nodes: "FAIL"})
+        expect(
+            "a file for each directory", files(folder), {"dom/events": {events: "ERROR"}, "dom/nodes": {nodes: "FAIL"}}
+        )
+        expect("a directory without a file", load_list(folder), {events: "ERROR", nodes: "FAIL"})
+        write_list(folder, {console: "ERROR", nodes: "FAIL"})
+        expect("a directory of which nothing fails", sorted(files(folder)), ["console", "dom/nodes"])
+        outside = error_of(write_list, folder, {("/dom/other.html", None): "FAIL"})
+        expect("a test outside the directories", "none of the directories" in outside, True)
+        expect("nothing is written then", load_list(folder), {console: "ERROR", nodes: "FAIL"})
+        for name in ("console", "dom/events", "dom/other"):
+            path = pathlib.Path(folder, name + ".txt")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            before = path.read_text("utf-8") if path.exists() else None
+            path.write_text("FAIL /dom/nodes/d.html\n", "utf-8")
+            expect(f"a line in the wrong file, {name}", "wrong file" in error_of(load_list, folder), True)
+            path.write_text(before, "utf-8") if before is not None else path.unlink()
+
     for failure in failed:
         print(f"self-test failed: {failure}")
     if not failed:
@@ -400,7 +477,7 @@ def main():
             results = load_log(arguments.log)
             expected = load_list(arguments.expected)
             return report(*judge(expected, results), results, expected)
-        old = load_list(arguments.expected) if os.path.exists(arguments.expected) else {}
+        old = load_list(arguments.expected)
         lines = new_list([load_log(path) for path in arguments.log], old)
         write_list(arguments.expected, lines)
         print(f"{arguments.expected}: {len(lines)} lines, {sum(s == FLAKY for s in lines.values())} of them FLAKY")

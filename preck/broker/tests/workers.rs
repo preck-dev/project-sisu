@@ -26,7 +26,8 @@ use preck_broker::{
 use servo_base::generic_channel::{GenericCallback, GenericSender, channel};
 use servo_base::id::{
     BroadcastChannelRouterId, MessagePortId, MessagePortRouterId, PainterId, PipelineId,
-    PipelineNamespace, PipelineNamespaceId, TEST_PIPELINE_ID, TEST_WEBVIEW_ID, WebViewId, WorkerId,
+    PipelineNamespace, PipelineNamespaceId, ScriptEventLoopId, TEST_PIPELINE_ID, TEST_WEBVIEW_ID,
+    WebViewId, WorkerId,
 };
 use servo_canvas_traits::canvas::{CanvasId, CanvasMsg};
 use servo_config::opts::{self, Opts};
@@ -74,6 +75,8 @@ fn manager() -> (Arc<ProcessRecord>, WebViewId, PipelineId) {
     let webview = WebViewId::new(PainterId::from(IdNamespace(3)));
     let connected = page(1);
     record.hold_pipeline(connected, webview, &at);
+    // The namespace of the manager's thread, which the constellation gave it (check 64).
+    record.note_namespace(PipelineNamespaceId(9));
     (record, webview, connected)
 }
 
@@ -137,7 +140,11 @@ fn worker_messages() -> Vec<(&'static str, M)> {
         ),
         (
             "MessagePortTransferResult",
-            M::MessagePortTransferResult(None, Vec::new(), Default::default()),
+            M::MessagePortTransferResult(
+                MessagePortRouterId::new(),
+                Vec::new(),
+                Default::default(),
+            ),
         ),
         (
             "NewBroadcastChannelRouter",
@@ -199,7 +206,7 @@ fn page_messages(own_page: PipelineId, webview: WebViewId) -> Vec<(&'static str,
             ),
         ),
         ("TopLevelHeadParsed", M::TopLevelHeadParsed),
-        ("DiscardDocument", M::DiscardDocument),
+        ("DiscardDocument", M::DiscardDocument { left: true }),
         ("DiscardLeftPage", M::DiscardLeftPage),
         ("FireBeforeUnloadInFrames", M::FireBeforeUnloadInFrames),
         ("PostRedirectedToGet", M::PostRedirectedToGet),
@@ -330,6 +337,20 @@ fn check_37_a_worker_manager_speaks_only_for_the_pages_that_connected_to_it() {
         ),
     );
     assert!(logged.is_some());
+    // A manager's process has no logger that names an event loop, and its record has none.
+    let named = constellation::worker_rule(
+        &record,
+        (
+            TEST_WEBVIEW_ID,
+            TEST_PIPELINE_ID,
+            M::LogEntry(
+                Some(ScriptEventLoopId::new()),
+                None,
+                servo_constellation_traits::LogEntry::Panic("a".into(), "b".into()),
+            ),
+        ),
+    );
+    assert!(named.is_none(), "a log line that names an event loop");
 }
 
 #[test]
@@ -545,7 +566,7 @@ fn check_50_a_manager_is_not_ended_for_speaking_for_a_page_that_has_gone() {
     let (record, webview, connected) = manager();
     leave(&record, connected);
     let origin = url("http://www.own.example/").origin();
-    let say = |pipeline| {
+    let say_in = |webview, pipeline| {
         for _ in 0..MOST_REFUSALS_IN_WINDOW {
             let task = PortMessageTask {
                 origin: origin.clone(),
@@ -558,10 +579,25 @@ fn check_50_a_manager_is_not_ended_for_speaking_for_a_page_that_has_gone() {
     };
     let why = || record.why_to_end(Duration::from_secs(60));
 
-    say(connected);
+    say_in(webview, connected);
     assert_eq!(record.refused(), MOST_REFUSALS_IN_WINDOW);
     assert_eq!(why(), None);
 
-    say(page(500));
+    say_in(webview, page(500));
     assert!(why().is_some());
+}
+
+/// Issue #1489: a manager that names the page that has gone with a window that no page of its
+/// record was in is not an honest one.
+#[test]
+fn check_50_a_manager_that_names_a_window_that_it_never_held_is_ended() {
+    let (record, _, connected) = manager();
+    leave(&record, connected);
+    let never_held = WebViewId::new(PainterId::from(IdNamespace(77)));
+    for _ in 0..MOST_REFUSALS_IN_WINDOW {
+        let ports = M::EntanglePorts(MessagePortId::new(), MessagePortId::new());
+        let passed = constellation::worker_rule(&record, (never_held, connected, ports));
+        assert!(passed.is_none());
+    }
+    assert!(record.why_to_end(Duration::from_secs(60)).is_some());
 }

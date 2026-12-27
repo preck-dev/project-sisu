@@ -87,6 +87,10 @@ impl App {
             Command::ShowSiteInformation => return self.toggle_site_panel(),
             Command::OpenSettings => return self.open_settings(OpenAt::Menu),
             Command::OpenDownloads => return self.open_downloads(),
+            // The window is opened by what holds the windows (`app/windows.rs`).
+            Command::NewWindow => self.wants_window = Some(WindowKind::Ordinary),
+            Command::NewPrivateWindow => self.wants_window = Some(WindowKind::Private),
+            Command::CloseWindow => return self.request_close(),
             Command::BookmarkPage => return self.bookmark_this_page(),
             Command::ShowBookmarks => return self.open_bookmarks(BookmarkOpenAt::Top),
             Command::ShowHistory => return self.open_history(),

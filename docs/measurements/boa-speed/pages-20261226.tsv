@@ -1,0 +1,569 @@
+engine	position	phase	kind	ms
+boa	1	load	Boa's built-ins	30
+boa	1	load	DOM	55
+boa	1	load	bindings	25
+boa	1	load	collector	90
+boa	1	load	compile	60
+boa	1	load	interpreter	603
+boa	1	load	layout	30
+boa	1	load	messages	20
+boa	1	load	parse	271
+boa	1	load	regexp	10
+boa	1	load	scopes	156
+boa	1	load	style	80
+boa	1	use	Boa's built-ins	55
+boa	1	use	DOM	789
+boa	1	use	bindings	186
+boa	1	use	collector	141
+boa	1	use	compile	25
+boa	1	use	html parser	15
+boa	1	use	interpreter	593
+boa	1	use	layout	5397
+boa	1	use	messages	960
+boa	1	use	other	15
+boa	1	use	parse	75
+boa	1	use	regexp	25
+boa	1	use	scopes	30
+boa	1	use	style	1603
+boa	7	load	Boa's built-ins	5
+boa	7	load	DOM	15
+boa	7	load	collector	5
+boa	7	load	html parser	5
+boa	7	load	layout	15
+boa	7	load	messages	10
+boa	7	load	other	5
+boa	7	load	style	10
+boa	7	use	DOM	55
+boa	7	use	bindings	10
+boa	7	use	interpreter	20
+boa	7	use	layout	709
+boa	7	use	messages	101
+boa	7	use	style	191
+boa	10	load	Boa's built-ins	15
+boa	10	load	DOM	15
+boa	10	load	bindings	20
+boa	10	load	collector	40
+boa	10	load	compile	10
+boa	10	load	html parser	5
+boa	10	load	interpreter	196
+boa	10	load	layout	116
+boa	10	load	messages	30
+boa	10	load	parse	101
+boa	10	load	regexp	10
+boa	10	load	scopes	20
+boa	10	load	style	55
+boa	10	use	Boa's built-ins	50
+boa	10	use	DOM	166
+boa	10	use	bindings	50
+boa	10	use	collector	70
+boa	10	use	interpreter	477
+boa	10	use	layout	1256
+boa	10	use	messages	191
+boa	10	use	parse	25
+boa	10	use	regexp	5
+boa	10	use	scopes	5
+boa	10	use	style	417
+boa	12	load	Boa's built-ins	553
+boa	12	load	DOM	85
+boa	12	load	bindings	151
+boa	12	load	collector	1141
+boa	12	load	compile	90
+boa	12	load	html parser	5
+boa	12	load	interpreter	5889
+boa	12	load	layout	146
+boa	12	load	messages	45
+boa	12	load	parse	417
+boa	12	load	regexp	55
+boa	12	load	scopes	251
+boa	12	load	style	186
+boa	12	use	Boa's built-ins	1638
+boa	12	use	DOM	1161
+boa	12	use	bindings	905
+boa	12	use	collector	8467
+boa	12	use	compile	156
+boa	12	use	html parser	50
+boa	12	use	interpreter	25387
+boa	12	use	layout	10116
+boa	12	use	messages	879
+boa	12	use	other	10
+boa	12	use	parse	714
+boa	12	use	regexp	653
+boa	12	use	scopes	704
+boa	12	use	style	3935
+boa	13	load	Boa's built-ins	166
+boa	13	load	DOM	116
+boa	13	load	bindings	161
+boa	13	load	collector	362
+boa	13	load	compile	55
+boa	13	load	html parser	15
+boa	13	load	interpreter	2101
+boa	13	load	layout	362
+boa	13	load	messages	35
+boa	13	load	parse	211
+boa	13	load	regexp	276
+boa	13	load	scopes	90
+boa	13	load	style	327
+boa	13	use	Boa's built-ins	915
+boa	13	use	DOM	1090
+boa	13	use	bindings	497
+boa	13	use	collector	789
+boa	13	use	compile	10
+boa	13	use	interpreter	11075
+boa	13	use	layout	1704
+boa	13	use	messages	181
+boa	13	use	other	5
+boa	13	use	parse	5
+boa	13	use	regexp	80
+boa	13	use	scopes	20
+boa	13	use	style	980
+boa	17	load	DOM	5
+boa	17	load	collector	5
+boa	17	load	layout	10
+boa	17	load	style	5
+boa	17	use	DOM	40
+boa	17	use	bindings	5
+boa	17	use	interpreter	5
+boa	17	use	layout	45
+boa	17	use	messages	25
+boa	17	use	style	5
+boa	21	load	Boa's built-ins	121
+boa	21	load	DOM	221
+boa	21	load	bindings	65
+boa	21	load	collector	387
+boa	21	load	compile	85
+boa	21	load	html parser	5
+boa	21	load	interpreter	2025
+boa	21	load	layout	819
+boa	21	load	messages	322
+boa	21	load	parse	553
+boa	21	load	regexp	45
+boa	21	load	scopes	246
+boa	21	load	style	327
+boa	21	use	Boa's built-ins	25
+boa	21	use	DOM	935
+boa	21	use	bindings	101
+boa	21	use	collector	55
+boa	21	use	compile	15
+boa	21	use	interpreter	523
+boa	21	use	layout	6588
+boa	21	use	messages	2171
+boa	21	use	other	35
+boa	21	use	parse	121
+boa	21	use	regexp	5
+boa	21	use	scopes	131
+boa	21	use	style	2769
+boa	23	load	Boa's built-ins	271
+boa	23	load	DOM	126
+boa	23	load	bindings	186
+boa	23	load	collector	1578
+boa	23	load	compile	678
+boa	23	load	interpreter	3884
+boa	23	load	layout	85
+boa	23	load	messages	35
+boa	23	load	parse	1538
+boa	23	load	regexp	70
+boa	23	load	scopes	1035
+boa	23	load	style	467
+boa	23	use	Boa's built-ins	60
+boa	23	use	DOM	121
+boa	23	use	bindings	85
+boa	23	use	collector	251
+boa	23	use	compile	5
+boa	23	use	interpreter	1874
+boa	23	use	layout	271
+boa	23	use	messages	35
+boa	23	use	other	5
+boa	23	use	regexp	5
+boa	23	use	scopes	206
+boa	23	use	style	412
+boa	26	load	Boa's built-ins	256
+boa	26	load	DOM	20
+boa	26	load	bindings	70
+boa	26	load	collector	462
+boa	26	load	compile	60
+boa	26	load	interpreter	5111
+boa	26	load	layout	35
+boa	26	load	messages	30
+boa	26	load	parse	261
+boa	26	load	regexp	20
+boa	26	load	scopes	106
+boa	26	load	style	30
+boa	26	use	Boa's built-ins	2658
+boa	26	use	DOM	45
+boa	26	use	bindings	30
+boa	26	use	collector	1246
+boa	26	use	compile	35
+boa	26	use	interpreter	7231
+boa	26	use	layout	5
+boa	26	use	messages	30
+boa	26	use	other	30
+boa	26	use	parse	95
+boa	26	use	regexp	40
+boa	26	use	scopes	45
+boa	26	use	style	15
+boa	31	load	Boa's built-ins	15
+boa	31	load	DOM	121
+boa	31	load	bindings	10
+boa	31	load	collector	70
+boa	31	load	compile	20
+boa	31	load	html parser	10
+boa	31	load	interpreter	392
+boa	31	load	layout	437
+boa	31	load	messages	141
+boa	31	load	other	5
+boa	31	load	parse	121
+boa	31	load	regexp	5
+boa	31	load	scopes	65
+boa	31	load	style	136
+boa	31	use	Boa's built-ins	15
+boa	31	use	DOM	176
+boa	31	use	bindings	90
+boa	31	use	collector	5
+boa	31	use	interpreter	251
+boa	31	use	layout	266
+boa	31	use	messages	60
+boa	31	use	other	10
+boa	31	use	style	352
+boa	40	load	Boa's built-ins	116
+boa	40	load	DOM	312
+boa	40	load	bindings	146
+boa	40	load	collector	342
+boa	40	load	compile	121
+boa	40	load	html parser	15
+boa	40	load	interpreter	824
+boa	40	load	layout	1035
+boa	40	load	messages	317
+boa	40	load	other	10
+boa	40	load	parse	452
+boa	40	load	regexp	20
+boa	40	load	scopes	226
+boa	40	load	style	729
+boa	40	use	Boa's built-ins	754
+boa	40	use	DOM	1884
+boa	40	use	bindings	779
+boa	40	use	collector	5015
+boa	40	use	compile	116
+boa	40	use	interpreter	11010
+boa	40	use	layout	22819
+boa	40	use	messages	3462
+boa	40	use	other	15
+boa	40	use	parse	482
+boa	40	use	regexp	80
+boa	40	use	scopes	467
+boa	40	use	style	7055
+boa	41	load	collector	5
+boa	41	load	layout	20
+boa	41	load	messages	5
+boa	41	use	DOM	45
+boa	41	use	bindings	15
+boa	41	use	interpreter	10
+boa	41	use	layout	50
+boa	41	use	messages	25
+boa	41	use	style	5
+boa	42	load	DOM	30
+boa	42	load	bindings	5
+boa	42	load	collector	5
+boa	42	load	html parser	5
+boa	42	load	layout	10
+boa	42	load	messages	15
+boa	42	load	other	5
+boa	42	load	scopes	5
+boa	42	load	style	10
+boa	42	use	DOM	55
+boa	42	use	bindings	15
+boa	42	use	interpreter	10
+boa	42	use	layout	85
+boa	42	use	messages	35
+boa	42	use	style	106
+boa	43	load	Boa's built-ins	30
+boa	43	load	DOM	216
+boa	43	load	bindings	80
+boa	43	load	collector	50
+boa	43	load	compile	20
+boa	43	load	html parser	55
+boa	43	load	interpreter	256
+boa	43	load	layout	156
+boa	43	load	messages	55
+boa	43	load	other	5
+boa	43	load	parse	111
+boa	43	load	regexp	15
+boa	43	load	scopes	65
+boa	43	load	style	161
+boa	43	use	Boa's built-ins	55
+boa	43	use	DOM	950
+boa	43	use	bindings	246
+boa	43	use	collector	55
+boa	43	use	compile	5
+boa	43	use	interpreter	628
+boa	43	use	layout	5221
+boa	43	use	messages	744
+boa	43	use	other	15
+boa	43	use	parse	10
+boa	43	use	regexp	10
+boa	43	use	scopes	5
+boa	43	use	style	1724
+boa	44	load	Boa's built-ins	231
+boa	44	load	DOM	955
+boa	44	load	bindings	291
+boa	44	load	collector	1307
+boa	44	load	compile	201
+boa	44	load	html parser	55
+boa	44	load	interpreter	2960
+boa	44	load	layout	3422
+boa	44	load	messages	693
+boa	44	load	other	20
+boa	44	load	parse	1116
+boa	44	load	regexp	75
+boa	44	load	scopes	528
+boa	44	load	style	1759
+boa	44	use	Boa's built-ins	457
+boa	44	use	DOM	3412
+boa	44	use	bindings	950
+boa	44	use	collector	2814
+boa	44	use	compile	70
+boa	44	use	html parser	15
+boa	44	use	interpreter	4101
+boa	44	use	layout	28819
+boa	44	use	messages	4719
+boa	44	use	other	196
+boa	44	use	parse	317
+boa	44	use	regexp	126
+boa	44	use	scopes	236
+boa	44	use	style	8181
+boa	50	load	Boa's built-ins	302
+boa	50	load	DOM	236
+boa	50	load	bindings	141
+boa	50	load	collector	613
+boa	50	load	compile	65
+boa	50	load	html parser	5
+boa	50	load	interpreter	5437
+boa	50	load	layout	1050
+boa	50	load	messages	206
+boa	50	load	parse	548
+boa	50	load	regexp	55
+boa	50	load	scopes	322
+boa	50	load	style	744
+boa	50	use	Boa's built-ins	754
+boa	50	use	DOM	653
+boa	50	use	bindings	402
+boa	50	use	collector	1704
+boa	50	use	compile	30
+boa	50	use	html parser	5
+boa	50	use	interpreter	54467
+boa	50	use	layout	1688
+boa	50	use	messages	467
+boa	50	use	other	25
+boa	50	use	parse	161
+boa	50	use	regexp	75
+boa	50	use	scopes	111
+boa	50	use	style	744
+spidermonkey	1	load	DOM	60
+spidermonkey	1	load	bindings	407
+spidermonkey	1	load	collector	5
+spidermonkey	1	load	html parser	5
+spidermonkey	1	load	layout	35
+spidermonkey	1	load	messages	10
+spidermonkey	1	load	other	50
+spidermonkey	1	load	style	55
+spidermonkey	1	use	DOM	196
+spidermonkey	1	use	bindings	201
+spidermonkey	1	use	html parser	5
+spidermonkey	1	use	layout	266
+spidermonkey	1	use	messages	95
+spidermonkey	1	use	other	85
+spidermonkey	1	use	style	151
+spidermonkey	7	load	DOM	5
+spidermonkey	7	load	bindings	15
+spidermonkey	7	load	html parser	5
+spidermonkey	7	load	layout	20
+spidermonkey	7	load	messages	5
+spidermonkey	7	load	style	15
+spidermonkey	7	use	DOM	75
+spidermonkey	7	use	bindings	15
+spidermonkey	7	use	layout	834
+spidermonkey	7	use	messages	95
+spidermonkey	7	use	style	191
+spidermonkey	10	load	DOM	25
+spidermonkey	10	load	bindings	191
+spidermonkey	10	load	html parser	10
+spidermonkey	10	load	layout	95
+spidermonkey	10	load	messages	30
+spidermonkey	10	load	other	10
+spidermonkey	10	load	style	50
+spidermonkey	10	use	DOM	201
+spidermonkey	10	use	bindings	151
+spidermonkey	10	use	layout	1211
+spidermonkey	10	use	messages	317
+spidermonkey	10	use	other	106
+spidermonkey	10	use	style	452
+spidermonkey	12	load	DOM	322
+spidermonkey	12	load	bindings	2487
+spidermonkey	12	load	html parser	10
+spidermonkey	12	load	layout	910
+spidermonkey	12	load	messages	111
+spidermonkey	12	load	other	1312
+spidermonkey	12	load	style	392
+spidermonkey	12	use	DOM	2503
+spidermonkey	12	use	bindings	3422
+spidermonkey	12	use	collector	5
+spidermonkey	12	use	html parser	45
+spidermonkey	12	use	layout	18161
+spidermonkey	12	use	messages	1879
+spidermonkey	12	use	other	1020
+spidermonkey	12	use	style	6322
+spidermonkey	13	load	DOM	45
+spidermonkey	13	load	bindings	568
+spidermonkey	13	load	collector	15
+spidermonkey	13	load	html parser	5
+spidermonkey	13	load	layout	136
+spidermonkey	13	load	messages	30
+spidermonkey	13	load	other	90
+spidermonkey	13	load	style	186
+spidermonkey	13	use	DOM	940
+spidermonkey	13	use	bindings	844
+spidermonkey	13	use	collector	5
+spidermonkey	13	use	html parser	15
+spidermonkey	13	use	layout	1985
+spidermonkey	13	use	messages	286
+spidermonkey	13	use	other	613
+spidermonkey	13	use	style	1025
+spidermonkey	17	load	bindings	10
+spidermonkey	17	load	html parser	5
+spidermonkey	17	load	messages	5
+spidermonkey	17	load	style	5
+spidermonkey	17	use	DOM	40
+spidermonkey	17	use	bindings	5
+spidermonkey	17	use	layout	40
+spidermonkey	17	use	messages	35
+spidermonkey	17	use	style	10
+spidermonkey	21	load	DOM	226
+spidermonkey	21	load	bindings	1101
+spidermonkey	21	load	collector	5
+spidermonkey	21	load	html parser	5
+spidermonkey	21	load	layout	819
+spidermonkey	21	load	messages	377
+spidermonkey	21	load	other	357
+spidermonkey	21	load	style	327
+spidermonkey	21	use	DOM	1427
+spidermonkey	21	use	bindings	322
+spidermonkey	21	use	layout	5834
+spidermonkey	21	use	messages	1935
+spidermonkey	21	use	other	276
+spidermonkey	21	use	style	2628
+spidermonkey	23	load	DOM	85
+spidermonkey	23	load	bindings	1719
+spidermonkey	23	load	layout	111
+spidermonkey	23	load	messages	50
+spidermonkey	23	load	other	357
+spidermonkey	23	load	style	392
+spidermonkey	23	use	DOM	60
+spidermonkey	23	use	bindings	121
+spidermonkey	23	use	layout	337
+spidermonkey	23	use	messages	60
+spidermonkey	23	use	other	156
+spidermonkey	23	use	style	347
+spidermonkey	26	load	DOM	106
+spidermonkey	26	load	bindings	1879
+spidermonkey	26	load	layout	40
+spidermonkey	26	load	messages	90
+spidermonkey	26	load	other	709
+spidermonkey	26	load	style	70
+spidermonkey	26	use	DOM	166
+spidermonkey	26	use	bindings	332
+spidermonkey	26	use	collector	5
+spidermonkey	26	use	layout	523
+spidermonkey	26	use	messages	151
+spidermonkey	26	use	other	216
+spidermonkey	26	use	style	95
+spidermonkey	31	load	DOM	116
+spidermonkey	31	load	bindings	226
+spidermonkey	31	load	html parser	5
+spidermonkey	31	load	layout	387
+spidermonkey	31	load	messages	141
+spidermonkey	31	load	other	35
+spidermonkey	31	load	style	191
+spidermonkey	31	use	DOM	216
+spidermonkey	31	use	bindings	55
+spidermonkey	31	use	layout	342
+spidermonkey	31	use	messages	70
+spidermonkey	31	use	other	45
+spidermonkey	31	use	style	291
+spidermonkey	40	load	DOM	332
+spidermonkey	40	load	bindings	2764
+spidermonkey	40	load	html parser	15
+spidermonkey	40	load	layout	709
+spidermonkey	40	load	messages	236
+spidermonkey	40	load	other	477
+spidermonkey	40	load	style	583
+spidermonkey	40	use	DOM	2784
+spidermonkey	40	use	bindings	3920
+spidermonkey	40	use	collector	5
+spidermonkey	40	use	html parser	70
+spidermonkey	40	use	layout	21658
+spidermonkey	40	use	messages	5553
+spidermonkey	40	use	other	1080
+spidermonkey	40	use	style	7482
+spidermonkey	41	load	layout	10
+spidermonkey	41	load	messages	10
+spidermonkey	41	load	style	5
+spidermonkey	41	use	DOM	40
+spidermonkey	41	use	bindings	5
+spidermonkey	41	use	layout	50
+spidermonkey	41	use	messages	20
+spidermonkey	41	use	style	10
+spidermonkey	42	load	DOM	90
+spidermonkey	42	load	bindings	206
+spidermonkey	42	load	html parser	5
+spidermonkey	42	load	layout	25
+spidermonkey	42	load	messages	25
+spidermonkey	42	load	other	5
+spidermonkey	42	load	style	20
+spidermonkey	42	use	DOM	407
+spidermonkey	42	use	bindings	714
+spidermonkey	42	use	layout	116
+spidermonkey	42	use	messages	1678
+spidermonkey	42	use	other	171
+spidermonkey	42	use	style	241
+spidermonkey	43	load	DOM	251
+spidermonkey	43	load	bindings	422
+spidermonkey	43	load	html parser	85
+spidermonkey	43	load	layout	106
+spidermonkey	43	load	messages	35
+spidermonkey	43	load	other	30
+spidermonkey	43	load	style	186
+spidermonkey	43	use	DOM	829
+spidermonkey	43	use	bindings	266
+spidermonkey	43	use	collector	35
+spidermonkey	43	use	layout	4342
+spidermonkey	43	use	messages	518
+spidermonkey	43	use	other	126
+spidermonkey	43	use	style	1503
+spidermonkey	44	load	DOM	945
+spidermonkey	44	load	bindings	2658
+spidermonkey	44	load	html parser	65
+spidermonkey	44	load	layout	2603
+spidermonkey	44	load	messages	1121
+spidermonkey	44	load	other	362
+spidermonkey	44	load	style	1457
+spidermonkey	44	use	DOM	4141
+spidermonkey	44	use	bindings	4915
+spidermonkey	44	use	html parser	20
+spidermonkey	44	use	layout	19121
+spidermonkey	44	use	messages	3503
+spidermonkey	44	use	other	1106
+spidermonkey	44	use	style	6809
+spidermonkey	50	load	DOM	337
+spidermonkey	50	load	bindings	1201
+spidermonkey	50	load	html parser	10
+spidermonkey	50	load	layout	1131
+spidermonkey	50	load	messages	241
+spidermonkey	50	load	other	442
+spidermonkey	50	load	style	628
+spidermonkey	50	use	DOM	1312
+spidermonkey	50	use	bindings	3136
+spidermonkey	50	use	collector	10
+spidermonkey	50	use	html parser	20
+spidermonkey	50	use	layout	4387
+spidermonkey	50	use	messages	1156
+spidermonkey	50	use	other	2221
+spidermonkey	50	use	style	2513

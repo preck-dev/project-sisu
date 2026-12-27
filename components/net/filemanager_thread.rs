@@ -2,12 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::collections::hash_map::Entry;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{self, AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
 
 use bytes::{Bytes, BytesMut};
 use embedder_traits::{
@@ -23,12 +24,13 @@ use net_traits::filemanager_thread::{
     FileManagerResult, FileManagerThreadError, FileManagerThreadMsg, FileTokenCheck,
     GetTokenForFileReply, ReadFileProgress, RelativePos,
 };
+use net_traits::policy_container::BlobUrlPolicy;
 use net_traits::response::{Response, ResponseBody};
 use parking_lot::{Mutex, RwLock};
 use profile_traits::generic_callback::GenericCallback;
 use rustc_hash::{FxHashMap, FxHashSet};
 use servo_arc::Arc as ServoArc;
-use servo_base::generic_channel::GenericSender;
+use servo_base::generic_channel::SendResult;
 use servo_url::ImmutableOrigin;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
 use tokio::sync::mpsc::UnboundedSender as TokioSender;
@@ -42,6 +44,30 @@ use crate::embedder::NetToEmbedderMsg;
 use crate::fetch::methods::{CancellationListener, Data};
 
 pub const FILE_CHUNK_SIZE: usize = 32768; // 32 KB
+
+/// Every store that was made, so that a test can ask whether a file is still in one.
+static STORES: Mutex<Vec<Weak<FileManagerStore>>> = Mutex::new(Vec::new());
+
+/// Whether a file manager of this process has an entry for the file `id`. For tests.
+pub fn has_entry_for_testing(id: &str) -> bool {
+    let Ok(id) = Uuid::parse_str(id) else {
+        panic!("{id} is not the number of a file");
+    };
+    STORES
+        .lock()
+        .iter()
+        .filter_map(Weak::upgrade)
+        .any(|store| store.entries.read().contains_key(&id))
+}
+
+/// What one content process holds of one entry: what it has made and not let go of.
+struct Holding {
+    origin: ImmutableOrigin,
+    /// The references to the entry that the process has and has not given up.
+    refs: usize,
+    /// Whether the process made the entry's blob URL valid and has not revoked it.
+    url: bool,
+}
 
 /// FileManagerStore's entry
 struct FileStoreEntry {
@@ -61,6 +87,8 @@ struct FileStoreEntry {
     /// UUIDs of fetch instances that acquired an interest in this file,
     /// when the url was still valid.
     outstanding_tokens: FxHashSet<Uuid>,
+    /// What the page that is loaded from the URL takes over from the one that made it.
+    policy: Option<Box<BlobUrlPolicy>>,
 }
 
 #[derive(Clone)]
@@ -103,9 +131,14 @@ impl FileManager {
         embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
         blob_token_communicator: Arc<Mutex<BlobTokenCommunicator>>,
     ) -> FileManager {
+        let store = Arc::new(FileManagerStore::new());
+        let mut stores = STORES.lock();
+        stores.retain(|store| store.strong_count() > 0);
+        stores.push(Arc::downgrade(&store));
+        drop(stores);
         FileManager {
             embedder_proxy,
-            store: Arc::new(FileManagerStore::new()),
+            store,
             blob_token_communicator,
         }
     }
@@ -164,20 +197,52 @@ impl FileManager {
         blob_buf: BlobBuf,
         set_valid: bool,
         origin: ImmutableOrigin,
-    ) {
-        self.store.promote_memory(id, blob_buf, set_valid, origin);
+    ) -> bool {
+        self.store.promote_memory(id, blob_buf, set_valid, origin)
     }
 
     /// Message handler
     pub fn handle(&self, msg: FileManagerThreadMsg) {
+        self.handle_as(None, msg);
+    }
+
+    /// [`handle`](Self::handle) for a message of the content process that the first process
+    /// calls `process`: what the process makes is counted as its own, until
+    /// [`process_ended`](Self::process_ended). A process gives up only what it holds.
+    pub fn handle_for_process(&self, process: u64, msg: FileManagerThreadMsg) {
+        self.store.holdings.lock().entry(process).or_default();
+        self.handle_as(Some(process), msg);
+    }
+
+    /// The number of files and blobs that the store keeps. For tests.
+    pub fn entry_count_for_testing(&self) -> usize {
+        self.store.entries.read().len()
+    }
+
+    /// The content process `process` has ended: its blob URLs are revoked and its references
+    /// given up. What another process holds, or has a token for, stays.
+    pub fn process_ended(&self, process: u64) {
+        self.store.release_process(process);
+    }
+
+    fn handle_as(&self, process: Option<u64>, msg: FileManagerThreadMsg) {
         match msg {
             FileManagerThreadMsg::SelectFiles(control_id, file_picker_request, response_sender) => {
                 let store = self.store.clone();
                 let embedder = self.embedder_proxy.clone();
                 spawn_task(async move {
-                    let embedder_control_msg = store
+                    let origin = file_picker_request.origin.clone();
+                    let mut embedder_control_msg = store
                         .select_files(control_id, file_picker_request, embedder)
                         .await;
+                    // The process may have ended while the person chose.
+                    if let Some(process) = process &&
+                        let EmbedderControlResponse::FilePicker(Some(files)) =
+                            &embedder_control_msg &&
+                        !store.note_selected(process, files, &origin)
+                    {
+                        embedder_control_msg = EmbedderControlResponse::FilePicker(None);
+                    }
                     // The callback is one that the process wrote into the message: it may have
                     // no receiver, and that does not end a task of the first process (check 36).
                     if let Err(error) = response_sender.send(embedder_control_msg) {
@@ -189,20 +254,52 @@ impl FileManager {
                 self.read_file(sender, id, rel_pos, origin);
             },
             FileManagerThreadMsg::PromoteMemory(id, blob_buf, set_valid, origin) => {
-                self.promote_memory(id, blob_buf, set_valid, origin);
+                // Only what the message made is the process's own.
+                if self.promote_memory(id, blob_buf, set_valid, origin.clone()) &&
+                    let Some(process) = process
+                {
+                    self.store.note_made(process, id, &origin, set_valid);
+                }
             },
             FileManagerThreadMsg::AddSlicedURLEntry(id, rel_pos, type_string, sender, origin) => {
-                self.store
-                    .add_sliced_url_entry(id, rel_pos, type_string, sender, origin);
+                let result =
+                    self.store
+                        .add_sliced_url_entry(id, rel_pos, type_string, origin.clone());
+                if let Some(process) = process &&
+                    let Ok(new_id) = result
+                {
+                    self.store.note_made(process, new_id, &origin, true);
+                }
+                // We assume that the returned id will be held by BlobImpl::File
+                let _ = sender.send(result);
             },
             FileManagerThreadMsg::DecRef(id, origin, sender) => {
-                let _ = sender.send(self.store.dec_ref(&id, &origin));
+                let result = match process {
+                    Some(process) => self.store.dec_ref_of_process(process, &id, &origin),
+                    None => self.store.dec_ref(&id, &origin),
+                };
+                let _ = sender.send(result);
             },
             FileManagerThreadMsg::RevokeBlobURL(id, origin, sender) => {
-                let _ = sender.send(self.store.set_blob_url_validity(false, &id, &origin));
+                let result = self.store.set_blob_url_validity(false, &id, &origin);
+                if let Some(process) = process &&
+                    result.is_ok()
+                {
+                    self.store.note_revoked(process, &id);
+                }
+                let _ = sender.send(result);
+            },
+            FileManagerThreadMsg::SetBlobURLPolicy(id, policy, origin) => {
+                self.store.set_blob_url_policy(&id, policy, &origin);
             },
             FileManagerThreadMsg::ActivateBlobURL(id, sender, origin) => {
-                let _ = sender.send(self.store.set_blob_url_validity(true, &id, &origin));
+                let result = self.store.set_blob_url_validity(true, &id, &origin);
+                if let Some(process) = process &&
+                    result.is_ok()
+                {
+                    self.store.note_activated(process, id, &origin);
+                }
+                let _ = sender.send(result);
             },
             FileManagerThreadMsg::GetTokenForFile(id, sender) => {
                 let token = match self.get_token_for_file(&id, false) {
@@ -275,6 +372,7 @@ impl FileManager {
         response: &mut Response,
     ) -> Result<(), BlobURLStoreError> {
         let blob = self.store.resolve(id, file_token, origin_in)?;
+        response.blob_url_policy = self.store.blob_url_policy(id);
         // A range is counted within the blob, which may be a slice of what is stored.
         let size = blob.range.end - blob.range.start;
         let part = requested_part(requested, size)?;
@@ -357,12 +455,131 @@ fn type_of_file(path: &Path) -> String {
 /// Access to the content is encapsulated as methods of this struct.
 struct FileManagerStore {
     entries: RwLock<FxHashMap<Uuid, FileStoreEntry>>,
+    /// What each content process holds, by the number that the first process gave it.
+    holdings: Mutex<FxHashMap<u64, FxHashMap<Uuid, Holding>>>,
 }
 
 impl FileManagerStore {
     fn new() -> Self {
         FileManagerStore {
             entries: RwLock::new(FxHashMap::default()),
+            holdings: Mutex::new(FxHashMap::default()),
+        }
+    }
+
+    /// Note that `process` holds one more reference to `id`, which it made. `false` if the
+    /// process has ended.
+    fn note_made(&self, process: u64, id: Uuid, origin: &ImmutableOrigin, url: bool) -> bool {
+        let mut holdings = self.holdings.lock();
+        let Some(held) = holdings.get_mut(&process) else {
+            return false;
+        };
+        let holding = held.entry(id).or_insert_with(|| Holding {
+            origin: origin.clone(),
+            refs: 0,
+            url: false,
+        });
+        holding.refs += 1;
+        holding.url |= url;
+        true
+    }
+
+    /// The files that the person chose for `process`. If it has ended, they are removed, and
+    /// the answer is `false`.
+    fn note_selected(
+        &self,
+        process: u64,
+        files: &[SelectedFile],
+        origin: &ImmutableOrigin,
+    ) -> bool {
+        let mut held = true;
+        for file in files {
+            held &= self.note_made(process, file.id, origin, false);
+        }
+        if !held {
+            for file in files {
+                self.remove(&file.id);
+            }
+        }
+        held
+    }
+
+    fn note_activated(&self, process: u64, id: Uuid, origin: &ImmutableOrigin) {
+        if let Some(held) = self.holdings.lock().get_mut(&process) {
+            held.entry(id)
+                .or_insert_with(|| Holding {
+                    origin: origin.clone(),
+                    refs: 0,
+                    url: false,
+                })
+                .url = true;
+        }
+    }
+
+    fn note_revoked(&self, process: u64, id: &Uuid) {
+        if let Some(held) = self.holdings.lock().get_mut(&process) &&
+            let Some(holding) = held.get_mut(id)
+        {
+            holding.url = false;
+            if holding.refs == 0 {
+                held.remove(id);
+            }
+        }
+    }
+
+    /// [`dec_ref`](Self::dec_ref), for a reference that `process` holds, and no other: the
+    /// one of another process is given up when that one ends.
+    fn dec_ref_of_process(
+        &self,
+        process: u64,
+        id: &Uuid,
+        origin_in: &ImmutableOrigin,
+    ) -> Result<(), BlobURLStoreError> {
+        {
+            let mut holdings = self.holdings.lock();
+            let held = holdings
+                .get_mut(&process)
+                .ok_or(BlobURLStoreError::InvalidFileID)?;
+            let holding = held
+                .get_mut(id)
+                .filter(|holding| holding.refs > 0)
+                .ok_or(BlobURLStoreError::InvalidFileID)?;
+            if holding.origin != *origin_in {
+                return Err(BlobURLStoreError::InvalidOrigin);
+            }
+            holding.refs -= 1;
+            if holding.refs == 0 && !holding.url {
+                held.remove(id);
+            }
+        }
+        self.dec_ref(id, origin_in)
+    }
+
+    fn release_process(&self, process: u64) {
+        let (held, urls_of_others) = {
+            let mut holdings = self.holdings.lock();
+            let Some(held) = holdings.remove(&process) else {
+                return;
+            };
+            let urls_of_others: FxHashSet<Uuid> = held
+                .keys()
+                .filter(|id| {
+                    holdings
+                        .values()
+                        .any(|other| other.get(*id).is_some_and(|holding| holding.url))
+                })
+                .copied()
+                .collect();
+            (held, urls_of_others)
+        };
+        for (id, holding) in held {
+            // An entry that has gone already is an error here, and nothing is left to do.
+            if holding.url && !urls_of_others.contains(&id) {
+                let _ = self.set_blob_url_validity(false, &id, &holding.origin);
+            }
+            for _ in 0..holding.refs {
+                let _ = self.dec_ref(&id, &holding.origin);
+            }
         }
     }
 
@@ -503,9 +720,8 @@ impl FileManagerStore {
         parent_id: Uuid,
         rel_pos: RelativePos,
         type_string: String,
-        sender: GenericSender<Result<Uuid, BlobURLStoreError>>,
         origin_in: ImmutableOrigin,
-    ) {
+    ) -> Result<Uuid, BlobURLStoreError> {
         match self.inc_ref(&parent_id, &origin_in) {
             Ok(_) => {
                 let new_id = Uuid::new_v4();
@@ -519,15 +735,13 @@ impl FileManagerStore {
                         // from a BlobImpl::Sliced
                         is_valid_url: AtomicBool::new(true),
                         outstanding_tokens: Default::default(),
+                        policy: None,
                     },
                 );
 
-                // We assume that the returned id will be held by BlobImpl::File
-                let _ = sender.send(Ok(new_id));
+                Ok(new_id)
             },
-            Err(e) => {
-                let _ = sender.send(Err(e));
-            },
+            Err(e) => Err(e),
         }
     }
 
@@ -647,6 +861,7 @@ impl FileManagerStore {
                 // Invalid here since create_entry is called by file selection
                 is_valid_url: AtomicBool::new(false),
                 outstanding_tokens: Default::default(),
+                policy: None,
             },
         );
 
@@ -719,7 +934,8 @@ impl FileManagerStore {
 
                 if seeked_start == start {
                     let file = file.take(len as u64);
-                    read_file_in_chunks(sender, file, len, opt_filename, type_string).await;
+                    let send = |answer| sender.send(answer);
+                    read_file_in_chunks(send, file, len, opt_filename, type_string).await;
                     Ok(())
                 } else {
                     Err(BlobURLStoreError::InvalidEntry)
@@ -729,70 +945,98 @@ impl FileManagerStore {
         }
     }
 
+    /// Give up a reference to `id`. A slice that goes lets go of what it was cut from, and so
+    /// on towards the bytes: in a loop, because a chain of slices has no limit.
     fn dec_ref(&self, id: &Uuid, origin_in: &ImmutableOrigin) -> Result<(), BlobURLStoreError> {
-        let (do_remove, opt_parent_id) = match self.entries.read().get(id) {
-            Some(entry) => {
-                if entry.origin == *origin_in {
-                    let old_refs = entry.refs.fetch_sub(1, Ordering::Release);
+        let mut id = *id;
+        loop {
+            let (do_remove, opt_parent_id) = match self.entries.read().get(&id) {
+                Some(entry) => {
+                    if entry.origin == *origin_in {
+                        let old_refs = entry.refs.fetch_sub(1, Ordering::Release);
 
-                    if old_refs > 1 {
-                        // not the last reference, no need to touch parent
-                        (false, None)
-                    } else {
-                        // last reference, and if it has a reference to parent id
-                        // dec_ref on parent later if necessary
-                        let is_valid = entry.is_valid_url.load(Ordering::Acquire);
-
-                        // Check if no fetch has acquired a token for this file.
-                        let no_outstanding_tokens = entry.outstanding_tokens.is_empty();
-
-                        // Can we remove this file?
-                        let do_remove = !is_valid && no_outstanding_tokens;
-
-                        if let FileImpl::Sliced(ref parent_id, ..) = entry.file_impl {
-                            (do_remove, Some(*parent_id))
+                        if old_refs > 1 {
+                            // not the last reference, no need to touch parent
+                            (false, None)
                         } else {
-                            (do_remove, None)
+                            // last reference, and if it has a reference to parent id
+                            // dec_ref on parent later if necessary
+                            let is_valid = entry.is_valid_url.load(Ordering::Acquire);
+
+                            // Check if no fetch has acquired a token for this file.
+                            let no_outstanding_tokens = entry.outstanding_tokens.is_empty();
+
+                            // Can we remove this file?
+                            let do_remove = !is_valid && no_outstanding_tokens;
+
+                            if let FileImpl::Sliced(ref parent_id, ..) = entry.file_impl {
+                                (do_remove, Some(*parent_id))
+                            } else {
+                                (do_remove, None)
+                            }
                         }
+                    } else {
+                        return Err(BlobURLStoreError::InvalidOrigin);
                     }
-                } else {
-                    return Err(BlobURLStoreError::InvalidOrigin);
-                }
-            },
-            None => return Err(BlobURLStoreError::InvalidFileID),
-        };
+                },
+                None => return Err(BlobURLStoreError::InvalidFileID),
+            };
 
-        // Trigger removing if its last reference is gone and it is
-        // not a part of a valid Blob URL
-        if do_remove {
-            atomic::fence(Ordering::Acquire);
-            self.remove(id);
-
-            if let Some(parent_id) = opt_parent_id {
-                return self.dec_ref(&parent_id, origin_in);
+            // Trigger removing if its last reference is gone and it is
+            // not a part of a valid Blob URL
+            if !do_remove {
+                return Ok(());
             }
-        }
+            atomic::fence(Ordering::Acquire);
+            self.remove(&id);
 
-        Ok(())
+            let Some(parent_id) = opt_parent_id else {
+                return Ok(());
+            };
+            id = parent_id;
+        }
     }
 
+    /// `false` if the number is taken. A content process chooses it, so what is there stays
+    /// as it is, with its count and with what it was cut from.
     fn promote_memory(
         &self,
         id: Uuid,
         blob_buf: BlobBuf,
         set_valid: bool,
         origin: ImmutableOrigin,
+    ) -> bool {
+        let mut entries = self.entries.write();
+        let Entry::Vacant(vacant) = entries.entry(id) else {
+            return false;
+        };
+        vacant.insert(FileStoreEntry {
+            origin,
+            file_impl: FileImpl::Memory(blob_buf),
+            refs: AtomicUsize::new(1),
+            is_valid_url: AtomicBool::new(set_valid),
+            outstanding_tokens: Default::default(),
+            policy: None,
+        });
+        true
+    }
+
+    /// Only the origin that the entry belongs to says what its pages take over.
+    fn set_blob_url_policy(
+        &self,
+        id: &Uuid,
+        policy: Box<BlobUrlPolicy>,
+        origin_in: &ImmutableOrigin,
     ) {
-        self.insert(
-            id,
-            FileStoreEntry {
-                origin,
-                file_impl: FileImpl::Memory(blob_buf),
-                refs: AtomicUsize::new(1),
-                is_valid_url: AtomicBool::new(set_valid),
-                outstanding_tokens: Default::default(),
-            },
-        );
+        if let Some(entry) = self.entries.write().get_mut(id) &&
+            entry.origin == *origin_in
+        {
+            entry.policy = Some(policy);
+        }
+    }
+
+    fn blob_url_policy(&self, id: &Uuid) -> Option<Box<BlobUrlPolicy>> {
+        self.entries.read().get(id)?.policy.clone()
     }
 
     fn set_blob_url_validity(
@@ -845,8 +1089,10 @@ impl FileManagerStore {
     }
 }
 
+/// Sends the file in chunks, and stops reading it once an answer cannot be sent: nobody is left to
+/// take the rest, and the file is not to be held open for a process that has ended.
 async fn read_file_in_chunks(
-    sender: &GenericCallback<FileManagerResult<ReadFileProgress>>,
+    send: impl Fn(FileManagerResult<ReadFileProgress>) -> SendResult,
     mut file: impl AsyncRead + Unpin,
     size: usize,
     opt_filename: Option<String>,
@@ -863,10 +1109,12 @@ async fn read_file_in_chunks(
                 size: size as u64,
                 bytes: buf.freeze(),
             };
-            let _ = sender.send(Ok(ReadFileProgress::Meta(blob_buf)));
+            if send(Ok(ReadFileProgress::Meta(blob_buf))).is_err() {
+                return;
+            }
         },
         Err(e) => {
-            let _ = sender.send(Err(FileManagerThreadError::FileSystemError(e.to_string())));
+            let _ = send(Err(FileManagerThreadError::FileSystemError(e.to_string())));
             return;
         },
     }
@@ -876,15 +1124,17 @@ async fn read_file_in_chunks(
         let mut buf = vec![0; FILE_CHUNK_SIZE];
         match file.read(&mut buf).await {
             Ok(0) => {
-                let _ = sender.send(Ok(ReadFileProgress::EOF));
+                let _ = send(Ok(ReadFileProgress::EOF));
                 return;
             },
             Ok(n) => {
                 buf.truncate(n);
-                let _ = sender.send(Ok(ReadFileProgress::Partial(buf)));
+                if send(Ok(ReadFileProgress::Partial(buf))).is_err() {
+                    return;
+                }
             },
             Err(e) => {
-                let _ = sender.send(Err(FileManagerThreadError::FileSystemError(e.to_string())));
+                let _ = send(Err(FileManagerThreadError::FileSystemError(e.to_string())));
                 return;
             },
         }
@@ -931,4 +1181,36 @@ fn walk_directory(root: &Path) -> Vec<(PathBuf, PathBuf)> {
         }
     }
     files
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use servo_base::generic_channel::SendError;
+
+    use super::*;
+
+    /// Reads a file of ten chunks for a receiver that is gone from the answer with number
+    /// `first_lost` on, and returns how many answers were tried.
+    async fn answers_tried(first_lost: usize) -> usize {
+        let tried = Cell::new(0);
+        let file = tokio::io::repeat(0).take(10 * FILE_CHUNK_SIZE as u64);
+        let send = |_: FileManagerResult<ReadFileProgress>| {
+            tried.set(tried.get() + 1);
+            if tried.get() < first_lost {
+                Ok(())
+            } else {
+                Err(SendError::Disconnected)
+            }
+        };
+        read_file_in_chunks(send, file, 10 * FILE_CHUNK_SIZE, None, String::new()).await;
+        tried.get()
+    }
+
+    #[tokio::test]
+    async fn a_read_ends_when_its_answer_cannot_be_sent() {
+        assert_eq!(answers_tried(1).await, 1);
+        assert_eq!(answers_tried(3).await, 3);
+    }
 }

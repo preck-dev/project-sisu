@@ -418,12 +418,6 @@ impl ServiceWorkerContainer {
             return;
         };
 
-        #[cfg(feature = "boa")]
-        if let Err(error) = crate::dom::workerglobalscope::check_that_workers_start() {
-            promise.reject_error(realm, error);
-            return;
-        }
-
         // Step 7. Let job be the result of running Create Job with register,
         // storage key, scopeURL, scriptURL, promise, and client.
         let result_handler = self.get_or_setup_callback(promise);

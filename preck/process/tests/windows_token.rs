@@ -400,6 +400,9 @@ fn a_large_message_to_a_child_that_is_killed_returns_an_error() {
     let (waiting_sender, waiting) = ipc::channel::<String>().unwrap();
     let (outcome_sender, outcome) = mpsc::channel();
     thread::spawn(move || {
+        // The test is about a send that waits; without this one the send is queued (#1804).
+        #[cfg(windows)]
+        ipc_channel::platform::broker::let_sends_of_this_thread_wait();
         let result = answer.send(Answer {
             memory: IpcSharedMemory::from_bytes(FROM_THE_FIRST_PROCESS),
             bytes: many_bytes(),

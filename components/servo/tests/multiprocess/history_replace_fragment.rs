@@ -19,7 +19,7 @@ use servo_config::opts;
 use url::Url;
 
 use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
-use crate::spin_for_at_most;
+use crate::{first_page_seen, page_limit, spin_for_at_most};
 
 tests![
     test_replace_with_a_fragment_while_back_waits_in_one_process,
@@ -65,10 +65,11 @@ fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicBool>) {
 
 /// The tab comes to show `url`, loaded.
 fn wait_for_page(servo_test: &ServoTest, webview: &WebView, url: &Url) {
-    let timed_out = spin_for_at_most(servo_test, Duration::from_secs(15), || {
+    let timed_out = spin_for_at_most(servo_test, page_limit(Duration::from_secs(15)), || {
         webview.url().as_ref() != Some(url) || webview.load_status() != LoadStatus::Complete
     });
     assert!(!timed_out, "gave up waiting for {url}");
+    first_page_seen();
 }
 
 /// The page's path, fragment and `history.state` come to be `wanted`.

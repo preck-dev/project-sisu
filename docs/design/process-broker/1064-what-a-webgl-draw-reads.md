@@ -17,6 +17,7 @@ A draw reads vertices, indices and uniform blocks from buffers. WebGL says when 
 | Indices | They lie in the index buffer, on a multiple of their size | Checks it and gives the error | Checks it |
 | Vertices of an indexed draw | The highest index is a vertex of every such attribute, and not above `MAX_ELEMENT_INDEX` | Checks the instances only | Checks it. `getError` asks the thread |
 | The program | It is linked. After a link that failed, the program in use draws nothing | Checks it and gives the error | Checks it |
+| What transform feedback writes (WebGL 2, #1580) | While it is active and not paused: only `drawArrays` and `drawArraysInstanced`, with the primitives and the program that it was begun with, and the vertices of all draws since then fit into every buffer that is written to | Asks the thread in `getError` | Checks it |
 
 The restart index (255, 65,535 or 4,294,967,295, by the type of the indices) names no vertex in WebGL 2, where it always starts a new primitive. In WebGL 1 it is an index like the others. Where a desktop GL older than 4.3 has no switch for that, the thread sets the number itself ([the shader languages and three faults of draws](1158-shader-languages.md)).
 
@@ -28,7 +29,9 @@ The restart index (255, 65,535 or 4,294,967,295, by the type of the indices) nam
 
 * **A buffer has a number of the thread's own**, which is not used twice. GL uses the name of a deleted buffer again.
 * **A buffer holds indices or other data, never both**, as WebGL has it. So indices change only through `BufferData`, `BufferSubData` and `CopyBufferSubData`, and the thread's copy of them is what GL has.
-* **A command that GL refuses changes nothing here.** It is not passed on, or GL is asked whether it took it. After a `BufferData` that GL refused, the buffer counts as empty; after a `BindBufferBase` or `BindBufferRange` that it refused, nothing counts as bound there (a desktop GL older than 4.2 refuses a range that goes beyond the buffer).
+* **A command that GL refuses changes nothing here.** It is not passed on, or GL is asked whether it took it. After a link that GL refused, the program counts as it was linked before. After a `BufferData` that GL refused, the buffer counts as empty; after a `BindBufferBase` or `BindBufferRange` that it refused, nothing counts as bound there (a desktop GL older than 4.2 refuses a range that goes beyond the buffer).
+
+**Transform feedback.** The thread keeps for each transform feedback object, also the default one, what is bound to its indexed bindings, and while it is active the primitives, the program, the bytes that the program writes for one vertex to each buffer, and the vertices written. Whether a call has bound, begun, paused or ended is asked of GL, so that its error stays the page's. A desktop GL older than 4.0 may not answer that; transform feedback is not begun there. After a link or the creation of a program with the name of the program that it was begun with, an active transform feedback allows no draw that writes until it is begun again. A draw has to fit into the buffers as they are at the draw and as they were at the begin, because a driver may have taken their sizes then.
 
 Two more rules follow from what GL is given:
 

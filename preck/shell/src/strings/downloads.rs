@@ -22,6 +22,12 @@ pub const BUTTON_FAILED: &str = "Downloads, one did not finish";
 pub const SHOW_ALL: &str = "Show all downloads";
 pub const CLEAR: &str = "Clear the list";
 pub const CLEAR_NOTE: &str = "The files stay where they are.";
+/// The question before the last private window closes on a download (rule PV5 of
+/// `docs/design/ux/windows.md`), and its two answers; the first is the default.
+pub const PRIVATE_STILL_GOING: &str =
+    "A file is still downloading. Closing this window cancels it.";
+pub const PRIVATE_KEEP: &str = "Keep the window open";
+pub const PRIVATE_CANCEL: &str = "Cancel download and close";
 pub const EMPTY: &str = "Nothing has been downloaded.";
 pub const NONE_LEFT: &str = "The list is empty.";
 pub const LIST_NAME: &str = "Downloads";

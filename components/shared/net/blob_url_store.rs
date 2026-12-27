@@ -227,6 +227,12 @@ impl<'de> Deserialize<'de> for BlobTransferState {
 pub struct BlobUrlTransferGuard(Option<Arc<BlobTransferState>>);
 
 impl BlobUrlTransferGuard {
+    /// Look at, or change, the claim while the address is on its way, or after it could not be
+    /// sent. `None` if the address holds no claim.
+    pub fn with_claim<R>(&self, f: impl FnOnce(&mut BlobToken) -> R) -> Option<R> {
+        self.0.as_ref()?.token.lock().as_mut().map(f)
+    }
+
     pub fn commit(self) {
         if let Some(state) = &self.0 &&
             state.serialized.load(Ordering::SeqCst) &&

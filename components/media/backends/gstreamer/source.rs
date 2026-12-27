@@ -11,6 +11,8 @@ use gstreamer::prelude::*;
 use gstreamer::subclass::prelude::*;
 use url::Url;
 
+use crate::webm_index::IndexSniffer;
+
 const MAX_SRC_QUEUE_SIZE: u64 = 50 * 1024 * 1024; // 50 MB.
 
 // Implementation sub-module of the GObject
@@ -49,6 +51,7 @@ mod imp {
         seeking: AtomicBool,
         seekable: AtomicBool,
         size: Mutex<Option<i64>>,
+        index: Mutex<IndexSniffer>,
     }
 
     impl ServoSrc {
@@ -119,6 +122,10 @@ mod imp {
             let mut data_offset = 0;
 
             let buffer_starting_offset = pos.offset;
+            self.index
+                .lock()
+                .unwrap()
+                .feed(buffer_starting_offset, &data);
 
             // @TODO: optimization: update the element's blocksize by
             // X factor given current length
@@ -199,6 +206,10 @@ mod imp {
             }
 
             ret
+        }
+
+        pub fn lacks_index(&self) -> bool {
+            self.index.lock().unwrap().lacks_index()
         }
 
         inner_appsrc_proxy!(end_of_stream, Result<gstreamer::FlowSuccess, gstreamer::FlowError>);
@@ -282,6 +293,7 @@ mod imp {
                 seeking: AtomicBool::new(false),
                 seekable: AtomicBool::new(true),
                 size: Mutex::new(None),
+                index: Mutex::new(Default::default()),
             }
         }
     }
@@ -410,6 +422,11 @@ impl ServoSrc {
 
     pub fn set_seek_done(&self) {
         self.imp().set_seek_done();
+    }
+
+    /// Whether what has been pushed is the start of a WebM or Matroska file without an index.
+    pub fn lacks_index(&self) -> bool {
+        self.imp().lacks_index()
     }
 
     pub fn push_buffer(

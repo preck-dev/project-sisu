@@ -9,6 +9,7 @@ pub use webgl_mode::WebGLComm;
 mod draws;
 mod preserved_drawing;
 mod shaders;
+mod waiting;
 mod webgl_limits;
 mod webgl_mode;
 pub mod webgl_thread;

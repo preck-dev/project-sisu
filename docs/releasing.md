@@ -12,12 +12,12 @@ How a release is cut and merged is in [`CONTRIBUTING.md`](../CONTRIBUTING.md#bra
 
 - **Every release publishes a build.** Since issue #234, publishing a release starts the workflow that attaches the Windows zip of the browser window. A pre-release gets the zip in the same way (`v0.2.0-rc.1` did), so the list is gone through for a pre-release too.
 - **The package** is what a person downloads: today the one zip, `shell-<version>-windows-x64.zip`. When a release has more than one package, each step is gone through for each of them.
-- **Not every step can be ticked today.** Step 6 waits for work that is not merged, step 7 for a reading that nobody has done yet, and steps 10 to 13 for the blocker's lists and their release check. [The table below](#what-cannot-be-ticked-today) says what each waits for. Until they can be ticked, no release passes this list.
+- **Not every step can be ticked today.** Step 6 waits for texts that are not approved yet, step 7 for a reading that nobody has done yet, and steps 10 to 13 for the blocker's lists and their release check. [The table below](#what-cannot-be-ticked-today) says what each waits for. Until they can be ticked, no release passes this list.
 
 ## How to use it
 
 1. **Before the release pull request is merged** (from `dev` into `main`): run the commands that the steps give for "before the tag". They read the tip of the release branch (`$release`, set below), which is what the tag will hold, so a fault is found before anything is public. Only step 16 reads `dev`.
-2. **After the tag is cut and the release is published:** wait for the two files and for the run to end (about an hour, once it has begun), download them, and go through every step. Do this before the release is announced anywhere.
+2. **After the tag is cut and the release is published:** wait for the three files (the zip, its `.sha256` file and the recorded profile, `.profdata`, about 90 MB) and for the run to end (about two hours, once it has begun), download them, and go through every step. Do this before the release is announced anywhere.
 3. **Write down what was found,** in a comment on the release pull request: [the list](#the-list-to-copy) with its ticks, and under each step the lines that its commands printed. Each step is written down as met, or as not met with what it waits for, or, for steps 10 to 13, as not applying because no program in the package has the blocker. None is left out.
 4. **A release passes when every step that applies is met.** This page does not decide what is done with a release that does not pass. Whoever merges the release pull request has the list in front of them, and to publish with a step that is not met is a decision for the owner of the repository, written on that pull request.
 5. **If a step that was thought to be met turns out wrong after the release is published:** a release note is corrected where it stands (`gh release edit <tag> --notes-file <file> --repo preck-dev/project-sisu`). A package cannot be corrected: take its files off the release (`gh release delete-asset <tag> <file> --repo preck-dev/project-sisu`), fix the fault on `dev`, and cut the next version. The tag stays where it is (step 1).
@@ -30,7 +30,7 @@ tag=v1.2.3                                                # the tag of the relea
 release=origin/release/${tag#v}                           # its branch, for the commands "before the tag"
 git fetch origin --tags
 dir=$(mktemp -d)
-gh release download "$tag" --repo "$repo" --dir "$dir"    # the zip and its .sha256 file
+gh release download "$tag" --repo "$repo" --dir "$dir"    # the zip, its .sha256 file and the profile (about 90 MB)
 zip=$dir/shell-${tag#v}-windows-x64.zip
 ( cd "$dir" && sha256sum -c "${zip##*/}.sha256" )         # must print: <the name of the zip>: OK
 ```
@@ -167,7 +167,7 @@ unzip -p "$zip" TERMS.txt PRIVACY.txt | grep -c 'PLACEHOLDER'      # must print:
 
 That the terms do not limit the rights in the source code is not for the person who ticks to judge. It is settled when the terms are approved, and the tick names the approved version. The check on release builds that the first-run screen asks for ([test FT5](design/first-run.md#135-ft5-the-words)) looks at the same things from inside the build: no PLACEHOLDER in any string, in the list of versions or in the two files, the two files the same as the texts that the screen shows, and their identifiers the last of the list of versions.
 
-**Today.** Not met. No text has been approved (issue #172 is open), the archive does not exist (issue #178), and no program shows a first-run screen, so a package holds neither file, and the first command prints `0`.
+**Today.** Not met. No text has been approved (issue #172 is open), and the archive does not exist (issue #178). The first-run screen is built and switched off (issue #553): only `--first-run` shows it, with marked places where the texts belong, and `etc/ci/check_legal_texts.py` fails a release build that shows it by default while a marked place is left. A package holds neither file, and the first command prints `0`.
 
 ### 7. No font or other third-party file is in the package that is not on the licence page
 
@@ -336,11 +336,11 @@ If the statement itself has been revised since the last release, the note follow
 
 ## What cannot be ticked today
 
-As of 11 December 2026.
+As of 11 December 2026; step 6 as of 25 December 2026.
 
 | Step | What is missing | Waits for |
 | --- | --- | --- |
-| 6 | No approved terms and no approved privacy notice, no archive, and no first-run screen in any program | #172 and #178; the screen is specified ([first-run.md](design/first-run.md)) and not built |
+| 6 | No approved terms and no approved privacy notice, and no archive. The first-run screen ([first-run.md](design/first-run.md)) is built and switched off until the texts are there | #172 and #178 |
 | 7 | The files that came with Servo and travel in the package have not been gone through one by one | A person's reading |
 | 10 to 13 | The browser window has the blocker, and there is no list that may be shipped, no lists file, no job that builds one, no release check, no store and no component list | The follow-ups of the lists' specification, and the component list that the roadmap asks for |
 

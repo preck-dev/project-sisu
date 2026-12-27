@@ -1103,7 +1103,7 @@ dependencies = [
 [[package]]
 name = "boa_ast"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=9c02bde960217f572e5a4533393c40f4f126120d#9c02bde960217f572e5a4533393c40f4f126120d"
+source = "git+https://github.com/Preckster/boa?rev=2eae9432131aff3e8969e59a2fd37622d5e5d70a#2eae9432131aff3e8969e59a2fd37622d5e5d70a"
 dependencies = [
  "bitflags 2.13.2",
  "boa_interner",
@@ -1120,7 +1120,7 @@ dependencies = [
 [[package]]
 name = "boa_engine"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=9c02bde960217f572e5a4533393c40f4f126120d#9c02bde960217f572e5a4533393c40f4f126120d"
+source = "git+https://github.com/Preckster/boa?rev=2eae9432131aff3e8969e59a2fd37622d5e5d70a#2eae9432131aff3e8969e59a2fd37622d5e5d70a"
 dependencies = [
  "aligned-vec",
  "arrayvec",
@@ -1193,7 +1193,7 @@ dependencies = [
 [[package]]
 name = "boa_gc"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=9c02bde960217f572e5a4533393c40f4f126120d#9c02bde960217f572e5a4533393c40f4f126120d"
+source = "git+https://github.com/Preckster/boa?rev=2eae9432131aff3e8969e59a2fd37622d5e5d70a#2eae9432131aff3e8969e59a2fd37622d5e5d70a"
 dependencies = [
  "arrayvec",
  "boa_macros",
@@ -1207,7 +1207,7 @@ dependencies = [
 [[package]]
 name = "boa_icu_provider"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=9c02bde960217f572e5a4533393c40f4f126120d#9c02bde960217f572e5a4533393c40f4f126120d"
+source = "git+https://github.com/Preckster/boa?rev=2eae9432131aff3e8969e59a2fd37622d5e5d70a#2eae9432131aff3e8969e59a2fd37622d5e5d70a"
 dependencies = [
  "icu_calendar",
  "icu_casemap",
@@ -1232,7 +1232,7 @@ dependencies = [
 [[package]]
 name = "boa_interner"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=9c02bde960217f572e5a4533393c40f4f126120d#9c02bde960217f572e5a4533393c40f4f126120d"
+source = "git+https://github.com/Preckster/boa?rev=2eae9432131aff3e8969e59a2fd37622d5e5d70a#2eae9432131aff3e8969e59a2fd37622d5e5d70a"
 dependencies = [
  "boa_gc",
  "boa_macros",
@@ -1248,7 +1248,7 @@ dependencies = [
 [[package]]
 name = "boa_macros"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=9c02bde960217f572e5a4533393c40f4f126120d#9c02bde960217f572e5a4533393c40f4f126120d"
+source = "git+https://github.com/Preckster/boa?rev=2eae9432131aff3e8969e59a2fd37622d5e5d70a#2eae9432131aff3e8969e59a2fd37622d5e5d70a"
 dependencies = [
  "cfg-if",
  "cow-utils",
@@ -1261,7 +1261,7 @@ dependencies = [
 [[package]]
 name = "boa_parser"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=9c02bde960217f572e5a4533393c40f4f126120d#9c02bde960217f572e5a4533393c40f4f126120d"
+source = "git+https://github.com/Preckster/boa?rev=2eae9432131aff3e8969e59a2fd37622d5e5d70a#2eae9432131aff3e8969e59a2fd37622d5e5d70a"
 dependencies = [
  "bitflags 2.13.2",
  "boa_ast",
@@ -1279,7 +1279,7 @@ dependencies = [
 [[package]]
 name = "boa_string"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=9c02bde960217f572e5a4533393c40f4f126120d#9c02bde960217f572e5a4533393c40f4f126120d"
+source = "git+https://github.com/Preckster/boa?rev=2eae9432131aff3e8969e59a2fd37622d5e5d70a#2eae9432131aff3e8969e59a2fd37622d5e5d70a"
 dependencies = [
  "fast-float2",
  "itoa",
@@ -1288,6 +1288,12 @@ dependencies = [
  "ryu-js",
  "static_assertions",
 ]
+
+[[package]]
+name = "borrowed-buf"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f17ad7280ae7c89e7f53e05a9cd48d66b77b51c4ad7fb7a5195cec0e2548b50"
 
 [[package]]
 name = "bpaf"
@@ -1308,6 +1314,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "branches"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51c82644050cf88ebc2708889f6e609a908226d0d4d4684ca94c3cd60e62a57d"
 
 [[package]]
 name = "brotli"
@@ -1809,8 +1821,6 @@ dependencies = [
  "compression-core",
  "flate2",
  "memchr",
- "zstd",
- "zstd-safe",
 ]
 
 [[package]]
@@ -5658,7 +5668,7 @@ dependencies = [
 [[package]]
 name = "ipc-channel"
 version = "0.23.1"
-source = "git+https://github.com/Preckster/ipc-channel?rev=e89b718d32505491e5531b3f2e2ed75c035c9489#e89b718d32505491e5531b3f2e2ed75c035c9489"
+source = "git+https://github.com/Preckster/ipc-channel?rev=7d1c67d0796a9347ae717958b9f546ed6743af07#7d1c67d0796a9347ae717958b9f546ed6743af07"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -6466,8 +6476,7 @@ dependencies = [
 [[package]]
 name = "mozangle"
 version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5892d91814b6681a2406067efec53abe9ba4fe8748dcd99e4f5a96a99a05ac0"
+source = "git+https://github.com/Preckster/mozangle?rev=e311b7ff0578342abc41e617ecf2c48eaa99bd45#e311b7ff0578342abc41e617ecf2c48eaa99bd45"
 dependencies = [
  "bindgen",
  "cc",
@@ -6703,6 +6712,19 @@ name = "mutate_once"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13d2233c9842d08cfe13f9eac96e207ca6a2ea10b80259ebe8ad0268be27d2af"
+
+[[package]]
+name = "mzstd"
+version = "0.2.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a88fab7257e801e1983a6409915cd57e24bfe8838a5baf0717852f03bb9d38b7"
+dependencies = [
+ "borrowed-buf",
+ "branches",
+ "fearless_simd 1.3.0",
+ "fearless_simd_macros",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "naga"
@@ -8264,15 +8286,18 @@ dependencies = [
  "libc",
  "log",
  "mime",
+ "postcard",
  "preck-media",
  "preck-process",
  "serde",
  "servo-background-hang-monitor-api",
  "servo-base",
+ "servo-bluetooth-traits",
  "servo-canvas-traits",
  "servo-config",
  "servo-constellation-traits",
  "servo-default-resources",
+ "servo-devtools-traits",
  "servo-embedder-traits",
  "servo-fonts-traits",
  "servo-hyper-serde",
@@ -8285,6 +8310,7 @@ dependencies = [
  "servo-storage",
  "servo-storage-traits",
  "servo-url",
+ "servo-webgpu-traits",
  "servo-webxr-api",
  "stylo",
  "stylo_atoms",
@@ -8351,6 +8377,9 @@ dependencies = [
  "libc",
  "mozjs",
  "servo-jstraceable-derive",
+ "stacker",
+ "timezone_provider",
+ "wasmparser 0.254.2",
  "wasmtime",
 ]
 
@@ -8413,25 +8442,31 @@ dependencies = [
 
 [[package]]
 name = "preck-shell"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
  "accesskit_windows",
+ "arboard",
+ "clipboard-win",
  "dpi",
  "euclid",
+ "gleam",
  "iced",
  "iced_renderer",
+ "iced_runtime",
  "iced_tiny_skia",
  "iced_wgpu",
  "image",
  "jiff 1.1.1",
+ "libc",
  "preck-blocker",
  "preck-process",
  "psl",
  "resvg",
  "rfd",
  "rustls",
+ "seccompiler",
  "serde",
  "serde_json",
  "servo",
@@ -8439,6 +8474,7 @@ dependencies = [
  "tiny-skia 0.11.4",
  "unicode-segmentation",
  "url",
+ "windows 0.58.0",
  "windows 0.62.2",
  "x11rb",
  "zbus",
@@ -9032,7 +9068,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "regress"
 version = "0.12.0"
-source = "git+https://github.com/Preckster/boa?rev=9c02bde960217f572e5a4533393c40f4f126120d#9c02bde960217f572e5a4533393c40f4f126120d"
+source = "git+https://github.com/Preckster/boa?rev=2eae9432131aff3e8969e59a2fd37622d5e5d70a#2eae9432131aff3e8969e59a2fd37622d5e5d70a"
 dependencies = [
  "memchr",
 ]
@@ -9530,7 +9566,7 @@ dependencies = [
 [[package]]
 name = "selectors"
 version = "0.44.0"
-source = "git+https://github.com/Preckster/stylo?rev=8c666eb34844bf22e242bfb0cf1481525625acf8#8c666eb34844bf22e242bfb0cf1481525625acf8"
+source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
 dependencies = [
  "bitflags 2.13.2",
  "cssparser",
@@ -9736,6 +9772,7 @@ dependencies = [
  "http",
  "http-body-util",
  "hyper",
+ "iana-time-zone",
  "image",
  "inventory",
  "ipc-channel",
@@ -10007,6 +10044,7 @@ dependencies = [
  "cookie 0.18.4",
  "crossbeam-channel",
  "euclid",
+ "http",
  "ipc-channel",
  "keyboard-types",
  "log",
@@ -10061,6 +10099,7 @@ dependencies = [
  "encoding_rs",
  "euclid",
  "http",
+ "ipc-channel",
  "log",
  "malloc_size_of_derive",
  "rustc-hash 2.1.4",
@@ -10140,7 +10179,9 @@ dependencies = [
  "bytes",
  "http",
  "malloc_size_of_derive",
+ "postcard",
  "serde",
+ "serde_json",
  "servo-base",
  "servo-embedder-traits",
  "servo-malloc-size-of",
@@ -10765,6 +10806,7 @@ dependencies = [
  "malloc_size_of_derive",
  "mime",
  "mime_guess",
+ "mzstd",
  "nom 8.0.0",
  "parking_lot",
  "percent-encoding",
@@ -10941,6 +10983,8 @@ dependencies = [
  "surfman",
  "tracing",
  "webrender_api",
+ "winapi",
+ "wio",
 ]
 
 [[package]]
@@ -11541,7 +11585,7 @@ dependencies = [
 [[package]]
 name = "servo_arc"
 version = "0.7.0"
-source = "git+https://github.com/Preckster/stylo?rev=8c666eb34844bf22e242bfb0cf1481525625acf8#8c666eb34844bf22e242bfb0cf1481525625acf8"
+source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -11593,6 +11637,7 @@ dependencies = [
  "ohos-vsync",
  "ohos-window-manager-sys",
  "ohos-window-sys",
+ "psm",
  "raw-window-handle",
  "rfd",
  "rustls",
@@ -11833,7 +11878,7 @@ dependencies = [
 [[package]]
 name = "small_btree"
 version = "0.1.0"
-source = "git+https://github.com/Preckster/boa?rev=9c02bde960217f572e5a4533393c40f4f126120d#9c02bde960217f572e5a4533393c40f4f126120d"
+source = "git+https://github.com/Preckster/boa?rev=2eae9432131aff3e8969e59a2fd37622d5e5d70a#2eae9432131aff3e8969e59a2fd37622d5e5d70a"
 dependencies = [
  "arrayvec",
 ]
@@ -12114,7 +12159,7 @@ dependencies = [
 [[package]]
 name = "stylo"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=8c666eb34844bf22e242bfb0cf1481525625acf8#8c666eb34844bf22e242bfb0cf1481525625acf8"
+source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -12173,7 +12218,7 @@ dependencies = [
 [[package]]
 name = "stylo_atoms"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=8c666eb34844bf22e242bfb0cf1481525625acf8#8c666eb34844bf22e242bfb0cf1481525625acf8"
+source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
 dependencies = [
  "string_cache",
  "string_cache_codegen",
@@ -12182,7 +12227,7 @@ dependencies = [
 [[package]]
 name = "stylo_derive"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=8c666eb34844bf22e242bfb0cf1481525625acf8#8c666eb34844bf22e242bfb0cf1481525625acf8"
+source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -12194,7 +12239,7 @@ dependencies = [
 [[package]]
 name = "stylo_dom"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=8c666eb34844bf22e242bfb0cf1481525625acf8#8c666eb34844bf22e242bfb0cf1481525625acf8"
+source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
 dependencies = [
  "bitflags 2.13.2",
  "stylo_malloc_size_of",
@@ -12203,7 +12248,7 @@ dependencies = [
 [[package]]
 name = "stylo_malloc_size_of"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=8c666eb34844bf22e242bfb0cf1481525625acf8#8c666eb34844bf22e242bfb0cf1481525625acf8"
+source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
 dependencies = [
  "app_units",
  "cssparser",
@@ -12222,7 +12267,7 @@ dependencies = [
 [[package]]
 name = "stylo_static_prefs"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=8c666eb34844bf22e242bfb0cf1481525625acf8#8c666eb34844bf22e242bfb0cf1481525625acf8"
+source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
 dependencies = [
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -12230,7 +12275,7 @@ dependencies = [
 [[package]]
 name = "stylo_traits"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=8c666eb34844bf22e242bfb0cf1481525625acf8#8c666eb34844bf22e242bfb0cf1481525625acf8"
+source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
 dependencies = [
  "app_units",
  "bitflags 2.13.2",
@@ -12257,8 +12302,6 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "surfman"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7fe194717def845ecb64e7aeda3e2108c4b3b1584a01aa6e545e702cedca2a00"
 dependencies = [
  "bitflags 2.13.2",
  "cfg_aliases",
@@ -12403,7 +12446,7 @@ dependencies = [
 [[package]]
 name = "tag_ptr"
 version = "0.1.0"
-source = "git+https://github.com/Preckster/boa?rev=9c02bde960217f572e5a4533393c40f4f126120d#9c02bde960217f572e5a4533393c40f4f126120d"
+source = "git+https://github.com/Preckster/boa?rev=2eae9432131aff3e8969e59a2fd37622d5e5d70a#2eae9432131aff3e8969e59a2fd37622d5e5d70a"
 
 [[package]]
 name = "tap"
@@ -12707,7 +12750,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 [[package]]
 name = "to_shmem"
 version = "0.9.0"
-source = "git+https://github.com/Preckster/stylo?rev=8c666eb34844bf22e242bfb0cf1481525625acf8#8c666eb34844bf22e242bfb0cf1481525625acf8"
+source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
 dependencies = [
  "cssparser",
  "hashbrown 0.17.2",
@@ -12721,7 +12764,7 @@ dependencies = [
 [[package]]
 name = "to_shmem_derive"
 version = "0.3.0"
-source = "git+https://github.com/Preckster/stylo?rev=8c666eb34844bf22e242bfb0cf1481525625acf8#8c666eb34844bf22e242bfb0cf1481525625acf8"
+source = "git+https://github.com/Preckster/stylo?rev=dd754f1b66705350f75e11f266d8a0095c956b37#dd754f1b66705350f75e11f266d8a0095c956b37"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -15455,34 +15498,6 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zstd"
-version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80"
-dependencies = [
- "zstd-safe",
-]
-
-[[package]]
-name = "zstd-safe"
-version = "8.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b09bddd92c53b91833f4df03e0ea07e02d8367cfcd15a3b9acda94fc273f793"
-dependencies = [
- "zstd-sys",
-]
-
-[[package]]
-name = "zstd-sys"
-version = "2.2.0+zstd.1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
-dependencies = [
- "cc",
- "pkg-config",
-]
 
 [[package]]
 name = "zune-core"

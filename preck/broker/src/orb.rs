@@ -417,6 +417,8 @@ fn what_goes_on(metadata: Metadata) -> Metadata {
         // The handle of an answer that is kept for the Cache API: with it the process would ask
         // for the body itself, past this filter (section 6.0a).
         cache_response: _,
+        // Only an answer to a `blob:` URL has it, and such an answer is never opaque.
+        blob_url_policy: _,
     } = metadata;
     if let Some(headers) = &mut headers {
         headers.0.remove(SET_COOKIE);
@@ -436,6 +438,7 @@ fn what_goes_on(metadata: Metadata) -> Metadata {
         tls_security_info,
         redirect_taint,
         cache_response: None,
+        blob_url_policy: None,
     }
 }
 

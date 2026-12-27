@@ -17,7 +17,7 @@ use servo_config::opts;
 use url::Url;
 
 use crate::common::ServoTest;
-use crate::{spin_for_at_most, wait_for_title};
+use crate::{page_limit, spin_for_at_most, wait_for_title};
 
 tests![
     test_frame_with_cancelled_load_in_one_process,
@@ -92,7 +92,8 @@ fn test_frame_with_cancelled_load(multiprocess: bool) {
             .url(Url::parse(&page).expect("The URL of the page should be valid"))
             .delegate(delegate.clone())
             .build();
-        let finished = !spin_for_at_most(&servo_test, Duration::from_secs(10), || {
+        let limit = page_limit(Duration::from_secs(10));
+        let finished = !spin_for_at_most(&servo_test, limit, || {
             webview.load_status() != LoadStatus::Complete || delegate.cancelled.borrow().is_empty()
         });
         assert_eq!(*delegate.cancelled.borrow(), [path]);

@@ -22,7 +22,7 @@ use servo::{Preferences, WebView, WebViewBuilder};
 use servo_config::opts;
 
 use crate::common::{ServoTest, WebViewDelegateImpl};
-use crate::spin_for_at_most;
+use crate::{first_page_seen, page_limit, spin_for_at_most};
 
 tests![test_an_honest_page_keeps_its_pictures_in_several_processes];
 
@@ -174,12 +174,13 @@ fn test_an_honest_page_keeps_its_pictures_in_several_processes() {
         .delegate(Rc::new(WebViewDelegateImpl::default()))
         .build();
     webview.show();
-    spin_for_at_most(&servo_test, Duration::from_secs(25), || {
+    spin_for_at_most(&servo_test, page_limit(Duration::from_secs(25)), || {
         !webview
             .page_title()
             .is_some_and(|title| title.starts_with("done"))
     });
     assert_eq!(webview.page_title().as_deref(), Some("done"));
+    first_page_seen();
 
     let mut not_drawn = Vec::new();
     for _ in 0..40 {

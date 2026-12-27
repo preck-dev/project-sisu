@@ -122,6 +122,16 @@ impl EmbeddedPages {
             .unwrap_or_default()
     }
 
+    /// Takes what is known of the list of `page` to `other`.
+    pub(crate) fn move_page(&mut self, page: PipelineId, other: &mut Self) {
+        other
+            .embedder
+            .extend(self.embedder.extract_if(|_, embedder| *embedder == page));
+        if let Some(depth) = self.depths.remove(&page) {
+            other.depths.insert(page, depth);
+        }
+    }
+
     /// WebRender holds no list for `page` any more, or an empty one.
     pub(crate) fn remove(&mut self, page: PipelineId) {
         self.embedder.retain(|_, embedder| *embedder != page);

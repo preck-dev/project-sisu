@@ -53,6 +53,29 @@ pub trait Backend: Send + Sync {
         audio_renderer: Option<Arc<Mutex<dyn AudioRenderer>>>,
         gl_context: Box<dyn PlayerGLContext>,
     ) -> Arc<Mutex<dyn Player>>;
+    /// [`Backend::create_player`] for a media element of the page (web view) that `page` names.
+    /// Only a backend that keeps the pages apart goes by it. `id` stays the client context that
+    /// [`Backend::suspend`], [`Backend::resume`] and [`Backend::mute`] are given.
+    #[expect(clippy::too_many_arguments, reason = "`create_player` and the page")]
+    fn create_player_of_page(
+        &self,
+        _page: &ClientContextId,
+        id: &ClientContextId,
+        stream_type: StreamType,
+        sender: GenericCallback<PlayerEvent>,
+        video_renderer: Option<Arc<Mutex<dyn VideoFrameRenderer>>>,
+        audio_renderer: Option<Arc<Mutex<dyn AudioRenderer>>>,
+        gl_context: Box<dyn PlayerGLContext>,
+    ) -> Arc<Mutex<dyn Player>> {
+        self.create_player(
+            id,
+            stream_type,
+            sender,
+            video_renderer,
+            audio_renderer,
+            gl_context,
+        )
+    }
     fn create_audiostream(&self) -> MediaStreamId;
     fn create_videostream(&self) -> MediaStreamId;
     fn create_stream_output(&self) -> Box<dyn MediaOutput>;

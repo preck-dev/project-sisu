@@ -33,6 +33,7 @@ mod request_details;
 mod resource_thread;
 mod subresource_integrity;
 mod websocket_ends;
+mod zstd;
 use std::path::PathBuf;
 use std::sync::Arc;
 

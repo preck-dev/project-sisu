@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
+use std::thread;
 
 use content_security_policy::{self as csp};
 use data_url::mime::Mime;
@@ -37,8 +38,11 @@ pub type NetworkPartitionKey = Option<Site>;
 /// What a listener does with the error of a message that could not be read.
 type UnreadableHandler = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// What a listener does when a callback for its process's messages has panicked.
+type PanicHandler = Arc<dyn Fn() + Send + Sync>;
+
 /// What an [`UnreadableReport`] tells, for each listener that lives.
-static UNREADABLE_LISTENERS: LazyLock<Mutex<FxHashMap<u64, UnreadableHandler>>> =
+static UNREADABLE_LISTENERS: LazyLock<Mutex<FxHashMap<u64, (UnreadableHandler, PanicHandler)>>> =
     LazyLock::new(Default::default);
 
 /// Who the network tells that a message of a request's own channel (a chunk of its body, an
@@ -66,8 +70,35 @@ impl UnreadableReport {
         };
         // Not called under the lock.
         let listener = UNREADABLE_LISTENERS.lock().get(&id).cloned();
-        if let Some(listener) = listener {
-            listener(error);
+        if let Some((unreadable, _)) = listener {
+            unreadable(error);
+        }
+    }
+
+    /// To be held by a callback of the router for a route in [`group`](Self::group), from its
+    /// start to its end: if the callback panics, the listener is told, which ends the process
+    /// whose route it was (issue #917). The router drops the callback, and the process would
+    /// otherwise go on without it. The panic goes on to the router.
+    pub fn end_at_panic(&self) -> EndAtPanic {
+        EndAtPanic(*self)
+    }
+}
+
+/// See [`UnreadableReport::end_at_panic`].
+#[must_use]
+pub struct EndAtPanic(UnreadableReport);
+
+impl Drop for EndAtPanic {
+    fn drop(&mut self) {
+        let UnreadableReport(Some(id)) = self.0 else {
+            return;
+        };
+        if !thread::panicking() {
+            return;
+        }
+        let listener = UNREADABLE_LISTENERS.lock().get(&id).cloned();
+        if let Some((_, panicked)) = listener {
+            panicked();
         }
     }
 }
@@ -76,10 +107,15 @@ impl UnreadableReport {
 pub struct UnreadableListener(u64);
 
 impl UnreadableListener {
-    pub fn new(listener: impl Fn(&str) + Send + Sync + 'static) -> Self {
+    pub fn new(
+        unreadable: impl Fn(&str) + Send + Sync + 'static,
+        panicked: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        UNREADABLE_LISTENERS.lock().insert(id, Arc::new(listener));
+        UNREADABLE_LISTENERS
+            .lock()
+            .insert(id, (Arc::new(unreadable), Arc::new(panicked)));
         UnreadableListener(id)
     }
 

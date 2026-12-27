@@ -41,8 +41,8 @@ pub(super) struct ZoomState {
 }
 
 impl ZoomState {
-    /// Opens the zoom of a profile folder, or none.
-    pub(super) fn open(profile: Option<&Path>) -> ZoomState {
+    /// Reads the zoom of a profile folder, or none.
+    pub(super) fn read(profile: Option<&Path>) -> Memory {
         let store = profile.map(ZoomStore::new);
         let opened = store.as_ref().map(ZoomStore::open).unwrap_or_default();
         if let Some(why) = &opened.unreadable {
@@ -50,13 +50,23 @@ impl ZoomState {
                 "preck-shell: the file of zoom levels could not be read, and is left as it is: {why}"
             );
         }
+        Memory::new(opened.hosts, opened.unreadable)
+    }
+
+    /// What a window keeps of zoom, over the memory of the program.
+    pub(super) fn over(memory: Memory, profile: Option<&Path>) -> ZoomState {
         ZoomState {
-            memory: Memory::new(opened.hosts, opened.unreadable),
-            store,
+            memory,
+            store: profile.map(ZoomStore::new),
             ctrl: false,
             wheel: 0.0,
             applied: HashMap::new(),
         }
+    }
+
+    /// Says what kind of window the zoom is in.
+    pub(super) fn set_window(&mut self, window: WindowKind) {
+        self.memory.set_window(window);
     }
 
     /// Ctrl was pressed or let go.
@@ -86,7 +96,7 @@ impl App {
     /// The setting "Zoom for web pages" is the zoom that a page has when nothing was set for it
     /// (rule PZ4).
     pub(super) fn set_default_zoom(&mut self) {
-        let factor = settings_window::zoom(&self.loaded.profile, &self.context);
+        let factor = settings_window::zoom(&self.loaded.borrow().profile, &self.context);
         self.zoom.memory.set_default(factor);
         if let Some(engine) = &self.engine {
             engine.set_default_zoom(factor);
@@ -132,7 +142,7 @@ impl App {
             return;
         }
         if let Some(store) = &self.zoom.store &&
-            let Err(error) = store.write(self.zoom.memory.hosts())
+            let Err(error) = store.write(&self.zoom.memory.hosts())
         {
             eprintln!(
                 "preck-shell: the zoom levels could not be written to the profile folder: {error}"

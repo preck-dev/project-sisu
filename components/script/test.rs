@@ -12,6 +12,11 @@ pub mod service_worker {
     pub use crate::event_loop::script_thread::takes_worker_state;
 }
 
+#[cfg(feature = "spidermonkey")]
+pub mod engine {
+    pub use crate::engine::handle::{CountedRuntime, leave_runtime};
+}
+
 pub mod area {
     pub use crate::dom::html::htmlareaelement::{Area, Shape};
 }

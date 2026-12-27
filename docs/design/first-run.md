@@ -196,6 +196,8 @@ Names such as `example.org`, `example.net` and `tracker.example` are reserved fo
 - **Changes that matter should be rare,** since each one makes every person stop and read before they can go on. That is for the writers of the texts to know.
 - **An installer that updates the browser does not ask this step.** The browser asks it at its first start afterwards. Whether an installer may ask it is for the installer's design ([follow-up 7](#17-proposed-follow-ups)).
 
+**FR12. One screen for a profile.** While the screen is open, a second start with the same profile shows no screen: it asks the open one to come to the front, says on its standard error that the screen is already open, and ends with exit code 0. An address that the second start was given is not kept. Where the system lets no program take the front, the window is marked as asking for attention. Nothing is written for this (FR2).
+
 ### 3.2 The installer
 
 The installer is out of scope here, and nobody has designed it. These rules say what its two steps owe to this document, so that a person meets the same thing in either place.

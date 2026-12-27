@@ -14,7 +14,7 @@ impl App {
     pub(super) fn apply_blocking(&mut self) {
         if self.options.lists.is_some() {
             self.site.set_blocking_on(settings_window::blocking_on(
-                &self.loaded.profile,
+                &self.loaded.borrow().profile,
                 &self.context,
             ));
         }
@@ -85,7 +85,7 @@ impl App {
             },
             Pressed::Copy(text) => {
                 self.tabs.active_mut().notice = Some(strings::LIST_COPIED.to_owned());
-                iced::clipboard::write(text)
+                self.copy(text)
             },
         };
         Task::batch([moved, task])

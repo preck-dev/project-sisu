@@ -97,6 +97,8 @@ impl App {
             Some(said.clone())
         } else if let Some(said) = &self.kept_said {
             Some(said.clone())
+        } else if let Some(said) = self.card_said {
+            Some(said.to_string())
         } else if (tab.content == Content::Web ||
             (self.load == Load::Stopped && matches!(tab.content, Content::Start(_)))) &&
             let Some(said) = self.load.said(&self.loading_address())
@@ -198,8 +200,8 @@ impl App {
     pub(super) fn open_panel(&mut self, typed: &str) {
         let mut rows = address_suggest::suggest(
             &self.open_tabs(),
-            &self.bookmarks.bookmarks,
-            &self.history.history,
+            &self.bookmarks.bookmarks.borrow(),
+            &self.history.history.borrow(),
             typed,
             history::now(),
         );

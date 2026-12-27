@@ -11,7 +11,7 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use servo::{JSValue, LoadStatus, Preferences, WebView, WebViewBuilder};
+use servo::{JSValue, JavaScriptEvaluationError, LoadStatus, Preferences, WebView, WebViewBuilder};
 use servo_config::opts;
 use url::Url;
 
@@ -40,7 +40,15 @@ fn test_a_content_process_that_breaks_the_rules_is_ended_and_its_tab_loads_again
         tab_a.clone(),
         "ServoTestUtils.speakForAnotherPage(2000)",
     );
-    assert_eq!(broke, Ok(JSValue::Undefined));
+    // The answer comes from the process that has just broken the rules, which is not listened to
+    // any more (issue #1334), so it can be lost.
+    assert!(
+        matches!(
+            broke,
+            Ok(JSValue::Undefined) | Err(JavaScriptEvaluationError::InternalError)
+        ),
+        "{broke:?}"
+    );
     assert!(
         !spin_for_at_most(&tabs.servo_test, Duration::from_secs(60), || {
             is_running(tabs.process_a) || tabs.delegate_a.crashes.get() == 0

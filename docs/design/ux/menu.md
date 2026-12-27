@@ -39,8 +39,8 @@ Each rule has an identifier. The names begin with MN.
   | Group | Entry | Command | Keys now | Built |
   | --- | --- | --- | --- | --- |
   | 1 | Open a new tab | `tabs.new` | Ctrl+T | yes |
-  | 1 | New window | | | no |
-  | 1 | New private window | | | no |
+  | 1 | New window | `window.new` | Ctrl+N | yes |
+  | 1 | New private window | `window.new_private` | Ctrl+Shift+N | yes |
   | 2 | Bookmarks | `bookmark.show` | Ctrl+Shift+O | yes |
   | 2 | History | `history.show` | Ctrl+H | yes |
   | 2 | Downloads | `downloads.open` | Ctrl+J | yes |
@@ -50,9 +50,9 @@ Each rule has an identifier. The names begin with MN.
   | 4 | Settings | `settings.open` | Ctrl+, | yes |
   | 4 | About | | | yes |
 
-  The column "Built" is true of this page's date. Each entry has an icon before its words, the words are 13 and the keys 12 logical pixels, and a row is 34 high, as the design of the main window draws them. About has no command: it opens Settings at its last category, About ([settings, section 5.7](settings.md#57-about)). The keys of New window and New private window are not decided: [section 5 of the commands](commands.md#5-keys-that-are-not-taken-yet) says why, and the pull request that builds the command chooses.
+  The column "Built" is true of this page's date. Each entry has an icon before its words, the words are 13 and the keys 12 logical pixels, and a row is 34 high, as the design of the main window draws them. About has no command: it opens Settings at its last category, About ([settings, section 5.7](settings.md#57-about)). New private window has a second key, Ctrl+Shift+P ([a second window, and a private window](windows.md), WN9).
 - **MN3. A button and its entry send the same command.** An entry is the button of a command, as every other button of the window is ([section 1 of the commands](commands.md#1-how-the-page-and-the-code-stay-the-same)), so an entry cannot do what its key does not. The first key of the table's Windows or Linux column stands at the right end of the entry, written as the tooltips write it (`Ctrl+Shift+O`). An entry with no key has nothing there.
-- **MN4. An entry whose command is not built is not shown.** It is left out, not greyed: an entry that does nothing is a promise the window cannot keep, and the window already shows a control only once there is something for it (the downloads button, DL5). Today New window, New private window and Print are left out, and the menu has eight entries. An entry joins the menu, at the place that MN2 gives it, in the pull request that builds its command. A group with no entry left is left out with its rule.
+- **MN4. An entry whose command is not built is not shown.** It is left out, not greyed: an entry that does nothing is a promise the window cannot keep, and the window already shows a control only once there is something for it (the downloads button, DL5). Today Print is left out, and the menu has ten entries. An entry joins the menu, at the place that MN2 gives it, in the pull request that builds its command. A group with no entry left is left out with its rule.
 - **MN5. An entry that cannot be used now is greyed and stays.** The command exists, but not on this page ("Find in page" on the page of settings, where Ctrl+F goes to the page's own search, [note 17 of the commands](commands.md#3-what-the-notes-say)). Arrow keys skip it, as Tab skips a button that cannot be pressed. Zoom is greyed where the page cannot be zoomed: a page of the browser's own.
 - **MN6. Zoom is one row of three buttons:** "Zoom out" (a minus sign), the number ("100%"), and "Zoom in" (a plus sign), after the word "Zoom" ([find and zoom](find-and-zoom.md), rule PZ1). Pressing the number sets the zoom back to the default, as Ctrl+0 does. The menu stays open after each of the three, so that a person can press a button more than once. The row shows no key.
 - **MN7. The pages of the browser's own** that the menu opens (Bookmarks, History, Downloads, Settings) open as [rule TB12 of the tabs](tabs.md#2-what-we-do-and-why) says: in the tab that is in front, or, if a tab already shows that page, that tab is brought forward. Every other entry acts as its command does.

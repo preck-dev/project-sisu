@@ -17,7 +17,7 @@
 //!
 //! | `script_runtime.rs` (SpiderMonkey) | Here |
 //! | --- | --- |
-//! | `SetPromiseRejectionTrackerCallback(promise_rejection_tracker)`: the engine calls the function **at once**, in the realm of the rejection, with `muted_errors`, the promise and `Unhandled` or `Handled` | The hook of the context (`js::jobs`) cannot call into `script`: it is not in a native function and has no `JSContext`. It keeps the promises it is told about (`js::rust::rejections`, started by [`start_rejection_tracker`]), and [`notify_rejection_tracker`] reads them **at the end of each microtask checkpoint**, in order, before `notify_about_rejected_promises` runs: the lists of the global have what SpiderMonkey's would have, as HTML's step 4 of the checkpoint needs |
+//! | `SetPromiseRejectionTrackerCallback(promise_rejection_tracker)`: the engine calls the function **at once**, in the realm of the rejection, with `muted_errors`, the promise and `Unhandled` or `Handled` | The hook of the context (`js::jobs`) keeps the promise and calls [`notify_rejection_tracker`] **at once**, which takes it (`js::rust::rejections`, started by [`start_rejection_tracker`]). So the task of `rejectionhandled` has the same place among the other tasks on both builds |
 //! | the global of the call (`GlobalScope::from_current_realm`) | the global of the realm that was current when the hook was told, which the hook keeps with the promise: the notification is made later, with no realm entered, and a promise of Boa does not say its realm |
 //! | `muted_errors` (a classic script with muted errors, step 2) | The stand-in's hook drops the promise itself (`js::rust::mute_rejections_of`, called when such a script is compiled). Boa keeps no flag on a script, so it goes by the file of the script that the code of the innermost call belongs to; the code of `eval` and `new Function` belongs to the script that made it, a job runs as the script that added it, and for a timer the host names the script that set it (`js::jobs::run_for`, `event_loop/timers.rs`). A string that the host has compiled with no script named belongs to a muted one |
 //!
@@ -40,16 +40,17 @@ use crate::dom::globalscope::GlobalScope;
 use crate::dom::promise::Promise;
 use crate::dom::promiserejectionevent::PromiseRejectionEvent;
 
-/// Starts the rejection tracker for the thread's context: from now on the engine's account of rejected promises
-/// is kept until [`notify_rejection_tracker`] takes it. Called when the runtime is made.
+/// Starts the rejection tracker for the thread's context: from now on [`notify_rejection_tracker`] is called for
+/// each promise that the engine tells the host about. Called when the runtime is made.
 pub(crate) fn start_rejection_tracker(cx: &mut JSContext) {
     rejections::track(cx);
+    rejections::tell(cx, notify_rejection_tracker);
 }
 
 /// <https://html.spec.whatwg.org/multipage/#the-hostpromiserejectiontracker-implementation>, for each promise
-/// that the engine told the host about since the last call, in order (see the module's documentation).
+/// that the engine told the host about and that was not taken yet, in order (see the module's documentation).
 #[expect(unsafe_code)]
-pub(crate) fn notify_rejection_tracker(cx: &mut JSContext) {
+fn notify_rejection_tracker(cx: &mut JSContext) {
     for (slot, state, global) in rejections::take(cx) {
         // SAFETY: the slot is a root of the promise, and lives to the end of this iteration.
         let promise = unsafe { slot.handle() };

@@ -20,6 +20,10 @@ pub const PANEL_ROWS: usize = 5;
 /// The name of the file in the profile folder.
 pub const FILE: &str = "downloads.json";
 
+/// The first number of a row of a private window. They are counted apart, so that the file in the
+/// profile does not say how many private downloads there were.
+pub const PRIVATE_IDS: u64 = 1 << 62;
+
 /// What the file holds. `form` is the version of the layout, so that a later layout can say so.
 #[derive(Debug, Deserialize, Serialize)]
 struct Stored {
@@ -47,6 +51,15 @@ impl List {
     pub fn in_memory() -> Self {
         List {
             next_id: 1,
+            ..List::default()
+        }
+    }
+
+    /// The rows of private windows: in memory only, and never written (rule PV2 of
+    /// `docs/design/ux/windows.md`).
+    pub fn private() -> Self {
+        List {
+            next_id: PRIVATE_IDS,
             ..List::default()
         }
     }

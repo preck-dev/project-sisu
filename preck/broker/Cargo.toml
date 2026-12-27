@@ -76,13 +76,21 @@ webxr-api = { workspace = true }
 [dev-dependencies]
 app_units = { workspace = true }
 cookie = { workspace = true }
+# The inventory (tests/inventory.rs) matches the messages of channels that no rule reads.
+devtools_traits = { workspace = true }
+servo-bluetooth-traits = { workspace = true }
+webgpu_traits = { workspace = true }
 # With webrender, for the tests that draw what the gate lets through.
 dpi = { workspace = true }
 hyper_serde = { workspace = true }
+# With these features whatever else is built: `tests/port_holders.rs` writes out every field of
+# a `WorkerGlobalScopeInit`.
+servo-constellation-traits = { workspace = true, features = ["devtools", "webgl"] }
 # The tests that fill what a process may have raise the limit on descriptors as the engine does.
 libc = { workspace = true }
 media = { workspace = true }
 pixels = { workspace = true }
+postcard = { workspace = true }
 profile = { workspace = true }
 servo-default-resources = { workspace = true }
 storage = { workspace = true }

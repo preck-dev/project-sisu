@@ -359,7 +359,7 @@ fn a_word_is_found_three_times_stepped_through_and_the_zoom_of_the_site_is_kept_
         memory.set(tab, &place, next);
     }
     assert!(memory.take_changed());
-    store.write(memory.hosts()).expect("written");
+    store.write(&memory.hosts()).expect("written");
     assert_eq!(memory.effective(tab, &place), 1.5);
     assert_eq!(
         memory.indicator(tab, &place).map(|shown| shown.name()),
@@ -411,7 +411,7 @@ fn a_word_is_found_three_times_stepped_through_and_the_zoom_of_the_site_is_kept_
     memory.set(tab, &place, memory.default_zoom());
     assert!(memory.take_changed());
     Store::new(folder.path())
-        .write(memory.hosts())
+        .write(&memory.hosts())
         .expect("written");
     assert!(Store::new(folder.path()).open().hosts.is_empty());
     assert_eq!(memory.indicator(tab, &place), None);

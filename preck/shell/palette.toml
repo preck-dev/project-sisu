@@ -540,6 +540,8 @@ info = "WindowText"
 text_on_background = ["text", "background"]
 text_on_panel = ["text", "panel"]
 text_on_strip = ["text", "strip"]
+# The row of tabs of a private window is turned round (docs/design/ux/windows.md, PM2).
+private_row_words = ["background", "text"]
 text_on_field = ["text", "field"]
 text_on_button = ["text", "button"]
 text_on_selection = ["text", "selection", "field"]
@@ -569,6 +571,7 @@ outline_on_field = ["outline", "field"]
 ring_on_background = ["ring", "background"]
 ring_on_panel = ["ring", "panel"]
 ring_on_strip = ["ring", "strip"]
+private_row_ring = ["background", "text"]
 
 # The border of the design is about 1.5 to 1, and is exempt: it is used for dividing lines,
 # cards, fields and buttons that carry their own words or icon, none of which is recognised by

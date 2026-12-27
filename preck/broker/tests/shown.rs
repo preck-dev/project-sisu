@@ -467,7 +467,7 @@ fn all_that_show(
                 webview_id: tab,
                 display_list_descriptor: Default::default(),
                 display_list_info_receiver: info.1,
-                display_list_data_receiver: data.1,
+                display_list_data_receiver: data.1.into(),
             }),
         ),
         (
@@ -946,7 +946,7 @@ fn check_44_what_shows_nothing_goes_on_for_a_page_in_the_history() {
         ),
         (
             "GenerateImageKeysForPipeline",
-            Said::Paint(PaintMessage::GenerateImageKeysForPipeline(tab, page(1))),
+            Said::Paint(PaintMessage::GenerateImageKeysForPipeline(tab, page(1), 1)),
         ),
         (
             "UpdateImages",

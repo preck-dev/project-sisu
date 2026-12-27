@@ -4,7 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::{ALL, HERE, Kind, fill};
+use super::{ALL, HERE, Kind, OWN, fill};
 
 const DOCUMENT: &str = include_str!("../../../../../docs/design/ux/broken-site.md");
 
@@ -109,7 +109,7 @@ const NOT_BRITISH: [&str; 11] = [
 
 #[test]
 fn no_string_holds_a_word_that_these_screens_do_not_use() {
-    for &(name, words, _) in ALL.iter().chain(HERE.iter()) {
+    for &(name, words, _) in ALL.iter().chain(HERE.iter()).chain(OWN.iter()) {
         let lower = words.to_lowercase();
         // The words of a sentence, so that "edge" is not found in "knowledge".
         let separate: Vec<&str> = lower
@@ -134,9 +134,12 @@ fn no_string_holds_a_word_that_these_screens_do_not_use() {
                 .any(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase()),
             "{name} has a word written the way the engine writes its names"
         );
-        // No number, but for "1 request".
+        // No number, but for "1 request" and the version of Linux that has Landlock.
         if words.chars().any(|c| c.is_ascii_digit()) {
-            assert_eq!(name, "rw_requests_one");
+            assert!(
+                matches!(name, "rw_requests_one" | "no_lockdown_t"),
+                "{name} has a number"
+            );
         }
     }
 }

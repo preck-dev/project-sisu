@@ -17,9 +17,9 @@
 //! no button that goes on, anywhere, until the engine says so (NC4's safe side), and the rules
 //! here are tested, with all of that as input.
 
-use super::memory::WindowKind;
 use super::report::engine_words;
 use crate::strings::broken as words;
+use crate::window_kind::WindowKind;
 
 /// What kind of failure a certificate has, and what the warning says of it (NC6). Where a
 /// certificate has more than one fault, the first of this order is the one shown.

@@ -22,11 +22,11 @@
 //! page opens in a tab of its own once the window has tabs.
 
 use crate::broken::line::{self, LIST_COPY};
-use crate::broken::memory::WindowKind;
 use crate::broken::report::{
     self, Choices, FORM, FORM_HOST, Facts, Kind, LIST, LIST_EXISTS, PRIVATE_FORM, Problem, Tick,
 };
 use crate::strings::broken as words;
+use crate::window_kind::WindowKind;
 
 /// What has the keyboard, or can be pressed, on the page: one stop for the group of choices,
 /// one for the description, one for each tick that is offered, one for the report's text, and

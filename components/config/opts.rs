@@ -55,6 +55,12 @@ pub struct Opts {
     /// `docs/design/process-launch.md`.
     pub sandbox: bool,
 
+    /// True to write no line of the engine's log, in this process and in its content processes.
+    /// The messages still reach the constellation, which makes crash reports from them. The
+    /// browser window sets it unless `RUST_LOG` is set: the log is for developers, not for the
+    /// output of a browser that people use (issue #2023).
+    pub quiet_log: bool,
+
     /// How many threads a content process is to use for what runs side by side, as the first
     /// process counts them ([`std::thread::available_parallelism`]). `None` in the first process,
     /// which counts for itself. A locked-down content process cannot read the limit of its control
@@ -111,6 +117,11 @@ pub struct Opts {
     /// A directory with local script source overrides. This allows the embedder to override the
     /// contents of scripts with one from the local disk.
     pub local_script_source_override: Option<String>,
+
+    /// The system's time zone, as an IANA name such as `Europe/Stockholm`, which the first process
+    /// finds out at its start. A content process is told it here: it is not to read a file or a
+    /// registry key for it. `Intl` and `Date` use it on Boa, and are in UTC with `None`.
+    pub time_zone: Option<String>,
 }
 
 /// The set of diagnostic options that can be enabled in Servo.
@@ -269,7 +280,8 @@ impl Opts {
     ///
     /// The copy also says how many threads to use ([`Opts::parallelism`]). Of the options,
     /// only these are copied: `hard_fail`, `debug`, `multiprocess`, `force_ipc`,
-    /// `background_hang_monitor` and `sandbox`, which a content process reads, and the four options
+    /// `background_hang_monitor`, `sandbox` and `quiet_log`, which a content process reads, and
+    /// the four options
     /// of the debugging aids (`unminify_js`, `unminify_css`, `unminification_output_directory` and
     /// `local_script_source_override`), which read and write files and start a program, and so are
     /// **switched off in a content process that is locked down** (see
@@ -291,6 +303,7 @@ impl Opts {
             force_ipc,
             background_hang_monitor,
             sandbox,
+            quiet_log,
             content_process_program: _,
             random_pipeline_closure_probability: _,
             random_pipeline_closure_seed: _,
@@ -305,6 +318,7 @@ impl Opts {
             unminification_output_directory,
             local_script_source_override,
             parallelism: _,
+            time_zone,
         } = self;
         let debugging_aids = !*sandbox;
         Opts {
@@ -314,6 +328,7 @@ impl Opts {
             force_ipc: *force_ipc,
             background_hang_monitor: *background_hang_monitor,
             sandbox: *sandbox,
+            quiet_log: *quiet_log,
             parallelism: self.parallelism(),
             unminify_js: *unminify_js && debugging_aids,
             unminify_css: *unminify_css && debugging_aids,
@@ -323,6 +338,7 @@ impl Opts {
             local_script_source_override: local_script_source_override
                 .clone()
                 .filter(|_| debugging_aids),
+            time_zone: time_zone.clone(),
             ..Opts::default()
         }
     }
@@ -374,6 +390,7 @@ impl Default for Opts {
             random_pipeline_closure_probability: None,
             random_pipeline_closure_seed: None,
             sandbox: false,
+            quiet_log: false,
             parallelism: None,
             content_process_program: None,
             debug: Default::default(),
@@ -387,6 +404,7 @@ impl Default for Opts {
             unminify_css: false,
             unminification_output_directory: None,
             local_script_source_override: None,
+            time_zone: None,
         }
     }
 }
@@ -466,6 +484,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
         force_ipc: true,
         background_hang_monitor: true,
         sandbox: false,
+        quiet_log: true,
         parallelism: None,
         content_process_program: Some("/secret/servoshell".into()),
         random_pipeline_closure_probability: Some(0.5),
@@ -480,6 +499,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
         unminify_css: true,
         unminification_output_directory: Some("/unminified".into()),
         local_script_source_override: Some("/scripts".into()),
+        time_zone: Some("Europe/Stockholm".into()),
         ..Opts::default()
     };
     opts.debug
@@ -491,6 +511,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
     assert!(given.multiprocess && given.force_ipc && given.background_hang_monitor);
     assert!(given.debug.is_enabled(DiagnosticsLoggingOption::GcProfile));
     assert!(!given.sandbox);
+    assert!(given.quiet_log);
     // The first process counts the threads for the content process (issue #938).
     assert_eq!(
         given.parallelism,
@@ -505,6 +526,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
     };
     assert_eq!(told.parallelism(), Some(12345));
     assert_eq!(told.for_content_process().parallelism, Some(12345));
+    assert_eq!(told.for_content_process().time_zone, None);
     // The debugging aids work in a content process that is not locked down, as before.
     assert!(given.unminify_js && given.unminify_css);
     assert_eq!(
@@ -515,6 +537,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
         given.local_script_source_override.as_deref(),
         Some("/scripts")
     );
+    assert_eq!(given.time_zone.as_deref(), Some("Europe/Stockholm"));
     // What only the first process reads is not sent: no path, and no switch of the network.
     assert!(given.time_profiling.is_none() && given.time_profiler_trace_path.is_none());
     assert!(given.content_process_program.is_none());

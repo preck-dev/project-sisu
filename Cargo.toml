@@ -13,7 +13,7 @@ members = [
     "tests/unit/*",
 ]
 default-members = ["ports/servoshell"]
-exclude = [".cargo", "support/crown", "third_party/iced_wgpu"]
+exclude = [".cargo", "support/crown", "third_party/iced_wgpu", "third_party/surfman"]
 
 [workspace.package]
 version = "0.9.0"
@@ -55,8 +55,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "9c02bde960217f572e5a4533393c40f4f126120d", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "9c02bde960217f572e5a4533393c40f4f126120d", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "2eae9432131aff3e8969e59a2fd37622d5e5d70a", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "2eae9432131aff3e8969e59a2fd37622d5e5d70a", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -137,6 +137,7 @@ httparse = "1.9"
 hyper = "1.10"
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "logging", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "http2", "tokio"] }
+iana-time-zone = "0.1.65"
 icu_casemap = "2.1.0"
 icu_locale_core = "2.1.0"
 icu_properties = "2.1.0"
@@ -147,7 +148,7 @@ imsz = "0.4"
 indexmap = { version = "2.14.0", features = ["std"] }
 inventory = "0.3.24"
 # Our fork of ipc-channel 0.23.1. See docs/decisions/0004-windows-transport.md.
-ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "e89b718d32505491e5531b3f2e2ed75c035c9489" }
+ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "7d1c67d0796a9347ae717958b9f546ed6743af07" }
 ipnet = "2"
 itertools = "0.16"
 jiff = "1.0.0"
@@ -170,6 +171,8 @@ ml-dsa = { version = "0.1", features = ["zeroize"] }
 ml-kem = { version = "0.3", features = ["getrandom", "pkcs8", "zeroize"] }
 mozangle = "0.7"
 mozjs = { version = "=0.29.2", default-features = false }
+# Only unpacking. Pinned: docs/design/rust-swaps.md.
+mzstd = { version = "=0.2.19", default-features = false, features = ["decompression", "std"] }
 napi-derive-ohos = "1.2.0"
 napi-ohos = "1.2.0"
 nix = "0.30"
@@ -215,7 +218,7 @@ pkcs8 = "0.11"
 postcard = { version = "1.1.3", default-features = false, features = ["use-std"] }
 # The content blocker (issue #248): the one crate that reads the lists file and answers whether a
 # request is stopped. The matching library is reached only through it.
-preck-blocker = { version = "=0.1.0", path = "preck/blocker" }
+preck-blocker = { version = "=0.1.0", path = "preck/blocker", default-features = false }
 # The JavaScript engine seam (its library is named `js`, so the files say `use js::...`), without its default
 # feature: every crate that uses it chooses the engine by features of its own (`spidermonkey` and `boa`) and
 # hands the choice on. There is no entry that turns SpiderMonkey on by itself, because a crate that took one
@@ -231,6 +234,7 @@ precis-profiles = "0.2.0"
 prettyplease = "0.2.32"
 proc-macro2 = "1"
 psl = "2"
+psm = "0.1"
 quick_cache = { version = "0.7.0", default-features = false, features = ["custom-hasher"] }
 quickcheck = "1"
 quote = "1"
@@ -254,14 +258,14 @@ rustls-webpki = { version = "0.103", default-features = false, features = ["std"
 schannel = "0.1"
 sea-query = { version = "1.0.1", default-features = false, features = ["backend-sqlite", "derive"] }
 seccompiler = { version = "0.5.0", default-features = false }
-selectors = { git = "https://github.com/Preckster/stylo", rev = "8c666eb34844bf22e242bfb0cf1481525625acf8" }
+selectors = { git = "https://github.com/Preckster/stylo", rev = "dd754f1b66705350f75e11f266d8a0095c956b37" }
 serde = "1.0.228"
 serde_bytes = "0.11"
 serde_core = "1.0.226"
 serde_json = "1.0"
 serde_test = "1.0"
 serde_with = "3.13"
-servo_arc = { git = "https://github.com/Preckster/stylo", rev = "8c666eb34844bf22e242bfb0cf1481525625acf8" }
+servo_arc = { git = "https://github.com/Preckster/stylo", rev = "dd754f1b66705350f75e11f266d8a0095c956b37" }
 sha1 = "0.11"
 sha2 = "0.11"
 sha3 = "0.12"
@@ -271,14 +275,15 @@ skrifa = "0.49.0"
 smallvec = { version = "1.15", features = ["serde", "union"] }
 speexdsp-resampler = "0.1.0"
 sponge-cursor = "0.1"
+stacker = "0.1"
 string_cache = "0.11"
 strum = { version = "0.28", features = ["derive"] }
-stylo = { git = "https://github.com/Preckster/stylo", rev = "8c666eb34844bf22e242bfb0cf1481525625acf8" }
-stylo_atoms = { git = "https://github.com/Preckster/stylo", rev = "8c666eb34844bf22e242bfb0cf1481525625acf8" }
-stylo_dom = { git = "https://github.com/Preckster/stylo", rev = "8c666eb34844bf22e242bfb0cf1481525625acf8" }
-stylo_malloc_size_of = { git = "https://github.com/Preckster/stylo", rev = "8c666eb34844bf22e242bfb0cf1481525625acf8" }
-stylo_static_prefs = { git = "https://github.com/Preckster/stylo", rev = "8c666eb34844bf22e242bfb0cf1481525625acf8" }
-stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "8c666eb34844bf22e242bfb0cf1481525625acf8" }
+stylo = { git = "https://github.com/Preckster/stylo", rev = "dd754f1b66705350f75e11f266d8a0095c956b37" }
+stylo_atoms = { git = "https://github.com/Preckster/stylo", rev = "dd754f1b66705350f75e11f266d8a0095c956b37" }
+stylo_dom = { git = "https://github.com/Preckster/stylo", rev = "dd754f1b66705350f75e11f266d8a0095c956b37" }
+stylo_malloc_size_of = { git = "https://github.com/Preckster/stylo", rev = "dd754f1b66705350f75e11f266d8a0095c956b37" }
+stylo_static_prefs = { git = "https://github.com/Preckster/stylo", rev = "dd754f1b66705350f75e11f266d8a0095c956b37" }
+stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "dd754f1b66705350f75e11f266d8a0095c956b37" }
 surfman = "0.14.0"
 svgtypes = "0.16"
 swapper = "0.1"
@@ -291,6 +296,7 @@ tendril = { version = "0.5", features = ["encoding_rs"] }
 tikv-jemalloc-sys = "0.8"
 tikv-jemallocator = "0.8"
 time = { package = "time", version = "0.3", features = ["large-dates", "local-offset", "serde"] }
+timezone_provider = "0.2.6"
 tokio = "1"
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging"] }
 tokio-stream = "0.1"
@@ -312,7 +318,9 @@ uuid = { version = "1.23.3", features = ["v4", "v5"] }
 vello_cpu = { version = "0.4.0", default-features = false, features = ["std", "multithreading", "text", "u8_pipeline"] }
 walkdir = "2.5"
 warp = "0.4.2"
-wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "pulley", "runtime", "std"] }
+# The version that `wasmtime` uses: `preck-js` validates with its parser.
+wasmparser = { version = "=0.254.2", default-features = false, features = ["features", "std", "validate"] }
+wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "gc", "gc-drc", "pulley", "runtime", "std"] }
 web_atoms = "0.3.0"
 webdriver = "0.54.0"
 webpki-roots = "1.0"
@@ -456,6 +464,10 @@ codegen-units = 16
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
+# The same for SHA-3 and TurboSHAKE, whose test ran out of time on Boa (issue #1955). The permutation of `keccak` is
+# generic, so it is compiled here, in the crate that calls it, and an entry for `keccak` itself changes nothing.
+[profile.dev.package.servo-script-webcrypto]
+opt-level = 3
 
 # Iced's software renderer, which preck/shell uses, draws every pixel of the window in Rust. Without
 # optimisation, drawing one window of 1100x800 pixels took more than half a second in a debug build.
@@ -482,6 +494,10 @@ opt-level = 3
 [profile.dev.package.boa_string]
 opt-level = 3
 [profile.dev.package.regress]
+opt-level = 3
+# The layer between Boa and the browser: every call from script into the DOM goes through it (issue #1955). A build
+# with SpiderMonkey has this crate too, as a thin layer over `mozjs`.
+[profile.dev.package.preck-js]
 opt-level = 3
 
 # Force tikv-jemalloc-sys to build with at least -O1.
@@ -539,6 +555,10 @@ lto = "thin"
 codegen-units = 1
 
 [patch.crates-io]
+# surfman 0.14.0 with one change of ours: a context can ask to be told of a reset of its
+# graphics device, without which ANGLE shows no sign of a lost one (issue #1416;
+# third_party/surfman/PRECK.md). It goes away with a release of surfman that can ask.
+surfman = { path = "third_party/surfman" }
 # Iced's GPU renderer 0.14.0 with one change of ours: a lost graphics device is replaced and
 # the window goes on (issue #1221; third_party/iced_wgpu/PRECK.md). It goes away with a
 # release of Iced that does this itself.
@@ -548,6 +568,10 @@ iced_wgpu = { path = "third_party/iced_wgpu" }
 # the same copy. It goes away with the first release that has the correction. See
 # docs/decisions/0001-servo-fork-layout.md, "Our other forks have to move along".
 cssparser = { git = "https://github.com/Preckster/rust-cssparser", rev = "5792b30f5f851e172349cb97b34fff98aaf31590" }
+# Our fork of mozangle, pinned by full revision: the branch `preck-0.7.1` of
+# Preckster/mozangle, which is mozangle 0.7.1 with a limit for the work of ANGLE's shader
+# translator (PRECK.md there). See docs/design/process-broker/1579-bounds-for-the-translation.md.
+mozangle = { git = "https://github.com/Preckster/mozangle", rev = "e311b7ff0578342abc41e617ecf2c48eaa99bd45" }
 # Our fork of WebRender, pinned by full revision: the branch `preck-0.70` of
 # Preckster/webrender, which is WebRender 0.70.1 with Servo's unmerged Skrifa
 # glyph rasteriser and a few changes of ours (PRECK.md there lists them). See

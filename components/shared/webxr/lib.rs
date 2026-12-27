@@ -41,7 +41,7 @@ pub use mock::{
 pub use registry::{MainThreadRegistry, Registry, RegistryMsg};
 pub use session::{
     EnvironmentBlendMode, MainThreadSession, Quitter, Session, SessionBuilder, SessionId,
-    SessionInit, SessionMode, SessionThread,
+    SessionInit, SessionMode, SessionMsg, SessionThread,
 };
 pub use space::{ApiSpace, BaseSpace, Space};
 pub use view::{

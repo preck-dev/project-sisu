@@ -393,6 +393,7 @@ fn requests_that_are_easy_to_miss_go_through_the_blocker() {
             Some(&page),
             None,
             None,
+            None,
         )
         .expect("the download is asked for");
     assert!(

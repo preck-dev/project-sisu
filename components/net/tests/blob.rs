@@ -18,11 +18,13 @@ use net::async_runtime::spawn_blocking_task;
 use net::embedder::NetToEmbedderMsg;
 use net::fetch::methods::{self, FetchContext};
 use net::test_util::create_generic_embedder_proxy;
+use net_traits::ReferrerPolicy;
 use net_traits::blob_url_store::{BlobBuf, BlobURLStoreError, UrlWithBlobClaim};
 use net_traits::filemanager_thread::{
     FileManagerThreadError, FileManagerThreadMsg, FileTokenCheck, ReadFileProgress, RelativePos,
 };
-use net_traits::request::{Referrer, RequestBuilder};
+use net_traits::policy_container::{BlobUrlPolicy, PolicyContainer};
+use net_traits::request::{InsecureRequestsPolicy, Referrer, RequestBuilder};
 use net_traits::response::Response;
 use profile_traits::generic_callback::GenericCallback;
 use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
@@ -438,4 +440,47 @@ fn a_slice_holds_its_parent_as_long_as_it_is_needed() {
         blobs.read(whole),
         Err(BlobURLStoreError::InvalidFileID)
     ));
+}
+
+/// The answer for a blob URL has the policies that the maker of the address gave the entry, and
+/// no other origin can give it any.
+#[test]
+fn a_blob_answers_with_the_policies_of_its_maker() {
+    for backing in BACKINGS {
+        let blobs = Blobs::new();
+        let id = blobs.add(backing, b"content", "content", "");
+        let slice = blobs.slice(id, 0, Some(2), "");
+        let give = |id, referrer_policy, origin: &ImmutableOrigin| {
+            blobs.send(FileManagerThreadMsg::SetBlobURLPolicy(
+                id,
+                Box::new(BlobUrlPolicy {
+                    policy_container: PolicyContainer {
+                        referrer_policy,
+                        ..Default::default()
+                    },
+                    insecure_requests_policy: InsecureRequestsPolicy::Upgrade,
+                    upgrade_insecure_navigations_set: Default::default(),
+                }),
+                origin.clone(),
+            ));
+        };
+        let given = |id| {
+            let (response, _) = blobs.fetch(id, None);
+            response
+                .blob_url_policy
+                .map(|policy| policy.policy_container.referrer_policy)
+        };
+        let other = ServoUrl::parse("http://other.example/").unwrap().origin();
+        assert_eq!(given(id), None, "{backing:?}");
+        give(id, ReferrerPolicy::NoReferrer, &blobs.origin);
+        give(id, ReferrerPolicy::UnsafeUrl, &other);
+        assert_eq!(given(id), Some(ReferrerPolicy::NoReferrer), "{backing:?}");
+        // What a slice's address gives is its own.
+        assert_eq!(given(slice), None, "{backing:?}");
+        give(slice, ReferrerPolicy::Origin, &blobs.origin);
+        assert_eq!(given(slice), Some(ReferrerPolicy::Origin), "{backing:?}");
+        // The latest address counts.
+        give(id, ReferrerPolicy::SameOrigin, &blobs.origin);
+        assert_eq!(given(id), Some(ReferrerPolicy::SameOrigin), "{backing:?}");
+    }
 }

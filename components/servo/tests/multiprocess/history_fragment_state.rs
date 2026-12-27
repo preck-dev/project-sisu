@@ -19,7 +19,7 @@ use servo::{JSValue, LoadStatus, WebView, WebViewBuilder};
 use servo_config::opts;
 
 use crate::common::{ServoTest, evaluate_javascript};
-use crate::spin_for_at_most;
+use crate::{first_page_seen, page_limit, spin_for_at_most};
 
 tests![
     test_history_state_around_fragments_in_one_process,
@@ -90,9 +90,10 @@ fn check(servo_test: &ServoTest, url: &url::Url, in_frame: bool) {
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(url.clone())
         .build();
-    spin_for_at_most(servo_test, Duration::from_secs(15), || {
+    spin_for_at_most(servo_test, page_limit(Duration::from_secs(15)), || {
         webview.load_status() != LoadStatus::Complete
     });
+    first_page_seen();
 
     let window = if in_frame {
         "document.querySelector('iframe').contentWindow"

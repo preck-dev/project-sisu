@@ -61,6 +61,7 @@ components/script_bindings/principals.rs
 components/script_bindings/proxyhandler.rs
 components/script_bindings/record.rs
 components/script_bindings/str.rs
+components/script_bindings/tests/generator_tests/window_proxy.rs
 components/script_bindings/trace.rs
 components/script_bindings/utils.rs
 components/script_bindings/wrap.rs

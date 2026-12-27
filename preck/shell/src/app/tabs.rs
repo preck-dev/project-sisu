@@ -23,7 +23,7 @@ use crate::group_row::{self, Hit, Sizes, Strip};
 use crate::permission::Kind;
 use crate::tab::Closed;
 use crate::tab::group::GroupId;
-use crate::{data_folder, group_view, title_bar};
+use crate::{data_folder, group_view, private_mark, title_bar};
 
 /// What stands on a tab, given what its page is using now.
 fn mark_of(tab: &Tab, in_use: &[Kind]) -> tab_view::Mark {
@@ -45,14 +45,14 @@ pub(super) fn follow_pointer(pointer: &mut Option<f32>, message: &Message) {
 }
 
 /// The room and the sizes of the row of tabs in a window of this width.
-fn row_sizes(window_width: f32, own_buttons: bool) -> Sizes {
+fn row_sizes(window_width: f32, own_buttons: bool, mark: f32) -> Sizes {
     let width = window_width - 2.0 * look::GAP;
     // The window's own buttons take their room at the right of the row.
     let taken = if own_buttons {
         title_bar::BUTTONS_ROOM
     } else {
         0.0
-    };
+    } + mark;
     // The ring of a tab is drawn in the space round it, which is the space between two tabs.
     let pad = look::RING_WIDTH;
     // The button that opens a tab, with its own room for the ring.
@@ -67,6 +67,15 @@ fn row_sizes(window_width: f32, own_buttons: bool) -> Sizes {
 }
 
 impl App {
+    /// The room that the mark of a private window takes at the left of the row.
+    pub(super) fn mark_room(&self) -> f32 {
+        if self.kind.is_private() {
+            private_mark::width() + look::GAP
+        } else {
+            0.0
+        }
+    }
+
     /// The labels of the groups of tabs.
     pub(super) fn group_labels(&self) -> Vec<group_view::Label> {
         let mut labels: Vec<group_view::Label> = Vec::new();
@@ -88,7 +97,7 @@ impl App {
                 .find(|label| label.group == id)
                 .map(|label| (label.width, label.folded))
         });
-        let sizes = row_sizes(self.window_width, self.chrome.is_some());
+        let sizes = row_sizes(self.window_width, self.chrome.is_some(), self.mark_room());
         Strip::new(&entries, sizes)
     }
 
@@ -336,13 +345,30 @@ impl App {
     /// Opens what second starts of the program handed over (rule DF5): each in a new tab, and
     /// the window asks to be in front.
     pub(super) fn take_second_starts(&mut self) -> Task<Message> {
-        if !self.options.takes_second_starts || self.engine.is_none() {
+        if !self.options.takes_second_starts {
             return Task::none();
         }
         let Some(folder) = self.options.profile.clone() else {
             return Task::none();
         };
-        let addresses = data_folder::take_requests(&folder);
+        // What comes from outside never opens in a private window (rule WN10): it is another
+        // program's, or another start's, and the person did not ask for it there. An ordinary
+        // window takes it, and one is opened if there is none.
+        if self.kind.is_private() {
+            if self.program.ordinary_windows() == 0 && data_folder::has_requests(&folder) {
+                self.wants_window = Some(WindowKind::Ordinary);
+            }
+            return Task::none();
+        }
+        if self.engine.is_none() {
+            return Task::none();
+        }
+        self.open_handed_over(&folder)
+    }
+
+    /// An ordinary window's part of [`App::take_second_starts`]: a tab for each request.
+    pub(super) fn open_handed_over(&mut self, folder: &Path) -> Task<Message> {
+        let addresses = data_folder::take_requests(folder);
         if addresses.is_empty() {
             return Task::none();
         }
@@ -351,8 +377,9 @@ impl App {
             tasks.push(self.open_in_front(address));
         }
         tasks.push(
-            window::oldest()
-                .and_then(|id| Task::batch([window::minimize(id, false), window::gain_focus(id)])),
+            self.window_task(|id| {
+                Task::batch([window::minimize(id, false), window::gain_focus(id)])
+            }),
         );
         Task::batch(tasks)
     }
@@ -372,12 +399,12 @@ impl App {
                     self.submit_address()
                 },
                 Err(error @ AddressError::CannotOpen(_)) => {
-                    eprintln!("preck-shell: {address:?}: {error}");
+                    eprintln!("{}", refused_line(&error));
                     self.notice.sent_to(address);
                     Task::none()
                 },
                 Err(error) => {
-                    eprintln!("preck-shell: {address:?}: {error}");
+                    eprintln!("{}", refused_line(&error));
                     let tab = self.tabs.active_mut();
                     tab.address = address;
                     tab.refuse_address(&error);
@@ -393,7 +420,7 @@ impl App {
         // A proxy server that was typed is taken before its page can go.
         self.take_settings_draft();
         if self.tabs.len() < 2 {
-            return exit();
+            return self.request_close();
         }
         let Some(gone) = self.tabs.get(index).map(|tab| tab.id) else {
             return Task::none();
@@ -636,7 +663,12 @@ impl App {
                     parked.notice.document_started(tab.content != Content::Web);
                     parked.new_document = true;
                 }
-                self.blocked_days.see(&seen, blocked_days::today());
+                // A private window adds nothing to the count (rule PV2).
+                if !self.kind.is_private() {
+                    self.blocked_days
+                        .borrow_mut()
+                        .see(&seen, blocked_days::today());
+                }
                 parked.site.see(seen);
             }
             for address in refused {
@@ -694,8 +726,18 @@ impl App {
     /// Opens the tabs that were open last time round the one that the window started with,
     /// which stays the one that is shown, and makes their groups again.
     pub(super) fn restore_tabs(&mut self) {
-        if let Some(saved) = self.loaded.take_tabs_after_restart() {
-            self.restore_unloaded(saved);
+        // The tabs of last time are ordinary ones (rule WN8).
+        if self.kind.is_private() {
+            return;
+        }
+        let restarted = self.loaded.borrow().take_tabs_after_restart();
+        if let Some(windows) = restarted {
+            let mut windows = windows.into_iter();
+            if let Some(saved) = windows.next() {
+                self.restore_unloaded(saved);
+            }
+            self.more_windows = windows.map(|tabs| (tabs, true)).collect();
+            self.keep_in_list();
             return;
         }
         let Some((saved, shown)) = self.restore.take() else {
@@ -712,13 +754,14 @@ impl App {
             let places: Vec<Option<usize>> = saved.tabs.iter().map(|(_, group)| *group).collect();
             self.tabs.restore_groups(&saved.groups, &places);
         }
+        self.keep_in_list();
     }
 
     /// Opens the tabs that were open when the window asked to be started again (issue #1032):
     /// before the tab the window started with, which stays the one that is shown, in their
     /// order and groups. None of them is loaded: a page of one may be what ended the drawing,
     /// so each is loaded when the person goes to it (`tab_shown`).
-    fn restore_unloaded(&mut self, saved: SavedTabs) {
+    pub(super) fn restore_unloaded(&mut self, saved: SavedTabs) {
         let mut places = Vec::new();
         for (address, group) in &saved.tabs {
             let Ok(url) = parse_address(address) else {
@@ -742,23 +785,84 @@ impl App {
     }
 
     /// Writes the addresses of the tabs that show a page of the web and their groups, if they
-    /// changed (rules TB11 and GR11). While the setting does not ask for the tabs of last time
-    /// nothing of them is kept. Once the engine draws no more they are kept for the next start
-    /// whatever the setting says (issue #1032).
+    /// changed (rules TB11 and GR11), with those of the other windows (rule WN8). While the
+    /// setting does not ask for the tabs of last time nothing of them is kept. Once the engine
+    /// draws a window no more they are kept for the next start whatever the setting says (issue
+    /// #1032).
     pub(super) fn remember_tabs(&mut self) {
+        // Nothing of a private window is ever in the file (rules WN8 and PV2).
+        if self.kind.is_private() {
+            return;
+        }
+        // The window does not hold what it was to open: the files stay as they are.
+        if self.engine_failed() {
+            return;
+        }
         let tabs = SavedTabs::of(&self.tabs);
-        if self.engine.as_ref().is_some_and(Engine::drawing_stopped) &&
+        let stopped = self.engine.as_ref().is_some_and(Engine::drawing_stopped);
+        let news = self
+            .program
+            .open_tabs
+            .borrow_mut()
+            .set(self.row, &tabs, stopped);
+        let first_stop = stopped &&
             self.after_restart
                 .as_ref()
-                .is_none_or(|(kept, _)| *kept != tabs)
-        {
-            let come_back = self.loaded.keep_for_restart(&tabs, crate::notice::WINDOW);
-            self.after_restart = Some((tabs.clone(), come_back));
+                .is_none_or(|(kept, _)| *kept != tabs);
+        if first_stop || (news && self.program.open_tabs.borrow().any_stopped()) {
+            let come_back = self.keep_all_for_restart();
+            if stopped {
+                self.after_restart = Some((tabs.clone(), come_back));
+            }
         }
-        if tabs != self.remembered {
-            self.loaded.remember_tabs(&tabs);
+        if news || tabs != self.remembered {
+            self.write_last_tabs();
             self.remembered = tabs;
         }
+    }
+
+    /// Whether the engine of this window did not start.
+    pub(super) fn engine_failed(&self) -> bool {
+        self.engine.is_none() && self.problem.is_some()
+    }
+
+    /// Says what this window holds without writing anything: at the start, so that the first
+    /// write of any window has the tabs of all of them.
+    pub(super) fn keep_in_list(&mut self) {
+        let tabs = SavedTabs::of(&self.tabs);
+        self.program
+            .open_tabs
+            .borrow_mut()
+            .set(self.row, &tabs, false);
+    }
+
+    /// The window is closed while another stays open: the person put its tabs away, and they
+    /// leave the files (rules WN7 and WN8). Not called for the last window, whose tabs stay.
+    pub(super) fn put_tabs_away(&mut self) {
+        let stopped = self.program.open_tabs.borrow_mut().remove(self.row);
+        if stopped || self.program.open_tabs.borrow().any_stopped() {
+            self.keep_all_for_restart();
+        }
+        self.write_last_tabs();
+    }
+
+    fn write_last_tabs(&self) {
+        let all = self.program.open_tabs.borrow().all();
+        self.loaded.borrow().remember_tabs(&all);
+    }
+
+    /// Writes the file for a restart, or takes it away where the engine draws every window that
+    /// is left. Answers whether all the tabs will come back.
+    fn keep_all_for_restart(&self) -> bool {
+        let open = self.program.open_tabs.borrow();
+        let all = if open.any_stopped() {
+            open.all()
+        } else {
+            Vec::new()
+        };
+        self.loaded
+            .borrow()
+            .keep_for_restart(&all, WindowKind::Ordinary)
     }
 
     // ---------- the page test of the tabs (`check_tabs.rs`) ----------
@@ -830,6 +934,7 @@ impl App {
         let (title, address) = check_typing::BOOKMARK;
         self.bookmarks
             .bookmarks
+            .borrow_mut()
             .add_link(&[], title, address, history::now());
         self.options.address = Some(pages[0].clone());
         self.script = Some(Script::typing(
@@ -876,12 +981,12 @@ impl App {
         if run == check_tabs::Run::First {
             let profile = crate::settings::profile::change(
                 &self.context,
-                &self.loaded.profile,
+                &self.loaded.borrow().profile,
                 "startup.open",
                 "last_tabs",
             )
             .after;
-            self.loaded.keep(&profile);
+            self.loaded.borrow_mut().keep(&profile);
             let [first, ..] = pages;
             self.options.address = Some(first);
         }
@@ -921,15 +1026,15 @@ mod tests {
     fn a_full_row_is_as_wide_as_the_window() {
         let button = look::NEW_TAB_TARGET + 2.0 * look::RING_WIDTH;
         let entries = group_row::entries((0..40).map(|_| None), |_| None);
-        let row = Strip::new(&entries, row_sizes(600.0, true));
+        let row = Strip::new(&entries, row_sizes(600.0, true, 0.0));
         let used = 2.0 * look::GAP + row.seen_width() + button + title_bar::BUTTONS_ROOM;
         assert_eq!(used, 600.0);
     }
 
     #[test]
     fn the_windows_buttons_take_their_room_from_the_row() {
-        let with = row_sizes(600.0, true).room;
-        let without = row_sizes(600.0, false).room;
+        let with = row_sizes(600.0, true, 0.0).room;
+        let without = row_sizes(600.0, false, 0.0).room;
         assert_eq!(without - with, title_bar::BUTTONS_ROOM);
     }
 

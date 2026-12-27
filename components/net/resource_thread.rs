@@ -299,10 +299,54 @@ fn spawn_resource_manager(
         .expect("Thread spawning failed");
 }
 
+/// The ways to cancel the fetches that are going on, by the number of their request. Each fetch
+/// has a listener of its own, also when another has the same number, and a `Cancel` of the
+/// number goes to all of them.
+#[derive(Default)]
+struct CancellationListeners(FxHashMap<RequestId, Vec<Weak<CancellationListener>>>);
+
+impl CancellationListeners {
+    fn add(&mut self, request_id: RequestId) -> Arc<CancellationListener> {
+        // Clear away any cancellation listeners that are no longer valid.
+        self.0.retain(|_, listeners| {
+            listeners.retain(|listener| listener.strong_count() > 0);
+            !listeners.is_empty()
+        });
+        let listener: Arc<CancellationListener> = Default::default();
+        self.0
+            .entry(request_id)
+            .or_default()
+            .push(Arc::downgrade(&listener));
+        listener
+    }
+
+    /// Cancel for the page every fetch of `request_id`.
+    fn cancel(&self, request_id: RequestId) {
+        for listener in self
+            .0
+            .get(&request_id)
+            .into_iter()
+            .flatten()
+            .filter_map(Weak::upgrade)
+        {
+            listener.cancel_for_page();
+        }
+    }
+
+    /// Every listener, and none is kept.
+    fn take(&mut self) -> Vec<Arc<CancellationListener>> {
+        std::mem::take(&mut self.0)
+            .into_values()
+            .flatten()
+            .filter_map(|listener| listener.upgrade())
+            .collect()
+    }
+}
+
 struct ResourceChannelManager {
     resource_manager: CoreResourceManager,
     storage_directory: PathBuf,
-    cancellation_listeners: FxHashMap<RequestId, Weak<CancellationListener>>,
+    cancellation_listeners: CancellationListeners,
     blob_token_communicator: Arc<Mutex<BlobTokenCommunicator>>,
     follower: FollowProxyPreferences,
     /// Whether this thread serves the pages of a private session, not the ordinary ones.
@@ -337,7 +381,15 @@ fn refuse_to_keep(msg: CoreResourceMsg) -> Option<CoreResourceMsg> {
         CoreResourceMsg::SetHistoryState(..) |
         CoreResourceMsg::NetworkMediator(..) |
         CoreResourceMsg::ToFileManager(
-            FileManagerThreadMsg::PromoteMemory(..) | FileManagerThreadMsg::SelectFiles(..),
+            FileManagerThreadMsg::PromoteMemory(..) |
+            FileManagerThreadMsg::SetBlobURLPolicy(..) |
+            FileManagerThreadMsg::SelectFiles(..),
+        ) |
+        CoreResourceMsg::FileManagerForProcess(
+            _,
+            FileManagerThreadMsg::PromoteMemory(..) |
+            FileManagerThreadMsg::SetBlobURLPolicy(..) |
+            FileManagerThreadMsg::SelectFiles(..),
         ) => None,
         // The request is cancelled before it starts, but its preload would still be noted.
         CoreResourceMsg::Fetch(mut request_builder, channels) => {
@@ -637,10 +689,8 @@ impl ResourceChannelManager {
     /// worker managers. The caller drops the rest with the state.
     fn end_private_session(&mut self) {
         self.private_session_over = true;
-        for (_, listener) in self.cancellation_listeners.drain() {
-            if let Some(listener) = listener.upgrade() {
-                listener.end_session();
-            }
+        for listener in self.cancellation_listeners.take() {
+            listener.end_session();
         }
         let manager = &mut self.resource_manager;
         manager.private_filemanager = FileManager::new(
@@ -651,30 +701,11 @@ impl ResourceChannelManager {
         manager.sw_managers.clear();
     }
 
-    fn cancellation_listener(&self, request_id: RequestId) -> Option<Arc<CancellationListener>> {
-        self.cancellation_listeners
-            .get(&request_id)
-            .and_then(Weak::upgrade)
-    }
-
-    fn get_or_create_cancellation_listener(
-        &mut self,
-        request_id: RequestId,
-    ) -> Arc<CancellationListener> {
-        if let Some(listener) = self.cancellation_listener(request_id) {
-            return listener;
-        }
-
-        // Clear away any cancellation listeners that are no longer valid.
-        self.cancellation_listeners
-            .retain(|_, listener| listener.strong_count() > 0);
-
-        let cancellation_listener: Arc<CancellationListener> = Default::default();
+    fn new_cancellation_listener(&mut self, request_id: RequestId) -> Arc<CancellationListener> {
+        let cancellation_listener = self.cancellation_listeners.add(request_id);
         if self.private_session_over {
             cancellation_listener.end_session();
         }
-        self.cancellation_listeners
-            .insert(request_id, Arc::downgrade(&cancellation_listener));
         cancellation_listener
     }
 
@@ -708,7 +739,7 @@ impl ResourceChannelManager {
     /// The listener of a fetch whose answer goes to a page. A page's own `fetch`, its scripts,
     /// images and so on are cancelled by the page. Navigations and web fonts are not.
     fn listener_of_fetch(&mut self, request: &RequestBuilder) -> Arc<CancellationListener> {
-        let listener = self.get_or_create_cancellation_listener(request.id);
+        let listener = self.new_cancellation_listener(request.id);
         if request.mode == RequestMode::Navigate || request.destination == Destination::Font {
             self.end_with_page(request.pipeline_id, &listener);
         }
@@ -755,7 +786,7 @@ impl ResourceChannelManager {
                         sender,
                         backpressure_listener.is_some(),
                         request_builder.retain_response_for_cache,
-                        request_builder.unreadable_report.group(),
+                        request_builder.unreadable_report,
                     );
 
                     // Step 17: Run main fetch given fetchParams.
@@ -774,8 +805,7 @@ impl ResourceChannelManager {
                     event_sender,
                     action_receiver,
                 } => {
-                    let cancellation_listener =
-                        self.get_or_create_cancellation_listener(request_builder.id);
+                    let cancellation_listener = self.new_cancellation_listener(request_builder.id);
 
                     self.resource_manager.websocket_connect(
                         request_builder,
@@ -791,8 +821,7 @@ impl ResourceChannelManager {
                     // The page has not asked for this yet; tell the embedder (the blocker
                     // does not count a stop of it, the page's own request comes later).
                     let request_builder = request_builder.purpose(RequestPurpose::ReadingAhead);
-                    let cancellation_listener =
-                        self.get_or_create_cancellation_listener(request_builder.id);
+                    let cancellation_listener = self.new_cancellation_listener(request_builder.id);
                     self.end_with_page(request_builder.pipeline_id, &cancellation_listener);
                     self.resource_manager.fetch(
                         request_builder,
@@ -807,11 +836,8 @@ impl ResourceChannelManager {
                 },
             },
             CoreResourceMsg::Cancel(request_ids) => {
-                for cancellation_listener in request_ids
-                    .into_iter()
-                    .filter_map(|request_id| self.cancellation_listener(request_id))
-                {
-                    cancellation_listener.cancel_for_page();
+                for request_id in request_ids {
+                    self.cancellation_listeners.cancel(request_id);
                 }
             },
             CoreResourceMsg::SetResponseBackpressure(request_id, num_bytes) => {
@@ -872,7 +898,7 @@ impl ResourceChannelManager {
                     sender,
                     backpressure_listener.is_some(),
                     request_builder.retain_response_for_cache,
-                    request_builder.unreadable_report.group(),
+                    request_builder.unreadable_report,
                 );
 
                 self.resource_manager.fetch(
@@ -1018,16 +1044,21 @@ impl ResourceChannelManager {
             },
             CoreResourceMsg::GetHistoryState(history_state_id, consumer) => {
                 let history_states = http_state.history_states.read();
-                consumer.send_or_ignore(history_states.get(&history_state_id).cloned());
+                consumer.send_or_ignore(history_states.get(&history_state_id).cloned().flatten());
             },
             CoreResourceMsg::SetHistoryState(history_state_id, structured_data) => {
                 let mut history_states = http_state.history_states.write();
-                history_states.insert(history_state_id, structured_data);
+                // A deleted state stays deleted. With several processes a page's state can
+                // arrive after the constellation, which hears of it on another channel, has
+                // deleted it.
+                if history_states.get(&history_state_id) != Some(&None) {
+                    history_states.insert(history_state_id, Some(structured_data));
+                }
             },
             CoreResourceMsg::RemoveHistoryStates(states_to_remove) => {
                 let mut history_states = http_state.history_states.write();
                 for history_state in states_to_remove {
-                    history_states.remove(&history_state);
+                    history_states.insert(history_state, None);
                 }
             },
             CoreResourceMsg::GetCacheEntries(sender) => {
@@ -1042,6 +1073,14 @@ impl ResourceChannelManager {
             CoreResourceMsg::ToFileManager(msg) => {
                 self.resource_manager.filemanager(is_private).handle(msg)
             },
+            CoreResourceMsg::FileManagerForProcess(process, msg) => self
+                .resource_manager
+                .filemanager(is_private)
+                .handle_for_process(process, msg),
+            CoreResourceMsg::ProcessFilesEnded(process) => self
+                .resource_manager
+                .filemanager(is_private)
+                .process_ended(process),
             CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(pipeline_id, sender) => {
                 let total = self
                     .resource_manager
@@ -1418,5 +1457,27 @@ impl CoreResourceManager {
                 },
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_fetch_of_a_number_has_a_listener_of_its_own_and_a_cancel_reaches_all() {
+        let mut listeners = CancellationListeners::default();
+        let (number, other) = (RequestId::default(), RequestId::default());
+        let first = listeners.add(number);
+        let second = listeners.add(number);
+        let third = listeners.add(other);
+        assert!(!Arc::ptr_eq(&first, &second));
+
+        listeners.cancel(number);
+        assert!(first.cancelled() && second.cancelled());
+        assert!(!third.cancelled());
+
+        assert_eq!(listeners.take().len(), 3);
+        assert!(listeners.take().is_empty());
     }
 }

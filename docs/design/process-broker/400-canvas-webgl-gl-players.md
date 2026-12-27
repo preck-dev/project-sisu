@@ -13,8 +13,7 @@ Each rule and each bound of checks 33 to 35 was taken out of the code, alone, an
 | Piece taken out | Caught by (`tests/canvas.rs`, `webgl.rs`, `glplayer.rs`) |
 | --- | --- |
 | 33: a canvas is looked for in what the process holds | `every_command_is_for_a_canvas_that_the_first_process_made_for_the_process` and 2 more |
-| 33: the other canvas of `DrawImageInOther` is looked at | `a_batch_is_checked_command_by_command...` and 2 more |
-| 33: a batch inside a batch is refused | `a_batch_is_checked_command_by_command_and_may_not_hold_a_batch` |
+| 33: the other canvas of `DrawImageInOther` is looked at | `a_batch_is_checked_command_by_command` and 2 more |
 | 33: an image key is of a window that the process holds a page of | replaced in round 2 by the per-process rule ([the page on WebGL commands and memory](400-webgl-commands-and-memory.md)) |
 | 33: the size of a canvas is bounded | `the_size_and_the_number_of_canvases_are_bounded` |
 | 33: the pixels of a resize are bounded | `the_size_and_the_number_of_canvases_are_bounded` (survived at first: a resize past the total is now sent) |

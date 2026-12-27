@@ -15,9 +15,12 @@ a build needs no cargo-about. This script is what keeps them true:
     python3 etc/ci/licence_pages.py check          # fails when a page is not what cargo-about writes now
     python3 etc/ci/licence_pages.py write          # writes the pages again, after Cargo.lock changed
     python3 etc/ci/licence_pages.py fill TAG       # puts the tag of a release into the pages; no cargo-about
+    python3 etc/ci/licence_pages.py boa            # the browser window's page as its Boa build has it
     python3 etc/ci/licence_pages.py --self-test
 
-`check` also generates, without keeping them, the page of a build that has the `boa` feature and
+`boa` writes that page over preck/shell/LICENCES.html, so that a Boa build of the window that is handed
+to a person holds its own licences; it is for a build machine and is not committed. `check` also
+generates, without keeping them, that page, the page of a build that has the `boa` feature and
 the page of one that has not, and tests what each says (VARIANTS below). The template marks the parts
 that belong to one package (`<!-- if-package NAME -->`, see select()), so that the page of a program
 that does not hold the engine, or SQLite, does not say that it does. Run it from anywhere in
@@ -27,16 +30,14 @@ See docs/checks.md, "Dependencies", and docs/building.md.
 """
 
 import argparse
-import contextlib
 import difflib
+import hashlib
 import html
-import io
 import json
 import re
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,6 +48,8 @@ CARGO_ABOUT_VERSION = "0.9.3"
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = "etc/about.hbs"
 CONFIG = "about.toml"
+# What about.toml has in front of the path of a copy of a licence file that the repository holds.
+REPOSITORY = "{repository}"
 
 # What `etc/about.hbs` has where the tag or commit of the build belongs (issue #188), and what the
 # pages that are checked in say there. A release build puts its tag in place of the second
@@ -118,6 +121,8 @@ class Variant:
     lacks: list = field(default_factory=list)
     # (package, notice): a part of the page that lists the package must also hold the notice.
     notices: list = field(default_factory=list)
+    # False: built with `--no-default-features`.
+    default_features: bool = True
 
 
 # The part of the page that the legal check of the list of towns asks for (issue #374; `docs/licences.md`,
@@ -204,9 +209,26 @@ CLDR_LINES = [
     "Copyright © 2015-2024 Unicode, Inc.",
 ]
 
-# `boa` is a feature of preck-js that no program turns on yet. These two pages show what a program
-# that turns it on will list, and that one that does not lists none of it.
+# The browser window on Boa (docs/building.md, "Building with Boa"): what its own page holds, and the
+# engine's in place of SpiderMonkey.
+BOA_WINDOW = Variant(
+    "preck-shell on Boa",
+    "preck/shell/Cargo.toml",
+    features="window,boa",
+    default_features=False,
+    packages=["servo", "preck-shell", "iced", "boa_engine", "wasmtime"],
+    no_packages=["mozjs_sys", "freetype-sys"],
+    holds=[TOWNS_HEADING, *TOWNS_LINES, *INTER_LINES, *CLDR_LINES],
+    notices=[
+        *[(name, "Copyright 2019 Héctor Ramón, Iced contributors") for name in ICED_PACKAGES],
+        *[(name, "Copyright (c) 2019 Jason Williams") for name in BOA_PACKAGES],
+    ],
+)
+
+# These pages show what a program that turns `boa` on lists, and that one that does not lists none
+# of it.
 VARIANTS = [
+    BOA_WINDOW,
     Variant(
         "preck-js with the boa feature",
         "preck/js/Cargo.toml",
@@ -228,61 +250,77 @@ class Failure(Exception):
     pass
 
 
-# What cargo-about 0.9.3 says when it cannot use an entry of about.toml, most often because it could not
-# download the licence file from the package's repository (issue #1297). It is only a warning, also with
-# `--fail`: the exit code is 0 and the page shows the licence's standard wording, without the notice.
+# What cargo-about 0.9.3 says when it cannot use an entry of about.toml (a licence file that is missing or
+# does not have the checksum). It is only a warning, also with `--fail`: the exit code is 0 and the page
+# shows the licence's standard wording, without the notice.
 CLARIFY_FAILED = "failed to validate all files specified in clarification"
 
-# The seconds to wait before each further attempt.
-RETRY_PAUSES = [10, 30, 90]
+
+def run_clarified(command: list, run: Callable = subprocess.run) -> None:
+    """Run `cargo about generate`, and fail if it says that it could not use an entry of about.toml."""
+    done = run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    if done.returncode != 0:
+        raise Failure(f"cargo about failed (exit {done.returncode}):\n{done.stdout[-2000:]}{done.stderr[-4000:]}")
+    warnings = "\n".join(line for line in done.stderr.splitlines() if CLARIFY_FAILED in line)
+    if warnings:
+        raise Failure(f"cargo about could not use an entry of about.toml:\n{warnings}")
 
 
-def run_until_clarified(command: list, run: Callable = subprocess.run, sleep: Callable = time.sleep) -> None:
-    """Run `cargo about generate`, and again while it says that it could not use an entry of about.toml."""
-    for pause in [*RETRY_PAUSES, None]:
-        done = run(command, cwd=ROOT, capture_output=True, text=True)
-        if done.returncode != 0:
-            raise Failure(f"cargo about failed (exit {done.returncode}):\n{done.stdout}{done.stderr}")
-        warnings = "\n".join(line for line in done.stderr.splitlines() if CLARIFY_FAILED in line)
-        if not warnings:
-            return
-        if pause is None:
-            raise Failure(
-                f"cargo about could not use an entry of about.toml in {len(RETRY_PAUSES) + 1} attempts, so the page "
-                f"would lack a copyright notice. A download failed, or the file is not the one of the checksum:\n"
-                f"{warnings}"
-            )
-        print(f"cargo about could not use an entry of about.toml; again in {pause} s:\n{warnings}", file=sys.stderr)
-        sleep(pause)
+def check_copies(root: Path = ROOT) -> None:
+    """Every copy of a licence file that about.toml names is there and has the checksum beside it."""
+    import tomllib
+
+    config = tomllib.loads((root / CONFIG).read_text(encoding="utf-8"))
+    for name, entry in config.items():
+        if not isinstance(entry, dict):
+            continue
+        for file in entry.get("clarify", {}).get("files", []):
+            if not file["path"].startswith(REPOSITORY + "/"):
+                continue
+            path = file["path"].removeprefix(REPOSITORY + "/")
+            copy = root / path
+            found = hashlib.sha256(copy.read_bytes()).hexdigest() if copy.is_file() else "no file"
+            if found != file["checksum"]:
+                raise Failure(
+                    f"{path}, the copy of a licence file for {name}, is missing or changed: about.toml has the "
+                    f'checksum {file["checksum"]}, found: {found}. See docs/checks.md, "Licence pages".'
+                )
 
 
-def run_cargo_about(manifest: str, features: str) -> str:
+def run_cargo_about(manifest: str, features: str, default_features: bool = True) -> str:
     """The page that cargo-about writes for one program, as text."""
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "page.html"
+        config = Path(tmp) / CONFIG
+        settings = (ROOT / CONFIG).read_text(encoding="utf-8")
+        config.write_text(settings.replace(REPOSITORY, ROOT.as_posix()), encoding="utf-8")
         command = [
             "cargo",
             "about",
             "generate",
             "--locked",
+            # No licence file is downloaded (issue #1950), and no crate: Cargo's cache holds them.
+            "--offline",
             "--fail",
             "--manifest-path",
             manifest,
             "--config",
-            CONFIG,
+            str(config),
             "--output-file",
             str(out),
         ]
+        if not default_features:
+            command.append("--no-default-features")
         if features:
             command += ["--features", features]
         command.append(TEMPLATE)
-        run_until_clarified(command)
+        run_clarified(command)
         return out.read_text(encoding="utf-8")
 
 
 def check_version() -> None:
     try:
-        done = subprocess.run(["cargo", "about", "--version"], capture_output=True, text=True)
+        done = subprocess.run(["cargo", "about", "--version"], capture_output=True, text=True, encoding="utf-8")
     except FileNotFoundError:
         done = None
     if done is None or done.returncode != 0:
@@ -354,8 +392,8 @@ def select(template_output: str) -> str:
     return "\n".join(kept)
 
 
-def generate(manifest: str, features: str, ref: str = CHECKED_IN_REF) -> str:
-    return with_ref(select(run_cargo_about(manifest, features)), ref)
+def generate(manifest: str, features: str, ref: str = CHECKED_IN_REF, default_features: bool = True) -> str:
+    return with_ref(select(run_cargo_about(manifest, features, default_features)), ref)
 
 
 def mistakes_in(
@@ -419,12 +457,15 @@ NOTICE_FILE = re.compile(r"^NOTICES?(?:[.-].*)?$", re.IGNORECASE)
 NOTICE_TARGETS = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 
 # Packages that have a NOTICE file at the top and an Apache 2.0 licence, whose NOTICE someone has read and
-# found not to belong on the page, with the reason: package name -> reason. Empty at the moment: no package
-# of the three programs has such a file (checked on 12 December 2026, with the lock file of that day).
-NOTICES_REVIEWED: dict = {}
+# found not to belong on the page, with the reason: package name -> reason.
+NOTICES_REVIEWED: dict = {
+    # Read in mzstd 0.2.19. An entry is for every version: read the file again when the pin moves.
+    "mzstd": "its NOTICE is about the encoder, a port of the C library's. We compile the decoder only "
+    "(the feature `compression` is off), which the NOTICE says is written from the specification.",
+}
 
 
-def build_packages(manifest: str, features: str, target: str) -> list:
+def build_packages(manifest: str, features: str, target: str, default_features: bool = True) -> list:
     """The packages that a program is built from for `target` (`cargo metadata`), without our own and
     without those that only the tests use. Each is a dict of the metadata: name, version, license,
     manifest_path."""
@@ -439,9 +480,11 @@ def build_packages(manifest: str, features: str, target: str) -> list:
         "--filter-platform",
         target,
     ]
+    if not default_features:
+        command.append("--no-default-features")
     if features:
         command += ["--features", features]
-    done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
     if done.returncode != 0:
         raise Failure(f"cargo metadata failed for {manifest} (exit {done.returncode}):\n{done.stderr[-2000:]}")
     meta = json.loads(done.stdout)
@@ -501,11 +544,11 @@ def notice_mistakes(name: str, page: str, packages: Sequence) -> list:
     return problems
 
 
-def notice_problems(name: str, page: str, manifest: str, features: str) -> list:
+def notice_problems(name: str, page: str, manifest: str, features: str, default_features: bool = True) -> list:
     """`notice_mistakes` for the packages of a program, for each of NOTICE_TARGETS."""
     problems: list = []
     for target in NOTICE_TARGETS:
-        for problem in notice_mistakes(name, page, build_packages(manifest, features, target)):
+        for problem in notice_mistakes(name, page, build_packages(manifest, features, target, default_features)):
             if problem not in problems:
                 problems.append(problem)
     return problems
@@ -531,6 +574,7 @@ def check_pins() -> list:
 
 def check() -> int:
     check_version()
+    check_copies()
     problems = check_pins()
     for page in PAGES:
         print(f"{page.program}: generating the page for {page.manifest}")
@@ -559,9 +603,8 @@ def check() -> int:
             print(f"{page.program}: {page.path} is up to date")
     for variant in VARIANTS:
         print(f"{variant.name}: generating the page")
-        fresh = generate(variant.manifest, variant.features)
-        problems += mistakes_in(variant.name, fresh, **expectations(variant))
-        problems += notice_problems(variant.name, fresh, variant.manifest, variant.features)
+        fresh, found = variant_page(variant)
+        problems += found
     if problems:
         print("\nlicence pages: FAILED", file=sys.stderr)
         for problem in problems:
@@ -577,6 +620,7 @@ def check() -> int:
 
 def write() -> int:
     check_version()
+    check_copies()
     for page in PAGES:
         text = generate(page.manifest, page.features)
         problems = mistakes_in(page.program, text, **expectations(page))
@@ -586,6 +630,28 @@ def write() -> int:
             return 1
         (ROOT / page.path).write_text(text, encoding="utf-8", newline="")
         print(f"wrote {page.path} ({len(text)} bytes)")
+    return 0
+
+
+def variant_page(variant: Variant) -> tuple:
+    """The page of a variant, and what is wrong with it."""
+    text = generate(variant.manifest, variant.features, default_features=variant.default_features)
+    problems = mistakes_in(variant.name, text, **expectations(variant))
+    problems += notice_problems(variant.name, text, variant.manifest, variant.features, variant.default_features)
+    return text, problems
+
+
+def write_boa() -> int:
+    check_version()
+    check_copies()
+    text, problems = variant_page(BOA_WINDOW)
+    problems = check_pins() + problems
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
+    path = "preck/shell/LICENCES.html"
+    (ROOT / path).write_text(text, encoding="utf-8", newline="")
+    print(f"wrote {path}, the page of the window on Boa ({len(text)} bytes)")
     return 0
 
 
@@ -684,40 +750,48 @@ def self_test() -> int:
     assert LEAD + CHECKED_IN_REF + "." not in sample
     assert check_pins() == [], check_pins()
     notice_self_test()
-    retry_self_test()
+    clarify_self_test()
+    copies_self_test()
     print("licence_pages.py self-test: ok")
     return 0
 
 
-def retry_self_test() -> None:
-    """The further attempts of run_until_clarified, with a made-up cargo-about (issue #1297)."""
-    warning = f"2026-01-01T00:00:00Z [WARN] {CLARIFY_FAILED} for crate pkg 1.0.0: failed to send request"
+def clarify_self_test() -> None:
+    """run_clarified, with a made-up cargo-about."""
+    warning = f"2026-01-01T00:00:00Z [WARN] {CLARIFY_FAILED} for crate pkg 1.0.0: checksum mismatch"
 
-    def attempts(*results: tuple) -> tuple:
-        """The failure (or None), the number of runs and the pauses, for these (exit code, stderr)."""
-        left = list(results)
-        pauses: list = []
-
-        def run(command, **_):
-            code, stderr = left.pop(0)
-            return subprocess.CompletedProcess(command, code, "", stderr)
-
+    def failure(code: int, stderr: str) -> str | None:
         try:
-            # What it prints between the attempts is made up too, and would mislead a reader of the log.
-            with contextlib.redirect_stderr(io.StringIO()):
-                run_until_clarified([], run, pauses.append)
-        except Failure as failure:
-            return str(failure), len(results) - len(left), pauses
-        return None, len(results) - len(left), pauses
+            run_clarified([], lambda command, **_: subprocess.CompletedProcess(command, code, "", stderr))
+        except Failure as raised:
+            return str(raised)
+        return None
 
-    ok = (0, "[WARN] something else")
-    bad = (0, warning)
-    assert attempts(ok) == (None, 1, [])
-    assert attempts(bad, bad, ok) == (None, 3, RETRY_PAUSES[:2])
-    failure, runs, pauses = attempts(*[bad] * (len(RETRY_PAUSES) + 1))
-    assert failure is not None and warning in failure and pauses == RETRY_PAUSES, failure
-    failure, runs, pauses = attempts((1, "broken"))
-    assert failure is not None and "broken" in failure and runs == 1, failure
+    assert failure(0, "[WARN] something else") is None
+    assert warning in (failure(0, warning) or "")
+    assert "broken" in (failure(1, "broken") or "")
+
+
+def copies_self_test() -> None:
+    """The copies of licence files: the ones of this tree, then a changed and a missing one."""
+    check_copies()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        checksum = hashlib.sha256(b"notice\n").hexdigest()
+        (root / CONFIG).write_text(
+            f'accepted = []\n[[pkg.clarify.files]]\npath = "{REPOSITORY}/LICENSE"\nchecksum = "{checksum}"\n',
+            encoding="utf-8",
+        )
+        for content, good in ((b"notice\n", True), (b"another\n", False), (None, False)):
+            (root / "LICENSE").unlink(missing_ok=True)
+            if content is not None:
+                (root / "LICENSE").write_bytes(content)
+            try:
+                check_copies(root)
+            except Failure:
+                assert not good
+            else:
+                assert good, f"check_copies passed {content}"
 
 
 def notice_self_test() -> None:
@@ -768,7 +842,7 @@ def notice_self_test() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", nargs="?", choices=["check", "write", "fill"], default="check")
+    parser.add_argument("command", nargs="?", choices=["check", "write", "fill", "boa"], default="check")
     parser.add_argument("tag", nargs="?", help="for `fill`: the tag of the release, or a commit")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
@@ -779,6 +853,8 @@ def main() -> int:
             if not args.tag:
                 parser.error("fill needs the tag")
             return fill(args.tag)
+        if args.command == "boa":
+            return write_boa()
         return write() if args.command == "write" else check()
     except Failure as failure:
         print(f"licence pages: {failure}", file=sys.stderr)

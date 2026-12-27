@@ -889,3 +889,30 @@ fn the_defaults_are_the_same_in_both_protection_modes() {
     assert_eq!(weeks.usual_in(Mode::PrivacyFirst), Some("8"));
     assert_eq!(super::world::TAKE_BACK_WEEKS, 8);
 }
+
+/// Rules WN4, PG4 and PQ10 with two windows of one profile: a question is the window's whose
+/// tab asked, one that comes back to the keyboard waits its half second again, and a tab of a
+/// window without the keyboard is behind.
+#[test]
+fn a_question_belongs_to_its_window_and_a_window_without_the_keyboard_is_behind() {
+    let answers = Answers::default();
+    let mut a = Permissions::over(&answers);
+    let mut b = Permissions::over(&answers);
+    for window in [&mut a, &mut b] {
+        let _ = window.show(Some("https://example.org/"));
+    }
+    a.click_on_page();
+    assert!(is_question(&a.request(Feature::Geolocation)));
+    assert!(a.question().is_some());
+    assert!(b.question().is_none());
+
+    let shown = a.showing();
+    a.set_front(false);
+    a.set_front(true);
+    assert!(a.showing() > shown);
+
+    b.set_front(false);
+    b.click_on_page();
+    assert_eq!(b.request(Feature::Geolocation), Outcome::Background);
+    assert!(b.question().is_none());
+}

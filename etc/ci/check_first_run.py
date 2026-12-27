@@ -13,7 +13,8 @@ window is started with that address in four ways:
 
 0. on a new profile as a person starts it: the screen is off by default, so none is shown and
    the page is asked for;
-1. on a new profile with --first-run, and left with the screen open: not one connection, and no profile folder;
+1. on a new profile with --first-run, and left with the screen open: not one connection, and no profile folder.
+   A second start on that profile shows no screen, asks the first one to the front and ends;
 2. on a new profile with --check-first-run, which goes through the screen and on to the window:
    not one connection until the screen is finished, and the page is asked for after it;
 3. with --first-run on a profile with a record of the screen: the page is asked for. This is the
@@ -34,6 +35,8 @@ from typing import Any
 
 OPEN = "preck-shell: first-run: the screen is open"
 FINISHED = "preck-shell: first-run: finished"
+ALREADY = "preck-shell: first-run: the screen is already open for this profile"
+ASKED = "preck-shell: first-run: another start asked for the screen"
 # How long the screen is left open, and how long a page may take to be asked for.
 LEFT_OPEN = 10
 WAIT = 90
@@ -128,6 +131,15 @@ def main(shell: str) -> int:
     check(window.process.poll() is None, "the screen stays open")
     check(counting.connections == 0, f"no request while the screen is open ({counting.connections})")
     check(not profile.exists(), "nothing is written while the screen is open")
+    second = Window(counting, [shell, "--first-run", "--profile", str(profile), address])
+    check(second.until(lambda: second.process.poll() is not None), "a second start ends")
+    second.end()
+    check(second.process.returncode == 0, f"with exit code 0 ({second.process.returncode})")
+    check(ALREADY in second.seen, "and says that the screen is open")
+    check(OPEN not in second.seen, "and shows no screen of its own")
+    check(window.until(lambda: ASKED in window.seen), "the first screen is asked to the front")
+    check(window.process.poll() is None, "and stays open")
+    check(counting.connections == 0 and not profile.exists(), "with no request and nothing written")
     window.end()
 
     # 2. The screen is finished.

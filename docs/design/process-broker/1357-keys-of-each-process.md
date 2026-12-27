@@ -29,4 +29,4 @@
 - How long an answer takes: a font that another process had read is answered sooner.
 - A font file that is changed or removed while the browser runs: the service keeps the bytes and the font that it loaded, so the answer depends on whether it was asked before.
 - Image keys are still WebRender's count. Font keys no longer use it up; images of other processes still do.
-- The service worker manager's font channel has no gate (F21): the service takes it for the first process.
+- The service worker manager's font channel is a gate of the same kind since #1307, when the manager is a process.

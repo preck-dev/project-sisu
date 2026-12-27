@@ -36,19 +36,21 @@ use js::rust::transform_str_to_source_text;
 use js::rust::wrappers2::CurrentGlobalOrNull;
 #[cfg(feature = "spidermonkey")]
 use js::rust::wrappers2::{Compile1, JS_ExecuteScript};
-use js::rust::{HandleValue, MutableHandleValue, ParentRuntime, get_object_class};
+use js::rust::{HandleValue, MutableHandleValue, get_object_class};
 use js::{JSCLASS_IS_DOMJSCLASS, JSCLASS_IS_GLOBAL};
 use net_traits::blob_url_store::BlobBuf;
 use net_traits::filemanager_thread::{
     FileManagerResult, FileManagerThreadMsg, ReadFileProgress, RelativePos,
 };
 use net_traits::image_cache::ImageCache;
-use net_traits::policy_container::PolicyContainer;
+use net_traits::policy_container::{BlobUrlPolicy, PolicyContainer};
 use net_traits::request::{
     InsecureRequestsPolicy, Origin as RequestOrigin, Referrer, RequestBuilder, RequestClient,
     UpgradeInsecureNavigations,
 };
-use net_traits::{CoreResourceMsg, CoreResourceThread, ReferrerPolicy, ResourceThreads};
+use net_traits::{
+    CoreResourceMsg, CoreResourceThread, ReferrerPolicy, ResourceThreads, keep_alive_bytes_of_page,
+};
 use profile_traits::{
     generic_callback as profile_generic_callback, generic_channel as profile_generic_channel,
     mem as profile_mem, time as profile_time,
@@ -71,8 +73,8 @@ use servo_canvas_traits::webgl::WebGLChan;
 use servo_config::pref;
 use servo_constellation_traits::{
     BlobData, BlobImpl, BroadcastChannelMsg, ConstellationInterest, FileBlob, MessagePortImpl,
-    PortMessageTask, ScriptToConstellationChan, ScriptToConstellationMessage,
-    ScriptToConstellationSender, ServiceWorkerState,
+    PortCompletions, PortMessageTask, PortTransferInfo, ScriptToConstellationChan,
+    ScriptToConstellationMessage, ScriptToConstellationSender, ServiceWorkerState,
 };
 use servo_url::{ImmutableOrigin, MutableOrigin, ServoUrl};
 use storage_traits::StorageThreads;
@@ -83,6 +85,8 @@ use uuid::Uuid;
 use webgpu_traits::{DeviceLostReason, WebGPUDevice};
 
 use crate::DomTypeHolder;
+#[cfg(feature = "webgl")]
+use crate::canvas_context::CanvasContext as _;
 use crate::dom::bindings::codegen::Bindings::BroadcastChannelBinding::BroadcastChannelMethods;
 use crate::dom::bindings::codegen::Bindings::EventSourceBinding::EventSource_Binding::EventSourceMethods;
 use crate::dom::bindings::codegen::Bindings::FunctionBinding::Function;
@@ -144,6 +148,10 @@ use crate::dom::transformstream::CrossRealmTransform;
 #[cfg(feature = "devtools")]
 use crate::dom::types::DebuggerGlobalScope;
 use crate::dom::types::{AbortSignal, MessageEvent};
+#[cfg(feature = "webgl")]
+use crate::dom::webgl::webglobjectsender::WebGLObjectSender;
+#[cfg(feature = "webgl")]
+use crate::dom::webgl::webglrenderingcontext::WebGLRenderingContext;
 #[cfg(feature = "webgpu")]
 use crate::dom::webgpu::gpudevice::GPUDevice;
 #[cfg(feature = "webgpu")]
@@ -161,10 +169,10 @@ use crate::fetch::network_listener::{FetchResponseListener, NetworkListener};
 use crate::messaging::{CommonScriptMsg, ScriptEventLoopReceiver, ScriptEventLoopSender};
 use crate::realms::enter_auto_realm;
 use crate::runtime::job_queue::MicrotaskRunnable;
-use crate::runtime::script_runtime::ThreadSafeJSContext;
-use crate::scripting::fetching_options::ScriptFetchOptions;
+use crate::runtime::script_runtime::{ParentOfWorker, ThreadSafeJSContext};
 #[cfg(feature = "boa")]
-use crate::scripting::fetching_options::{BaseScript, while_running};
+use crate::scripting::fetching_options::BaseScript;
+use crate::scripting::fetching_options::ScriptFetchOptions;
 use crate::scripting::import_map::ImportMap;
 use crate::scripting::module_loading::LoadState;
 #[cfg(feature = "spidermonkey")]
@@ -181,6 +189,10 @@ pub(crate) struct GlobalScope {
 
     /// The message-port router id for this global, if it is managing ports.
     message_port_state: DomRefCell<MessagePortState>,
+
+    /// The completions of port transfers that the constellation owes this global.
+    #[no_trace]
+    port_completions: DomRefCell<PortCompletions>,
 
     /// What a worker has posted through its message ports and not yet passed on, in order, each
     /// with the port it is for. A task of the worker passes each one on, and `close()` discards
@@ -199,6 +211,17 @@ pub(crate) struct GlobalScope {
 
     /// The blobs managed by this global, if any.
     blob_state: DomRefCell<HashMapTracedValues<BlobId, BlobInfo, FxBuildHasher>>,
+
+    /// What the objects of this global's WebGL contexts send their commands with, for as long as
+    /// a context or one of its objects is there.
+    #[cfg(feature = "webgl")]
+    #[no_trace]
+    #[ignore_malloc_size_of = "A list of the contexts"]
+    webgl_object_senders: DomRefCell<Vec<Weak<WebGLObjectSender>>>,
+
+    /// The WebGL contexts made here, to be told when their graphics device is lost.
+    #[cfg(feature = "webgl")]
+    webgl_contexts: DomRefCell<Vec<WeakRef<WebGLRenderingContext>>>,
 
     /// <https://w3c.github.io/ServiceWorker/#environment-settings-object-service-worker-registration-object-map>
     registration_map: DomRefCell<
@@ -468,10 +491,15 @@ impl GlobalScope {
         let resource_threads_sender = resource_threads.sender();
         Self {
             message_port_state: DomRefCell::new(MessagePortState::UnManaged),
+            port_completions: Default::default(),
             held_port_messages: Default::default(),
             broadcast_channel_state: DomRefCell::new(BroadcastChannelState::UnManaged),
             constellation_interest_counts: Default::default(),
             blob_state: Default::default(),
+            #[cfg(feature = "webgl")]
+            webgl_object_senders: Default::default(),
+            #[cfg(feature = "webgl")]
+            webgl_contexts: Default::default(),
             eventtarget: EventTarget::new_inherited(),
             registration_map: DomRefCell::new(HashMapTracedValues::new_fx()),
             indexeddb: Default::default(),
@@ -684,13 +712,18 @@ impl GlobalScope {
                 warn!("Failed to forward service worker update found from globalscope to worker.");
             }
         }
-        let registration_objects = self.registration_map.borrow();
+        // The map is not borrowed while the event is fired: a listener may look a registration up.
+        let Some(registration) = self
+            .registration_map
+            .borrow()
+            .get(&registration_id)
+            .map(|registration| DomRoot::from_ref(&**registration))
+        else {
+            return;
+        };
 
         // Step 8.2. For each registrationObject of registrationObjects,
         // fire an event on registrationObject named updatefound.
-        let Some(registration) = registration_objects.get(&registration_id) else {
-            return;
-        };
         registration
             .upcast::<EventTarget>()
             .fire_event(cx, atom!("updatefound"));
@@ -727,15 +760,66 @@ impl GlobalScope {
         new_worker
     }
 
-    /// Complete the transfer of a message-port.
-    pub(super) fn complete_port_transfer(
+    /// The constellation sends what waited for ports that the global of `router_id` asked to
+    /// take. Each is answered: what is not for a port that this global has now goes back.
+    pub(super) fn complete_port_transfers(
         &self,
         cx: &mut JSContext,
+        router_id: MessagePortRouterId,
+        ports: FxHashMap<MessagePortId, PortTransferInfo>,
+    ) {
+        let mut succeeded = vec![];
+        let mut failed = FxHashMap::default();
+        let mut to_start = vec![];
+
+        for (port_id, info) in ports.into_iter() {
+            // A router that is gone has no port left.
+            let ours = self.port_router_id() == Some(router_id) &&
+                self.port_completions.borrow_mut().answered(port_id) &&
+                self.is_managing_port(&port_id);
+            if ours {
+                succeeded.push(port_id);
+                if self.complete_port_transfer(port_id, info.port_message_queue, info.disentangled)
+                {
+                    to_start.push(port_id);
+                }
+            } else {
+                failed.insert(port_id, info);
+            }
+        }
+        let _ = self.script_to_constellation_chan().send(
+            ScriptToConstellationMessage::MessagePortTransferResult(router_id, succeeded, failed),
+        );
+
+        // Only now that the answer is out: what waited is dispatched to script, which may send
+        // a port on, and the constellation must have the answer before it hears of that.
+        for port_id in to_start {
+            if self.is_managing_port(&port_id) {
+                self.start_message_port(cx, &port_id);
+            }
+        }
+    }
+
+    /// The constellation will not complete a transfer that the global of `router_id` asked for.
+    pub(super) fn port_completion_dropped(
+        &self,
+        router_id: MessagePortRouterId,
+        port_id: MessagePortId,
+    ) {
+        if self.port_router_id() == Some(router_id) {
+            self.port_completions.borrow_mut().answered(port_id);
+        }
+    }
+
+    /// Complete the transfer of a message-port.
+    /// Returns whether the port is to be started.
+    fn complete_port_transfer(
+        &self,
         port_id: MessagePortId,
         tasks: VecDeque<PortMessageTask>,
         disentangled: bool,
-    ) {
-        let should_start = if let MessagePortState::Managed(_id, message_ports) =
+    ) -> bool {
+        if let MessagePortState::Managed(_id, message_ports) =
             &mut *self.message_port_state.borrow_mut()
         {
             match message_ports.get_mut(&port_id) {
@@ -760,9 +844,6 @@ impl GlobalScope {
             }
         } else {
             panic!("complete_port_transfer called for an unknown port.");
-        };
-        if should_start {
-            self.start_message_port(cx, &port_id);
         }
     }
 
@@ -774,7 +855,9 @@ impl GlobalScope {
         {
             if let Some(managed_port) = message_ports.get_mut(&port_id) {
                 if managed_port.pending {
-                    unreachable!("CompleteDisentanglement msg received for a pending port.");
+                    // The port has gone on and come back: the completion of its transfer
+                    // says that it is disentangled.
+                    return;
                 }
                 let port_impl = managed_port
                     .port_impl
@@ -795,6 +878,20 @@ impl GlobalScope {
         // Fire an event named close at otherPort.
         dom_port.upcast().fire_event(cx, atom!("close"));
 
+        self.finish_disentanglement(port_id);
+    }
+
+    /// Tell the constellation that the disentanglement of `port_id` is done, unless the
+    /// `close` handler has sent the port on: then it is no longer this global's to name.
+    fn finish_disentanglement(&self, port_id: MessagePortId) {
+        let is_still_here = matches!(
+            &*self.message_port_state.borrow(),
+            MessagePortState::Managed(_, message_ports)
+                if message_ports.get(&port_id).is_some_and(|port| !port.pending)
+        );
+        if !is_still_here {
+            return;
+        }
         let res = self.script_to_constellation_chan().send(
             ScriptToConstellationMessage::DisentanglePorts(port_id, None),
         );
@@ -809,6 +906,56 @@ impl GlobalScope {
         self.perform_a_blob_garbage_collection_checkpoint();
         self.perform_a_broadcast_channel_garbage_collection_checkpoint();
         self.perform_an_abort_signal_garbage_collection_checkpoint();
+        #[cfg(feature = "webgl")]
+        self.perform_a_webgl_garbage_collection_checkpoint();
+    }
+
+    #[cfg(feature = "webgl")]
+    pub(crate) fn track_webgl_object_sender(&self, sender: &Rc<WebGLObjectSender>) {
+        self.webgl_object_senders
+            .borrow_mut()
+            .push(Rc::downgrade(sender));
+    }
+
+    #[cfg(feature = "webgl")]
+    pub(crate) fn track_webgl_context(&self, context: &WebGLRenderingContext) {
+        let mut contexts = self.webgl_contexts.borrow_mut();
+        contexts.retain(|context| context.root().is_some());
+        contexts.push(WeakRef::new(context));
+    }
+
+    /// The first process says that these contexts have lost their graphics device (#1416).
+    #[cfg(feature = "webgl")]
+    pub(crate) fn lose_webgl_contexts(&self, ids: &[u64]) {
+        let contexts: Vec<_> = self
+            .webgl_contexts
+            .borrow()
+            .iter()
+            .filter_map(|context| context.root())
+            .collect();
+        for context in contexts {
+            if ids.contains(&context.context_id().0) {
+                context.lose_as_told();
+            }
+        }
+        // The first process tells the script threads, not their dedicated workers.
+        for worker in &*self.list_auto_close_worker.borrow() {
+            _ = worker
+                .control_sender
+                .send(DedicatedWorkerControlMsg::LoseWebGLContexts(ids.to_vec()));
+        }
+    }
+
+    /// Delete what the WebGL objects held that the collector has freed (issue #1671).
+    #[cfg(feature = "webgl")]
+    fn perform_a_webgl_garbage_collection_checkpoint(&self) {
+        self.webgl_object_senders.borrow_mut().retain(|sender| {
+            let Some(sender) = sender.upgrade() else {
+                return false;
+            };
+            sender.send_waiting();
+            true
+        });
     }
 
     /// Remove the routers for ports and broadcast-channels.
@@ -820,9 +967,13 @@ impl GlobalScope {
         self.remove_message_ports_router();
         self.remove_broadcast_channel_router();
 
-        // Drop each ref to a worker explicitly now,
-        // which will send a shutdown signal,
-        // and join on the worker thread.
+        self.end_dedicated_workers();
+    }
+
+    /// Drop each ref to a worker explicitly now,
+    /// which will send a shutdown signal,
+    /// and join on the worker thread.
+    pub(crate) fn end_dedicated_workers(&self) {
         self.list_auto_close_worker
             .borrow_mut()
             .drain(0..)
@@ -840,6 +991,7 @@ impl GlobalScope {
             );
         }
         *self.message_port_state.borrow_mut() = MessagePortState::UnManaged;
+        *self.port_completions.borrow_mut() = Default::default();
     }
 
     /// Update our state to un-managed,
@@ -868,6 +1020,11 @@ impl GlobalScope {
             // because the streams spec seems to disentangle ports that are disentangled already.
             return;
         };
+
+        // The port has been sent on: its entanglement went with it, and is not this global's to end.
+        if !self.is_managing_port(initiator_port) {
+            return;
+        }
 
         // Disentangle initiatorPort and otherPort, so that they are no longer entangled or associated with each other.
         // Note: this is done in part here, and in part at the constellation(if otherPort is in another global).
@@ -962,7 +1119,12 @@ impl GlobalScope {
                         .expect("Managed port doesn't have a port-impl.")
                 })
                 .expect("mark_port_as_transferred called on a global not managing the port.");
-            port_impl.set_has_been_shipped();
+            // Before the constellation hears that the port is sent off, so that these are kept
+            // ahead of what is posted to the port from now on (#1760).
+            for task in port_impl.set_has_been_shipped() {
+                self.re_route_port_task(*port_id, task);
+            }
+            self.port_completions.borrow_mut().sent_on(*port_id);
             let _ = self
                 .script_to_constellation_chan()
                 .send(ScriptToConstellationMessage::MessagePortShipped(*port_id));
@@ -1000,12 +1162,7 @@ impl GlobalScope {
                 // Fire an event named close at otherPort.
                 dom_port.upcast().fire_event(cx, atom!("close"));
 
-                let res = self.script_to_constellation_chan().send(
-                    ScriptToConstellationMessage::DisentanglePorts(*port_id, None),
-                );
-                if res.is_err() {
-                    warn!("Sending DisentanglePorts failed");
-                }
+                self.finish_disentanglement(*port_id);
             }
         }
     }
@@ -1100,6 +1257,8 @@ impl GlobalScope {
     /// If we don't know about the port,
     /// send the message to the constellation for routing.
     fn re_route_port_task(&self, port_id: MessagePortId, task: PortMessageTask) {
+        // As before a window's `postMessage`: the receiver may ask for this thread's frames.
+        ScriptThread::send_document_tree_children_now();
         let _ = self.script_to_constellation_chan().send(
             ScriptToConstellationMessage::RerouteMessagePort(port_id, task),
         );
@@ -1428,6 +1587,7 @@ impl GlobalScope {
                     panic!("Only pending ports should be found in to_be_added")
                 }
                 managed_port.pending = false;
+                self.port_completions.borrow_mut().asked(*id);
             }
             let _ = self.script_to_constellation_chan().send(
                 ScriptToConstellationMessage::CompleteMessagePortTransfer(*router_id, to_be_added),
@@ -1462,7 +1622,9 @@ impl GlobalScope {
         } else {
             false
         };
-        if is_empty {
+        // A global that still has to answer keeps its router: to the constellation a router
+        // that is removed is one whose global will answer no more.
+        if is_empty && self.port_completions.borrow().is_empty() {
             self.remove_message_ports_router();
         }
     }
@@ -1569,9 +1731,11 @@ impl GlobalScope {
         if let MessagePortState::UnManaged = &*current_state {
             // Setup a route for IPC, for messages from the constellation to our ports.
             let context = Trusted::new(self);
+            let router_id = MessagePortRouterId::new();
             let listener = MessageListener {
                 task_source: self.task_manager().port_message_queue().into(),
                 context,
+                router_id,
             };
 
             let port_control_callback = GenericCallback::new(move |message| match message {
@@ -1579,7 +1743,6 @@ impl GlobalScope {
                 Err(err) => warn!("Error receiving a MessagePortMsg: {:?}", err),
             })
             .expect("Could not create callback");
-            let router_id = MessagePortRouterId::new();
             *current_state = MessagePortState::Managed(router_id, HashMapTracedValues::new_fx());
             let _ = self.script_to_constellation_chan().send(
                 ScriptToConstellationMessage::NewMessagePortRouter(
@@ -1950,6 +2113,23 @@ impl GlobalScope {
                 Uuid::new_v4()
             },
         }
+    }
+
+    /// Give the blob URL entry `id` the policies that `maker` has now. A `blob:` page takes them
+    /// over, however the policies of its maker change later.
+    pub(crate) fn set_blob_url_policy(&self, id: Uuid, maker: &GlobalScope) {
+        let mut policy_container = (*maker.policy_container()).clone();
+        policy_container.keep_self_origins(maker.origin().immutable());
+        let policy = BlobUrlPolicy {
+            policy_container,
+            insecure_requests_policy: maker.insecure_requests_policy(),
+            upgrade_insecure_navigations_set: maker.upgrade_insecure_navigations_set().clone(),
+        };
+        self.send_to_file_manager(FileManagerThreadMsg::SetBlobURLPolicy(
+            id,
+            Box::new(policy),
+            self.origin().immutable().clone(),
+        ));
     }
 
     /// Send a PromoteMemory message to register a new blob URL entry
@@ -2489,12 +2669,16 @@ impl GlobalScope {
             .is_some_and(|window| !window.is_top_level())
     }
 
-    /// Obtain the size of in flight keep alive records from the resource thread.
-    /// If we can't communicate with the thread, we return u64::MAX to ensure
+    /// The bytes of the bodies of this global's `keepalive` requests that have not ended, for
+    /// `sendBeacon`. The fetch thread knows those that still wait for a turn (issue #1684); the
+    /// resource thread may hold one a moment longer than the fetch thread does. A request is in
+    /// both, so the larger of the two counts it once.
+    /// If we can't communicate with a thread, we return u64::MAX to ensure
     /// the limit is higher than what is allowed. This ensures that whenever
     /// we want to initiate a keep alive request and the thread doesn't communicate,
     /// we block additional keep alive requests.
     pub(crate) fn total_size_of_in_flight_keep_alive_records(&self) -> u64 {
+        let asked_for = keep_alive_bytes_of_page(self.pipeline_id());
         let (sender, receiver) = generic_channel::channel().unwrap();
         if self
             .core_resource_thread()
@@ -2506,7 +2690,7 @@ impl GlobalScope {
         {
             return u64::MAX;
         }
-        receiver.recv().unwrap_or(u64::MAX)
+        asked_for.max(receiver.recv().unwrap_or(u64::MAX))
     }
 
     /// Part of <https://fetch.spec.whatwg.org/#populate-request-from-client>
@@ -2950,7 +3134,8 @@ impl GlobalScope {
                 self.api_base_url(),
                 ScriptFetchOptions::default(),
             ));
-            if while_running(script, || js::rust::execute_script(cx, &compiled, rval)).is_err() {
+            compiled.set_host_data(script);
+            if js::rust::execute_script(cx, &compiled, rval).is_err() {
                 let error_info = take_and_report_pending_exception_for_api(cx);
                 return Err(JavaScriptEvaluationError::EvaluationFailure(error_info));
             }
@@ -3121,7 +3306,7 @@ impl GlobalScope {
         unreachable!();
     }
 
-    pub(crate) fn runtime_handle(&self) -> ParentRuntime {
+    pub(crate) fn runtime_handle(&self) -> ParentOfWorker {
         if self.is::<Window>() {
             ScriptThread::runtime_handle()
         } else if let Some(worker) = self.downcast::<WorkerGlobalScope>() {

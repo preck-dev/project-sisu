@@ -483,6 +483,8 @@ Each milestone ends with a check that can be run. Numbers called *proposed* are 
 
 **Issues.** The work is broken into 16 issues in [`boa-swap/milestone-5.md`](boa-swap/milestone-5.md), which also says in five places where this section does not hold as written: a stub of a later milestone that script reaches must throw, the `.worker` variants of the four directories are left out of the 90 % (they must still not crash), the same-origin half of the `WindowProxy` comes forward from 6e, the realm of a function is needed already here, and the percentage is of subtests compared by name between two builds of one commit.
 
+**Milestones 6 to 10** are broken into issues in [`boa-swap/milestone-6.md`](boa-swap/milestone-6.md). Its section 7 has where this section does not hold as written, and the lines below that begin with *Changed* follow it. How far the Boa build is from the gate, in numbers, is in [`boa-swap/distance.md`](boa-swap/distance.md).
+
 ### Milestone 6: the difficult files
 
 Five parts. They depend on milestone 5 and not on each other, so they can be worked side by side. For each, the check is the named directories of the web platform tests at 90% (*proposed*) of the baseline, and no "not yet ported" mark left in the named files.
@@ -503,6 +505,8 @@ Five parts. They depend on milestone 5 and not on each other, so they can be wor
 
 **Check.** `workers/` at 90% (*proposed*) of the baseline. A worker in an endless loop is gone within a second of `terminate()`. A page in an endless loop can be closed.
 
+*Changed on 26 December 2026:* `SharedArrayBuffer` and `Atomics` between threads are not part of the milestone. Pages do not have them on SpiderMonkey's build either.
+
 **Depends on.** Milestones 5 and 6d.
 
 ### Milestone 8: WebAssembly through Wasmtime
@@ -510,6 +514,8 @@ Five parts. They depend on milestone 5 and not on each other, so they can be wor
 **Goal.** The `WebAssembly` object of 4.5, on Pulley.
 
 **Check.** `wasm/jsapi/` (153 files) and `wasm/webapi/` (94 files) at 90% (*proposed*) of the baseline, leaving out tests that need Wasm threads, which are listed. The whole run passes under the no-new-machine-code ban. `Memory.buffer` shares its bytes with the instance, shown by a test that writes on one side and reads on the other.
+
+*Changed on 26 December 2026:* the baseline for `wasm/` is SpiderMonkey's default build. With `js_disable_jit` it runs no WebAssembly.
 
 **Depends on.** Milestones 5 and 6a.
 
@@ -530,15 +536,21 @@ Five parts. They depend on milestone 5 and not on each other, so they can be wor
 - Web platform tests: in every directory the baseline covers, the Boa build passes at least 95% of the subtests the `js_disable_jit` baseline passes, or the shortfall is listed and accepted by name.
 - No test crashes that does not crash on the baseline.
 - The roadmap's phase 1 gate holds on the Boa build: real pages load, scroll and navigate. A first slice of the target sites in `docs/measurements/compatibility-target-sites.csv` is loaded on both builds and the differences are recorded.
-- The kernels' total is no worse than 3 times the `js_disable_jit` figure (it is 6.2 times today).
+- The kernels' total is no worse than 3 times the `js_disable_jit` figure (6.2 times when this was written, 1.8 on 26 December 2026: [`boa-swap/distance.md`](boa-swap/distance.md), section 3).
 - The content process starts and loads pages under the no-new-machine-code ban.
 - No "not yet ported" mark remains.
+
+*Changed on 26 December 2026* ([`boa-swap/milestone-6.md`](boa-swap/milestone-6.md), section 7):
+
+- `wasm/` is held against SpiderMonkey's default build.
+- A directory in which the baseline passes fewer than 100 subtests may fall short by up to five, each named.
+- Beside the kernels there is a line for pages: a first visit to the heavy sites of [`boa-speed.md`](boa-speed.md) takes no more than 1.5 times SpiderMonkey without compilers.
 
 **Then, in separate pull requests:** the default feature becomes `boa`; after one monthly merge has been taken on the new default, the `spidermonkey` feature, the `mozjs` dependency, the SpiderMonkey back end of the generator and the SpiderMonkey versions of the split files are deleted. Servo's JavaScript debugger for its developer tools (`components/script/dom/debugger/`, driven by `components/default-resources/resources/debugger.js`) is built on SpiderMonkey's debugger interface, which Boa lacks; it is switched off on Boa from milestone 4 and removed here. The roadmap has not yet placed developer tools in a phase.
 
 **Check.** `cargo tree -i mozjs` and `cargo tree -i mozjs_sys` find nothing. The build downloads no SpiderMonkey. The gate's results are in the pull request.
 
-**Depends on.** Milestones 6 to 9.
+**Depends on.** Milestones 6, 7 and 8. *Changed on 26 December 2026:* milestone 9 comes after the switch, because nothing in the gate needs it.
 
 ## 6. The first milestone as issues
 

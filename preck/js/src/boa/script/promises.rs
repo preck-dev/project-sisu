@@ -44,16 +44,13 @@
 //!   promise. **A promise that script handled while it was pending is not flagged**, so for it
 //!   `GetPromiseIsHandled` says false where SpiderMonkey says true. The one use that `script` has of it asks
 //!   about promises that were rejected with no handler, for which the answer is the same.
-//! - **The rejection tracker.** SpiderMonkey calls `SetPromiseRejectionTrackerCallback`'s function at once; Boa's
-//!   hook (`js::jobs`) cannot call into `script` (it is not in a native function and has no `JSContext`). So the
-//!   host starts [`rejections::track`](rust::rejections::track) and reads
-//!   [`rejections::take`](rust::rejections::take) at the end of each microtask checkpoint (`script`'s
-//!   `boa/promise`), which gives it the promises, in order, as the callback would have.
+//! - **The rejection tracker.** SpiderMonkey's `SetPromiseRejectionTrackerCallback` hands its function the promise.
+//!   Boa's hook (`js::jobs`) keeps the promises that it is told of and calls the host's function at once
+//!   ([`rejections::tell`](rust::rejections::tell)), which takes them with
+//!   [`rejections::take`](rust::rejections::take) (`script`'s `boa/promise`).
 //! - **`AddPromiseReactions`** is `then` on Boa, which makes a derived promise that a reaction that throws
 //!   rejects; the host's reaction functions do not throw, and one that does is reported as an unhandled rejection
 //!   of the derived promise, where SpiderMonkey reports the exception from the job.
-//! - **`ResolvePromise` and `RejectPromise`** settle only the promises that `NewPromiseObject` made (`rust.rs`);
-//!   `script` settles only promises that it made.
 
 use boa_engine::object::JsObject;
 use boa_engine::object::builtins::JsWeakMap;
@@ -72,7 +69,7 @@ fn promise_flags(ctx: &mut Context) -> JsWeakMap {
     if let Some(flags) = ctx.get_data::<PromiseFlags>() {
         return flags.0.clone();
     }
-    let flags = JsWeakMap::new(ctx);
+    let flags = crate::boa::jobs::weak_map(ctx);
     ctx.insert_data(PromiseFlags(flags.clone()));
     flags
 }
@@ -127,7 +124,7 @@ mod reserved {
         if let Some(map) = ctx.get_data::<ReservedOfFunction>() {
             return map.0.clone();
         }
-        let map = JsWeakMap::new(ctx);
+        let map = crate::boa::jobs::weak_map(ctx);
         ctx.insert_data(ReservedOfFunction(map.clone()));
         map
     }
@@ -559,9 +556,8 @@ pub mod jsval {}
 /// Re-exported by `js::rust`.
 pub mod rust {
     /// What the engine told the host about rejected promises, with the promises (`js::jobs` has it as text, for
-    /// the tests of the generated glue). Not names of `mozjs`: SpiderMonkey calls the host's function at once
-    /// (`SetPromiseRejectionTrackerCallback`), and Boa's hook cannot call into `script`, so the host reads what
-    /// was told, at the end of each microtask checkpoint.
+    /// the tests of the generated glue). Not names of `mozjs`: SpiderMonkey hands the promise to the host's
+    /// function (`SetPromiseRejectionTrackerCallback`), and here the function takes what was told.
     pub mod rejections {
         use boa_engine::object::JsObject;
 
@@ -575,6 +571,12 @@ pub mod rust {
         /// the hook keeps no promise, so a runtime whose host never takes them does not hold them.
         pub fn track(cx: &mut JSContext) {
             jobs::track_promises(cx);
+        }
+
+        /// Has `told` called each time there is a promise more to [`take`], at the moment the engine says so:
+        /// a task that the host queues for it keeps its place among the tasks that script queues around it.
+        pub fn tell(cx: &mut JSContext, told: fn(&mut JSContext)) {
+            jobs::tell_of_promises(cx, told);
         }
 
         /// The promises that the engine told the host about since the last call, in order, each rooted by its

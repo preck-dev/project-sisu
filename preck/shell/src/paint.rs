@@ -35,6 +35,9 @@ pub struct Paint {
     rings: bool,
     /// Whether the window's parts move (`docs/design/ux/motion.md`).
     motion: bool,
+    /// Whether what is drawn stands on the row of tabs of a private window, whose ground is
+    /// the text's colour (rule PM2 of `docs/design/ux/windows.md`).
+    on_private_row: bool,
 }
 
 impl Paint {
@@ -43,7 +46,41 @@ impl Paint {
             colours,
             rings: true,
             motion: true,
+            on_private_row: false,
         }
+    }
+
+    /// For what stands on the row of tabs of a private window. In high contrast nothing is
+    /// turned round: the system names its pairs, and this is not one (rule PM3).
+    #[must_use]
+    pub fn private_row(self) -> Paint {
+        Paint {
+            on_private_row: !self.colours.high_contrast(),
+            ..self
+        }
+    }
+
+    /// For what stands on a ground of its own on that row: the shown tab, a group's band.
+    #[must_use]
+    pub fn own_ground(self) -> Paint {
+        Paint {
+            on_private_row: false,
+            ..self
+        }
+    }
+
+    /// Whether this is for the row of a private window that is turned round.
+    pub fn is_turned(&self) -> bool {
+        self.on_private_row
+    }
+
+    /// The colour of `role`, or the window's ground where it stands on the turned row.
+    fn on_row(&self, role: Role) -> Color {
+        self.colour(if self.on_private_row {
+            Role::Background
+        } else {
+            role
+        })
     }
 
     /// The same colours, with movement or with none (less motion).
@@ -167,7 +204,7 @@ impl Paint {
             };
             let mut style = band(theme, status);
             if keyboard {
-                style.border.color = self.colour(Role::Ring);
+                style.border.color = self.on_row(Role::Ring);
                 style.border.width = look::RING_WIDTH;
             }
             style
@@ -186,8 +223,33 @@ impl Paint {
     /// The band that the row of tabs stands in.
     pub fn strip(self) -> impl Fn(&Theme) -> container::Style {
         move |_| container::Style {
-            text_color: Some(self.colour(Role::Text)),
-            background: Some(Background::Color(self.colour(Role::Strip))),
+            text_color: Some(self.on_row(Role::Text)),
+            background: Some(Background::Color(self.colour(if self.on_private_row {
+                Role::Text
+            } else {
+                Role::Strip
+            }))),
+            ..container::Style::default()
+        }
+    }
+
+    /// The box with the words "Private" at the left of the row (rule PM1).
+    pub fn private_mark(self) -> impl Fn(&Theme) -> container::Style {
+        move |_| container::Style {
+            text_color: Some(self.on_row(Role::Text)),
+            border: Border {
+                color: self.on_row(Role::Edge),
+                width: look::EDGE_WIDTH,
+                radius: look::BUTTON_RADIUS.into(),
+            },
+            ..container::Style::default()
+        }
+    }
+
+    /// The line under the row of a private window, in high contrast (rule PM3).
+    pub fn private_line(self) -> impl Fn(&Theme) -> container::Style {
+        move |_| container::Style {
+            background: Some(Background::Color(self.colour(Role::Text))),
             ..container::Style::default()
         }
     }
@@ -198,6 +260,9 @@ impl Paint {
         let tool = self.tool_button(look::BUTTON_RADIUS);
         move |theme, status| {
             let mut style = tool(theme, status);
+            if self.on_private_row && status == button::Status::Active {
+                style.text_color = self.colour(Role::Background);
+            }
             if !self.colours.high_contrast() && status == button::Status::Hovered {
                 style.background = Some(Background::Color(self.colour(under)));
             }
@@ -210,7 +275,7 @@ impl Paint {
     pub fn tab_line(self) -> impl Fn(&Theme) -> container::Style {
         move |_| container::Style {
             background: (!self.colours.high_contrast())
-                .then(|| Background::Color(self.colour(Role::Edge))),
+                .then(|| Background::Color(self.on_row(Role::Edge))),
             ..container::Style::default()
         }
     }
@@ -278,8 +343,14 @@ impl Paint {
     /// the one that is shown has the bar as well.
     pub fn tab(self, selected: bool, pointed: bool) -> impl Fn(&Theme) -> container::Style {
         move |_| {
+            // A tab that is flat on the row has the row's ground; the others have their own.
+            let flat = !selected && !pointed;
             let mut style = container::Style {
-                text_color: Some(self.colour(Role::Text)),
+                text_color: Some(if flat {
+                    self.on_row(Role::Text)
+                } else {
+                    self.colour(Role::Text)
+                }),
                 border: Border {
                     radius: look::BUTTON_RADIUS.into(),
                     ..Border::default()
@@ -354,7 +425,7 @@ impl Paint {
         move |_| container::Style {
             border: Border {
                 color: if focused {
-                    self.colour(Role::Ring)
+                    self.on_row(Role::Ring)
                 } else {
                     Color::TRANSPARENT
                 },

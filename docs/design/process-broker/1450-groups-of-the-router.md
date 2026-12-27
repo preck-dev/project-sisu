@@ -17,12 +17,14 @@ Part of [the checks of the first process](../process-broker.md). What the router
 | The developer tools: one channel for each content process and each shared worker manager, no longer one for all | `Constellation::process_to_devtools_callback` (`admit_callback`) |
 | The handle of a cache | the cache thread, in the group of `OpenCache`'s `writer`. No content process is given one today (F43); the gate of the handle must write it (section 6.0a of `../process-broker.md`) |
 | The handle for the body of an opaque response | `ChannelFetchTaskTarget`, in the group of the request's `unreadable_report`. A request with the mark that asks for this handle would name the asking process there, a navigation with another process's body too (`report_unreadable`); the gate takes the mark off today |
-| A service worker manager's channels to painting and for namespaces | `new_checked`, `admit_relay` |
+| A service worker manager's channel to painting | `new_checked` |
 
-The relays of a service worker manager apply **no rules**: they set the group and nothing else. Gates for those channels are still F21 (its channel to the constellation has a gate since [#1307](1307-service-worker-manager.md), which reads it on a thread of its own), and so is what a page hands to a service worker's scope (`ScopeThings`): its channel to the developer tools stays in the group of that page's process. The route on the router of one process's answers (`answers.rs`) needs no group: nobody else uses that router.
+A service worker manager's painting channel applies **no rules**: it sets the group and nothing else. A gate for it is still F21 (its channel to the constellation has a gate since [#1307](1307-service-worker-manager.md), which reads it on a thread of its own), and so is what a page hands to a service worker's scope (`ScopeThings`): its channel to the developer tools stays in the group of that page's process. The route on the router of one process's answers (`answers.rs`) needs no group: nobody else uses that router.
 
 **One without a group cannot be made by accident.** The `Style` check runs `etc/ci/check_router_groups.py`: every place outside `components/script` that makes a route or a set of receivers without a group, also under another name of the two types (`type`, `use .. as`), needs a line in `etc/ci/router_groups_allowed.txt` with the number of places and the reason. It reads words, so the truth of a reason is for the review.
 
 **Tests** (Linux): `preck/broker/tests/router_groups.rs`. One process leaves more messages unfinished than a group may have, in callbacks, relayed senders and cache handles; the other process's three are still read. The answers to `open` and to a `has` after it come in that order. The check's `--self-test` plants routes without a group.
 
 **What this does not do.** A channel that a thread reads by itself has no group; the channel to the Bluetooth thread is the first process's own sender in every content process.
+
+See also [three small points on channels, fonts and file tokens (#1143)](1143-channels-fonts-and-tokens.md).

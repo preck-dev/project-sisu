@@ -189,20 +189,20 @@ struct Process {
 fn process(thread: &WebGLPipeline, namespace: u32) -> Process {
     let own = ServoUrl::parse("http://www.own.example/page.html").expect("an address");
     let record = ProcessRecord::quiet(format!("test {namespace}"));
-    let painter = PainterId::from(IdNamespace(namespace));
+    let webview = WebViewId::new(PainterId::from(IdNamespace(namespace)));
     record.hold_url(&own);
     record.hold_pipeline(
         PipelineId {
             namespace_id: PipelineNamespaceId(namespace),
             index: servo_base::id::Index::new(1).expect("an index"),
         },
-        WebViewId::new(painter),
+        webview,
         &own,
     );
     let gate = admit_webgl(&record, thread).0.0;
     let (reply, answer) = channel().expect("a channel");
     gate.send(WebGLMsg::CreateContext(
-        painter,
+        webview,
         WebGLVersion::WebGL1,
         Size2D::new(1, 1),
         attributes(),

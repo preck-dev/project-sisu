@@ -26,5 +26,9 @@ servo-base = { workspace = true }
 servo-url = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 
+[dev-dependencies]
+postcard = { workspace = true }
+serde_json = { workspace = true }
+
 [lints]
 workspace = true

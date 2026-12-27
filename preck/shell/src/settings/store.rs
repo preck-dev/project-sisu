@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use super::profile::{Answer, Context, Lists, Made, Profile, TakenBackNote};
 use super::proxy;
 use super::tree::Mode;
-use crate::tab::saved::SavedTabs;
+use crate::tab::saved::{SavedTabs, read_windows, text_of_windows};
 
 /// The name of the file in the profile.
 pub const SETTINGS_FILE: &str = "settings.json";
@@ -110,10 +110,10 @@ impl Store {
         std::fs::rename(&temporary, self.file())
     }
 
-    /// The tabs of last time (setting `startup.open`) and their groups.
-    pub fn last_tabs(&self) -> SavedTabs {
+    /// The tabs of last time (setting `startup.open`) and their groups, of each window.
+    pub fn last_tabs(&self) -> Vec<SavedTabs> {
         std::fs::read_to_string(self.directory.join(LAST_TABS_FILE))
-            .map(|text| SavedTabs::read(&text))
+            .map(|text| read_windows(&text))
             .unwrap_or_default()
     }
 
@@ -123,8 +123,8 @@ impl Store {
         self.remove(LAST_TABS_FILE)
     }
 
-    pub fn write_last_tabs(&self, tabs: &SavedTabs) -> io::Result<()> {
-        self.write_tabs(LAST_TABS_FILE, tabs)
+    pub fn write_last_tabs(&self, windows: &[SavedTabs]) -> io::Result<()> {
+        self.write_tabs(LAST_TABS_FILE, windows)
     }
 
     /// Whether the next start has tabs to open because the window asked for it.
@@ -132,8 +132,8 @@ impl Store {
         self.directory.join(AFTER_RESTART_FILE).is_file()
     }
 
-    pub fn write_tabs_after_restart(&self, tabs: &SavedTabs) -> io::Result<()> {
-        self.write_tabs(AFTER_RESTART_FILE, tabs)
+    pub fn write_tabs_after_restart(&self, windows: &[SavedTabs]) -> io::Result<()> {
+        self.write_tabs(AFTER_RESTART_FILE, windows)
     }
 
     pub fn clear_tabs_after_restart(&self) -> io::Result<()> {
@@ -142,13 +142,13 @@ impl Store {
 
     /// The tabs to open after a restart, which are given once: the file is removed first, and
     /// if that fails nothing is given, so that no later start opens them again.
-    pub fn take_tabs_after_restart(&self) -> Option<SavedTabs> {
+    pub fn take_tabs_after_restart(&self) -> Option<Vec<SavedTabs>> {
         let text = std::fs::read_to_string(self.directory.join(AFTER_RESTART_FILE)).ok()?;
         if let Err(error) = self.clear_tabs_after_restart() {
             eprintln!("preck-shell: the file of the tabs could not be removed: {error}");
             return None;
         }
-        Some(SavedTabs::read(&text))
+        Some(read_windows(&text))
     }
 
     fn remove(&self, name: &str) -> io::Result<()> {
@@ -158,10 +158,10 @@ impl Store {
         }
     }
 
-    fn write_tabs(&self, name: &str, tabs: &SavedTabs) -> io::Result<()> {
+    fn write_tabs(&self, name: &str, windows: &[SavedTabs]) -> io::Result<()> {
         std::fs::create_dir_all(&self.directory)?;
         let temporary = self.directory.join(format!("{name}.new"));
-        std::fs::write(&temporary, tabs.text())?;
+        std::fs::write(&temporary, text_of_windows(windows))?;
         std::fs::rename(&temporary, self.directory.join(name))
     }
 }
@@ -477,12 +477,14 @@ mod tests {
         let (_directory, store) = store();
         assert!(store.last_tabs().is_empty());
         let tabs = SavedTabs::read("https://example.org/\nhttps://example.net/\n");
-        store.write_last_tabs(&tabs).expect("written");
+        store
+            .write_last_tabs(std::slice::from_ref(&tabs))
+            .expect("written");
         assert_eq!(
             std::fs::read_to_string(store.directory().join(LAST_TABS_FILE)).expect("the file"),
             "https://example.org/\nhttps://example.net/\n"
         );
-        assert_eq!(store.last_tabs(), tabs);
+        assert_eq!(store.last_tabs(), [tabs]);
     }
 
     #[test]
@@ -491,11 +493,13 @@ mod tests {
         assert!(!store.has_tabs_after_restart());
         assert_eq!(store.take_tabs_after_restart(), None);
         let tabs = SavedTabs::read("https://example.org/\n");
-        store.write_tabs_after_restart(&tabs).expect("written");
+        store
+            .write_tabs_after_restart(std::slice::from_ref(&tabs))
+            .expect("written");
         assert!(store.has_tabs_after_restart());
         // The file of the setting `startup.open` is another one.
         assert!(store.last_tabs().is_empty());
-        assert_eq!(store.take_tabs_after_restart(), Some(tabs));
+        assert_eq!(store.take_tabs_after_restart(), Some(vec![tabs]));
         assert!(!store.has_tabs_after_restart());
         assert_eq!(store.take_tabs_after_restart(), None);
     }

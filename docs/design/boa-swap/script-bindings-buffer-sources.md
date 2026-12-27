@@ -6,7 +6,7 @@
 
 # Buffer sources on Boa
 
-Issue 19 of [milestone 3](milestone-3.md) (step e). `ArrayBuffer`, the views over it and the typed arrays, in the signatures of WebIDL: to and from script, with what Boa's array buffers own and nothing more. This page says what is written, the rules for a borrow of the bytes (the part of the issue that a reader must be able to check), where the stand-in differs from `mozjs`, and what the tests cover.
+Issue 19 of [milestone 3](milestone-3.md) (step e). `ArrayBuffer`, the views over it and the typed arrays, in the signatures of WebIDL: to and from script, with what Boa's array buffers own and nothing more. This page says what is written, the rules for a borrow of the bytes (the part of the issue that a reader must be able to check), where the stand-in differs from `mozjs`, and what the tests cover. Buffers over memory that Boa does not own came with milestone 6a.
 
 ## What is written
 
@@ -21,7 +21,7 @@ Issue 19 of [milestone 3](milestone-3.md) (step e). `ArrayBuffer`, the views ove
 
 The back end (`codegen/boa.py`) writes what it wrote for SpiderMonkey: a buffer source in an argument is `typedarray::X::from(…)` and `auto_root!`, in a result a `RootedTraceableBox<HeapX>`. Nothing in the generated text differs between the engines. The buffers and unions that waited for issue 19 (`ArrayBufferViewOrArrayBuffer` and the dictionaries with a typed-array member) are written, and so are the members whose only wait was this issue.
 
-**No change to the Boa fork.** The bytes of a Boa buffer are reached through `&mut Context` (the fork gives a typed array's buffer only so); `with_thread_context` (`context.rs`) lends the thread's context for that, to the functions that hold a `&NoGC`. Memory that Boa does not own (`NewExternalArrayBuffer`, which `script_webgpu/datablock.rs` and WebAssembly use) stays a stub marked `6a`: the topic `foreign-buffers` is only needed there.
+**No change to the Boa fork.** The bytes of a Boa buffer are reached through `&mut Context` (the fork gives a typed array's buffer only so); `with_thread_context` (`context.rs`) lends the thread's context for that, to the functions that hold a `&NoGC`.
 
 ## The rules for a borrow
 
@@ -56,8 +56,7 @@ The bytes of a buffer are in a block that **moves** when script resizes the buff
 | A `TypedArray` after its buffer was detached | Keeps the pointer and length of the first look (`to_vec` still gives bytes) | Finds them at each call (rule 2) |
 | A view over a `SharedArrayBuffer` | Reading its bytes asserts that it is not shared | `from` gives `Err`, so the argument is a `TypeError` (rule 5) |
 | `len()` of an `ArrayBufferView` | Bytes | Bytes (the same: the length of a `Float64Array` of 3 is 24) |
-| A buffer over memory that Boa does not own (`NewExternalArrayBuffer`) | Works | `boa_stub!` marked `6a` |
-| `ArrayBuffer.prototype.transfer` in script | Works | Boa has no such method at the pinned revision; `transfer_array_buffer` in Rust (`StealArrayBufferContents` and `DetachArrayBuffer`) works |
+| A buffer over memory that Boa does not own (`NewExternalArrayBuffer`) | Works | Works (topic `foreign-buffers` of the fork, milestone 6a). The memory must be aligned to 8 bytes |
 
 ## What the standard asks that neither engine does here
 

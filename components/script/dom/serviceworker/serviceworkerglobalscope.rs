@@ -72,7 +72,7 @@ use crate::dom::worker::TrustedWorkerAddress;
 #[cfg(not(feature = "spidermonkey"))]
 use crate::dom::workerglobalscope::add_interrupt_callback;
 use crate::dom::workerglobalscope::{
-    WorkerDebuggerGlobalScope, WorkerDevtoolsControlMsg, WorkerGlobalScope,
+    ClearJsRuntimeOnDrop, WorkerDebuggerGlobalScope, WorkerDevtoolsControlMsg, WorkerGlobalScope,
 };
 use crate::fetch::fetch::{CspViolationsProcessor, load_whole_resource};
 use crate::messaging::{CommonScriptMsg, ScriptEventLoopSender};
@@ -393,12 +393,20 @@ impl ServiceWorkerGlobalScope {
         let serialized_worker_url = script_url.to_string();
         let origin = scope_url.origin();
         thread::Builder::new()
-            .name(format!("SW:{}", script_url.debug_compact()))
+            // The name goes into the message of a panic and to the system: no address of a page.
+            .name("SW:service".to_owned())
             .stack_size(SCRIPT_STACK_SIZE)
             .spawn(move || {
                 // First, before the thread has a heap (issue #1449).
                 #[cfg(not(feature = "spidermonkey"))]
                 servo_base::generic_channel::use_ipc_thread_storage();
+                // Boa: the heap is freed when this body is left, also by a panic.
+                // SAFETY: declared before all that holds a handle to the thread's heap, and
+                // nothing that stays on the thread after its body holds one.
+                #[cfg(not(feature = "spidermonkey"))]
+                #[expect(unsafe_code)]
+                let _shut_down_heap =
+                    unsafe { crate::dom::workerglobalscope::ShutDownWorkerHeapOnDrop::new() };
                 thread_state::initialize(ThreadState::SCRIPT | ThreadState::IN_WORKER);
                 // There is no parent event loop to inherit from:
                 // the service worker manager thread has none installed,
@@ -478,6 +486,7 @@ impl ServiceWorkerGlobalScope {
                 );
 
                 let worker_global_scope = service_worker_global_scope.upcast::<WorkerGlobalScope>();
+                let _clear_js_runtime = ClearJsRuntimeOnDrop(worker_global_scope);
                 let global_scope = service_worker_global_scope.upcast::<GlobalScope>();
 
                 #[cfg(feature = "devtools")]
@@ -519,7 +528,6 @@ impl ServiceWorkerGlobalScope {
                 ) {
                     Err(_) => {
                         error!("error loading script {}", serialized_worker_url);
-                        worker_global_scope.clear_js_runtime();
                         return;
                     },
                     Ok((metadata, bytes, _)) => (metadata.final_url, bytes),
@@ -571,9 +579,6 @@ impl ServiceWorkerGlobalScope {
                     script_event_loop_sender,
                     CommonScriptMsg::CollectReports,
                 );
-
-                global_scope.tear_down();
-                worker_global_scope.clear_js_runtime();
             })
             .expect("Thread spawning failed")
     }

@@ -24,7 +24,7 @@ use preck_broker::profilers::{
     namespace_gate_at,
 };
 use preck_broker::{
-    MOST_BOTTLES, MOST_HANG_ALERTS, NAMESPACE_RATE, NamespaceRate, ProcessRecord,
+    MOST_BOTTLES, MOST_HANG_ALERTS, NAMESPACE_RATE, NamespaceAsked, NamespaceRate, ProcessRecord,
     admit_hang_monitor, admit_memory_profiler, admit_namespace_requests, admit_time_profiler,
     storage,
 };
@@ -900,6 +900,22 @@ fn constellation_of_numbers() -> (GenericSender<PipelineNamespaceRequest>, Arc<A
     (constellation, given)
 }
 
+/// The same stand-in behind [`admit_namespace_requests`], which says whose each request is.
+fn constellation_of_named_numbers() -> (crossbeam_channel::Sender<NamespaceAsked>, Arc<AtomicU32>) {
+    let (constellation, port) = crossbeam_channel::unbounded::<NamespaceAsked>();
+    let given = Arc::new(AtomicU32::new(0));
+    {
+        let given = Arc::clone(&given);
+        thread::spawn(move || {
+            while let Ok((_, Ok(PipelineNamespaceRequest(reply)))) = port.recv() {
+                let number = given.fetch_add(1, Ordering::Relaxed) + 2;
+                let _ = reply.send(PipelineNamespaceId(number));
+            }
+        });
+    }
+    (constellation, given)
+}
+
 /// A request over the rate is held until the window allows it, and then passed on: not dropped,
 /// not refused, and not counted as refused.
 #[test]
@@ -995,7 +1011,7 @@ fn check_31_a_held_request_of_a_process_that_is_gone_is_dropped() {
 #[test]
 fn check_31_the_constellation_gives_numbers_at_the_rate_the_gate_allows() {
     let record = running(ScriptEventLoopId::new());
-    let (constellation, given) = constellation_of_numbers();
+    let (constellation, given) = constellation_of_named_numbers();
     let gated: GenericSender<PipelineNamespaceRequest> =
         admit_namespace_requests(&record, constellation);
     let (reply, answers) = channel::<PipelineNamespaceId>().expect("a channel");

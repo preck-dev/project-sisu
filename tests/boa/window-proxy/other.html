@@ -24,7 +24,7 @@ if (!document.URL.endsWith("?again")) {
   refused("parent write", () => { parent.variable = 1; });
   refused("parent.document", () => parent.document);
   refused("parent function", () => parent.aFunction());
-  refused("parent global", () => parent.window);
+  console.log("W625 " + (parent.window === parent ? "PASS" : "FAIL") + " frame parent global");
   refused("top", () => top.x);
   refused("parent.location", () => parent.location.href);
 }

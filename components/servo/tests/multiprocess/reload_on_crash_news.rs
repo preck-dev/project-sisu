@@ -22,7 +22,8 @@ use url::Url;
 
 use crate::common::ServoTest;
 use crate::{
-    CONTENT_PROCESS_LIST_VARIABLE, content_processes, kill, spin_for_at_most, wait_for_title,
+    CONTENT_PROCESS_LIST_VARIABLE, FIRST_PAGE_LIMIT, content_processes, kill, spin_for_at_most,
+    wait_for_title,
 };
 
 tests![
@@ -123,7 +124,7 @@ fn crash_and_reload(path: &str, before: &str, after: &str) -> Vec<String> {
         builder.opts(opts)
     });
     // `nextest` ends a test after 20 seconds, without its message.
-    servo_test.set_deadline(Duration::from_secs(16));
+    servo_test.set_deadline(FIRST_PAGE_LIMIT + Duration::from_secs(4));
     let (port, requests) = serve();
     let delegate = Rc::new(Delegate::default());
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())

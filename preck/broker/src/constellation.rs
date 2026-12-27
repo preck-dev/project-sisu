@@ -29,9 +29,14 @@
 //! `ScriptToConstellationMessage` does not compile here until someone has said which of these it
 //! is. The table is section 5.7 of the design note.
 
+use std::collections::HashSet;
+
 use embedder_traits::JavaScriptEvaluationId;
 use http::header;
-use servo_base::id::{BrowsingContextId, PipelineId, TEST_WEBVIEW_ID, WebViewId};
+use net_traits::request::Referrer;
+use servo_base::id::{
+    BrowsingContextId, PipelineId, ScriptEventLoopId, TEST_WEBVIEW_ID, WebViewId,
+};
 use servo_constellation_traits::{
     IFrameLoadInfoWithData, LoadData, LoadOrigin, ScriptToConstellationMessage,
     ServiceWorkerAlgorithm,
@@ -39,7 +44,7 @@ use servo_constellation_traits::{
 use servo_url::{ImmutableOrigin, ServoUrl};
 
 use crate::record::{ProcessRecord, Shown, WRITE_WINDOW};
-use crate::{Refused, canvas};
+use crate::{Refused, canvas, resource};
 
 /// The channel's name in the log.
 pub const CHANNEL: &str = "script-to-constellation";
@@ -53,6 +58,18 @@ pub fn variant_name(message: &ScriptToConstellationMessage) -> &'static str {
     message.into()
 }
 
+/// **Check 62.** The preference is the first process's own, whatever a content process says of
+/// it: no honest page asks for a service worker while it is off (`Navigator.webidl`).
+fn service_workers_are_on(message: &'static str) -> Result<(), Refused> {
+    if servo_config::pref!(dom_serviceworker_enabled) {
+        return Ok(());
+    }
+    Err(Refused::new(
+        message,
+        "service workers are switched off".to_owned(),
+    ))
+}
+
 fn own_pipeline(
     record: &ProcessRecord,
     message: &'static str,
@@ -64,6 +81,26 @@ fn own_pipeline(
     Err(Refused::new(
         message,
         format!("it named {pipeline:?} as its own, and the first process did not put it in it"),
+    ))
+}
+
+/// The event loop that a message names is the one that the process runs. A thread that has no
+/// number (a helper thread) names none.
+fn own_event_loop(
+    record: &ProcessRecord,
+    message: &'static str,
+    named: Option<ScriptEventLoopId>,
+) -> Result<(), Refused> {
+    let Some(named) = named else {
+        return Ok(());
+    };
+    let own = record.event_loop();
+    if own == Some(named) {
+        return Ok(());
+    }
+    Err(Refused::new(
+        message,
+        format!("it named the event loop {named:?}, and it runs {own:?}"),
     ))
 }
 
@@ -202,6 +239,16 @@ fn the_act_is_the_persons(record: &ProcessRecord, message: &mut Message) {
         _ => return,
     };
     load.has_transient_activation &= record.person_activated(WRITE_WINDOW);
+    // **Check 67:** the referrer of a load is one that the sender may give, because it goes with
+    // the load to the process of the new page, which may then name it. A load that the
+    // constellation sent this process for an iframe comes back with the referrer of whoever made
+    // it.
+    if let Some(referrer) = load.referrer.to_url() &&
+        !record.may_give_as_referrer(referrer) &&
+        !record.was_sent_referrer(referrer)
+    {
+        load.referrer = Referrer::NoReferrer;
+    }
 }
 
 /// The pipeline that a load names as its creator, if it names one, is the sender's own; and the
@@ -439,11 +486,123 @@ pub fn check(record: &ProcessRecord, message: &Message) -> Result<(), Refused> {
     Ok(())
 }
 
+/// **Check 64.** A message port router, a broadcast channel router and a new message port are
+/// named by the namespace of the thread that made them and a counter, which a process can write
+/// for any other process's. What a message gives as the sender's own router, or as a port that the
+/// sender has just made, is of a namespace that the constellation gave to the sender.
+fn its_own_port_numbers(
+    record: &ProcessRecord,
+    content: &ScriptToConstellationMessage,
+) -> Result<(), Refused> {
+    use ScriptToConstellationMessage as M;
+    let (router, port) = match content {
+        M::NewMessagePortRouter(router, _) |
+        M::RemoveMessagePortRouter(router) |
+        M::CompleteMessagePortTransfer(router, _) |
+        M::MessagePortTransferResult(router, ..) => (router.namespace_id, None),
+        M::NewMessagePort(router, port) => (router.namespace_id, Some(port.namespace_id)),
+        M::NewBroadcastChannelRouter(router, ..) |
+        M::RemoveBroadcastChannelRouter(router, _) |
+        M::NewBroadcastChannelNameInRouter(router, ..) |
+        M::RemoveBroadcastChannelNameInRouter(router, ..) |
+        M::ScheduleBroadcast(router, _) => (router.namespace_id, None),
+        _ => return Ok(()),
+    };
+    if !record.may_name_as_its_own(router) {
+        return Err(Refused::new(
+            variant_name(content),
+            format!("it named a router of {router:?}, a namespace that it was not given"),
+        ));
+    }
+    if let Some(port) = port &&
+        !record.may_name_as_its_own(port)
+    {
+        return Err(Refused::new(
+            variant_name(content),
+            format!("it made a port of {port:?}, a namespace that it was not given"),
+        ));
+    }
+    Ok(())
+}
+
+/// **Check 65.** A process sends a message port on, asks to take it, entangles or disentangles
+/// it, or passes it on in a message only if it made the port or the constellation handed it the
+/// port, and it has not passed it on since ([`ProcessRecord::holds_port`]). It posts to a port
+/// only if [`ProcessRecord::may_post_to`] says so. Else any process could take another's
+/// port, with the messages that wait for it. So a process cannot make the number of a port
+/// again that it has passed on, nor give one port back in the messages of two ports, which may
+/// go to two processes.
+fn only_ports_that_it_holds(
+    record: &ProcessRecord,
+    content: &ScriptToConstellationMessage,
+) -> Result<(), Refused> {
+    use ScriptToConstellationMessage as M;
+    let mut not_held = None;
+    let mut look = |port| {
+        if !record.holds_port(port) {
+            not_held = Some(port);
+        }
+    };
+    match content {
+        M::NewMessagePort(_, port) | M::MessagePortShipped(port) => look(*port),
+        M::CompleteMessagePortTransfer(_, ports) => ports.iter().copied().for_each(look),
+        M::EntanglePorts(first, second) => [*first, *second].into_iter().for_each(look),
+        // The other port it names need not be its own: the constellation takes it only if the
+        // two are entangled.
+        M::DisentanglePorts(port, _) => look(*port),
+        M::RerouteMessagePort(to, _) => {
+            content.for_each_carried_port(&mut look);
+            if !record.may_post_to(*to) {
+                not_held = Some(*to);
+            }
+        },
+        // Also what `MessagePortTransferResult` gives back. The ports whose transfer it says has
+        // ended are held to the router that was sent their messages ([`its_own_port_numbers`]
+        // and the constellation).
+        _ => content.for_each_carried_port(&mut look),
+    }
+    match not_held {
+        // It does not count towards the end of the process: a way to a process that is not
+        // noted yet would end an honest one.
+        Some(port) => Err(Refused::asked_by_a_page(
+            variant_name(content),
+            format!("it named {port:?}, a port that it neither made nor was handed"),
+        )),
+        None => no_port_given_back_twice(content),
+    }
+}
+
+/// The part of check 65 about one `MessagePortTransferResult`: no two of the messages that it
+/// gives back carry the same port. One message may name a port twice, as its key and as its own
+/// number ([`StructuredSerializedData::for_each_port`]).
+///
+/// [`StructuredSerializedData::for_each_port`]: servo_constellation_traits::StructuredSerializedData::for_each_port
+fn no_port_given_back_twice(content: &ScriptToConstellationMessage) -> Result<(), Refused> {
+    let ScriptToConstellationMessage::MessagePortTransferResult(_, _, failed) = content else {
+        return Ok(());
+    };
+    let mut in_earlier = HashSet::new();
+    for task in failed.values().flat_map(|info| &info.port_message_queue) {
+        let mut in_this = HashSet::new();
+        task.data.for_each_port(&mut |port| {
+            in_this.insert(port);
+        });
+        if let Some(port) = in_this.iter().find(|port| in_earlier.contains(*port)) {
+            return Err(Refused::asked_by_a_page(
+                variant_name(content),
+                format!("it gave {port:?} back in two messages"),
+            ));
+        }
+        in_earlier.extend(in_this);
+    }
+    Ok(())
+}
+
 /// **Checks 13 to 16** for one message of the process that `record` stands for, on the thread of
 /// its gate (the table is section 5.7 of the design note):
 ///
 /// * 13: the pipeline and the web view that the message is sent for are the process's;
-/// * 14: a pipeline or web view that the message gives as the sender's own, is;
+/// * 14: a pipeline, web view or event loop that the message gives as the sender's own, is;
 /// * 15: an address or an origin that it names is of a site that the process holds, and the
 ///   address of a history entry is of an origin that the page was at;
 /// * 16: the final address of a page (`SetFinalUrl`) is one that the page was put at, or that the
@@ -471,7 +630,7 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
                 "it spoke for {pipeline:?} of {webview:?}, a page that the first process did not put in it"
             ),
         )
-        .asked_by_a_page_if(record.has_gone(pipeline)));
+        .asked_by_a_page_if(record.has_gone_from(pipeline, webview)));
     }
 
     // A message that names another page (check 17 is the constellation's) is sent by a page that
@@ -492,11 +651,13 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         ));
     }
 
+    its_own_port_numbers(record, content)?;
+    only_ports_that_it_holds(record, content)?;
+
     match content {
         // Nothing but the sender is in it, or what is in it is the constellation's to check
         // against what it holds (a port, a worker, a router, an evaluation).
         M::ConnectSharedWorker(_) | // check 10, by the constellation (`may_start_worker_of`)
-        M::ServiceWorkerAlgorithm(_) |
         M::CompleteMessagePortTransfer(..) |
         M::MessagePortTransferResult(..) |
         M::NewMessagePort(..) |
@@ -520,9 +681,9 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         M::PostRedirectedToGet |
         M::ResendForm |
         M::TopLevelHeadParsed |
-        M::LogEntry(..) |
-        M::DiscardDocument |
+        M::DiscardDocument { .. } |
         M::DiscardLeftPage |
+        M::LeftScrolledAt(..) |
         M::FireBeforeUnloadInFrames |
         M::PipelineExited |
         M::ReportMemory(_) |
@@ -531,7 +692,9 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         M::TriggerGarbageCollection |
         M::AcquireWakeLock(_) |
         M::ReleaseWakeLock(_) |
-        M::AddTupleToUpgradeInsecureNavigationsSet(_) => Ok(()),
+        M::AddTupleToUpgradeInsecureNavigationsSet(_) |
+        // The sender's own page. The constellation keeps only frames that the page has.
+        M::SetDocumentTreeChildren(_) => Ok(()),
         // Check 33: the size of the canvas, and how many the process may have. What the canvas
         // thread answers is made the process's own by `rule`.
         M::CreateCanvasPaintThread(size, _) => {
@@ -556,6 +719,14 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         M::IFrameSizes(_) |
         M::ForwardKeyboardScroll(..) |
         M::DiscardTopLevelBrowsingContext => Ok(()),
+
+        // A log line or the report of a panic: the constellation takes a panic's event loop for
+        // the one that has crashed.
+        M::LogEntry(named, ..) => own_event_loop(record, "LogEntry", *named),
+
+        // Check 62: no service worker is registered or started while they are switched off.
+        // Every one of these algorithms would start the manager of the origin's workers.
+        M::ServiceWorkerAlgorithm(_) => service_workers_are_on("ServiceWorkerAlgorithm"),
 
         // The sender's own pipeline.
         M::ServiceWorkerStateUpdateDone(_, named) => {
@@ -632,8 +803,12 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
                 ),
             ))
         },
-        M::PushHistoryState(_, url, _) => history_address(record, "PushHistoryState", pipeline, url),
-        M::ReplaceHistoryState(_, url) => {
+        M::PushHistoryState(state, url, _) => {
+            resource::history_state_that_is_free(record, "PushHistoryState", state)?;
+            history_address(record, "PushHistoryState", pipeline, url)
+        },
+        M::ReplaceHistoryState(state, url) => {
+            resource::history_state_that_is_free(record, "ReplaceHistoryState", state)?;
             history_address(record, "ReplaceHistoryState", pipeline, url)
         },
         M::BroadcastStorageEvent(_, url, ..) => {
@@ -775,8 +950,9 @@ pub fn named(message: &ScriptToConstellationMessage) -> Vec<Named> {
         M::PostRedirectedToGet |
         M::ResendForm |
         M::LogEntry(..) |
-        M::DiscardDocument |
+        M::DiscardDocument { .. } |
         M::DiscardLeftPage |
+        M::LeftScrolledAt(..) |
         M::FireBeforeUnloadInFrames |
         M::PipelineExited |
         M::ForwardDOMMessage(..) |
@@ -789,7 +965,8 @@ pub fn named(message: &ScriptToConstellationMessage) -> Vec<Named> {
         M::AcquireWakeLock(_) |
         M::ReleaseWakeLock(_) |
         M::AddTupleToUpgradeInsecureNavigationsSet(_) |
-        M::SetDocumentOriginDetails(..) => Vec::new(),
+        M::SetDocumentOriginDetails(..) |
+        M::SetDocumentTreeChildren(_) => Vec::new(),
         #[cfg(feature = "webgpu")]
         M::RequestAdapter(..) | M::GetWebGPUChan(_) => Vec::new(),
     }
@@ -914,6 +1091,10 @@ pub fn rule_named(
     pages: &impl Pages,
     mut message: Message,
 ) -> Option<Message> {
+    // The message passed the gate before the process was found to break the rules (#1334).
+    if record.broke_the_rules() {
+        return None;
+    }
     let sender = message.1;
     let known = pages.knows_page(sender);
     let judged_as = if known {
@@ -1074,8 +1255,9 @@ pub fn worker_may_send(message: &ScriptToConstellationMessage) -> bool {
         M::SetFinalUrl(_) |
         M::PostRedirectedToGet |
         M::ResendForm |
-        M::DiscardDocument |
+        M::DiscardDocument { .. } |
         M::DiscardLeftPage |
+        M::LeftScrolledAt(..) |
         M::FireBeforeUnloadInFrames |
         M::PipelineExited |
         M::ForwardDOMMessage(..) |
@@ -1089,6 +1271,7 @@ pub fn worker_may_send(message: &ScriptToConstellationMessage) -> bool {
         M::ReleaseWakeLock(_) |
         M::AddTupleToUpgradeInsecureNavigationsSet(_) |
         M::SetDocumentOriginDetails(..) |
+        M::SetDocumentTreeChildren(_) |
         M::FocusAncestorBrowsingContextsForFocusingSteps(..) |
         M::FocusRemoteBrowsingContext(..) |
         M::GetTopForBrowsingContext(..) |
@@ -1118,7 +1301,7 @@ pub fn worker_rule(record: &std::sync::Arc<ProcessRecord>, message: Message) -> 
     if worker_may_send(&message.2) {
         // A shared worker goes on to speak for the page that made it after that page has gone.
         // It is refused, and that is not the manager's fault (check 50).
-        let breaks_a_rule = !record.has_gone(message.1);
+        let breaks_a_rule = !record.has_gone_from(message.1, message.0);
         return rule_as(record, message, breaks_a_rule);
     }
     record.refuse(
@@ -1192,14 +1375,16 @@ fn rule_as(
                 answer_refusal(message.2);
                 return None;
             }
-            // The worker goes on to speak for the page after it has closed (check 50). With
-            // service workers off, no honest engine registers one.
-            if servo_config::pref!(dom_serviceworker_enabled) &&
-                let M::ServiceWorkerAlgorithm(ServiceWorkerAlgorithm::StartRegister(_)) =
-                    &message.2
+            // The worker goes on to speak for the page after it has closed (check 50).
+            if let M::ServiceWorkerAlgorithm(ServiceWorkerAlgorithm::StartRegister(_)) = &message.2
             {
                 record.note_service_worker_registration(message.1, message.0);
             }
+            // A port that the message carries is the receiver's from now on (check 65). Here, not
+            // when it is delivered: it may wait in the constellation for long.
+            message
+                .2
+                .for_each_carried_port(&mut |port| record.pass_port_on(port));
             the_act_is_the_persons(record, &mut message);
             // The page is at the address of its history entry from now on.
             if let (_, pipeline, M::PushHistoryState(_, url, _) | M::ReplaceHistoryState(_, url)) =
@@ -1216,13 +1401,16 @@ fn rule_as(
                     // Noted here, in the order of the process's messages: the frame's script may
                     // change its history before the constellation has heard of the frame. An
                     // answer to the constellation's question has no load of its own.
+                    // The page around the frame has its flags from the constellation: the
+                    // frame has no fewer, whatever the process states.
                     if load.info.frame_request.is_none() {
                         record.note_blank_page(
                             load.info.new_pipeline_id,
                             load.info.parent_pipeline_id,
                             &load.load_data,
                             load.load_data.creation_sandboxing_flag_set |
-                                load.info.target_snapshot_params.sandboxing_flags,
+                                load.info.target_snapshot_params.sandboxing_flags |
+                                record.sandboxing_of(load.info.parent_pipeline_id),
                         );
                     }
                 },

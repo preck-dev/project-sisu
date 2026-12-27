@@ -20,7 +20,12 @@ name = "preck_blocker"
 path = "src/lib.rs"
 
 [features]
-default = []
+# The JavaScript engine under the part that needs one (`engine`): exactly one of the two, as for
+# `preck-shell`, which leaves these defaults out and names its own. Without `engine` both add
+# nothing, so the default costs a build of the matching library nothing.
+default = ["spidermonkey"]
+spidermonkey = ["servo?/spidermonkey", "servo?/js_jit"]
+boa = ["servo?/boa"]
 
 # The part that joins the blocker to the engine's request path (`src/hook.rs`): it turns what the
 # engine tells the window about a request into a question, and the answer into a cancel. Off by
@@ -44,7 +49,6 @@ servo = { workspace = true, optional = true, features = [
     "default_web_features",
     "gamepad",
     "geolocation",
-    "js_jit",
     "multiprocess",
     "testbinding",
 ] }

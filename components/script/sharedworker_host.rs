@@ -121,7 +121,9 @@ impl SharedWorkerThreadControl {
         }
         // Step 8. Suspending workers: Start monitoring worker global scope, such that whenever worker global scope's closing flag is false and it is suspendable, the user agent suspends execution of script in worker global scope until such time as either the closing flag switches to true or worker global scope stops being suspendable.
         execution.suspended = suspended;
-        Self::wake_contexts(&execution, suspended);
+        // On Boa an interrupt ends the script instead of asking whether to wait, so there a script that runs goes on
+        // to its end, and the worker waits before its next task.
+        Self::wake_contexts(&execution, suspended && cfg!(feature = "spidermonkey"));
         self.resumed.notify_all();
     }
 
@@ -265,7 +267,8 @@ impl SharedWorkerThread {
         let thread_control = control.clone();
         let thread_sender = sender.clone();
         let join_handle = thread::Builder::new()
-            .name(format!("SWW:{}", start.creation.url.debug_compact()))
+            // The name goes into the message of a panic and to the system: no address of a page.
+            .name("SWW:shared".to_owned())
             .stack_size(SCRIPT_STACK_SIZE)
             .spawn(move || {
                 // First, before the thread has a heap (issue #1449).
@@ -276,6 +279,15 @@ impl SharedWorkerThread {
                     events,
                     control: thread_control.clone(),
                 };
+                // Boa: the runtime and every root of the worker's global are in the function
+                // below, so the heap is freed when it is left, also by a panic, and before
+                // `_finished` says that the thread has ended.
+                // SAFETY: declared before all that holds a handle to the thread's heap, and
+                // nothing that stays on the thread after its body holds one.
+                #[cfg(not(feature = "spidermonkey"))]
+                #[expect(unsafe_code)]
+                let _shut_down_heap =
+                    unsafe { crate::dom::workerglobalscope::ShutDownWorkerHeapOnDrop::new() };
                 SharedWorkerGlobalScope::run_shared_worker_scope(
                     start,
                     thread_sender,

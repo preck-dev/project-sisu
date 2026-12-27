@@ -164,6 +164,82 @@ fn assert_draws(script: &str) {
     );
 }
 
+/// A page is told nothing of the graphics driver: `VENDOR`, `RENDERER` and `VERSION` are fixed,
+/// and `WEBGL_debug_renderer_info` gives a coarse name (issue #1735). The tests draw in software,
+/// which has one name.
+#[test]
+fn test_a_page_is_not_told_the_graphics_driver() {
+    assert_draws(
+        r#"
+  const software = navigator.platform.startsWith("Linux") || navigator.platform.startsWith("Win");
+  for (const [type, version] of [["webgl", "WebGL 1.0"], ["webgl2", "WebGL 2.0"]]) {
+    const context = document.createElement("canvas").getContext(type);
+    const check = (what, name, expected) => {
+      const got = context.getParameter(name);
+      if (got !== expected) wrong.push(`${type} ${what}: ${got}, not ${expected}`);
+    };
+    check("VENDOR", context.VENDOR, "Mozilla/Servo");
+    check("RENDERER", context.RENDERER, "Mozilla/Servo");
+    check("VERSION", context.VERSION, version);
+    const names = context.getExtension("WEBGL_debug_renderer_info");
+    if (software) {
+      check("UNMASKED_VENDOR_WEBGL", names.UNMASKED_VENDOR_WEBGL, "Software");
+      check("UNMASKED_RENDERER_WEBGL", names.UNMASKED_RENDERER_WEBGL, "Software Renderer");
+    }
+    if (context.getError() !== context.NO_ERROR) wrong.push(`${type}: a GL error`);
+  }
+"#,
+    );
+}
+
+/// A page is told our own words for a link that fails, and nothing of the driver's log (issue
+/// #1757). The logs of shaders are the translator's.
+#[test]
+fn test_a_page_is_not_told_the_link_log_of_the_driver() {
+    assert_draws(
+        r##"
+  for (const type of ["webgl", "webgl2"]) {
+    const context = document.createElement("canvas").getContext(type);
+    const shader = (kind, source) => {
+      const made = context.createShader(kind);
+      context.shaderSource(made, source);
+      context.compileShader(made);
+      return made;
+    };
+    const check = (what, program, expected) => {
+      const got = context.getProgramInfoLog(program);
+      if (got !== expected) wrong.push(`${type} ${what}: ${JSON.stringify(got)}`);
+    };
+    const linked = (what, vertex, fragment, expected) => {
+      const program = context.createProgram();
+      context.attachShader(program, shader(context.VERTEX_SHADER, vertex));
+      context.attachShader(program, shader(context.FRAGMENT_SHADER, fragment));
+      check(`${what}, before the link`, program, "");
+      context.linkProgram(program);
+      const ok = context.getProgramParameter(program, context.LINK_STATUS);
+      if (ok !== (expected === "")) wrong.push(`${type} ${what}: linked is ${ok}`);
+      check(what, program, expected);
+      context.validateProgram(program);
+      check(`${what}, validated`, program, expected);
+    };
+    const vertex = "varying highp vec2 v; void main() { v = vec2(0.0); gl_Position = vec4(v, 0.0, 1.0); }";
+    linked("a program that links", vertex,
+      "varying highp vec2 v; void main() { gl_FragColor = vec4(v, 0.0, 1.0); }", "");
+    // Each shader is valid alone, so only the driver refuses the two together.
+    linked("varyings that differ", vertex,
+      "varying highp vec3 v; void main() { gl_FragColor = vec4(v, 1.0); }",
+      "The program could not be linked");
+    linked("a shader that does not compile", vertex, "void main() { nothing; }",
+      "One or more shaders failed to compile");
+
+    const log = context.getShaderInfoLog(shader(context.FRAGMENT_SHADER, "void main() { nothing; }"));
+    if (!log.startsWith("ERROR: 0:1:")) wrong.push(`${type} the log of a shader: ${log}`);
+    if (context.getError() !== context.NO_ERROR) wrong.push(`${type}: a GL error`);
+  }
+"##,
+    );
+}
+
 /// `bindBufferBase` and `bindBufferRange` give the errors of the specification.
 #[test]
 fn test_indexed_buffers_are_bound_as_the_specification_says() {
@@ -315,6 +391,122 @@ fn test_a_draw_reads_only_vertices_that_are_in_the_buffer() {
     );
 }
 
+/// A draw that transform feedback has no room for gives `INVALID_OPERATION`, and draws and
+/// writes nothing. Also with the object that is bound when the page has bound none.
+#[test]
+fn test_a_draw_writes_only_what_fits_into_the_buffers_of_transform_feedback() {
+    assert_draws(
+        r#"
+  const p = program("layout(location = 0) in vec2 p; out vec2 o;" +
+    "void main() { o = p; gl_Position = vec4(p, 0.0, 1.0); }", white);
+  gl.transformFeedbackVaryings(p, ["o"], gl.INTERLEAVED_ATTRIBS);
+  gl.linkProgram(p);
+  gl.useProgram(p);
+  buffer(gl.ARRAY_BUFFER, corners);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  buffer(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2]));
+  const target = gl.TRANSFORM_FEEDBACK_BUFFER;
+  const written = gl.createBuffer();
+  gl.bindBufferBase(target, 0, written);
+  const room = vertices => gl.bufferData(target, vertices * 8, gl.STATIC_DRAW);
+  const begin = () => expect("begin", gl.NO_ERROR, () => gl.beginTransformFeedback(gl.TRIANGLES));
+  const end = () => expect("end", gl.NO_ERROR, () => gl.endTransformFeedback());
+  const arrays = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const instanced = () => gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, 2);
+  const holds = (what, numbers) => {
+    const got = new Float32Array(numbers.length);
+    gl.getBufferSubData(target, 0, got);
+    if (got.join() != numbers.join()) wrong.push(`${what}: ${got.join()}`);
+  };
+
+  room(2);
+  begin();
+  draws("two of three vertices fit", false, arrays);
+  draws("instanced", false, instanced);
+  end();
+  holds("nothing is written", [0, 0, 0, 0]);
+
+  room(3);
+  begin();
+  draws("the control", true, arrays);
+  draws("it is full", false, arrays);
+  draws("drawElements", false, elements(3));
+  draws("drawElementsInstanced", false,
+    () => gl.drawElementsInstanced(gl.TRIANGLES, 3, gl.UNSIGNED_SHORT, 0, 1));
+  draws("drawRangeElements", false,
+    () => gl.drawRangeElements(gl.TRIANGLES, 0, 2, 3, gl.UNSIGNED_SHORT, 0));
+  expect("other primitives", gl.INVALID_OPERATION, () => gl.drawArrays(gl.POINTS, 0, 1));
+  expect("pause", gl.NO_ERROR, () => gl.pauseTransformFeedback());
+  draws("paused, drawElements", true, elements(3));
+  draws("paused, drawArrays", true, arrays);
+  expect("resume", gl.NO_ERROR, () => gl.resumeTransformFeedback());
+  draws("resumed, it is still full", false, arrays);
+  end();
+  holds("the control has written", [-1, -1, 3, -1, -1, 3]);
+
+  room(6);
+  const other = gl.createTransformFeedback();
+  gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, other);
+  gl.deleteTransformFeedback(gl.createTransformFeedback());
+  if (gl.getParameter(gl.TRANSFORM_FEEDBACK_BINDING) != other)
+    wrong.push("another object than the bound one is deleted");
+  gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+  if (gl.getParameter(gl.TRANSFORM_FEEDBACK_BINDING) !== null) wrong.push("the default is null");
+  begin();
+  draws("twice", true, instanced);
+  draws("a third time", false, arrays);
+  expect("another program", gl.INVALID_OPERATION, () => gl.useProgram(null));
+  if (gl.getParameter(gl.CURRENT_PROGRAM) != p) wrong.push("the program stays");
+  end();
+
+  // One buffer at two bindings of an object. The bindings of another object do not count.
+  const second = gl.createBuffer();
+  gl.bindBufferBase(target, 1, written);
+  expect("twice the same buffer", gl.INVALID_OPERATION,
+    () => gl.beginTransformFeedback(gl.TRIANGLES));
+  gl.bindBufferRange(target, 1, second, 0, 8);
+  begin();
+  end();
+  gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, other);
+  gl.bindBufferBase(target, 1, written);
+  gl.bindBufferBase(target, 0, second);
+  begin();
+  end();
+  gl.bindBufferBase(target, 1, second);
+  expect("twice in the other object", gl.INVALID_OPERATION,
+    () => gl.beginTransformFeedback(gl.TRIANGLES));
+  gl.deleteBuffer(second);
+  gl.bindBufferBase(target, 0, written);
+  begin();
+  end();
+
+  // Another program while it is paused: it is not resumed, but it can be ended.
+  const q = program("void main() { gl_Position = vec4(0.0); }", white);
+  gl.useProgram(p);
+  const pause = () => expect("pause", gl.NO_ERROR, () => gl.pauseTransformFeedback());
+  const use = (what, program) => expect(what, gl.NO_ERROR, () => gl.useProgram(program));
+  begin();
+  pause();
+  use("another program while it is paused", q);
+  expect("resume with it", gl.INVALID_OPERATION, () => gl.resumeTransformFeedback());
+  use("the first program again", p);
+  if (gl.getParameter(gl.CURRENT_PROGRAM) != p) wrong.push("the first program is not back");
+  expect("resume with the first", gl.NO_ERROR, () => gl.resumeTransformFeedback());
+  draws("resumed with the first", true, instanced);
+  draws("resumed, it is full", false, arrays);
+  pause();
+  use("another program again", q);
+  end();
+  use("the first program after the end", p);
+  begin();
+  draws("begun again", true, instanced);
+  draws("begun again, it is full", false, arrays);
+  end();
+"#,
+    );
+}
+
 /// A draw whose attributes have another base type than the program gives `INVALID_OPERATION` and
 /// draws nothing, also if only the second column of a matrix has it.
 #[test]
@@ -391,25 +583,20 @@ fn test_shaders_of_both_languages_are_drawn() {
     );
 }
 
-/// The page is told so, and goes on. How fast the computer is, is not known here, so the shaders
-/// get longer until one is refused.
+/// The page is told so, and goes on.
 #[test]
-fn test_a_shader_that_takes_too_long_to_translate_is_refused() {
+fn test_a_shader_that_takes_too_much_work_to_translate_is_refused() {
     assert_draws(
         r##"
-  let log = "";
-  for (const count of [2500, 3500, 5000, 7000, 10000, 14000, 19000]) {
-    let body = "";
-    for (let i = 0; i < count; i++) body += `float x${i}, y${i}; `;
-    const shader = gl.createShader(gl.VERTEX_SHADER);
-    gl.shaderSource(shader, `void main() { ${body} gl_Position = vec4(1.0); }`);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      log = gl.getShaderInfoLog(shader);
-      break;
-    }
-  }
-  if (log != "ERROR: this shader takes too long to translate") wrong.push(`the log: ${log}`);
+  let inputs = "";
+  for (let i = 0; i < 9000; i++) inputs += `in highp float v${i}; `;
+  const shader = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(shader, `#version 300 es\n${inputs} out highp vec4 color; void main() {
+    highp float sum = 0.0; ${"sum += v8999; ".repeat(9000)} color = vec4(sum); }`);
+  gl.compileShader(shader);
+  if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) wrong.push("it is not refused");
+  const log = gl.getShaderInfoLog(shader).trim();
+  if (log != "ERROR: this shader takes too much work to translate") wrong.push(`the log: ${log}`);
 
   buffer(gl.ARRAY_BUFFER, corners);
   gl.enableVertexAttribArray(0);

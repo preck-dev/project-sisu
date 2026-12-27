@@ -21,7 +21,7 @@
 //!  thread of the first process --send--> [ the first process's sender ]
 //!        (never waits for the process)          |  read at once by the process's own router
 //!                                               v
-//!                       [ queue of MOST_UNSENT_BYTES, never waited for ]
+//!     [ queue: MOST_UNSENT_BYTES and MOST_LARGE_UNSENT_BYTES, never waited for ]
 //!                                               |  the process's own writer thread
 //!                                               v
 //!                          [ the sender that the content process wrote ]
@@ -30,13 +30,16 @@
 //! * **What waits is one thread for each process**, the writer: a process that does not read
 //!   stops its own answers and nobody else's.
 //! * **What is queued is bounded in bytes** ([`MOST_UNSENT_BYTES`], with what each answer costs
-//!   besides its size). An answer that does not fit is dropped **and the sender it was for is
-//!   closed**: the answers that were queued before it are written, and then the process sees the
-//!   channel close. A stream of answers has no piece missing in the middle. A process that has
-//!   not read what waits for it cannot use up the first process's memory. **A write that fails
-//!   closes its sender too**: on Windows a large answer that the process does not take in time is
-//!   given up (`preck_process::LARGE_SEND_LIMIT`), and nothing is written after it. Each copy of a
-//!   sender that the process sends is a stream of its own.
+//!   besides its size). An answer that does not fit there waits under a second bound,
+//!   [`MOST_LARGE_UNSENT_BYTES`] (issue #1617). An answer that fits under neither is dropped
+//!   **and the sender it was for is closed**: the answers that were queued before it are written,
+//!   and then the process sees the channel close. A stream of answers has no piece missing in the
+//!   middle. A fetch is also **ended in a network error** ([`EndOfStream`]), because a content
+//!   process has one sender for all its fetches and does not see it close. A process that has not
+//!   read what waits for it cannot use up the first process's memory. **A write that fails closes
+//!   its sender too**, after the same error: on Windows a large answer that the process does not
+//!   take in time is given up (`preck_process::LARGE_SEND_LIMIT`), and nothing else of its stream
+//!   is written. Each copy of a sender that the process sends is a stream of its own.
 //! * **What the first process holds for the process is bounded.** A sender that the process
 //!   writes costs the first process three descriptors (the sender that the process wrote, the one
 //!   that the first process's threads answer into, and the end that the process's router reads),
@@ -50,13 +53,24 @@
 //!   message to its end (every descriptor in it is taken out), and then refuses it
 //!   ([`ChannelAnswers::refuse_whole`]); a message that is owed an answer (a fetch) is answered
 //!   with the refusal, through the queue, never by the gate's own thread.
+//! * **An IndexedDB request is never left without an answer** (#1628). A page may have any number
+//!   of them under way: from three quarters of the gate's bound a request is answered with an
+//!   error (`QuotaExceededError`), and the rest of the gate is for commits, aborts and the like.
+//!   That rest is no guarantee: a refused request keeps its place until its error is written,
+//!   so a burst of them can fill it for a moment, and a commit or abort that comes then is
+//!   turned away, with the same error.
+//! * **An answer owed for a message turned away keeps only the sender and what is written into
+//!   it** ([`crate::Owed`], #1731), is counted in the queue's bytes with the answer's size, and
+//!   its descriptor is taken from the budget ([`DescriptorBudget`]). A gate owes only so many,
+//!   and with no descriptor left only the one in hand; it reads no further until the process
+//!   takes them.
 //!
 //! Windows: a send into a pipe whose buffer is full waits as one into a socket does, and the gates
 //! read and replace in the same way (since #510). The handles of a message that no gate has read
 //! yet are in the first process there; the `ipc-channel` fork bounds them
 //! (`MOST_IN_TRANSIT_FOR_A_CHILD`).
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -64,8 +78,9 @@ use std::thread;
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, unbounded};
 use ipc_channel::router::RouterProxy;
+use net_traits::{FetchResponseMsg, NetworkError, ResourceFetchTiming, ResourceTimingType};
 use servo_base::generic_channel::{
-    AnswerJob, AnswerOutbox, AnswerPlace, AnswerScope, AnswerScopeGuard, LaterScope,
+    AnswerJob, AnswerOutbox, AnswerPlace, AnswerScope, AnswerScopeGuard, EndOfStream, LaterScope,
     read_answers_through,
 };
 use servo_url::Host;
@@ -92,6 +107,14 @@ pub const MOST_ANSWER_CHANNELS: usize = 1024;
 /// 64 KiB, are written without a drop.
 pub const MOST_UNSENT_BYTES: usize = 32 * 1024 * 1024;
 
+/// How much may wait **besides** [`MOST_UNSENT_BYTES`] in answers that do not fit there (issue
+/// #1617). A `data:` address of 100 MiB is answered with two messages of that size, the response
+/// (which names the address) and the body, and the second is made while the first is still being
+/// written. An answer that comes to an empty queue is taken whatever its size. A process that does
+/// not read makes the first process keep 32 MiB, and 256 MiB or one larger answer, and the ends of
+/// the streams that were cut.
+pub const MOST_LARGE_UNSENT_BYTES: usize = 256 * 1024 * 1024;
+
 /// The same bound for the messages of message ports, which are counted apart: all that was kept
 /// for a port ([`MOST_WAITING_PORT_BYTES`]) is handed over at once, with what is sent behind it,
 /// and none of that may be dropped, nor make another answer be dropped.
@@ -109,6 +132,9 @@ pub struct AnswerBounds {
     pub per_channel: usize,
     /// How many bytes of answers wait for the process to read the ones before them.
     pub unsent_bytes: usize,
+    /// How many bytes more wait in answers that do not fit in `unsent_bytes`. With 0, only an
+    /// answer that comes to an empty queue may be over `unsent_bytes`.
+    pub large_unsent_bytes: usize,
 }
 
 impl AnswerBounds {
@@ -127,6 +153,7 @@ impl AnswerBounds {
             channels,
             per_channel: (channels * 3 / 4).max(1),
             unsent_bytes: MOST_UNSENT_BYTES,
+            large_unsent_bytes: MOST_LARGE_UNSENT_BYTES,
         }
     }
 }
@@ -152,6 +179,10 @@ struct Counters {
     unsent: AtomicUsize,
     /// Bytes of answers in the queue or being written.
     unsent_bytes: AtomicUsize,
+    /// The part of those bytes that is under the queue's bound.
+    bounded_bytes: AtomicUsize,
+    /// The part that is under the bound of the large answers.
+    large_bytes: AtomicUsize,
     /// The same of the messages of message ports.
     unsent_port_bytes: AtomicUsize,
     /// The first site that the process was given: what it leaves behind when it is closed is
@@ -195,6 +226,7 @@ impl Drop for Open {
 struct Charge {
     counters: Arc<Counters>,
     bytes: usize,
+    part: Part,
     port_messages: bool,
     /// The shared memory of port messages, which was in the budget while they waited for their
     /// port and stays there until they are written.
@@ -207,10 +239,32 @@ impl Drop for Charge {
         self.counters
             .waiting_bytes(self.port_messages)
             .fetch_sub(self.bytes, Ordering::Relaxed);
+        if let Some(part) = self.counters.part(self.part) {
+            part.fetch_sub(self.bytes, Ordering::Relaxed);
+        }
     }
 }
 
+/// Which bound an answer waits under.
+#[derive(Clone, Copy)]
+enum Part {
+    /// The queue's bound.
+    Bounded,
+    /// The bound of the large answers.
+    Large,
+    /// Neither: port messages, and the end of a stream that was cut.
+    Neither,
+}
+
 impl Counters {
+    fn part(&self, part: Part) -> Option<&AtomicUsize> {
+        match part {
+            Part::Bounded => Some(&self.bounded_bytes),
+            Part::Large => Some(&self.large_bytes),
+            Part::Neither => None,
+        }
+    }
+
     /// The count that an answer's bytes are in.
     fn waiting_bytes(&self, port_messages: bool) -> &AtomicUsize {
         if port_messages {
@@ -233,6 +287,8 @@ struct Outbox {
     what: &'static str,
     log: bool,
     unsent_bytes_bound: usize,
+    /// 0 for a port.
+    large_bytes_bound: usize,
     /// Where the shared memory of queued port messages is counted; `None` for a queue that never
     /// has any.
     budget: Option<Arc<DescriptorBudget>>,
@@ -248,6 +304,7 @@ impl Outbox {
         what: &'static str,
         log: bool,
         unsent_bytes_bound: usize,
+        large_bytes_bound: usize,
         budget: Option<Arc<DescriptorBudget>>,
     ) -> Arc<Outbox> {
         let (queue, writer) = unbounded();
@@ -257,6 +314,7 @@ impl Outbox {
             what,
             log,
             unsent_bytes_bound,
+            large_bytes_bound,
             budget,
             queue: Mutex::new(Some(queue)),
             writer: Mutex::new(Some(writer)),
@@ -272,6 +330,15 @@ impl AnswerOutbox for Outbox {
     fn submit_port_messages(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool {
         self.enqueue(job, bytes, Some(regions))
     }
+
+    fn submit_end(&self, job: AnswerJob, bytes: usize) -> bool {
+        // The writer is there: an end comes after an answer that was not queued.
+        let queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(queue) = queue.as_ref() else {
+            return false;
+        };
+        self.push(queue, job, bytes, Part::Neither, false, None)
+    }
 }
 
 impl Outbox {
@@ -286,8 +353,13 @@ impl Outbox {
             .take()
         {
             let spawned = thread::Builder::new()
-                .name(format!("Gate:{}:{}", self.what, self.label))
+                .name(format!("Gate:{}", self.what))
                 .spawn(move || {
+                    // On Windows a `send` of the first process to a child otherwise returns
+                    // before the message is written. This thread serves one child only, and
+                    // ends its stream when a write fails, so it waits for each write.
+                    #[cfg(windows)]
+                    ipc_channel::platform::broker::let_sends_of_this_thread_wait();
                     // Ends when the queue has no sender any more: the process is gone and the
                     // first process has dropped every sender that it answers into.
                     while let Ok(job) = receiver.recv() {
@@ -308,24 +380,36 @@ impl Outbox {
         let Some(queue) = queue.as_ref() else {
             return false;
         };
-        // An answer that comes to an empty queue is taken whatever its size: a process that has
-        // read all it was sent must be able to receive one answer, large as it is (the first
-        // process made it, and holds it already). What is bounded is what waits behind it.
+        // An answer that fits under the queue's bound waits there, and one that does not, under
+        // the bound of the large answers. An answer that comes to an empty queue is taken whatever
+        // its size: a process that has read all it was sent must be able to receive one answer,
+        // large as it is (the first process made it, and holds it already). A port has the queue's
+        // bound only, and port messages are counted apart, under their own bound.
+        //
+        // Room is taken only under the lock of the queue, so none is taken between the look and
+        // the count. The writer only gives room back.
         let port_messages = port_regions.is_some();
         let waiting = self.counters.waiting_bytes(port_messages);
-        let bound = if port_messages {
-            MOST_UNSENT_PORT_BYTES
-        } else {
-            self.unsent_bytes_bound
-        };
         let held = waiting.load(Ordering::Relaxed);
-        if held != 0 && held.saturating_add(bytes) > bound {
+        let fits = |counter: &AtomicUsize, bound: usize| {
+            counter.load(Ordering::Relaxed).saturating_add(bytes) <= bound
+        };
+        let part = if port_messages {
+            (held == 0 || fits(waiting, MOST_UNSENT_PORT_BYTES)).then_some(Part::Neither)
+        } else if self.large_bytes_bound == 0 {
+            (held == 0 || fits(waiting, self.unsent_bytes_bound)).then_some(Part::Bounded)
+        } else if fits(&self.counters.bounded_bytes, self.unsent_bytes_bound) {
+            Some(Part::Bounded)
+        } else {
+            (held == 0 || fits(&self.counters.large_bytes, self.large_bytes_bound))
+                .then_some(Part::Large)
+        };
+        let Some(part) = part else {
             self.note_dropped(format_args!(
-                "it has not read the {held} bytes that wait for it, and {bytes} more do not fit \
-                 in {bound}"
+                "it has not read the {held} bytes that wait for it, and {bytes} more do not fit"
             ));
             return false;
-        }
+        };
         let descriptors = match (port_regions, &self.budget) {
             (Some(regions @ 1..), Some(budget)) => {
                 let left = self
@@ -343,11 +427,30 @@ impl Outbox {
             },
             _ => None,
         };
+        self.push(queue, job, bytes, part, port_messages, descriptors)
+    }
+
+    /// Put `job` into the queue, which has been found to have room for it.
+    fn push(
+        &self,
+        queue: &Sender<AnswerJob>,
+        job: AnswerJob,
+        bytes: usize,
+        part: Part,
+        port_messages: bool,
+        descriptors: Option<HeldDescriptors>,
+    ) -> bool {
+        if let Some(counter) = self.counters.part(part) {
+            counter.fetch_add(bytes, Ordering::Relaxed);
+        }
         self.counters.unsent.fetch_add(1, Ordering::Relaxed);
-        waiting.fetch_add(bytes, Ordering::Relaxed);
+        self.counters
+            .waiting_bytes(port_messages)
+            .fetch_add(bytes, Ordering::Relaxed);
         let charge = Charge {
             counters: Arc::clone(&self.counters),
             bytes,
+            part,
             port_messages,
             _descriptors: descriptors,
         };
@@ -411,6 +514,7 @@ impl Answers {
             "answers",
             log,
             bounds.unsent_bytes,
+            bounds.large_unsent_bytes,
             Some(Arc::clone(&budget)),
         );
         Answers {
@@ -566,7 +670,7 @@ impl Drop for Answers {
             return;
         };
         if let Err(error) = thread::Builder::new()
-            .name(format!("Gate:end:{}", self.outbox.label))
+            .name("Gate:end:answers".to_owned())
             .spawn(move || drop(router))
         {
             eprintln!(
@@ -598,6 +702,15 @@ impl ChannelAnswers {
         read_answers_through(&scope)
     }
 
+    /// Whether the senders that the first process answers into for this gate, the one of the
+    /// message in hand with them, leave less than a quarter of [`AnswerBounds::per_channel`] free.
+    /// A rule then answers a request with an error, so that the messages that end what the
+    /// requests belong to (a commit, an abort) still find room.
+    pub(crate) fn nearly_full(&self) -> bool {
+        let most = self.0.answers.bounds.per_channel;
+        self.0.count.load(Ordering::Relaxed) > most - most / 4
+    }
+
     /// The process's answers, for what a rule answers (a refusal).
     pub fn answers(&self) -> &Arc<Answers> {
         &self.0.answers
@@ -617,15 +730,12 @@ impl ChannelAnswers {
         record: &crate::record::ProcessRecord,
         message: &'static str,
         why: &str,
-        answer: Option<AnswerJob>,
+        answer: Option<(AnswerJob, usize)>,
     ) {
-        if let Some(answer) = answer {
-            // The answer is small; if the queue is full the process is not reading, and gets
-            // nothing: its channel closes when the message is dropped.
-            let _ = self
-                .0
-                .answers
-                .submit(answer, servo_base::generic_channel::ANSWER_OVERHEAD);
+        if let Some((answer, bytes)) = answer {
+            // If the queue is full the process is not reading, and gets nothing: its channel
+            // closes when the job is dropped.
+            let _ = self.0.answers.submit(answer, bytes);
         }
         record.refuse_asked(self.0.channel, message, why.to_owned());
     }
@@ -689,6 +799,28 @@ impl AnswerScope for ChannelScope {
         Ok(router.get_or_init(|| new))
     }
 
+    fn end_of_stream(&self, answers: TypeId) -> Option<Box<dyn Any>> {
+        if answers != TypeId::of::<FetchResponseMsg>() {
+            return None;
+        }
+        Some(Box::new(EndOfStream::<FetchResponseMsg> {
+            messages: |lost| {
+                let id = lost.request_id();
+                (
+                    FetchResponseMsg::ProcessResponse(id, Err(NetworkError::ConnectionFailure)),
+                    FetchResponseMsg::ProcessResponseEOF(
+                        id,
+                        // With this error a `fetch` whose response the page has does not take
+                        // what arrived for the whole body.
+                        Err(NetworkError::BrokenOff),
+                        ResourceFetchTiming::new(ResourceTimingType::Error),
+                    ),
+                )
+            },
+            is_response: |message| matches!(message, FetchResponseMsg::ProcessResponse(..)),
+        }))
+    }
+
     fn later(&self) -> LaterScope {
         let answers = Arc::downgrade(&self.answers);
         let (channel, count) = (self.channel, Arc::clone(&self.count));
@@ -747,6 +879,7 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
                 port,
                 answers.log,
                 answers.bounds.unsent_bytes,
+                0,
                 None,
             ),
             sender,

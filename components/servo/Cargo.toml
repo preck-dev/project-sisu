@@ -160,6 +160,7 @@ env_logger = { workspace = true }
 euclid = { workspace = true }
 fonts = { workspace = true }
 http = { workspace = true }
+iana-time-zone = { workspace = true }
 image = { workspace = true }
 ipc-channel = { workspace = true }
 keyboard-types = { workspace = true }
@@ -257,7 +258,7 @@ rusqlite = { workspace = true }
 rustls = { workspace = true, default-features = false }
 # This must always be a path dependency, we don't want to add a dependency on a
 # crates.io version of ourselves - we want to enable a feature of ourselves.
-servo = { path = ".", features = ["testbinding", "tracing", "webgl"] }
+servo = { path = ".", features = ["subtlecrypto", "testbinding", "tracing", "webgl", "webgpu"] }
 tempfile = { workspace = true }
 tracing = { workspace = true }
 tungstenite = { workspace = true }

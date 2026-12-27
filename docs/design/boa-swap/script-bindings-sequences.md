@@ -93,8 +93,6 @@ How they are built:
 
 | | SpiderMonkey | Stand-in on Boa |
 | --- | --- | --- |
-| A symbol or a big integer as an item of a `sequence<any>`, or as the value of a property that is read | A value like any other | A `TypeError`: a `JSVal` of the stand-in cannot hold one ([row 11](stand-in-slice-1.md)) |
-| A symbol as a key of a record | `JS_IdToValue` gives the symbol, and its conversion to a string throws the `TypeError` | `JS_IdToValue` returns false with a `TypeError` pending, and `record.rs` returns the error. Script sees a `TypeError` on both |
 | A `Symbol.iterator` property that is `null` | `for_of` throws a `TypeError` | The value is not iterable, as the standard's `GetMethod` has it, so a union goes on to its next member |
 | A rooted `Vec` of bare pointers that is changed after it was rooted | The collector reads the vector at each collection, so a pointer pushed later is rooted | The handles are those of the vector as it was given, so `CustomAutoRooterGuard` has `Deref` and no `DerefMut` |
 | `IsArrayObject` of a proxy whose target is an array | True | False: Boa does not offer the standard's `IsArray` to an embedder. `is_array_like` is used to choose between overloads, where a proxy of an array is then taken for the other overload |

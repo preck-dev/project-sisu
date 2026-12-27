@@ -8,6 +8,7 @@
 mod serializable;
 mod transferable;
 
+use ipc_channel::ipc::IpcMessage;
 use log::warn;
 use malloc_size_of_derive::MallocSizeOf;
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -62,6 +63,13 @@ pub struct StructuredSerializedData {
 }
 
 impl StructuredSerializedData {
+    /// Reads a value that was kept as bytes, as IndexedDB does. A content process wrote the
+    /// bytes, so they are read as a message is: no deeper than the limit of the `ipc-channel`
+    /// fork (#1482). `None` if they cannot be read.
+    pub fn from_stored_bytes(bytes: &[u8]) -> Option<Self> {
+        IpcMessage::from_data(bytes.to_vec()).to().ok()
+    }
+
     fn is_empty(&self, val: Transferrable) -> bool {
         fn is_field_empty<K, V>(field: &Option<FxHashMap<K, V>>) -> bool {
             field.as_ref().is_none_or(|h| h.is_empty())
@@ -112,6 +120,22 @@ impl StructuredSerializedData {
             .flat_map(|stream| [&stream.readable.1, &stream.writable.1]);
         for task in ports.chain(streams).flat_map(|port| port.buffered_tasks()) {
             task.data.for_each_shared_memory(visit);
+        }
+    }
+
+    /// Call `visit` with the number of each message port that the data carries, also of those
+    /// in the messages that wait inside the ports. Whoever is given the data holds these ports.
+    pub fn for_each_port(&self, visit: &mut dyn FnMut(MessagePortId)) {
+        for (id, port) in self.ports.iter().flatten() {
+            visit(*id);
+            port.for_each_port(visit);
+        }
+        for (id, stream) in self.transform_streams.iter().flatten() {
+            visit(*id);
+            for (id, port) in [&stream.readable, &stream.writable] {
+                visit(*id);
+                port.for_each_port(visit);
+            }
         }
     }
 

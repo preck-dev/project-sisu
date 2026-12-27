@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use euclid::default::{Rect, Size2D, Transform2D};
 use paint_api::{ImageUpdate, PaintMessage, SerializableImageData};
 use pixels::SharedSnapshot;
-use preck_broker::canvas::{CreateReply, check, creation};
+use preck_broker::canvas::{CreateReply, check, creation, rule as canvas_rule};
 use preck_broker::constellation::rule;
 use preck_broker::{
     MOST_CANVAS_AREA, MOST_CANVAS_PIXELS, MOST_CANVAS_SIDE, MOST_CANVASES, MOST_IMAGE_KEYS,
@@ -88,7 +88,6 @@ fn name_of(command: &CanvasCommand) -> &'static str {
         CanvasCommand::StrokeRect(..) => "StrokeRect",
         CanvasCommand::StrokePath(..) => "StrokePath",
         CanvasCommand::UpdateImage(_) => "UpdateImage",
-        CanvasCommand::ProcessBatchMessages(_) => "ProcessBatchMessages",
     }
 }
 
@@ -101,8 +100,10 @@ impl Canvas {
         {
             let (live, bogus, seen) = (Arc::clone(&live), Arc::clone(&bogus), Arc::clone(&seen));
             thread::spawn(move || {
-                while let Ok((id, command)) = port.recv() {
-                    run(id.0, command, &live, &bogus, &seen);
+                while let Ok((id, commands)) = port.recv() {
+                    for command in commands {
+                        run(id.0, command, &live, &bogus, &seen);
+                    }
                 }
             });
         }
@@ -175,19 +176,13 @@ fn run(
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&id);
         },
-        CanvasCommand::DrawImageInOther(other, ..) => {
+        CanvasCommand::DrawImageInOther(other, ..)
             if !live
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .contains(&other.0)
-            {
-                bogus.fetch_add(1, Ordering::SeqCst);
-            }
-        },
-        CanvasCommand::ProcessBatchMessages(commands) => {
-            for command in commands {
-                run(id, command, live, bogus, seen);
-            }
+                .contains(&other.0) =>
+        {
+            bogus.fetch_add(1, Ordering::SeqCst);
         },
         _ => {},
     }
@@ -290,7 +285,7 @@ fn send_all(
     for message in messages {
         gate.send(message).expect("the gate is there");
     }
-    gate.send((marker, CanvasCommand::PopClips(0)))
+    gate.send((marker, vec![CanvasCommand::PopClips(0)]))
         .expect("the gate is there");
     wait_until("the marker", || canvas.count(marker.0, "PopClips") > before);
 }
@@ -459,7 +454,7 @@ fn check_33_every_command_is_for_a_canvas_that_the_first_process_made_for_the_pr
                 &gate,
                 &thread,
                 marker,
-                vec![(named, every_command(own_id, key).swap_remove(index))],
+                vec![(named, vec![every_command(own_id, key).swap_remove(index)])],
             );
             assert_eq!(
                 thread.count(named.0, name),
@@ -473,7 +468,7 @@ fn check_33_every_command_is_for_a_canvas_that_the_first_process_made_for_the_pr
             &gate,
             &thread,
             marker,
-            vec![(own_id, every_command(own_id, key).swap_remove(index))],
+            vec![(own_id, vec![every_command(own_id, key).swap_remove(index)])],
         );
         assert_eq!(
             thread.count(own_id.0, name),
@@ -489,7 +484,7 @@ fn check_33_every_command_is_for_a_canvas_that_the_first_process_made_for_the_pr
         marker,
         vec![(
             own_id,
-            CanvasCommand::DrawImageInOther(
+            vec![CanvasCommand::DrawImageInOther(
                 their_id,
                 rect64(),
                 rect64(),
@@ -497,7 +492,7 @@ fn check_33_every_command_is_for_a_canvas_that_the_first_process_made_for_the_pr
                 shadow(),
                 composition(),
                 Transform2D::identity(),
-            ),
+            )],
         )],
     );
     assert_eq!(thread.count(own_id.0, "DrawImageInOther"), before);
@@ -519,7 +514,12 @@ fn check_33_a_canvas_that_is_destroyed_is_not_named_again() {
     let (gate, id) = mine.canvas(&thread);
     let (_, marker) = mine.canvas(&thread);
 
-    send_all(&gate, &thread, marker, vec![(id, CanvasCommand::Destroy)]);
+    send_all(
+        &gate,
+        &thread,
+        marker,
+        vec![(id, vec![CanvasCommand::Destroy])],
+    );
     assert!(!thread.live(id.0));
     assert!(!mine.record.holds_canvas(id.0));
     // Everything after the `Destroy` is for a number that the thread no longer has: the real
@@ -529,15 +529,15 @@ fn check_33_a_canvas_that_is_destroyed_is_not_named_again() {
         &thread,
         marker,
         vec![
-            (id, CanvasCommand::Destroy),
-            (id, CanvasCommand::Recreate(None)),
+            (id, vec![CanvasCommand::Destroy]),
+            (id, vec![CanvasCommand::Recreate(None)]),
             (
                 id,
-                CanvasCommand::ClearRect(rect32(), Transform2D::identity()),
+                vec![CanvasCommand::ClearRect(rect32(), Transform2D::identity())],
             ),
             (
                 marker,
-                CanvasCommand::DrawImageInOther(
+                vec![CanvasCommand::DrawImageInOther(
                     id,
                     rect64(),
                     rect64(),
@@ -545,7 +545,7 @@ fn check_33_a_canvas_that_is_destroyed_is_not_named_again() {
                     shadow(),
                     composition(),
                     Transform2D::identity(),
-                ),
+                )],
             ),
         ],
     );
@@ -554,7 +554,7 @@ fn check_33_a_canvas_that_is_destroyed_is_not_named_again() {
 }
 
 #[test]
-fn check_33_a_batch_is_checked_command_by_command_and_may_not_hold_a_batch() {
+fn check_33_a_batch_is_checked_command_by_command() {
     let thread = Canvas::new();
     let mine = process(3);
     let theirs = process(4);
@@ -569,7 +569,7 @@ fn check_33_a_batch_is_checked_command_by_command_and_may_not_hold_a_batch() {
         marker,
         vec![(
             id,
-            CanvasCommand::ProcessBatchMessages(vec![
+            vec![
                 CanvasCommand::ClearRect(rect32(), Transform2D::identity()),
                 CanvasCommand::FillRect(
                     rect32(),
@@ -587,7 +587,7 @@ fn check_33_a_batch_is_checked_command_by_command_and_may_not_hold_a_batch() {
                     composition(),
                     Transform2D::identity(),
                 ),
-            ]),
+            ],
         )],
     );
     assert_eq!(thread.count(id.0, "ClearRect"), 1);
@@ -600,7 +600,7 @@ fn check_33_a_batch_is_checked_command_by_command_and_may_not_hold_a_batch() {
         marker,
         vec![(
             id,
-            CanvasCommand::ProcessBatchMessages(vec![
+            vec![
                 CanvasCommand::ClearRect(rect32(), Transform2D::identity()),
                 CanvasCommand::DrawImageInOther(
                     their_id,
@@ -611,26 +611,13 @@ fn check_33_a_batch_is_checked_command_by_command_and_may_not_hold_a_batch() {
                     composition(),
                     Transform2D::identity(),
                 ),
-            ]),
+            ],
         )],
     );
     assert_eq!(
         thread.count(id.0, "ClearRect"),
         1,
         "the batch was passed on"
-    );
-
-    // A batch inside a batch is how a process would overflow the stack of the first process: the
-    // thread runs a batch by recursion.
-    let mut nested = CanvasCommand::ClearRect(rect32(), Transform2D::identity());
-    for _ in 0..1000 {
-        nested = CanvasCommand::ProcessBatchMessages(vec![nested]);
-    }
-    send_all(&gate, &thread, marker, vec![(id, nested)]);
-    assert_eq!(
-        thread.count(id.0, "ClearRect"),
-        1,
-        "the nested batch was passed on"
     );
 
     // A canvas that is destroyed in a batch is not named in the rest of it.
@@ -640,10 +627,10 @@ fn check_33_a_batch_is_checked_command_by_command_and_may_not_hold_a_batch() {
         marker,
         vec![(
             id,
-            CanvasCommand::ProcessBatchMessages(vec![
+            vec![
                 CanvasCommand::Destroy,
                 CanvasCommand::ClearRect(rect32(), Transform2D::identity()),
-            ]),
+            ],
         )],
     );
     assert!(thread.live(id.0), "the batch was passed on");
@@ -656,10 +643,10 @@ fn check_33_a_batch_is_checked_command_by_command_and_may_not_hold_a_batch() {
         marker,
         vec![(
             id,
-            CanvasCommand::ProcessBatchMessages(vec![
+            vec![
                 CanvasCommand::ClearRect(rect32(), Transform2D::identity()),
                 CanvasCommand::Destroy,
-            ]),
+            ],
         )],
     );
     assert!(!thread.live(id.0));
@@ -693,9 +680,9 @@ fn check_33_an_image_key_is_one_that_the_first_process_gave_the_process() {
             &gate,
             &thread,
             id,
-            vec![(id, CanvasCommand::SetImageKey(key))],
+            vec![(id, vec![CanvasCommand::SetImageKey(key)])],
         );
-        assert!(check(&mine.record, &(id, CanvasCommand::SetImageKey(key))).is_err());
+        assert!(check(&mine.record, &(id, vec![CanvasCommand::SetImageKey(key)])).is_err());
     }
     assert_eq!(
         thread.count(id.0, "SetImageKey"),
@@ -707,21 +694,21 @@ fn check_33_an_image_key_is_one_that_the_first_process_gave_the_process() {
         &gate,
         &thread,
         id,
-        vec![(id, CanvasCommand::SetImageKey(own_key))],
+        vec![(id, vec![CanvasCommand::SetImageKey(own_key)])],
     );
     assert_eq!(thread.count(id.0, "SetImageKey"), 1);
     send_all(
         &their_gate,
         &thread,
         their_id,
-        vec![(their_id, CanvasCommand::SetImageKey(their_key))],
+        vec![(their_id, vec![CanvasCommand::SetImageKey(their_key)])],
     );
     assert_eq!(thread.count(their_id.0, "SetImageKey"), 1);
     send_all(
         &their_gate,
         &thread,
         their_id,
-        vec![(their_id, CanvasCommand::SetImageKey(own_key))],
+        vec![(their_id, vec![CanvasCommand::SetImageKey(own_key)])],
     );
     assert_eq!(thread.count(their_id.0, "SetImageKey"), 1);
     assert_eq!(thread.bogus(), 0);
@@ -766,7 +753,7 @@ fn check_33_an_image_key_is_for_one_canvas_and_for_nothing_else() {
     let [first, second, added, twice] = [1, 2, 3, 4].map(|key| ImageKey::new(IdNamespace(3), key));
     mine.record.hold_image_keys([first, second, added, twice]);
     let send = |id, commands: Vec<CanvasCommand>| {
-        let message = (id, CanvasCommand::ProcessBatchMessages(commands));
+        let message = (id, commands);
         send_all(&gate, &thread, marker, vec![message]);
     };
     let paint = |message| preck_broker::paint::rule(&mine.record, message);
@@ -839,7 +826,7 @@ fn check_33_two_gates_do_not_use_one_image_key() {
     let (canvas, painting) = thread::scope(|scope| {
         let canvas = scope.spawn(|| {
             for_each_key(&|key| {
-                let message = (id, CanvasCommand::SetImageKey(key));
+                let message = (id, vec![CanvasCommand::SetImageKey(key)]);
                 preck_broker::canvas::rule(&mine.record, message).is_some()
             })
         });
@@ -876,11 +863,8 @@ fn check_33_a_late_image_key_is_dropped_and_not_counted() {
         &thread,
         marker,
         vec![
-            (id, CanvasCommand::SetImageKey(own_key)),
-            (
-                id,
-                CanvasCommand::ProcessBatchMessages(vec![CanvasCommand::SetImageKey(own_key)]),
-            ),
+            (id, vec![CanvasCommand::SetImageKey(own_key)]),
+            (id, vec![CanvasCommand::SetImageKey(own_key)]),
         ],
     );
     assert_eq!(thread.count(id.0, "SetImageKey"), 0, "passed on");
@@ -891,7 +875,7 @@ fn check_33_a_late_image_key_is_dropped_and_not_counted() {
         &gate,
         &thread,
         marker,
-        vec![(id, CanvasCommand::SetImageKey(never_given))],
+        vec![(id, vec![CanvasCommand::SetImageKey(never_given)])],
     );
     assert_eq!(thread.count(id.0, "SetImageKey"), 0);
     assert_eq!(mine.record.refused(), 1, "{:?}", mine.record.refusals());
@@ -1041,7 +1025,10 @@ fn check_33_the_size_and_the_number_of_canvases_are_bounded() {
         *id,
         vec![(
             *id,
-            CanvasCommand::Recreate(Some(Size2D::new(width, height * 2))),
+            vec![CanvasCommand::Recreate(Some(Size2D::new(
+                width,
+                height * 2,
+            )))],
         )],
     );
     assert_eq!(thread.count(id.0, "Recreate"), 0);
@@ -1049,7 +1036,10 @@ fn check_33_the_size_and_the_number_of_canvases_are_bounded() {
         gate,
         &thread,
         *id,
-        vec![(*id, CanvasCommand::Recreate(Some(Size2D::new(100, 100))))],
+        vec![(
+            *id,
+            vec![CanvasCommand::Recreate(Some(Size2D::new(100, 100)))],
+        )],
     );
     assert_eq!(thread.count(id.0, "Recreate"), 1);
     assert_eq!(
@@ -1061,12 +1051,20 @@ fn check_33_the_size_and_the_number_of_canvases_are_bounded() {
         gate,
         &thread,
         *id,
-        vec![(*id, CanvasCommand::Recreate(Some(Size2D::new(65_536, 1))))],
+        vec![(
+            *id,
+            vec![CanvasCommand::Recreate(Some(Size2D::new(65_536, 1)))],
+        )],
     );
     assert_eq!(thread.count(id.0, "Recreate"), 1);
     // The room that a canvas gives back when it is destroyed is given again.
     let marker = gates[1].1;
-    send_all(gate, &thread, marker, vec![(*id, CanvasCommand::Destroy)]);
+    send_all(
+        gate,
+        &thread,
+        marker,
+        vec![(*id, vec![CanvasCommand::Destroy])],
+    );
     assert!(mine.ask(&thread, 1, 1).is_some());
     assert_eq!(thread.bogus(), 0);
 
@@ -1110,7 +1108,7 @@ fn check_33_a_resize_may_fill_what_a_process_may_hold_and_not_one_pixel_more() {
     assert_eq!(MOST_CANVAS_PIXELS, 2 * 32_768 * 8_192);
     let resize = (
         resized,
-        CanvasCommand::Recreate(Some(Size2D::new(32_768, 8_192))),
+        vec![CanvasCommand::Recreate(Some(Size2D::new(32_768, 8_192)))],
     );
 
     // With the third canvas the resize is one pixel too many.
@@ -1120,7 +1118,7 @@ fn check_33_a_resize_may_fill_what_a_process_may_hold_and_not_one_pixel_more() {
         &gate,
         &thread,
         resized,
-        vec![(third, CanvasCommand::Destroy)],
+        vec![(third, vec![CanvasCommand::Destroy])],
     );
     assert!(check(&mine.record, &resize).is_ok());
     send_all(&gate, &thread, resized, vec![resize]);
@@ -1133,11 +1131,11 @@ fn check_33_a_refusal_names_the_command() {
     let mine = process(3);
     let key = ImageKey::new(IdNamespace(3), 1);
     let never_made = CanvasId(9_999);
-    let mut commands = every_command(never_made, key);
-    commands.push(CanvasCommand::ProcessBatchMessages(Vec::new()));
+    let commands = every_command(never_made, key);
     for command in commands {
         let name = name_of(&command);
-        let refused = check(&mine.record, &(never_made, command)).expect_err("not its canvas");
+        let refused =
+            check(&mine.record, &(never_made, vec![command])).expect_err("not its canvas");
         assert_eq!(refused.message, name);
     }
 }
@@ -1199,7 +1197,7 @@ fn check_33_what_the_process_held_is_destroyed_when_the_process_ends() {
         &gate,
         &thread,
         id,
-        vec![(destroyed, CanvasCommand::Destroy)],
+        vec![(destroyed, vec![CanvasCommand::Destroy])],
     );
 
     // The constellation lets go of the process, and the process ends: every copy of its gate goes.
@@ -1241,4 +1239,32 @@ fn check_33_a_canvas_that_is_made_after_the_process_is_gone_is_destroyed() {
     );
     wait_until("the canvas to be destroyed", || !thread.live(id.0));
     assert_eq!(mine.record.canvases_held(), 0);
+}
+
+/// The decision to end the process (check 50) can fall while the rule of a `Destroy` runs. The
+/// rule has then taken the canvas off the record, so the thread must still hear of it: nothing
+/// else would destroy it (#1334).
+#[test]
+fn check_50_a_canvas_destroyed_as_the_process_is_found_out_is_destroyed() {
+    let p = process(7);
+    let canvas = Canvas::new();
+    let (_gate, id) = p.canvas(&canvas);
+    // The canvas gate's loop and rule, with the decision put between the two.
+    let gate = preck_broker::gate(
+        &p.record,
+        "canvas",
+        canvas.sender.clone(),
+        |record, message| {
+            let message = canvas_rule(record, message);
+            for _ in 0..preck_broker::MOST_REFUSALS_IN_WINDOW {
+                record.refuse("test", "test", "on purpose".to_owned());
+            }
+            message
+        },
+    );
+    gate.send((id, vec![CanvasCommand::Destroy]))
+        .expect("the gate is there");
+    wait_until("the canvas to go", || !canvas.live(id.0));
+    assert_eq!(p.record.canvases_held(), 0);
+    assert_eq!(canvas.bogus(), 0);
 }

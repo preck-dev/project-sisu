@@ -18,6 +18,7 @@ mod render;
 mod sound;
 mod source;
 mod track_choice;
+mod webm_index;
 pub mod webrtc;
 
 use std::collections::HashMap;
@@ -58,6 +59,42 @@ static BACKEND_BASE_TIME: LazyLock<gstreamer::ClockTime> =
     LazyLock::new(|| gstreamer::SystemClock::obtain().time());
 
 static BACKEND_THREAD: OnceLock<bool> = OnceLock::new();
+
+/// Makes the library's players use the older `playbin` pipeline where the newer `playbin3` of this
+/// GStreamer can end the process with a memory fault (issue 1487). A value of the variable that the
+/// process already has stays.
+///
+/// # Safety
+///
+/// It writes to the environment, so it is to be called while the process has one thread.
+#[cfg(target_os = "linux")]
+pub unsafe fn choose_playback_pipeline() {
+    const CHOICE: &str = "GST_PLAY_USE_PLAYBIN3";
+    let (major, minor, micro, _) = gstreamer::version();
+    if needs_older_pipeline((major, minor, micro)) && std::env::var_os(CHOICE).is_none() {
+        // SAFETY: the caller says that there is one thread.
+        unsafe { std::env::set_var(CHOICE, "0") };
+    }
+}
+
+/// Upstream reworked `decodebin3`, which `playbin3` is built on, and mended its races up to
+/// GStreamer 1.24.9.
+#[cfg(target_os = "linux")]
+fn needs_older_pipeline(version: (u32, u32, u32)) -> bool {
+    version < (1, 24, 9)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod pipeline_tests {
+    #[test]
+    fn older_pipeline_before_1_24_9() {
+        assert!(super::needs_older_pipeline((1, 22, 12)));
+        assert!(super::needs_older_pipeline((1, 24, 2)));
+        assert!(super::needs_older_pipeline((1, 24, 8)));
+        assert!(!super::needs_older_pipeline((1, 24, 9)));
+        assert!(!super::needs_older_pipeline((1, 26, 0)));
+    }
+}
 
 /// The audio sink of one player in a media process: into the pipe to the first process.
 pub(crate) fn media_process_sink() -> Option<gstreamer::Element> {

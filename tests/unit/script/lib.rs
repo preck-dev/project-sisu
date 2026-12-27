@@ -6,6 +6,8 @@
 mod console;
 #[cfg(test)]
 mod encoding_detection;
+#[cfg(all(test, feature = "spidermonkey"))]
+mod engine_shutdown;
 #[cfg(all(
     test,
     feature = "boa",

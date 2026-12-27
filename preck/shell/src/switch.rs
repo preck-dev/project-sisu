@@ -23,14 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::site::site_key;
 use crate::site_button::Blocking;
-
-/// The kind of window a tab is in. A private window keeps its own choices, in memory only
-/// (rule SW6).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum WindowKind {
-    Ordinary,
-    Private,
-}
+use crate::window_kind::WindowKind;
 
 /// Whether blocking works at all (the setting `blocking.enabled`, and the blocker starting).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,9 +42,10 @@ pub struct Settings {
     /// The sites for which the person turned blocking off. They are kept in the profile (rule
     /// SW6).
     pub off_sites: BTreeSet<String>,
-    /// Choices made in private windows, forgotten with the last private window: sites for which
-    /// blocking was turned off there, and sites for which it was turned on there although the
-    /// list says off.
+    /// Choices made in private windows: sites for which blocking was turned off there, and
+    /// sites for which it was turned on there although the list says off. They are forgotten
+    /// some minutes after the last private window has closed, or when the next one opens,
+    /// whichever is first (rule PV4).
     pub private_off: BTreeSet<String>,
     pub private_on: BTreeSet<String>,
 }
@@ -66,7 +60,8 @@ impl Settings {
         }
     }
 
-    /// The last private window was closed: what was chosen in private windows is forgotten.
+    /// The private session is over, and the time for its late requests too: what was chosen in
+    /// private windows is forgotten.
     pub fn forget_private(&mut self) {
         self.private_off.clear();
         self.private_on.clear();
@@ -207,14 +202,48 @@ pub fn flip(
 /// The part of the choices that the engine's thread reads for every request: the sites where
 /// blocking is off in ordinary windows. The window changes it when the switch is turned.
 #[derive(Clone, Debug, Default)]
-pub struct Shared(Arc<Mutex<BTreeSet<String>>>, Arc<AtomicBool>);
+pub struct Shared(
+    Arc<Mutex<BTreeSet<String>>>,
+    Arc<AtomicBool>,
+    /// What private windows chose: off for these sites, and on for those.
+    Arc<Mutex<(BTreeSet<String>, BTreeSet<String>)>>,
+);
 
 impl Shared {
     pub fn new(sites: &BTreeSet<String>) -> Shared {
         Shared(
             Arc::new(Mutex::new(sites.clone())),
             Arc::new(AtomicBool::new(false)),
+            Arc::default(),
         )
+    }
+
+    /// What private windows chose ([`Settings::private_off`], [`Settings::private_on`]).
+    pub fn replace_private(&self, off: &BTreeSet<String>, on: &BTreeSet<String>) {
+        *self
+            .2
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = (off.clone(), on.clone());
+    }
+
+    /// [`Shared::is_off_for`] for a page of a private window: what was chosen there goes before
+    /// the list.
+    pub fn is_off_for_private(&self, address: &str) -> bool {
+        if !self.1.load(Ordering::SeqCst) &&
+            let Some(site) = site_key(address)
+        {
+            let private = self
+                .2
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if private.1.contains(&site) {
+                return false;
+            }
+            if private.0.contains(&site) {
+                return true;
+            }
+        }
+        self.is_off_for(address)
     }
 
     pub fn replace(&self, sites: &BTreeSet<String>) {

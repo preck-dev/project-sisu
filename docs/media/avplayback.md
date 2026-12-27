@@ -99,6 +99,10 @@ The media player implementation does not deal with fetching the media data from 
 
 The [GStreamer](https://github.com/servo/media/blob/main/backends/gstreamer/player.rs#L776) implementation is mostly a wrapper around [GstPlayer](https://gstreamer.freedesktop.org/documentation/player/gstplayer.html?gi-language=c), which is a very convenient media playback API that hides many of the complex GStreamer details. It is built on top of the [playbin](https://gstreamer.freedesktop.org/documentation/playback/playbin3.html?gi-language=c) element, which provides a stand-alone everything-in-one abstraction for an audio and/or video player and that dynamically builds the appropriate decoding pipeline for the given media content.
 
+### GStreamer before 1.24.9 on Linux
+
+The player uses the library's `GstPlay`, which builds on `playbin3` by default. With GStreamer older than 1.24.9 (Ubuntu 24.04 ships 1.24.2) `playbin3` can end the process with a memory fault, so `servoshell`, `preck-shell` (built with GStreamer) and the engine's multiprocess tests set `GST_PLAY_USE_PLAYBIN3=0` as each of their processes starts, and the players use `playbin` ([issue 1487](https://github.com/preck-dev/project-sisu/issues/1487)). A process that already has the variable keeps its value; with `--multiprocess` a content process or the media process is not given the user's, so it chooses as above. A program that embeds the engine calls `servo::choose_playback_pipeline()` itself, before it makes a thread.
+
 ### Hardware acceleration
 TODO
 

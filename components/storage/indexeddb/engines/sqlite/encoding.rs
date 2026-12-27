@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use storage_traits::indexeddb::IndexedDBKeyType;
+use storage_traits::indexeddb::{IndexedDBKeyType, MAX_KEY_DEPTH};
 
 // Implementation is a port of:
 // https://searchfox.org/firefox-main/rev/55ec080e4a37b7ae1f89267063eccd361cdd232d/dom/indexedDB/Key.cpp#109-187
@@ -182,8 +182,9 @@ fn internal_deserialize(
     buffer: &[u8],
     pos: &mut usize,
     mut type_offset: u8,
+    depth: usize,
 ) -> Option<IndexedDBKeyType> {
-    if *pos >= buffer.len() {
+    if *pos >= buffer.len() || depth > MAX_KEY_DEPTH {
         return None;
     }
     let key_type = buffer[*pos];
@@ -195,7 +196,7 @@ fn internal_deserialize(
             type_offset = 0;
         }
         while *pos < buffer.len() && buffer[*pos] != type_offset {
-            arr.push(internal_deserialize(buffer, pos, type_offset)?);
+            arr.push(internal_deserialize(buffer, pos, type_offset, depth + 1)?);
             type_offset = 0;
         }
         if *pos < buffer.len() {
@@ -230,12 +231,12 @@ fn internal_deserialize(
 
 pub fn deserialize(data: &[u8]) -> Option<IndexedDBKeyType> {
     let mut pos = 0;
-    internal_deserialize(data, &mut pos, 0)
+    internal_deserialize(data, &mut pos, 0, 0)
 }
 
 #[cfg(test)]
 mod tests {
-    use storage_traits::indexeddb::IndexedDBKeyType;
+    use storage_traits::indexeddb::{IndexedDBKeyType, MAX_KEY_DEPTH};
 
     use super::{deserialize, deserialize_number, serialize, serialize_number};
 
@@ -284,6 +285,20 @@ mod tests {
                 .expect(format!("Failed to deserialize key: {:?}", key).as_str());
             assert_eq!(key, &deserialized);
         }
+    }
+
+    #[test]
+    fn test_nesting_without_end_is_not_a_key() {
+        // Every third byte goes one more array deep.
+        assert_eq!(deserialize(&vec![0xf0; 1_000_000]), None);
+
+        let mut key = IndexedDBKeyType::Number(1.0);
+        for _ in 0..MAX_KEY_DEPTH {
+            key = IndexedDBKeyType::Array(vec![key]);
+        }
+        assert_eq!(deserialize(&serialize(&key)), Some(key.clone()));
+        let deeper = IndexedDBKeyType::Array(vec![key]);
+        assert_eq!(deserialize(&serialize(&deeper)), None);
     }
 
     #[test]

@@ -47,5 +47,10 @@ surfman = { workspace = true, features = ["sm-x11"] }
 tracing = { workspace = true, optional = true }
 webrender_api = { workspace = true }
 
+# DXGI, for the adapter that the window draws on (`window_adapter.rs`, issue #1763).
+[target.'cfg(windows)'.dependencies]
+winapi = { workspace = true, features = ["d3d11", "dxgi", "winerror", "winnt"] }
+wio = { workspace = true }
+
 [lints]
 workspace = true

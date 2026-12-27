@@ -233,6 +233,9 @@ fn tab<'a, M: Clone + 'a>(
         let cross = Picture::new(Icon::CloseTab, look::ICON_CLOSE, tabs.scale);
         let style: CrossStyle = if shown {
             Box::new(paint.tool_button(look::SMALL_RADIUS))
+        } else if pointed {
+            // The tab under the pointer has a ground of its own.
+            Box::new(paint.own_ground().band_button(Role::Background))
         } else {
             Box::new(paint.band_button(Role::Background))
         };
@@ -373,6 +376,12 @@ fn list<'a, M: Clone + 'a>(
                 let marked = tabs.marked == Some(Hit::Label(group));
                 let ringed = tabs.label_keyboard == Some(group) || marked;
                 let paint = paint.with_rings(paint.rings() || marked);
+                // An open group's label stands on its band; a folded one's ring is on the row.
+                let paint = if label.folded {
+                    paint
+                } else {
+                    paint.own_ground()
+                };
                 (
                     Key::Label(group),
                     group_view::label(paint, label, ringed, tabs.hints),
@@ -384,7 +393,19 @@ fn list<'a, M: Clone + 'a>(
                 before = flat;
                 (
                     Key::Tab(tabs.ids[index]),
-                    tab(paint, tabs, index, placed.width, line, close),
+                    tab(
+                        // A tab of a group stands on the group's band.
+                        if group.is_some() {
+                            paint.own_ground()
+                        } else {
+                            paint
+                        },
+                        tabs,
+                        index,
+                        placed.width,
+                        line,
+                        close,
+                    ),
                 )
             },
         };
@@ -653,13 +674,9 @@ mod tests {
         }
     }
 
-    /// The pixels of the row that have the colour of the shown tab's face, in a line of pixels
-    /// near its top, as their left edges.
-    fn face_of_the_shown_tab(held: &mut Held<'_>) -> Vec<u32> {
-        const WIDE: u32 = 600;
-        const HIGH: u32 = 60;
+    /// The row as the software renderer is given it: drawn anew, in layers.
+    fn draw<'a>(held: &'a mut Held<'_>, bounds: Rectangle) -> &'a mut iced_tiny_skia::Renderer {
         let node = held.layout();
-        let bounds = Rectangle::with_size(iced::Size::new(WIDE as f32, HIGH as f32));
         held.renderer.reset(bounds);
         held.element.as_widget().draw(
             &held.tree,
@@ -672,11 +689,21 @@ mod tests {
             mouse::Cursor::Unavailable,
             &bounds,
         );
-        let mut pixels = tiny_skia::Pixmap::new(WIDE, HIGH).unwrap();
-        let mut mask = tiny_skia::Mask::new(WIDE, HIGH).unwrap();
         let iced_renderer::fallback::Renderer::Secondary(software) = &mut held.renderer else {
             panic!("not the software renderer");
         };
+        software
+    }
+
+    /// The pixels of the row that have the colour of the shown tab's face, in a line of pixels
+    /// near its top, as their left edges.
+    fn face_of_the_shown_tab(held: &mut Held<'_>) -> Vec<u32> {
+        const WIDE: u32 = 600;
+        const HIGH: u32 = 60;
+        let bounds = Rectangle::with_size(iced::Size::new(WIDE as f32, HIGH as f32));
+        let software = draw(held, bounds);
+        let mut pixels = tiny_skia::Pixmap::new(WIDE, HIGH).unwrap();
+        let mut mask = tiny_skia::Mask::new(WIDE, HIGH).unwrap();
         software.draw(
             &mut pixels.as_mut(),
             &mut mask,
@@ -693,6 +720,42 @@ mod tests {
                 [pixel.blue(), pixel.green(), pixel.red()] == [red, green, blue]
             })
             .collect()
+    }
+
+    /// The software renderer paints the whole window again when a picture has one layer more
+    /// or fewer than the one before (issue #1746): a row that moves has the layers that it
+    /// has at rest, from the first picture of the movement on.
+    #[test]
+    fn a_tab_that_opens_or_closes_adds_no_layers_while_the_row_moves() {
+        let start = Instant::now();
+        let millis = Duration::from_millis;
+        let bounds = Rectangle::with_size(iced::Size::new(600.0, 60.0));
+        let mut held = Held::new(row_of(&[1, 2], 1, None, true));
+        held.picture(start, None);
+        for (ids, shown, from) in [(&[1, 2, 3][..], 2, 1000), (&[1, 3][..], 1, 2000)] {
+            held = held.view(row_of(ids, shown, None, true));
+            let layers = [1, 40, 500, 600].map(|after| {
+                held.picture(start + millis(from + after), None);
+                draw(&mut held, bounds).layers().len()
+            });
+            assert_eq!(layers, [layers[3]; 4], "{ids:?}");
+        }
+    }
+
+    /// The software renderer pays for a layer by its size: the row and the button after it,
+    /// which are not cut, have layers no higher than the row, in a room much higher than that.
+    #[test]
+    fn the_layers_of_the_row_are_no_higher_than_the_row() {
+        let room = Rectangle::with_size(iced::Size::new(600.0, 400.0));
+        let mut held = Held::new(row_of(&[1, 2], 1, None, true));
+        held.picture(Instant::now(), None);
+        let high = held.layout().size().height;
+        assert!(high < 100.0, "{high}");
+        let layers = draw(&mut held, room).layers();
+        assert!(layers.len() > 1);
+        for layer in &layers[1..] {
+            assert!(layer.bounds.height <= high, "{:?}, {high}", layer.bounds);
+        }
     }
 
     /// The row as a whole, with the part that scrolls, which is as wide as the tabs that are

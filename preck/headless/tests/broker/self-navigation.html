@@ -64,7 +64,7 @@
       ok = await step(acts[i], "loaded", i + 2);
     }
     if (ok) {
-      // Back shows the page before, which was kept: it answers, and nothing loads.
+      // Back loads the page before again (issue #832): one more `load` event.
       heard = [];
       history.back();
       for (let i = 0; i < 50 && !heard.some(one => one.p === "loc"); i++) {
@@ -72,7 +72,7 @@
         heard = heard.filter(one => one.p === "loc");
         frame.contentWindow.postMessage({ act: "ping" }, "*");
       }
-      ok = await step("back", "here", acts.length + 1);
+      ok = await step("back", "here", acts.length + 2);
     }
     if (ok && chain.join() === "b") {
       // The frame asks twice while this page, which holds its `<iframe>`, is busy: in several
@@ -80,11 +80,12 @@
       heard = [];
       frame.contentWindow.postMessage({ act: "twice" }, "*");
       for (const end = Date.now() + 1000; Date.now() < end;) {}
-      ok = await step("twice", "loaded", acts.length + 2);
+      ok = await step("twice", "loaded", acts.length + 3);
     }
     if (ok && chain.join() === "b") {
       // The frame asks while this page is busy, and this page then goes Back in the frame: in
-      // several processes the answer comes after that, and the load is not to happen.
+      // several processes the answer comes after that, and the load is not to happen. Back
+      // loads the page before again.
       heard = [];
       frame.contentWindow.postMessage({ act: "left" }, "*");
       for (const end = Date.now() + 500; Date.now() < end;) {}
@@ -94,11 +95,11 @@
       const loaded = heard.filter(one => one.kind === "loaded").map(one => " " + one.p).join("");
       heard = [];
       frame.contentWindow.postMessage({ act: "ping" }, "*");
-      await step("left" + (loaded && ", loaded" + loaded), "here", acts.length + 2);
+      await step("left" + (loaded && ", loaded" + loaded), "here", acts.length + 4);
       // The `<iframe>` still works.
       heard = [];
       frame.contentWindow.postMessage({ act: "link" }, "*");
-      await step("link", "loaded", acts.length + 3);
+      await step("link", "loaded", acts.length + 5);
     }
     document.getElementById("state").textContent =
       "frame " + chain.join(" in ") + ": " + said.join("; ") + ".";

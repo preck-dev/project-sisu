@@ -7,11 +7,13 @@
 # option. This file may not be copied, modified, or distributed
 # except according to those terms.
 import ast
+import ctypes
 import os.path
 import shutil
 import subprocess
 import sys
 from collections.abc import Set
+from typing import Optional
 
 from servo.platform.build_target import BuildTarget  # noqa: E402
 
@@ -111,6 +113,47 @@ def load_plugin_libraries_from_text_file(file_name: str) -> list[str]:
                 "Expected list[str] defined in " + file_name + ", got " + str(type(plugin_list)) + " instead"
             )
         return plugin_list
+
+
+# The oldest GStreamer that a package may carry. In older ones a race in `playbin3` now and then ends
+# the process (issue #1487). The engine takes the older `playbin` instead on Linux only.
+OLDEST_PACKAGED_VERSION = (1, 24, 9)
+
+
+def library_version(library_path: str) -> tuple[int, int, int]:
+    """What the GStreamer core library at this path says its version is."""
+    library = ctypes.CDLL(library_path)
+    numbers = [ctypes.c_uint() for _ in range(4)]
+    library.gst_version(*[ctypes.byref(number) for number in numbers])
+    return (numbers[0].value, numbers[1].value, numbers[2].value)
+
+
+def may_be_packaged(library_path: str) -> bool:
+    """Whether a package may carry the GStreamer whose core library is at this path. Says why not."""
+    try:
+        version = library_version(library_path)
+    except (OSError, AttributeError) as error:
+        print(f"ERROR: could not ask {library_path} for the version of GStreamer: {error}")
+        return False
+    if version < OLDEST_PACKAGED_VERSION:
+        found, oldest = [".".join(map(str, numbers)) for numbers in (version, OLDEST_PACKAGED_VERSION)]
+        print(f"ERROR: not packaging GStreamer {found} ({library_path}): it must be {oldest} or newer (issue #1487).")
+        return False
+    return True
+
+
+def may_package_windows(binary_directory: str) -> bool:
+    """The Windows package takes the DLLs beside the program. Without GStreamer's there, nothing is asked."""
+    library_path = os.path.join(binary_directory, "gstreamer-1.0-0.dll")
+    return not os.path.exists(library_path) or may_be_packaged(library_path)
+
+
+def may_package_macos(gstreamer_root: Optional[str]) -> bool:
+    """The macOS package takes its libraries from the installed GStreamer, whatever the build was."""
+    if gstreamer_root is None:
+        print("ERROR: could not find the GStreamer installation that the package takes its libraries from.")
+        return False
+    return may_be_packaged(os.path.join(gstreamer_root, "lib", "libgstreamer-1.0.0.dylib"))
 
 
 def windows_dlls() -> list[str]:

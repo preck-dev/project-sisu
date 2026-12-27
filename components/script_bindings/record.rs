@@ -53,8 +53,6 @@ impl RecordKey for USVString {
 
     fn from_id(cx: &mut JSContext, id: HandleId) -> Result<ConversionResult<Self>, ()> {
         rooted!(&in(cx) let mut jsid_value = UndefinedValue());
-        // On Boa a key that is a symbol has no value (the stand-in has no `JSVal` for one) and is a `TypeError`
-        // here; on SpiderMonkey the call cannot fail, and the conversion below throws it.
         if !JS_IdToValue(cx, *id.as_ref(cx), jsid_value.handle_mut()) {
             return Err(());
         }
@@ -70,8 +68,6 @@ impl RecordKey for ByteString {
 
     fn from_id(cx: &mut JSContext, id: HandleId) -> Result<ConversionResult<Self>, ()> {
         rooted!(&in(cx) let mut jsid_value = UndefinedValue());
-        // On Boa a key that is a symbol has no value (the stand-in has no `JSVal` for one) and is a `TypeError`
-        // here; on SpiderMonkey the call cannot fail, and the conversion below throws it.
         if !JS_IdToValue(cx, *id.as_ref(cx), jsid_value.handle_mut()) {
             return Err(());
         }

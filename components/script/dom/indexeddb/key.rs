@@ -25,7 +25,7 @@ use js::typedarray::{ArrayBuffer, ArrayBufferU8, ArrayBufferView};
 #[cfg(feature = "boa")]
 use script_bindings::js::{JS_DefineProperty, PropertyFlags};
 use script_bindings::js::{JS_GetPropertyById, JS_NewObject};
-use storage_traits::indexeddb::{BackendError, IndexedDBKeyRange, IndexedDBKeyType};
+use storage_traits::indexeddb::{BackendError, IndexedDBKeyRange, IndexedDBKeyType, MAX_KEY_DEPTH};
 
 use crate::dom::bindings::buffer_source::create_buffer_source;
 use crate::dom::bindings::codegen::Bindings::BlobBinding::BlobMethods;
@@ -354,6 +354,10 @@ pub fn convert_value_to_key(
                 return Err(Error::JSFailed);
             }
             if is_array {
+                // `seen` holds the arrays around this one.
+                if seen.len() >= MAX_KEY_DEPTH {
+                    return Ok(ConversionResult::Invalid);
+                }
                 // 3.1. Let len be ? ToLength( ? Get(input, "length")).
                 let mut len = 0;
                 if !GetArrayLength(cx, object.handle(), &mut len) {

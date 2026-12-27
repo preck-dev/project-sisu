@@ -25,6 +25,7 @@ use servo_base::generic_channel::GenericSharedMemory;
 use servo_base::id::{MessagePortId, MessagePortIndex};
 use servo_constellation_traits::MessagePortImpl;
 
+use crate::dom::bindings::shared::Shared;
 use crate::dom::bindings::codegen::Bindings::QueuingStrategyBinding::QueuingStrategy;
 use crate::dom::bindings::codegen::Bindings::ReadableStreamBinding::{
     ReadableStreamGetReaderOptions, ReadableStreamMethods, ReadableStreamReaderMode,
@@ -130,7 +131,7 @@ pub(crate) struct PipeTo {
     /// Pending writes are needed when shutting down(with an action),
     /// because we can only finalize when all writes are finished.
     #[ignore_malloc_size_of = "nested Rc"]
-    pending_writes: Rc<RefCell<VecDeque<TracedPromise>>>,
+    pending_writes: Shared<RefCell<VecDeque<TracedPromise>>>,
 
     /// The state machine.
     #[conditional_malloc_size_of]
@@ -154,17 +155,18 @@ pub(crate) struct PipeTo {
     /// The abort reason of the abort signal,
     /// stored here because we must keep it across a microtask.
     #[ignore_malloc_size_of = "mozjs"]
-    abort_reason: Rc<Heap<JSVal>>,
+    abort_reason: Shared<Heap<JSVal>>,
 
     /// The error potentially passed to shutdown,
     /// stored here because we must keep it across a microtask.
     #[ignore_malloc_size_of = "mozjs"]
-    shutdown_error: Rc<RefCell<Option<Heap<JSVal>>>>,
+    shutdown_error: Shared<RefCell<Option<Heap<JSVal>>>>,
 
     /// The promise returned by a shutdown action.
     /// We keep it to only continue when it is not pending anymore.
-    #[conditional_malloc_size_of]
-    shutdown_action_promise: Rc<RefCell<Option<TracedPromise>>>,
+    #[cfg_attr(feature = "spidermonkey", conditional_malloc_size_of)]
+    #[cfg_attr(feature = "boa", ignore_malloc_size_of = "Shared with the collector")]
+    shutdown_action_promise: Shared<RefCell<Option<TracedPromise>>>,
 
     /// The promise resolved or rejected at
     /// <https://streams.spec.whatwg.org/#rs-pipeTo-finalize>
@@ -1707,7 +1709,7 @@ impl ReadableStream {
 
         // Let reader be ? AcquireReadableStreamDefaultReader(stream).
         let reader = self.acquire_default_reader(cx)?;
-        let reader = Rc::new(RefCell::new(ReaderType::Default(MutNullableDom::new(
+        let reader = Shared::new(RefCell::new(ReaderType::Default(MutNullableDom::new(
             Some(&reader),
         ))));
 
@@ -1727,10 +1729,10 @@ impl ReadableStream {
         let canceled_2 = Rc::new(Cell::new(false));
 
         // Let reason1 be undefined.
-        let reason_1 = Rc::new(Heap::default());
+        let reason_1 = Shared::new(Heap::default());
 
         // Let reason2 be undefined.
-        let reason_2 = Rc::new(Heap::default());
+        let reason_2 = Shared::new(Heap::default());
 
         // Let cancelPromise be a new promise.
         let cancel_promise = Promise::new(cx, &self.global());
@@ -1821,9 +1823,9 @@ impl ReadableStream {
         let canceled_2 = Rc::new(Cell::new(false));
 
         // Let reason1 be undefined.
-        let reason_1 = Rc::new(Heap::default());
+        let reason_1 = Shared::new(Heap::default());
         // Let reason2 be undefined.
-        let reason_2 = Rc::new(Heap::default());
+        let reason_2 = Shared::new(Heap::default());
         // Let cancelPromise be a new promise.
         let cancel_promise = Promise::new(cx, &self.global());
 

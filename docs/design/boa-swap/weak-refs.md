@@ -55,7 +55,7 @@ Servo's weak references are `WeakRef<T>` in `script_bindings/weakref.rs` and fou
 
 **No leaf-type restriction.** Servo's `downgrade` asserts that the object's prototype id is `T`'s (`Rc::from_raw` needs the exact type), so `WeakRef<Node>` of an element panics. `Gc::from_ref` finds the allocation from a parent reference ([`dom-handles.md`](dom-handles.md), section 3), so here it works, and the reference roots to the whole object. A test shows it with an element of alignment 16 and a node of alignment 8.
 
-**In a `Drop`.** While the collector frees objects (`finalizer_safe` is false), `root` and `unrooted` give `None`: Boa's upgrade would give a handle to an object that may be freed already, and reading it asserts in a debug build (issue #1449). So a `Drop` that sends a message through a weakly referenced owner (the WebGL objects and their context) sends nothing when the collector runs it; what it would have deleted stays until the owner goes. `WeakRef::new`, `is_alive` and `==` on a reference must not be called there. Dropping a `WeakRef` is fine.
+**In a `Drop`.** While the collector frees objects (`finalizer_safe` is false), `root` and `unrooted` give `None`: Boa's upgrade would give a handle to an object that may be freed already, and reading it asserts in a debug build (issue #1449). So a `Drop` cannot send a message through a weakly referenced owner. The WebGL objects therefore share a sender with their context that is not the collector's (`WebGLObjectSender`, issue #1671): what a `Drop` wants deleted waits there, and is sent at the global's next clean-up after a task. `WeakRef::new`, `is_alive` and `==` on a reference must not be called there. Dropping a `WeakRef` is fine.
 
 ## 3. The cost
 

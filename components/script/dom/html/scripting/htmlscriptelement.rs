@@ -208,6 +208,17 @@ impl HTMLScriptElement {
         }
     }
 
+    /// Runs [`Self::finish_fetching_a_script`] in a task of its own, for a result that is already there.
+    fn queue_finish_fetching_a_script(&self, script_kind: ExternalScriptKind) {
+        let trusted = Trusted::new(self);
+        self.owner_global()
+            .task_manager()
+            .networking_task_source()
+            .queue(task!(finish_fetching_a_script: move |cx| {
+                trusted.root().finish_fetching_a_script(cx, script_kind);
+            }));
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#steps-to-run-when-the-result-is-ready>
     fn finish_fetching_a_script(&self, cx: &mut JSContext, script_kind: ExternalScriptKind) {
         let load = self
@@ -406,7 +417,13 @@ impl FetchResponseListener for ClassicContext {
         // Step 5.5. Let sourceText be the result of decoding bodyBytes to Unicode, using encoding as the fallback encoding.
         let (mut source_text, _, _) = encoding.decode(&self.data);
 
-        let global = elem.global();
+        // The settings object is that of the document in which the script was prepared. `elem.global()` stays the
+        // one that the element was created in when another document adopts it.
+        let global = elem
+            .preparation_time_document
+            .get()
+            .expect("a script is prepared before it is fetched")
+            .global();
 
         if let Some(window) = global.downcast::<Window>() &&
             let Some(script_source) = window.local_script_source()
@@ -545,7 +562,9 @@ fn fetch_a_classic_script(
 ) {
     // Step 1, 2.
     let doc = script.owner_document();
-    let global = script.global();
+    // The settings object is that of the element's document, for the referrer, the client and its policies. Not
+    // `script.global()`: an adopted element keeps the global that it was created in.
+    let global = doc.global();
     let referrer = global.get_referrer();
     let request = script_fetch_request(
         doc.webview_id(),
@@ -886,6 +905,11 @@ impl HTMLScriptElement {
                     }
 
                     let script = DomRoot::from_ref(self);
+                    // The answer can come inside the call below: the module map may have a module that has nothing
+                    // to fetch or link (one that could not be parsed). The element is in none of the lists then
+                    // (step 33), so such an answer waits for a task.
+                    let in_call = Rc::new(Cell::new(true));
+                    let in_call_of_answer = in_call.clone();
 
                     // Step 31.11. Fetch an external module script graph.
                     fetch_an_external_module_script(
@@ -899,9 +923,14 @@ impl HTMLScriptElement {
                                 .ok_or(());
                             *script.result.borrow_mut() = Some(load.map(Into::into));
 
-                            script.finish_fetching_a_script(cx, kind);
+                            if in_call_of_answer.get() {
+                                script.queue_finish_fetching_a_script(kind);
+                            } else {
+                                script.finish_fetching_a_script(cx, kind);
+                            }
                         },
                     );
+                    in_call.set(false);
                 },
                 ScriptType::ImportMap => (),
             }
@@ -915,7 +944,8 @@ impl HTMLScriptElement {
                 ScriptType::Classic => {
                     // Step 32.2.1 Let script be the result of creating a classic script
                     // using source text, settings object, base URL, and options.
-                    let script = self.global().create_a_classic_script(
+                    // Not `self.global()`: an adopted element keeps the global that it was created in.
+                    let script = global.create_a_classic_script(
                         cx,
                         text,
                         base_url,
@@ -968,18 +998,10 @@ impl HTMLScriptElement {
                             if module_tree.is_none() {
                                 *script.result.borrow_mut() = Some(Err(()));
                             }
-                            let trusted = Trusted::new(&*script);
 
-                            // Queue an element task on the networking task source given el to perform the following steps:
-                            script
-                                .owner_global()
-                                .task_manager()
-                                .networking_task_source()
-                                .queue(task!(terminate_module_fetch: move |cx| {
-                                    // Mark as ready el given result.
-                                    let element = trusted.root();
-                                    element.finish_fetching_a_script(cx, kind);
-                                }));
+                            // Queue an element task on the networking task source given el to mark as ready el
+                            // given result.
+                            script.queue_finish_fetching_a_script(kind);
                         },
                     );
 

@@ -356,8 +356,7 @@ impl HTMLMediaElement {
             self.in_error_state() ||
             self.ready_state.get() < ReadyState::HaveCurrentData ||
             self.eligible_for_autoplay() ||
-            !self.pending_play_promises.borrow().is_empty() ||
-            !self.duration.get().is_finite()
+            !self.pending_play_promises.borrow().is_empty()
         {
             return false;
         }
@@ -367,13 +366,16 @@ impl HTMLMediaElement {
         {
             return false;
         }
-        // Without ranges the new player could not go on where the old one was.
+        // Without ranges the new player could not go on where the old one was. One that has
+        // ended need not go on: playing it again starts at the beginning (issue #1660).
         if self.current_playback_position.get() != 0. &&
-            !self
+            !self.Ended() &&
+            (!self
                 .current_fetch_context
                 .borrow()
                 .as_ref()
-                .is_some_and(|context| context.is_seekable())
+                .is_some_and(|context| context.is_seekable()) ||
+                self.seekable().is_empty())
         {
             return false;
         }
@@ -553,6 +555,31 @@ impl HTMLMediaElement {
         self.fetch_request(cx, None, None);
     }
 
+    /// Goes back to the start of a resource in which nothing can be sought, to play it again
+    /// (issue #1745): a new player is made, which fetches it anew. `false` if the player can be
+    /// told to seek instead, or if a new one could not have the resource.
+    pub(super) fn start_again_without_a_seek(&self, cx: &mut JSContext) -> bool {
+        if !self.seekable().is_empty() ||
+            self.audio_renderer.borrow().is_some() ||
+            matches!(*self.src_object.borrow(), Some(SrcObject::MediaStream(_))) ||
+            !self.hold_the_resource()
+        {
+            return false;
+        }
+        self.current_playback_position.set(0.);
+        self.official_playback_position.set(0.);
+        // One that has given its player back, or whose new one is not there yet, goes on from
+        // this position by itself.
+        if self.player_use.state.get() == PlayerState::Normal {
+            self.suspend(cx);
+            if !self.need_player(cx, true, false) {
+                // There is none to be had: it waits for one.
+                self.player_use.wants_player.set(true);
+            }
+        }
+        true
+    }
+
     /// The new player of a resuming element knows the resource: tell it where to go on.
     pub(super) fn resume_at_position(&self, cx: &mut JSContext, duration: Option<Duration>) {
         if self.player_use.resume_seek_sent.get() {
@@ -570,6 +597,11 @@ impl HTMLMediaElement {
         }
         if !self.seeking.get() && position == 0. {
             self.finish_resume(cx);
+            // One that starts again after its end has only the data of that place, and nothing
+            // else would say that there is more.
+            if !self.Paused() && self.ready_state.get() == ReadyState::HaveCurrentData {
+                self.change_ready_state(cx, ReadyState::HaveEnoughData);
+            }
             return;
         }
         self.player_use.resume_seek_sent.set(true);

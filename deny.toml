@@ -311,6 +311,7 @@ unused-allowed-org = "allow"
 allow-git = [
     "https://github.com/Preckster/boa",
     "https://github.com/Preckster/ipc-channel",
+    "https://github.com/Preckster/mozangle",
     "https://github.com/Preckster/rust-cssparser",
     "https://github.com/Preckster/stylo",
     "https://github.com/Preckster/webrender",

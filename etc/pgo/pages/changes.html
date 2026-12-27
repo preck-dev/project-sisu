@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html class="reftest-wait">
+<!-- Training page: a script that changes the document and asks for sizes, as an application does. -->
+<meta charset="utf-8">
+<title>changes</title>
+<style>
+  body { font: 14px sans-serif; }
+  ul { margin: 0; padding-left: 12px; }
+  li { padding: 3px; border-bottom: 1px solid #ddd; }
+  li.on { background: #def; font-weight: bold; }
+  .open > ul { display: block; }
+  .shut > ul { display: none; }
+  #list li:hover { color: red; }
+  #list li.on + li { margin-top: 4px; }
+  .dark li { background: #222; color: #eee; }
+</style>
+<body><div id="list"></div><p id="out"></p>
+<script src="words.js"></script>
+<script>
+  const list = document.getElementById("list"), out = document.getElementById("out");
+  let total = 0, frame = 0;
+  const heard = (event) => { total += event.target.dataset.n | 0; };
+  list.addEventListener("click", heard);
+  document.body.addEventListener("made", heard, true);
+  requestAnimationFrame(function step() {
+    frame++;
+    const ul = document.createElement("ul");
+    for (let i = 0; i < 25; i++) {
+      const li = document.createElement("li");
+      li.className = i % 5 ? "row" : "row on";
+      li.dataset.n = i;
+      li.setAttribute("role", "listitem");
+      li.title = "t" + i;
+      li.append(document.createTextNode(sentence(4)), Object.assign(document.createElement("b"), { textContent: i }));
+      ul.appendChild(li);
+    }
+    const part = document.createElement("section");
+    part.className = frame % 3 ? "open" : "shut";
+    part.append(ul);
+    list.prepend(part);
+    for (const li of list.querySelectorAll("li:nth-child(odd):not(.on)")) {
+      if (li.dataset.n % 4 === 1) li.classList.toggle("on");
+    }
+    total += part.getBoundingClientRect().height + part.offsetWidth + parseFloat(getComputedStyle(ul).paddingLeft);
+    ul.firstChild.click();
+    ul.lastChild.dispatchEvent(new CustomEvent("made", { bubbles: true, detail: frame }));
+    if (frame % 5 === 0) document.body.classList.toggle("dark");
+    if (frame % 4 === 0) {
+      const holder = document.createElement("div");
+      holder.innerHTML = list.lastElementChild.outerHTML;
+      list.replaceChild(holder.firstElementChild, list.lastElementChild);
+    }
+    if (list.children.length > 24) list.lastElementChild.remove();
+    ul.children[3].style.cssText = `width: ${50 + frame % 40}%; color: hsl(${frame * 9}, 60%, 40%)`;
+    out.textContent = `${frame}: ${Math.round(total)}`;
+    if (frame < 120) requestAnimationFrame(step);
+    else finished();
+  });
+</script>
+</html>

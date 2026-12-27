@@ -27,7 +27,7 @@ use url::Url;
 use webrender_api::units::DevicePoint;
 
 use crate::common::{ServoTest, click_at_point, wait_for_webview_scene_to_be_up_to_date};
-use crate::spin_for_at_most;
+use crate::{first_page_seen, page_limit, spin_for_at_most};
 
 tests![
     test_link_headers_in_one_process,
@@ -175,10 +175,11 @@ fn link_headers(multiprocess: bool) {
             .build()
     };
     let loaded = |webview: &WebView, at: &str| {
-        spin_for_at_most(&servo_test, Duration::from_secs(10), || {
+        spin_for_at_most(&servo_test, page_limit(Duration::from_secs(10)), || {
             webview.url().is_none_or(|url| url.path() != at) ||
                 webview.load_status() != LoadStatus::Complete
         });
+        first_page_seen();
     };
     // What the server was asked for `/to/<name>`.
     let asked = |name: &str| -> Option<(Option<String>, Option<String>)> {

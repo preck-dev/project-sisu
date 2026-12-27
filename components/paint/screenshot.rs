@@ -260,10 +260,10 @@ impl ScreenshotTaker {
                     return Some(screenshot_request);
                 }
 
-                let callback = screenshot_request.callback;
                 let Some(webview_renderer) =
                     renderer.webview_renderer(screenshot_request.webview_id)
                 else {
+                    let callback = screenshot_request.callback;
                     self.pending_callbacks.borrow_mut().push(Box::new(move || {
                         callback(Err(ScreenshotCaptureError::WebViewDoesNotExist))
                     }));
@@ -290,12 +290,13 @@ impl ScreenshotTaker {
                     error!("Failed to make the rendering context current: {error:?}");
                 }
                 let image = renderer.rendering_context.read_to_image(rect);
-                // What was read from a lost device is no picture of the page.
-                let result = if renderer.rendering_context.is_device_lost() {
-                    Err(ScreenshotCaptureError::DrawingStopped)
-                } else {
-                    image.ok_or(ScreenshotCaptureError::CouldNotReadImage)
-                };
+                // What was read from a lost device is no picture of the page. The request
+                // waits for the new device, or for the end of drawing.
+                if renderer.device_is_lost(gleam::gl::NO_ERROR) {
+                    return Some(screenshot_request);
+                }
+                let callback = screenshot_request.callback;
+                let result = image.ok_or(ScreenshotCaptureError::CouldNotReadImage);
                 self.pending_callbacks
                     .borrow_mut()
                     .push(Box::new(move || callback(result)));

@@ -3,11 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
 use script_bindings::reflector::reflect_dom_object;
-use script_bindings::weakref::WeakRef;
 use servo_canvas_traits::webgl::WebGLError::*;
 use servo_canvas_traits::webgl::{WebGLCommand, WebGLQueryId, webgl_channel};
 
@@ -16,34 +16,25 @@ use crate::dom::bindings::refcounted::Trusted;
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::webgl::webglobject::WebGLObject;
+use crate::dom::webgl::webglobjectsender::WebGLObjectSender;
 use crate::dom::webgl::webglrenderingcontext::{Operation, WebGLRenderingContext};
-use crate::dom::webglrenderingcontext::capture_webgl_backtrace;
 
 #[derive(JSTraceable, MallocSizeOf)]
 struct DroppableWebGLQuery {
-    context: WeakRef<WebGLRenderingContext>,
+    #[no_trace]
+    #[ignore_malloc_size_of = "Shared by the objects of the context"]
+    sender: Rc<WebGLObjectSender>,
     #[no_trace]
     gl_id: WebGLQueryId,
     marked_for_deletion: Cell<bool>,
 }
 
 impl DroppableWebGLQuery {
-    fn send_with_fallibility(&self, command: WebGLCommand, fallibility: Operation) {
-        if let Some(root) = self.context.root() {
-            let result = root.sender().send(command, capture_webgl_backtrace());
-            if matches!(fallibility, Operation::Infallible) {
-                result.expect("Operation failed");
-            }
-        }
-    }
-
     fn delete(&self, operation_fallibility: Operation) {
         if !self.marked_for_deletion.get() {
             self.marked_for_deletion.set(true);
-            self.send_with_fallibility(
-                WebGLCommand::DeleteQuery(self.gl_id),
-                operation_fallibility,
-            );
+            self.sender
+                .send(WebGLCommand::DeleteQuery(self.gl_id), operation_fallibility);
         }
     }
 }
@@ -71,23 +62,26 @@ impl WebGLQuery {
             query_result_available: Cell::new(None),
             query_result: Cell::new(0),
             droppable: DroppableWebGLQuery {
-                context: WeakRef::new(context),
+                sender: context.object_sender(),
                 gl_id: id,
                 marked_for_deletion: Cell::new(false),
             },
         }
     }
 
-    pub(crate) fn new(cx: &mut JSContext, context: &WebGLRenderingContext) -> DomRoot<Self> {
+    pub(crate) fn new(
+        cx: &mut JSContext,
+        context: &WebGLRenderingContext,
+    ) -> Option<DomRoot<Self>> {
         let (sender, receiver) = webgl_channel().unwrap();
         context.send_command(WebGLCommand::GenerateQuery(sender));
-        let id = receiver.recv().unwrap();
+        let id = context.answer(receiver)?;
 
-        reflect_dom_object(
+        Some(reflect_dom_object(
             cx,
             Box::new(Self::new_inherited(context, id)),
             &*context.global(),
-        )
+        ))
     }
 
     pub(crate) fn begin(
@@ -151,13 +145,19 @@ impl WebGLQuery {
     }
 
     fn update_results(&self, context: &WebGLRenderingContext) {
+        // The context may have been restored since this was asked for.
+        if context.validate_ownership(self).is_err() {
+            return;
+        }
         let (sender, receiver) = webgl_channel().unwrap();
         context.send_command(WebGLCommand::GetQueryState(
             sender,
             self.droppable.gl_id,
             constants::QUERY_RESULT_AVAILABLE,
         ));
-        let is_available = receiver.recv().unwrap();
+        let Some(is_available) = context.answer(receiver) else {
+            return;
+        };
         if is_available == 0 {
             self.query_result_available.set(None);
             return;
@@ -170,7 +170,10 @@ impl WebGLQuery {
             constants::QUERY_RESULT,
         ));
 
-        self.query_result.set(receiver.recv().unwrap());
+        let Some(result) = context.answer(receiver) else {
+            return;
+        };
+        self.query_result.set(result);
         self.query_result_available.set(Some(is_available));
     }
 

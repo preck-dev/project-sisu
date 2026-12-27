@@ -311,7 +311,7 @@ impl CanvasState {
             current_default_path: DomRefCell::new(Path::new()),
             buffered_sender: GenericBufferedSender::new(
                 canvas_thread_sender,
-                Box::new(move |cmds| (canvas_id, CanvasCommand::ProcessBatchMessages(cmds))),
+                Box::new(move |commands| (canvas_id, commands)),
                 servo_config::pref!(dom_canvas_msg_buffer_size) as usize,
             ),
         })
@@ -347,7 +347,7 @@ impl CanvasState {
 
     /// Send a canvas command immediately.
     /// If there are buffered commands, they are combined with this message
-    /// into a single `ProcessBatchMessages` to preserve ordering and avoid
+    /// into a single message to preserve ordering and avoid
     /// two separate sends.
     pub(super) fn send_canvas_command_immediate(&self, msg: CanvasCommand) {
         if !self.is_paintable() {

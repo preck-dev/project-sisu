@@ -26,7 +26,7 @@ pub fn write_changes(page: &mut page::Page, store: Option<&store::Store>) -> std
         return Ok(());
     }
     match store {
-        Some(store) => store.write(&page.history),
+        Some(store) => store.write(&page.history.borrow()),
         None => Ok(()),
     }
 }

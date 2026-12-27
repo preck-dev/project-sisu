@@ -1294,22 +1294,29 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
             };
             let moved = Vector::new((x - place.x).round(), 0.0);
             let cut = place.clips && width < place.width - 0.5;
-            if moved.x == 0.0 && !cut {
-                content
-                    .as_widget()
-                    .draw(tree, renderer, theme, style, layout, cursor, viewport);
-                continue;
-            }
-            let seen = Rectangle {
-                x: (origin.x + x).round(),
-                width: width.round(),
-                ..layout.bounds()
-            };
-            // A thing that is not cut is seen wherever it has come to.
-            let seen = if place.clips {
-                seen.intersection(viewport)
+            // Each thing has its layer in every picture, at rest too, and one that opens from
+            // nothing is a pixel wide, so that what it holds pushes its own layers. The software
+            // renderer compares the layers of two pictures by their place in the list: one more
+            // or one fewer and it paints the whole window again (issue #1746).
+            let seen = if !place.clips {
+                // A thing that is not cut is seen wherever it has come to, along the row. Its
+                // layer is no higher than it is: the software renderer pays for a layer by its
+                // size in every picture.
+                Rectangle {
+                    y: layout.bounds().y,
+                    height: layout.bounds().height,
+                    ..*viewport
+                }
+                .intersection(viewport)
+            } else if moved.x == 0.0 && !cut {
+                layout.bounds().intersection(viewport)
             } else {
-                Some(*viewport)
+                Rectangle {
+                    x: (origin.x + x).round(),
+                    width: width.round().max(1.0),
+                    ..layout.bounds()
+                }
+                .intersection(viewport)
             };
             let Some(seen) = seen.filter(|seen| seen.width >= 1.0) else {
                 continue;

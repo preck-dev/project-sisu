@@ -119,7 +119,7 @@ pub use crate::descriptors::{
     raise_own_limit, soft_limit,
 };
 pub use crate::environment::set_child_environment;
-pub use crate::error::StartError;
+pub use crate::error::{NO_PATH_RULE, StartError};
 pub use crate::kind::{ChildKind, Confinement};
 pub use crate::launcher::{CONTENT_PROCESS_ARGUMENT, LARGE_SEND_LIMIT, Launcher};
 #[cfg(target_os = "linux")]

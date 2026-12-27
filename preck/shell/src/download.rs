@@ -68,7 +68,7 @@ pub struct Entry {
     pub name: String,
     /// The folder it goes to, as text.
     pub folder: String,
-    /// The address, without a user name, a query or a fragment (rule DL12).
+    /// The address, without a user name, a query or a fragment (rule DL13).
     pub url: String,
     /// The address that the file is asked for again: as it was, with its query. It is in
     /// memory only, and is not written to `downloads.json`.
@@ -259,8 +259,8 @@ pub fn host_of(url: &str) -> String {
     }
 }
 
-/// The address as it is kept and written into the mark (rules DL12, DL13): with no user name, no
-/// password, no query and no fragment.
+/// The address as it is kept in the list (rule DL13): with no user name, no password, no query
+/// and no fragment.
 pub fn shown_address(url: &str) -> String {
     match url::Url::parse(url) {
         Ok(mut parsed) => {
@@ -582,15 +582,24 @@ pub fn default_folder_from(
 
 // ---------- the mark of the internet (rule DL12) ----------
 
-/// What the stream `Zone.Identifier` holds: the zone of the internet, and where the file came
-/// from.
+/// What the stream `Zone.Identifier` holds: the zone of the internet, and the site the file
+/// came from. Windows reads the stream, and may tell Microsoft where the file came from when
+/// it checks it, so no path, name of a file or query is in it (rule DL12).
 pub fn zone_text(address: &str) -> String {
-    let shown = shown_address(address);
-    if shown.is_empty() {
-        "[ZoneTransfer]\r\nZoneId=3\r\n".to_string()
-    } else {
-        format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={shown}\r\n")
+    match site_of(address) {
+        Some(site) => format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={site}\r\n"),
+        None => "[ZoneTransfer]\r\nZoneId=3\r\n".to_string(),
     }
+}
+
+/// The site of an address, with a slash at its end: scheme, host and a port that is not
+/// the usual one. An address that names no host (`data:`, `file:`) has none; a `blob:` address
+/// has that of the page that made it.
+fn site_of(address: &str) -> Option<String> {
+    let origin = url::Url::parse(address).ok()?.origin();
+    origin
+        .is_tuple()
+        .then(|| format!("{}/", origin.ascii_serialization()))
 }
 
 /// Gives `file` the mark that says it came from the internet. On a system that has no such
@@ -784,12 +793,28 @@ mod tests {
     }
 
     #[test]
-    fn the_mark_says_zone_3_and_where_from() {
-        assert_eq!(
-            zone_text("https://example.org/a.zip?token=1"),
-            "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.org/a.zip\r\n"
-        );
-        assert_eq!(zone_text(""), "[ZoneTransfer]\r\nZoneId=3\r\n");
+    fn the_mark_says_zone_3_and_names_the_site_alone() {
+        let named = |site: &str| format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={site}\r\n");
+        for (address, site) in [
+            (
+                "https://example.org/a/b.zip?token=1#frag",
+                "https://example.org/",
+            ),
+            ("http://127.0.0.1:8732/a.zip", "http://127.0.0.1:8732/"),
+            (
+                "blob:https://example.org/0f1e2d3c-0000-4000-8000-000000000000",
+                "https://example.org/",
+            ),
+        ] {
+            assert_eq!(zone_text(address), named(site), "{address}");
+        }
+        for address in ["", "data:text/plain,secret", "file:///srv/b.zip"] {
+            assert_eq!(
+                zone_text(address),
+                "[ZoneTransfer]\r\nZoneId=3\r\n",
+                "{address}"
+            );
+        }
     }
 
     /// Rule DL12, on the system that has the stream: the file is given the mark and it is read
@@ -803,10 +828,7 @@ mod tests {
         assert!(mark_from_internet(&file, "https://example.org/a.zip?q=1").expect("the stream"));
         let mark = read_mark(&file).expect("the stream is there");
         assert!(mark.contains("ZoneId=3"), "{mark}");
-        assert!(
-            mark.contains("HostUrl=https://example.org/a.zip\r\n"),
-            "{mark}"
-        );
+        assert!(mark.contains("HostUrl=https://example.org/\r\n"), "{mark}");
         // The mark goes with the file when it takes its name.
         let named = folder.path().join("a.zip");
         std::fs::rename(&file, &named).expect("the new name");

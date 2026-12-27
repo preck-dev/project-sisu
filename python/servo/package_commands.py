@@ -26,6 +26,7 @@ from mach.decorators import (
 from mach.registrar import Registrar
 
 import servo.gstreamer
+import servo.platform
 from python.servo.platform.build_target import SanitizerKind
 from servo.command_base import (
     BuildNotFound,
@@ -291,6 +292,9 @@ class PackageCommands(CommandBase):
                 print("Packaging OpenHarmony exited with return value %d" % e.returncode)
                 return e.returncode
         elif "darwin" in self.target.triple():
+            if not servo.gstreamer.may_package_macos(servo.platform.get().gstreamer_root(self.target)):
+                return 1
+
             print("Creating Servo.app")
             dir_to_dmg = path.join(target_dir, "dmg")
             dir_to_app = path.join(dir_to_dmg, "Servo.app")
@@ -367,6 +371,9 @@ class PackageCommands(CommandBase):
             print("Packaged Servo into " + dmg_path)
 
         elif "windows" in self.target.triple():
+            if not servo.gstreamer.may_package_windows(target_dir):
+                return 1
+
             dir_to_msi = path.join(target_dir, "msi")
             if path.exists(dir_to_msi):
                 print("Cleaning up from previous packaging")

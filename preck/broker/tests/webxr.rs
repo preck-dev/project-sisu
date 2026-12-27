@@ -730,6 +730,41 @@ fn check_38_the_callbacks_of_a_process_that_has_ended_are_removed() {
     assert_eq!(record.refused(), 0);
 }
 
+/// The decision to end a process may fall while the rule of a removal runs. The rule has then
+/// taken the callback off what the gate removes as it ends, so the registry must still hear of
+/// the removal: nothing else would remove it (#1334).
+#[test]
+fn check_38_a_callback_removed_as_the_process_is_found_out_is_removed() {
+    let main = Main::new();
+    let mut mine = process(&main, 3, false);
+    mine.set_callback(mine.page);
+    wait_until("the callback", || main.count(&Seen::Set(mine.page)) == 1);
+    assert_eq!(mine.shared.callbacks(), vec![mine.page]);
+
+    // The WebXR gate's loop and rule, with the decision put between the two.
+    let shared = mine.shared.clone();
+    let gate = preck_broker::gate(
+        &mine.record,
+        "webxr",
+        main.registry.sender(),
+        move |record, message| {
+            let message = preck_broker::webxr::rule(record, &shared, Prefs::default(), message);
+            for _ in 0..preck_broker::MOST_REFUSALS_IN_WINDOW {
+                record.refuse("test", "test", "on purpose".to_owned());
+            }
+            message
+        },
+    );
+    gate.send(RegistryMsg::RemoveDeviceChangeCallbacks(mine.page))
+        .expect("the gate is there");
+    wait_until("the removal", || {
+        // This gate wakes nothing, and the stand-in reads only when it is woken.
+        main.registry.wake();
+        main.count(&Seen::Remove(mine.page)) == 1
+    });
+    assert_eq!(mine.shared.callbacks(), Vec::new());
+}
+
 #[test]
 fn check_38_a_process_that_asks_nothing_has_no_refusals() {
     // A page that closes without ever having a navigator.xr removes its callbacks all the same.

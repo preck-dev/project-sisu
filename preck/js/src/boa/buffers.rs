@@ -498,7 +498,7 @@ pub mod wrappers2 {
     /// # Safety
     /// `contents` must be what `StealArrayBufferContents` returned, once, and `nbytes` the length of the
     /// buffer it was stolen from. As on SpiderMonkey, the result must be rooted before anything else can
-    /// allocate. (Memory that Boa does not own is [`NewExternalArrayBuffer`], which is a stub.)
+    /// allocate. (Memory that the caller keeps is [`NewExternalArrayBuffer`].)
     pub unsafe fn NewArrayBufferWithContents(
         cx: &mut JSContext,
         nbytes: usize,
@@ -511,26 +511,61 @@ pub mod wrappers2 {
             nbytes,
             "the length of the buffer that the contents were stolen from"
         );
-        match JsArrayBuffer::from_byte_block(*bytes, &mut cx.state().ctx) {
+        // Not `from_byte_block`, which reports the bytes to the collector as new: a reader of a byte stream
+        // passes its buffer on at every read, and each time a large one would bring a collection.
+        match JsArrayBuffer::from_detached(*bytes, &mut cx.state().ctx) {
             Ok(buffer) => object_to_raw(&JsObject::from(buffer)),
             Err(error) => fail(cx, error),
         }
     }
 
-    /// An `ArrayBuffer` over memory that Boa does not own (WebGPU's `datablock.rs`, WebAssembly's memory):
-    /// not written. Boa's buffers own their bytes, and a buffer over foreign bytes is the topic
-    /// `foreign-buffers` of the fork (milestone 6a).
+    /// An `ArrayBuffer` over the `nbytes` bytes at `contents`, which the caller owns (WebGPU's
+    /// `datablock.rs`, WebAssembly's memory): no copy is made. `free_func` is called once, with `contents`
+    /// and `free_user_data`, when the buffer is detached or collected, or when it could not be made. Null,
+    /// with an exception pending, if `contents` is null or not aligned to 8 bytes.
     ///
     /// # Safety
-    /// As on SpiderMonkey; it panics.
+    /// `contents` must be valid for reads and writes of `nbytes` bytes until `free_func` is called. Nothing
+    /// else may touch them while a borrow of the buffer's bytes is held or a built-in of the engine works on
+    /// them (code that script calls may), and no second buffer that is not detached may cover them.
+    /// `free_func` may be called while the collector runs: it must not use the context. As on SpiderMonkey,
+    /// the result must be rooted before anything else can allocate.
     pub unsafe fn NewExternalArrayBuffer(
-        _cx: &mut JSContext,
-        _nbytes: usize,
-        _contents: *mut c_void,
-        _free_func: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
-        _free_user_data: *mut c_void,
+        cx: &mut JSContext,
+        nbytes: usize,
+        contents: *mut c_void,
+        free_func: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+        free_user_data: *mut c_void,
     ) -> *mut JSObject {
-        crate::boa_stub!("an array buffer over memory that Boa does not own", "6a")
+        let release = move || {
+            if let Some(free) = free_func {
+                // SAFETY: the caller's function, with the caller's two pointers, once.
+                unsafe { free(contents, free_user_data) }
+            }
+        };
+        let Some(start) = NonNull::new(contents.cast::<u8>()) else {
+            release();
+            return fail(
+                cx,
+                JsNativeError::typ()
+                    .with_message("an array buffer over no memory")
+                    .into(),
+            );
+        };
+        // SAFETY: the caller's promise, which is that of `from_foreign`.
+        let made = unsafe {
+            JsArrayBuffer::from_foreign(
+                start,
+                nbytes,
+                release,
+                JsValue::undefined(),
+                &mut cx.state().ctx,
+            )
+        };
+        match made {
+            Ok(buffer) => object_to_raw(&JsObject::from(buffer)),
+            Err(error) => fail(cx, error),
+        }
     }
 
     /// Detaches an `ArrayBuffer`, taking its bytes and leaving it with none. `false`, with an exception
@@ -540,7 +575,20 @@ pub mod wrappers2 {
     /// `buffer` must hold a live object.
     pub unsafe fn DetachArrayBuffer(cx: &mut JSContext, buffer: HandleObject) -> bool {
         // SAFETY: as for this function.
-        unsafe { detach(cx, buffer) }.is_some()
+        let Some(object) = (unsafe { object_of(buffer.get()) }) else {
+            return false;
+        };
+        let Ok(array) = object.downcast::<ArrayBuffer>() else {
+            set_pending_type_error(cx, "not an ArrayBuffer");
+            return false;
+        };
+        match JsArrayBuffer::from(array).discard(&JsValue::undefined()) {
+            Ok(()) => true,
+            Err(error) => {
+                set_pending(cx, error);
+                false
+            },
+        }
     }
 
     /// Detaches an `ArrayBuffer` and gives its bytes, which [`NewArrayBufferWithContents`] makes a buffer of
@@ -586,19 +634,27 @@ pub mod wrappers2 {
         }
     }
 
-    /// Whether an `ArrayBuffer` has a detach key that is not `undefined`. Boa's buffers made by its own
-    /// functions have none, and the fork has no function that makes one with a key (WebAssembly's memory is
-    /// the user of it), so the answer is `false`.
+    /// Whether an `ArrayBuffer` has a detach key that is not `undefined`, as one made with a key by the
+    /// fork's `from_foreign` has (WebAssembly's memory). [`NewExternalArrayBuffer`] passes none. `false`,
+    /// with an exception pending, if `buffer` is not an `ArrayBuffer`.
     ///
     /// # Safety
     /// `buffer` must hold a live object; `is_defined` must be writable.
     pub unsafe fn HasDefinedArrayBufferDetachKey(
-        _cx: &mut JSContext,
-        _buffer: HandleObject,
+        cx: &mut JSContext,
+        buffer: HandleObject,
         is_defined: *mut bool,
     ) -> bool {
+        // SAFETY: as for this function.
+        let Some(object) = (unsafe { object_of(buffer.get()) }) else {
+            return false;
+        };
+        let Ok(array) = object.downcast::<ArrayBuffer>() else {
+            set_pending_type_error(cx, "not an ArrayBuffer");
+            return false;
+        };
         // SAFETY: the caller promises that it is writable.
-        unsafe { is_defined.write(false) };
+        unsafe { is_defined.write(JsArrayBuffer::from(array).has_detach_key()) };
         true
     }
 

@@ -21,7 +21,7 @@ One function answers whether a number is the process's own (`made_number`). The 
 
 **A page that has closed** may still be named by its process for 10 seconds (`RELEASED_GRACE`). After that, a number that is not above the floor is refused, and so is one that the constellation made. The process had that page, so the refusal does not count towards ending the process ([check 50](844-ending-a-process.md)). A refusal for a page that was given away counts.
 
-A number of the process's own that is above the floor (a frame of the same site) stays the process's after the frame has closed. It is refused only when the process has no page left in the window, and that refusal does not count either: `ProcessRecord::has_gone` asks whether the page is held or was just let go, not who made its number (#1425).
+A number of the process's own that is above the floor (a frame of the same site) stays the process's after the frame has closed. It is refused only when the process has no page left in the window, and that refusal does not count either: `ProcessRecord::has_gone` asks whether the page is held or was just let go, not who made its number (#1425). The window that is named must be the one that the page was in (`has_gone_from`, #1489).
 
 | Piece taken out or changed | Caught by |
 | --- | --- |

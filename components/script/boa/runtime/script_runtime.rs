@@ -25,9 +25,9 @@
 //! | `SetDOMCallbacks(DOM_CALLBACKS)`, `SetPreserveWrapperCallbacks` | **None**: a DOM object's wrapper is made, kept and freed by the collector with the object (milestone 2, `dom-wrappers.md`), so there is no class to ask and no wrapper to preserve. |
 //! | `SetUpEventLoopDispatch(dispatch_to_event_loop)` (the engine runs a task on the event loop: the end of a stream that WebAssembly compiles) | **None**: Boa does nothing off the thread; WebAssembly is Wasmtime's (milestone 8). `RuntimeCallbackData` goes with it. |
 //! | `InitConsumeStreamCallback(consume_stream, report_stream_error)` | **None**: `WebAssembly.compileStreaming` is milestone 8's. [`StreamConsumer`] is here because `trace.rs` names the type. |
-//! | `JobQueue::new()`, `set_on_context`, `SetPromiseRejectionTrackerCallback(promise_rejection_tracker)` | The executor and the rejection hook that the context was made with (`js::jobs`): a job queue that [`job_queue`](super::job_queue) runs at a microtask checkpoint, and a hook that writes down what the engine tells the host about rejected promises. The promises it is told about are read into the global's state at each checkpoint (`start_rejection_tracker`, `notify_rejection_tracker`: issue 8, `boa/promise`). |
+//! | `JobQueue::new()`, `set_on_context`, `SetPromiseRejectionTrackerCallback(promise_rejection_tracker)` | The executor and the rejection hook that the context was made with (`js::jobs`): a job queue that [`job_queue`](super::job_queue) runs at a microtask checkpoint, and a hook that writes down what the engine tells the host about rejected promises. The promises it is told about are read into the global's state at once (`start_rejection_tracker`: issue 8, `boa/promise`). |
 //! | `RegisterScriptEnvironmentPreparer(invoke_script_environment_preparer)` (the engine runs a Rust closure in a script's settings) | **None**: Boa calls into Rust only from native functions, which are given the context and whose caller entered the settings (`run_a_script`). |
-//! | `EnsureModuleHooksInitialized` | `js::jobs::refuse_modules_with`: every `import()` rejects. Modules are milestone 6c's (`ModuleLoader` of the context). |
+//! | `EnsureModuleHooksInitialized` | `js::modules::set_module_hooks`: `import()` and `import.meta` (`boa/scripting/modules.rs`). |
 //! | `set_gc_zeal_options` (`debugmozjs`) | `js_mem_gc_zeal_level` above 0 in a debug build: the collector collects at every allocation (`js::dom::collect_at_every_allocation`, milestone 2). SpiderMonkey's frequency has no counterpart: it is every allocation or none. |
 //! | `ContextOptionsRef`: asm.js, WebAssembly, `asyncStackCaptureDebuggeeOnly` | **None**: Boa has no asm.js; WebAssembly is Wasmtime's (milestone 8); async stacks are for the debugger, which is not built on Boa (D7). |
 //! | `JS_SetGlobalJitCompilerOption`, `JS_SetOffthreadIonCompilationEnabled`, `SetProcessBuildIdOp`, `DisableJitBackend` | **None**: Boa has no JIT and no machine code. |
@@ -47,6 +47,8 @@ use js::jobs::StringsToCompile;
 use js::jsapi::JSObject;
 use js::jsval::{ObjectValue, UndefinedValue};
 use js::realm::CurrentRealm;
+/// Boa's runtimes are never left behind, so a worker's needs no more than the engine.
+pub(crate) use js::rust::ParentRuntime as ParentOfWorker;
 use js::rust::{ParentRuntime, Runtime as RustRuntime, ThreadSafeJSContext, heap, limits};
 use malloc_size_of::MallocSizeOfOps;
 use malloc_size_of_derive::MallocSizeOf;
@@ -58,7 +60,7 @@ use script_bindings::settings_stack::{run_a_callback, run_a_script};
 use servo_config::pref;
 
 use crate::boa::promise::start_rejection_tracker;
-use crate::boa::scripting::refuse_import;
+use crate::boa::scripting::modules::MODULE_HOOKS;
 use crate::dom::bindings::codegen::UnionTypes::TrustedScriptOrString;
 use crate::dom::bindings::conversions::root_from_object;
 use crate::dom::bindings::refcounted::LivePromiseReferences;
@@ -125,8 +127,7 @@ impl Runtime {
         // `SetPromiseRejectionTrackerCallback`: the hook keeps the promises it is told about, and the checkpoint
         // reads them (issue 8, `boa/promise`).
         start_rejection_tracker(cx);
-        // Modules are milestone 6c's: `import()` rejects.
-        js::jobs::refuse_modules_with(cx, refuse_import);
+        js::modules::set_module_hooks(cx, MODULE_HOOKS);
         // `JS_SetSecurityCallbacks`: what `eval` and `Function` may compile.
         js::jobs::check_compiled_strings_with(
             cx,

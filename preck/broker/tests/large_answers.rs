@@ -20,7 +20,10 @@ use std::sync::Once;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use ipc_channel::platform::broker::set_large_send_limit;
+use net_traits::request::RequestId;
+use net_traits::{FetchResponseMsg, ResourceFetchTiming, ResourceTimingType};
 use preck_broker::{ProcessRecord, ProcessSender, gate};
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{
@@ -132,6 +135,60 @@ fn check_f31_an_answer_that_is_given_up_ends_its_stream() {
     assert_eq!(read(&reads), Read::Closed, "after an answer that was lost");
     // The stream ended although the first process still holds the sender that it answers into.
     drop(answers);
+}
+
+/// The same for a fetch (#1617): the process has one sender for all its fetches, so it is told in
+/// a message that the fetch has failed.
+#[test]
+fn check_1617_a_fetch_whose_answer_is_given_up_ends_in_an_error() {
+    #[derive(Deserialize, Serialize)]
+    struct Fetch(GenericSender<FetchResponseMsg>);
+
+    ipc();
+    let record = ProcessRecord::quiet("takes-no-large-body");
+    let (target, requests) = channel::<Fetch>().expect("a channel");
+    let to_gate = gate(&record, "test", target, |_, ask| Some(ask));
+    let (reply, reads) = channel::<FetchResponseMsg>().expect("a channel");
+    // The process's own copy, which keeps the channel open.
+    let _own = reply.clone();
+    to_gate.send(Fetch(reply)).expect("the gate takes it");
+    let Fetch(answers) = requests.recv().expect("the gate passes it on");
+
+    let id = RequestId::default();
+    let timing = ResourceFetchTiming::new(ResourceTimingType::Resource);
+    for message in [
+        FetchResponseMsg::ProcessResponseChunk(id, Bytes::from(vec![0; 80 * 1024])),
+        FetchResponseMsg::ProcessResponseEOF(id, Ok(()), timing),
+    ] {
+        answers
+            .send(message)
+            .expect("the first process's own channel");
+    }
+    wait_until("the writer to be done with both", || {
+        record.answers().written() == 2
+    });
+
+    let next = || reads.try_recv_timeout(Duration::from_secs(10));
+    assert!(
+        matches!(
+            next(),
+            Err(TryReceiveError::ReceiveError(error))
+                if !matches!(error, ReceiveError::Disconnected)
+        ),
+        "the large body's place"
+    );
+    assert!(matches!(
+        next(),
+        Ok(FetchResponseMsg::ProcessResponse(_, Err(_)))
+    ));
+    assert!(matches!(
+        next(),
+        Ok(FetchResponseMsg::ProcessResponseEOF(_, Err(_), _))
+    ));
+    assert!(
+        matches!(next(), Err(TryReceiveError::Empty)),
+        "nothing more"
+    );
 }
 
 #[test]

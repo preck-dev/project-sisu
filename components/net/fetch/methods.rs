@@ -23,7 +23,7 @@ use mime::{self, Mime};
 use net_traits::fetch::headers::{determine_nosniff, extract_mime_type_as_mime};
 use net_traits::filemanager_thread::FileTokenCheck;
 use net_traits::http_status::HttpStatus;
-use net_traits::policy_container::PolicyContainer;
+use net_traits::policy_container::{PolicyContainer, csp_lists_by_self_origin};
 use net_traits::request::{
     BodyChunkRequest, BodyChunkResponse, CredentialsMode, Destination, Initiator,
     InsecureRequestsPolicy, InternalRequest, Origin, ParserMetadata, RedirectMode, Referrer,
@@ -571,11 +571,39 @@ pub fn should_request_be_blocked_by_csp(
     csp_request: &csp::Request,
     policy_container: &PolicyContainer,
 ) -> (csp::CheckResult, Vec<csp::Violation>) {
-    policy_container
-        .csp_list
-        .as_ref()
-        .map(|c| c.should_request_be_blocked(csp_request))
-        .unwrap_or((csp::CheckResult::Allowed, Vec::new()))
+    check_by_self_origin(csp_request, policy_container, |csp_list, csp_request| {
+        csp_list.should_request_be_blocked(csp_request)
+    })
+}
+
+/// Runs `check` on each part of the CSP list, with the origin that `'self'` is for that part.
+/// Blocked by one part is blocked.
+fn check_by_self_origin(
+    csp_request: &csp::Request,
+    policy_container: &PolicyContainer,
+    check: impl Fn(&csp::CspList, &csp::Request) -> (csp::CheckResult, Vec<csp::Violation>),
+) -> (csp::CheckResult, Vec<csp::Violation>) {
+    let mut result = csp::CheckResult::Allowed;
+    let mut violations = Vec::new();
+    let Some(csp_list) = policy_container.csp_list.as_ref() else {
+        return (result, violations);
+    };
+    for (part, origin) in csp_lists_by_self_origin(
+        csp_list,
+        &policy_container.self_origins,
+        &csp_request.origin,
+    ) {
+        let csp_request = csp::Request {
+            origin,
+            ..csp_request.clone()
+        };
+        let (part_result, part_violations) = check(&part, &csp_request);
+        if part_result == csp::CheckResult::Blocked {
+            result = part_result;
+        }
+        violations.extend(part_violations);
+    }
+    (result, violations)
 }
 
 /// <https://www.w3.org/TR/CSP/#report-for-request>
@@ -583,11 +611,13 @@ pub fn report_violations_for_request_by_csp(
     csp_request: &csp::Request,
     policy_container: &PolicyContainer,
 ) -> Vec<csp::Violation> {
-    policy_container
-        .csp_list
-        .as_ref()
-        .map(|c| c.report_violations_for_request(csp_request))
-        .unwrap_or_default()
+    check_by_self_origin(csp_request, policy_container, |csp_list, csp_request| {
+        (
+            csp::CheckResult::Allowed,
+            csp_list.report_violations_for_request(csp_request),
+        )
+    })
+    .1
 }
 
 fn should_response_be_blocked_by_csp(
@@ -622,11 +652,9 @@ fn should_response_be_blocked_by_csp(
             .into_url(),
         redirect_count: csp_request.redirect_count,
     };
-    policy_container
-        .csp_list
-        .as_ref()
-        .map(|c| c.should_response_to_request_be_blocked(csp_request, &csp_response))
-        .unwrap_or((csp::CheckResult::Allowed, Vec::new()))
+    check_by_self_origin(csp_request, policy_container, |csp_list, csp_request| {
+        csp_list.should_response_to_request_be_blocked(csp_request, &csp_response)
+    })
 }
 
 /// [Main fetch](https://fetch.spec.whatwg.org/#concept-main-fetch)

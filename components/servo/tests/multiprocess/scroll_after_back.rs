@@ -23,7 +23,7 @@ use crate::common::{
     ServoTest, WebViewDelegateImpl, evaluate_javascript,
     show_webview_and_wait_for_rendering_to_be_ready,
 };
-use crate::{comes_true, spin_for_at_most, wait_for_title};
+use crate::{FIRST_PAGE_LIMIT, comes_true, spin_for_at_most, wait_for_title};
 
 tests![test_a_page_that_is_shown_again_hears_its_scrolls];
 
@@ -35,7 +35,7 @@ fn test_a_page_that_is_shown_again_hears_its_scrolls() {
         preferences.network_proxy_mode = "none".into();
         builder.opts(opts).preferences(preferences)
     });
-    servo_test.set_deadline(Duration::from_secs(18));
+    servo_test.set_deadline(FIRST_PAGE_LIMIT + Duration::from_secs(4));
     let (_server, url) = make_server(
         |request: HyperRequest<Incoming>,
          response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {

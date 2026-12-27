@@ -26,6 +26,7 @@ use crate::{spin_for_at_most, wait_for_title};
 tests![
     test_document_open_and_then_history_in_one_process,
     test_document_open_and_then_history_in_several_processes,
+    test_document_open_and_then_history_in_a_sandbox_with_its_origin,
     test_back_in_an_opened_document_in_one_process,
     test_back_in_an_opened_document_in_several_processes,
 ];
@@ -59,6 +60,12 @@ addEventListener('load', () => {
 });
 </script>"#;
 
+/// The same page in a frame whose sandbox leaves it its origin, and which says the frame's title.
+const AROUND: &str = r#"<!DOCTYPE html><title>loading</title>
+<iframe sandbox="allow-scripts allow-same-origin allow-popups" src="/page"></iframe><script>
+setInterval(() => { document.title = frames[0].document.title; }, 20);
+</script>"#;
+
 /// Keeps the windows that the page opens.
 #[derive(Default)]
 struct Popups {
@@ -74,19 +81,23 @@ impl WebViewDelegate for Popups {
     }
 }
 
-fn document_open_and_then_history(multiprocess: bool) {
+fn document_open_and_then_history(multiprocess: bool, path: &str) {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut opts = opts::Opts::default();
         opts.multiprocess = multiprocess;
         builder.opts(opts)
     });
     let (server, url) = make_server(
-        move |_: HyperRequest<Incoming>,
+        move |request: HyperRequest<Incoming>,
               response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
             response
                 .headers_mut()
                 .insert(CONTENT_TYPE, HeaderValue::from_static("text/html"));
-            *response.body_mut() = make_body(OPENER.as_bytes().to_vec());
+            let body = match request.uri().path() {
+                "/around" => AROUND,
+                _ => OPENER,
+            };
+            *response.body_mut() = make_body(body.as_bytes().to_vec());
         },
     );
     trail::keep();
@@ -94,7 +105,7 @@ fn document_open_and_then_history(multiprocess: bool) {
     let popups = Rc::new(Popups::default());
     *popups.context.borrow_mut() = Some(servo_test.rendering_context.clone());
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
-        .url(url.join("/page").expect("a URL").into_url())
+        .url(url.join(path).expect("a URL").into_url())
         .delegate(popups.clone())
         .build();
     // Each written script ran and reached its end, in its own document.
@@ -119,11 +130,17 @@ fn document_open_and_then_history(multiprocess: bool) {
 }
 
 fn test_document_open_and_then_history_in_one_process() {
-    document_open_and_then_history(false);
+    document_open_and_then_history(false, "/page");
 }
 
 fn test_document_open_and_then_history_in_several_processes() {
-    document_open_and_then_history(true);
+    document_open_and_then_history(true, "/page");
+}
+
+/// Issue #1489: the first process adds the flags of the page around a new frame. These do not take
+/// the frame its origin, so nothing is refused.
+fn test_document_open_and_then_history_in_a_sandbox_with_its_origin() {
+    document_open_and_then_history(true, "/around");
 }
 
 /// Back in a blank frame that `document.open()` wrote, to the entry before a fragment or

@@ -10,14 +10,14 @@
 <title>A short clip plays</title>
 <!-- The smoke test's check of issue #460 (section 8.7 of docs/design/process-broker.md): a clip
      plays and its frame, all green, is on the screen. Under the lockdown it plays in a media
-     process; the page says and shows the same as without it. It does not wait for `ended`: the
-     player does not always report the end of a short clip. The `test_media*` tests cover that. -->
+     process; the page says and shows the same as without it. It waits for `ended` too (issue
+     #1270). -->
 <video id="video" style="position: absolute; left: 0; top: 0; width: 200px; height: 200px"></video>
 <pre id="state" style="position: absolute; left: 0; top: 220px">waiting</pre>
 <script>
   var video = document.getElementById("video");
   var events = [];
-  ["loadedmetadata", "canplay", "playing", "error"].forEach(function (name) {
+  ["loadedmetadata", "canplay", "playing", "ended", "error"].forEach(function (name) {
     video.addEventListener(name, function () {
       if (events.indexOf(name) < 0) {
         events.push(name);

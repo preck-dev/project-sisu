@@ -54,6 +54,8 @@ macro_rules! icons {
 icons! {
     CloseTab => "x",
     NewTab => "plus",
+    NewWindow => "app-window",
+    Private => "eye-off",
     Bookmark => "star",
     Menu => "menu",
     Zoom => "zoom-in",

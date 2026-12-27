@@ -135,10 +135,10 @@ fn a_script_runs_in_the_realm_of_the_global_that_it_is_given() {
 }
 
 /// The realm of a function is the one that made it, also when it is asked from another realm
-/// (the fork's topic `function-realm`). A revoked proxy has none, and an object that is no
-/// function does not say: for those it is the current one.
+/// (the fork's topic `function-realm`). A revoked proxy and an object that is no function are
+/// found by their chain of prototypes; one with no prototype is taken for the current realm's.
 #[test]
-fn the_realm_of_a_function_is_the_one_that_made_it() {
+fn the_realm_of_an_object_is_the_one_that_made_it() {
     with_runtime(|cx| {
         let options = RealmOptions::default();
         // SAFETY: each global is rooted at once.
@@ -167,9 +167,16 @@ fn the_realm_of_a_function_is_the_one_that_made_it() {
             ("new Proxy(function () {}, {})", true),
             (
                 "const r = Proxy.revocable(function () {}, {}); r.revoke(); r.proxy",
-                false,
+                true,
             ),
-            ("({})", false),
+            (
+                "const s = Proxy.revocable({}, {}); s.revoke(); s.proxy",
+                true,
+            ),
+            ("({})", true),
+            // Two prototypes away from the `Object.prototype` of its realm.
+            ("Object.create(Object.create({}))", true),
+            ("Object.create(null)", false),
         ] {
             rooted!(&in(cx) let mut made = UndefinedValue());
             let options = CompileOptionsWrapper::new(cx, CString::new("test").expect("no nul"), 1);
@@ -221,7 +228,8 @@ fn a_script_that_throws_leaves_the_error_pending_and_the_runtime_usable() {
 
 /// Data nested as deeply as a page likes gives an error that script can catch, and the process goes on
 /// (issue #517; without the fork's topic `stack-depth` this thread's stack overflows). The depth is past
-/// the 50,000 levels that Boa's guard lets run inside each other, so no build gets to the end.
+/// the levels that Boa's guard lets run inside each other (10,000 for built-ins, such as this one), so
+/// no build gets to the end.
 #[cfg_attr(
     feature = "gc-stress",
     ignore = "a collection at every allocation of 100,000 objects takes too long"

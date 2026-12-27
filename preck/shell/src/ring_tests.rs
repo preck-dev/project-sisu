@@ -321,11 +321,11 @@ fn around() -> history_view::Around<()> {
 fn every_stop_of_history_draws_one_ring() {
     let mut history = history_page::Page::new(History::default(), None);
     history.now = 1_800_000_000;
-    let mut filled = history.clone();
+    let mut filled = history.copy();
     filled.visit("https://example.org/", Some("Example"), 1_800_000_000 - 60);
-    let mut form = filled.clone();
+    let mut form = filled.copy();
     form.click(history_page::Stop::ClearOpen);
-    let mut menu = filled.clone();
+    let mut menu = filled.copy();
     let dots = menu
         .stops()
         .into_iter()
@@ -334,7 +334,7 @@ fn every_stop_of_history_draws_one_ring() {
     menu.click(dots);
     assert!(matches!(menu.focus, history_page::Stop::NewTab(_)));
     // A deletion, then the form opened and left: the line is gone, and "Undo" with it.
-    let mut left = filled.clone();
+    let mut left = filled.copy();
     left.click(history_page::Stop::Delete(
         "https://example.org/".to_owned(),
     ));
@@ -532,18 +532,18 @@ fn every_stop_of_bookmarks_draws_one_ring() {
     bookmarks.add_link(&folder, "Other", "https://example.com/", 3);
     let empty = bookmarks_page::Page::new(Bookmarks::default(), None);
     let filled = bookmarks_page::Page::new(bookmarks, None);
-    let mut import = filled.clone();
+    let mut import = filled.copy();
     import.click(bookmarks_page::Stop::Import);
-    let mut export = filled.clone();
+    let mut export = filled.copy();
     export.click(bookmarks_page::Stop::Export);
-    let mut menu = filled.clone();
+    let mut menu = filled.copy();
     menu.click(bookmarks_page::Stop::More(vec![0]));
-    let mut edit = menu.clone();
+    let mut edit = menu.copy();
     edit.click(bookmarks_page::Stop::Edit(vec![0]));
-    let mut closed = filled.clone();
+    let mut closed = filled.copy();
     closed.click(bookmarks_page::Stop::Open(vec![1]));
     // A deletion, then "Import": the line is gone, and "Undo" with it.
-    let mut deleted = filled.clone();
+    let mut deleted = filled.copy();
     deleted.click(bookmarks_page::Stop::More(vec![0]));
     deleted.click(bookmarks_page::Stop::Delete(vec![0]));
     deleted.click(bookmarks_page::Stop::Import);

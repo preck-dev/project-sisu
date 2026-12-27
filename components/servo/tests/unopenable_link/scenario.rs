@@ -152,9 +152,9 @@ fn assert_nothing_happened(
     assert_eq!(delegate.crashes.get(), 0, "{what}");
 }
 
-pub(crate) fn links_that_a_new_tab_cannot_have(servo_test: ServoTest) {
+pub(crate) fn links_that_a_new_tab_cannot_have(servo_test: ServoTest, deadline: Duration) {
     // Below the time after which the test runner ends the test without a word.
-    servo_test.set_deadline(Duration::from_secs(16));
+    servo_test.set_deadline(deadline);
     let (server, url) = page_server(PAGE);
     let (other_server, other_url) = page_server("<!DOCTYPE html>");
     let delegate = Rc::new(Delegate {

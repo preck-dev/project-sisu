@@ -76,8 +76,8 @@ use servo_constellation_traits::ScriptToConstellationSender;
 use servo_geometry::{
     DeviceIndependentIntRect, convert_rect_to_css_pixel, convert_size_to_css_pixel,
 };
-use servo_media::ServoMedia;
 use servo_media::player::context::GlContext;
+use servo_media::{ClientContextId, ServoMedia};
 use servo_wakelock::DefaultWakeLockDelegate;
 use storage::{DataDirectory, new_private_storage_threads, new_storage_threads};
 use storage_traits::StorageThreads;
@@ -100,12 +100,12 @@ use crate::proxies::{ConstellationProxy, ProxyPreferences};
 use crate::responders::{AutomaticResponder, ServoErrorChannel};
 use crate::servo_delegate::{DefaultServoDelegate, ServoDelegate, ServoError};
 use crate::site_data_manager::{CookieOperationResponse, SiteDataManager};
-use crate::unbuilt_gates;
 use crate::webview::{MINIMUM_WEBVIEW_SIZE, WebView, WebViewInner};
 use crate::webview_delegate::{
     AllowOrDenyRequest, AuthenticationRequest, BluetoothDeviceSelectionRequest, EmbedderControl,
     FilePicker, NavigationRequest, PermissionRequest, ProtocolHandlerRegistration, WebResourceLoad,
 };
+use crate::{time_zone, unbuilt_gates};
 
 #[cfg(all(
     feature = "media-gstreamer",
@@ -521,6 +521,11 @@ impl ServoInner {
                 .borrow()
                 .notify_error(ServoError::DrawingStopped);
         }
+        if self.paint.borrow().take_moved_to_processor() {
+            self.delegate
+                .borrow()
+                .notify_error(ServoError::PagesDrawnByProcessor);
+        }
         self.run_pending_paint_callbacks();
         self.resend_accessibility_root_nodes_for_viewport_changes();
         self.send_new_frame_ready_messages();
@@ -679,6 +684,8 @@ impl ServoInner {
 
     fn handle_embedder_message(&self, message: EmbedderMsg) {
         match message {
+            // Dropping the sender lets the gate of a content process read on (#719).
+            EmbedderMsg::TakenByTheWindow(..) => {},
             EmbedderMsg::Status(webview_id, status_text) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
                     webview.set_status_text(status_text);
@@ -1185,7 +1192,9 @@ impl Servo {
     #[servo_tracing::instrument(name = "Servo::new", skip(builder))]
     fn new(builder: ServoBuilder) -> Self {
         // Global configuration options, parsed from the command line.
-        let opts = builder.opts.map(|opts| *opts).unwrap_or_default();
+        let mut opts = builder.opts.map(|opts| *opts).unwrap_or_default();
+        // Found out here, before any content process: one that is locked down cannot (issue #1932).
+        opts.time_zone = time_zone::checked(opts.time_zone.or_else(time_zone::of_the_system));
         opts::initialize_options(opts);
         let opts = opts::get();
 
@@ -1454,8 +1463,7 @@ impl Servo {
 
     pub fn setup_logging(&self) {
         let constellation_chan = self.0.constellation_proxy.sender();
-        let env = env_logger::Env::default();
-        let env_logger = EnvLoggerBuilder::from_env(env).build();
+        let env_logger = env_logger();
         let con_logger = FromEmbedderLogger::new(constellation_chan);
 
         let filter = max(env_logger.filter(), con_logger.filter());
@@ -1694,6 +1702,26 @@ fn create_constellation(
     );
 }
 
+/// The logger that writes to the error output, as `RUST_LOG` says. With `Opts::quiet_log` it
+/// writes nothing.
+fn env_logger() -> env_logger::Logger {
+    let mut builder = EnvLoggerBuilder::from_env(env_logger::Env::default());
+    if opts::get().quiet_log {
+        builder.filter_level(log::LevelFilter::Off);
+    }
+    builder.build()
+}
+
+/// Makes `env_logger()` the logger of a process that has none yet.
+#[cfg(feature = "multiprocess")]
+fn init_env_logger() {
+    let logger = env_logger();
+    let filter = logger.filter();
+    if log::set_boxed_logger(Box::new(logger)).is_ok() {
+        log::set_max_level(filter);
+    }
+}
+
 // A logger that logs to two downstream loggers.
 // This should probably be in the log crate.
 struct BothLogger<Log1, Log2>(Log1, Log2);
@@ -1721,8 +1749,7 @@ where
 #[cfg(feature = "multiprocess")]
 fn set_logger(script_to_constellation_sender: ScriptToConstellationSender) {
     let con_logger = FromScriptLogger::new(script_to_constellation_sender);
-    let env = env_logger::Env::default();
-    let env_logger = EnvLoggerBuilder::from_env(env).build();
+    let env_logger = env_logger();
 
     let filter = max(env_logger.filter(), con_logger.filter());
     let logger = BothLogger(env_logger, con_logger);
@@ -1782,11 +1809,12 @@ impl FirstProcessStarter {
 
 #[cfg(feature = "multiprocess")]
 impl Starter for FirstProcessStarter {
-    fn start(&self) -> Option<Channels> {
+    fn start(&self, page: ClientContextId) -> Option<Channels> {
         let (reply, answer) = generic_channel::channel()?;
         // The first process writes which event loop this is and which media process.
         self.send(MediaProcessRequest::Start {
             event_loop: None,
+            page: page.parts(),
             number: 0,
             reply,
         })?;
@@ -1794,9 +1822,10 @@ impl Starter for FirstProcessStarter {
         Some((to_media, from_media.into_ipc()?))
     }
 
-    fn lost(&self) {
+    fn lost(&self, page: ClientContextId) {
         let _ = self.send(MediaProcessRequest::Lost {
             event_loop: None,
+            page: page.parts(),
             number: 0,
         });
     }
@@ -1847,7 +1876,7 @@ impl Lockdown for LoadThenLock {
 /// Serve the players of one content process until it closes the channel.
 #[cfg(feature = "multiprocess")]
 fn run_media_process(content: MediaProcessContent) {
-    let _ = env_logger::try_init();
+    init_env_logger();
     #[cfg(all(
         feature = "media-gstreamer",
         target_os = "linux",
@@ -1950,6 +1979,8 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
             FetchThread::exit();
         },
         UnprivilegedContent::ServiceWorker(content) => {
+            // As for shared workers below.
+            init_env_logger();
             // Without the join, this process would end as soon as the manager's thread started.
             content
                 .start::<ServiceWorkerManager>(Arc::new(ImageCacheFactoryImpl::new(
@@ -1961,6 +1992,9 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
             FetchThread::exit();
         },
         UnprivilegedContent::SharedWorker(content) => {
+            // What the workers log goes to the error output of this process. No page's script
+            // thread is here, through which it could go to the first process.
+            init_env_logger();
             // A shared worker manager is given no media process.
             init_media_in_content_process(None);
             content

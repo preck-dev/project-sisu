@@ -30,6 +30,7 @@ use malloc_size_of::malloc_size_of_is_0;
 use malloc_size_of_derive::MallocSizeOf;
 use media::WindowGLContext;
 use net_traits::ResourceThreads;
+use net_traits::response::PendingRedirect;
 use paint_api::{CrossProcessPaintApi, PinchZoomInfos};
 use pixels::PixelFormat;
 use profile_traits::mem;
@@ -105,6 +106,24 @@ pub struct NewPipelineInfo {
     pub target_snapshot_params: TargetSnapshotParams,
     /// Name of this iframe, if any
     pub frame_name: Option<String>,
+    /// The state of the history entry, for a page that history loads again.
+    pub history_state: Option<RestoredHistoryState>,
+    /// A redirect to another site, which the document follows in place of fetching
+    /// `load_data.url`: the network answered the navigation of another process with it (issue
+    /// #941).
+    pub redirect: Option<Box<PendingRedirect>>,
+}
+
+/// The history state of the entry that a document is shown for, sent to a document that may
+/// not read it itself.
+#[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
+pub struct RestoredHistoryState {
+    /// The number that the entry names the state by.
+    pub id: HistoryStateId,
+    /// The structured data, as `pushState` or `replaceState` stored it.
+    pub data: Vec<u8>,
+    /// The origin of the document that stored it. No document of another origin is given it.
+    pub origin: ImmutableOrigin,
 }
 
 /// When a pipeline is closed, should its browsing context be discarded too?
@@ -221,6 +240,8 @@ pub enum ScriptThreadMessage {
     ExitFullScreen(PipelineId),
     /// Notifies the script that the document associated with this pipeline should 'unload'.
     UnloadDocument(PipelineId),
+    /// Scroll the page, which history loaded again, to where the one before was left.
+    RestoreScrollPosition(PipelineId, f32, f32),
     /// Notifies the script that the page around the frame with this pipeline is left or closed.
     HidePage(PipelineId, LeftPage),
     /// Notifies the script that the browser has closed this tab. It comes before anything else
@@ -289,9 +310,14 @@ pub enum ScriptThreadMessage {
         UpdatePipelineIdReason,
     ),
     /// Updates the history state and url of a given pipeline.
-    UpdateHistoryState(PipelineId, Option<HistoryStateId>, ServoUrl),
-    /// Removes inaccesible history states.
-    RemoveHistoryStates(PipelineId, Vec<HistoryStateId>),
+    /// The last field is the state, for a document that cannot read it itself: one that history
+    /// loaded again did not store it.
+    UpdateHistoryState(
+        PipelineId,
+        Option<HistoryStateId>,
+        ServoUrl,
+        Option<RestoredHistoryState>,
+    ),
     /// Focus a `Document` as part of the focusing steps which focuses all parent `Document`s of a
     /// newly focused `<iframe>`. Note that this is not used for the `Document` and `Element` that
     /// is gaining focus as that is handled locally in the originating `ScriptThread`.
@@ -359,6 +385,8 @@ pub enum ScriptThreadMessage {
     /// `Paint` scrolled and is updating the scroll states of the nodes in the given
     /// pipeline via the Constellation.
     SetScrollStates(PipelineId, ScrollStateUpdate),
+    /// The WebGL contexts with these numbers have lost their graphics device.
+    LoseWebGLContexts(Vec<u64>),
     /// Evaluate the given JavaScript and return a result via a corresponding message
     /// to the Constellation.
     EvaluateJavaScript(WebViewId, PipelineId, JavaScriptEvaluationId, String),

@@ -39,6 +39,7 @@ tests![
     test_media_process_that_does_not_answer,
     test_media_process_of_the_other_page,
     test_media_process_that_ends_by_itself,
+    test_media_process_ends_once,
 ];
 
 /// Send a signal to a process.
@@ -84,24 +85,24 @@ fn memory_files(process: u32) -> std::collections::BTreeSet<u64> {
 
 /// A page that can play a clip, in a locked-down content process whose players run in a media
 /// process.
-struct MediaPage {
-    servo_test: ServoTest,
-    webview: WebView,
-    delegate: Rc<WebViewDelegateImpl>,
-    server: Server,
+pub(crate) struct MediaPage {
+    pub(crate) servo_test: ServoTest,
+    pub(crate) webview: WebView,
+    pub(crate) delegate: Rc<WebViewDelegateImpl>,
+    pub(crate) server: Server,
     /// The address of the page.
-    url: Url,
+    pub(crate) url: Url,
     /// Where the content processes write down their process ids.
-    list: PathBuf,
+    pub(crate) list: PathBuf,
 }
 
-fn media_page() -> MediaPage {
+pub(crate) fn media_page() -> MediaPage {
     media_page_with(true, "")
 }
 
 /// [`media_page`], with the element that the first process plays the sound on. Without a
 /// media process the content process plays the clip itself, and is not locked down.
-fn media_page_with(media_process: bool, sink: &str) -> MediaPage {
+pub(crate) fn media_page_with(media_process: bool, sink: &str) -> MediaPage {
     let list = PathBuf::from(
         std::env::var(CONTENT_PROCESS_LIST_VARIABLE)
             .expect("The test program should have been started with a list of content processes"),
@@ -130,6 +131,11 @@ fn media_page_with(media_process: bool, sink: &str) -> MediaPage {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/wpt/tests/media/movie_5.webm"),
     )
     .expect("The clip should be read");
+    // 0.1 s long: the whole of it arrives in one piece.
+    let short_clip = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/wpt/tests/media/2x2-green.webm"),
+    )
+    .expect("The short clip should be read");
 
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut opts = opts::Opts::default();
@@ -147,6 +153,7 @@ fn media_page_with(media_process: bool, sink: &str) -> MediaPage {
               response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
             let (kind, body) = match request.uri().path() {
                 "/clip.webm" => ("video/webm", clip.clone()),
+                "/short.webm" => ("video/webm", short_clip.clone()),
                 _ => ("text/html", PAGE.as_bytes().to_vec()),
             };
             response
@@ -184,7 +191,7 @@ fn mapped_plugins() -> Vec<String> {
 }
 
 /// Whether a process is gone within 3 seconds.
-fn goes_away(servo_test: &ServoTest, process: u32) -> bool {
+pub(crate) fn goes_away(servo_test: &ServoTest, process: u32) -> bool {
     let process = PathBuf::from(format!("/proc/{process}"));
     let start = Instant::now();
     while process.exists() && start.elapsed() < Duration::from_secs(3) {
@@ -195,7 +202,7 @@ fn goes_away(servo_test: &ServoTest, process: u32) -> bool {
 
 /// The descriptors of a process: the number, what it is, and how it is open (`O_RDONLY`,
 /// `O_WRONLY` or `O_RDWR`).
-fn descriptors(process: u32) -> Vec<(u32, PathBuf, i32)> {
+pub(crate) fn descriptors(process: u32) -> Vec<(u32, PathBuf, i32)> {
     std::fs::read_dir(format!("/proc/{process}/fd"))
         .expect("The descriptors of the process should be readable")
         .filter_map(|entry| {
@@ -212,7 +219,7 @@ fn descriptors(process: u32) -> Vec<(u32, PathBuf, i32)> {
 
 /// What the first process has written to the sink of
 /// [`test_media_process_sound`], as samples.
-fn samples_of(file: &Path) -> Vec<f32> {
+pub(crate) fn samples_of(file: &Path) -> Vec<f32> {
     std::fs::read(file)
         .unwrap_or_default()
         .chunks_exact(4)
@@ -222,10 +229,16 @@ fn samples_of(file: &Path) -> Vec<f32> {
 
 /// Waits until the clip of a page has ended, and returns how long it took.
 fn seconds_to_the_end(servo_test: &ServoTest, webview: &servo::WebView) -> (f64, f64) {
-    assert!(
-        comes_true(servo_test, webview, "window.seconds > 0"),
-        "The clip should play to its end"
-    );
+    if !comes_true(servo_test, webview, "window.seconds > 0") {
+        let state = evaluate_javascript(
+            servo_test,
+            webview.clone(),
+            "`at ${video.currentTime} of ${video.duration}, readyState ${video.readyState}, \
+             paused ${video.paused}, ended ${video.ended}, seeking ${video.seeking}, \
+             error ${video.error && video.error.code}`",
+        );
+        panic!("The clip should play to its end: {state:?}");
+    }
     let number = |script: &str| match evaluate_javascript(servo_test, webview.clone(), script) {
         Ok(JSValue::Number(number)) => number,
         other => panic!("{script} should be a number: {other:?}"),
@@ -305,6 +318,44 @@ fn test_media_process_sound() {
     );
     assert!(both.iter().all(|sample| sample.abs() <= 1.0));
     assert_eq!(delegate.crashes.get(), 0);
+    server.close();
+}
+
+/// Issue #1455: a clip that ended is not reported as ended again, also when its page is busy
+/// while it ends and the player looks for a lost end.
+fn test_media_process_ends_once() {
+    let MediaPage {
+        servo_test,
+        webview,
+        server,
+        ..
+    } = media_page();
+    // The page is busy from shortly before the end of the clip until well after it.
+    let _ = evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "play(); window.ends = 0; window.busy = false;
+         video.addEventListener('ended', () => {
+             window.ends += 1;
+             setTimeout(() => { window.settled = true; }, 1000);
+         });
+         video.addEventListener('timeupdate', () => {
+             if (!busy && !video.ended && video.currentTime > 4.5) {
+                 busy = true;
+                 const until = performance.now() + 2500;
+                 while (performance.now() < until) {}
+             }
+         });",
+    );
+    assert!(
+        comes_true(&servo_test, &webview, "window.settled === true"),
+        "The clip should play to its end"
+    );
+    assert_eq!(
+        evaluate_javascript(&servo_test, webview.clone(), "`${busy} ${ends}`"),
+        Ok(JSValue::String("true 1".into())),
+        "The page should have been busy, and have been told of one end"
+    );
     server.close();
 }
 

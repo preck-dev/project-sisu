@@ -10,6 +10,11 @@ use log::error;
 
 use crate::kind::ChildKind;
 
+/// The words in the reason of a start that failed because this system has neither of the two
+/// kernel rules that the Linux lockdown holds paths with: it refused the mount namespace, which
+/// needs a user namespace, and it has no Landlock. The window looks for them, to say so.
+pub const NO_PATH_RULE: &str = "this system offers neither a user namespace nor Landlock";
+
 /// A child that could not be started, with the reason in its message. The message begins "Could
 /// not start a content process" (or a worker process) and says why. It is logged when the error
 /// is made, so that it is seen whatever the caller does with the error.

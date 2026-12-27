@@ -12,6 +12,9 @@
 //! The window holds one of these from the start, whether or not a tab shows the page: it is what
 //! a finished load, the command and the address field's suggestions ask.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use unicode_segmentation::UnicodeSegmentation;
@@ -105,7 +108,8 @@ pub fn day_at(zone: &TimeZone, now: u64, seconds: u64) -> Day {
 
 #[derive(Clone, Debug)]
 pub struct Page {
-    pub history: History,
+    /// What is kept. The one part of the page that every window of a profile shares.
+    pub history: Rc<RefCell<History>>,
     pub search: String,
     pub focus: Stop,
     /// What the last deletion took, which Undo gives back (rule HI6).
@@ -135,6 +139,11 @@ pub struct Page {
 
 impl Page {
     pub fn new(history: History, unreadable: Option<String>) -> Page {
+        Page::over(Rc::new(RefCell::new(history)), unreadable)
+    }
+
+    /// A page of its own over a history that another page may show too.
+    pub fn over(history: Rc<RefCell<History>>, unreadable: Option<String>) -> Page {
         Page {
             history,
             search: String::new(),
@@ -152,6 +161,16 @@ impl Page {
             open: None,
             clear: None,
             deleted: None,
+        }
+    }
+
+    /// The page with a history of its own, a copy of this one. A `clone` shares it.
+    #[cfg(all(test, feature = "window"))]
+    pub(crate) fn copy(&self) -> Page {
+        let history = Rc::new(RefCell::new(self.history.borrow().clone()));
+        Page {
+            history,
+            ..self.clone()
         }
     }
 
@@ -211,7 +230,7 @@ impl Page {
         if !self.keeping {
             return false;
         }
-        let kept = self.history.visit(address, title, now);
+        let kept = self.history.borrow_mut().visit(address, title, now);
         self.changed |= kept;
         kept
     }
@@ -219,7 +238,7 @@ impl Page {
     /// The title of a page changed after it loaded. Not a visit, and nothing is added while the
     /// setting is off.
     pub fn retitle(&mut self, address: &str, title: &str) {
-        if self.keeping && self.history.retitle(address, title) {
+        if self.keeping && self.history.borrow_mut().retitle(address, title) {
             self.changed = true;
         }
     }
@@ -227,21 +246,27 @@ impl Page {
     /// Takes a page out of the list without a line or an Undo: what Shift+Delete does on a row of
     /// the address field's suggestions (rule HI7). Returns whether it was there.
     pub fn forget(&mut self, address: &str) -> bool {
-        let gone = self.history.remove(address).is_some();
+        let gone = self.history.borrow_mut().remove(address).is_some();
         self.changed |= gone;
         gone
     }
 
     /// The pages the search finds, the one visited last first.
-    pub fn found(&self) -> Vec<&Entry> {
-        self.history.search(&self.search)
+    pub fn found(&self) -> Vec<Entry> {
+        let history = self.history.borrow();
+        history.search(&self.search).into_iter().cloned().collect()
+    }
+
+    /// How many pages the search finds.
+    pub fn found_count(&self) -> usize {
+        self.history.borrow().search(&self.search).len()
     }
 
     /// The rows drawn: the first [`MAX_ROWS`] of what was found (rule HI4).
-    pub fn rows(&self) -> Vec<&Entry> {
-        let mut found = self.found();
-        found.truncate(MAX_ROWS);
-        found
+    pub fn rows(&self) -> Vec<Entry> {
+        let history = self.history.borrow();
+        let found = history.search(&self.search);
+        found.into_iter().take(MAX_ROWS).cloned().collect()
     }
 
     /// The clock time of the latest visit, "14:05".
@@ -493,7 +518,7 @@ impl Page {
             },
             Stop::Delete(url) => {
                 let place = self.rows().iter().position(|entry| entry.url == url);
-                let Some(gone) = self.history.remove(&url) else {
+                let Some(gone) = self.history.borrow_mut().remove(&url) else {
                     return;
                 };
                 self.line = Some(words::deleted(gone.name()));
@@ -509,7 +534,7 @@ impl Page {
                     return;
                 }
                 let place = self.rows().iter().position(|entry| entry.url == url);
-                let gone = self.history.remove_site(&site);
+                let gone = self.history.borrow_mut().remove_site(&site);
                 if gone.is_empty() {
                     return;
                 }
@@ -522,7 +547,7 @@ impl Page {
             },
             Stop::Undo => {
                 if let Some(entries) = self.removed.take() {
-                    self.history.restore(entries);
+                    self.history.borrow_mut().restore(entries);
                     self.changed = true;
                     self.line = None;
                 }
@@ -559,9 +584,9 @@ impl Page {
         let range = form.range;
         let since = range.since(self.now);
         if data.contains(&Data::History) {
-            let before = self.history.clone();
-            self.history.clear_since(since);
-            self.changed |= self.history != before;
+            let before = self.history.borrow().clone();
+            self.history.borrow_mut().clear_since(since);
+            self.changed |= *self.history.borrow() != before;
         }
         let names: Vec<&str> = data.iter().map(|data| data.label()).collect();
         let pages_keep = data.iter().any(|data| data.held_by_pages());
@@ -622,13 +647,15 @@ mod tests {
     #[test]
     fn rows_are_the_pages_visited_last_first_and_a_search_narrows_them() {
         let mut page = page();
-        let names: Vec<&str> = page.rows().iter().map(|entry| entry.name()).collect();
+        let rows = page.rows();
+        let names: Vec<&str> = rows.iter().map(|entry| entry.name()).collect();
         assert_eq!(
             names,
             ["A local page", "Example B", "Example A", "The Rust Book"]
         );
         type_in(&mut page, "example");
-        let names: Vec<&str> = page.rows().iter().map(|entry| entry.name()).collect();
+        let rows = page.rows();
+        let names: Vec<&str> = rows.iter().map(|entry| entry.name()).collect();
         assert_eq!(names, ["Example B", "Example A"]);
         page.backspace();
         assert_eq!(page.search, "exampl");
@@ -674,7 +701,7 @@ mod tests {
         );
         // Midnight is the zone's: nine hours west it is still Thursday.
         page.zone = TimeZone::fixed(jiff::tz::offset(-9));
-        let first = page.day_of(page.rows()[0]);
+        let first = page.day_of(&page.rows()[0]);
         assert_eq!(first.date.as_deref(), Some("Thursday 14 January"));
     }
 
@@ -703,7 +730,7 @@ mod tests {
         let mut page = page();
         page.click(Stop::Delete("https://example.org/a".to_owned()));
         assert_eq!(page.line.as_deref(), Some("Deleted: Example A"));
-        assert!(page.history.get("https://example.org/a").is_none());
+        assert!(page.history.borrow().get("https://example.org/a").is_none());
         assert!(page.take_changed());
         assert!(page.stops().contains(&Stop::Undo));
         // The keyboard stays in the list, on the row that took its place.
@@ -712,7 +739,7 @@ mod tests {
             Stop::Open("https://doc.rust-lang.org/book/".to_owned())
         );
         page.click(Stop::Undo);
-        assert!(page.history.get("https://example.org/a").is_some());
+        assert!(page.history.borrow().get("https://example.org/a").is_some());
         assert_eq!(page.line, None);
         assert!(!page.stops().contains(&Stop::Undo));
         assert_eq!(page.focus, Stop::Search);
@@ -725,10 +752,10 @@ mod tests {
         page.click(Stop::DeleteSite("https://example.org/a".to_owned()));
         assert_eq!(page.menu, None);
         assert_eq!(page.line.as_deref(), Some("Deleted 2 pages of example.org"));
-        assert_eq!(page.history.len(), 2);
+        assert_eq!(page.history.borrow().len(), 2);
         assert!(page.stops().contains(&Stop::Undo));
         page.click(Stop::Undo);
-        assert_eq!(page.history.len(), 4);
+        assert_eq!(page.history.borrow().len(), 4);
     }
 
     #[test]
@@ -739,7 +766,7 @@ mod tests {
         assert!(page.stops().contains(&Stop::NewTab(file.clone())));
         assert!(!page.stops().contains(&Stop::DeleteSite(file.clone())));
         page.click(Stop::DeleteSite(file));
-        assert_eq!(page.history.len(), 4);
+        assert_eq!(page.history.borrow().len(), 4);
     }
 
     const BOOK: &str = "https://doc.rust-lang.org/book/";
@@ -887,7 +914,7 @@ mod tests {
         page.click(Stop::ClearYes);
         assert_eq!(page.line.as_deref(), Some(words::CLEAR_NONE));
         assert!(page.form.is_some(), "the form stays open");
-        assert_eq!(page.history.len(), 4);
+        assert_eq!(page.history.borrow().len(), 4);
         assert_eq!(page.take_clear(), None);
         assert!(!page.take_changed());
     }
@@ -899,7 +926,8 @@ mod tests {
         tick(&mut page, Data::History);
         page.click(Stop::ClearYes);
         // The pages visited 600, 60 and 10 seconds ago go; the one from two hours ago stays.
-        let names: Vec<&str> = page.rows().iter().map(|entry| entry.name()).collect();
+        let rows = page.rows();
+        let names: Vec<&str> = rows.iter().map(|entry| entry.name()).collect();
         assert_eq!(names, ["The Rust Book"]);
         assert!(page.form.is_none());
         assert_eq!(page.focus, Stop::ClearOpen);
@@ -918,7 +946,7 @@ mod tests {
         page.click(Stop::Range(Range::Last24Hours));
         tick(&mut page, Data::History);
         page.click(Stop::ClearYes);
-        assert!(page.history.is_empty());
+        assert!(page.history.borrow().is_empty());
         // Everything, on a list that has a page with an old and a new visit.
         let mut page = Page::new(History::default(), None);
         page.now = NOW;
@@ -930,16 +958,16 @@ mod tests {
         tick(&mut page, Data::History);
         page.click(Stop::ClearYes);
         // The page with an old visit stays with the old visit only, and the other is whole.
-        assert_eq!(page.history.len(), 2);
+        assert_eq!(page.history.borrow().len(), 2);
         assert_eq!(
-            page.history.get("https://a.test/").unwrap().visits,
+            page.history.borrow().get("https://a.test/").unwrap().visits,
             [NOW - 3 * 86_400]
         );
         page.click(Stop::ClearOpen);
         page.click(Stop::Range(Range::Everything));
         tick(&mut page, Data::History);
         page.click(Stop::ClearYes);
-        assert!(page.history.is_empty());
+        assert!(page.history.borrow().is_empty());
     }
 
     #[test]
@@ -956,7 +984,7 @@ mod tests {
         let request = page.take_clear().expect("the window is asked");
         assert_eq!(request.range, Range::Last7Days);
         assert_eq!(request.data, [Data::Cookies, Data::Downloads]);
-        assert_eq!(page.history.len(), 4, "the history was not ticked");
+        assert_eq!(page.history.borrow().len(), 4, "the history was not ticked");
         assert!(!page.take_changed());
         let line = page.line.clone().unwrap();
         assert!(line.starts_with("Cleared: cookies and site data, the list of downloads."));
@@ -1041,9 +1069,13 @@ mod tests {
         page.keeping = false;
         assert!(!page.visit("https://new.test/", Some("New"), NOW));
         page.retitle("https://example.org/a", "Renamed");
-        assert_eq!(page.history.len(), 4);
+        assert_eq!(page.history.borrow().len(), 4);
         assert_eq!(
-            page.history.get("https://example.org/a").unwrap().title,
+            page.history
+                .borrow()
+                .get("https://example.org/a")
+                .unwrap()
+                .title,
             "Example A"
         );
         page.take_changed();

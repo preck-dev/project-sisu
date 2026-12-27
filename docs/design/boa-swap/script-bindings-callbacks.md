@@ -118,5 +118,8 @@ Boa 0.22 keeps `JsObject::get_function_realm` to itself, so the answer was world
 `realm_of` (`preck/js/src/boa/object.rs`) asks it for every object that can be called (except the objects made by
 `JS_NewObject` and the wrappers, which record their realm). The answer is now world 1 for both, as the standard says
 (`a_callback_made_in_a_second_realm_is_called_in_that_realm_and_reported_to_its_global`). Bound functions and proxies
-are followed; for a revoked proxy, which has no realm, the current one is entered
-(`the_realm_of_a_function_is_the_one_that_made_it` in `preck/js/tests/evaluate_script.rs`).
+are followed. For a revoked proxy, which `get_function_realm` refuses, and for an object that is no function, the
+realm is the one whose global object or `Object.prototype` is in the object's chain of prototypes (issue #1582):
+Boa leaves a proxy the `Object.prototype` of the realm that made it in that slot
+(`the_realm_of_an_object_is_the_one_that_made_it` in `preck/js/tests/evaluate_script.rs`). An object whose
+prototype script set to another realm's is taken for that realm's.

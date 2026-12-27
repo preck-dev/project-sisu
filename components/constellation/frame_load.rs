@@ -63,6 +63,18 @@ pub(crate) fn history_handling<Id>(
     asked
 }
 
+/// Whether the parent's own load into its frame is believed when it says that it is a reload.
+/// `shown` is the event loop of the page that the frame shows and `parent` that of the page around
+/// it, `None` for a page that is gone. A frame of another event loop asks for its reload itself:
+/// a parent there that says so would have the frame's history state sent to the process of the
+/// address that it names (docs/design/process-broker/1454-history-states-for-a-reload.md).
+pub(crate) fn parent_may_reload<EventLoopId: PartialEq>(
+    shown: Option<EventLoopId>,
+    parent: Option<EventLoopId>,
+) -> bool {
+    shown.is_some() && shown == parent
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,6 +97,19 @@ mod tests {
             assert_eq!(history_handling(Auto, shown, completely_loaded), Auto);
             assert_eq!(history_handling(Push, shown, completely_loaded), Push);
             assert_eq!(history_handling(Replace, shown, completely_loaded), Replace);
+        }
+    }
+
+    #[test]
+    fn check_21_a_parent_reloads_only_a_frame_of_its_event_loop() {
+        assert!(parent_may_reload(Some(1), Some(1)));
+        for (shown, parent) in [
+            (Some(1), Some(2)),
+            (None, Some(1)),
+            (Some(1), None),
+            (None, None),
+        ] {
+            assert!(!parent_may_reload(shown, parent), "{shown:?} {parent:?}");
         }
     }
 }

@@ -4,15 +4,18 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The window: Iced's application, with the engine inside it.
+//! The window: the state of one of Iced's windows, with its part of the engine inside it.
+//! `app/windows.rs` holds the windows and hands each its messages.
 //!
 //! The picture of the page comes from [`Engine::take_frame`] as RGBA pixels, becomes an Iced
 //! image, and is drawn by [`PageView`]. Everything in this file runs on the main thread, where
 //! the engine was made.
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -40,7 +43,7 @@ use tempfile::TempDir;
 use url::Url;
 
 use crate::access::{self, Layout, Part};
-use crate::address::{AddressError, parse_address};
+use crate::address::{AddressError, parse_address, refused_line};
 use crate::blocked_days::{self, BlockedDays};
 use crate::bookmarks::describe::{self as bookmarks_describe, Item as BookmarkItem};
 use crate::bookmarks::page::{
@@ -65,6 +68,7 @@ use crate::keys::{self, Decision, Owner, PageKeys};
 use crate::loading::{self, Load};
 use crate::notice::{self, LinePressed, PageNotice, Pressed as NoticePressed};
 use crate::notification::Notifications;
+use crate::page::Secret;
 use crate::page_tree::{PageFacts, Reader};
 use crate::page_view::{InputField, PageEvent, PageView};
 use crate::paint::Paint;
@@ -99,13 +103,15 @@ use crate::watch::watched;
 use crate::{
     appearance, bookmarks, bookmarks_view, check_tabs, check_typing, download_view, fonts,
     group_view, history, history_view, licences, limit, look, menu_view, notice_view,
-    notification_view, question_view, report_view, settings_view, sidebar_view, site_view,
-    start_view, strings, suggest_view, tab_view,
+    notification_view, private_mark, question_view, report_view, settings_view, sidebar_view,
+    site_view, start_view, strings, suggest_view, tab_view,
 };
 
 mod address;
 mod autoscroll;
 mod bookmarks_page;
+#[cfg(test)]
+mod card_tests;
 mod chrome;
 mod command;
 mod downloads;
@@ -120,9 +126,15 @@ mod location;
 mod menu;
 mod motion;
 mod notices;
+mod open_tabs;
 mod page_area;
 mod page_input;
 mod permissions;
+mod places;
+mod private;
+#[cfg(test)]
+mod private_tests;
+mod program;
 mod pump;
 #[cfg(test)]
 mod question_tests;
@@ -140,12 +152,15 @@ mod tab_menu;
 mod tabs;
 mod tree;
 mod view;
+mod windows;
 mod zoom;
 
 use self::chrome::{Chrome, ChromeMessage};
+use self::program::Program;
 use self::tabs::follow_pointer;
 use self::view::{command_button, field_ring};
 use crate::title_bar::WindowButton;
+use crate::window_kind::WindowKind;
 use crate::{frame, screen, title_bar_view};
 
 /// How long the self-check may take before it counts as failed.
@@ -160,14 +175,6 @@ struct Bench {
     /// When the redraw that is being timed was asked for.
     started: Option<Instant>,
     rounds: u32,
-}
-
-/// Asks Iced for a screenshot of the window. To make one, Iced draws the whole window again, with
-/// the latest picture of the page in it, and reads the result back.
-fn screenshot_task() -> Task<Message> {
-    window::oldest()
-        .and_then(window::screenshot)
-        .map(Message::Screenshot)
 }
 
 /// The id of the address field, so that a command can put the focus in it.
@@ -204,6 +211,7 @@ fn surveyed_parts(
         parts.push((widget::Id::new(command.name()), Part::Button(command)));
     }
     parts.push((tab_view::new_tab_id(), Part::Button(Command::NewTab)));
+    parts.push((widget::Id::new(private_mark::ID), Part::PrivateMark));
     for button in WindowButton::ALL {
         parts.push((title_bar_view::id(button), Part::WindowButton(button)));
     }
@@ -228,6 +236,8 @@ struct Surveyed {
     caret: Option<Caret>,
     /// What the window showed when the look was asked for.
     of: Option<Box<access::State>>,
+    /// The number of the look, counted from 1 in the order in which the looks were asked for.
+    look: u64,
 }
 
 /// Walks Iced's widgets and notes where each of the parts that have an id is. Iced's own widgets
@@ -408,6 +418,10 @@ struct Access {
     surveyed: Option<access::State>,
     /// What the window showed when the look that was last answered was asked for.
     answered: Option<Box<access::State>>,
+    /// The number of the last look that was asked for, and the highest one that was answered.
+    /// Answers need not come in the order of the looks.
+    looks: u64,
+    answered_look: u64,
     /// How many times in a row a look has been made again because it did not find every item of
     /// the page of settings.
     survey_retries: u8,
@@ -474,6 +488,10 @@ enum Message {
     PanelPressed(Control),
     /// A click outside the panel, which closes it and does nothing else (section 9.3).
     ClosePanel,
+    /// The system asks for the window to be closed.
+    CloseRequested,
+    /// An answer of the question before closing (`app/private.rs`).
+    CloseQuestion(crate::close_question::Stop),
     /// A key was pressed that may be a shortcut.
     Key(Shortcut),
     /// A key was pressed or released: the page has it if the keyboard is on the page and the key
@@ -501,6 +519,10 @@ enum Message {
     OpenSite(usize),
     /// A button of a page of ours (a failed load, a warning) was pressed, by its number.
     NoticePressed(usize),
+    /// The field for the proxy's password was written in.
+    ProxyPassword(Secret),
+    /// Whether that field has the keyboard, after a press of the mouse.
+    ProxyPasswordFocused(bool),
     /// A choice of "What goes wrong?" on the report page was made with the pointer.
     ReportChoose(Problem),
     /// A tick of the report page was set or cleared with the pointer.
@@ -537,6 +559,8 @@ enum Message {
     Width(f32, f32),
     /// Whether the window is minimised (issue #990).
     Minimised(bool),
+    /// The window has the keyboard.
+    WindowFocused,
     /// The window has lost the keyboard: it may have been minimised.
     WindowUnfocused,
     Screenshot(Screenshot),
@@ -677,7 +701,14 @@ struct Parked {
     question_from: Focus,
 }
 
+/// One window. What it shares with other windows of the same profile is reached through
+/// `program`, and the fields that hold the same are handles to it.
 struct App {
+    program: Program,
+    /// An ordinary window or a private one (`docs/design/ux/windows.md`, section 3).
+    kind: WindowKind,
+    /// The question before closing, while it is open, and which answer has the keyboard.
+    close_question: Option<crate::close_question::Stop>,
     options: Options,
     engine: Option<Engine>,
     /// Why there is no engine, if there is none.
@@ -761,7 +792,9 @@ struct App {
     settings: Option<SettingsPage>,
     settings_items: Vec<SettingsItem>,
     /// The profile's settings, the file beside the program, and what they ask of the window.
-    loaded: Loaded,
+    loaded: Rc<RefCell<Loaded>>,
+    /// What `loaded.changes` was when the settings page last looked.
+    settings_seen: u64,
     context: SettingsContext,
     /// The setting `appearance.text_size`, as a factor: the browser's own windows are drawn this
     /// much larger.
@@ -839,14 +872,20 @@ struct App {
     /// Once the engine draws no more: the tabs that were kept for the next start, and whether
     /// the window may say that they come back (issue #1032).
     after_restart: Option<(SavedTabs, bool)>,
+    /// The id that this window's tabs are known by among those of the program's windows
+    /// (`app/open_tabs.rs`).
+    row: u64,
+    /// The tabs of the other windows of last time, which the start still has to open, and whether
+    /// their pages wait until they are gone to (`app/windows.rs`).
+    more_windows: Vec<(SavedTabs, bool)>,
     /// The find bar (`app/find.rs`).
     find: find::FindState,
     /// The zoom of pages (`app/zoom.rs`).
     zoom: zoom::ZoomState,
     /// What was blocked in the last 7 days, for the new tab page (`blocked_days.rs`).
-    blocked_days: BlockedDays,
+    blocked_days: Rc<RefCell<BlockedDays>>,
     /// The files that were taken, and the list of them (`download_manager.rs`).
-    downloads: Downloads,
+    downloads: Rc<RefCell<Downloads>>,
     /// Whether the panel of the downloads button is open (rule DL6).
     downloads_open: bool,
     /// The row of downloads whose menu is open.
@@ -860,9 +899,24 @@ struct App {
     /// What the last download to end said, for the line at the foot of the page, until the next
     /// key or click.
     downloads_said: Option<String>,
+    /// Which window this is, for what it shares with the others (`Program::open_window`).
+    number: u64,
     /// Why this window keeps nothing, when it was not asked to (rules DF6 to DF8): said in the
     /// panel over the page until the next key.
     kept_said: Option<String>,
+    /// That the processor draws the pages now, since a lost graphics card (issue #1416): said
+    /// in the panel over the page until the next key.
+    card_said: Option<&'static str>,
+    /// Whether the window has the keyboard. A tab of a window without it is behind, for what a
+    /// page asks (rules WN4 and PG4).
+    focused: bool,
+    /// Set once the window is open and has been shown: the page test waits for it. A window on
+    /// a start page has no `page_size`, which only the view of a web page reports.
+    shown: bool,
+    /// Set by the command "New window" until the window has been opened (`app/windows.rs`).
+    wants_window: Option<WindowKind>,
+    /// The settings that this window last did what they say with (`app/settings_page.rs`).
+    applied: crate::settings::profile::Profile,
 }
 
 /// Starts the content blocker if a lists file was given (issue #248). It reads the file in a
@@ -914,33 +968,18 @@ fn watch_for_second_starts(folder: PathBuf) {
 /// Whether the window draws its own title bar on this system.
 const OWN_TITLE_BAR: bool = cfg!(any(windows, target_os = "linux"));
 
-/// Opens the window and runs until it is closed. Returns when the window is gone.
+/// Opens the window and runs until the last window is closed.
 pub fn run(options: Options) -> iced::Result {
-    let (width, height) = options.size;
-    let system_title_bar = options.system_title_bar || !OWN_TITLE_BAR;
-    iced::application(move || App::boot(options.clone()), App::update, App::view)
-        .title(App::title)
-        .subscription(App::subscription)
-        .theme(|app: &App| app.paint.theme())
-        .font(fonts::REGULAR_BYTES)
-        .font(fonts::BOLD_BYTES)
-        .default_font(fonts::REGULAR)
-        .scale_factor(|app: &App| app.text_scale)
-        .window(window::Settings {
-            size: Size::new(width as f32, height as f32),
-            min_size: Some(Size::from(crate::toolbar::MIN_WINDOW)),
-            // AccessKit's adapter must be attached before the window is first shown, so on a
-            // system that has one the window is opened hidden and shown once it is attached.
-            visible: !bridge::HIDE_UNTIL_INSTALLED,
-            // The window draws its own title bar unless the system's is asked for.
-            decorations: system_title_bar,
-            ..window::Settings::default()
-        })
-        .run()
+    windows::run(options)
 }
 
 impl App {
     fn title(&self) -> String {
+        // The system, its task list and its logs keep titles: a private window's names no
+        // page (rule PM4 of `docs/design/ux/windows.md`).
+        if self.kind.is_private() {
+            return strings::private::WINDOW.to_owned();
+        }
         let tab = self.tabs.active();
         match tab.content {
             Content::Start(page) => strings::window_title(Some(&page.tab_label(strings::NO_TITLE))),
@@ -969,7 +1008,20 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         follow_pointer(&mut self.tabs_pointer, &message);
+        let followed = self.follow_profile();
         let task = self.handle(message);
+        Task::batch([followed, self.settle(task)])
+    }
+
+    /// What another window did: the settings, bookmarks, history and zoom that the windows share
+    /// are seen in this one too (rule WN2).
+    fn follow_other_window(&mut self) -> Task<Message> {
+        let followed = self.follow_profile();
+        Task::batch([followed, self.settle(Task::none())])
+    }
+
+    /// What follows every message, whatever it was.
+    fn settle(&mut self, task: Task<Message>) -> Task<Message> {
         self.tell_frame();
         // The engine is told when the page gains or loses the keyboard, so that a field of the
         // page shows its caret only while the person can type into it.
@@ -1041,7 +1093,7 @@ impl App {
         let least = Size::new(width / scale, height / scale);
         let wider = (self.window_width < least.width - 0.5)
             .then(|| Size::new(least.width, self.window_height));
-        window::oldest().and_then(move |id| {
+        self.window_task(move |id| {
             let grown = wider.map_or_else(Task::none, |size| window::resize(id, size));
             Task::batch([window::set_min_size(id, Some(least)), grown])
         })
@@ -1050,6 +1102,9 @@ impl App {
     /// Does what a message asks, and notes whether the keyboard or the pointer is leading, which
     /// says whether the ring is drawn (issue #730).
     fn handle(&mut self, message: Message) -> Task<Message> {
+        if let Some(task) = self.close_question_takes(&message) {
+            return task;
+        }
         if self.autoscroll_takes_key(&message) {
             return Task::none();
         }
@@ -1251,9 +1306,12 @@ impl App {
                 self.panel_closed_by_page = false;
                 self.downloads_said = None;
                 self.kept_said = None;
+                self.card_said = None;
                 self.tabs_said = None;
                 self.key(shortcut)
             },
+            Message::CloseRequested => self.request_close(),
+            Message::CloseQuestion(answer) => self.answer_close_question(answer),
             Message::PageKey(event) => {
                 self.page_key(&event);
                 Task::none()
@@ -1287,6 +1345,12 @@ impl App {
                         address,
                         operation::is_focused(report_view::describe_id())
                             .map(Message::DescribeFocused),
+                    ])
+                } else if self.password_stop().is_some() {
+                    Task::batch([
+                        address,
+                        operation::is_focused(notice_view::password_id())
+                            .map(Message::ProxyPasswordFocused),
                     ])
                 } else {
                     address
@@ -1380,6 +1444,23 @@ impl App {
                 let moved = self.set_focus(Focus::Stop(index));
                 Task::batch([moved, self.report_press(index)])
             },
+            Message::ProxyPassword(typed) => {
+                self.notice.type_password(typed);
+                if let Some(index) = self.password_stop() {
+                    self.focus = Focus::Stop(index);
+                }
+                Task::none()
+            },
+            Message::ProxyPasswordFocused(focused) => {
+                if let Some(index) = self.password_stop() {
+                    if focused {
+                        self.focus = Focus::Stop(index);
+                    } else if self.focus == Focus::Stop(index) {
+                        self.focus = Focus::Page;
+                    }
+                }
+                Task::none()
+            },
             Message::DescribeFocused(focused) => {
                 let describe = self.report_stop_index(ReportStop::Describe);
                 if focused {
@@ -1417,11 +1498,19 @@ impl App {
                 self.set_minimised(true)
             },
             Message::Minimised(minimised) => self.set_minimised(minimised),
+            Message::WindowFocused => {
+                self.focused = true;
+                // A question of this window appears again: its half second starts now (PQ10).
+                self.permissions.set_front(self.shows_a_site());
+                self.set_minimised(false)
+            },
             // Linux says nothing of the size: the window is asked when it loses the keyboard.
             // X11 reports the loss again when a window is mapped, so one that comes back
             // without the keyboard is asked too, and both answers count. Wayland does not
             // tell a window, and the answer there is nothing.
             Message::WindowUnfocused => {
+                self.focused = false;
+                self.permissions.set_front(false);
                 self.end_autoscroll();
                 self.window_task(|id| {
                     window::is_minimized(id).then(|minimised| match minimised {
@@ -1474,8 +1563,8 @@ impl App {
                         clock.set_screen(screen);
                     }
                     // AccessKit's adapter first: it must be attached before the window is shown.
-                    let attached = bridge::install(window);
-                    if own_title_bar && let Err(error) = frame::install(window) {
+                    let attached = bridge::install(id, window);
+                    if own_title_bar && let Err(error) = frame::install(id, window) {
                         eprintln!("preck-shell: the title bar: {error}");
                     }
                     attached
@@ -1498,6 +1587,7 @@ impl App {
                 }
                 // The window was opened hidden for the adapter's sake. Show it now.
                 limit::step("showing the window");
+                self.shown = true;
                 let show = match self.access.window {
                     Some(id) if bridge::HIDE_UNTIL_INSTALLED => {
                         window::set_mode(id, window::Mode::Windowed)
@@ -1512,11 +1602,23 @@ impl App {
                 Task::batch([show, self.survey()])
             },
             Message::Surveyed(surveyed) => {
+                self.access.answered_look = self.access.answered_look.max(surveyed.look);
                 self.access.parts = surveyed.parts;
                 self.access.answered = surveyed.of;
                 self.access.caret = surveyed.caret;
                 self.publish_tree(false);
-                self.look_again_if_items_are_missing()
+                if self.access.answered.as_deref() == Some(&self.surveyable_state()) {
+                    return self.look_again_if_items_are_missing();
+                }
+                // The answer is for what the window showed before. If the last look has
+                // already answered, nothing better is on its way, and forgetting what was
+                // looked at makes `survey_if_changed` look again. While a look is still out,
+                // its answer is waited for, so a page that changes all the time does not add
+                // looks of its own.
+                if self.access.answered_look == self.access.looks {
+                    self.access.surveyed = None;
+                }
+                Task::none()
             },
             Message::Input => {
                 if self.watched() {
@@ -1565,6 +1667,7 @@ impl App {
     /// turns it on.
     fn deletes_site_data_on_close(&self) -> bool {
         self.loaded
+            .borrow()
             .profile
             .in_force(&self.context, "site_data.clear_on_close") ==
             "on"
@@ -1574,14 +1677,23 @@ impl App {
 impl Drop for App {
     fn drop(&mut self) {
         // The window can be closed while a proxy server is being typed: it is written, and
-        // nothing else is done with it, because nothing loads any more.
+        // nothing else is done with it here.
+        let _ = self.follow_profile();
         if let Some(page) = self.settings.as_mut() &&
             page.draft.is_some()
         {
             page.take_draft();
-            self.loaded.keep(&page.profile);
+            self.loaded.borrow_mut().keep(&page.profile);
         }
-        self.downloads.stop_all();
+        // Nothing of a private session is left once its last window is gone (rule PV4).
+        if self.program.is_last_private(self.kind) {
+            self.forget_private_session();
+        }
+        // The downloads are the program's: they go on while another window is open.
+        self.downloads.borrow_mut().window_gone(self.number);
+        if self.program.close_window(self.kind) {
+            self.downloads.borrow_mut().stop_all();
+        }
         // The value at the close counts, so that a change during the run works.
         if let Some(engine) = &self.engine {
             engine.forget_websites_at_close(self.deletes_site_data_on_close());

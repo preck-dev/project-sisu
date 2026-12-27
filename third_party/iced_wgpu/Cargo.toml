@@ -119,7 +119,7 @@ default-features = false
 # #1221). The version that `wgpu-hal` has.
 [target."cfg(windows)".dependencies.windows]
 version = "0.58"
-features = ["Win32_Graphics_Direct3D12"]
+features = ["Win32_Foundation", "Win32_Graphics_Direct3D12"]
 
 [lints.clippy]
 default_trait_access = "deny"

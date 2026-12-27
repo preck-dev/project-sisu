@@ -41,7 +41,7 @@ impl App {
     /// CL2): the closed tabs, those that can be opened again and those that the engine keeps,
     /// the cookies and site data and the cache through the engine, the list of downloads, and the
     /// answers given to sites. Nothing is sent (rule CL5).
-    fn carry_out_clearing(&mut self, request: Request) {
+    pub(super) fn carry_out_clearing(&mut self, request: Request) {
         // Whatever the range: neither list of closed tabs keeps the time of a visit.
         if request.has(Data::History) {
             self.tabs.forget_closed(|_| true);
@@ -58,7 +58,7 @@ impl App {
             }
         }
         if request.has(Data::Downloads) {
-            self.change_downloads(|app| app.downloads.clear_since(request.since));
+            self.change_downloads(|app| app.downloads.borrow_mut().clear_since(request.since));
         }
         if request.has(Data::Answers) {
             self.forget_the_answers();
@@ -78,10 +78,12 @@ impl App {
     /// answered since (the list "Your answers to sites" of Settings), and lets the permissions
     /// and the page of Settings, if one is open, know.
     fn forget_the_answers(&mut self) {
-        let mut profile = self.loaded.profile.clone();
+        let mut profile = self.loaded.borrow().profile.clone();
         profile.lists.answers.clear();
         profile.lists.taken_back.clear();
         self.apply_profile(&profile);
+        // What private windows were told is kept beside the profile (rule PV6).
+        self.program.answers.forget_private();
         if let Some(page) = self.settings.as_mut() {
             page.profile.lists.answers.clear();
             page.profile.lists.taken_back.clear();
@@ -169,7 +171,8 @@ impl App {
     /// The page that a tab finished loading, or the title it set later, goes to the list (rule
     /// HI1). Nothing is added while the setting is off (rule HI3).
     pub(super) fn note_visits(&mut self, visited: Vec<Visited>) {
-        if visited.is_empty() {
+        // Nothing of a private window goes to the history (rule PV2).
+        if visited.is_empty() || self.kind.is_private() {
             return;
         }
         let now = history::now();
@@ -186,7 +189,8 @@ impl App {
 
     /// The setting `history.keep` changed, or was read (rule HI3).
     pub(super) fn apply_history_setting(&mut self) {
-        self.history.keeping = settings_window::keeps_history(&self.loaded.profile, &self.context);
+        self.history.keeping =
+            settings_window::keeps_history(&self.loaded.borrow().profile, &self.context);
     }
 
     /// Shift+Delete on a highlighted row of the address field's suggestions that is a page of the
@@ -318,10 +322,7 @@ impl App {
             return Task::none();
         };
         self.history_clock();
-        eprintln!(
-            "preck-shell: an assistive tool asked {:?} of {stop:?} on the history page",
-            request.action
-        );
+        eprintln!("{}", node_action_line(request.action, &stop));
         match request.action {
             AccessAction::Click => self.history_act(stop),
             _ => {
@@ -336,10 +337,46 @@ impl App {
     }
 }
 
+/// What the window writes to its output when an assistive tool acts on an item of the page: the
+/// kind of item, never the address or the site that its stop holds (issue #2029).
+fn node_action_line(action: AccessAction, stop: &HistoryStop) -> String {
+    let item = match stop {
+        HistoryStop::Open(_) => "the name of a page",
+        HistoryStop::Delete(_) => "the button that deletes a page",
+        HistoryStop::DeleteSite(_) => "the button that deletes a site",
+        HistoryStop::More(_) => "the menu button of a row",
+        HistoryStop::NewTab(_) => "\"Open in a new tab\"",
+        HistoryStop::Search => "the search field",
+        HistoryStop::Undo => "\"Undo\"",
+        HistoryStop::ClearOpen |
+        HistoryStop::Range(_) |
+        HistoryStop::Box(_) |
+        HistoryStop::ClearYes |
+        HistoryStop::ClearCancel => "a control of the form that clears browsing data",
+    };
+    format!("preck-shell: an assistive tool asked {action:?} of {item} on the history page")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cli;
+
+    #[test]
+    fn the_line_of_an_assistive_tool_names_no_address_and_no_site() {
+        let kept = || "https://madeupword.example/madeupword?q=madeupword".to_owned();
+        for stop in [
+            HistoryStop::Open(kept()),
+            HistoryStop::Delete(kept()),
+            HistoryStop::DeleteSite("madeupword.example".to_owned()),
+            HistoryStop::More(kept()),
+            HistoryStop::NewTab(kept()),
+        ] {
+            let line = node_action_line(AccessAction::Click, &stop);
+            assert!(line.contains("Click"), "{line}");
+            assert!(!line.contains("madeupword"), "{line}");
+        }
+    }
 
     /// The window with its engine, as `preck-shell` with no arguments starts it.
     fn window() -> App {
@@ -414,7 +451,7 @@ mod tests {
         let _ = app.history_act(HistoryStop::Delete(one.clone()));
         assert_closed(&app, &[&two, &site]);
         let _ = app.history_act(HistoryStop::Undo);
-        assert!(app.history.history.get(&one).is_some());
+        assert!(app.history.history.borrow().get(&one).is_some());
         assert_closed(&app, &[&two, &site]);
 
         // Shift+Delete on a row of the address field's suggestions.
