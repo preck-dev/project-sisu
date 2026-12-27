@@ -60,7 +60,11 @@ fn a_node_of_an_entry_is_read_back() {
         Stop::Close,
         Stop::AddTo(7),
         Stop::MoveToNew,
+        // These were nodes of the menu of a group, or of nothing.
+        Stop::MoveTo(1),
         Stop::MoveTo(7),
+        Stop::MoveTo(10_000),
+        Stop::MoveTo(3_000_000),
     ] {
         let node = tab_menu_stop_node(stop);
         assert_eq!(tab_menu_stop_of(node), Some(stop));

@@ -16,7 +16,9 @@ struct Pane {
     number: u64,
     /// Its top left corner on the screen; not every system says where its windows are.
     corner: Option<Point>,
-    /// Its size in its own logical pixels, and how many of the screen's one of them is.
+    /// Its size in its own logical pixels, and how many of the screen's one of them is: the
+    /// scale of its monitor times that of its text. Corners and points of the screen are in
+    /// the screen's pixels, which are the same for monitors of different scales.
     size: Size,
     scale: f32,
 }
@@ -61,12 +63,17 @@ fn dropped_on(source: Pane, others: &[Pane], at: Point) -> Drop {
     }
 }
 
-fn pane(app: &App, corner: Option<Point>) -> Pane {
+/// Where the system says a window is: its corner in the logical pixels of the monitor that it
+/// is on, and that monitor's scale.
+pub(super) type Place = (window::Id, Option<Point>, f32);
+
+/// The window of `app`, which the system says is at `corner` on a monitor of this scale.
+fn pane(app: &App, corner: Option<Point>, scale: f32) -> Pane {
     Pane {
         number: app.number,
-        corner,
+        corner: corner.map(|corner| Point::new(corner.x * scale, corner.y * scale)),
         size: Size::new(app.window_width, app.window_height),
-        scale: app.text_scale,
+        scale: app.text_scale * scale,
     }
 }
 
@@ -81,7 +88,9 @@ impl Windows {
             .open
             .iter()
             .enumerate()
-            .filter(|(other, (_, app))| *other != at && moved::may_move(kind, app.kind))
+            .filter(|(other, (_, app))| {
+                *other != at && moved::may_move(kind, app.kind) && !app.is_closing()
+            })
             .map(|(_, (_, app))| (app.number, app.tab_name(app.tabs.active())))
             .collect();
         self.open[at].1.other_windows = others;
@@ -112,7 +121,9 @@ impl Windows {
             // The system is asked where the windows are.
             moved::Request::Drag { .. } => Task::batch(self.open.iter().map(|(id, _)| {
                 let id = *id;
-                window::position(id).map(move |corner| (id, corner))
+                window::position(id).then(move |corner| {
+                    window::scale_factor(id).map(move |scale| (id, corner, scale))
+                })
             }))
             .collect()
             .map(move |places| Routed::Dropped {
@@ -128,7 +139,7 @@ impl Windows {
         &mut self,
         from: window::Id,
         request: moved::Request,
-        places: &[(window::Id, Option<Point>)],
+        places: &[Place],
     ) -> Task<Routed> {
         let moved::Request::Drag {
             tab,
@@ -142,22 +153,27 @@ impl Windows {
         let Some(source) = self.at(from) else {
             return Task::none();
         };
-        let corner = |id: window::Id| {
-            places
+        let placed = |id: window::Id, app: &App| {
+            let (corner, scale) = places
                 .iter()
-                .find_map(|(window, corner)| (*window == id).then_some(*corner))
-                .flatten()
+                .find_map(|(window, corner, scale)| (*window == id).then_some((*corner, *scale)))
+                .unwrap_or((None, 1.0));
+            pane(app, corner, scale)
         };
-        let mut others: Vec<(window::Id, Pane)> = self
+        // The highest first; a window that never had the keyboard is under those that had.
+        let mut others: Vec<(Option<usize>, Pane)> = self
             .open
             .iter()
             .rev()
             .filter(|(id, _)| *id != from)
-            .map(|(id, app)| (*id, pane(app, corner(*id))))
+            .map(|(id, app)| {
+                let height = self.stack.iter().position(|other| other == id);
+                (height, placed(*id, app))
+            })
             .collect();
-        others.sort_by_key(|(id, _)| *id != self.front);
+        others.sort_by_key(|(height, _)| std::cmp::Reverse(*height));
         let others: Vec<Pane> = others.into_iter().map(|(_, pane)| pane).collect();
-        let done = match dropped_on(pane(&self.open[source].1, corner(from)), &others, at) {
+        let done = match dropped_on(placed(from, &self.open[source].1), &others, at) {
             Drop::Row(number, x) => self.move_to_window(from, tab, number, Some(x)),
             // A window's only tab has a window of its own already (rule WN5).
             Drop::Elsewhere if self.open[source].1.tabs.len() > 1 => {
@@ -184,7 +200,8 @@ impl Windows {
     ) -> Option<Task<Routed>> {
         let source = self.at(from)?;
         let target = self.open.iter().position(|(_, app)| app.number == number)?;
-        if source == target {
+        // A window that is closing, or asks whether it may, would take the tab with it.
+        if source == target || self.open[target].1.is_closing() {
             return None;
         }
         let id = self.open[target].0;
@@ -197,7 +214,7 @@ impl Windows {
         if let Some(under) = under {
             came = came.chain(self.open[target].1.put_where_dropped(under));
         }
-        self.front = id;
+        self.raise(id);
         let came = Task::batch([
             scoped(id, self.open[target].1.settle(came)),
             window::gain_focus(id),

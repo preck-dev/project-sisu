@@ -45,7 +45,7 @@ fn windows_of(kinds: [WindowKind; 2], first: &[&str], second: &[&str]) -> Window
     let ids = [window::Id::unique(), window::Id::unique()];
     Windows {
         open: vec![(ids[0], a), (ids[1], b)],
-        front: ids[0],
+        stack: vec![ids[0]],
         ended: false,
         check: None,
         tabs_check: None,
@@ -121,8 +121,8 @@ fn a_tab_moves_only_between_windows_of_one_kind() {
                 group: None,
             },
             &[
-                (ids[0], Some(Point::ORIGIN)),
-                (ids[1], Some(Point::new(3000.0, 0.0))),
+                (ids[0], Some(Point::ORIGIN), 1.0),
+                (ids[1], Some(Point::new(3000.0, 0.0)), 1.0),
             ],
         );
         let expected: &[&[&str]] = if goes {
@@ -194,7 +194,7 @@ fn a_window_whose_last_tab_leaves_is_closed() {
     assert_eq!(windows.open.len(), 1);
     assert_eq!(addresses(&windows.open[0].1), ["c", "a"]);
     assert_eq!(windows.open[0].1.tabs.active().address, "a");
-    assert_eq!(windows.front, windows.open[0].0);
+    assert_eq!(windows.stack.last(), Some(&windows.open[0].0));
     // The window's event of closing comes afterwards and changes nothing.
     let _ = windows.closed(id, address::after);
     assert_eq!(windows.open.len(), 1);
@@ -349,8 +349,8 @@ fn a_dropped_tab_lands_where_the_pointer_is() {
                         group: None,
                     },
                     &[
-                        (ids[0], Some(Point::ORIGIN)),
-                        (ids[1], Some(Point::new(3000.0, 0.0))),
+                        (ids[0], Some(Point::ORIGIN), 1.0),
+                        (ids[1], Some(Point::new(3000.0, 0.0)), 1.0),
                     ],
                 );
                 assert_eq!(
@@ -389,4 +389,171 @@ fn a_tab_let_go_is_on_a_row_only_outside_its_own_window() {
         dropped_on(unplaced, &others, Point::new(855.0, 5.0)),
         Drop::Elsewhere
     );
+}
+
+/// Adds a window with a tab that shows `address`.
+fn add_window(windows: &mut Windows, address: &str) -> window::Id {
+    let program = windows.open[0].1.program.clone();
+    let mut app = App::window(program, Options::default(), SYSTEM);
+    show(&mut app, address);
+    let id = window::Id::unique();
+    windows.open.push((id, app));
+    id
+}
+
+/// Drags the first tab of the first window and lets it go at `at` of the screen, in the
+/// screen's pixels, with the windows at these corners and monitor scales, its own first.
+fn drop_at(windows: &mut Windows, at: Point, places: &[moving::Place]) {
+    let from = windows.open[0].0;
+    let moving = tab(windows, 0, 0);
+    let (_, corner, scale) = places[0];
+    let corner = corner.expect("the source's corner");
+    let text = windows.open[0].1.text_scale;
+    let at = Point::new(
+        (at.x - corner.x * scale) / (scale * text),
+        (at.y - corner.y * scale) / (scale * text),
+    );
+    let _ = windows.dropped(
+        from,
+        moved::Request::Drag {
+            tab: moving,
+            at,
+            place: 0,
+            group: None,
+        },
+        places,
+    );
+}
+
+/// Where two windows overlap, the drop goes to the one that had the keyboard last, not to the
+/// one that was opened last.
+#[test]
+fn a_drop_goes_to_the_window_that_lies_on_top() {
+    for focused in [1, 2] {
+        let mut windows = windows(&["a", "b"], &["c"]);
+        add_window(&mut windows, "d");
+        let ids: Vec<window::Id> = windows.open.iter().map(|(id, _)| *id).collect();
+        // The other one of the two, then this one, then the source.
+        for window in [3 - focused, focused, 0] {
+            let _ = windows.one(ids[window], Message::WindowFocused);
+        }
+        let other = Some(Point::new(3000.0, 0.0));
+        drop_at(
+            &mut windows,
+            Point::new(3100.0, 10.0),
+            &[
+                (ids[0], Some(Point::ORIGIN), 1.0),
+                (ids[1], other, 1.0),
+                (ids[2], other, 1.0),
+            ],
+        );
+        assert!(
+            addresses(&windows.open[focused].1).contains(&"a".to_owned()),
+            "window {focused} on top"
+        );
+    }
+}
+
+/// A window that asks whether it may close, or is closing, takes no tab: by the menu or by a
+/// drag the tab stays where it was, also when another window lies under that one.
+#[test]
+fn a_tab_does_not_move_into_a_window_that_is_closing() {
+    for asks in [true, false] {
+        for by_drag in [false, true] {
+            let mut windows = windows(&["a", "b"], &["c"]);
+            let under = add_window(&mut windows, "d");
+            let ids = [windows.open[0].0, windows.open[1].0, under];
+            if asks {
+                windows.open[1].1.close_question = Some(crate::close_question::Stop::Keep);
+            } else {
+                let _ = windows.open[1].1.request_close();
+            }
+            let _ = windows.one(ids[1], Message::WindowFocused);
+            windows.tell_of_others(0);
+            let number = windows.open[1].1.number;
+            let offered = &windows.open[0].1.other_windows;
+            assert_eq!(offered.len(), 1, "{asks}");
+            assert_ne!(offered[0].0, number, "{asks}");
+            if by_drag {
+                let other = Some(Point::new(3000.0, 0.0));
+                drop_at(
+                    &mut windows,
+                    Point::new(3100.0, 10.0),
+                    &[
+                        (ids[0], Some(Point::ORIGIN), 1.0),
+                        (ids[1], other, 1.0),
+                        (ids[2], other, 1.0),
+                    ],
+                );
+            } else {
+                windows.open[0].1.tab_move = Some(moved::Request::Menu {
+                    tab: tab(&windows, 0, 0),
+                    to: moved::To::Window(number),
+                });
+                let _ = windows.move_asked();
+            }
+            assert_eq!(windows.open.len(), 3, "{asks}, drag: {by_drag}");
+            for (window, expected) in [&["a", "b"][..], &["c"], &["d"]].iter().enumerate() {
+                assert_eq!(
+                    addresses(&windows.open[window].1),
+                    *expected,
+                    "{asks}, drag: {by_drag}"
+                );
+            }
+        }
+    }
+}
+
+/// The question before closing that is answered with "Keep" leaves a window that takes tabs
+/// again; "Cancel download and close" does not.
+#[test]
+fn a_window_that_was_kept_open_takes_tabs_again() {
+    use crate::close_question::Stop as Answer;
+    for (answer, closing) in [(Answer::Keep, false), (Answer::Cancel, true)] {
+        let mut windows = windows(&["a"], &["c"]);
+        windows.open[1].1.close_question = Some(Answer::Keep);
+        let _ = windows.open[1].1.answer_close_question(answer);
+        assert_eq!(windows.open[1].1.is_closing(), closing, "{answer:?}");
+    }
+}
+
+/// Monitors with different scales: a window's corner comes in the logical pixels of its own
+/// monitor, and its row is as high as that monitor makes it.
+#[test]
+fn a_drop_lands_where_the_pointer_is_across_monitors_of_different_scales() {
+    // The source is on a monitor of scale 1 at the left, the other on one of scale 2, and
+    // begins at 2000 of the screen's pixels.
+    for (at, goes) in [
+        (Point::new(2100.0, 10.0), true),
+        // Below a row of scale 1, on one of scale 2.
+        (Point::new(2100.0, 1.5 * moved::row_height()), true),
+        (Point::new(2100.0, 2.5 * moved::row_height()), false),
+        // Left of the window, though right of 1000, which is its corner's number.
+        (Point::new(1500.0, 10.0), false),
+    ] {
+        let mut windows = windows(&["a", "b"], &["c"]);
+        let ids = [windows.open[0].0, windows.open[1].0];
+        drop_at(
+            &mut windows,
+            at,
+            &[
+                (ids[0], Some(Point::ORIGIN), 1.0),
+                (ids[1], Some(Point::new(1000.0, 0.0)), 2.0),
+            ],
+        );
+        let arrived = addresses(&windows.open[1].1).contains(&"a".to_owned());
+        assert_eq!(arrived, goes, "{at:?}");
+    }
+    // And the source on the monitor of scale 2.
+    let mut windows = windows(&["a", "b"], &["c"]);
+    let ids = [windows.open[0].0, windows.open[1].0];
+    drop_at(
+        &mut windows,
+        Point::new(100.0, 10.0),
+        &[
+            (ids[0], Some(Point::new(1000.0, 0.0)), 2.0),
+            (ids[1], Some(Point::ORIGIN), 1.0),
+        ],
+    );
+    assert!(addresses(&windows.open[1].1).contains(&"a".to_owned()));
 }

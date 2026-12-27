@@ -275,6 +275,7 @@ impl App {
         let mut app = App {
             kind,
             close_question: None,
+            closing: false,
             number,
             focused: true,
             shown: false,
