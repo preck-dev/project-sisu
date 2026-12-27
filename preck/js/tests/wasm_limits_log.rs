@@ -51,25 +51,33 @@ fn a_limit_that_is_met_is_written_to_the_log_once() {
         std::mem::take(&mut *errors)
     };
     let mut context = context();
-
-    // A growth over the maximum that script named is no limit of ours.
-    assert_eq!(
-        eval(
-            &mut context,
-            "var memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
-             try { memory.grow(1) } catch (e) { e.name }"
-        ),
-        "RangeError"
+    // `(memory 1 1) (func (export "g") (result i32) i32.const 1 memory.grow)`, which the
+    // builder cannot write: it has no maximum.
+    let capped = b"\0asm\x01\0\0\0\
+        \x01\x05\x01\x60\0\x01\x7f\
+        \x03\x02\x01\0\
+        \x05\x04\x01\x01\x01\x01\
+        \x07\x05\x01\x01g\0\0\
+        \x0a\x08\x01\x06\0\x41\x01\x40\0\x0b";
+    eval(
+        &mut context,
+        &format!("var CAPPED = {:?};", capped.as_slice()),
     );
+    // 2.5 GiB, more than a realm may have.
+    declare(&mut context, "BIG", &Builder::default().memory(40_000));
+    declare(&mut context, "ONE", &Builder::default().memory(1));
+
+    // A growth over the maximum that the module named is no limit of ours.
+    assert_eq!(eval(&mut context, "String(instantiate(CAPPED).g())"), "-1");
     assert_eq!(written(), Vec::<String>::new());
 
-    // 2 GiB is what a realm may have; the page catches the error, twice.
+    // The page catches the error, twice.
     assert_eq!(
         eval(
             &mut context,
             "var names = [];
              for (var i = 0; i < 2; i++)
-                 try { new WebAssembly.Memory({ initial: 40000 }) } catch (e) { names.push(e.name) }
+                 try { instantiate(BIG) } catch (e) { names.push(e.name) }
              names.join()"
         ),
         "RangeError,RangeError"
@@ -79,10 +87,9 @@ fn a_limit_that_is_met_is_written_to_the_log_once() {
     assert_eq!(
         eval(
             &mut context,
-            "var kept = [], names = [];
+            "var names = [];
              for (var i = 0; i < 2; i++)
-                 try { for (;;) kept.push(new WebAssembly.Memory({ initial: 0 })) }
-                 catch (e) { names.push(e.name) }
+                 try { for (;;) instantiate(ONE) } catch (e) { names.push(e.name) }
              names.join()"
         ),
         "RangeError,RangeError"
