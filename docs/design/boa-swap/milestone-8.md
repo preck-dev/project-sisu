@@ -190,10 +190,9 @@ Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a rea
 
 - **What one page can still do:** keep the threads busy. The tabs whose compiles wait are served in turn and one has at most half of the 128 MiB, so another tab waits for the compiles that run, up to a minute and a half, not for all that are queued. Each tab has its turn, so many tabs that all compile make the wait longer. A `new WebAssembly.Module` of a closed tab whose thread another page shares (`window.open`) is not interrupted and waits until the compile ends.
 
-**`WebAssembly` stays off by default.** `Memory`, `Table` and `Global` are there (8-3). Whether it is switched on is decided in issue 1953, and before that:
+**`WebAssembly` stays off by default.** `Memory`, `Table` and `Global` are there (8-3). Whether it is switched on is decided in issue 1953, knowing that **with the process split off, today's default, the compiler gives limits and no isolation**.
 
-- A window that a page opened counts towards its opener's share of the compile threads (issue 2070).
-- It is decided knowing that **with the process split off, today's default, the compiler gives limits and no isolation**.
+A window that a page opened counts towards its opener's share of the compilers (done, issue 2070; [check 68](../process-broker/1990-compiler.md)). What remains: a shared or service worker manager moves to the share of a tab of its own site only when such a tab's pages connect to it or ask for a job or match; until then its compiles wait in the share of the tab that started it. Likewise, when the tab whose share it has is closed or leaves the site, it keeps that share until a page of another tab of the site does one of these; if the person had opened that tab, only another tab that the person opened counts.
 
 ## 8. Compiling, and what a page may run
 

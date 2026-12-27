@@ -7,6 +7,7 @@
 //! Check 68, the WebAssembly compilers of a content process (issue #1990).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use preck_broker::compiler::{CHANNEL, MOST_COMPILES};
@@ -20,26 +21,34 @@ struct Process {
     record: Arc<ProcessRecord>,
     gate: GenericSender<CompilerRequest>,
     compilers: GenericReceiver<CompilerRequest>,
+    share: Arc<AtomicU64>,
 }
 
 fn process() -> Process {
+    process_of_share(7)
+}
+
+fn process_of_share(share: u64) -> Process {
     let record = ProcessRecord::quiet("test");
     let (target, compilers) = channel().unwrap();
-    let gate = admit_wasm_compiler(&record, target);
+    let share = Arc::new(AtomicU64::new(share));
+    let gate = admit_wasm_compiler(&record, share.clone(), target);
     Process {
         record,
         gate,
         compilers,
+        share,
     }
 }
 
 impl Process {
-    /// Asks for a compiler, naming an asker that is not its own.
+    /// Asks for a compiler, naming an asker and a share that are not its own.
     fn ask(&self, number: u64) -> GenericReceiver<Option<CompilerChannels>> {
         let (reply, answer) = channel().unwrap();
         self.gate
             .send(CompilerRequest::Start {
                 requester: 0,
+                share: 1_000,
                 number,
                 reply,
             })
@@ -117,6 +126,31 @@ fn check_68_a_process_stops_only_its_own() {
 }
 
 #[test]
+fn check_68_the_share_of_a_compile_is_the_first_process_s_to_say() {
+    let process = process_of_share(3);
+    let _answer = process.ask(1);
+    match process.passed() {
+        CompilerRequest::Start { share, .. } => assert_eq!(share, 3),
+        other => panic!("expected a start, got {other:?}"),
+    }
+}
+
+#[test]
+fn check_68_a_share_that_is_moved_is_that_of_the_next_compile() {
+    let process = process_of_share(3);
+    let share_of_next = |number| {
+        let _answer = process.ask(number);
+        match process.passed() {
+            CompilerRequest::Start { share, .. } => share,
+            other => panic!("expected a start, got {other:?}"),
+        }
+    };
+    assert_eq!(share_of_next(1), 3);
+    process.share.store(9, Ordering::Relaxed);
+    assert_eq!(share_of_next(2), 9);
+}
+
+#[test]
 fn check_68_the_end_of_a_process_is_told_and_no_process_can_say_it() {
     let process = process();
     let _answer = process.ask(1);
@@ -131,6 +165,7 @@ fn check_68_the_end_of_a_process_is_told_and_no_process_can_say_it() {
         record,
         gate,
         compilers,
+        ..
     } = process;
     drop(gate);
     // What the process said of another did not pass: the next is that it is gone itself.
