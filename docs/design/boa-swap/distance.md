@@ -25,6 +25,8 @@
 
 ## 1. The gate, line by line
 
+Newer figures for each line are in [the gate for the switch](gate.md). The table below is that of 26 December.
+
 | The gate asks | Today | Met? | What closes it |
 | --- | --- | --- | --- |
 | In every directory at least 95 % of the subtests that SpiderMonkey's build passes | **47 of 96 directories, and 6 more by the floor** for those with fewer than 100 subtests; their 17 missing subtests are named in [the whole run](whole-run.md), section 2 (at `de77a2ec`). 43 are below | **No** | Milestones 6 to 8, then the whole run again |
