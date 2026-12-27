@@ -66,7 +66,7 @@ fn follow(cases: &[(String, Option<usize>)]) {
     let delegate = Rc::new(WebViewDelegateImpl::default());
     for (hops, count) in cases {
         let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
-            .url(url.url().join(hops).unwrap())
+            .url(url.url().join(hops).unwrap().into_url())
             .delegate(delegate.clone())
             .build();
         let title = match count {
