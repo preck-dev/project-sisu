@@ -259,18 +259,26 @@ def plain_address(address: str) -> str:
     return str(ipaddress.ip_address(address.split("%")[0]))
 
 
+def is_search_name(name: str) -> bool:
+    return name.split(".")[0] == SEARCH_NAME
+
+
 def unlogged(record: Record) -> list[tuple[object, str]]:
     """What the capture holds and no log gives a program, so that it could be the program's: a name or a
-    (protocol, address, port), each with its finding."""
+    (protocol, address, port), each with its finding. Every lookup of `wpad` is one, also from the DNS client's log:
+    the process that the log names is the service, whoever had it search."""
     connections = {(c.protocol, plain_address(c.address), c.port) for c in record.connections}
     names = {q.name for q in record.queries}
-    found: list[tuple[object, str]] = []
+    looked_up = names | {p.name for p in record.packets}
+    found: list[tuple[object, str]] = [
+        (name, f"{name} was looked up, to search for a proxy") for name in sorted(looked_up) if is_search_name(name)
+    ]
     for p in record.packets:
         # An opening of a TCP connection, or QUIC.
         to = (p.protocol, p.address, p.port)
         if (p.opens or (p.protocol, p.port) == (17, 443)) and to not in connections:
             found.append((to, f"no log names who sent protocol {p.protocol} to {p.address} port {p.port}"))
-        if p.name and p.name not in names:
+        if p.name and p.name not in names and not is_search_name(p.name):
             found.append((p.name, f"no log names who asked for {p.name}"))
     return found
 
@@ -283,7 +291,8 @@ def of_the_runner(runs: list[tuple[str, Record, dict[int, str]]], pages: set[str
     """The names and (protocol, address, port) that a log of some run gives a program of the runner, each with that
     program and run. A record of Windows can miss one there that it holds in another run. Nothing is taken that is a
     name of the pages (`pages`, a test name, or one that the browser or the proxy asked for in any run), an address
-    that either of them connected to, an inbound connection, file sharing or QUIC."""
+    that either of them connected to, an inbound connection, file sharing or QUIC. Nor is `wpad`: `of_windows` judges
+    it by its own run."""
     ours: set[str] = set()
     names_of_pages = set(pages)
     for _, record, _ in runs:
@@ -295,7 +304,7 @@ def of_the_runner(runs: list[tuple[str, Record, dict[int, str]]], pages: set[str
         for q in record.queries:
             program = names.get(q.pid, "")
             of_a_page = is_test_name(q.name) or any(linux.asked_name({q.name}, host) for host in names_of_pages)
-            if is_runner_program(program) and not of_a_page:
+            if is_runner_program(program) and not of_a_page and not is_search_name(q.name):
                 found.setdefault(q.name, f"{program} in {case}")
         for c in record.connections:
             address = plain_address(c.address)
@@ -306,19 +315,19 @@ def of_the_runner(runs: list[tuple[str, Record, dict[int, str]]], pages: set[str
 
 
 def of_windows(record: Record, pages: set[str]) -> dict[object, str]:
-    """The lookups of `wpad` in the capture that Windows made by itself. The log of the DNS client must give the name to
-    another process than the program and the proxy, and the trace of calls must show that no program had Windows search
-    for a proxy in this run, but for those of the runner. A service that asked counts as anybody: it may have acted for
-    the browser. The trace counts only if it lost nothing and holds calls of the program."""
+    """The lookups of `wpad`, logged or captured, that Windows made by itself. The log of the DNS client must give the
+    name to another process than the program and the proxy, and the trace of calls must show that no program had Windows
+    search for a proxy in this run, but for those of the runner. A service that asked counts as anybody: it may have
+    acted for the browser. The trace counts only if it lost nothing and holds calls of the program."""
     own = record.program_pids | {record.proxy_pid}
-    logged = any(q.name.split(".")[0] == SEARCH_NAME and q.pid not in own for q in record.queries)
+    logged = any(is_search_name(q.name) and q.pid not in own for q in record.queries)
     asked = any(not is_runner_program(program) for program in record.searchers)
     if not logged or asked or record.calls_lost != 0 or not record.program_calls:
         return {}
     return {
-        p.name: "Windows itself, no program had it search for a proxy"
-        for p in record.packets
-        if p.name.split(".")[0] == SEARCH_NAME and not any(linux.asked_name({p.name}, host) for host in pages)
+        name: "Windows itself, no program had it search for a proxy"
+        for name in {q.name for q in record.queries} | {p.name for p in record.packets}
+        if is_search_name(name) and not any(linux.asked_name({name}, host) for host in pages)
     }
 
 
@@ -339,6 +348,13 @@ def leaks(record: Record, proxy: tuple[str, int], hosts: set[str], runner: dict[
     found = []
     if PROGRAM in record.searchers:
         found.append("the program had Windows search for a proxy")
+    # Without a sound trace, nothing shows that it did not.
+    if record.calls_lost is None:
+        found.append("the trace of calls does not say how many events it lost")
+    elif record.calls_lost:
+        found.append(f"events that the trace of calls lost: {record.calls_lost}")
+    if not record.program_calls:
+        found.append("the trace of calls holds no call of the program")
     for c in connections:
         if not is_loopback(c.address):
             direction = "to" if c.outbound else "from"
@@ -737,6 +753,7 @@ def self_test() -> int:
     proxy = ("127.0.0.1", 8000)
     to_proxy = Connection(10, PROGRAM, True, 6, *proxy)
     clean = Record([to_proxy, Connection(5, "svchost.exe", True, 6, "192.0.2.9", 80)], [], [], {10}, 1)
+    clean.program_calls, clean.calls_lost = 18, 0
 
     def with_(**change) -> Record:
         return Record(**{**clean.__dict__, **change})
@@ -774,13 +791,18 @@ def self_test() -> int:
     searched = {
         "queries": [Query(5, "wpad")],
         "packets": [Packet(17, "192.0.2.53", 53, "wpad.corp.example", False)],
-        "program_calls": 18,
-        "calls_lost": 0,
     }
+    # The very name of the packet in the log, and a lookup in the log only.
+    exact = {"queries": [Query(5, "wpad"), Query(5, "wpad.corp.example")]}
+    log_only = {"packets": []}
 
     def search_passes(**change) -> bool:
         record = with_(**{**searched, **change})
         return leaks(record, proxy, set(), of_windows(record, {"wpad.site.example"})) == []
+
+    def of_windows_with(**change) -> bool:
+        """Whether `of_windows` lets the lookup through, whatever else `leaks` finds in the run."""
+        return of_windows(with_(**{**searched, **change}), set()) != {}
 
     def looking_up(name: str) -> bool:
         return search_passes(packets=[Packet(17, "192.0.2.53", 53, name, False)])
@@ -870,9 +892,28 @@ def self_test() -> int:
         ),
         ("one that a service asked for stays", not search_passes(searchers={"svchost.exe"})),
         ("one that a program not seen asked for stays", not search_passes(searchers={"process 99, not seen"})),
-        ("one in a trace that lost events stays", not search_passes(calls_lost=1)),
-        ("one in a trace that does not say so stays", not search_passes(calls_lost=None)),
-        ("one in a trace without the program stays", not search_passes(program_calls=0)),
+        ("one in a trace that lost events stays", of_windows_with() and not of_windows_with(calls_lost=1)),
+        ("one in a trace that does not say so stays", not of_windows_with(calls_lost=None)),
+        ("one in a trace without the program stays", not of_windows_with(program_calls=0)),
+        (
+            "a trace that lost events fails the run without a lookup",
+            leaks(with_(calls_lost=1), proxy, set(), {}) == ["events that the trace of calls lost: 1"],
+        ),
+        (
+            "one that does not say so too",
+            leaks(with_(calls_lost=None), proxy, set(), {})
+            == ["the trace of calls does not say how many events it lost"],
+        ),
+        (
+            "one without a call of the program too",
+            leaks(with_(program_calls=0), proxy, set(), {}) == ["the trace of calls holds no call of the program"],
+        ),
+        ("each name of a search is one finding", len(unnamed(with_(**searched), {})) == 2),
+        ("a search that the log names exactly passes", search_passes(**exact)),
+        ("but not if a service asked for it", not search_passes(**exact, searchers={"svchost.exe"})),
+        ("a search in the log only passes", search_passes(**log_only)),
+        ("but not if a service asked for that", not search_passes(**log_only, searchers={"svchost.exe"})),
+        ("a search that another run names for the runner stays", "wpad" not in excused(asking(6, "wpad"))),
         ("one that no log names stays", not search_passes(queries=[])),
         ("one that the proxy looked up stays", not search_passes(queries=[Query(1, "wpad")])),
         ("a host of the pages with that name stays", not looking_up("wpad.site.example")),
