@@ -54,8 +54,6 @@ fn test_a_worker_follows_the_policy_of_its_script() {
         // Without it there is no storage key, and `register` rejects.
         preferences.dom_indexeddb_enabled = true;
         preferences.dom_serviceworker_enabled = true;
-        // WebAssembly on Boa.
-        preferences.dom_webassembly_boa_enabled = true;
         builder.opts(opts).preferences(preferences)
     });
     let said = Arc::new(Mutex::new(BTreeSet::new()));

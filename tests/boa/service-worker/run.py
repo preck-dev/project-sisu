@@ -23,6 +23,8 @@ not end with its page: it ends here by the unregistering of its registration.
    says that no DOM object of its heap was left (a debug build's count).
 4. A worker whose thread panics: its thread is gone, the program goes on and starts another one. That worker too says
    that no DOM object was left, although the panic came out of its running script.
+5. A worker whose script came with a content security policy that allows no `eval` can use neither `eval` nor
+   `Function` nor compile WebAssembly; one whose script came without a policy can use all three (issue #2115).
 """
 
 import collections
@@ -40,8 +42,21 @@ TIMEOUT = 600
 # The seconds within which the threads of unregistered workers must be gone.
 END_LIMIT = 10.0
 MANY = 50
-# Every worker that the program starts: the first, the endless one, the many, the one that panics and the one after it.
-STARTED = 2 + MANY + 2
+# Every worker that the program starts: the first, the endless one, the many, the one that panics, the one after it
+# and the two of step 5.
+STARTED = 2 + MANY + 2 + 2
+# Says what `eval`, `Function` and the compiling of an empty WebAssembly module came to.
+POLICY_WORKER = """
+const tried = what => { try { what(); return "ran"; } catch (error) { return error.name; } };
+const empty = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+fetch("/said/" + [
+    "policy",
+    location.search.slice(1),
+    tried(() => eval("1")),
+    tried(() => new Function("")),
+    tried(() => new WebAssembly.Module(empty)),
+].join(","));
+"""
 
 # A page does what the test's server tells it to, one command after the other, and says that it has.
 PAGE = """<!doctype html>
@@ -81,6 +96,7 @@ FILES = {
     "/endless.js": ("text/javascript", 'importScripts("/said/looping"); for (;;) {}'),
     "/many.js": ("text/javascript", 'importScripts("/said/ran-" + location.search.slice(1));'),
     "/panics.js": ("text/javascript", 'importScripts("/said/panicking"); ServoTestUtils.panic();'),
+    "/policy.js": ("text/javascript", POLICY_WORKER),
 }
 
 SAID: collections.Counter[str] = collections.Counter()
@@ -108,6 +124,8 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", kind)
         self.send_header("Cache-Control", "no-store")
+        if path == "/policy.js" and query == "strict":
+            self.send_header("Content-Security-Policy", "script-src 'self'")
         self.send_header("Content-Length", str(len(data)))
         try:
             self.end_headers()
@@ -220,6 +238,15 @@ def check(program: subprocess.Popen[bytes]) -> None:
     unregister("after")
     threads(0, "after the worker after the panic was unregistered")
 
+    for name, expected in (("none", "ran,ran,ran"), ("strict", "EvalError,EvalError,CompileError")):
+        tell(f"register('/policy.js?{name}', '{name}')")
+        prefix = f"policy,{name},"
+        wait(program, prefix, lambda: any(said.startswith(prefix) for said in list(SAID)))
+        if SAID[prefix + expected] == 0:
+            raise Failed(f"the worker with the policy '{name}' did not say {expected}: {dict(SAID)}")
+        unregister(name)
+        threads(0, f"after the worker with the policy '{name}' was unregistered")
+
 
 def heaps(output: str) -> str:
     """What is wrong with what the workers said about their heaps as they ended, or an empty text."""
@@ -244,6 +271,7 @@ def main() -> int:
                 "--pref=dom_serviceworker_enabled",
                 "--pref=dom_indexeddb_enabled",
                 "--pref=dom_servo_helpers_enabled",
+                "--pref=dom_webassembly_boa_enabled",
                 *sys.argv[2:],
                 f"http://127.0.0.1:{server.server_port}/",
             ],
