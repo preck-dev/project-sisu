@@ -580,19 +580,21 @@ mod tests {
 
     #[test]
     fn each_window_is_held_to_the_rate_of_its_own_screen() {
-        let (fast, slow) = (fake(144, false), fake(60, false));
+        // Neither is the usual rate of 60: a window that lost its screen is noticed.
+        let (fast, slow) = (fake(144, false), fake(100, false));
         hold_to(2, fast.clone());
         // The window that was opened last does not count for the others.
         hold_to(3, slow.clone());
         let [first, second] = shown_in_a_second([2, 3]);
         assert!((144..=150).contains(&first), "{first}");
-        assert!((60..=64).contains(&second), "{second}");
+        assert!((100..=104).contains(&second), "{second}");
 
         // The first is moved to another screen, or its screen's rate is changed.
         fast.rate.store(75, Ordering::SeqCst);
         let [first, second] = shown_in_a_second([2, 3]);
         assert!((75..=79).contains(&first), "{first}");
-        assert!((60..=64).contains(&second), "{second}");
+        assert!((100..=104).contains(&second), "{second}");
+        drop(slow);
     }
 
     #[test]
@@ -600,12 +602,14 @@ mod tests {
         let gone = fake(144, false);
         hold_to(4, gone.clone());
         assert_eq!(held_to_rate(4), Some(144.0));
+        drop(gone);
         // Windows may give a new window the handle of an old one: the newer screen counts.
         let gone = fake(75, false);
         let older = fake(144, false);
         hold_to(4, older.clone());
         hold_to(4, gone.clone());
         assert_eq!(held_to_rate(4), Some(75.0));
+        drop(older);
         // Its clock has gone, and with it the screen: nothing keeps it here.
         drop(gone);
         assert_eq!(held_to_rate(4), Some(60.0));
