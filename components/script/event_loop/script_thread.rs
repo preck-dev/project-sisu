@@ -4977,6 +4977,9 @@ impl ScriptThread {
         // the address list that the request had come to.
         let redirect = incomplete.redirect.take();
         if let Some(redirect) = &redirect {
+            if let Some((_, context)) = self.incomplete_parser_contexts.0.borrow_mut().last_mut() {
+                context.note_redirect_from_another_site();
+            }
             incomplete.url_list = redirect
                 .url_list
                 .iter()
@@ -5188,6 +5191,23 @@ impl ScriptThread {
             .try_code()
             .map(|code| code.as_u16())
             .unwrap_or(200);
+        // What the new document is told about its redirects.
+        if let Some((_, context)) = self
+            .incomplete_parser_contexts
+            .0
+            .borrow_mut()
+            .iter_mut()
+            .find(|(pipeline_id, _)| *pipeline_id == id)
+        {
+            context.note_redirect(
+                &metadata.final_url,
+                metadata
+                    .timing
+                    .as_ref()
+                    .and_then(|timing| timing.fetch_start),
+            );
+        }
+
         // Update the `url_list` of the incomplete load to track all redirects. This will be reflected
         // in the new `RequestBuilder` as well.
         incomplete_load
