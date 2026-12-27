@@ -1582,8 +1582,8 @@ impl ParserContext {
 
         // Steps 11 and 12 of https://html.spec.whatwg.org/multipage/#initialise-the-document-object
         // Here and not where the rest of the document is initialised: that waits for the body,
-        // which an error page and content of a type that is not shown never come to, and another
-        // page can ask the document for the list before it.
+        // which an error page never comes to, and another page can ask the document for the list
+        // before it.
         document.set_internal_ancestor_origin_objects_list(
             document.internal_ancestor_origin_objects_list_creation_steps(
                 &self.target_snapshot_params.iframe_element_referrer_policy,

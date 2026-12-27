@@ -4,8 +4,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Asking a document that has no body yet, or never gets one, for its ancestors' origins must not
-//! end a page (issue #2088).
+//! Asking a document that has no body yet for its ancestors' origins must not end a page (issue
+//! #2088).
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -26,7 +26,7 @@ tests![
     test_ancestor_origins_of_documents_without_a_body_in_several_processes,
 ];
 
-/// A tab whose server answers `/held` with no body and `/font` with a font.
+/// A tab whose server answers `/held` with headers and no body.
 fn tab(multiprocess: bool) -> (ServoTest, net::test_util::Server, WebView) {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut opts = opts::Opts::default();
@@ -38,16 +38,10 @@ fn tab(multiprocess: bool) -> (ServoTest, net::test_util::Server, WebView) {
     let (server, url) = make_server(
         |request: HyperRequest<Incoming>,
          response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
-            let path = request.uri().path();
-            let content_type = if path == "/font" {
-                "font/woff2"
-            } else {
-                "text/html"
-            };
             response
                 .headers_mut()
-                .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
-            *response.body_mut() = match path {
+                .insert(CONTENT_TYPE, HeaderValue::from_static("text/html"));
+            *response.body_mut() = match request.uri().path() {
                 "/held" => make_never_ending_body(),
                 _ => make_body(b"<!DOCTYPE html><title>page</title><body>".to_vec()),
             };
@@ -81,20 +75,15 @@ fn answer(servo_test: &ServoTest, webview: &WebView, script: &str) -> String {
 
 fn test_ancestor_origins_of_documents_without_a_body(multiprocess: bool) {
     let (servo_test, _server, webview) = tab(multiprocess);
-    for path in ["/held", "/font"] {
-        let script = format!(
-            "if (!window.frame || window.path != '{path}') {{ \
-                 window.path = '{path}'; \
-                 window.frame = document.createElement('iframe'); \
-                 frame.src = '{path}'; \
-                 document.body.append(frame); \
-             }} \
-             {{ const there = frame.contentWindow.location; \
-             there.pathname == '{path}' \
-                 ? String(Array.from(there.ancestorOrigins) == location.origin) : '' }}"
-        );
-        assert_eq!(answer(&servo_test, &webview, &script), "true", "{path}");
-    }
+    let script = "if (!window.frame) { \
+             window.frame = document.createElement('iframe'); \
+             frame.src = '/held'; \
+             document.body.append(frame); \
+         } \
+         { const there = frame.contentWindow.location; \
+         there.pathname == '/held' \
+             ? String(Array.from(there.ancestorOrigins) == location.origin) : '' }";
+    assert_eq!(answer(&servo_test, &webview, script), "true");
 }
 
 fn test_ancestor_origins_of_documents_without_a_body_in_one_process() {

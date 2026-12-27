@@ -301,8 +301,11 @@ pub(crate) fn take_due_timers<T>(
         warn!("Unexpected timing!");
         return false;
     }
-    while let Some(timer) = timers.pop_back_if(|timer| scheduled_for(timer) <= now) {
-        due.push_back(timer);
+    while timers
+        .back()
+        .is_some_and(|timer| scheduled_for(timer) <= now)
+    {
+        due.extend(timers.pop_back());
     }
     true
 }
