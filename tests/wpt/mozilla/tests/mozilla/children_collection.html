@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>A collection gives the same element at every index, whichever was asked for before</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+// A collection remembers the last element it gave and looks for the next one from there, or from the beginning.
+
+// Children with children of their own, texts and comments between them.
+function fill(parent, count) {
+    for (let i = 0; i < count; i++) {
+        parent.append(document.createComment("c"), "text");
+        const child = document.createElement(i % 3 ? "p" : "div");
+        for (let j = 0; j < i % 4; j++) {
+            child.append("inner", document.createElement("p"));
+        }
+        parent.append(child);
+    }
+    parent.append("end");
+    return parent;
+}
+
+function elementChildren(parent) {
+    return [...parent.childNodes].filter(node => node.nodeType === Node.ELEMENT_NODE);
+}
+
+// Asks for every index with the cursor at every other one.
+function checkAll(collection, expected, name) {
+    assert_equals(collection.length, expected.length, `${name}: length`);
+    for (let first = 0; first < expected.length; first++) {
+        for (let second = 0; second <= expected.length; second++) {
+            assert_equals(collection.item(first), expected[first], `${name}: ${first}`);
+            assert_equals(collection.item(second), expected[second] ?? null, `${name}: ${second} after ${first}`);
+        }
+    }
+    assert_array_equals(Array.from(collection), expected, `${name}: in order`);
+    assert_array_equals(Array.from(collection), expected, `${name}: in order again`);
+}
+
+test(() => {
+    const parent = fill(document.createElement("section"), 9);
+    checkAll(parent.children, elementChildren(parent), "element");
+    const fragment = fill(document.createDocumentFragment(), 9);
+    checkAll(fragment.children, elementChildren(fragment), "fragment");
+    checkAll(document.children, [document.documentElement], "document");
+    checkAll(document.createElement("p").children, [], "empty");
+}, "children, with elements further down, texts and comments between");
+
+test(() => {
+    const parent = fill(document.createElement("section"), 9);
+    checkAll(parent.getElementsByTagName("p"), [...parent.querySelectorAll("p")], "p");
+    checkAll(parent.getElementsByTagName("*"), [...parent.querySelectorAll("*")], "*");
+}, "elements by their name, at every depth");
+
+test(() => {
+    const parent = fill(document.createElement("section"), 6);
+    const children = parent.children;
+    const check = name => assert_array_equals(Array.from(children), elementChildren(parent), name);
+    check("at first");
+    children[5].remove();
+    check("the last one removed");
+    parent.prepend(document.createElement("i"));
+    check("a new first one");
+    children[2].append(document.createElement("b"));
+    check("one more further down");
+    children[3].after(document.createElement("u"));
+    assert_equals(children[4].localName, "u");
+    check("one more in the middle");
+    // The remembered element goes to another parent.
+    const other = document.createElement("section");
+    const moved = children[2];
+    other.append("text", moved, document.createElement("s"));
+    assert_equals(children[2], elementChildren(parent)[2]);
+    assert_equals(children[3], elementChildren(parent)[3]);
+    check("one moved away");
+    parent.replaceChildren();
+    assert_equals(children.length, 0);
+    assert_equals(children[0], undefined);
+}, "children after changes");
+</script>
+</body>
