@@ -65,9 +65,8 @@ jobs:
     name: Module shapes (Windows, release build)
     runs-on: windows-2022
     timeout-minutes: 90
-    defaults:
-      run:
-        shell: pwsh
+    # No `defaults:` here: a Windows runner's shell is pwsh already, and the lines of a
+    # `defaults:` block would be read as part of the step above it (check_step_limits.py).
     env:
       RUSTUP_WINDOWS_PATH_ADD_BIN: "1"
     steps:
