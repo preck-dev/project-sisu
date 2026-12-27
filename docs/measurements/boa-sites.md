@@ -12,7 +12,7 @@
 - **Sites:** positions 1 to 50 of [`compatibility-target-sites.csv`](compatibility-target-sites.csv). Sites are named by their position.
 - **Scripts:** [`boa-sites/`](boa-sites/)
 
-**In short, fourth run** (commit `14e250768d6`, [section 7](#7-the-fourth-run)). Of the 100 sites, three visits each, **83** show on Boa what they show on SpiderMonkey, 12 show the same block, error or human-check page in both, **2** are held up and 3 have no picture on Boa. Boa takes longer until a page is usable; its processes hold about the same memory.
+**In short, fourth run** (commit `14e250768d6`, [section 7](#7-the-fourth-run)). Of the 100 sites, three visits each, **83** show on Boa what they show on SpiderMonkey, 12 show the same block, error or human-check page in both, **2** were held up in those visits (one of them, 35, was as often blank on SpiderMonkey in the quiet run) and 3 have no picture on Boa. Boa takes longer until a page is usable (quiet run, median of 91 sites: 4.3 s against 3.5 s on SpiderMonkey); its processes hold about the same memory.
 
 **In short, third run** (commit `e994666f54`, [section 6](#6-the-third-run)). Of the first 50 sites, **43** now show on Boa what they show on SpiderMonkey (14, then 22), **1** shows the page with something missing (14, 12), **1** shows nothing of it (12, 7) and **none** ends in a crash page on arrival (4, 4). Of positions 51 to 100, measured for the first time, **36** look the same, 8 show the same block, error or human-check page in both, and 6 are held up or have no picture. On one of the 36, following a link crashes the page.
 
@@ -288,7 +288,7 @@ One visit each. Times in seconds, `-` is never (for 61 on Boa and 76 on SpiderMo
 
 ## 7. The fourth run
 
-27 December 2026, commit `14e250768d6` of `dev` (Boa pin `2eae9432`). Positions 1 to 100, **three visits each**, on Google's build machine, one site at a time in each of two halves. The machine was building other things at the same time (load over one minute: median 37, at most 183). New in this run: what the browser's processes hold in memory after each visit, and the search and the page behind a link in both builds, the same link where both have it.
+27 December 2026, commit `14e250768d6` of `dev` (Boa pin `2eae9432`). Positions 1 to 100, **three visits each**, on Google's build machine, one site at a time in each of two halves. The machine was building other things at the same time (load over one minute: median 37, at most 183). All figures here, those of the quiet run too, are from that commit. `dev` has moved on since: at `ced7bf9d467` (Boa pin `912c6fd8`) it has the later mends of Boa of the same night, which this run does not measure. New in this run: what the browser's processes hold in memory after each visit, and the search and the page behind a link in both builds, the same link where both have it.
 
 | | Run 3, 1-50 | Run 3, 51-100 | Run 4, 1-100 |
 | --- | ---: | ---: | ---: |
@@ -305,7 +305,21 @@ The verdict is about the front page, judged from the pictures of the first visit
 
 **Busy machine, two halves.** Usable within 60 s: SpiderMonkey **93**, Boa **90**. On the 90 sites usable in both, the median of the sites' medians is **4.8 s on SpiderMonkey and 7.0 s on Boa**; Boa was more than a second later on 50 and sooner on 1. Never usable on SpiderMonkey: 20, 46, 51, 62, 71, 86, 91. Never on Boa: 14, 20, 24, 35, 46, 51, 62, 71, 86, 91.
 
-QUIET RUN PENDING.
+The quiet run took the times alone, of all 100 again, with the same programs, on the same Google machine, in one slot, one visit at a time. No new job was let onto the machine for it, but jobs that were already running went on: four when it started, one towards its end. Load over one minute in its visits: median 2.6, about 10 over positions 1 to 10, at most 29. So it is quieter, not alone.
+
+**Quiet run.** Usable within 60 s: SpiderMonkey **92**, Boa **91**. On the 91 sites usable in both, the median of the sites' medians is **3.5 s on SpiderMonkey and 4.3 s on Boa**; Boa was more than a second later on 36 and sooner on 4. Never usable on SpiderMonkey: 20, 35, 46, 51, 62, 71, 86, 91. Never on Boa: 20, 35, 46, 51, 62, 71, 86, 88, 91.
+
+One median hides how the sites differ. On the 91, the middle of the ratios Boa to SpiderMonkey is 1.19, and Boa against SpiderMonkey, quiet run, is:
+
+| Boa | Sites | Positions |
+| --- | ---: | --- |
+| More than 1 s sooner | 4 | 40, 5, 16, 81 |
+| Within 1 s | 51 | |
+| 1 to 3 s later | 23 | |
+| 3 to 10 s later | 7 | 89, 77, 80, 63, 99, 84, 97 |
+| More than 10 s later | 6 | 14, 28, 100, 36, 26, 78 |
+
+Of the latest ones, 14 is in [#2086](https://github.com/preck-dev/project-sisu/issues/2086), 36 in [#2071](https://github.com/preck-dev/project-sisu/issues/2071), 100 in [#2013](https://github.com/preck-dev/project-sisu/issues/2013), and 26, 28, 77, 78 and 89 in [#2101](https://github.com/preck-dev/project-sisu/issues/2101).
 
 ### Memory
 
@@ -325,7 +339,7 @@ Boa holds more on 74 of 100 sites; the median difference is +70 MiB. More than 2
 Both builds have a search result to compare on 48 sites and a linked page on 64. Counts of text and elements are within 30 % of each other on all but a few, and most of those are another link or a page that changes. What differs for the engine's sake, or may:
 
 - **28 and 76:** the SpiderMonkey build panics behind the link (below); Boa does not.
-- **87:** the linked page is empty on Boa (text 0, on SpiderMonkey 170). The console says that the site's script for that page could not be fetched (`client error (SendRequest)`), so this is a failed request, seen in one visit. SpiderMonkey's console has the same `ORB` rejections, so they are not the difference.
+- **87:** in the first visit the linked page was empty on Boa (text 0, on SpiderMonkey 170); the console says that the site's script for that page could not be fetched (`client error (SendRequest)`). A second look after the quiet run, three visits each, had it the other way round: empty on SpiderMonkey (text 0), filled on Boa (170). So it is not a fault of Boa's alone. Both builds log the same `ORB` rejections.
 - **55:** category pictures are still placeholders on Boa; the two followed different paths.
 
 ### Compared with the third run
@@ -336,14 +350,17 @@ The crashes on 8, 28 and 49 on arrival and behind the link of 61 did not show. 2
 
 | What | Sites | Where it stands |
 | --- | --- | --- |
-| Blank on Boa (text 0, 164 elements) in 3 visits of 3 | 35 | was in [#1988](https://github.com/preck-dev/project-sisu/issues/1988), now closed; still there |
+| Blank on Boa (text 0, 164 elements) in 3 busy visits of 3, 2 quiet of 3 (SpiderMonkey: 1 and 2) | 35 | was in [#1988](https://github.com/preck-dev/project-sisu/issues/1988), now closed; still there |
 | The site's own error page on Boa, 3 of 3; `not a callable function`, React error 423 | 56 | the same |
 | The screenshot times out on Boa only; counts equal | 37, 57, 64 (and 54 in one visit) | [#1987](https://github.com/preck-dev/project-sisu/issues/1987) |
 | The page stops answering, in 2 Boa visits of 3 and 1 SpiderMonkey visit | 24 | both builds; not reduced |
+| The page stops answering for more than 45 s, in 2 quiet Boa visits of 3 | 88 | Boa only, not in every run; not reduced; the site's script cost is in [#2082](https://github.com/preck-dev/project-sisu/issues/2082) |
 | `Must always have ancestor origins initialized` (`dom/window/location.rs:646`), SpiderMonkey build, behind the link | 76 | [#2088](https://github.com/preck-dev/project-sisu/issues/2088) |
 | `Option::unwrap()` on `None` (`event_loop/timers.rs:493`), SpiderMonkey build, behind the link | 28 | [#2088](https://github.com/preck-dev/project-sisu/issues/2088) |
 
-- **14** shows its front page on Boa but did not count as usable in any of the 3 busy visits: single answers took up to 42 s, at a load of 80 to 108. The page behind its link says something went wrong in both builds (in the third run on Boa only).
+- **14** shows its front page on Boa but did not count as usable in any of the 3 busy visits: single answers took up to 42 s, at a load of 80 to 108. The page behind its link says something went wrong in both builds (in the third run on Boa only). In the quiet run it is usable, after **43 s on Boa** and 4 s on SpiderMonkey ([#2086](https://github.com/preck-dev/project-sisu/issues/2086)).
+- **35** in the quiet run: both builds blank in 2 visits of 3 and at the human check in 1. So the blank page is not Boa's alone; the busy visits, where Boa was blank 3 of 3 and SpiderMonkey 1 of 3, are too few to tell the two apart.
+- **88** counts as never usable on Boa in the quiet run: in 2 visits of 3 a question asked about 18 s in, before the page had all its content, had no answer within 45 s. In the third visit the whole page was there and usable after 22 s (SpiderMonkey: 5 to 8 s). The busy visits did not show this. It was among the much slower sites of the third run. In a second look, three visits each, it was usable on Boa in all 3, so the stall comes and goes.
 
 ### All 100 sites
 
@@ -351,103 +368,103 @@ The crashes on 8, 28 and 49 on arrival and behind the link of 61 did not show. 2
 
 | Site | Shows on Boa | SM s | Boa s | Quiet SM s | Quiet Boa s | SM MiB | Boa MiB |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | yes | 8.2 | 19.1 | ? | ? | 820 | 888 |
-| 2 | yes | 10.2 | 12.9 | ? | ? | 1288 | 1441 |
-| 3 | yes | 8.3 | 8.4 | ? | ? | 1164 | 1295 |
-| 4 | yes | 6.2 | 6.6 | ? | ? | 1040 | 1168 |
-| 5 | yes | 3.9 | 5.1 | ? | ? | 889 | 887 |
-| 6 | as SM: a block page in both | 2.5 | 2.1 | ? | ? | 667 | 681 |
-| 7 | yes | 3.4 | 3.4 | ? | ? | 768 | 781 |
-| 8 | yes | 3.5 | 7.6 | ? | ? | 1124 | 1216 |
-| 9 | yes | 7.4 | 6.9 | ? | ? | 1133 | 1301 |
-| 10 | yes | 4.3 | 3.8 | ? | ? | 796 | 702 |
-| 11 | yes | 8.7 | 8.4 | ? | ? | 613 | 776 |
-| 12 | yes | 10.3 | 31.3 | ? | ? | 740 | 852 |
-| 13 | yes | 8.6 | 21.5 | ? | ? | 1203 | 1177 |
-| 14 | yes | 14.2 | - | ? | ? | 1322 | 1580 |
-| 15 | yes | 4.6 | 5.0 | ? | ? | 892 | 704 |
-| 16 | yes | 3.2 | 3.5 | ? | ? | 1087 | 1243 |
-| 17 | yes | 5.7 | 5.7 | ? | ? | 739 | 808 |
-| 18 | yes | 3.6 | 4.6 | ? | ? | 1124 | 1208 |
-| 19 | yes | 6.3 | 11.2 | ? | ? | 967 | 1133 |
-| 20 | as SM: an error page in both | - | - | ? | ? | 474 | 619 |
-| 21 | yes | 5.0 | 6.5 | ? | ? | 1056 | 1276 |
-| 22 | yes | 2.8 | 12.8 | ? | ? | 1226 | 1297 |
-| 23 | yes | 4.4 | 7.2 | ? | ? | 1225 | 1528 |
-| 24 | yes, when it answers (below) | 7.1 | - | ? | ? | 1387 | 726 |
-| 25 | yes | 4.8 | 6.0 | ? | ? | 1130 | 1254 |
-| 26 | yes | 1.2 | 15.3 | ? | ? | 1085 | 1196 |
-| 27 | yes | 4.2 | 4.3 | ? | ? | 1359 | 1539 |
-| 28 | yes | 24.4 | 46.3 | ? | ? | 1669 | 1864 |
-| 29 | yes | 6.3 | 8.5 | ? | ? | 1338 | 1579 |
-| 30 | yes | 3.1 | 3.5 | ? | ? | 917 | 934 |
-| 31 | yes | 3.4 | 4.2 | ? | ? | 1035 | 1045 |
-| 32 | yes | 6.3 | 8.1 | ? | ? | 1383 | 1281 |
-| 33 | yes | 5.7 | 7.7 | ? | ? | 1096 | 1054 |
-| 34 | yes | 13.5 | 19.2 | ? | ? | 707 | 953 |
-| 35 | no: blank; a human check in SM in 2 visits of 3 | 1.8 | - | ? | ? | 1250 | 926 |
-| 36 | yes | 5.5 | 20.2 | ? | ? | 1345 | 1372 |
-| 37 | ?: no picture: the screenshot timed out, on Boa only; counts equal | 0.5 | 1.7 | ? | ? | 1342 | 1062 |
-| 38 | yes | 0.5 | 1.2 | ? | ? | 1397 | 1072 |
-| 39 | yes | 6.0 | 9.7 | ? | ? | 1309 | 1575 |
-| 40 | yes | 9.4 | 9.7 | ? | ? | 2175 | 2723 |
-| 41 | yes | 4.5 | 3.8 | ? | ? | 822 | 827 |
-| 42 | yes | 2.0 | 2.4 | ? | ? | 954 | 953 |
-| 43 | yes | 4.8 | 5.6 | ? | ? | 1199 | 1162 |
-| 44 | yes | 8.6 | 11.0 | ? | ? | 1523 | 2022 |
-| 45 | yes | 3.2 | 3.6 | ? | ? | 1751 | 1858 |
-| 46 | as SM: a human check in both | - | - | ? | ? | 1103 | 1043 |
-| 47 | as SM: an error page in both | 1.7 | 3.1 | ? | ? | 986 | 973 |
-| 48 | yes | 3.8 | 4.5 | ? | ? | 1354 | 1507 |
-| 49 | yes | 5.0 | 5.5 | ? | ? | 1691 | 1542 |
-| 50 | yes | 5.5 | 50.5 | ? | ? | 2980 | 3083 |
-| 51 | as SM: an error page in both | - | - | ? | ? | 606 | 623 |
-| 52 | yes | 15.4 | 15.2 | ? | ? | 1002 | 1047 |
-| 53 | yes | 12.4 | 19.5 | ? | ? | 1347 | 1586 |
-| 54 | as SM: a human check in both | 9.6 | 20.2 | ? | ? | 1444 | 1536 |
-| 55 | yes | 13.5 | 31.9 | ? | ? | 1241 | 1234 |
-| 56 | no: an error page of the site's own | 11.5 | 14.6 | ? | ? | 1224 | 1056 |
-| 57 | ?: no picture: the screenshot timed out, on Boa only; counts equal | 0.9 | 3.3 | ? | ? | 1313 | 946 |
-| 58 | yes | 4.0 | 4.8 | ? | ? | 913 | 858 |
-| 59 | yes | 3.8 | 5.9 | ? | ? | 608 | 696 |
-| 60 | yes | 4.0 | 17.6 | ? | ? | 815 | 1026 |
-| 61 | yes | 24.1 | 20.4 | ? | ? | 2413 | 2417 |
-| 62 | as SM: a block page in both | - | - | ? | ? | 378 | 395 |
-| 63 | yes | 8.5 | 18.6 | ? | ? | 994 | 1138 |
-| 64 | ?: no picture: the screenshot timed out, on Boa only; counts equal | 1.8 | 2.5 | ? | ? | 1320 | 1005 |
-| 65 | yes | 1.8 | 2.4 | ? | ? | 1149 | 1141 |
-| 66 | yes | 4.7 | 5.1 | ? | ? | 855 | 945 |
-| 67 | yes | 5.7 | 6.9 | ? | ? | 819 | 891 |
-| 68 | yes | 4.8 | 5.4 | ? | ? | 758 | 756 |
-| 69 | yes | 4.8 | 5.2 | ? | ? | 844 | 872 |
-| 70 | yes | 5.2 | 6.7 | ? | ? | 758 | 821 |
-| 71 | as SM: a blank page in both | - | - | ? | ? | 488 | 678 |
-| 72 | yes | 3.2 | 3.2 | ? | ? | 905 | 957 |
-| 73 | yes | 3.2 | 3.4 | ? | ? | 908 | 977 |
-| 74 | yes | 3.1 | 3.5 | ? | ? | 903 | 973 |
-| 75 | yes | 1.9 | 2.4 | ? | ? | 1029 | 935 |
-| 76 | yes | 1.9 | 3.0 | ? | ? | 1126 | 1189 |
-| 77 | yes | 4.7 | 11.6 | ? | ? | 1172 | 1273 |
-| 78 | yes | 9.2 | 17.3 | ? | ? | 1554 | 2480 |
-| 79 | yes | 5.3 | 7.1 | ? | ? | 1703 | 1803 |
-| 80 | yes | 7.8 | 14.0 | ? | ? | 1986 | 2364 |
-| 81 | as SM: an error page in both | 0.9 | 1.9 | ? | ? | 694 | 696 |
-| 82 | yes | 4.7 | 5.0 | ? | ? | 1043 | 1117 |
-| 83 | yes | 4.6 | 7.3 | ? | ? | 978 | 1100 |
-| 84 | yes | 7.0 | 10.3 | ? | ? | 1717 | 1837 |
-| 85 | yes | 4.3 | 3.4 | ? | ? | 1009 | 997 |
-| 86 | as SM: a human check in both | - | - | ? | ? | 1015 | 1017 |
-| 87 | yes; the page behind a link stayed empty (below) | 5.1 | 7.4 | ? | ? | 1237 | 1391 |
-| 88 | yes | 4.8 | 7.1 | ? | ? | 914 | 976 |
-| 89 | as SM: a human check in both | 6.6 | 9.8 | ? | ? | 1432 | 1537 |
-| 90 | yes | 4.5 | 8.3 | ? | ? | 1168 | 1143 |
-| 91 | as SM: an error page in both | - | - | ? | ? | 637 | 653 |
-| 92 | yes | 4.9 | 7.7 | ? | ? | 1185 | 1461 |
-| 93 | yes | 3.2 | 2.9 | ? | ? | 975 | 1000 |
-| 94 | yes | 10.7 | 13.7 | ? | ? | 1690 | 1776 |
-| 95 | yes | 12.3 | 15.1 | ? | ? | 1666 | 1737 |
-| 96 | yes | 3.1 | 4.1 | ? | ? | 1226 | 1207 |
-| 97 | yes | 4.4 | 8.1 | ? | ? | 2403 | 2435 |
-| 98 | yes | 3.1 | 4.1 | ? | ? | 1019 | 1037 |
-| 99 | yes | 8.6 | 14.6 | ? | ? | 1295 | 1522 |
-| 100 | yes | 6.2 | 26.1 | ? | ? | 1263 | 1591 |
+| 1 | yes | 8.2 | 19.1 | 2.8 | 3.0 | 820 | 888 |
+| 2 | yes | 10.2 | 12.9 | 3.0 | 3.7 | 1288 | 1441 |
+| 3 | yes | 8.3 | 8.4 | 3.7 | 4.0 | 1164 | 1295 |
+| 4 | yes | 6.2 | 6.6 | 3.3 | 3.9 | 1040 | 1168 |
+| 5 | yes | 3.9 | 5.1 | 2.4 | 0.3 | 889 | 887 |
+| 6 | as SM: a block page in both | 2.5 | 2.1 | 0.8 | 0.8 | 667 | 681 |
+| 7 | yes | 3.4 | 3.4 | 2.1 | 2.1 | 768 | 781 |
+| 8 | yes | 3.5 | 7.6 | 2.4 | 2.7 | 1124 | 1216 |
+| 9 | yes | 7.4 | 6.9 | 4.5 | 4.8 | 1133 | 1301 |
+| 10 | yes | 4.3 | 3.8 | 2.3 | 2.4 | 796 | 702 |
+| 11 | yes | 8.7 | 8.4 | 2.8 | 3.3 | 613 | 776 |
+| 12 | yes | 10.3 | 31.3 | 3.4 | 5.4 | 740 | 852 |
+| 13 | yes | 8.6 | 21.5 | 4.6 | 4.7 | 1203 | 1177 |
+| 14 | yes | 14.2 | - | 4.0 | 43.0 | 1322 | 1580 |
+| 15 | yes | 4.6 | 5.0 | 2.6 | 2.9 | 892 | 704 |
+| 16 | yes | 3.2 | 3.5 | 2.1 | 0.5 | 1087 | 1243 |
+| 17 | yes | 5.7 | 5.7 | 4.5 | 4.5 | 739 | 808 |
+| 18 | yes | 3.6 | 4.6 | 2.5 | 2.7 | 1124 | 1208 |
+| 19 | yes | 6.3 | 11.2 | 3.4 | 3.5 | 967 | 1133 |
+| 20 | as SM: an error page in both | - | - | - | - | 474 | 619 |
+| 21 | yes | 5.0 | 6.5 | 3.2 | 4.7 | 1056 | 1276 |
+| 22 | yes | 2.8 | 12.8 | 2.6 | 2.8 | 1226 | 1297 |
+| 23 | yes | 4.4 | 7.2 | 4.2 | 6.8 | 1225 | 1528 |
+| 24 | yes, when it answers (below) | 7.1 | - | 6.6 | 8.0 | 1387 | 726 |
+| 25 | yes | 4.8 | 6.0 | 5.1 | 4.8 | 1130 | 1254 |
+| 26 | yes | 1.2 | 15.3 | 1.0 | 13.2 | 1085 | 1196 |
+| 27 | yes | 4.2 | 4.3 | 3.0 | 4.2 | 1359 | 1539 |
+| 28 | yes | 24.4 | 46.3 | 21.5 | 38.5 | 1669 | 1864 |
+| 29 | yes | 6.3 | 8.5 | 5.8 | 7.9 | 1338 | 1579 |
+| 30 | yes | 3.1 | 3.5 | 2.9 | 3.0 | 917 | 934 |
+| 31 | yes | 3.4 | 4.2 | 3.1 | 3.2 | 1035 | 1045 |
+| 32 | yes | 6.3 | 8.1 | 5.8 | 6.8 | 1383 | 1281 |
+| 33 | yes | 5.7 | 7.7 | 5.4 | 6.5 | 1096 | 1054 |
+| 34 | yes | 13.5 | 19.2 | 12.7 | 15.7 | 707 | 953 |
+| 35 | no: blank; a human check in SM in 2 visits of 3 | 1.8 | - | - | - | 1250 | 926 |
+| 36 | yes | 5.5 | 20.2 | 4.8 | 18.2 | 1345 | 1372 |
+| 37 | ?: no picture: the screenshot timed out, on Boa only; counts equal | 0.5 | 1.7 | 1.0 | 0.9 | 1342 | 1062 |
+| 38 | yes | 0.5 | 1.2 | 1.0 | 1.1 | 1397 | 1072 |
+| 39 | yes | 6.0 | 9.7 | 5.1 | 7.1 | 1309 | 1575 |
+| 40 | yes | 9.4 | 9.7 | 21.7 | 11.3 | 2175 | 2723 |
+| 41 | yes | 4.5 | 3.8 | 3.8 | 3.5 | 822 | 827 |
+| 42 | yes | 2.0 | 2.4 | 1.4 | 2.2 | 954 | 953 |
+| 43 | yes | 4.8 | 5.6 | 4.4 | 4.5 | 1199 | 1162 |
+| 44 | yes | 8.6 | 11.0 | 9.4 | 9.8 | 1523 | 2022 |
+| 45 | yes | 3.2 | 3.6 | 2.3 | 3.3 | 1751 | 1858 |
+| 46 | as SM: a human check in both | - | - | - | - | 1103 | 1043 |
+| 47 | as SM: an error page in both | 1.7 | 3.1 | 1.1 | 2.9 | 986 | 973 |
+| 48 | yes | 3.8 | 4.5 | 4.9 | 4.3 | 1354 | 1507 |
+| 49 | yes | 5.0 | 5.5 | 4.5 | 5.8 | 1691 | 1542 |
+| 50 | yes | 5.5 | 50.5 | 4.5 | 5.1 | 2980 | 3083 |
+| 51 | as SM: an error page in both | - | - | - | - | 606 | 623 |
+| 52 | yes | 15.4 | 15.2 | 3.4 | 3.9 | 1002 | 1047 |
+| 53 | yes | 12.4 | 19.5 | 3.8 | 5.6 | 1347 | 1586 |
+| 54 | as SM: a human check in both | 9.6 | 20.2 | 4.5 | 6.7 | 1444 | 1536 |
+| 55 | yes | 13.5 | 31.9 | 7.4 | 9.4 | 1241 | 1234 |
+| 56 | no: an error page of the site's own | 11.5 | 14.6 | 5.6 | 6.4 | 1224 | 1056 |
+| 57 | ?: no picture: the screenshot timed out, on Boa only; counts equal | 0.9 | 3.3 | 0.9 | 1.0 | 1313 | 946 |
+| 58 | yes | 4.0 | 4.8 | 2.4 | 2.3 | 913 | 858 |
+| 59 | yes | 3.8 | 5.9 | 2.2 | 2.5 | 608 | 696 |
+| 60 | yes | 4.0 | 17.6 | 1.8 | 4.3 | 815 | 1026 |
+| 61 | yes | 24.1 | 20.4 | 4.4 | 5.6 | 2413 | 2417 |
+| 62 | as SM: a block page in both | - | - | - | - | 378 | 395 |
+| 63 | yes | 8.5 | 18.6 | 3.9 | 9.6 | 994 | 1138 |
+| 64 | ?: no picture: the screenshot timed out, on Boa only; counts equal | 1.8 | 2.5 | 0.7 | 0.9 | 1320 | 1005 |
+| 65 | yes | 1.8 | 2.4 | 1.1 | 1.3 | 1149 | 1141 |
+| 66 | yes | 4.7 | 5.1 | 2.7 | 2.9 | 855 | 945 |
+| 67 | yes | 5.7 | 6.9 | 2.7 | 2.9 | 819 | 891 |
+| 68 | yes | 4.8 | 5.4 | 2.6 | 2.9 | 758 | 756 |
+| 69 | yes | 4.8 | 5.2 | 2.2 | 3.0 | 844 | 872 |
+| 70 | yes | 5.2 | 6.7 | 2.7 | 3.0 | 758 | 821 |
+| 71 | as SM: a blank page in both | - | - | - | - | 488 | 678 |
+| 72 | yes | 3.2 | 3.2 | 3.0 | 3.2 | 905 | 957 |
+| 73 | yes | 3.2 | 3.4 | 2.9 | 3.2 | 908 | 977 |
+| 74 | yes | 3.1 | 3.5 | 2.6 | 3.2 | 903 | 973 |
+| 75 | yes | 1.9 | 2.4 | 1.9 | 2.3 | 1029 | 935 |
+| 76 | yes | 1.9 | 3.0 | 2.0 | 2.9 | 1126 | 1189 |
+| 77 | yes | 4.7 | 11.6 | 4.5 | 11.0 | 1172 | 1273 |
+| 78 | yes | 9.2 | 17.3 | 5.0 | 16.6 | 1554 | 2480 |
+| 79 | yes | 5.3 | 7.1 | 4.5 | 5.5 | 1703 | 1803 |
+| 80 | yes | 7.8 | 14.0 | 7.4 | 13.6 | 1986 | 2364 |
+| 81 | as SM: an error page in both | 0.9 | 1.9 | 1.9 | 0.7 | 694 | 696 |
+| 82 | yes | 4.7 | 5.0 | 4.5 | 4.8 | 1043 | 1117 |
+| 83 | yes | 4.6 | 7.3 | 3.8 | 6.8 | 978 | 1100 |
+| 84 | yes | 7.0 | 10.3 | 5.1 | 10.2 | 1717 | 1837 |
+| 85 | yes | 4.3 | 3.4 | 3.7 | 3.6 | 1009 | 997 |
+| 86 | as SM: a human check in both | - | - | - | - | 1015 | 1017 |
+| 87 | yes; the page behind a link stayed empty (below) | 5.1 | 7.4 | 5.0 | 7.8 | 1237 | 1391 |
+| 88 | yes | 4.8 | 7.1 | 7.6 | - | 914 | 976 |
+| 89 | as SM: a human check in both | 6.6 | 9.8 | 4.0 | 11.8 | 1432 | 1537 |
+| 90 | yes | 4.5 | 8.3 | 4.1 | 4.9 | 1168 | 1143 |
+| 91 | as SM: an error page in both | - | - | - | - | 637 | 653 |
+| 92 | yes | 4.9 | 7.7 | 4.4 | 6.4 | 1185 | 1461 |
+| 93 | yes | 3.2 | 2.9 | 2.6 | 3.1 | 975 | 1000 |
+| 94 | yes | 10.7 | 13.7 | 9.7 | 12.4 | 1690 | 1776 |
+| 95 | yes | 12.3 | 15.1 | 12.7 | 14.7 | 1666 | 1737 |
+| 96 | yes | 3.1 | 4.1 | 3.5 | 4.7 | 1226 | 1207 |
+| 97 | yes | 4.4 | 8.1 | 4.9 | 8.7 | 2403 | 2435 |
+| 98 | yes | 3.1 | 4.1 | 2.9 | 4.0 | 1019 | 1037 |
+| 99 | yes | 8.6 | 14.6 | 8.5 | 14.1 | 1295 | 1522 |
+| 100 | yes | 6.2 | 26.1 | 6.1 | 22.0 | 1263 | 1591 |
