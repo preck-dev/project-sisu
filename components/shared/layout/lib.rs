@@ -127,6 +127,12 @@ pub struct StyleData {
 
     /// Information needed during parallel traversals.
     pub parallel: DomParallelInfo,
+
+    /// The size that layout last gave for this element as a query container. Layout writes
+    /// it between two style traversals; the traversals read it.
+    #[ignore_malloc_size_of = "no heap memory"]
+    pub container_size:
+        atomic_refcell::AtomicRefCell<euclid::default::Size2D<Option<app_units::Au>>>,
 }
 
 /// Information that we need stored in each DOM node.

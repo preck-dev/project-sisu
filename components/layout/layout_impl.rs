@@ -44,7 +44,7 @@ use profile_traits::time::{
     self as profile_time, TimerMetadata, TimerMetadataFrameType, TimerMetadataReflowType,
 };
 use profile_traits::{path, time_profile};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use script::HTML_INPUT_TYPE_SUBMIT_DEFAULT_VALUE;
 use script::layout_dom::{
     ServoDangerousStyleDocument, ServoDangerousStyleElement, ServoLayoutElement, ServoLayoutNode,
@@ -110,7 +110,7 @@ use crate::query::{
 };
 use crate::selection::PositionInInlineFormattingContext;
 use crate::traversal::{RecalcStyle, compute_damage_and_rebuild_box_tree};
-use crate::{BoxTree, FragmentTree};
+use crate::{BoxTree, FragmentTree, container_queries};
 
 // This mutex is necessary due to syncronisation issues between two different types of thread-local storage
 // which manifest themselves when the layout thread tries to layout iframes in parallel with the main page
@@ -1295,6 +1295,36 @@ impl LayoutThread {
                     &image_resolver,
                     accessibility_damage.as_mut(),
                 );
+            let mut iframe_sizes = iframe_sizes;
+
+            // Query containers: style them with the sizes that layout found, and lay out
+            // again, until no size differs from the one that was used.
+            if pref!(layout_css_container_queries_enabled) &&
+                reflow_phases_run.contains(ReflowPhasesRun::RanLayout)
+            {
+                let mut updated = FxHashSet::default();
+                while container_queries::update_container_sizes(
+                    root_element.as_node(),
+                    &mut updated,
+                ) {
+                    reflow_request.restyle =
+                        reflow_request.restyle.map(|restyle| ReflowRequestRestyle {
+                            dirty_root: None,
+                            stylesheets_changed: false,
+                            pending_restyles: Vec::new(),
+                            ..restyle
+                        });
+                    let (phases, sizes, _) = self.restyle_and_build_trees(
+                        &mut reflow_request,
+                        document,
+                        root_element,
+                        &image_resolver,
+                        accessibility_damage.as_mut(),
+                    );
+                    reflow_phases_run.insert(phases);
+                    iframe_sizes.extend(sizes);
+                }
+            }
 
             if self.build_stacking_context_tree_for_reflow(&reflow_request) {
                 reflow_phases_run.insert(ReflowPhasesRun::BuiltStackingContextTree);
@@ -1556,11 +1586,15 @@ impl LayoutThread {
         {
             let _span = profile_traits::trace_span!("Styling").entered();
 
-            let original_dirty_root = unsafe {
-                ServoLayoutNode::new(&restyle.dirty_root.unwrap())
-                    .as_element()
-                    .unwrap()
-                    .dangerous_style_element()
+            // Without a dirty root (the passes for container queries) start at the root.
+            let original_dirty_root = match restyle.dirty_root {
+                Some(address) => unsafe {
+                    ServoLayoutNode::new(&address)
+                        .as_element()
+                        .unwrap()
+                        .dangerous_style_element()
+                },
+                None => dangerous_root_element,
             };
 
             recalc_style_traversal = RecalcStyle::new(&layout_context);
