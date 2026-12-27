@@ -25,21 +25,21 @@ test(() => {
 }, "nothing has changed");
 
 test(t => {
-  t.add_cleanup(() => second.style.pointerEvents = "");
+  t.add_cleanup(() => { second.style.pointerEvents = ""; });
   assert_equals(at(), second);
   second.style.pointerEvents = "none";
   assert_equals(at(), first);
 }, "a style that needs no new stacking context tree");
 
 test(t => {
-  t.add_cleanup(() => second.style.top = "");
+  t.add_cleanup(() => { second.style.top = ""; });
   assert_equals(at(), second);
   second.style.top = "300px";
   assert_equals(at(), first);
 }, "an element moved away");
 
 test(t => {
-  t.add_cleanup(() => scrollTo(0, 0));
+  t.add_cleanup(() => { scrollTo(0, 0); });
   assert_equals(at(), second);
   scrollTo(0, 200);
   assert_equals(at(), below);
