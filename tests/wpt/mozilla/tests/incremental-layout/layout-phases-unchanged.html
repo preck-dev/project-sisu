@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<div id="text">Example</div>
+<div id="box" style="width: 20px; height: 20px; background: green"></div>
+<div id="scroller" style="width: 20px; height: 20px; overflow: auto"><div style="height: 50px"></div></div>
+<script>
+    setup({explicit_done:true});
+    window.onload = () => {
+        // "BuiltDisplayList" is in the phases only if a new list took the place of the old one.
+        const phases = () => ServoTestUtils.forceLayout().phases;
+        const new_list = () => phases().includes("BuiltDisplayList");
+
+        test(() => {
+            phases();
+            const added = document.createElement("div");
+            added.textContent = "Measured";
+            document.body.appendChild(added);
+            assert_greater_than(added.offsetWidth, 0);
+            added.remove();
+            text.textContent = "Example";
+
+            const run = phases();
+            assert_true(run.includes("RanLayout"), "layout ran");
+            assert_false(run.includes("BuiltDisplayList"));
+        }, "New boxes that draw what the old ones did leave the old list");
+
+        test(() => {
+            phases();
+            text.style.setProperty("--unused", "1");
+            assert_false(new_list());
+        }, "A custom property that nothing uses leaves the old list");
+
+        test(() => {
+            phases();
+            text.textContent = "Another";
+            assert_true(new_list());
+        }, "Another text makes a new list");
+
+        test(() => {
+            phases();
+            text.style.color = "red";
+            assert_true(new_list());
+        }, "Another text colour makes a new list");
+
+        test(() => {
+            phases();
+            box.style.outline = "1px solid black";
+            assert_true(new_list());
+        }, "An outline makes a new list");
+
+        test(() => {
+            phases();
+            const tall = document.createElement("div");
+            tall.style.cssText = "height: 5000px; visibility: hidden";
+            document.body.appendChild(tall);
+            assert_true(new_list());
+        }, "A page that can be scrolled further makes a new list, with nothing more to draw");
+
+        test(() => {
+            phases();
+            scroller.style.overflow = "hidden";
+            assert_true(new_list());
+        }, "A box that the user can no longer scroll makes a new list, though it draws the same");
+
+        test(() => {
+            phases();
+            const root = document.documentElement;
+            root.remove();
+            phases();
+            document.appendChild(root);
+            assert_true(new_list());
+        }, "The list from before an empty one is sent again");
+
+        done();
+    }
+</script>
