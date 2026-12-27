@@ -4311,10 +4311,9 @@ impl ScriptThread {
 
         // What is not fetched (`about:blank`, `about:srcdoc`, `javascript:`) is parsed here and
         // now, and would skip its scripts for good in a document that was not fully active.
-        let is_fetched = !matches!(
-            incomplete.load_data.url.as_str(),
-            "about:blank" | "about:srcdoc"
-        ) && incomplete.load_data.js_eval_result.is_none() &&
+        let is_fetched = !incomplete.load_data.url.matches_about_blank() &&
+            incomplete.load_data.url.as_str() != "about:srcdoc" &&
+            incomplete.load_data.js_eval_result.is_none() &&
             !is_resubmission_notice;
         if is_fetched &&
             parent_is_fully_active == Some(false) &&
@@ -4934,7 +4933,8 @@ impl ScriptThread {
         // what is parsed here and now is that page's own content.
         let is_crash_page = incomplete.load_data.crash.is_some();
         if !is_crash_page &&
-            (url_str == "about:blank" || incomplete.load_data.js_eval_result.is_some())
+            (incomplete.load_data.url.matches_about_blank() ||
+                incomplete.load_data.js_eval_result.is_some())
         {
             let (source_origin, cookie_url) = preserved_origin_and_cookie_url().unzip();
             let source_origin = source_origin.or_else(origin_from_snapshot);

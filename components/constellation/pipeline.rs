@@ -331,6 +331,17 @@ impl Pipeline {
         )
     }
 
+    /// The origin of this pipeline's document, if the document has the same one at `claimed`, an
+    /// address that its process says it is at. An opaque origin is never the same.
+    pub(crate) fn origin_if_at(&self, claimed: &ServoUrl) -> Option<ImmutableOrigin> {
+        origin_if_at(
+            &self.url,
+            claimed,
+            &self.load_data.load_origin,
+            self.sandboxing_flags,
+        )
+    }
+
     /// A step in the history moves this pipeline's document to another of its entries. An
     /// address that the document could not have is refused, and the answer is `false`.
     pub(crate) fn move_to_entry(
@@ -499,9 +510,12 @@ fn origin_of_document(
     load_origin: &LoadOrigin,
     sandboxing_flags: SandboxingFlagSet,
 ) -> ImmutableOrigin {
-    // A document can go to a fragment of its address, and keeps its origin.
+    // A document can go to a fragment of its address, and keeps its origin. Only the addresses
+    // that inherit one are compared whole; another may be long (`data:`), and is not copied.
     let mut url = url.clone();
-    url.set_fragment(None);
+    if url.scheme() == "about" {
+        url.set_fragment(None);
+    }
     let source_origin = match load_origin {
         LoadOrigin::Script(origin) if origin.immutable().is_tuple() => {
             Some(MutableOrigin::from_snapshot(origin.clone()))
@@ -511,6 +525,17 @@ fn origin_of_document(
     determine_the_origin(Some(&url), sandboxing_flags, source_origin)
         .immutable()
         .clone()
+}
+
+/// The origin of a document at `url`, if it has the same one at `claimed`.
+fn origin_if_at(
+    url: &ServoUrl,
+    claimed: &ServoUrl,
+    load_origin: &LoadOrigin,
+    sandboxing_flags: SandboxingFlagSet,
+) -> Option<ImmutableOrigin> {
+    let origin = origin_of_document(url, load_origin, sandboxing_flags);
+    (origin_of_document(claimed, load_origin, sandboxing_flags) == origin).then_some(origin)
 }
 
 #[cfg(test)]
@@ -546,6 +571,7 @@ mod tests {
             "about:blank",
             "about:srcdoc#top",
             "about:blank#top",
+            "about:blank?query#top",
         ] {
             let origin = origin_of_document(
                 &url(address),
@@ -589,6 +615,47 @@ mod tests {
             assert!(!origin.is_tuple(), "{address}");
             assert_ne!(origin, opaque, "{address}");
         }
+    }
+
+    #[test]
+    fn a_document_may_say_that_it_is_at_an_address_of_its_origin_only() {
+        let none = SandboxingFlagSet::empty();
+        let own = url("https://www.own.example/").origin();
+        let by_own = started_by("https://www.own.example/page.html");
+        let by_other = started_by("https://other.example/");
+        let page = "https://www.own.example/page.html";
+        // A blank page can get the address of the page that made it (`document.open()`).
+        for (address, claimed, load_origin) in [
+            (page, "https://www.own.example/other#top", &by_other),
+            ("about:srcdoc", "about:srcdoc", &by_own),
+            ("about:blank", "about:blank#top", &by_own),
+            ("about:blank", page, &by_own),
+        ] {
+            assert_eq!(
+                origin_if_at(&url(address), &url(claimed), load_origin, none),
+                Some(own.clone()),
+                "{claimed} at {address}"
+            );
+        }
+        for (address, claimed, load_origin) in [
+            (page, "https://login.own.example/", &by_own),
+            (page, "http://www.own.example/", &by_own),
+            (page, "about:blank", &by_other),
+            ("about:srcdoc", "https://login.own.example/", &by_own),
+            ("about:blank", page, &by_other),
+            ("data:text/html,page", "data:text/html,page", &by_own),
+        ] {
+            assert_eq!(
+                origin_if_at(&url(address), &url(claimed), load_origin, none),
+                None,
+                "{claimed} at {address}"
+            );
+        }
+        let sandboxed = SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG;
+        assert_eq!(
+            origin_if_at(&url(page), &url(page), &by_own, sandboxed),
+            None
+        );
     }
 
     #[test]
