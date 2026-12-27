@@ -408,7 +408,8 @@ impl VirtualMethods for HTMLStyleElement {
                 AttributeMutation::Set(_) => *media = self.create_media_list(&attr.value()),
                 AttributeMutation::Removed => *media = StyleMediaList::empty(),
             };
-            self.owner_document().invalidate_stylesheets(cx.no_gc());
+            self.stylesheet_list_owner()
+                .invalidate_stylesheets(cx.no_gc());
         }
     }
 }

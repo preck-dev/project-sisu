@@ -3170,7 +3170,7 @@ impl Node {
                     let Some(custom_element_registry) = shadow_root.custom_element_registry() &&
                     custom_element_registry.is_scoped()
                 {
-                    custom_element_registry.add_scoped_document(shadow_root.owner_doc());
+                    custom_element_registry.add_scoped_document(&shadow_root.owner_document());
                 }
 
                 // Step 11.1 For each shadow-including inclusive descendant inclusiveDescendant of node,
