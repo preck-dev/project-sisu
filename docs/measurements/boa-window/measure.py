@@ -91,6 +91,14 @@ def parse_report(text: str) -> dict[str, Any]:
     return figures
 
 
+def boa_pauses(text: str) -> dict[str, list[float]]:
+    """The milliseconds of Boa's collections: of the whole heap, and of what is new."""
+    found: dict[str, list[float]] = {"full": [], "young": []}
+    for kind, value in re.findall(r"BOAGC (full|young) ([\d.]+)", text):
+        found[kind].append(float(value))
+    return found
+
+
 def pauses(engine: str, text: str) -> tuple[list[float], list[str]]:
     """The milliseconds of each collection (each slice on SpiderMonkey), and SpiderMonkey's own lines.
 
@@ -98,7 +106,8 @@ def pauses(engine: str, text: str) -> tuple[list[float], list[str]]:
     runtime ends (DESTROY_RUNTIME, ROOTS_REMOVED), which is no pause in the use of a page.
     """
     if engine == "boa":
-        return [float(value) for value in re.findall(r"BOAGC ([\d.]+)", text)], []
+        kinds = boa_pauses(text)
+        return kinds["full"] + kinds["young"], []
     lines = [line for line in text.splitlines() if "MajorGC:" in line]
     column = None
     found = []
@@ -129,6 +138,7 @@ def use(program: str, engine: str, mode: str, url: str, log: Path) -> dict[str, 
             status = None
     text = log.read_text(encoding="utf-8", errors="replace")
     collections, lines = pauses(engine, text)
+    kinds = boa_pauses(text) if engine == "boa" else {}
     return {
         **parse_report(text),
         "status": status,
@@ -136,6 +146,9 @@ def use(program: str, engine: str, mode: str, url: str, log: Path) -> dict[str, 
         "panicked": "panicked" in text,
         "collections": len(collections),
         "longest_pause": max(collections, default=None),
+        **{f"{kind}_collections": len(found) for kind, found in kinds.items()},
+        **{f"longest_{kind}": max(found, default=None) for kind, found in kinds.items()},
+        **{f"{kind}_ms": round(sum(found), 1) for kind, found in kinds.items()},
         "gc_lines": lines,
     }
 
