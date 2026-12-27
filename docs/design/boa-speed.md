@@ -618,7 +618,11 @@ Three topics of the fork, `gc-second-marking`, `gc-young` (fork pull request 158
 | Before | 391 | 773 | 1,317 | 98 | 130 | 399 | 390 | 178 | 382 |
 | After | 200 | 879 | 391 | 114 | 79 | 412 | 282 | 84 | **642** |
 
-On positions 26, 44 and 95 every visit after was shorter than every one before. On position 100 both were **longer** (631 and 653 ms, before 379 and 384); why was not looked into. On the other five the visits of the two builds overlap. On ten lighter sites (1, 9, 10, 11, 13, 19, 30, 31, 43, 50), two visits each, first one build and then the other, the median of the longest pauses went from 49 to 24 ms; on position 50 it went from 87 to 110. There the build before had neither this change nor `swept-handles`. Full collections in slices are issue [#2013](https://github.com/preck-dev/project-sisu/issues/2013).
+On positions 44 and 95 every visit after was shorter than every one before; each was measured in one run only. On position 26 that was so in this run, but not in the second one (the run of the peak memory below, four visits with each build): there the median went from 147 to 173 ms (134 to 296 before, 118 to 291 after). On position 12 it went from 344 to 208 ms in the second run (167 to 449 before, 187 to 473 after). So neither of these two is clearly shorter or longer. On positions 13, 36, 40 and 88 the visits of the two builds overlap as well.
+
+On position 100 both visits were **longer** (631 and 653 ms, before 379 and 384); why was not looked into. In all, the page stands still for less time there: 8 and 7 full collections instead of 42 and 40, together 1.5 and 1.6 s instead of 8.7 and 8.2 s.
+
+On ten lighter sites (1, 9, 10, 11, 13, 19, 30, 31, 43, 50), two visits each, first one build and then the other, the longest pause went from 44 to 22 ms (the median of each site's visits as in the table, then the median of the ten sites); on position 50 it went from 85 to 108. There the build before had neither this change nor `swept-handles`. Full collections in slices are issue [#2013](https://github.com/preck-dev/project-sisu/issues/2013).
 
 **Peak memory** of the largest content process, a second run (the fork at `fc12c650` before, `70958882` after), four visits with each build in turns, median (smallest to largest) in MiB:
 
@@ -651,7 +655,7 @@ On position 12 the median is 10 % higher, within what the build before does from
 
 - The same program against itself: -0.2 % over all, -1.6 to +0.7 % for one script.
 - **`gc-unwind-and-revival` costs 3.3 % of the time of these scripts, and closures 9 %.** It counts the handles in the dead values once more after the finalizers. The hot loops do not pay for it (+0.1 %). It mends faults of memory (issue 1992), so it stays. What it costs on real pages was not measured: the table of pages above is without it.
-- **The longest pause** of the 11 rounds got shorter on most scripts, for example from 35 to 6 ms (garbage only) and from 120 to 67 ms (much alive). On the tree it went from 128 to 144 ms and on the script where everything lives for a while from 56 to 61 ms.
+- **The longest pause** of the 11 rounds got shorter on most scripts, for example from 35 to 6 ms (garbage only) and from 120 to 67 ms (much alive). It got longer on three, with the last build: on the tree from 128 to 144 ms, on the script where everything lives for a while from 56 to 61 ms, and on the hot loops from 15 to 17 ms.
 - **Peak memory**, median, falls where nearly all is garbage (closures 102 to 35 MiB, promises 121 to 49, garbage only 87 to 40) and changes by 5 MiB at most in the scripts where much lives (much alive, tree, weak map, everything for a while).
 
 **Tests, on `86c7a955`:**
