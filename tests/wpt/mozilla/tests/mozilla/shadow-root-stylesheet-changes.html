@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>A style sheet in a shadow root is applied again when its media, or its document, changes</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+// A shadow root whose styles were computed once, before it had a sheet of its own.
+function shadowRoot(test) {
+    const host = document.body.appendChild(document.createElement("div"));
+    test.add_cleanup(() => host.remove());
+    const root = host.attachShadow({ mode: "closed" });
+    root.innerHTML = "<p>text</p>";
+    assert_equals(display(root), "block");
+    return { host, root };
+}
+
+function display(root) {
+    const view = root.host.ownerDocument.defaultView;
+    return view.getComputedStyle(root.querySelector("p")).display;
+}
+
+function styleElement(root) {
+    const style = document.createElement("style");
+    style.textContent = "p { display: inline }";
+    root.appendChild(style);
+    return style;
+}
+
+function changeMedia(root, element) {
+    assert_equals(display(root), "inline");
+    element.media = "print";
+    assert_equals(display(root), "block", "media = print");
+    element.media = "screen";
+    assert_equals(display(root), "inline", "media = screen");
+    element.media = "print";
+    assert_equals(display(root), "block", "media = print again");
+    element.removeAttribute("media");
+    assert_equals(display(root), "inline", "no media");
+}
+
+test(t => {
+    const { root } = shadowRoot(t);
+    changeMedia(root, styleElement(root));
+}, "The media of a <style> in a shadow root changes");
+
+promise_test(async t => {
+    const { root } = shadowRoot(t);
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "data:text/css,p { display: inline }";
+    await new Promise((resolve, reject) => {
+        link.onload = resolve;
+        link.onerror = reject;
+        root.appendChild(link);
+    });
+    changeMedia(root, link);
+}, "The media of a <link> in a shadow root changes");
+
+promise_test(async t => {
+    const { host, root } = shadowRoot(t);
+    const style = styleElement(root);
+    assert_equals(display(root), "inline");
+
+    const frame = document.createElement("iframe");
+    await new Promise(resolve => {
+        frame.onload = resolve;
+        document.body.appendChild(frame);
+    });
+    t.add_cleanup(() => frame.remove());
+    frame.contentDocument.body.appendChild(host);
+    assert_equals(display(root), "inline", "adopted");
+
+    style.textContent = "p { display: inline-block }";
+    assert_equals(display(root), "inline-block", "new text");
+    style.media = "print";
+    assert_equals(display(root), "block", "media = print");
+    style.media = "";
+    assert_equals(display(root), "inline-block", "empty media");
+    style.remove();
+    assert_equals(display(root), "block", "removed");
+}, "A shadow root follows its host into another document");
+</script>
+</body>

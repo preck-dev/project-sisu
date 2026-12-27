@@ -31,7 +31,7 @@ use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
 use crate::dom::css::stylesheetlist::StyleSheetListOwner;
 use crate::dom::customelementregistry::CustomElementRegistry;
 use crate::dom::element::Element;
-use crate::dom::node::{self, Node};
+use crate::dom::node::{self, Node, NodeTraits};
 use crate::dom::types::{CSSStyleSheet, EventTarget, ShadowRoot};
 use crate::dom::window::Window;
 
@@ -378,14 +378,14 @@ impl DocumentOrShadowRoot {
         }
 
         let owner_doc = match owner {
-            StyleSheetListOwner::Document(doc) => doc,
-            StyleSheetListOwner::ShadowRoot(root) => root.owner_doc(),
+            StyleSheetListOwner::Document(doc) => DomRoot::from_ref(&**doc),
+            StyleSheetListOwner::ShadowRoot(root) => root.owner_document(),
         };
 
         for sheet in incoming_stylesheets {
             // > If value’s constructed flag is not set, or its constructor document is not equal
             // > to this DocumentOrShadowRoot’s node document, throw a "NotAllowedError" DOMException.
-            if !sheet.constructor_document_matches(owner_doc) {
+            if !sheet.constructor_document_matches(&owner_doc) {
                 return Err(Error::NotAllowed(Some(
                     "Stylesheet is not constructed or its constructor document does not match"
                         .into(),
