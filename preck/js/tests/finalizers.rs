@@ -51,6 +51,10 @@ fn look(directory: &Path, found: &mut Vec<String>) {
         }
         for (index, line) in fs::read_to_string(&path).unwrap().lines().enumerate() {
             let line = line.trim();
+            // A comment may name the call.
+            if line.starts_with("//") {
+                continue;
+            }
             let empty =
                 line.starts_with("impl") && line.contains("Finalize for ") && line.ends_with("{}");
             if empty || line.contains("Finalize::finalize(") {
