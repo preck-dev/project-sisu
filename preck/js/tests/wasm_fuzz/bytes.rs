@@ -22,6 +22,7 @@ impl<'a> Bytes<'a> {
         usize::from(self.byte()) % n
     }
 
+    #[allow(dead_code, reason = "only the target `bridge` picks a name")]
     pub fn pick<'i>(&mut self, items: &[&'i str]) -> &'i str {
         items[self.below(items.len())]
     }
