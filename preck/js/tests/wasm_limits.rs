@@ -204,7 +204,7 @@ fn a_start_function_that_fills_the_heap_of_references_keeps_the_instance() {
             &mut context,
             "try { instantiate(M); 'none' } catch (e) { e.name + ': ' + e.message }"
         ),
-        "RangeError: too many references to values of script"
+        "RangeError: the heap of references is full"
     );
     // The store keeps the instance until it goes, and with it the memory.
     let kept = wasm::in_use();
