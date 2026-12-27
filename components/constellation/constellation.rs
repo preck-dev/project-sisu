@@ -4502,15 +4502,10 @@ where
                 continue;
             }
 
-            // A blank page has the origin of the page that started its load, and can be in a
-            // process that does not hold the site of that origin.
-            if !pipeline.event_loop.may_read_storage_of(&origin) {
-                continue;
-            }
-
-            // Private and ordinary pages have separate storage areas, and the event carries the
-            // key and the values.
-            if pipeline.event_loop.is_private() != source_pipeline.event_loop.is_private() {
+            if !source_pipeline
+                .event_loop
+                .may_tell_of_storage(&pipeline.event_loop, &origin)
+            {
                 continue;
             }
 
