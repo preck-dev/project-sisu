@@ -15,7 +15,8 @@ It needs an administrator on a Windows that nothing else uses: it clears the Sec
 client, turns the audit of the firewall's connections on and captures the computer's packets. Each run is recorded
 three ways: the firewall's log (event 5156, and 5157 for a blocked one) names the program of every connection, the
 log of the DNS client (event 3006) names the program that asked for a name, and `pktmon` holds the packets that
-left the computer, whoever sent them.
+left the computer, whoever sent them. A fourth record, Windows' trace of calls between processes, says which programs
+had Windows search for a proxy (the name `wpad`): a service makes that lookup, so the other three name only the service.
 
 The page and its rows are those of `check_proxy_leaks.py`, and after them a download. A second page is a real HTTPS
 page, for the certificate checks, a third run only starts the browser and closes it, and a fourth starts it at a
@@ -29,6 +30,7 @@ import csv
 import io
 import ipaddress
 import os
+import re
 import select
 import socket
 import struct
@@ -74,6 +76,11 @@ PROGRAM = "preck-shell.exe"
 RUNNER_PROGRAMS = ("hosted-compute-agent", "windowsazureguestagent.exe", "waappagent.exe")
 # Its name ends in a number that differs from machine to machine.
 RUNNER_PREFIX = "provjobd.exe"
+# The service that searches for a proxy ("WinHTTP Web Proxy Auto-Discovery"), as the trace of calls names it, and the
+# name that it looks up, alone or with a search domain of the computer behind it.
+SEARCH_SERVICE = "3473dd4d-2e88-4006-9cba-22570909dd10"
+SEARCH_NAME = "wpad"
+CALLS_SESSION = "preck-proxy-calls"
 
 
 @dataclass(frozen=True)
@@ -118,6 +125,11 @@ class Record:
     # The program's processes, and the process of this test, which is the proxy.
     program_pids: set[int] = field(default_factory=set)
     proxy_pid: int = 0
+    # From the trace of calls: the programs that had Windows search for a proxy, how many calls to any service the
+    # program began, and how many events the trace lost (None: it does not say).
+    searchers: set[str] = field(default_factory=set)
+    program_calls: int = 0
+    calls_lost: int | None = None
 
 
 def events(xml: str):
@@ -158,6 +170,21 @@ def read_queries(xml: str) -> list[Query]:
         for number, pid, data in events(xml)
         if number == 3006 and data.get("QueryName")
     ]
+
+
+def read_calls(xml: str) -> tuple[list[tuple[int, str]], int | None]:
+    """The (process, interface) of each call that a client began (event 5 of Microsoft-Windows-RPC), and how many events
+    the trace lost. `tracerpt` writes a hundred thousand events for a run, so they are not parsed as XML."""
+    calls = []
+    for event in re.split(r"<Event[ >]", xml)[1:]:
+        if not re.search(r"<EventID[^>]*>\s*5\s*<", event):
+            continue
+        pid = re.search(r'ProcessID="(\d+)"', event)
+        interface = re.search(r'Name="InterfaceUuid"[^>]*>\s*\{?([0-9A-Fa-f-]{36})', event)
+        if pid and interface:
+            calls.append((int(pid[1]), interface[1].lower()))
+    lost = re.search(r'Name="EventsLost"[^>]*>\s*(\d+)', xml)
+    return calls, int(lost[1]) if lost else None
 
 
 def read_packet(frame: bytes) -> Packet | None:
@@ -278,6 +305,23 @@ def of_the_runner(runs: list[tuple[str, Record, dict[int, str]]], pages: set[str
     return found
 
 
+def of_windows(record: Record, pages: set[str]) -> dict[object, str]:
+    """The lookups of `wpad` in the capture that Windows made by itself. The log of the DNS client must give the name to
+    another process than the program and the proxy, and the trace of calls must show that no program had Windows search
+    for a proxy in this run, but for those of the runner. A service that asked counts as anybody: it may have acted for
+    the browser. The trace counts only if it lost nothing and holds calls of the program."""
+    own = record.program_pids | {record.proxy_pid}
+    logged = any(q.name.split(".")[0] == SEARCH_NAME and q.pid not in own for q in record.queries)
+    asked = any(not is_runner_program(program) for program in record.searchers)
+    if not logged or asked or record.calls_lost != 0 or not record.program_calls:
+        return {}
+    return {
+        p.name: "Windows itself, no program had it search for a proxy"
+        for p in record.packets
+        if p.name.split(".")[0] == SEARCH_NAME and not any(linux.asked_name({p.name}, host) for host in pages)
+    }
+
+
 def unnamed(record: Record, runner: dict[object, str]) -> list[str]:
     return [finding for what, finding in unlogged(record) if what not in runner]
 
@@ -290,9 +334,11 @@ def passed(record: Record, runner: dict[object, str]) -> list[str]:
 def leaks(record: Record, proxy: tuple[str, int], hosts: set[str], runner: dict[object, str]) -> list[str]:
     """What a run with a proxy recorded and must not have. `hosts` are the names that the program asked for without a
     proxy on the real page: its hosts and those of their certificates, which only the proxy may look up now.
-    `runner` is what `of_the_runner` found in all the runs."""
+    `runner` is what `of_the_runner` found in all the runs, and `of_windows` in this one."""
     connections, names = of_the_program(record)
     found = []
+    if PROGRAM in record.searchers:
+        found.append("the program had Windows search for a proxy")
     for c in connections:
         if not is_loopback(c.address):
             direction = "to" if c.outbound else "from"
@@ -335,6 +381,9 @@ def control_failures(record: Record, page: str) -> list[str]:
             failures.append("the firewall's log shows no direct connection of the program to port 443")
         if not any(p.opens and (p.address, p.port) in direct for p in record.packets):
             failures.append("the capture holds no opening of a connection that the firewall's log gives the program")
+        # Without a proxy, Windows' certificate check fetches from inside the program, and searches for a proxy first.
+        if PROGRAM not in record.searchers:
+            failures.append("the trace of calls does not show the program having Windows search for a proxy")
     if page == "file":
         # Any process: the system looks the computer up, not the program.
         asked = {q.name for q in record.queries} | {p.name for p in record.packets}
@@ -436,8 +485,27 @@ def processes() -> dict[int, str]:
     return {int(row[1]): row[0].lower() for row in csv.reader(io.StringIO(listed)) if len(row) > 1}
 
 
+def start_calls(trace: str) -> None:
+    # One that an earlier run left behind.
+    command("logman", "stop", CALLS_SESSION, "-ets", check=False)
+    provider = ("-p", "Microsoft-Windows-RPC", "0xffffffffffffffff", "4")
+    buffers = ("-bs", "1024", "-nb", "64", "256")
+    command("logman", "create", "trace", CALLS_SESSION, *provider, "-o", trace, *buffers, "-ets")
+
+
+def stop_calls(trace: str) -> tuple[list[tuple[int, str]], int | None]:
+    command("logman", "stop", CALLS_SESSION, "-ets")
+    written = f"{trace}.xml"
+    command("tracerpt", trace, "-o", written, "-of", "XML", "-lr", "-y")
+    with open(written, "rb") as file:
+        data = file.read()
+    os.remove(written)
+    os.remove(trace)
+    return read_calls(data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace"))
+
+
 def recorded(folder: str, case: str, act) -> tuple[Record, dict[int, str]]:
-    """Record all three ways while `act` runs. `act` adds the processes it sees to the dictionary it is given."""
+    """Record all four ways while `act` runs. `act` adds the processes it sees to the dictionary it is given."""
     names = processes()
     command("ipconfig", "/flushdns")
     # Certificate lists and answers that Windows keeps would hide that it fetches them.
@@ -445,6 +513,8 @@ def recorded(folder: str, case: str, act) -> tuple[Record, dict[int, str]]:
     command("wevtutil", "cl", "Security")
     command("wevtutil", "cl", DNS_LOG)
     trace = os.path.join(folder, f"{case}.etl")
+    calls_trace = os.path.join(folder, f"{case}-calls.etl")
+    start_calls(calls_trace)
     command("pktmon", "start", "--capture", "--pkt-size", "0", "--file-size", "1024", "--file-name", trace)
     try:
         act(names)
@@ -452,6 +522,7 @@ def recorded(folder: str, case: str, act) -> tuple[Record, dict[int, str]]:
         time.sleep(3)
     finally:
         command("pktmon", "stop")
+    calls, lost = stop_calls(calls_trace)
     wanted = "*[System[(EventID=5156 or EventID=5157)]]"
     record = Record(
         connections=read_connections(command("wevtutil", "qe", "Security", f"/q:{wanted}", "/f:xml")),
@@ -466,6 +537,11 @@ def recorded(folder: str, case: str, act) -> tuple[Record, dict[int, str]]:
     for connection in record.connections:
         names.setdefault(connection.pid, connection.program)
     record.program_pids = {pid for pid, name in names.items() if name == PROGRAM}
+    record.searchers = {
+        names.get(pid, f"process {pid}, not seen in the list") for pid, service in calls if service == SEARCH_SERVICE
+    }
+    record.program_calls = sum(pid in record.program_pids for pid, _ in calls)
+    record.calls_lost = lost
     return record, names
 
 
@@ -527,6 +603,8 @@ def described(record: Record, names: dict[int, str]) -> list[str]:
     lines += sorted({f"  capture: connection opened to {p.address} port {p.port}" for p in record.packets if p.opens})
     udp = {(p.address, p.port) for p in record.packets if p.protocol == 17 and p.port != 53}
     lines += [f"  capture: UDP to {a} port {port}" for a, port in sorted(udp)]
+    lines += [f"  calls: {program} had Windows search for a proxy" for program in sorted(record.searchers)]
+    lines.append(f"  calls: {record.program_calls} of the program to any service; events lost: {record.calls_lost}")
     return lines
 
 
@@ -584,13 +662,15 @@ def measure(binary: str, results: str) -> int:
                 say(f"  the proxy was asked for: {', '.join(sorted(server.asked)) or 'nothing'}")
                 for line in described(record, names):
                     say(line)
-    runner = of_the_runner(runs, hosts | {REAL_HOST, FILE_HOST})
+    pages = hosts | {REAL_HOST, FILE_HOST}
+    runner = of_the_runner(runs, pages)
     for kind, page, record, proxy, server, problems, ending in judged:
         case = f"{kind}-{page}"
+        explained = runner | of_windows(record, pages)
         if kind == "control":
             problems += control_failures(record, page)
         else:
-            problems += leaks(record, proxy, hosts, runner)
+            problems += leaks(record, proxy, hosts, explained)
             if page == "page":
                 problems += proxy_failures(server.asked)
             if page == "https" and REAL_HOST not in server.real:
@@ -598,7 +678,7 @@ def measure(binary: str, results: str) -> int:
         say(f"{case}: {'FAILED' if problems else 'ok'}")
         for problem in problems:
             say(f"  ! {problem}")
-        for line in passed(record, runner) if kind != "control" else []:
+        for line in passed(record, explained) if kind != "control" else []:
             say(f"  passed: {line}")
         if problems:
             failed.append(case)
@@ -609,7 +689,7 @@ def measure(binary: str, results: str) -> int:
 
 
 def self_test() -> int:
-    """The reading of the three records and the judging of them, on made-up input."""
+    """The reading of the four records and the judging of them, on made-up input."""
     space = "http://schemas.microsoft.com/win/2004/08/events/event"
 
     def event(number: int, pid: int, **data: str) -> str:
@@ -683,6 +763,28 @@ def self_test() -> int:
     def asking(pid: int, name: str) -> Record:
         return with_(queries=[Query(pid, name)])
 
+    def call(number: int, pid: int, service: str) -> str:
+        return (
+            f'<Event xmlns="{space}"><System><EventID>{number}</EventID><Execution ProcessID="{pid}" /></System>'
+            f'<EventData><Data Name="InterfaceUuid">{{{service.upper()}}}</Data></EventData></Event>'
+        )
+
+    header = f'<Event xmlns="{space}"><EventData><Data Name="EventsLost">       2</Data></EventData></Event>'
+    called = call(5, 10, SEARCH_SERVICE) + call(6, 11, SEARCH_SERVICE)
+    searched = {
+        "queries": [Query(5, "wpad")],
+        "packets": [Packet(17, "192.0.2.53", 53, "wpad.corp.example", False)],
+        "program_calls": 18,
+        "calls_lost": 0,
+    }
+
+    def search_passes(**change) -> bool:
+        record = with_(**{**searched, **change})
+        return leaks(record, proxy, set(), of_windows(record, {"wpad.site.example"})) == []
+
+    def looking_up(name: str) -> bool:
+        return search_passes(packets=[Packet(17, "192.0.2.53", 53, name, False)])
+
     agents = [*opened, Packet(17, "192.0.2.53", 53, "agent.example", False)]
     checks = [
         ("the firewall's events are read", connections[0] == Connection(10, PROGRAM, True, 6, "192.0.2.7", 443)),
@@ -750,10 +852,32 @@ def self_test() -> int:
         ),
         (
             "a control of the real page",
-            control_failures(with_(connections=[direct], queries=[Query(10, REAL_HOST)], packets=opened), "https")
+            control_failures(
+                with_(connections=[direct], queries=[Query(10, REAL_HOST)], packets=opened, searchers={PROGRAM}),
+                "https",
+            )
             == [],
         ),
-        ("a silent control of the real page fails", len(control_failures(clean, "https")) == 3),
+        ("a silent control of the real page fails", len(control_failures(clean, "https")) == 4),
+        ("the calls that a client began are read", read_calls(header + called) == ([(10, SEARCH_SERVICE)], 2)),
+        ("a trace that does not say what it lost", read_calls(called)[1] is None),
+        ("a search for a proxy by Windows itself passes", search_passes()),
+        ("one beside a program of the runner too", search_passes(searchers={"waappagent.exe"})),
+        ("one that the program asked for is a leak", not search_passes(searchers={PROGRAM})),
+        (
+            "also without a lookup",
+            leaks(with_(searchers={PROGRAM}), proxy, set(), {}) == ["the program had Windows search for a proxy"],
+        ),
+        ("one that a service asked for stays", not search_passes(searchers={"svchost.exe"})),
+        ("one that a program not seen asked for stays", not search_passes(searchers={"process 99, not seen"})),
+        ("one in a trace that lost events stays", not search_passes(calls_lost=1)),
+        ("one in a trace that does not say so stays", not search_passes(calls_lost=None)),
+        ("one in a trace without the program stays", not search_passes(program_calls=0)),
+        ("one that no log names stays", not search_passes(queries=[])),
+        ("one that the proxy looked up stays", not search_passes(queries=[Query(1, "wpad")])),
+        ("a host of the pages with that name stays", not looking_up("wpad.site.example")),
+        ("a test name with it stays", not looking_up("wpad.invalid")),
+        ("another name stays", not looking_up("wpadx.example")),
         (
             "a control of the file, looked up by the system",
             control_failures(with_(queries=[Query(4, FILE_HOST)]), "file") == [],
