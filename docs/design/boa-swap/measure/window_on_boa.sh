@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+
 # Copyright (c) Preck.Dev
 #
 # This Source Code Form is subject to the terms of the Mozilla Public
