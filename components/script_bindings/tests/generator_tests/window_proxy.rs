@@ -590,12 +590,19 @@ fn only_a_window_proxy_is_reused() {
         reuse_window_proxy(page.cx(), rooted_plain.handle());
         let second = new_window_in(page.cx(), origin);
         assert_ne!(this_in(page, global_of(&second)), plain);
-        // Nor is the `WindowProxy` of a frame of another script thread, which is no realm's `this`.
-        rooted!(&in(page.cx()) let target = global_of(&second).as_ptr());
+    });
+}
+
+/// The object of a `WindowProxy` that was made for a page of another script thread is the `this` of the realm
+/// that the browsing context gets in this one.
+#[test]
+fn the_proxy_of_a_window_elsewhere_becomes_the_next_realms_this() {
+    with_window_page_in(|page, first, origin| {
+        rooted!(&in(page.cx()) let target = global_of(first).as_ptr());
         rooted!(&in(page.cx()) let remote = new_window_proxy_object(target.handle()));
         reuse_window_proxy(page.cx(), remote.handle());
-        let third = new_window_in(page.cx(), origin);
-        assert_ne!(this_in(page, global_of(&third)), remote.get());
+        let second = new_window_in(page.cx(), origin);
+        assert_eq!(this_in(page, global_of(&second)), remote.get());
     });
 }
 

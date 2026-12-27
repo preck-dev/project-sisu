@@ -306,7 +306,7 @@ pub struct LayoutConfig {
 }
 
 bitflags! {
-    #[derive(Copy, Clone)]
+    #[derive(Copy, Clone, PartialEq)]
     pub struct HitTestFlags: u8 {
         /// Whether to populate [`HitTestResult::dom_position_for_selection`]
         const IncludeDomPosition = 0b0000_0001;
@@ -1071,14 +1071,14 @@ impl ImageAnimationState {
 }
 
 /// The result of a hit test query.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct HitTestResult {
     pub items: Vec<HitTestResultItem>,
     pub dom_position_for_selection: Option<(OpaqueNode, Utf32CodeUnitsOrNodeOffset)>,
 }
 
 /// Describe an item that matched a hit-test query.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct HitTestResultItem {
     /// An [`OpaqueNode`] that contains a pointer to the node hit by
     /// this hit test result.

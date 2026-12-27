@@ -50,6 +50,7 @@ use std::time::{Duration, Instant};
 use dpi::PhysicalSize;
 use url::Url;
 
+use crate::check_end;
 use crate::engine::{Engine, Held, PageButton, WATCH_EVERY};
 use crate::permission::location::{Found, Place, Position, Source, StandIn, System, Trouble};
 use crate::permission::{Answer, Kind, Outcome, Permissions, Pressed, Remembered, RowState};
@@ -101,11 +102,11 @@ const WATCH_PAGE: &str = "<!doctype html><html><head><title>ready</title></head>
 
 fn serve(listener: TcpListener) {
     for stream in listener.incoming().flatten() {
-        thread::spawn(move || answer(stream));
+        thread::spawn(move || check_end::answer_and_end(stream, answer));
     }
 }
 
-fn answer(mut stream: TcpStream) {
+fn answer(stream: &mut TcpStream) {
     let Ok(reader) = stream.try_clone() else {
         return;
     };

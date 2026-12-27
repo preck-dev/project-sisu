@@ -25,6 +25,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::check::Action;
+use crate::check_end;
 use crate::commands::{Command, Key, Shortcut};
 use crate::focus::Focus;
 use crate::strings::broken as words;
@@ -78,7 +79,9 @@ pub fn serve() -> std::io::Result<Server> {
         let flaky_asked = Arc::new(AtomicBool::new(false));
         for stream in listener.incoming().flatten() {
             let flaky_asked = flaky_asked.clone();
-            thread::spawn(move || answer(stream, &flaky_asked));
+            thread::spawn(move || {
+                check_end::answer_and_end(stream, |stream| answer(stream, &flaky_asked))
+            });
         }
     });
     Ok(Server {
@@ -93,7 +96,7 @@ pub fn serve() -> std::io::Result<Server> {
     })
 }
 
-fn answer(mut stream: TcpStream, flaky_asked: &AtomicBool) {
+fn answer(stream: &mut TcpStream, flaky_asked: &AtomicBool) {
     let Ok(reader) = stream.try_clone() else {
         return;
     };

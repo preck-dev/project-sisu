@@ -31,5 +31,6 @@ preck/process/test-support/windows_lockdown_child.rs | TcpStream::connect | The 
 preck/process/tests/windows_inherit.rs | TcpStream::connect | A test makes a connection on this computer, to show that a content process gets none of its sockets.
 preck/process/tests/windows_lockdown.rs | TcpStream::connect | A test makes a connection on this computer, to show that a content process gets none of its sockets.
 preck/shell/src/check_downloads.rs | TcpStream::connect | A test of the server on localhost that a check of the window starts.
+preck/shell/src/check_end.rs | TcpStream::connect | A test of how those servers on localhost end a connection.
 preck/shell/src/check_place.rs | TcpStream::connect | A test of the server on localhost that a check of the window starts.
 preck/shell/tests/failure_pages.rs | TcpStream::connect | A test server passes a connection on to another test server on this computer.
