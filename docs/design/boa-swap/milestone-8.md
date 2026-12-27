@@ -21,7 +21,7 @@
 | How does a call cross with `Send + Sync`? | A host function holds only a number and types. What it needs of script is in a thread-local stack of entered calls. There is no `unsafe impl Send` |
 | What does a trap become? | `WebAssembly.RuntimeError`; a full stack, `RangeError` |
 | What does an interrupt become? | The same end as a script's: Boa's interrupt error, which no `catch` sees |
-| Is it on? | Yes, since issue 1953: the preference `dom_webassembly_boa_enabled` is on by default. What is accepted with that is at the end of section 7 |
+| Is it on? | Yes, since issue 1953: the preference `dom_webassembly_boa_enabled` is on by default. A release of the window has it only with content processes and the lockdown (`--sandbox`) (issue 2131, [download.md](download.md)). What is accepted with that is at the end of section 7 |
 
 ## 1. What is built in which part
 
