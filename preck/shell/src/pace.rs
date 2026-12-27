@@ -44,6 +44,30 @@ pub trait Screen: Send + Sync {
     }
 }
 
+/// The screen's rate as the clock last heard it, as the bits of an `f64`; 0 before that.
+static RATE: AtomicU64 = AtomicU64::new(0);
+
+/// Holds back a window's picture, so that no more are handed over than the screen shows, where
+/// showing one does not wait for the screen (issue #2152). `due` is the window's own.
+pub fn hold_picture(due: &mut Option<Instant>) {
+    // Before the clock has heard a rate, the usual screen's: too few pictures for a moment are
+    // better than more than the screen shows.
+    let rate = Some(f64::from_bits(RATE.load(Ordering::Relaxed))).filter(|rate| *rate >= 1.0);
+    std::thread::sleep(held_back(due, Instant::now(), rate.or(Some(60.0))));
+}
+
+/// How long a picture that is ready at `now` is held back on a screen of `rate` pictures a
+/// second. One may come a whole picture early, so that the engine's picture does not wait behind
+/// one that the window drew just before; over any longer time there is one a picture.
+fn held_back(due: &mut Option<Instant>, now: Instant, rate: Option<f64>) -> Duration {
+    // A little more often than the rate says: the system gives 59.94 as 59, and a picture that
+    // is held back for longer than the screen takes would be late.
+    let period = period(rate).mul_f64(0.98);
+    let at = due.map_or(now, |due| due.max(now));
+    *due = Some(at + period);
+    at.saturating_duration_since(now).saturating_sub(period)
+}
+
 /// What the pictures are timed by, for the report of `--check-smooth`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Timing {
@@ -192,7 +216,9 @@ fn run_clock(shared: &Shared) {
             std::thread::sleep(HIDDEN_LOOK);
             continue;
         }
-        let period = period(screen.as_ref().and_then(|screen| screen.rate()));
+        let rate = screen.as_ref().and_then(|screen| screen.rate());
+        RATE.store(rate.unwrap_or(0.0).to_bits(), Ordering::Relaxed);
+        let period = period(rate);
         let by_the_screen = screen.as_ref().is_some_and(|screen| screen.wait());
         if by_the_screen {
             // A screen that is off, or a remote desktop, may answer at once: not more often than
@@ -360,6 +386,36 @@ mod tests {
         for unknown in [None, Some(0.0), Some(f64::NAN)] {
             assert_eq!(period(unknown), Duration::from_secs_f64(1.0 / UNKNOWN_RATE));
         }
+    }
+
+    #[test]
+    fn no_more_pictures_are_handed_over_than_the_screen_shows() {
+        let start = Instant::now();
+        let mut due = None;
+        let (mut now, mut shown) = (start, 0);
+        // A window that asks for its next picture at once, for a second.
+        while now < start + Duration::from_secs(1) {
+            now += held_back(&mut due, now, Some(60.0));
+            now += Duration::from_millis(1);
+            shown += 1;
+        }
+        assert!((60..=64).contains(&shown), "{shown}");
+    }
+
+    #[test]
+    fn a_picture_that_is_in_time_is_not_held_back() {
+        let start = Instant::now();
+        let mut due = None;
+        // One for each picture of a screen of 59.94 that the system calls 59.
+        for picture in 0..600 {
+            let now = start + Duration::from_secs_f64(f64::from(picture) / 59.94);
+            assert_eq!(held_back(&mut due, now, Some(59.0)), Duration::ZERO);
+        }
+        // After a rest two may follow each other at once, and the third waits.
+        let now = start + Duration::from_secs(20);
+        assert_eq!(held_back(&mut due, now, Some(60.0)), Duration::ZERO);
+        assert_eq!(held_back(&mut due, now, Some(60.0)), Duration::ZERO);
+        assert!(held_back(&mut due, now, Some(60.0)) > Duration::from_millis(15));
     }
 
     #[test]
