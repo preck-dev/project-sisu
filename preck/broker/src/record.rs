@@ -241,6 +241,27 @@ pub const MOST_REPORTERS: usize = 64;
 /// process's sender (a gate that was never put in place refuses nothing, and so says nothing).
 pub const ANNOUNCE_PASSES_VARIABLE: &str = "PRECK_BROKER_ANNOUNCE";
 
+/// The environment variable for developers and tests that lets the first process's lines name the
+/// pages: the origin of a worker's manager in its label, and why a message was refused, which
+/// quotes what the process asked for. Without it no line holds an address, a host or an origin,
+/// from any window (issue #2018).
+pub const ADDRESSES_VARIABLE: &str = "PRECK_BROKER_ADDRESSES";
+
+/// Whether [`ADDRESSES_VARIABLE`] is set (and not `0`).
+fn addresses_are_written() -> bool {
+    std::env::var_os(ADDRESSES_VARIABLE).is_some_and(|value| value != "0")
+}
+
+/// The label of the record of a worker's manager: `kind` alone, and with
+/// [`ADDRESSES_VARIABLE`] the origin that the manager was started for behind it.
+pub fn worker_manager_label(kind: &str, origin: &ImmutableOrigin) -> String {
+    if addresses_are_written() {
+        format!("{kind}({})", origin.ascii_serialization())
+    } else {
+        kind.to_owned()
+    }
+}
+
 /// How many requests a record remembers that the process made: the identifiers that `Cancel` and
 /// `SetResponseBackpressure` may name. A request is remembered when it is passed on; the oldest is
 /// forgotten first, so a request that was made before that many others cannot be cancelled any
@@ -796,12 +817,27 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    /// The line that is written to the log, which is standard error. A smoke test and a person
-    /// look for `preck-broker: ` and `refused`.
+    /// The line with the reason in full, for a test: it is kept in memory and not written
+    /// ([`crate::trail`]).
     pub fn line(&self) -> String {
+        self.line_with(&self.reason)
+    }
+
+    /// The line that is written to the log, which is standard error. A smoke test and a person
+    /// look for `preck-broker: ` and `refused`. A reason quotes what the process asked for,
+    /// addresses among it, so it is written only with [`ADDRESSES_VARIABLE`].
+    fn logged_line(&self) -> String {
+        if addresses_are_written() {
+            self.line()
+        } else {
+            self.line_with("(set PRECK_BROKER_ADDRESSES=1 to see why)")
+        }
+    }
+
+    fn line_with(&self, reason: &str) -> String {
         format!(
-            "preck-broker: content process {}: refused {}::{}: {}",
-            self.process, self.channel, self.message, self.reason
+            "preck-broker: content process {}: refused {}::{}: {reason}",
+            self.process, self.channel, self.message
         )
     }
 }
@@ -4296,7 +4332,7 @@ impl ProcessRecord {
                 self.label
             )
         } else {
-            format!("{}\n", refusal.line())
+            format!("{}\n", refusal.logged_line())
         };
         let _ = std::io::stderr().lock().write_all(line.as_bytes());
     }

@@ -50,6 +50,8 @@ fn test_a_process_cannot_state_fewer_sandboxing_flags() {
         let status = Command::new(program)
             .arg(FEWER_SANDBOXING_FLAGS)
             .env(SANDBOXING_STATEMENTS_VARIABLE, statements)
+            // The test reads why a message was refused.
+            .env("PRECK_BROKER_ADDRESSES", "1")
             .stderr(errors.reopen().expect("The file should open again"))
             .status()
             .expect("The test program should be able to start itself");
