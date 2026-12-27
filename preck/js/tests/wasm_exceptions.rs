@@ -100,6 +100,12 @@ fn js_tag(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue
 
 fn with_functions() -> Context {
     let mut context = context();
+    add_functions(&mut context);
+    context
+}
+
+/// The functions of this file, in the current realm.
+fn add_functions(context: &mut Context) {
     for (name, function) in [
         ("tag", tag as fn(&JsValue, &[JsValue], &mut Context) -> _),
         ("exception", exception),
@@ -116,10 +122,9 @@ fn with_functions() -> Context {
             .expect("a new name");
     }
     eval(
-        &mut context,
+        context,
         "function caught(f) { try { f(); } catch (e) { return e; } return 'nothing'; }",
     );
-    context
 }
 
 /// `throws(x)` throws the tag `number` with `x`; `run` calls the import `env.f` and gives the
@@ -213,6 +218,37 @@ fn what_wasm_throws_again_is_what_script_threw() {
              out.join()"
         ),
         "true,true,true,true,true,true,0,TypeError"
+    );
+}
+
+#[test]
+fn an_exception_of_another_realm_has_no_tag_of_this_one() {
+    let mut context = with_functions();
+    let a = context.realm().clone();
+    let b = context.create_realm().expect("a second realm");
+    context.enter_realm(b);
+    add_functions(&mut context);
+    eval(&mut context, "var tB = tag('i32'), eB = exception(tB, 1);");
+    let tag_b = run(&mut context, "tB").expect("a tag");
+    let exception_b = run(&mut context, "eB").expect("an exception");
+    context.enter_realm(a);
+    for (name, value) in [("tB", tag_b), ("eB", exception_b)] {
+        context
+            .global_object()
+            .set(js_string!(name), value, true, &mut context)
+            .expect("a property of the global");
+    }
+    declare(&mut context, "M", &catch_all());
+    // Each realm has one tag, so that both have the same place in their stores.
+    assert_eq!(
+        eval(
+            &mut context,
+            "var tA = tag('i32');
+             var m = instantiate(M, { env: { f() { throw eB; } } });
+             [is(eB, tB), getArg(eB, tB, 0), is(eB, tA), caught(() => getArg(eB, tA, 0)).name,
+              m.all(), Object.is(caught(() => m.rethrow()), eB)].join()"
+        ),
+        "true,1,false,TypeError,1,true"
     );
 }
 
