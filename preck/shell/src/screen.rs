@@ -49,6 +49,77 @@ pub fn of(_window: &dyn Window) -> Option<Arc<dyn Screen>> {
     None
 }
 
+/// The redraws that are owed, and the thread that asks Windows for them.
+#[cfg(all(windows, feature = "window"))]
+mod redraw {
+    use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+    use std::thread::Thread;
+    use std::time::{Duration, Instant};
+
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{RDW_INTERNALPAINT, RedrawWindow};
+
+    use crate::pace::Redraws;
+
+    static OWED: Mutex<Redraws> = Mutex::new(Redraws::new());
+    static WAKER: OnceLock<Thread> = OnceLock::new();
+
+    /// The longest sleep while a redraw is owed, so that an earlier one is not slept over.
+    const SLICE: Duration = Duration::from_millis(2);
+
+    fn owed() -> MutexGuard<'static, Redraws> {
+        // Nothing is left half done by a panic.
+        OWED.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Has `window` draw again at `at`, and again after that until it shows a picture.
+    pub fn draw_again(window: isize, at: Instant) {
+        owed().owe(window, at);
+        WAKER
+            .get_or_init(|| std::thread::spawn(wake).thread().clone())
+            .unpark();
+    }
+
+    /// `window` has shown a picture.
+    pub fn shown(window: isize) {
+        owed().shown(window);
+    }
+
+    fn wake() {
+        loop {
+            let again = crate::pace::redraw_again_after();
+            let (due, next) = {
+                let mut owed = owed();
+                (owed.due(Instant::now(), again), owed.next())
+            };
+            for window in due {
+                let window = HWND(window as *mut std::ffi::c_void);
+                // SAFETY: a window that has gone is refused, and nothing else is done.
+                let _ = unsafe { RedrawWindow(Some(window), None, None, RDW_INTERNALPAINT) };
+            }
+            match next {
+                // `sleep` is fine to the millisecond; a wait with a time limit on a channel
+                // or a parked thread is only as fine as the system's timer.
+                Some(at) => {
+                    std::thread::sleep(at.saturating_duration_since(Instant::now()).min(SLICE))
+                },
+                None => std::thread::park(),
+            }
+        }
+    }
+}
+
+#[cfg(all(windows, feature = "window"))]
+pub use redraw::{draw_again, shown};
+
+/// Nothing: pictures are left out on Windows only (`drawing.rs`).
+#[cfg(not(windows))]
+pub fn draw_again(_window: isize, _at: std::time::Instant) {}
+
+/// Nothing, as [`draw_again`].
+#[cfg(not(windows))]
+pub fn shown(_window: isize) {}
+
 #[cfg(windows)]
 mod windows_screen {
     use std::ffi::c_void;
