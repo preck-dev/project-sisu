@@ -164,6 +164,18 @@ const rejects = async (promise, type) => {
     const jsTag = WebAssembly.JSTag;
     if (!(jsTag instanceof WebAssembly.Tag) || jsTag !== WebAssembly.JSTag) fail("JSTag");
 
+    // A `new.target` of another realm whose `prototype` is no object: the prototype is that realm's.
+    const other = document.body.appendChild(document.createElement("iframe"));
+    const foreign = new other.contentWindow.Function();
+    foreign.prototype = 1;
+    for (const [name, args] of [["Module", [small]], ["CompileError", []], ["LinkError", []], ["RuntimeError", []]]) {
+        const made = Reflect.construct(WebAssembly[name], args, foreign.bind());
+        if (Object.getPrototypeOf(made) !== other.contentWindow.WebAssembly[name].prototype)
+            fail("not the prototype of the other realm: " + name);
+    }
+    other.remove();
+    if (Object.getPrototypeOf(WebAssembly) !== Object.prototype) fail("the prototype of the namespace");
+
     // A frame that is removed while its module is compiled: nothing comes of its promise, and nothing breaks.
     const frame = document.body.appendChild(document.createElement("iframe"));
     frame.contentWindow.WebAssembly.compile(table(300)).then(() => fail("the removed frame was told"));
