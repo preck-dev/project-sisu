@@ -95,7 +95,9 @@ impl RealmSlot {
     }
 }
 
-impl Finalize for RealmSlot {}
+impl Finalize for RealmSlot {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the only thing in the slot that the collector must know of is the realm, and each method hands the call
 // on to it, as the derived implementation of a struct with one field does.
@@ -132,7 +134,9 @@ impl CountedWrapper {
     }
 }
 
-impl Finalize for CountedWrapper {}
+impl Finalize for CountedWrapper {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: it holds nothing.
 unsafe impl Trace for CountedWrapper {

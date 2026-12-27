@@ -228,7 +228,9 @@ impl<T: Trace + fmt::Debug + 'static> fmt::Debug for Dom<T> {
     }
 }
 
-impl<T: Trace + 'static> Finalize for Dom<T> {}
+impl<T: Trace + 'static> Finalize for Dom<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: a `Dom` holds one handle, and each method hands the call on to that handle's own
 // implementation. All three are needed: `trace_non_roots` is what makes a `Dom` in a traced
@@ -246,7 +248,7 @@ unsafe impl<T: Trace + 'static> Trace for Dom<T> {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         Trace::run_finalizer(&self.handle);
     }
 }
@@ -349,7 +351,9 @@ impl<T: Trace + 'static> From<DomRoot<T>> for Dom<T> {
     }
 }
 
-impl<T: Trace + 'static> Finalize for DomRoot<T> {}
+impl<T: Trace + 'static> Finalize for DomRoot<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: a `DomRoot` holds one `Dom`, and each method hands the call on to it.
 unsafe impl<T: Trace + 'static> Trace for DomRoot<T> {
@@ -364,7 +368,7 @@ unsafe impl<T: Trace + 'static> Trace for DomRoot<T> {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         Trace::run_finalizer(&self.dom);
     }
 }
@@ -384,8 +388,12 @@ mod assertions {
     #[repr(align(16))]
     struct Align16(u8);
 
-    impl Finalize for Align8 {}
-    impl Finalize for Align16 {}
+    impl Finalize for Align8 {
+        boa_gc::empty_finalize!();
+    }
+    impl Finalize for Align16 {
+        boa_gc::empty_finalize!();
+    }
 
     // SAFETY: a number holds no handle of the collector.
     unsafe impl Trace for Align8 {

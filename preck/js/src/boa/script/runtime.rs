@@ -741,7 +741,9 @@ mod tests {
         }
     }
 
-    impl Finalize for Probe {}
+    impl Finalize for Probe {
+        boa_gc::empty_finalize!();
+    }
 
     // SAFETY: a probe holds no handle of the collector.
     unsafe impl Trace for Probe {

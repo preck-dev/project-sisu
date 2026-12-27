@@ -172,7 +172,9 @@ impl<T: WeakReferenceable> Hash for WeakRef<T> {
     }
 }
 
-impl<T: WeakReferenceable> Finalize for WeakRef<T> {}
+impl<T: WeakReferenceable> Finalize for WeakRef<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: a `WeakRef` holds one `WeakGc` (and an address, which is not a handle), and each
 // method hands the call on to it. The `WeakGc` marks its ephemeron and not its target, which
@@ -190,7 +192,7 @@ unsafe impl<T: WeakReferenceable> Trace for WeakRef<T> {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         Trace::run_finalizer(&self.weak);
     }
 }
@@ -223,7 +225,9 @@ impl<T: WeakReferenceable> MutableWeakRef<T> {
     }
 }
 
-impl<T: WeakReferenceable> Finalize for MutableWeakRef<T> {}
+impl<T: WeakReferenceable> Finalize for MutableWeakRef<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one thing in it that holds a handle is the cell, and each method hands the call
 // on to it.
@@ -239,7 +243,7 @@ unsafe impl<T: WeakReferenceable> Trace for MutableWeakRef<T> {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         Trace::run_finalizer(&self.cell);
     }
 }
@@ -321,7 +325,9 @@ impl<T: WeakReferenceable> DerefMut for WeakRefVec<T> {
     }
 }
 
-impl<T: WeakReferenceable> Finalize for WeakRefVec<T> {}
+impl<T: WeakReferenceable> Finalize for WeakRefVec<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one thing in it that holds handles is the vector, and each method hands the call
 // on to it. `prune_at` is a number.
@@ -337,7 +343,7 @@ unsafe impl<T: WeakReferenceable> Trace for WeakRefVec<T> {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         Trace::run_finalizer(&self.vec);
     }
 }
@@ -402,7 +408,9 @@ impl<T: WeakReferenceable> Default for DOMTracker<T> {
     }
 }
 
-impl<T: WeakReferenceable> Finalize for DOMTracker<T> {}
+impl<T: WeakReferenceable> Finalize for DOMTracker<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one thing in it that holds handles is the list, and each method hands the call on
 // to it.
@@ -418,7 +426,7 @@ unsafe impl<T: WeakReferenceable> Trace for DOMTracker<T> {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         Trace::run_finalizer(&self.dom_objects);
     }
 }

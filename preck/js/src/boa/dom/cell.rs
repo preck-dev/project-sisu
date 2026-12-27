@@ -210,7 +210,9 @@ impl<T: Default> DomRefCell<T> {
     }
 }
 
-impl<T> Finalize for DomRefCell<T> {}
+impl<T> Finalize for DomRefCell<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one thing in a `DomRefCell` is its value, and each method hands the call on to it
 // through a shared reference that is made only when no `RefMut` exists (`try_borrow_unguarded`
@@ -236,7 +238,7 @@ unsafe impl<T: Trace> Trace for DomRefCell<T> {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         // SAFETY: as above.
         if let Ok(value) = unsafe { self.value.try_borrow_unguarded() } {
             Trace::run_finalizer(value);
