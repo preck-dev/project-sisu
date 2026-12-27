@@ -184,7 +184,7 @@ A push to `dev` offers the programs of the Windows build as a download, for test
 
 #### Web platform tests on Boa
 
-The Linux part `servoshell on Boa` runs four directories of them and compares with a list of what fails: [Web platform tests on Boa](checks/web-platform-tests.md).
+The Linux part `servoshell on Boa` runs five directories of them and compares with a list of what fails: [Web platform tests on Boa](checks/web-platform-tests.md).
 
 ## The window with pages in content processes
 
@@ -199,7 +199,7 @@ What the checks run on every pull request, why, and what each leaves out: [What 
 The checks do **not** run:
 
 - a release build (`--release`);
-- the Web Platform Tests, but for four directories on the Boa build;
+- the Web Platform Tests, but for five directories on the Boa build;
 - Servo's `test-devtools`, its C API tests, and the build of `libservo` with the oldest supported Rust version;
 - macOS, Linux on ARM, Android and OpenHarmony;
 - code coverage and benchmarks;

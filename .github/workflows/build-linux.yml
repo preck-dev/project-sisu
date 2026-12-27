@@ -1556,7 +1556,17 @@ jobs:
         timeout-minutes: 15
         run: python3 tests/boa/wasm-shares/run.py target/debug/servoshell
 
-      # Issue #627 (milestone 5, D7): console/, the timers, dom/events/ and dom/nodes/ of the web platform tests, run
+      - name: WebAssembly on the Boa build with content processes (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/wasm-compile/run.py target/debug/servoshell --multiprocess
+
+      - name: WebAssembly on the Boa build with content processes and the lockdown (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
+        timeout-minutes: 15
+        run: python3 tests/boa/wasm-compile/run.py target/debug/servoshell --multiprocess --sandbox
+
+      # Issue #627 (milestone 5, D7): the directories of etc/ci/boa_wpt.py of the web platform tests, run
       # through WebDriver by the program that the build step made. tests/boa/wpt/failures/ lists what fails; the
       # step fails on a new failure, a new crash, a listed line that passes and a run that did not end (docs/checks.md,
       # "Web platform tests on Boa"). It writes nothing to the build cache.

@@ -37,7 +37,13 @@ import subprocess
 import sys
 import tempfile
 
-DIRECTORIES = ("console", "html/webappapis/timers", "dom/events", "dom/nodes")
+DIRECTORIES = (
+    "console",
+    "html/webappapis/timers",
+    "dom/events",
+    "dom/nodes",
+    "content-security-policy/wasm-unsafe-eval",
+)
 PROCESSES = 4
 EXPECTED = os.path.join("tests", "boa", "wpt", "failures")
 # More tests than this that differ are a real change, not chance: they are not run again.
