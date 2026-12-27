@@ -108,8 +108,8 @@ interface Memory {
   [Throws] constructor(MemoryDescriptor descriptor);
   [Throws] unsigned long grow([EnforceRange] unsigned long delta);
   [Throws] readonly attribute object buffer;
-  // A buffer of a memory has a fixed length: `toResizableBuffer` is not there yet.
   [Throws] object toFixedLengthBuffer();
+  [Throws] object toResizableBuffer();
 };
 
 // `optional any value` of the standard is two operations here: `set(0)` gives the default and

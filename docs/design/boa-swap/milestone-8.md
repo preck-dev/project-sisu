@@ -103,7 +103,7 @@ Tests, `wasm_bridge.rs`: `an_interrupt_ends_a_loop`, and `an_interrupt_passes_ev
 - **Detaching by growth.** `memory.grow` inside Wasm tells nobody. The state lists the buffers that are attached, with the length each has. When a host function is entered and when a call ends in any way, a buffer whose memory has another size is detached. `Memory.prototype.grow` detaches always, for `grow(0)` too. **A known difference:** `memory.grow 0` inside Wasm does not detach.
 - **Detaching by script is refused.** The buffer's detach key is the handle: `transfer` and a transfer by `postMessage` or `structuredClone` throw a `TypeError`.
 - **A buffer keeps the state, and so the store, alive,** through that same key, which Boa's collector follows.
-- **Not there yet:** `toResizableBuffer`. A resizable `ArrayBuffer` over memory of the host needs a change to Boa. `toFixedLengthBuffer` gives `buffer`.
+- **Resizable.** `toResizableBuffer` gives a resizable buffer over the same bytes (a `TypeError` with no maximum); `toFixedLengthBuffer` goes back. Each detaches the buffer it replaces. A resizable buffer is not detached by growth: it gets the new length at the same crossings. Its `resize` grows the memory, by whole pages and never smaller (a `RangeError`).
 - **Missing and `undefined`.** `set(0)` and `grow(1)` take the type's default, `set(0, undefined)` takes `undefined`: two operations in the WebIDL.
 
 Tests, `preck/js/tests/wasm_memory.rs` unless said:
