@@ -1218,6 +1218,35 @@ At 64 the steady picture comes after 18.5 s (14.1 to 21.3) in place of 24.2 (22.
 
 Every visit is in [`human-check-visits-2.tsv`](../measurements/boa-speed/human-check-visits-2.tsv).
 
+### Members found further up the prototypes, without a walk (issue 2130), 27 December 2026
+
+An element of a page has most of its methods and accessors two to five prototypes up (`Element`, `Node`, `EventTarget`), and our inline caches stop at the first prototype, so each such read is searched for by hash. **A cache for these places was written and measured. No target site gains the 3% of script time that was set as the limit, so it is not merged.** The fork's branch `topic/cached-further-up` keeps it, to be measured again together with other changes of the inline caches.
+
+**How far up.** A build that counts every read by name from an object that has `addEventListener`, itself or on its prototypes; one load of each of three target sites, one script thread in each row, counted to the last full thousand reads. "Up" is the number of prototypes between the object and the one that has the member.
+
+| Site and thread | Reads | Own | 1 up | 2 up | 3 up | 4 up | 5 or more up | Not found |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 26 | 49,000 | 0.1% | 12.1% | 2.2% | 35.3% | 46.3% | 3.0% | 1.1% |
+| 57, first | 10,000 | 0.0% | 99.8% | 0.2% | 0.0% | 0.0% | 0.0% | 0.0% |
+| 57, second | 1,000 | 0.0% | 14.6% | 14.1% | 24.2% | 47.1% | 0.0% | 0.0% |
+| 64, first | 10,000 | 0.0% | 100.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| 64, second | 2,000 | 0.0% | 10.3% | 10.9% | 29.0% | 49.7% | 0.2% | 0.0% |
+
+**The cache.** Each object between the one that is read and the one that has the member gets a shape of its own with a note. When such a shape is replaced (a property is added or removed, a data property becomes an accessor, the prototype changes), a count of the thread goes up. An entry keeps the object that has the member and the count, so a hit does not walk the prototypes. A hit also compares the object's internal methods, and no entry is made if an object on the way finds names by other means than its shape, as a proxy or a typed array does.
+
+**The sites.** `servoshell`, release builds of `dev` without a window, on the fork before the change (`73e486c6`) and with it (`330d9b78`), visited in turns on one Linux machine. Processor time of the script thread, in seconds, median; for positions 57 and 64, a check for a human, of its first busy stretch. Two series, one after the other, with the same two builds:
+
+| Position | 5 visits: before | after | change | 10 visits: before | after | change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 26 | 18.3 | 17.3 | -5.5% | 18.6 | 19.1 | +2.7% |
+| 57 | 25.8 | 24.6 | -4.7% | 26.2 | 26.1 | -0.4% |
+| 64 | 25.0 | 24.4 | -2.4% | 25.8 | 25.4 | -1.6% |
+| 89 | 32.1 | 33.0 | +2.8% | 32.8 | 33.1 | +0.9% |
+
+**The first series looked like a gain on two sites, and the second does not repeat it.** Visits of one build differ by more than 3%, so read a single series of five with care. These times cannot show or rule out a gain of 1%. Instructions were not counted, and the 14 scripts, which have no DOM, were not run with this form. The visits are in [`further-up-visits.tsv`](../measurements/boa-speed/further-up-visits.tsv).
+
+**Correctness.** With `preck-0.22` at `b66d35d5` merged in (`e42dfaef`), the tests of `boa_engine` and `boa_gc` pass and Clippy of `boa_engine` is clean. Test262 with `-O`, run before that merge and the last check on the way (`65996ee6` against `4531a822`), gave the same counts with and without the change: 44,973 passed, 7,128 failed, no panic. There are no tests with objects of the DOM, since the change is not in the browser.
+
 ### Tried and not merged
 
 - **`further-prototypes`: no gain that shows.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. It was measured on positions 12, 13 and 23, three rounds with the old and the new build in turn. The load took 71.6 s of the script threads before and 59.6 s after, 17 % less, and less in each round (23.5, 23.9 and 24.2 s before; 20.4, 18.8 and 20.5 s after); the interpreter's part went from 42.2 to 32.8 s. **But the new build had three changes**, `typed-elements` and a first form of `text-search` too, and this comparison cannot tell them apart. Visits differ much as well: position 13 took 4.5 to 8.2 s with the old build alone. The reads that no cache answers, which this change is about, went from 5.1 to 4.5 s, less than 1 % of the load; the estimate was a few percent. So a gain of its own is not shown, and not ruled out. **Measured alone since (the section before this one): no round showed more than 2% less until loaded, so the 17% were not this change's.** The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
