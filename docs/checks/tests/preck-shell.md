@@ -131,6 +131,7 @@ The page test of the setting that asks websites for less motion (issue #852, `pr
 The engine loads a page with a frame of the same site and a frame of another, from a server on the loopback address, with the setting on from the start.
 All three must answer `reduce` through `matchMedia` and through a style sheet, `no-preference` once the setting is turned off and `reduce` once it is on again, each time without being loaded again and with a `change` event; a new tab must be told what the setting says.
 While the system asks for less motion, a smooth scroll of a script must be at its place at once, and must not be once the system asks for nothing (issue #1222).
+At its end, the page must have `FontFace` and `document.fonts.load`: the window switches the FontFace API on (issue #2078, `Engine::with_blocker` in `preck/shell/src/engine.rs`).
 It needs no display.
 If it fails, the message says which step and what the page and its frames said; the code is `Engine::set_less_motion`, `components/servo/servo.rs` (the observer of the preferences), `components/script/event_loop/script_thread.rs` (a change of the preferences) and `components/layout/layout_impl.rs`.
 
