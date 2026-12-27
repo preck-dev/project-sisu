@@ -44,8 +44,9 @@ pub trait Screen: Send + Sync {
     }
 }
 
-/// The screen's rate as the clock last heard it, as the bits of an `f64`; 0 before that.
-static RATE: AtomicU64 = AtomicU64::new(0);
+/// The screen whose rate pictures are held to, for [`take_picture`]. It is asked each time: the
+/// clock hears a rate only once a page asks for a picture, and a window draws before that.
+static HELD_TO: Mutex<Option<Arc<dyn Screen>>> = Mutex::new(None);
 
 /// When the next picture of the window that drew last is due, for [`would_leave_out`].
 #[cfg(feature = "window")]
@@ -121,7 +122,7 @@ impl Redraws {
 #[cfg(feature = "window")]
 pub fn take_picture(due: &mut Option<Instant>, window: isize) -> bool {
     let now = Instant::now();
-    let wait = held_back(due, now, heard_rate());
+    let wait = held_back(due, now, held_to_rate());
     if let Ok(mut last) = DUE.lock() {
         *last = *due;
     }
@@ -139,7 +140,7 @@ pub fn take_picture(due: &mut Option<Instant>, window: isize) -> bool {
 /// How long after a redraw was asked for it is asked for again: a picture of the screen.
 #[cfg(all(windows, feature = "window"))]
 pub(crate) fn redraw_again_after() -> Duration {
-    period(heard_rate())
+    period(held_to_rate())
 }
 
 /// Whether a picture that is drawn now will be left out, so that the report of `--check-smooth`
@@ -149,15 +150,23 @@ pub(crate) fn would_leave_out() -> bool {
     let Ok(mut due) = DUE.lock().map(|due| *due) else {
         return false;
     };
-    !held_back(&mut due, Instant::now(), heard_rate()).is_zero()
+    !held_back(&mut due, Instant::now(), held_to_rate()).is_zero()
 }
 
-/// Before the clock has heard a rate, the usual screen's: too few pictures for a moment are
-/// better than more than the screen shows.
-#[cfg(feature = "window")]
-fn heard_rate() -> Option<f64> {
-    let rate = Some(f64::from_bits(RATE.load(Ordering::Relaxed))).filter(|rate| *rate >= 1.0);
-    rate.or(Some(60.0))
+/// Pictures are held to the rate of `screen` from now on: the window is on it.
+pub fn hold_to(screen: Arc<dyn Screen>) {
+    *HELD_TO.lock().unwrap_or_else(PoisonError::into_inner) = Some(screen);
+}
+
+/// The rate of the screen given to [`hold_to`]. Where the system does not say one, the usual
+/// screen's: too few pictures are better than more than the screen shows.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+fn held_to_rate() -> Option<f64> {
+    let screen = HELD_TO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    screen.and_then(|screen| screen.rate()).or(Some(60.0))
 }
 
 /// How long it is until a picture that is ready at `now` may be shown on a screen of `rate`
@@ -325,9 +334,7 @@ fn run_clock(shared: &Shared) {
             std::thread::sleep(HIDDEN_LOOK);
             continue;
         }
-        let rate = screen.as_ref().and_then(|screen| screen.rate());
-        RATE.store(rate.unwrap_or(0.0).to_bits(), Ordering::Relaxed);
-        let period = period(rate);
+        let period = period(screen.as_ref().and_then(|screen| screen.rate()));
         let by_the_screen = screen.as_ref().is_some_and(|screen| screen.wait());
         if by_the_screen {
             // A screen that is off, or a remote desktop, may answer at once: not more often than
@@ -529,6 +536,24 @@ mod tests {
         assert!(wait > Duration::from_millis(15), "{wait:?}");
         // The one that was left out is not counted: it is shown when the window draws again.
         assert_eq!(held_back(&mut due, now + wait, Some(60.0)), Duration::ZERO);
+    }
+
+    #[test]
+    fn pictures_are_held_to_the_rate_of_the_screen_before_the_clock_has_run() {
+        // No clock and no picture asked for, as when a window has just opened.
+        for (rate, pictures) in [(144, 144..=150), (120, 120..=125), (0, 60..=64)] {
+            hold_to(fake(rate, false));
+            let start = Instant::now();
+            let mut due = None;
+            let (mut now, mut shown) = (start, 0);
+            while now < start + Duration::from_secs(1) {
+                if held_back(&mut due, now, held_to_rate()).is_zero() {
+                    shown += 1;
+                }
+                now += Duration::from_micros(500);
+            }
+            assert!(pictures.contains(&shown), "{rate}: {shown}");
+        }
     }
 
     #[test]

@@ -1575,7 +1575,8 @@ impl App {
                 window::run(id, move |window| {
                     // The pictures are timed by the screen that this window is on.
                     if let (Some(clock), Some(screen)) = (&clock, screen::of(window)) {
-                        clock.set_screen(screen);
+                        clock.set_screen(screen.clone());
+                        crate::pace::hold_to(screen);
                     }
                     // AccessKit's adapter first: it must be attached before the window is shown.
                     let attached = bridge::install(id, window);
