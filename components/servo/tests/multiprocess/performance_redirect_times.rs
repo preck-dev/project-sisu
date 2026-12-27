@@ -89,8 +89,8 @@ fn test_performance_timing_has_the_times_of_redirects() {
         },
     );
     let other = other_url.url().as_str().to_owned();
-    // `localhost` is another site: its page runs in another process.
-    let other_site = format!("{}hop", other.replace("127.0.0.1", "localhost"));
+    // `127.0.0.1` is another site than `localhost`: its page runs in another process.
+    let other_site = format!("{}hop", other.replace("localhost", "127.0.0.1"));
     let (server, url) = make_server(
         move |request: HyperRequest<Incoming>,
               response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
