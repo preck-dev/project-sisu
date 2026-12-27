@@ -24,7 +24,8 @@ not end with its page: it ends here by the unregistering of its registration.
 4. A worker whose thread panics: its thread is gone, the program goes on and starts another one. That worker too says
    that no DOM object was left, although the panic came out of its running script.
 5. A worker whose script came with a content security policy that allows no `eval` can use neither `eval` nor
-   `Function` nor compile WebAssembly; one whose script came without a policy can use all three (issue #2115).
+   `Function` nor compile WebAssembly; one whose script came without a policy can use all three (issue #2115). With
+   `--multiprocess` the latter gets a `RangeError` for WebAssembly for now: the broker turns the compiler away.
 """
 
 import collections
@@ -238,7 +239,10 @@ def check(program: subprocess.Popen[bytes]) -> None:
     unregister("after")
     threads(0, "after the worker after the panic was unregistered")
 
-    for name, expected in (("none", "ran,ran,ran"), ("strict", "EvalError,EvalError,CompileError")):
+    # With `--multiprocess` the broker turns away a content process's request for a WebAssembly compiler, so the worker
+    # without a policy gets a RangeError for WebAssembly there for now. `eval` and `Function` still run.
+    allowed = "ran,ran,RangeError" if "--multiprocess" in sys.argv else "ran,ran,ran"
+    for name, expected in (("none", allowed), ("strict", "EvalError,EvalError,CompileError")):
         tell(f"register('/policy.js?{name}', '{name}')")
         prefix = f"policy,{name},"
         wait(program, prefix, lambda: any(said.startswith(prefix) for said in list(SAID)))
