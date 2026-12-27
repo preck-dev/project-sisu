@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use dom_struct::dom_struct;
@@ -27,10 +26,6 @@ pub(crate) struct PerformanceTiming {
     /// The same as in `Performance`, which owns this object.
     #[no_trace]
     unix_time_of_clock_zero: Duration,
-    /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-redirectstart>
-    redirect_start: Cell<u64>,
-    /// <https://www.w3.org/TR/navigation-timing/#dom-performancetiming-redirectend>
-    redirect_end: Cell<u64>,
 }
 
 impl PerformanceTiming {
@@ -38,8 +33,6 @@ impl PerformanceTiming {
         PerformanceTiming {
             reflector_: Reflector::new(),
             unix_time_of_clock_zero,
-            redirect_start: Default::default(),
-            redirect_end: Default::default(),
         }
     }
 
@@ -121,12 +114,12 @@ impl PerformanceTimingMethods<crate::DomTypeHolder> for PerformanceTiming {
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-redirectstart>
     fn RedirectStart(&self) -> u64 {
-        self.redirect_start.get()
+        self.request_time(|timing| timing.redirect_start)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-redirectend>
     fn RedirectEnd(&self) -> u64 {
-        self.redirect_end.get()
+        self.request_time(|timing| timing.redirect_end)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-fetchstart>
