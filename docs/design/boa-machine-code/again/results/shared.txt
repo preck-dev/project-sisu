@@ -1,0 +1,6 @@
+98 of 98 sites
+functions that ran, different texts: 97293
+on 2 or more sites: 16272 texts, 61,697,145 characters; share of the work: sum 32.6%, mean of the sites 39.9%, middle site 28.8%, highest 100%
+on 3 or more sites: 5668 texts, 13,648,523 characters; share of the work: sum 23.4%, mean of the sites 25.9%, middle site 7.3%, highest 100%
+on 5 or more sites: 2150 texts, 5,528,630 characters; share of the work: sum 20.1%, mean of the sites 18.6%, middle site 2.5%, highest 100%
+on 10 or more sites: 1480 texts, 2,122,832 characters; share of the work: sum 3.1%, mean of the sites 10.8%, middle site 1.4%, highest 93%

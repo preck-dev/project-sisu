@@ -11,6 +11,7 @@
 - **Issue:** [#1212](https://github.com/preck-dev/project-sisu/issues/1212), a part of [#561](https://github.com/preck-dev/project-sisu/issues/561): step 8 and invention F of [boa-speed.md](boa-speed.md)
 - **Builds on:** [process-lockdown-linux.md](process-lockdown-linux.md), [process-lockdown-windows.md](process-lockdown-windows.md), [boa-swap.md, 4.8](boa-swap.md#48-no-new-machine-code)
 - **The experiment:** [`boa-machine-code/probe`](boa-machine-code/probe); the count: [`boa-machine-code/count`](boa-machine-code/count/README.md)
+- **Weighed again on 27 December 2026** with the sites that are far slower on Boa ([#2110](https://github.com/preck-dev/project-sisu/issues/2110)): [weighed-again.md](boa-machine-code/weighed-again.md). There a compiler is worth 1.5 to 2.2 times, and the answer is still "not before the switch": the interpreter can win as much first. It also goes through what each way means for the ban, step by step.
 
 **In short.**
 
