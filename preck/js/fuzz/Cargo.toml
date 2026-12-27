@@ -46,3 +46,11 @@ bench = false
 debug = 1
 debug-assertions = true
 overflow-checks = true
+
+# The compiler's own assertions take much of the time of a run under the sanitizer, and Wasmtime
+# fuzzes its compiler itself.
+[profile.release.package.cranelift-codegen]
+debug-assertions = false
+
+[profile.release.package.regalloc2]
+debug-assertions = false

@@ -26,6 +26,7 @@ impl<'a> Bytes<'a> {
         items[self.below(items.len())]
     }
 
+    #[allow(dead_code, reason = "only the target `module` splits its input")]
     pub fn take(&mut self, length: usize) -> &'a [u8] {
         let (taken, rest) = self.0.split_at(length.min(self.0.len()));
         self.0 = rest;

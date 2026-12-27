@@ -39,7 +39,8 @@ WASM_FUZZ_SEEDS="$out/corpus" cargo test --manifest-path "$root/Cargo.toml" \
     -p preck-js --no-default-features --features boa --test wasm_fuzz -- --ignored write_seeds
 
 cd "$fuzz"
-cargo fuzz build --fuzz-dir . "$target"
+# `-O` leaves the assertions to the profiles in Cargo.toml.
+cargo fuzz build --fuzz-dir . -O "$target"
 # A worker writes its log into the directory it starts in.
 program=$(find "$fuzz/target" -type f -name "$target" -path '*/release/*' | head -n 1)
 cd "$out/logs/$target"

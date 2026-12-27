@@ -315,6 +315,14 @@ fn validate_agrees_with_compile() {
         ("webidl-bindings", named("webidl-bindings"), false),
         ("wasm-interface-types", named("wasm-interface-types"), false),
         ("a section of another name", named("any other"), true),
+        (
+            "an import of an exact function",
+            of_sections(&[
+                (1, &[1, 0x60, 0, 0]),
+                (2, &[1, 3, b'e', b'n', b'v', 1, b'f', 0x20, 0]),
+            ]),
+            false,
+        ),
     ]);
     let mut context = with_levels();
     for (what, module, accepted) in modules {

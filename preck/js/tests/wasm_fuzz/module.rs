@@ -40,8 +40,11 @@ fn kind(ty: &ExternType) -> u8 {
     }
 }
 
+/// The imports and the exports, each with its name and kind.
+type Names = (Vec<(String, String, u8)>, Vec<(String, u8)>);
+
 /// The names and kinds of the imports and exports.
-fn names(module: &Module) -> (Vec<(String, String, u8)>, Vec<(String, u8)>) {
+fn names(module: &Module) -> Names {
     (
         module
             .imports()
@@ -99,10 +102,10 @@ fn as_a_page(bytes: &[u8]) {
     let _ = in_native_function(&mut context, |cx| {
         let module = wasm::compile(cx, bytes)?;
         for (name, _) in module.exports() {
-            module.custom_sections_array(cx, &name);
+            let _ = module.custom_sections_array(cx, &name);
         }
-        module.custom_sections_array(cx, "name");
-        module.imports();
+        let _ = module.custom_sections_array(cx, "name");
+        let _ = module.imports();
         if has_a_start_function(bytes) {
             return Ok(());
         }
@@ -119,7 +122,7 @@ pub fn run(data: &[u8]) {
     let first = bytes.take(length);
     let second = bytes.0;
 
-    wasm::validate(first);
+    let _ = wasm::validate(first);
     if let Some((of, artifact)) = compiled(first) {
         let own = load(&ENGINE, first, of, &artifact).expect("the code of this module");
 

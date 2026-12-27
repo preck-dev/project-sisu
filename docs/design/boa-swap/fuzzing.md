@@ -40,6 +40,8 @@ Linux. The script installs `cargo-fuzz` if it is not there, takes the versions o
 
 A night whose coverage (`cov:` in the log) has not grown for several hours says that the harness is what to work on, not more time.
 
+On the build machine of December 2026 a worker of `bridge` tries 3 to 6 inputs a second (each compiles two modules and makes two realms under the sanitizer), a worker of `module` about 200.
+
 ## The rest of what the engine brings
 
 A recommendation, as issue #2122 asks. Lines of Boa at the pin of 27 December 2026 that begin an `unsafe` block, function or `impl`: `boa_engine` 346, `boa_gc` 231, `boa_string` 98, `boa_interner` 23. Every page's script runs on this, with `WebAssembly` on or off, so it matters more than the bridge. In this order:
