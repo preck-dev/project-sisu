@@ -19,7 +19,12 @@ bluetooth = ["servo-bluetooth-traits"]
 devtools = ["dep:devtools_traits", "script_traits/devtools"]
 gamepad = ["embedder_traits/gamepad", "preck-broker?/gamepad"]
 tracing = ["dep:tracing", "servo-canvas/tracing"]
-multiprocess = ["dep:preck-process", "dep:preck-broker", "dep:preck-media"]
+multiprocess = [
+    "dep:preck-process",
+    "dep:preck-broker",
+    "dep:preck-media",
+    "dep:preck-wasm-requests",
+]
 webgpu = [
     "dep:webgpu",
     "dep:webgpu_traits",
@@ -58,6 +63,7 @@ pixels = { workspace = true }
 preck-broker = { workspace = true, optional = true }
 preck-media = { workspace = true, optional = true }
 preck-process = { workspace = true, optional = true }
+preck-wasm-requests = { workspace = true, optional = true }
 profile_traits = { workspace = true }
 rand = { workspace = true }
 rustc-hash = { workspace = true }

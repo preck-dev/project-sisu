@@ -1,0 +1,38 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "preck-wasm-requests"
+version = "0.1.0"
+authors = ["Preck.Dev"]
+repository = "https://github.com/preck-dev/project-sisu"
+description = "How a process asks the first process for a compiler of a WebAssembly module, and how the first process answers."
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+# A crate of its own: `servo-base` depends (through `preck-js`) on `preck-wasm-compiler`.
+
+[lib]
+name = "preck_wasm_requests"
+path = "src/lib.rs"
+
+[features]
+# The first process's side, which starts the compilers.
+service = ["dep:crossbeam-channel", "dep:log", "dep:preck-process"]
+
+[dependencies]
+crossbeam-channel = { workspace = true, optional = true }
+ipc-channel = { workspace = true }
+log = { workspace = true, optional = true }
+preck-process = { workspace = true, optional = true }
+preck-wasm-compiler = { workspace = true }
+serde = { workspace = true }
+servo-base = { workspace = true }
+
+[lints]
+workspace = true

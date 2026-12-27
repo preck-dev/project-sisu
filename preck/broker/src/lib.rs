@@ -39,6 +39,7 @@ mod record;
 
 pub mod answers;
 pub mod canvas;
+pub mod compiler;
 pub mod constellation;
 pub mod display_list;
 pub mod embedder;
@@ -73,6 +74,7 @@ pub use crate::budget::{
     DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget,
     GUARANTEED_DESCRIPTORS, HeldDescriptors, LEAST_DESCRIPTORS, MOST_PREFETCHES, MOST_WEBSOCKETS,
 };
+pub use crate::compiler::admit as admit_wasm_compiler;
 pub use crate::gate::{
     Owed, TurnedAway, gate, gate_answering, gate_direct, gate_direct_notify, gate_direct_then,
 };

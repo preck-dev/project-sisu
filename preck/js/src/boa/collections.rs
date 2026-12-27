@@ -44,7 +44,9 @@ unsafe impl<T: Traceable> Traceable for RootableVec<T> {
     });
 }
 
-impl<T: Traceable> Finalize for RootableVec<T> {}
+impl<T: Traceable> Finalize for RootableVec<T> {
+    boa_gc::empty_finalize!();
+}
 /// A vector of items rooted for the lifetime `'a`: while it is alive, what its items point at
 /// is kept alive. Make one with `rooted_vec!`.
 pub struct RootedVec<'a, T: Traceable + 'static> {

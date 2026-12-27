@@ -274,7 +274,9 @@ mod counted {
         }
     }
 
-    impl<T: Trace> Finalize for Counted<T> {}
+    impl<T: Trace> Finalize for Counted<T> {
+        boa_gc::empty_finalize!();
+    }
 
     // SAFETY: the one thing in a `Counted` is the value, and each method hands the call on to
     // it. `run_finalizer` is handed on too: it is the value's own word that it is about to be
@@ -291,7 +293,7 @@ mod counted {
         }
 
         fn run_finalizer(&self) {
-            Finalize::finalize(self);
+            boa_gc::finalize_one(self);
             Trace::run_finalizer(&self.0);
         }
     }

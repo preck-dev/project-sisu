@@ -24,17 +24,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 LIST = 'const EVERY_SYSTEM: &[&str] = &["TZ"];'
 LIST_ADDED = 'const EVERY_SYSTEM: &[&str] = &["TZ", "BOA_GC_LOG", "JS_GC_PROFILE"];'
-ANCHOR = "    fn collect(gc: &mut BoaGc) {\n"
-ADDED = """        struct Timed(std::time::Instant);
-        impl Drop for Timed {
-            fn drop(&mut self) {
-                if std::env::var_os("BOA_GC_LOG").is_some() {
-                    eprintln!("BOAGC {:.3}", self.0.elapsed().as_secs_f64() * 1000.0);
-                }
-            }
+# Each piece of the collector as it is, and with the lines that print it: "BOAGC full|young MS BYTES_ALIVE".
+START = "        let started = std::time::Instant::now();\n"
+SAY = """        if std::env::var_os("BOA_GC_LOG").is_some() {
+            let ms = started.elapsed().as_secs_f64() * 1000.0;
+            eprintln!("BOAGC KIND {ms:.3} {}", gc.runtime.bytes_allocated);
         }
-        let _timed = Timed(std::time::Instant::now());
 """
+FULL_START = "    fn collect(gc: &mut BoaGc) {\n"
+FULL_END = "        gc.weak_maps.shrink_to(gc.weak_maps.len() >> 2);\n"
+YOUNG_START = "    fn collect_young(gc: &mut BoaGc, outside: usize) {\n"
+YOUNG_END = "        gc.runtime.young_rests = survived > new - new / 4 && control::young() > 0;\n"
+COLLECTOR = [
+    (FULL_START, FULL_START + START),
+    (FULL_END, FULL_END + SAY.replace("KIND", "full")),
+    (YOUNG_START, YOUNG_START + START),
+    (YOUNG_END, YOUNG_END + SAY.replace("KIND", "young")),
+]
 
 
 def change(source: Path, plain: str, changed: str, on: bool) -> None:
@@ -63,7 +69,8 @@ def main() -> None:
     change(ROOT / "preck" / "process" / "src" / "environment.rs", LIST, LIST_ADDED, on)
     if sys.argv[2] == "boa":
         for source in boa_collectors():
-            change(source, ANCHOR, ANCHOR + ADDED, on)
+            for plain, changed in COLLECTOR:
+                change(source, plain, changed, on)
 
 
 if __name__ == "__main__":

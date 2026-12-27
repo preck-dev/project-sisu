@@ -125,7 +125,9 @@ impl<T: DomStruct + PartialEq> PartialEq<T> for MutDom<T> {
     }
 }
 
-impl<T: DomStruct> Finalize for MutDom<T> {}
+impl<T: DomStruct> Finalize for MutDom<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one thing in a `MutDom` is its handle, and it is reported in each of the three
 // methods. The cell is read through its `UnsafeCell`, which is sound because no reference to
@@ -387,7 +389,9 @@ impl<T: DomStruct> Default for MutNullableDom<T> {
     }
 }
 
-impl<T: DomStruct> Finalize for MutNullableDom<T> {}
+impl<T: DomStruct> Finalize for MutNullableDom<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one thing in a `MutNullableDom` is its handle, and it is reported in each of the
 // three methods. See `MutDom`.
@@ -431,7 +435,9 @@ impl<T: DomStruct> Default for DomOnceCell<T> {
     }
 }
 
-impl<T: DomStruct> Finalize for DomOnceCell<T> {}
+impl<T: DomStruct> Finalize for DomOnceCell<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one thing in a `DomOnceCell` is a handle that is there or is not, and it is
 // reported in each of the three methods. A `OnceCell` is read by `get`, which makes no
@@ -458,7 +464,9 @@ mod assertions {
     #[repr(C)]
     struct Plain(u64);
 
-    impl Finalize for Plain {}
+    impl Finalize for Plain {
+        boa_gc::empty_finalize!();
+    }
 
     // SAFETY: a number holds no handle of the collector.
     unsafe impl Trace for Plain {

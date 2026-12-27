@@ -305,6 +305,13 @@ inventory! {
     Checked("19") => [Start, Lost],
 }
 
+// WebAssembly compilers.
+
+inventory! {
+    compiler_request: preck_wasm_requests::CompilerRequest;
+    Checked("68") => [Start, Stop, Gone],
+}
+
 // To the media process of the sender, which is not the first process.
 inventory! {
     media_process: preck_media::ToMedia;
@@ -376,6 +383,7 @@ const INVENTORY: &[(&str, &[(&str, Stands)])] = &[
     ("webxr_mock_device", webxr_mock_device::ROWS),
     ("media_request", media_request::ROWS),
     ("media_process", media_process::ROWS),
+    ("compiler_request", compiler_request::ROWS),
     ("webgpu", webgpu::ROWS),
     ("bluetooth", bluetooth::ROWS),
     ("devtools", devtools::ROWS),

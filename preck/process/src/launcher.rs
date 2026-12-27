@@ -165,6 +165,22 @@ impl Launcher {
                 "a media process is not started without its lockdown; nothing was started",
             ));
         }
+        // The same holds for the compiler (issue #1990): without its lockdown nothing holds
+        // its limits.
+        if kind == ChildKind::Compiler && !(has_media || cfg!(windows)) {
+            return Err(StartError::new(
+                kind,
+                io::ErrorKind::Unsupported,
+                "this system has no compiler process yet; nothing was started",
+            ));
+        }
+        if kind == ChildKind::Compiler && confinement == Confinement::Open {
+            return Err(StartError::new(
+                kind,
+                io::ErrorKind::InvalidInput,
+                "a compiler process is not started without its lockdown; nothing was started",
+            ));
+        }
         let lockdown = match (confinement, &self.lockdown) {
             (Confinement::Open, _) => None,
             (Confinement::LockedDown, Some(lockdown)) => Some(lockdown),

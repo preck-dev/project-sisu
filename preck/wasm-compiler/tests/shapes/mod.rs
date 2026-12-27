@@ -7,9 +7,10 @@
 //! The shapes of module that are slow to compile, or take much memory
 //! (`docs/design/boa-swap/milestone-8.md`, section 7).
 
-use js::wasm;
+use super::builder::{Builder, I32, number};
 
-use super::{Builder, I32, number};
+/// The largest module that the browser has compiled: `js::MODULE_BYTES`.
+const MODULE_BYTES: usize = 16 * 1024 * 1024;
 
 /// `local.get index` or `local.set index`, for an index of any size.
 fn local(opcode: u8, index: usize) -> Vec<u8> {
@@ -180,6 +181,7 @@ const GLOBALS: u8 = 6;
 const ELEMENTS: u8 = 9;
 const CODE: u8 = 10;
 const DATA: u8 = 11;
+const TAGS: u8 = 13;
 
 /// A function type that takes and gives half of `values` each. The first parameters are `i64`
 /// by the bits of `variant`, so that two variants are two types.
@@ -249,7 +251,7 @@ fn unexported(count: usize, locals: usize, body: &[u8]) -> Vec<u8> {
 /// bytes: each is small, all together are not.
 fn small_tables() -> Vec<u8> {
     let body = branch_table(34, 34);
-    unexported(wasm::MODULE_BYTES / (body.len() + 64), 34, &body)
+    unexported(MODULE_BYTES / (body.len() + 64), 34, &body)
 }
 
 /// `global.get 0, end`: an offset that only the instance knows.
@@ -323,8 +325,9 @@ fn data_segments(count: usize, offset: &[u8]) -> Vec<u8> {
 fn memory_images(count: usize) -> Vec<u8> {
     let data: Vec<_> = (0..count)
         .flat_map(|memory| {
-            // `i32.const 0` and `i32.const 16_777_215`, each with `end` and one byte.
-            let offsets: [&[u8]; 2] = [&[0x41, 0x00], &[0x41, 0xff, 0xff, 0xff, 0x07]];
+            // `i32.const 0` and `i32.const 16_777_214`: a byte less than 16 MiB, so that
+            // each memory is made into an image.
+            let offsets: [&[u8]; 2] = [&[0x41, 0x00], &[0x41, 0xfe, 0xff, 0xff, 0x07]];
             offsets.map(|offset| {
                 [
                     vec![0x02],
@@ -340,6 +343,56 @@ fn memory_images(count: usize) -> Vec<u8> {
         (MEMORIES, vector(&vec![vec![0x00, 0x80, 0x02]; count])),
         (DATA, vector(&data)),
     ])
+}
+
+/// `i32.const value, end`.
+fn at(value: usize) -> Vec<u8> {
+    let mut code = vec![0x41];
+    let mut rest = value;
+    // Signed: the last byte's bit of the sign stays clear.
+    while rest >= 0x40 {
+        code.push(rest as u8 | 0x80);
+        rest >>= 7;
+    }
+    code.extend([rest as u8, END]);
+    code
+}
+
+/// A data segment of `bytes` in `memory` at `offset`.
+fn segment(memory: usize, offset: usize, bytes: &[u8]) -> Vec<u8> {
+    [
+        vec![0x02],
+        number(memory),
+        at(offset),
+        number(bytes.len()),
+        bytes.to_vec(),
+    ]
+    .concat()
+}
+
+/// A memory of 16 MiB with `count` segments of one byte, spread from its first byte to its
+/// last: no image, and each segment is copied by the function that starts an instance.
+fn spread_segments(count: usize) -> Vec<u8> {
+    let data: Vec<_> = (0..count)
+        .map(|place| segment(0, place * ((16 << 20) - 1) / (count - 1), &[7]))
+        .collect();
+    module(&[
+        (MEMORIES, vector(&[vec![0x00, 0x80, 0x02]])),
+        (DATA, vector(&data)),
+    ])
+}
+
+/// A memory whose image is more than 16 MiB and mostly data, beside `sparse` memories with a
+/// byte at each end of 16 MiB: Wasmtime makes all the images.
+fn image_beside_sparse(sparse: usize) -> Vec<u8> {
+    let mut data = vec![segment(0, 0, &vec![7; 9 << 20]), segment(0, 17 << 20, &[7])];
+    for memory in 1..=sparse {
+        data.push(segment(memory, 0, &[7]));
+        data.push(segment(memory, (16 << 20) - 2, &[7]));
+    }
+    let mut memories = vec![vec![0x00, 0x80, 0x04]];
+    memories.extend(vec![vec![0x00, 0x80, 0x02]; sparse]);
+    module(&[(MEMORIES, vector(&memories)), (DATA, vector(&data))])
 }
 
 /// A global whose initial value is a sum of `terms` of another global.
@@ -364,6 +417,154 @@ const BLOCK_OF_TYPE: [u8; 3] = [0x02, 0x00, END];
 const LOOP_OF_TYPE: [u8; 3] = [0x03, 0x00, END];
 /// `i32.eqz`.
 const EQZ: [u8; 1] = [0x45];
+/// A module of one function of an `externref`, with `body` as its locals and instructions,
+/// and with `elements` as its element segments.
+fn of_externref(body: Vec<u8>, elements: &[Vec<u8>]) -> Vec<u8> {
+    let kind = vec![0x60, 1, 0x6f, 0];
+    let mut sections = vec![(TYPES, vector(&[kind])), (FUNCTIONS, vector(&[vec![0x00]]))];
+    if !elements.is_empty() {
+        sections.push((ELEMENTS, vector(elements)));
+    }
+    sections.push((CODE, vector(&[[number(body.len()), body].concat()])));
+    module(&sections)
+}
+
+/// `local.get 0`, `call 0`: the function calls itself.
+const CALL_WITH_REFERENCE: [u8; 4] = [0x20, 0x00, 0x10, 0x00];
+
+/// `count` references alive across `calls` calls.
+fn references(count: usize, calls: usize) -> Vec<u8> {
+    let body = [
+        // One run of locals of `externref`.
+        [vec![0x01], number(count), vec![0x6f]].concat(),
+        (1..=count)
+            .flat_map(|index| [local(GET, 0), local(SET, index)].concat())
+            .collect(),
+        CALL_WITH_REFERENCE.repeat(calls),
+        (1..=count)
+            .flat_map(|index| [local(GET, index), vec![DROP]].concat())
+            .collect(),
+        vec![END],
+    ]
+    .concat();
+    of_externref(body, &[])
+}
+
+/// `count` results of calls stay on the operand stack, each under an `i32`, across `calls`
+/// more calls that take and give that number. All of them are results of the function.
+fn references_under_a_number(count: usize, calls: usize) -> Vec<u8> {
+    let results = [vec![0x6f; count], vec![I32]].concat();
+    let types = [
+        [vec![0x60, 1, I32], number(results.len()), results].concat(),
+        // `g`: a number to a reference and a number.
+        vec![0x60, 1, I32, 2, 0x6f, I32],
+        // `h`: a number to a number.
+        vec![0x60, 1, I32, 1, I32],
+    ];
+    let body = [
+        vec![0x00],
+        local(GET, 0),
+        [0x10, 0x01].repeat(count),
+        [0x10, 0x02].repeat(calls),
+        vec![END],
+    ]
+    .concat();
+    let functions = [
+        [number(body.len()), body].concat(),
+        // `ref.null extern`, `local.get 0`.
+        code(&[0xd0, 0x6f, 0x20, 0x00]),
+        code(&[0x20, 0x00]),
+    ];
+    module(&[
+        (TYPES, vector(&types)),
+        (FUNCTIONS, vector(&[vec![0x00], vec![0x01], vec![0x02]])),
+        (CODE, vector(&functions)),
+    ])
+}
+
+/// `count` locals of `externref`, each declared in a run of its own and never written, are
+/// read only after `middle`: all of them are alive all through it.
+fn unwritten_across(count: usize, middle: Vec<u8>, elements: &[Vec<u8>]) -> Vec<u8> {
+    let body = [
+        number(count),
+        [0x01, 0x6f].repeat(count),
+        middle,
+        (1..=count)
+            .flat_map(|index| [local(GET, index), vec![DROP]].concat())
+            .collect(),
+        vec![END],
+    ]
+    .concat();
+    of_externref(body, elements)
+}
+
+/// `count` references alive across `drops` of `elem.drop` of a passive segment.
+fn references_at_elem_drop(count: usize, drops: usize) -> Vec<u8> {
+    let passive = vec![0x01, 0x00, 0x00];
+    unwritten_across(count, [0xfc, 0x0d, 0x00].repeat(drops), &[passive])
+}
+
+/// `count` references alive across `times` of `ref.func 0`, which a declared segment allows.
+fn references_at_ref_func(count: usize, times: usize) -> Vec<u8> {
+    let declared = vec![0x03, 0x00, 0x01, 0x00];
+    unwritten_across(count, [0xd2, 0x00, DROP].repeat(times), &[declared])
+}
+
+/// A module of one tag of 1,000 values of the type `value` and one function, with the types
+/// `() -> ()` for the function and `() -> 1,000 values` for a block that catches.
+fn with_tag(value: u8, function: Vec<u8>) -> Vec<u8> {
+    let types = [
+        vec![0x60, 0, 0],
+        [vec![0x60], number(1_000), vec![value; 1_000], vec![0]].concat(),
+        [vec![0x60, 0], number(1_000), vec![value; 1_000]].concat(),
+    ];
+    module(&[
+        (TYPES, vector(&types)),
+        (FUNCTIONS, vector(&[vec![0x00]])),
+        (TAGS, vector(&[vec![0x00, 0x01]])),
+        (CODE, vector(&[[number(function.len()), function].concat()])),
+    ])
+}
+
+/// `tables` of `try_table` around a call, each with `clauses` of `catch` of a tag of 1,000
+/// values: every clause reads every value of the exception.
+fn catches(value: u8, tables: usize, clauses: usize) -> Vec<u8> {
+    // `try_table`, its `catch 0 0`, `call 0`, `end`.
+    let table = [
+        vec![0x1f, 0x40],
+        number(clauses),
+        [0x00, 0x00, 0x00].repeat(clauses),
+        vec![0x10, 0x00, END],
+    ]
+    .concat();
+    let body = [
+        // No locals, `block` of the type 2.
+        vec![0x00, 0x02, 0x02],
+        table.repeat(tables),
+        // `unreachable`, `end` of the block.
+        vec![0x00, END],
+        vec![DROP; 1_000],
+        vec![END],
+    ]
+    .concat();
+    with_tag(value, body)
+}
+
+/// `count` of `throw` of a tag of 1,000 `externref`, each in a block that may be left.
+fn throws(count: usize) -> Vec<u8> {
+    let throw = [
+        BLOCK.to_vec(),
+        // `i32.const 0`, `br_if 0`.
+        vec![0x41, 0x00, 0x0d, 0x00],
+        // `ref.null extern`.
+        [0xd0, 0x6f].repeat(1_000),
+        // `throw 0`, `end`.
+        vec![0x08, 0x00, END],
+    ]
+    .concat();
+    with_tag(0x6f, [vec![0x00], throw.repeat(count), vec![END]].concat())
+}
+
 /// `i32.load`.
 const LOAD: [u8; 3] = [0x28, 0x02, 0x00];
 /// `f64.convert_i32_s`, `i32.trunc_f64_s`.
@@ -371,86 +572,75 @@ const CONVERT: [u8; 2] = [0xb7, 0xaa];
 /// `local.get 0` three times, `memory.copy` of memory 0.
 const COPY: [u8; 10] = [0x20, 0x00, 0x20, 0x00, 0x20, 0x00, 0xfc, 0x0a, 0x00, 0x00];
 
-/// What compiling makes of a shape.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Expected {
-    /// Compiled, within the time of an ordinary module.
-    Quick,
-    /// Compiled, near the most that is accepted.
-    AtTheLimit,
-    /// A `RangeError`, before it is compiled.
-    Refused,
-}
-
-pub use Expected::{AtTheLimit, Quick, Refused};
-
-/// The shapes, and what becomes of each.
-pub const SHAPES: [(&str, Expected); 56] = [
-    ("12 functions of 267 calls of 1,000 values", AtTheLimit),
-    ("24 functions of 267 calls of 1,000 values", Refused),
-    (
-        "20,000 exported functions of one call of 100 values",
-        AtTheLimit,
-    ),
-    (
-        "48,000 exported functions of one call of 100 values",
-        Refused,
-    ),
-    ("one long body", Quick),
-    ("49,999 locals live at once", Quick),
-    ("100,000 nested blocks", Quick),
-    ("many functions", Quick),
-    ("a br_table of 700 targets across 700 locals", AtTheLimit),
-    ("a br_table of 4,000 targets across 250 locals", AtTheLimit),
-    ("8,000 nested loops across 250 locals", AtTheLimit),
-    ("four functions near the limit", AtTheLimit),
-    ("a br_table of 50,000 targets", Refused),
-    ("a br_table across 10,000 live locals", Refused),
-    ("many br_tables of 50,000 targets", Refused),
-    ("a br_table of 1,000 targets across 1,000 locals", Refused),
-    ("4,000 nested loops across 1,000 locals", Refused),
-    ("a br_table of 50,000 targets in a later function", Refused),
-    ("six functions near the limit", Refused),
-    ("200 calls of 1,000 values", AtTheLimit),
-    ("3,000 calls of 1,000 values", Refused),
-    ("300 blocks of 1,000 values", AtTheLimit),
-    ("1,000 blocks of 1,000 values", Refused),
-    ("100 loops of 1,000 values", AtTheLimit),
-    ("300 loops of 1,000 values", Refused),
-    ("150,000 loads", AtTheLimit),
-    ("500,000 loads", Refused),
-    ("900,000 tests for zero", AtTheLimit),
-    ("7,000,000 tests for zero", Refused),
-    ("40,000 conversions", AtTheLimit),
-    ("3,500,000 conversions", Refused),
-    ("3,000 copies of memory", AtTheLimit),
-    ("500 functions of 50,000 locals", AtTheLimit),
-    ("10,000 functions of 50,000 locals", Refused),
-    ("50,001 empty functions", Refused),
-    ("small br_tables up to the cap", Refused),
-    ("140 ifs of 1,000 values", AtTheLimit),
-    ("200 indirect calls of 1,000 values", AtTheLimit),
-    ("600 types of 2,000 values", AtTheLimit),
-    ("700 types of 2,000 values", Refused),
-    ("600 named functions of 2,000 values", AtTheLimit),
-    ("700 named functions of 2,000 values", Refused),
-    ("40,000 exported functions", AtTheLimit),
-    ("50,000 elements at an offset from a global", AtTheLimit),
-    ("55,000 elements at an offset from a global", Refused),
-    ("200,000 elements at a constant offset", Quick),
-    ("100,000 passive elements", AtTheLimit),
-    ("110,000 passive elements", Refused),
-    (
-        "14,000 data segments at an offset from a global",
-        AtTheLimit,
-    ),
-    ("16,000 data segments at an offset from a global", Refused),
-    ("99,000 data segments at a constant offset", Quick),
-    ("images of 7 memories of 16 MiB", AtTheLimit),
-    ("images of 9 memories of 16 MiB", Refused),
-    ("16 tables of a million elements", AtTheLimit),
-    ("100 tables of a million elements", Refused),
-    ("a constant expression of 700,000 terms", Refused),
+/// The names of the shapes.
+pub const SHAPES: [&str; 67] = [
+    "12 functions of 267 calls of 1,000 values",
+    "24 functions of 267 calls of 1,000 values",
+    "20,000 exported functions of one call of 100 values",
+    "48,000 exported functions of one call of 100 values",
+    "one long body",
+    "49,999 locals live at once",
+    "100,000 nested blocks",
+    "many functions",
+    "a br_table of 700 targets across 700 locals",
+    "a br_table of 4,000 targets across 250 locals",
+    "8,000 nested loops across 250 locals",
+    "four functions near the limit",
+    "a br_table of 50,000 targets",
+    "a br_table across 10,000 live locals",
+    "many br_tables of 50,000 targets",
+    "a br_table of 1,000 targets across 1,000 locals",
+    "4,000 nested loops across 1,000 locals",
+    "a br_table of 50,000 targets in a later function",
+    "six functions near the limit",
+    "200 calls of 1,000 values",
+    "3,000 calls of 1,000 values",
+    "300 blocks of 1,000 values",
+    "1,000 blocks of 1,000 values",
+    "100 loops of 1,000 values",
+    "300 loops of 1,000 values",
+    "150,000 loads",
+    "500,000 loads",
+    "900,000 tests for zero",
+    "7,000,000 tests for zero",
+    "40,000 conversions",
+    "3,500,000 conversions",
+    "3,000 copies of memory",
+    "500 functions of 50,000 locals",
+    "10,000 functions of 50,000 locals",
+    "50,001 empty functions",
+    "small br_tables up to the cap",
+    "140 ifs of 1,000 values",
+    "200 indirect calls of 1,000 values",
+    "600 types of 2,000 values",
+    "700 types of 2,000 values",
+    "600 named functions of 2,000 values",
+    "700 named functions of 2,000 values",
+    "40,000 exported functions",
+    "50,000 elements at an offset from a global",
+    "55,000 elements at an offset from a global",
+    "200,000 elements at a constant offset",
+    "100,000 passive elements",
+    "110,000 passive elements",
+    "14,000 data segments at an offset from a global",
+    "16,000 data segments at an offset from a global",
+    "99,000 data segments at a constant offset",
+    "images of 7 memories of 16 MiB",
+    "images of 9 memories of 16 MiB",
+    "16 tables of a million elements",
+    "100 tables of a million elements",
+    "a constant expression of 700,000 terms",
+    "99,000 data segments spread over 16 MiB",
+    "a large image beside 50 sparse memories",
+    "10,000 externrefs alive across 20,000 calls",
+    "999 externrefs under a number across 60,000 calls",
+    "1,000 externrefs never written across 12,500 calls",
+    "1,000 externrefs alive at 40,000 of elem.drop",
+    "1,000 externrefs alive at 27,000 of ref.func",
+    "2,000 catches of 1,000 externrefs in one try_table",
+    "2,000 try_tables that catch 1,000 externrefs",
+    "2,000 catches of 1,000 v128 in one try_table",
+    "1,000 throws of 1,000 externrefs",
 ];
 
 /// The module of this name. The limit of the JavaScript interface on one body is 7,654,321
@@ -474,7 +664,7 @@ pub fn shape(what: &str) -> Vec<u8> {
         "many br_tables of 50,000 targets" => {
             let body = branch_table(50_000, 100);
             // Under the cap with what a function takes besides its body.
-            many(wasm::MODULE_BYTES / (body.len() + 64), 100, &body)
+            many(MODULE_BYTES / (body.len() + 64), 100, &body)
         },
         "a br_table of 1,000 targets across 1,000 locals" => {
             one(1_000, &branch_table(1_000, 1_000))
@@ -522,6 +712,21 @@ pub fn shape(what: &str) -> Vec<u8> {
         "16 tables of a million elements" => table_images(16),
         "100 tables of a million elements" => table_images(100),
         "a constant expression of 700,000 terms" => long_expression(700_000),
+        "99,000 data segments spread over 16 MiB" => spread_segments(99_000),
+        "a large image beside 50 sparse memories" => image_beside_sparse(50),
+        "10,000 externrefs alive across 20,000 calls" => references(10_000, 20_000),
+        "999 externrefs under a number across 60,000 calls" => {
+            references_under_a_number(999, 60_000)
+        },
+        "1,000 externrefs never written across 12,500 calls" => {
+            unwritten_across(1_000, CALL_WITH_REFERENCE.repeat(12_500), &[])
+        },
+        "1,000 externrefs alive at 40,000 of elem.drop" => references_at_elem_drop(1_000, 40_000),
+        "1,000 externrefs alive at 27,000 of ref.func" => references_at_ref_func(1_000, 27_000),
+        "2,000 catches of 1,000 externrefs in one try_table" => catches(0x6f, 1, 2_000),
+        "2,000 try_tables that catch 1,000 externrefs" => catches(0x6f, 2_000, 1),
+        "2,000 catches of 1,000 v128 in one try_table" => catches(0x7b, 1, 2_000),
+        "1,000 throws of 1,000 externrefs" => throws(1_000),
         _ => panic!("no module {what}"),
     }
 }
