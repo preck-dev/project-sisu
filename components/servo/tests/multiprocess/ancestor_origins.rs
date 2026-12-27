@@ -96,9 +96,9 @@ fn test_ancestor_origins_of_documents_without_a_body(multiprocess: bool) {
                  frame.src = '{path}'; \
                  document.body.append(frame); \
              }} \
-             const there = frame.contentWindow.location; \
+             {{ const there = frame.contentWindow.location; \
              there.pathname == '{path}' \
-                 ? String(Array.from(there.ancestorOrigins) == location.origin) : ''"
+                 ? String(Array.from(there.ancestorOrigins) == location.origin) : '' }}"
         );
         assert_eq!(answer(&servo_test, &webview, &script), "true", "{path}");
     }
