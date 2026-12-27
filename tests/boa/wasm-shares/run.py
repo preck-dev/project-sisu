@@ -13,6 +13,10 @@ A window that the person opened has a share of the compilers. A window that its 
 share of its own, also over two steps, with `noopener`, and when the first opener has been closed. The first process
 says in its log which share each compile is in. Then a page opens windows that compile without end, and the person's
 other tab still gets its module.
+
+Last, a frame of another site in a page starts that site's shared worker, so the worker's manager begins in that page's
+share; so does a window that the page opens on the site. When the person's own tab of the site connects, what the worker
+compiles is in that tab's share.
 """
 
 import http.server
@@ -59,6 +63,16 @@ const failed = error => {{ document.title = "FAIL " + error; }};
 """.encode()
 
 
+# Says that it runs to each page that connects, and compiles when asked to.
+WORKER = b"""onconnect = event => {
+    const port = event.ports[0];
+    port.onmessage = () => WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))
+        .then(() => port.postMessage("PASS"), error => port.postMessage("FAIL " + error));
+    port.postMessage("runs");
+};
+"""
+
+
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         port = self.server.server_address[1]
@@ -80,6 +94,26 @@ class Page(http.server.BaseHTTPRequestHandler):
             "/person": """WebAssembly.compile(small).then(() => { document.title = "PASS"; }, failed);""",
             "/opens-busy": f"""window.open("{second}/busy");
                 window.open("{third}/busy", "_blank", "noopener");""",
+            # The first site's page, with a frame of the second, and a window on the second.
+            "/frames-worker": f"""addEventListener("load", () => {{
+                const frame = document.createElement("iframe");
+                frame.src = "{second}/starts-worker";
+                document.body.append(frame);
+                addEventListener("message", () => {{
+                    window.open("{second}/popup-of-site");
+                    window.open("{third}/busy", "_blank", "noopener");
+                }}, {{ once: true }});
+            }});""",
+            "/starts-worker": """const worker = new SharedWorker("/worker.js");
+                worker.port.onmessage = () => parent.postMessage("started", "*");""",
+            "/popup-of-site": """const worker = new SharedWorker("/worker.js");
+                worker.port.onmessage = () => navigator.sendBeacon("/busy");""",
+            # The person's own tab of the second site: compiles itself, then has the worker compile.
+            "/uses-worker": """WebAssembly.compile(small).then(() => {
+                const worker = new SharedWorker("/worker.js");
+                worker.port.onmessage = event => { if (event.data !== "runs") document.title = event.data; };
+                worker.port.postMessage("compile");
+            }, failed);""",
             "/busy": wasm_compile.SHAPES
             + """const slow = table(400);
             setTimeout(() => {
@@ -89,8 +123,11 @@ class Page(http.server.BaseHTTPRequestHandler):
             }, 100);""",
         }
         body = page(pages[self.path]) if self.path in pages else b""
+        content_type = "text/html"
+        if self.path == "/worker.js":
+            body, content_type = WORKER, "text/javascript"
         self.send_response(200)
-        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -175,6 +212,39 @@ def check(driver: str, port: int, log: pathlib.Path) -> str:
     show("/person")
     if (title := wasm_compile.title_of(base)) != "PASS":
         return f"beside windows that compile without end, the person's tab says {title!r}"
+    return check_worker(base, port, log, person)
+
+
+def check_worker(base: str, port: int, log: pathlib.Path, person: str) -> str:
+    """A worker that a frame of another site started moves to the share of its own site's tab."""
+    call = wasm_compile.call
+
+    def new_tab() -> None:
+        handle = call(f"{base}/window/new", "POST", {"type": "tab"})["handle"]
+        call(f"{base}/window", "POST", {"handle": handle})
+
+    new_tab()
+    starter = dict(asked(log, 1))
+    call(f"{base}/url", "POST", {"url": f"http://{HOSTS[0]}:{port}/frames-worker"})
+    # The window on the worker's site has connected, and the window that compiles without end runs. One only: two
+    # windows of one site can have one script thread, and the first would hold the second.
+    for _ in range(2):
+        if not BUSY.acquire(timeout=TIMEOUT):
+            return "the frame's worker or the opened windows did not start"
+    before = dict(ASKED.findall(log.read_text(errors="replace")))
+    busy_shares = {share for process, share in before.items() if process not in starter}
+    new_tab()
+    call(f"{base}/url", "POST", {"url": f"http://{HOSTS[1]}:{port}/uses-worker"})
+    # The tab's page and the worker's manager are the two that had asked for nothing before.
+    deadline = time.monotonic() + TIMEOUT
+    while len(new := {p: s for p, s in ASKED.findall(log.read_text(errors="replace")) if p not in before}) < 2:
+        if time.monotonic() > deadline:
+            return f"the tab's page and its worker did not both compile: {new}"
+        time.sleep(0.1)
+    if len(set(new.values())) != 1 or set(new.values()) & busy_shares:
+        return f"the worker is not in the share of its own site's tab: {new}, the starter's {busy_shares}"
+    if (title := wasm_compile.title_of(base)) != "PASS":
+        return f"the worker of the site's own tab says {title!r}"
     return ""
 
 

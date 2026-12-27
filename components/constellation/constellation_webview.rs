@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use embedder_traits::user_contents::UserContentManagerId;
@@ -47,6 +48,9 @@ pub(crate) struct ConstellationWebView {
     /// Whose turn the WebAssembly compiles of its pages are (issue #2070): its own for a
     /// window that the person opened, and its opener's for one that a page opened.
     pub compile_share: u64,
+
+    /// A page opened this window: its compile share is its opener's.
+    pub opened_by_page: bool,
 
     /// The last load status sent to the embedder. This is initialized to `LoadStatus::Started` to
     /// match the embedder.
@@ -184,6 +188,44 @@ pub(crate) struct LostPage {
     pub history_state: Option<(HistoryStateId, ImmutableOrigin)>,
 }
 
+/// Whose tab a worker manager's compiles count for, from weakest to strongest.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub(crate) enum ManagerClaim {
+    /// The tab that the manager was started for, whatever its site.
+    Starter,
+    /// A tab of the manager's own site that a page opened.
+    OpenedTabOfItsSite,
+    /// A tab of the manager's own site that the person opened.
+    PersonsTabOfItsSite,
+}
+
+/// Whose turn the WebAssembly compiles of a shared or service worker manager are (issue #2070).
+/// The manager serves every tab of its origin, and the page of another site that started it must
+/// not hold up the compiles of its own site's tab, so it moves to the share of such a tab.
+pub(crate) struct ManagerShare {
+    /// Read by the manager's gate at each compile.
+    pub share: Arc<AtomicU64>,
+    claim: ManagerClaim,
+}
+
+impl ManagerShare {
+    pub(crate) fn new(starter: u64) -> Self {
+        Self {
+            share: Arc::new(AtomicU64::new(starter)),
+            claim: ManagerClaim::Starter,
+        }
+    }
+
+    /// Only a stronger claim moves the share: a window that another page opened on the site cannot
+    /// take it from the person's tab.
+    pub(crate) fn claim(&mut self, claim: ManagerClaim, share: u64) {
+        if claim > self.claim {
+            self.claim = claim;
+            self.share.store(share, Ordering::Relaxed);
+        }
+    }
+}
+
 impl ConstellationWebView {
     pub(crate) fn new(
         webview_id: WebViewId,
@@ -196,6 +238,7 @@ impl ConstellationWebView {
             webview_id,
             is_private,
             compile_share: NEXT_COMPILE_SHARE.fetch_add(1, Ordering::Relaxed),
+            opened_by_page: false,
             load_status: LoadStatus::Started,
             user_content_manager_id,
             active_top_level_pipeline_id: None,

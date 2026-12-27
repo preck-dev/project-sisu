@@ -136,7 +136,7 @@ use log::{debug, error, info, trace, warn};
 use media::WindowGLContext;
 use net::image_cache::ImageCacheFactoryImpl;
 use net_traits::blob_url_store::BlobUrlTransferGuard;
-use net_traits::pub_domains::registered_domain_name;
+use net_traits::pub_domains::{is_same_site, registered_domain_name};
 use net_traits::request::{Referrer, UpgradeInsecureNavigations};
 use net_traits::response::PendingRedirect;
 use net_traits::{
@@ -213,7 +213,7 @@ use crate::browsingcontext::{
     BrowsingContext, FullyActiveBrowsingContextsIterator, NewBrowsingContextInfo,
 };
 use crate::constellation_webview::{
-    ConstellationWebView, LostPage, OngoingHistoryTraversalRequest,
+    ConstellationWebView, LostPage, ManagerClaim, ManagerShare, OngoingHistoryTraversalRequest,
 };
 use crate::crash::{crash_load_data, load_from_history, restored_after_crash};
 use crate::event_loop::{EventLoop, place_page};
@@ -394,6 +394,12 @@ struct SharedWorkerChannels {
     /// Its channel to the developer tools, made when the first worker that has one connects.
     #[cfg(feature = "devtools")]
     to_devtools: OnceCell<Option<GenericCallback<ScriptToDevtoolsControlMsg>>>,
+}
+
+/// What the constellation keeps of a service worker manager that it sends to.
+struct ServiceWorkerManagerHandle {
+    sender: GenericSender<ServiceWorkerMsg>,
+    compile_share: ManagerShare,
 }
 
 /// Whether a browsing context shows the document of this pipeline.
@@ -609,7 +615,7 @@ pub struct Constellation<STF, SWF> {
     pub(crate) bluetooth_ipc_sender: GenericSender<BluetoothRequest>,
 
     /// A map of origin to sender to a Service worker manager.
-    sw_managers: HashMap<ServiceWorkerManagerKey, GenericSender<ServiceWorkerMsg>>,
+    sw_managers: HashMap<ServiceWorkerManagerKey, ServiceWorkerManagerHandle>,
 
     /// <https://html.spec.whatwg.org/multipage/#shared-worker-manager>
     shared_worker_managers: HashMap<(ImmutableOrigin, bool), SharedWorkerManagerHandle>,
@@ -1354,6 +1360,34 @@ where
             .map_or(0, |webview| webview.compile_share)
     }
 
+    /// What `pipeline_id`, a page that uses the worker manager of `origin`, claims of that
+    /// manager's compiles: nothing unless its tab's own page is of the manager's site.
+    fn manager_claim_of(
+        &self,
+        pipeline_id: PipelineId,
+        origin: &ImmutableOrigin,
+    ) -> Option<(ManagerClaim, u64)> {
+        let pipeline = self.pipelines.get(&pipeline_id)?;
+        let webview = self.webviews.get(&pipeline.webview_id)?;
+        let top_level = BrowsingContextId::from(pipeline.webview_id);
+        let tab_page = if pipeline.browsing_context_id == top_level {
+            pipeline
+        } else {
+            self.ancestor_pipelines_of_browsing_context_iter(pipeline.browsing_context_id)
+                .last()
+                .filter(|ancestor| ancestor.browsing_context_id == top_level)?
+        };
+        if !is_same_site(&tab_page.origin(), origin) {
+            return None;
+        }
+        let claim = if webview.opened_by_page {
+            ManagerClaim::OpenedTabOfItsSite
+        } else {
+            ManagerClaim::PersonsTabOfItsSite
+        };
+        Some((claim, webview.compile_share))
+    }
+
     /// Helper function for creating a pipeline
     #[expect(clippy::too_many_arguments)]
     fn new_pipeline(
@@ -2030,8 +2064,9 @@ where
                 // Lastly we also send a message to each service worker manager for the origin. All globalscopes
                 // will receive the message to search for the corresponding registration id.
                 if let Some(manager) = self.sw_managers.get(&(origin, is_private)) &&
-                    let Err(error) =
-                        manager.send(ServiceWorkerMsg::ServiceWorkerUpdateFound(registration_id))
+                    let Err(error) = manager
+                        .sender
+                        .send(ServiceWorkerMsg::ServiceWorkerUpdateFound(registration_id))
                 {
                     error!(
                         "Failed to send ServiceWorkerUpdateFound to ServiceWorker manager: {error}"
@@ -2914,7 +2949,9 @@ where
                 };
                 let key = (scope_url.origin(), pipeline.event_loop.is_private());
                 if let Some(mgr) = self.sw_managers.get(&key) {
-                    let _ = mgr.send(ServiceWorkerMsg::ForwardDOMMessage(msg_vec, scope_url));
+                    let _ = mgr
+                        .sender
+                        .send(ServiceWorkerMsg::ForwardDOMMessage(msg_vec, scope_url));
                 } else {
                     warn!("Unable to forward DOMMessage for postMessage call");
                 }
@@ -3188,6 +3225,7 @@ where
         }
         let is_private = pipeline.event_loop.is_private();
         let key = (origin.clone(), is_private);
+        let claim = self.manager_claim_of(pipeline_id, &origin);
         request.creation.browsing_context_id = pipeline.browsing_context_id;
         let (resource_threads, storage_threads) =
             self.shared_worker_threads(&key, &origin, is_private);
@@ -3232,13 +3270,14 @@ where
         request.creation.webview_id = webview_id;
         if !self.shared_worker_managers.contains_key(&key) {
             let manager_id = ScriptEventLoopId::new();
+            let compile_share = ManagerShare::new(self.compile_share_of(webview_id));
             let (sender, host) = match SharedWorkerUnprivilegedContent::spawn(
                 self,
                 origin,
                 resource_threads,
                 manager_id,
                 self.shared_worker_exit_sender.clone(),
-                self.compile_share_of(webview_id),
+                compile_share.share.clone(),
                 |senders| self.admit_shared_worker_manager(&key, senders),
             ) {
                 Ok(manager) => manager,
@@ -3265,6 +3304,7 @@ where
                     sender,
                     owners: HashSet::new(),
                     stays: false,
+                    compile_share,
                 },
             );
         }
@@ -3272,6 +3312,11 @@ where
             .shared_worker_managers
             .get_mut(&key)
             .expect("The manager was there or has just been made");
+        // Before the manager is told of the connection, so that what the worker compiles for this
+        // page is in the right share.
+        if let Some((claim, share)) = claim {
+            manager.compile_share.claim(claim, share);
+        }
         manager.owners.insert(pipeline_id);
         manager.stays |= request.creation.options.extended_lifetime;
         let manager = &manager.sender;
@@ -4339,6 +4384,7 @@ where
             return;
         };
         if manager
+            .sender
             .send(ServiceWorkerMsg::FinishInstall(worker_id))
             .is_err()
         {
@@ -4369,15 +4415,16 @@ where
             );
         };
 
-        // A manager's compiles count for the tab that it is started for.
-        #[cfg(feature = "multiprocess")]
-        let compile_share = self
+        // A manager's compiles count for the tab that it is started for, until a tab of its own
+        // site uses it.
+        let claim = self.manager_claim_of(pipeline_id, &origin);
+        let starter_share = self
             .pipelines
             .get(&pipeline_id)
             .map_or(0, |pipeline| self.compile_share_of(pipeline.webview_id));
 
         // This match is equivalent to Entry.or_insert_with but allows for early return.
-        let sw_manager = match self.sw_managers.entry((origin.clone(), is_private)) {
+        let manager = match self.sw_managers.entry((origin.clone(), is_private)) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
                 let (own_sender, receiver) =
@@ -4457,6 +4504,7 @@ where
                     _ => sw_senders,
                 };
 
+                let compile_share = ManagerShare::new(starter_share);
                 #[cfg(feature = "multiprocess")]
                 if opts::get().multiprocess {
                     let (sender, receiver) = generic_channel::channel()
@@ -4467,7 +4515,11 @@ where
                     content.wasm_compiler =
                         self.wasm_compiler.clone().zip(manager_record.as_ref()).map(
                             |(target, record)| {
-                                preck_broker::admit_wasm_compiler(record, compile_share, target)
+                                preck_broker::admit_wasm_compiler(
+                                    record,
+                                    compile_share.share.clone(),
+                                    target,
+                                )
                             },
                         );
 
@@ -4494,10 +4546,19 @@ where
                     content.start::<SWF>(self.image_cache_factory.clone());
                 }
 
-                entry.insert(own_sender)
+                entry.insert(ServiceWorkerManagerHandle {
+                    sender: own_sender,
+                    compile_share,
+                })
             },
         };
-        if let Err(err) = sw_manager.send(ServiceWorkerMsg::HandleAlgorithm(algorithm)) {
+        if let Some((claim, share)) = claim {
+            manager.compile_share.claim(claim, share);
+        }
+        if let Err(err) = manager
+            .sender
+            .send(ServiceWorkerMsg::HandleAlgorithm(algorithm))
+        {
             warn!("Failed to send algorithm to SW manager: {:?}", err);
         }
     }
@@ -4803,7 +4864,7 @@ where
 
         debug!("Exiting service worker manager thread.");
         for (_, mgr) in self.sw_managers.drain() {
-            if let Err(e) = mgr.send(ServiceWorkerMsg::Exit) {
+            if let Err(e) = mgr.sender.send(ServiceWorkerMsg::Exit) {
                 warn!("Exit service worker manager failed ({})", e);
             }
         }
@@ -5992,7 +6053,7 @@ where
             });
         self.forget_shared_worker_channels();
         self.sw_managers.retain(|(_, is_private), manager| {
-            if *is_private && let Err(error) = manager.send(ServiceWorkerMsg::Exit) {
+            if *is_private && let Err(error) = manager.sender.send(ServiceWorkerMsg::Exit) {
                 warn!("Exit service worker manager failed ({error})");
             }
             !*is_private
@@ -7005,6 +7066,7 @@ where
 
         // Kept by the window: its opener may close, and it may open windows of its own.
         new_webview.compile_share = self.compile_share_of(opener_webview_id);
+        new_webview.opened_by_page = true;
 
         // Inherit the opener's theme, which is also what script does. This
         // ensures that the two states are in sync.
@@ -12192,8 +12254,9 @@ where
         }
 
         for service_worker_manager in self.sw_managers.values() {
-            if let Err(error) =
-                service_worker_manager.send(ServiceWorkerMsg::SetNetworkOnlineState(online))
+            if let Err(error) = service_worker_manager
+                .sender
+                .send(ServiceWorkerMsg::SetNetworkOnlineState(online))
             {
                 error!("Could not send network online state to service worker: {error}");
             }

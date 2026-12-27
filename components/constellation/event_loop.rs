@@ -420,7 +420,11 @@ impl EventLoop {
                 .clone()
                 .zip(process_record.as_ref())
                 .map(|(target, record)| {
-                    preck_broker::admit_wasm_compiler(record, compile_share, target)
+                    preck_broker::admit_wasm_compiler(
+                        record,
+                        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(compile_share)),
+                        target,
+                    )
                 }),
             // Only a process that a gate watches can be given a media process (check 19).
             media: constellation

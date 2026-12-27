@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::thread::JoinHandle;
 
 use crossbeam_channel::Sender;
@@ -27,6 +28,7 @@ use servo_url::ImmutableOrigin;
 
 use crate::Constellation;
 #[cfg(feature = "multiprocess")]
+use crate::constellation_webview::ManagerShare;
 use crate::sandboxing::{UnprivilegedContent, spawn_multiprocess};
 
 /// What the first process knows of the process of a worker manager, shared or service.
@@ -50,6 +52,8 @@ pub(crate) struct SharedWorkerManagerHandle {
     pub(crate) owners: HashSet<PipelineId>,
     /// A worker with `extendedLifetime` was asked for, which goes on without a page.
     pub(crate) stays: bool,
+    /// Whose turn its WebAssembly compiles are.
+    pub(crate) compile_share: ManagerShare,
 }
 
 struct ManagerExit {
@@ -84,8 +88,10 @@ impl SharedWorkerUnprivilegedContent {
         resource_threads: ResourceThreads,
         id: ScriptEventLoopId,
         exit_sender: Sender<ScriptEventLoopId>,
-        // Whose turn the manager's WebAssembly compiles are: the tab's that started it.
-        #[cfg_attr(not(feature = "multiprocess"), expect(unused_variables))] compile_share: u64,
+        // Whose turn the manager's WebAssembly compiles are, which the constellation may move.
+        #[cfg_attr(not(feature = "multiprocess"), expect(unused_variables))] compile_share: Arc<
+            AtomicU64,
+        >,
         admit: impl FnOnce(&mut SharedWorkerManagerSenders) -> Option<SharedWorkerRecord>,
     ) -> Result<
         (
