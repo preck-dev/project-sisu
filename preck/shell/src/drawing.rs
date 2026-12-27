@@ -260,7 +260,7 @@ pub unsafe fn choose(software: bool) {
     // With a real card on Windows, showing a picture that waits for the screen took two to
     // three of its pictures (issue #2152): no wait there, and the pictures are counted here.
     if cfg!(windows) {
-        iced_wgpu::without_waiting(crate::pace::hold_picture);
+        iced_wgpu::without_waiting(crate::pace::take_picture);
     }
 }
 

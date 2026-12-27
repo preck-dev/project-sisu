@@ -29,6 +29,6 @@ Iced asks for the new surface with the old one still there, so it is configured 
 
 ## Pictures that do not wait for the screen (issue #2152)
 
-`src/window/compositor.rs`, `without_waiting`: with `Fifo` and one picture in flight, showing a picture waited two to three pictures of the screen. The program that asks for it gets `Mailbox` where the surface has it, and says by the function that it hands in how often a picture may be shown, since nothing else holds it back then. `ICED_PRESENT_MODE` still says the mode.
+`src/window/compositor.rs`, `without_waiting`: with `Fifo` and one picture in flight, showing a picture waited two to three pictures of the screen. The program that asks for it gets `Mailbox` where the surface has it, and says by the function that it hands in whether a picture may be shown now, since nothing else holds it back then; one that may not is left out, and the program has the window draw again. `ICED_PRESENT_MODE` still says the mode.
 
 The commit that added the folder holds the crate unchanged; compare with it.

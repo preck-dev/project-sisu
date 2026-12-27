@@ -47,25 +47,66 @@ pub trait Screen: Send + Sync {
 /// The screen's rate as the clock last heard it, as the bits of an `f64`; 0 before that.
 static RATE: AtomicU64 = AtomicU64::new(0);
 
-/// Holds back a window's picture, so that no more are handed over than the screen shows, where
-/// showing one does not wait for the screen (issue #2152). `due` is the window's own.
-pub fn hold_picture(due: &mut Option<Instant>) {
-    // Before the clock has heard a rate, the usual screen's: too few pictures for a moment are
-    // better than more than the screen shows.
-    let rate = Some(f64::from_bits(RATE.load(Ordering::Relaxed))).filter(|rate| *rate >= 1.0);
-    std::thread::sleep(held_back(due, Instant::now(), rate.or(Some(60.0))));
+/// When the next picture of the window that drew last is due, for [`would_leave_out`].
+#[cfg(feature = "window")]
+static DUE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The longest that the window's thread rests over a picture that is left out.
+#[cfg(feature = "window")]
+const REST: Duration = Duration::from_millis(2);
+
+/// Whether a window's picture that is ready now is to be shown, where showing one does not wait
+/// for the screen (issue #2152): no more are handed over than the screen shows. One that is too
+/// early is left out, and the window is asked to draw again when it is due. Waiting here for that
+/// long would hold up the input and the pictures behind it. `due` is the window's own.
+#[cfg(feature = "window")]
+pub fn take_picture(due: &mut Option<Instant>, window: isize) -> bool {
+    let wait = held_back(due, Instant::now(), heard_rate());
+    if let Ok(mut last) = DUE.lock() {
+        *last = *due;
+    }
+    if wait.is_zero() {
+        return true;
+    }
+    // A moment's rest, so that a window that asks for picture after picture does not spin.
+    std::thread::sleep(wait.min(REST));
+    crate::screen::draw_again(window, wait);
+    false
 }
 
-/// How long a picture that is ready at `now` is held back on a screen of `rate` pictures a
-/// second. One may come a whole picture early, so that the engine's picture does not wait behind
-/// one that the window drew just before; over any longer time there is one a picture.
+/// Whether a picture that is drawn now will be left out, so that the report of `--check-smooth`
+/// does not count it.
+#[cfg(feature = "window")]
+pub(crate) fn would_leave_out() -> bool {
+    let Ok(mut due) = DUE.lock().map(|due| *due) else {
+        return false;
+    };
+    !held_back(&mut due, Instant::now(), heard_rate()).is_zero()
+}
+
+/// Before the clock has heard a rate, the usual screen's: too few pictures for a moment are
+/// better than more than the screen shows.
+#[cfg(feature = "window")]
+fn heard_rate() -> Option<f64> {
+    let rate = Some(f64::from_bits(RATE.load(Ordering::Relaxed))).filter(|rate| *rate >= 1.0);
+    rate.or(Some(60.0))
+}
+
+/// How long it is until a picture that is ready at `now` may be shown on a screen of `rate`
+/// pictures a second; nothing if it may be shown, and is then counted in `due`. One may come a
+/// whole picture early, so that the engine's picture does not wait behind one that the window
+/// drew just before; over any longer time there is one a picture.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn held_back(due: &mut Option<Instant>, now: Instant, rate: Option<f64>) -> Duration {
     // A little more often than the rate says: the system gives 59.94 as 59, and a picture that
     // is held back for longer than the screen takes would be late.
     let period = period(rate).mul_f64(0.98);
     let at = due.map_or(now, |due| due.max(now));
-    *due = Some(at + period);
-    at.saturating_duration_since(now).saturating_sub(period)
+    let wait = at.saturating_duration_since(now).saturating_sub(period);
+    if wait.is_zero() {
+        *due = Some(at + period);
+    }
+    wait
 }
 
 /// What the pictures are timed by, for the report of `--check-smooth`.
@@ -393,11 +434,12 @@ mod tests {
         let start = Instant::now();
         let mut due = None;
         let (mut now, mut shown) = (start, 0);
-        // A window that asks for its next picture at once, for a second.
+        // A window that asks for picture after picture, for a second.
         while now < start + Duration::from_secs(1) {
-            now += held_back(&mut due, now, Some(60.0));
+            if held_back(&mut due, now, Some(60.0)).is_zero() {
+                shown += 1;
+            }
             now += Duration::from_millis(1);
-            shown += 1;
         }
         assert!((60..=64).contains(&shown), "{shown}");
     }
@@ -415,7 +457,10 @@ mod tests {
         let now = start + Duration::from_secs(20);
         assert_eq!(held_back(&mut due, now, Some(60.0)), Duration::ZERO);
         assert_eq!(held_back(&mut due, now, Some(60.0)), Duration::ZERO);
-        assert!(held_back(&mut due, now, Some(60.0)) > Duration::from_millis(15));
+        let wait = held_back(&mut due, now, Some(60.0));
+        assert!(wait > Duration::from_millis(15), "{wait:?}");
+        // The one that was left out is not counted: it is shown when the window draws again.
+        assert_eq!(held_back(&mut due, now + wait, Some(60.0)), Duration::ZERO);
     }
 
     #[test]

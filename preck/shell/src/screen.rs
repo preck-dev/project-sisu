@@ -49,6 +49,57 @@ pub fn of(_window: &dyn Window) -> Option<Arc<dyn Screen>> {
     None
 }
 
+/// Has `window` draw again after `wait`; one that is already on its way is enough.
+#[cfg(windows)]
+pub fn draw_again(window: isize, wait: std::time::Duration) {
+    use std::sync::OnceLock;
+    use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+    use std::time::Instant;
+
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{RDW_INTERNALPAINT, RedrawWindow};
+
+    static WAKER: OnceLock<Sender<(isize, Instant)>> = OnceLock::new();
+    let waker = WAKER.get_or_init(|| {
+        let (sender, receiver) = channel::<(isize, Instant)>();
+        std::thread::spawn(move || {
+            let mut waiting: Vec<(isize, Instant)> = Vec::new();
+            loop {
+                let next = waiting.iter().map(|(_, at)| *at).min();
+                let got = match next {
+                    Some(at) => receiver.recv_timeout(at.saturating_duration_since(Instant::now())),
+                    None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                };
+                match got {
+                    Ok((window, at)) => {
+                        if !waiting.iter().any(|(other, _)| *other == window) {
+                            waiting.push((window, at));
+                        }
+                    },
+                    Err(RecvTimeoutError::Timeout) => {},
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+                let now = Instant::now();
+                waiting.retain(|(window, at)| {
+                    if *at > now {
+                        return true;
+                    }
+                    let window = HWND(*window as *mut std::ffi::c_void);
+                    // SAFETY: a window that has gone is refused, and nothing else is done.
+                    let _ = unsafe { RedrawWindow(Some(window), None, None, RDW_INTERNALPAINT) };
+                    false
+                });
+            }
+        });
+        sender
+    });
+    let _ = waker.send((window, Instant::now() + wait));
+}
+
+/// Nothing: pictures are left out on Windows only (`drawing.rs`).
+#[cfg(not(windows))]
+pub fn draw_again(_window: isize, _wait: std::time::Duration) {}
+
 #[cfg(windows)]
 mod windows_screen {
     use std::ffi::c_void;

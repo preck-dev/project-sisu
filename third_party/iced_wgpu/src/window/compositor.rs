@@ -12,13 +12,16 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-static HOLD: OnceLock<fn(&mut Option<Instant>)> = OnceLock::new();
+use wgpu::rwh::{HasWindowHandle as _, RawWindowHandle};
+
+static HOLD: OnceLock<fn(&mut Option<Instant>, isize) -> bool> = OnceLock::new();
 
 /// From now on a window's pictures are handed over without waiting for the screen (`Mailbox`),
 /// where its surface can do that and `ICED_PRESENT_MODE` says nothing. `hold` is then called
-/// before each picture that nothing else makes wait, and keeps the program from drawing more of
-/// them than the screen shows. What it is given is the window's own, and empty at first.
-pub fn without_waiting(hold: fn(&mut Option<Instant>)) {
+/// before each picture that nothing else makes wait, and keeps the program from showing more of
+/// them than the screen does: at `false` the picture is left out, and the program has the window
+/// draw again. What it is given is the window's own, empty at first, and the window's handle.
+pub fn without_waiting(hold: fn(&mut Option<Instant>, isize) -> bool) {
     let _ = HOLD.set(hold);
 }
 
@@ -202,6 +205,8 @@ pub struct Surface {
     present_mode: wgpu::PresentMode,
     // Kept for `HOLD`.
     held: Option<Instant>,
+    // The window, as Windows names it; 0 elsewhere.
+    window: isize,
 }
 
 /// A window graphics backend for iced powered by `wgpu`.
@@ -608,6 +613,11 @@ impl graphics::Compositor for Compositor {
             self.start_again(window.clone());
         }
 
+        let handle = match window.window_handle().map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
+            _ => 0,
+        };
+
         let raw = self
             .instance
             .create_surface(window)
@@ -622,6 +632,7 @@ impl graphics::Compositor for Compositor {
             waiting: generation > 0 || self.is_lost(),
             present_mode: self.settings.present_mode,
             held: None,
+            window: handle,
         };
 
         if !surface.waiting && width > 0 && height > 0 {
@@ -722,8 +733,9 @@ impl graphics::Compositor for Compositor {
                 surface.present_mode,
                 wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate
             )
+            && !hold(&mut surface.held, surface.window)
         {
-            hold(&mut surface.held);
+            return Ok(());
         }
 
         let Some(raw) = surface.raw.as_mut() else {
