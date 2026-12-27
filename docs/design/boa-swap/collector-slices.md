@@ -95,6 +95,46 @@ Test heaps from the same part, with glibc's fast bins off. The longest stop of a
 
 Both slice builds start a cycle at the threshold. With the fast bins on, single stops of up to 88 ms remain with dropping in slices.
 
+## Slices only where a full collection takes long
+
+A second trial, 27 December 2026, on top of a newer pin (b66d35d5). A full collection that is due is marked in slices only if a stop of 100 ms or more is expected; otherwise all is as today. Two ways to expect it:
+
+- **`rule`:** the last full collection of the heap took 100 ms or more.
+- **`forecast`:** the time of the last one, times the growth of the heap since, is 100 ms or more.
+
+### Scripts, second trial
+
+[Run 52136327034](https://github.com/preck-dev/project-sisu/actions/runs/52136327034), Linux, part 1: 21 rounds in turns, processor time against full collections in one stop. The two last columns are instructions, counted once with Callgrind on another machine.
+
+| Script | `rule` | `forecast` | The same program again | Instructions, `rule` | Instructions, `forecast` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `garbage` | +1.9% | **+7.0%** | +0.2% | +0.3% | +0.3% |
+| `held` | +1.8% | **+6.0%** | +0.5% | +1.1% | +1.1% |
+| `tree` | **+3.4%** | +1.9% | -0.4% | +0.2% | +0.2% |
+| `queue` | +1.3% | **+3.3%** | +0.1% | +2.4% | +2.6% |
+| `strings` | **+3.1%** | +0.8% | +0.6% | +0.1% | +0.1% |
+| `named properties` | **+3.6%** | +0.9% | -0.4% | +0.0% | +0.0% |
+| The mean of all 14 | +0.8% | +0.9% | 0.0% | | |
+
+- **Neither keeps the limit of 2% for each script.** Three scripts are above it with each, and not the same three.
+- **For most of them the loss is not more work.** Apart from `queue`, the scripts above the limit run at most 1.1% more instructions. `named properties` runs the same number and has no full collection at all. The likely cause is where the compiler puts the code; that was not shown directly.
+- **The count is not of the same course.** Under Callgrind everything is much slower, so full collections reach 100 ms sooner, and slices can run where the timed run had none. For `queue` the count therefore says little about the +1.3% and +3.3%.
+
+### The rule depends on the speed of the machine
+
+On the test heaps (part 2 of the run, medians of 9 rounds) `rule` made no slices at all, and `forecast` one cycle, on `mixed`. The longest stops stayed: `mixed` 212, 206 and 214 ms (one stop, `rule`, `forecast`), `tree` 89, 93 and 92 ms, `queue` 37, 37 and 40 ms.
+
+On a slower machine with other work on it, one round each, three of the 14 scripts did cross 100 ms:
+
+| Script | One stop: longest | `rule`: longest full, last step | `forecast`: longest full, last step |
+| --- | ---: | ---: | ---: |
+| `tree` | 164 ms | 187, 158 ms | 118, 157 ms |
+| `queue` | 113 ms | 110, 92 ms | 101 ms, no cycle |
+| `weak` | 103 ms | 194, 76 ms | 69, 109 ms |
+
+- So the same script is sliced on one machine and not on another. A slow computer can pay the price of `queue` that the rule was meant to avoid.
+- **On `tree` the last step is nearly as long as the full collection it replaces.** One round on a shared machine is little, but in the first trial the longest stop of `tree` hardly fell either: 97 and 94 ms.
+
 ## What was checked
 
 - **Marking:** the collector's tests, also with the address sanitizer, and the engine's tests pass; 14 of 15 mutants were caught. The one left takes out the second round over the weak entries, and changes no result. With wrong guesses on purpose, only tests that count collections or reported bytes fail.
