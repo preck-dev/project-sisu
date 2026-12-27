@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+   - This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>A navigation follows 20 redirects and no more, and counts them</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+const target = "/navigation-timing/resources/blank-page-green.html";
+
+// Load a frame through `count` redirects. The frame's `load` event also comes for an error page.
+function load(test, count) {
+  let url = target;
+  for (let i = 0; i < count; i++) {
+    url = "/common/redirect.py?location=" + encodeURIComponent(url);
+  }
+  const frame = document.createElement("iframe");
+  test.add_cleanup(() => frame.remove());
+  return new Promise(resolve => {
+    frame.onload = () => resolve(frame);
+    frame.src = url;
+    document.body.append(frame);
+  });
+}
+
+// What the frame shows, or "" if the page around it may not look.
+function path(frame) {
+  try {
+    return frame.contentDocument.querySelector("body[style]") ? frame.contentWindow.location.pathname : "";
+  } catch {
+    return "";
+  }
+}
+
+for (const count of [1, 2, 20]) {
+  promise_test(async test => {
+    const frame = await load(test, count);
+    assert_equals(path(frame), target);
+    const performance = frame.contentWindow.performance;
+    assert_equals(performance.navigation.redirectCount, count, "performance.navigation");
+    assert_equals(performance.getEntriesByType("navigation")[0].redirectCount, count, "the entry");
+  }, `${count} redirects are followed and counted`);
+}
+
+promise_test(async test => {
+  const frame = await load(test, 21);
+  assert_equals(path(frame), "");
+}, "The 21st redirect is not followed");
+</script>
+</body>
