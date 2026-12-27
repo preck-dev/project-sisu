@@ -40,6 +40,7 @@ use servo_media::{ClientContextId, ServoMedia, SupportsMediaType};
 use servo_url::ServoUrl;
 use stylo_atoms::Atom;
 use uuid::Uuid;
+use webrender_api::ImageKey;
 
 use crate::dom::audio::audiotrack::AudioTrack;
 use crate::dom::audio::audiotracklist::AudioTrackList;
@@ -239,6 +240,11 @@ pub(crate) struct HTMLMediaElement {
     event_handler: RefCell<Option<Arc<Mutex<HTMLMediaElementEventHandler>>>>,
     /// <https://html.spec.whatwg.org/multipage/#show-poster-flag>
     show_poster: Cell<bool>,
+    /// The picture that was to be presented when a video frame last asked for layout. A later
+    /// frame of the same picture reaches the screen without it. Forgotten whenever the show
+    /// poster flag is set, as layout may have been run for another picture in between.
+    #[no_trace]
+    frame_laid_out: Cell<Option<ImageKey>>,
     /// <https://html.spec.whatwg.org/multipage/#dom-media-duration>
     duration: Cell<f64>,
     /// <https://html.spec.whatwg.org/multipage/#current-playback-position>
@@ -445,6 +451,7 @@ impl HTMLMediaElement {
             audio_renderer: Default::default(),
             event_handler: Default::default(),
             show_poster: Cell::new(true),
+            frame_laid_out: Cell::new(None),
             duration: Cell::new(f64::NAN),
             current_playback_position: Cell::new(0.),
             official_playback_position: Cell::new(0.),
@@ -886,7 +893,7 @@ impl HTMLMediaElement {
             // Step 3.2. If the show poster flag is true, set the element's show poster flag to
             // false and run the time marches on steps.
             if self.show_poster.get() {
-                self.show_poster.set(false);
+                self.set_show_poster(false);
                 self.time_marches_on(cx, PlaybackPositionWasMoved::NormalPlayback);
             }
 
@@ -1161,7 +1168,7 @@ impl HTMLMediaElement {
                     // Step 2. If the element's show poster flag is true, set it to false and run the
                     // time marches on steps.
                     if self.show_poster.get() {
-                        self.show_poster.set(false);
+                        self.set_show_poster(false);
                         self.time_marches_on(cx, PlaybackPositionWasMoved::NormalPlayback);
                     }
 
@@ -1195,7 +1202,7 @@ impl HTMLMediaElement {
         self.network_state.set(NetworkState::NoSource);
 
         // Step 2. Set the element's show poster flag to true.
-        self.show_poster.set(true);
+        self.set_show_poster(true);
 
         // Step 3. Set the media element's delaying-the-load-event flag to true (this delays the
         // load event).
@@ -1514,7 +1521,7 @@ impl HTMLMediaElement {
         self.network_state.set(NetworkState::NoSource);
 
         // Step 9.children.19. Set the element's show poster flag to true.
-        self.show_poster.set(true);
+        self.set_show_poster(true);
 
         // Step 9.children.20. Queue a media element task given the media element to set the
         // element's delaying-the-load-event flag to false. This stops delaying the load event.
@@ -1805,7 +1812,7 @@ impl HTMLMediaElement {
                     this.network_state.set(NetworkState::NoSource);
 
                     // Step 4. Set the element's show poster flag to true.
-                    this.show_poster.set(true);
+                    this.set_show_poster(true);
 
                     // A source that failed needs no player, and a player holds one of the places
                     // that this process has (issue #661). It goes before the event: a listener
@@ -2165,7 +2172,7 @@ impl HTMLMediaElement {
     /// <https://html.spec.whatwg.org/multipage/#dom-media-seek>
     fn seek(&self, time: f64, _approximate_for_speed: bool) {
         // Step 1. Set the media element's show poster flag to false.
-        self.show_poster.set(false);
+        self.set_show_poster(false);
 
         // Step 2. If the media element's readyState is HAVE_NOTHING, return.
         if self.ready_state.get() == ReadyState::HaveNothing {
@@ -2997,18 +3004,33 @@ impl HTMLMediaElement {
             self.check_player_use();
         }
 
-        if let Some(frame) = self.video_renderer.lock().unwrap().current_frame() {
-            if video_element.set_natural_dimensions(
-                no_gc,
-                Some(frame.width as u32),
-                Some(frame.height as u32),
-            ) {
-                self.queue_media_element_task_to_fire_event(atom!("resize"));
-            } else {
-                // If the natural dimensions have not been changed, the node should be marked as
-                // damaged to force a repaint with the new frame contents.
-                self.upcast::<Node>().dirty(no_gc, NodeDamage::Other);
-            }
+        // A statement of its own: the lock must be free again for what follows.
+        let current_frame = self.video_renderer.lock().unwrap().current_frame();
+        let Some(frame) = current_frame else {
+            return;
+        };
+        let presented = self
+            .get_current_frame_to_present()
+            .map(|frame| frame.image_key);
+        let laid_out = self.frame_laid_out.replace(presented);
+
+        if video_element.set_natural_dimensions(
+            no_gc,
+            Some(frame.width as u32),
+            Some(frame.height as u32),
+        ) {
+            self.queue_media_element_task_to_fire_event(atom!("resize"));
+            return;
+        }
+
+        // A frame in memory replaces the pixels of the image that the display list already
+        // names, and paint draws it from that. Layout is needed when another image is to be
+        // presented. A texture is drawn again only with a new display list.
+        let is_texture = self
+            .get_current_frame()
+            .is_some_and(|frame| frame.is_gl_texture());
+        if is_texture || laid_out != presented {
+            self.upcast::<Node>().dirty(no_gc, NodeDamage::Other);
         }
     }
 
@@ -3325,6 +3347,11 @@ impl HTMLMediaElement {
         }
 
         current_frame
+    }
+
+    fn set_show_poster(&self, show_poster: bool) {
+        self.show_poster.set(show_poster);
+        self.frame_laid_out.set(None);
     }
 
     pub(crate) fn show_poster(&self) -> bool {
