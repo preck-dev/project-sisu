@@ -41,6 +41,8 @@ An interface with a `getter`, `setter` or `deleter` that has an unsigned long or
 
 **No invariants of a `Proxy`.** `Object.defineProperty(list, 0, { value: x, configurable: false })` on an interface with an indexed setter calls the setter, as WebIDL says; a `Proxy` had to refuse it. `Object.preventExtensions(list)` is refused, as WebIDL says too. `a_long_script_over_every_trap_meets_no_invariant` runs `get`, `set`, `has`, `Reflect.*`, `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `JSON.stringify`, `for...in`, `Object.assign` and spread, `isFrozen` and `isSealed` over every key of four interfaces, and a single uncaught `TypeError` fails it.
 
+**A circle of prototypes is refused** (issue [#2030](https://github.com/preck-dev/project-sisu/issues/2030)), as on SpiderMonkey. ECMAScript's `OrdinarySetPrototypeOf` follows the new chain and refuses if it meets the object itself, but it ends its look at an object whose [[GetPrototypeOf]] is not the ordinary one. For these objects it is the ordinary one by WebIDL, only written here, because the prototype is the target's. So `prototype_if_ordinary` (our fork's topic `host-prototype-circle`) gives it to that look, and `set_prototype_of` looks for the object itself, which the target does not know. The named properties object of a window is on the way in the same manner; it is no `Proxy` any more for this. A window and a `Location` are not: HTML gives them a [[GetPrototypeOf]] of their own, and SpiderMonkey ends its look there too.
+
 ## 3. `unwrap_dom` sees through the proxy
 
 A method called on the proxy (`list.item(0)`) has the object in front as its `this`, and the DOM object is in the wrapper behind it. `proxy_target` reads the target from the object's data, which runs no script, so `unwrap_dom::<T>(object)` is the same function for such an object as for a plain wrapper plus one look at the data, and `wrapper_world`, `wrapper_realm` and the generated entry points (`generic_method`, `generic_getter`) work unchanged. A method called on the *target* has the same effect (it is the wrapper), and one called on the proxy of another interface is `T`'s own `TypeError`. These are tested by `a_method_called_on_the_proxy_finds_its_object` and `the_wrappers_of_one_interface_share_nothing_that_script_puts_on_them_and_survive_collection`.
@@ -84,11 +86,43 @@ The six tests `dom/nodes/NodeList-static-length-getter-tampered-*.html` read a l
 | ---: | ---: | ---: | ---: | ---: |
 | 72 ns | 3,994 ns | 5,059 ns | 4,486 ns | 9,642 ns |
 
-`nodeType` of an element, which has no indexed properties, costs as much as the list. At 9.6 µs a turn, 76 million turns take about 12 minutes; in the release build the whole test takes 69.6 s, less than 1 µs a turn. A debug build optimises Boa and `preck-js` (`[profile.dev.package.*]` in `Cargo.toml`) but not `servo-script` and `servo-script-bindings`, where the generated glue is compiled. That this is where the time goes is a conclusion from these figures; no profile was taken. So the six tests stay in `tests/boa/wpt/failures/dom/nodes.txt`, whose runs use a debug build.
+`nodeType` of an element, which has no indexed properties, costs as much as the list. At 9.6 µs a turn, 76 million turns take about 12 minutes; in the release build the whole test takes 69.6 s, less than 1 µs a turn. A debug build optimises Boa and `preck-js` (`[profile.dev.package.*]` in `Cargo.toml`) but not `servo-script` and `servo-script-bindings`, where the generated glue is compiled. The next part tests whether the time goes there.
+
+### A profile of the debug build, and what optimising it gives
+
+For issue [#2030](https://github.com/preck-dev/project-sisu/issues/2030), on GitHub's Linux machines, with the list as a host object. `perf` with the system's clock, over 10 million turns of the test's loop (`length` and an index), by the names of the functions that the samples fell in:
+
+| part | share of the samples |
+| --- | ---: |
+| Boa's engine (`boa_*`) | 29 % |
+| the collector's question whether it is running finalizers (`finalizer_safe`, `GC_DROPPING`) | 16 % |
+| `preck-js`, other than rooting | 14 % |
+| the generated glue and the DOM (`script_bindings`, `script`) | 13 % |
+| hash maps | 7 % |
+| rooting and the count of live handles | 7 % |
+| small functions of `core`, `alloc` and `std` | 6 % |
+| other thread locals, and the rest | 5 % |
+
+The profile is flat: the largest single function has 8 %. Three settings were tried, each with a new build of `servo-script-bindings`, `servo-script` and what needs them, without a cache. The reads are the median of three runs of a million; each build was timed once. The first two columns come from one machine and the last two from another, on which the empty loop was up to 30 % slower.
+
+| | as it is | `servo-script-bindings` at 3 | that, and `servo-script` at 1 | that, and `servo-script` at 2 |
+| --- | ---: | ---: | ---: | ---: |
+| `list[7]` | 1,097 ns | 1,071 ns | 447 ns | 368 ns |
+| `list.length` | 939 ns | 891 ns | 690 ns | 659 ns |
+| `div.nodeType` | 1,004 ns | 944 ns | 713 ns | 651 ns |
+| a turn of the test | 2,129 ns | 2,090 ns | 1,273 ns | 1,140 ns |
+| build | 168 s (163 s on the other machine) | 163 s | 387 s | 468 s |
+| largest process of the build | 6.6 GB (7.2 GB) | 7.4 GB | 8.5 GB | 9.3 GB |
+| `-1`, `-2`, `-3` | `CRASH` at 72 s | `CRASH` at 72 s | `CRASH` at 72 s | `CRASH` at 72 s |
+| `-indexOf-1`, `-2`, `-3` | `CRASH` at 72 s | `CRASH` at 72 s | `TIMEOUT` at 64 s, the subtest passes | `OK` at 49 s |
+
+These reads cost a quarter to a fifth of those in the table before; why was not measured.
+
+**No setting was taken.** Optimising the crate of the generated glue alone gains 2 to 6 %, so it is not the cause. With `servo-script` optimised too, a read costs 27 to 66 % less, but a build after a change in the DOM takes 2.4 to 2.9 times as long, for everybody and not only on Boa, to mend three tests of six at most. The other three would need more: at 1.14 µs a turn, 76 million turns are 87 s, and the limit is 60 s. So the six tests stay in `tests/boa/wpt/failures/dom/nodes.txt`, whose runs use a debug build.
 
 ## 6. How it is tested
 
-- **`preck/js/tests/dom_proxies.rs`** (27 tests, Boa, with and without `gc-stress`): four model interfaces (an indexed getter and setter, a named getter, setter and deleter, both kinds with `[LegacyUnenumerableNamedProperties]` and no setters, and `[LegacyOverrideBuiltIns]`) over `js::dom::proxy` with tables written as the generator writes them. Reading, key order, `in`, `hasOwnProperty`, own property descriptors, setting, deleting, `defineProperty`, expando properties, prototype-chain shadowing, strict mode, the invariants, a method and a getter called on the proxy, collections that keep the objects alive, and a long script over every trap. Each test runs on a thread of its own and ends with no wrapper alive.
+- **`preck/js/tests/dom_proxies.rs`** (28 tests, Boa, with and without `gc-stress`): four model interfaces (an indexed getter and setter, a named getter, setter and deleter, both kinds with `[LegacyUnenumerableNamedProperties]` and no setters, and `[LegacyOverrideBuiltIns]`) over `js::dom::proxy` with tables written as the generator writes them. Reading, key order, `in`, `hasOwnProperty`, own property descriptors, setting, deleting, `defineProperty`, expando properties, prototype-chain shadowing, strict mode, the invariants, a method and a getter called on the proxy, collections that keep the objects alive, and a long script over every trap. Each test runs on a thread of its own and ends with no wrapper alive.
 - **`components/script_bindings/tests/generator_tests/proxies.rs`** (6 tests, Boa, with and without `gc-stress`): `TestIndexed` and `TestNamed`, written by hand in the text that the generator writes over `generic_proxy_*` of `boa/proxyhandler.rs`: the five functions, the table and `create_proxy_handler`, in a page of the test build.
 - **`codegen/tests/test_boa.py` `ProxyTests`** (9 tests) and the goldens of `TestIndexed`, `TestNamed` and `TestOverride`: the generated text itself, and that the 36 proxies of the real set have it and `Location` says `6e`.
 
