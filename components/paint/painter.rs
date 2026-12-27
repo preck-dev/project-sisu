@@ -2060,8 +2060,10 @@ impl Painter {
 
     pub(crate) fn remove_webview(&mut self, webview_id: WebViewId) {
         if self.take_webview(webview_id).is_none() {
-            warn!("Tried removing unknown WebView: {webview_id:?}");
+            return warn!("Tried removing unknown WebView: {webview_id:?}");
         }
+        // A process may have ended while its page was still in this `WebView`.
+        self.remove_fonts_of_ended_processes();
     }
 
     /// Takes a `WebView` out of this painter, with what this painter holds of its pages alone.
