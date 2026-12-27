@@ -67,7 +67,7 @@ git -C wasmtime.git diff v48.0.11 v48.0.12 -- Cargo.toml pulley cranelift ':!cra
     crates/jit-icache-coherence crates/unwinder crates/versioned-export-macros crates/wasmtime
 ```
 
-These are the folders of all the packages of Wasmtime and Cranelift in our `Cargo.lock`, and `Cargo.toml` for the versions of what they use. If the lock file gains such a package (`grep -E '^name = "(wasmtime|cranelift|pulley)' Cargo.lock`), its folder is added here. A test of the list: from `v48.0.3` to `v48.0.4` it must show `cranelift/frontend/src/frontend/safepoints.rs`, where a corruption of the garbage-collected heap was mended.
+These are the folders of all the packages of Wasmtime and Cranelift in our `Cargo.lock`, and `Cargo.toml` for the versions of what they use. If the lock file gains such a package (`grep -E '^name = "(wasmtime|cranelift|pulley)["-]' Cargo.lock`), its folder is added here. A test of the list: from `v48.0.3` to `v48.0.4` it must show `cranelift/frontend/src/frontend/safepoints.rs`, where a corruption of the garbage-collected heap was mended.
 
 **How fast,** counted from the day the release is published:
 
