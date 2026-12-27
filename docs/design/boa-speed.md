@@ -1258,6 +1258,63 @@ Issue 2132, 27 December 2026. In a loop that makes, reads and writes small objec
 
 The files are `added-properties-scripts.tsv` and `added-properties-visits.tsv`.
 
+### Small arrays made by one opcode: loops up to 26% shorter, no gain that shows on the sites, not merged
+
+Issue 2133, 27 December 2026. In a loop that calls through small arrays, 28% of the time was in making and filling them ([weighed-again.md](boa-machine-code/weighed-again.md), section 2). Two changes were written and measured. **Neither reaches the 3% of script time on a target site that the issue asks for, so neither is merged.** The fork keeps them as `topic/small-arrays` (`fa19106e`) and, on top of it, `topic/small-storage` (`e470a119`).
+
+**What one array of two to four elements needs today:** three blocks of memory. The object takes 104 bytes, its `length` 8, its elements 32. If the elements are of different kinds, as in `[1, {}]`, a fourth block of 48 bytes comes when they change from integers to values. The shape is shared by all arrays, and the collector's list takes no block for each object.
+
+- **"Opcode":** a literal of one to four elements, without holes and spreads, is made by one opcode that gets all its elements at once. They take one block of just their size, also when they are mixed. No new `unsafe`.
+- **"Inside":** two named properties are stored in the object itself, which stays 104 bytes large. So `length` needs no block, and neither do the `value` and `done` of an iterator's result. The object of `arguments` has more than two and gains nothing. One new `unsafe impl Trace`, which has had no second review, because it is not merged.
+
+**Small loops** (`small-arrays.js`, 2,000,000 rounds, `entries` 200,000; the last row is `calls` of [`shapes.js`](boa-machine-code/again/shapes.js)): median of nine runs in turns, of five for `calls`; instructions with Callgrind, a tenth of the rounds, start of the engine included. Settings of the release, without the feature `trace`, on the fork at `4531a822`.
+
+| Loop | Before, ms | Opcode | Opcode and inside | Instructions, opcode | Opcode and inside |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `four`: four integers | 418 | -17.0% | -26.3% | -22.0% | -28.7% |
+| `mixed`: an integer and an object | 424 | -13.2% | -21.2% | -17.6% | -24.0% |
+| `pair`: two integers | 348 | +1.4% | -1.7% | -12.3% | -20.2% |
+| `box`: one function | 482 | -0.6% | -4.6% | -7.6% | -12.9% |
+| `entries`: the entries of a `Map` | 1,364 | -0.4% | -4.1% | 0.0% | -3.8% |
+| `argumentsStrict`: reads `arguments` | 689 | -1.9% | -2.0% | 0.0% | +1.8% |
+| `five`: an object with five properties | 935 | +1.4% | +6.3% | 0.0% | +2.7% |
+| `reads`: only reads of properties | 164 | +1.8% | +1.2% | 0.0% | +2.7% |
+| `calls` | 440 | -2.3% | -9.1% | not counted | not counted |
+
+The machine did other work. Times of loops whose instructions stay the same differ by up to 6%, so smaller differences in the times say nothing.
+
+**Which sites could gain.** Share of the samples in scripts, from a profile of one visit each. Giving the memory back is not in it:
+
+| Position | Array literals | Arrays of built-ins, `arguments` and results of iterators |
+| --- | ---: | ---: |
+| 26 | 0.1% | 2.2% |
+| 57 | 9.6% | 0.3% |
+| 64 | 10.8% | 0.2% |
+| 89 | 0.5% | 1.9% |
+
+At 26 and 89 all of it together is under 3%, so 3% cannot be won there, and they were not visited. At 57 and 64 a change has to take away about a third of what the literals cost.
+
+**The two sites in the browser.** 15 visits with each build in turns, `visits.py` of [boa-machine-code/again](boa-machine-code/again/README.md), on a shared machine (Ryzen 7 5800X, 16 threads, Linux, a load of 2 to 10). Processor time of the first human check in seconds. The rule was written before the first visit: kept if the median of the rounds' ratios is 0.97 or less at 57 or 64, and the 90% range of that median ends below 1.
+
+| Position | Build | Median, s | Each round's ratio: median (smallest to largest) | Where that median lies, 90% | Highest private memory, MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 57 | before | 17.9 | | | 598 |
+| 57 | opcode | 17.4 | 1.006 (0.84 to 1.20) | 0.93 to 1.01 | 601 |
+| 57 | opcode and inside | 18.0 | 1.028 (0.71 to 1.24) | 0.96 to 1.04 | 598 |
+| 64 | before | 18.0 | | | 398 |
+| 64 | opcode | 17.4 | 0.975 (0.72 to 1.14) | 0.93 to 1.05 | 400 |
+| 64 | opcode and inside | 18.4 | 1.002 (0.69 to 1.27) | 0.96 to 1.08 | 395 |
+
+- **No gain shows, but the visits are too rough to rule out 3%.** Every range goes from below 0.97 to above 1. No rounds were added after the result was known.
+- The first change may cost a little memory at 57: its peak is 0.6% higher in the middle of the rounds (90%: 0.3 to 1.1%).
+- Why the gain of the loops does not show was not measured.
+
+**Correctness.** The engine's tests pass with both, and Test262 with the optimiser on gives the same result for each of its 53,578 tests before and after (45,174 passed). The address sanitizer finds nothing in 1,564 tests of the library; one test of deeply nested regular expressions was left out, because it overflows the stack under the sanitizer. With a collection at every allocation 241 of 243 tests of arrays, spreads, iterators and `arguments` pass; the other two did not end within the limit of 15 minutes, with either change. Nine of nine mutants of the first change are caught; the second has had none. Clippy is clean for the first; for the second it named one unused import, which is gone, and was not run again.
+
+**When to take it up again:** a page that makes most of its small arrays from four elements or of mixed kinds, or a quieter way to measure these two sites. The first change stands alone and is the one to begin with. Before a merge the branches need the newest `preck-0.22` and the tests again.
+
+The files are `small-arrays.js`, `small-arrays-scripts.tsv` and `small-arrays-visits.tsv`.
+
 ### Tried and not merged
 
 - **`further-prototypes`: no gain that shows.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. It was measured on positions 12, 13 and 23, three rounds with the old and the new build in turn. The load took 71.6 s of the script threads before and 59.6 s after, 17 % less, and less in each round (23.5, 23.9 and 24.2 s before; 20.4, 18.8 and 20.5 s after); the interpreter's part went from 42.2 to 32.8 s. **But the new build had three changes**, `typed-elements` and a first form of `text-search` too, and this comparison cannot tell them apart. Visits differ much as well: position 13 took 4.5 to 8.2 s with the old build alone. The reads that no cache answers, which this change is about, went from 5.1 to 4.5 s, less than 1 % of the load; the estimate was a few percent. So a gain of its own is not shown, and not ruled out. **Measured alone since (the section before this one): no round showed more than 2% less until loaded, so the 17% were not this change's.** The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
