@@ -42,8 +42,8 @@ use boa_engine::object::FunctionObjectBuilder;
 use boa_engine::object::builtins::JsWeakMap;
 use boa_engine::vm::RuntimeLimits;
 use boa_engine::{
-    Context, JsBigInt, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue,
-    NativeFunction, Source,
+    Context, JsArgs, JsBigInt, JsData, JsError, JsNativeError, JsObject, JsResult, JsString,
+    JsValue, NativeFunction, Source,
 };
 use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc};
 pub use exceptions::{
@@ -81,13 +81,20 @@ pub(super) enum ErrorKind {
 
 /// Makes the error types, and takes the two intrinsics that the bridge uses, before script of
 /// the realm can have changed them. An error type is called with and without `new`, as
-/// JavaScript's own `TypeError` is.
-const PRELUDE: &str = r#"(() => {
+/// JavaScript's own `TypeError` is. It is called with [`error_prototype`], for a `new.target`
+/// whose `prototype` is no object.
+const PRELUDE: &str = r#"(fallback => {
     const construct = Reflect.construct, setPrototypeOf = Object.setPrototypeOf,
-        create = Object.create, defineProperty = Object.defineProperty, Base = Error;
-    const errorType = name => {
+        create = Object.create, defineProperty = Object.defineProperty, Base = Error,
+        object = Object;
+    const errorType = (name, kind) => {
         const type = { [name]: function (message) {
-            return construct(Base, arguments, new.target ?? type);
+            const target = new.target ?? type;
+            let prototype = target.prototype;
+            if (object(prototype) !== prototype) prototype = fallback(target, kind);
+            const error = construct(Base, arguments, type);
+            setPrototypeOf(error, prototype);
+            return error;
         } }[name];
         setPrototypeOf(type, Base);
         const prototype = create(Base.prototype, {
@@ -98,9 +105,24 @@ const PRELUDE: &str = r#"(() => {
         defineProperty(type, "prototype", { value: prototype, writable: false });
         return type;
     };
-    return [errorType("CompileError"), errorType("LinkError"), errorType("RuntimeError"),
+    return [errorType("CompileError", 0), errorType("LinkError", 1), errorType("RuntimeError", 2),
         values => [...values], Object.freeze];
-})()"#;
+})"#;
+
+/// The prototype of an error type in the realm of `new_target` (`GetFunctionRealm`): what
+/// `(new_target, kind)` gives the prelude, `kind` as in [`ERRORS`].
+fn error_prototype(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let target = args
+        .get_or_undefined(0)
+        .as_object()
+        .expect("the prelude passes `new.target`");
+    let kind = args.get_or_undefined(1).to_u32(context)? as usize;
+    let realm = target.get_function_realm(context)?;
+    let asking = context.enter_realm(realm);
+    let constructor = State::of(context).errors[kind].clone();
+    context.enter_realm(asking);
+    constructor.get(JsString::from("prototype"), context)
+}
 
 /// What a realm has of WebAssembly. It is in the realm's host data and owns the store: nothing
 /// drops the store while something holds the state.
@@ -331,10 +353,19 @@ impl State {
     }
 
     fn new(context: &mut Context) -> Gc<State> {
-        let made = Unstopped::new(context)
-            .context
-            .eval(Source::from_bytes(PRELUDE))
-            .expect("the prelude of WebAssembly runs in a new realm");
+        let fallback = NativeFunction::from_fn_ptr(error_prototype).to_js_function(context.realm());
+        let made = {
+            let unstopped = Unstopped::new(context);
+            let prelude = unstopped
+                .context
+                .eval(Source::from_bytes(PRELUDE))
+                .expect("the prelude of WebAssembly runs in a new realm");
+            prelude
+                .as_callable()
+                .expect("the prelude is a function")
+                .call(&JsValue::undefined(), &[fallback.into()], unstopped.context)
+                .expect("the prelude of WebAssembly runs in a new realm")
+        };
         let made = made.as_object().expect("the prelude gives an array");
         let mut item = |index: u32| {
             made.get(index, context)

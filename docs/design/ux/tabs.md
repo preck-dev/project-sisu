@@ -10,7 +10,7 @@
 - **Date:** 13 December 2026
 - **Builds on:** [the UX direction](../ux-direction.md), section 3.2 (what the browsers do), section 5.2 (the layout) and section 5.3 (the tab model); [the title bar](title-bar.md) (#80, #546: the row is the title bar); [the commands table](commands.md) (#73: where the keys are); [the permission questions](permission-prompts.md) (#322: rules PQ9, PQ10, PI3); [the site button](site-button.md) (#278); [the pages for a broken site](broken-site.md) (#291); [the settings](settings.md) (#285: "when the browser starts")
 - **Elsewhere:** tab groups, which are built, have [their own specification](tab-groups.md).
-- **Not here:** search of the open tabs, pinned tabs, vertical tabs, moving a tab to another window, a private window. None is built.
+- **Not here:** search of the open tabs, pinned tabs, vertical tabs. None is built. More windows, and moving a tab from one to another, are in [a second window](windows.md).
 
 ## In brief
 
@@ -66,7 +66,6 @@ Each rule has an identifier, which the code names where it keeps the rule.
 
 - A tab that is not shown starts loading at once at a start. Firefox and Chrome load such tabs when they are first shown. This is cheaper in memory and in requests, and is a follow-up.
 - The mark of TB10 has nothing to show until the engine reports which page uses the camera, the microphone or the location.
-- A tab cannot be moved to another window, and there is no second window.
 
 ## 4. How it is tested
 

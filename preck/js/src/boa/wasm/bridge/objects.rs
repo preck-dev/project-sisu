@@ -882,7 +882,11 @@ pub(super) fn matches<T: 'static>(
         },
         (Item::Global(global), ExternType::Global(wanted)) => {
             let has = global.ty(&store);
-            has.mutability() == wanted.mutability() && ValType::eq(has.content(), wanted.content())
+            // A constant may be of a narrower type than the import asks for.
+            has.mutability() == wanted.mutability() &&
+                has.content().matches(wanted.content()) &&
+                (has.mutability() == Mutability::Const ||
+                    wanted.content().matches(has.content()))
         },
         (Item::Tag(tag), ExternType::Tag(wanted)) => {
             let has = tag.ty(&store);

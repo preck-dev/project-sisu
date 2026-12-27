@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) Preck.Dev
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<meta charset="utf-8">
+<title>Font loading</title>
+<style>
+  @font-face { font-family: "Page Face"; src: url("variable-font.ttf"); }
+</style>
+<h1>Font loading</h1>
+<p id="out">Waiting</p>
+<script>
+  // The FontFace API (issue #2078). A page's application asks `document.fonts.load` for its fonts
+  // while it builds itself: where that is not a function, the script stops and the page stays
+  // empty.
+  (async () => {
+    const out = document.getElementById("out");
+    try {
+      const rule = await document.fonts.load('16px "Page Face"', "a");
+      const none = await document.fonts.load('16px "no-such-font"', "a");
+      const face = new FontFace("Script Face", "url(variable-font.ttf)");
+      document.fonts.add(face);
+      await face.load();
+      out.textContent = `font loading: rule ${rule.length} ${rule[0]?.status}, ` +
+        `none ${none.length}, script ${face.status} ` +
+        `${document.fonts.check('16px "Script Face"')}`;
+    } catch (error) {
+      out.textContent = `font loading: threw ${error.name}: ${error.message}`;
+    }
+  })();
+</script>

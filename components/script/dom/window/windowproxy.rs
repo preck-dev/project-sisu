@@ -19,8 +19,9 @@ use js::context::JSContext;
 use js::dom::interface::{Context, JsObject, JsResult, JsString, native_call};
 #[cfg(not(feature = "spidermonkey"))]
 use js::dom::{
-    MaybeUnreflectedDom, new_window_proxy_object, set_window_child_hook,
-    set_window_named_child_hook, set_window_proxy_target, window_proxy_object,
+    MaybeUnreflectedDom, new_window_proxy_object, set_window_child_count_hook,
+    set_window_child_hook, set_window_named_child_hook, set_window_proxy_target,
+    window_proxy_object,
 };
 #[cfg(feature = "spidermonkey")]
 use js::gc::{HandleId, HandleObject, HandleValue, MutableHandleObject};
@@ -58,6 +59,8 @@ use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
 use net_traits::ReferrerPolicy;
 use net_traits::request::Referrer;
 use script_bindings::cell::DomRefCell;
+#[cfg(not(feature = "spidermonkey"))]
+use script_bindings::codegen::GenericBindings::DissimilarOriginWindowBinding::DissimilarOriginWindowMethods;
 #[cfg(feature = "spidermonkey")]
 use script_bindings::codegen::GenericBindings::DissimilarOriginWindowBinding::{
     self, DissimilarOriginWindowMethods,
@@ -134,32 +137,55 @@ pub(crate) enum WindowOpenType {
     NewWithNoOpener,
 }
 
-/// The child frame of `window_proxy`'s window at `index`, if this thread has a `WindowProxy` for it. The page of
-/// that window may be in another script thread.
+/// The child frame of `window_proxy`'s window at `index`. The page of that window may be in another script
+/// thread. Then this thread may never have met the frame, and its `WindowProxy` is made here: it holds the
+/// frame's ids and a `DissimilarOriginWindow`, and nothing of its page. It is forgotten when the constellation
+/// says that the frame is gone.
 fn child_window_proxy_at_index(
+    cx: &mut JSContext,
     window_proxy: &WindowProxy,
     index: u32,
 ) -> Option<DomRoot<WindowProxy>> {
-    let browsing_context_id = if let Some(document) = window_proxy.document() {
-        document
+    // What is discarded has no frames, and a proxy made for it would never be forgotten.
+    if window_proxy.is_browsing_context_discarded() {
+        return None;
+    }
+    if let Some(document) = window_proxy.document() {
+        // The `<iframe>`s of a document of this thread have their proxies.
+        let browsing_context_id = document
             .iframes()
             .document_tree_browsing_context_ids()
-            .nth(index as usize)?
-    } else {
-        let parent_browsing_context_id = window_proxy.browsing_context_id();
-        let (result_sender, result_receiver) = generic_channel::channel().unwrap();
-        // Sent as the page that asks, as in `DissimilarOriginWindow::Length`.
-        let incumbent = GlobalScope::incumbent()?;
-        let _ = incumbent.script_to_constellation_chan().send(
-            ScriptToConstellationMessage::GetChildBrowsingContextId(
-                parent_browsing_context_id,
-                index as usize,
-                result_sender,
-            ),
-        );
-        result_receiver.recv().ok().flatten()?
-    };
-    ScriptThread::window_proxies().find_window_proxy(browsing_context_id)
+            .nth(index as usize)?;
+        return ScriptThread::window_proxies().find_window_proxy(browsing_context_id);
+    }
+
+    let (result_sender, result_receiver) = generic_channel::channel().unwrap();
+    // Sent as the page that asks, as in `DissimilarOriginWindow::Length`.
+    let incumbent = GlobalScope::incumbent()?;
+    let _ = incumbent.script_to_constellation_chan().send(
+        ScriptToConstellationMessage::GetChildBrowsingContextId(
+            window_proxy.browsing_context_id(),
+            index as usize,
+            result_sender,
+        ),
+    );
+    let browsing_context_id = result_receiver.recv().ok().flatten()?;
+
+    let window_proxies = ScriptThread::window_proxies();
+    if let Some(child) = window_proxies.find_window_proxy(browsing_context_id) {
+        return Some(child);
+    }
+    let child = WindowProxy::new_dissimilar_origin(
+        cx,
+        &incumbent,
+        browsing_context_id,
+        window_proxy.webview_id(),
+        Some(window_proxy),
+        None,
+        CreatorBrowsingContextInfo::from(Some(window_proxy), None),
+    );
+    window_proxies.insert(cx, browsing_context_id, &child);
+    Some(child)
 }
 
 /// The child frame of the window `global` at `index`, for `window[index]` on Boa: what
@@ -182,9 +208,24 @@ fn child_window_at_index(
         } else {
             let window =
                 root_from_handleobject::<DissimilarOriginWindow>(cx, global.handle()).ok()?;
-            child_window_proxy_at_index(&window.window_proxy(), index)?
+            child_window_proxy_at_index(cx, &window.window_proxy(), index)?
         };
         Some(child.reflector().get_jsobject().get())
+    })
+}
+
+/// How many child frames the window `global` has, for the keys of a window of another origin on Boa. No
+/// `WindowProxy` is made for them.
+#[cfg(not(feature = "spidermonkey"))]
+fn child_window_count(context: &mut Context, global: &JsObject) -> JsResult<u32> {
+    native_call(context, |cx| {
+        rooted!(&in(cx) let global = js::interop::object_to_pointer(cx, global));
+        if let Ok(window) = root_from_handleobject::<Window>(cx, global.handle()) {
+            window.Length()
+        } else {
+            root_from_handleobject::<DissimilarOriginWindow>(cx, global.handle())
+                .map_or(0, |window| window.Length())
+        }
     })
 }
 
@@ -472,6 +513,7 @@ impl WindowProxy {
         );
 
         set_window_child_hook(child_window_at_index);
+        set_window_child_count_hook(child_window_count);
         set_window_named_child_hook(child_window_by_name);
 
         let mut realm = AutoRealm::new_from_handle(cx, window_jsobject);
@@ -1808,7 +1850,7 @@ unsafe extern "C" fn get_own_property_descriptor(
         // Step 2.2. Let children be the document-tree child navigables of W's associated Document.
         // Step 2.3. Let value be undefined.
         // Step 2.4. If index is less than children's size:
-        if let Some(window_proxy) = window.window_proxy_for_child_navigable_at_index(index) {
+        if let Some(window_proxy) = window.window_proxy_for_child_navigable_at_index(cx, index) {
             // Step 2.4.1. Sort children in ascending order, with navigableA being less than
             // navigableB if navigableA's container was inserted into W's
             // associated Document earlier than navigableB's container was.
@@ -1992,7 +2034,7 @@ unsafe fn has_or_has_own(
     let (success, found) = if is_platform_object_same_origin(cx, proxy) {
         if let Some(array_index) = get_array_index_from_id(id) &&
             window
-                .window_proxy_for_child_navigable_at_index(array_index)
+                .window_proxy_for_child_navigable_at_index(cx, array_index)
                 .is_some()
         {
             unsafe { *bp = true };
@@ -2064,7 +2106,7 @@ unsafe extern "C" fn get(
     // Step 3. If IsPlatformObjectSameOrigin(W) is true, then return ? OrdinaryGet(this, P, Receiver).
     if is_platform_object_same_origin(cx, proxy) {
         if let Some(index) = get_array_index_from_id(id) &&
-            let Some(window_proxy) = window.window_proxy_for_child_navigable_at_index(index)
+            let Some(window_proxy) = window.window_proxy_for_child_navigable_at_index(cx, index)
         {
             window_proxy.to_jsval(cx, return_value);
             return true;
@@ -2203,7 +2245,7 @@ unsafe extern "C" fn delete(
         if let Some(array_index) = get_array_index_from_id(id) {
             // Step 2.1.1. Let desc be ! this.[[GetOwnProperty]](P).
             let code = if window
-                .window_proxy_for_child_navigable_at_index(array_index)
+                .window_proxy_for_child_navigable_at_index(cx, array_index)
                 .is_none()
             {
                 // Step 2.1.2. If desc is undefined, then return true.
@@ -2514,9 +2556,10 @@ impl WindowOrDissimilarOriginWindow {
 
     fn window_proxy_for_child_navigable_at_index(
         &self,
+        cx: &mut JSContext,
         index: u32,
     ) -> Option<DomRoot<WindowProxy>> {
-        child_window_proxy_at_index(&self.window_proxy(), index)
+        child_window_proxy_at_index(cx, &self.window_proxy(), index)
     }
 
     /// <https://html.spec.whatwg.org/multipage/#document-tree-child-navigable-target-name-property-set>

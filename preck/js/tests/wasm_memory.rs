@@ -286,6 +286,23 @@ fn global_module(mutable: u8) -> Vec<u8> {
     ])
 }
 
+/// Exports `g`, a global of type `(ref func)`.
+fn reference_exporter(mutable: u8) -> Vec<u8> {
+    module(&[
+        (1, &[&[0x60, 0, 0]]),
+        (3, &[&[0]]),
+        (6, &[&[0x64, 0x70, mutable, 0xd2, 0, 0x0b]]),
+        (7, &[b"\x01g\x03\x00"]),
+        (10, &[&[2, 0, 0x0b]]),
+    ])
+}
+
+/// Imports `env.g`, a global of the type that `ty` encodes.
+fn reference_importer(ty: &[u8], mutable: u8) -> Vec<u8> {
+    let import = [b"\x03env\x01g\x03".as_slice(), ty, &[mutable]].concat();
+    module(&[(2, &[&import])])
+}
+
 fn with_memory_module() -> Context {
     let mut context = with_objects();
     declare_bytes(&mut context, "MEMORY", &memory_module());
@@ -625,6 +642,34 @@ fn a_table_is_set_and_read() {
 }
 
 // --- Globals -----------------------------------------------------------------------------------
+
+#[test]
+fn a_constant_global_of_a_narrower_type_links() {
+    let mut context = with_objects();
+    for (name, mutable) in [("CONST", 0), ("MUTABLE", 1)] {
+        declare_bytes(&mut context, name, &reference_exporter(mutable));
+        declare_bytes(
+            &mut context,
+            &format!("{name}_WIDE"),
+            &reference_importer(&[0x70], mutable),
+        );
+        declare_bytes(
+            &mut context,
+            &format!("{name}_SAME"),
+            &reference_importer(&[0x64, 0x70], mutable),
+        );
+    }
+    assert_eq!(
+        eval(
+            &mut context,
+            "var c = instantiate(CONST), m = instantiate(MUTABLE);
+             var link = (bytes, from) => thrown(() => instantiate(bytes, { env: { g: from.g } }));
+             [link(CONST_WIDE, c), link(CONST_SAME, c), link(MUTABLE_WIDE, m),
+              link(MUTABLE_SAME, m)].join()"
+        ),
+        "nothing,nothing,LinkError,nothing"
+    );
+}
 
 #[test]
 fn a_global_of_the_page_and_of_an_instance() {

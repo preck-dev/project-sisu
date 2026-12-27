@@ -81,6 +81,7 @@ impl MixedMessage {
                 ScriptThreadMessage::FireBeforeUnload(id) => Some(*id),
                 ScriptThreadMessage::ExitPipeline(_webview_id, id, ..) => Some(*id),
                 ScriptThreadMessage::SeverBrowsingContext(..) => None,
+                ScriptThreadMessage::BrowsingContextClosed(..) => None,
                 ScriptThreadMessage::ExitScriptThread => None,
                 ScriptThreadMessage::SendInputEvent(_, id, _) => Some(*id),
                 ScriptThreadMessage::RefreshCursor(id, ..) => Some(*id),

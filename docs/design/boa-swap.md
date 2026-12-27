@@ -543,6 +543,7 @@ Five parts. They depend on milestone 5 and not on each other, so they can be wor
 *Changed on 26 December 2026* ([`boa-swap/milestone-6.md`](boa-swap/milestone-6.md), section 7):
 
 - `wasm/` is held against SpiderMonkey's default build.
+- *Changed on 27 December 2026:* the 95% for `wasm/` counts `wasm/jsapi/`, `wasm/webapi/` and `wasm/serialization/`. What is switched off (the garbage collection proposal, JavaScript promise integration, the legacy instructions for exceptions) is named with its number ([`boa-swap/milestone-8.md`](boa-swap/milestone-8.md), section 9). `wasm/core/` is not left out silently: with a harness that needs neither garbage collection nor `memory64` it must show that the features that are on are right ([#2092](https://github.com/preck-dev/project-sisu/issues/2092), which also says whether that, `memory64` and the JavaScript string built-ins must come before the switch).
 - A directory in which the baseline passes fewer than 100 subtests may fall short by up to five, each named.
 - Beside the kernels there is a line for pages: a first visit to the heavy sites of [`boa-speed.md`](boa-speed.md) takes no more than 1.5 times SpiderMonkey without compilers.
 
