@@ -101,7 +101,8 @@ multiprocess = [
     "dep:preck-process",
     "dep:preck-media",
     "dep:preck-wasm-requests",
-    "servo-base/multiprocess", "servo-constellation/multiprocess",
+    "servo-base/multiprocess",
+    "servo-constellation/multiprocess",
 ]
 
 native-bluetooth = ["servo-bluetooth/native-bluetooth"]
