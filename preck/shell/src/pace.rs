@@ -44,6 +44,148 @@ pub trait Screen: Send + Sync {
     }
 }
 
+/// The screen whose rate pictures are held to, for [`take_picture`]. It is asked each time: the
+/// clock hears a rate only once a page asks for a picture, and a window draws before that.
+static HELD_TO: Mutex<Option<Arc<dyn Screen>>> = Mutex::new(None);
+
+/// When the next picture of the window that drew last is due, for [`would_leave_out`].
+#[cfg(feature = "window")]
+static DUE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The longest that the window's thread rests over a picture that is left out.
+#[cfg(feature = "window")]
+const REST: Duration = Duration::from_millis(2);
+
+/// How often a redraw is asked for, at most, before it is given up: a window that is minimised or
+/// closed shows no picture.
+const REDRAW_ASKS: u32 = 10;
+
+/// The redraws that windows are owed after a picture was left out. One that is asked for may get
+/// lost (Windows drops it while the window is at its drawing), so it stays owed until the window
+/// shows a picture.
+#[cfg_attr(not(all(windows, feature = "window")), allow(dead_code))]
+pub(crate) struct Redraws(Vec<Owed>);
+
+struct Owed {
+    window: isize,
+    at: Instant,
+    asks: u32,
+}
+
+#[cfg_attr(not(all(windows, feature = "window")), allow(dead_code))]
+impl Redraws {
+    pub(crate) const fn new() -> Self {
+        Redraws(Vec::new())
+    }
+
+    /// `window` is to draw at `at`, whatever it was owed before.
+    pub(crate) fn owe(&mut self, window: isize, at: Instant) {
+        self.shown(window);
+        self.0.push(Owed {
+            window,
+            at,
+            asks: REDRAW_ASKS,
+        });
+    }
+
+    /// `window` has shown a picture: it is owed nothing.
+    pub(crate) fn shown(&mut self, window: isize) {
+        self.0.retain(|owed| owed.window != window);
+    }
+
+    /// The windows to ask for a redraw at `now`. Each is asked again after `again`, unless it
+    /// shows a picture before that.
+    pub(crate) fn due(&mut self, now: Instant, again: Duration) -> Vec<isize> {
+        let mut due = Vec::new();
+        self.0.retain_mut(|owed| {
+            if owed.at > now {
+                return true;
+            }
+            due.push(owed.window);
+            owed.at = now + again;
+            owed.asks -= 1;
+            owed.asks > 0
+        });
+        due
+    }
+
+    /// When the next redraw is to be asked for.
+    pub(crate) fn next(&self) -> Option<Instant> {
+        self.0.iter().map(|owed| owed.at).min()
+    }
+}
+
+/// Whether a window's picture that is ready now is to be shown, where showing one does not wait
+/// for the screen (issue #2152): no more are handed over than the screen shows. One that is too
+/// early is left out, and the window is asked to draw again when it is due. Waiting here for that
+/// long would hold up the input and the pictures behind it. `due` is the window's own.
+#[cfg(feature = "window")]
+pub fn take_picture(due: &mut Option<Instant>, window: isize) -> bool {
+    let now = Instant::now();
+    let wait = held_back(due, now, held_to_rate());
+    if let Ok(mut last) = DUE.lock() {
+        *last = *due;
+    }
+    if wait.is_zero() {
+        crate::screen::shown(window);
+        return true;
+    }
+    // A moment's rest, so that a window that asks for picture after picture does not spin.
+    std::thread::sleep(wait.min(REST));
+    // Counted from before the rest, which is a part of the wait.
+    crate::screen::draw_again(window, now + wait);
+    false
+}
+
+/// How long after a redraw was asked for it is asked for again: a picture of the screen.
+#[cfg(all(windows, feature = "window"))]
+pub(crate) fn redraw_again_after() -> Duration {
+    period(held_to_rate())
+}
+
+/// Whether a picture that is drawn now will be left out, so that the report of `--check-smooth`
+/// does not count it.
+#[cfg(feature = "window")]
+pub(crate) fn would_leave_out() -> bool {
+    let Ok(mut due) = DUE.lock().map(|due| *due) else {
+        return false;
+    };
+    !held_back(&mut due, Instant::now(), held_to_rate()).is_zero()
+}
+
+/// Pictures are held to the rate of `screen` from now on: the window is on it.
+pub fn hold_to(screen: Arc<dyn Screen>) {
+    *HELD_TO.lock().unwrap_or_else(PoisonError::into_inner) = Some(screen);
+}
+
+/// The rate of the screen given to [`hold_to`]. Where the system does not say one, the usual
+/// screen's: too few pictures are better than more than the screen shows.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+fn held_to_rate() -> Option<f64> {
+    let screen = HELD_TO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    screen.and_then(|screen| screen.rate()).or(Some(60.0))
+}
+
+/// How long it is until a picture that is ready at `now` may be shown on a screen of `rate`
+/// pictures a second; nothing if it may be shown, and is then counted in `due`. One may come a
+/// whole picture early, so that the engine's picture does not wait behind one that the window
+/// drew just before; over any longer time there is one a picture.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+fn held_back(due: &mut Option<Instant>, now: Instant, rate: Option<f64>) -> Duration {
+    // A little more often than the rate says: the system gives 59.94 as 59, and a picture that
+    // is held back for longer than the screen takes would be late.
+    let period = period(rate).mul_f64(0.98);
+    let at = due.map_or(now, |due| due.max(now));
+    let wait = at.saturating_duration_since(now).saturating_sub(period);
+    if wait.is_zero() {
+        *due = Some(at + period);
+    }
+    wait
+}
+
 /// What the pictures are timed by, for the report of `--check-smooth`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Timing {
@@ -360,6 +502,96 @@ mod tests {
         for unknown in [None, Some(0.0), Some(f64::NAN)] {
             assert_eq!(period(unknown), Duration::from_secs_f64(1.0 / UNKNOWN_RATE));
         }
+    }
+
+    #[test]
+    fn no_more_pictures_are_handed_over_than_the_screen_shows() {
+        let start = Instant::now();
+        let mut due = None;
+        let (mut now, mut shown) = (start, 0);
+        // A window that asks for picture after picture, for a second.
+        while now < start + Duration::from_secs(1) {
+            if held_back(&mut due, now, Some(60.0)).is_zero() {
+                shown += 1;
+            }
+            now += Duration::from_millis(1);
+        }
+        assert!((60..=64).contains(&shown), "{shown}");
+    }
+
+    #[test]
+    fn a_picture_that_is_in_time_is_not_held_back() {
+        let start = Instant::now();
+        let mut due = None;
+        // One for each picture of a screen of 59.94 that the system calls 59.
+        for picture in 0..600 {
+            let now = start + Duration::from_secs_f64(f64::from(picture) / 59.94);
+            assert_eq!(held_back(&mut due, now, Some(59.0)), Duration::ZERO);
+        }
+        // After a rest two may follow each other at once, and the third waits.
+        let now = start + Duration::from_secs(20);
+        assert_eq!(held_back(&mut due, now, Some(60.0)), Duration::ZERO);
+        assert_eq!(held_back(&mut due, now, Some(60.0)), Duration::ZERO);
+        let wait = held_back(&mut due, now, Some(60.0));
+        assert!(wait > Duration::from_millis(15), "{wait:?}");
+        // The one that was left out is not counted: it is shown when the window draws again.
+        assert_eq!(held_back(&mut due, now + wait, Some(60.0)), Duration::ZERO);
+    }
+
+    #[test]
+    fn pictures_are_held_to_the_rate_of_the_screen_before_the_clock_has_run() {
+        // No clock and no picture asked for, as when a window has just opened.
+        for (rate, pictures) in [(144, 144..=150), (120, 120..=125), (0, 60..=64)] {
+            hold_to(fake(rate, false));
+            let start = Instant::now();
+            let mut due = None;
+            let (mut now, mut shown) = (start, 0);
+            while now < start + Duration::from_secs(1) {
+                if held_back(&mut due, now, held_to_rate()).is_zero() {
+                    shown += 1;
+                }
+                now += Duration::from_micros(500);
+            }
+            assert!(pictures.contains(&shown), "{rate}: {shown}");
+        }
+    }
+
+    #[test]
+    fn a_redraw_that_got_lost_is_asked_for_again_until_it_is_given_up() {
+        let (start, again) = (Instant::now(), Duration::from_millis(16));
+        let mut redraws = Redraws::new();
+        redraws.owe(1, start + again);
+        assert_eq!(redraws.due(start, again), Vec::<isize>::new());
+        for ask in 1..=REDRAW_ASKS {
+            assert_eq!(redraws.next(), Some(start + again * ask));
+            assert_eq!(redraws.due(start + again * ask, again), vec![1], "{ask}");
+        }
+        assert_eq!(redraws.next(), None);
+    }
+
+    #[test]
+    fn the_newer_time_of_a_redraw_replaces_the_older() {
+        let (start, again) = (Instant::now(), Duration::from_millis(16));
+        let mut redraws = Redraws::new();
+        // Also one that is overdue: it would come right behind the picture just shown.
+        redraws.owe(1, start);
+        redraws.owe(1, start + again);
+        assert_eq!(redraws.due(start, again), Vec::<isize>::new());
+        assert_eq!(redraws.next(), Some(start + again));
+        redraws.owe(1, start);
+        assert_eq!(redraws.due(start, again), vec![1]);
+    }
+
+    #[test]
+    fn a_window_that_has_shown_a_picture_is_owed_no_redraw() {
+        let (start, again) = (Instant::now(), Duration::from_millis(16));
+        let mut redraws = Redraws::new();
+        redraws.owe(1, start);
+        redraws.owe(2, start);
+        redraws.shown(1);
+        assert_eq!(redraws.due(start, again), vec![2]);
+        redraws.shown(2);
+        assert_eq!(redraws.next(), None);
     }
 
     #[test]
