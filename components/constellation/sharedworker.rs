@@ -27,8 +27,8 @@ use servo_constellation_traits::{
 use servo_url::ImmutableOrigin;
 
 use crate::Constellation;
-#[cfg(feature = "multiprocess")]
 use crate::constellation_webview::ManagerShare;
+#[cfg(feature = "multiprocess")]
 use crate::sandboxing::{UnprivilegedContent, spawn_multiprocess};
 
 /// What the first process knows of the process of a worker manager, shared or service.

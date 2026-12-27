@@ -16,7 +16,8 @@ other tab still gets its module.
 
 Last, a frame of another site in a page starts that site's shared worker, so the worker's manager begins in that page's
 share; so does a window that the page opens on the site. When the person's own tab of the site connects, what the worker
-compiles is in that tab's share.
+compiles is in that tab's share. It stays there when a second tab of the person's connects, moves to a new tab that
+connects once the first shows another site, and to the next one once that tab is closed.
 """
 
 import http.server
@@ -212,16 +213,17 @@ def check(driver: str, port: int, log: pathlib.Path) -> str:
     show("/person")
     if (title := wasm_compile.title_of(base)) != "PASS":
         return f"beside windows that compile without end, the person's tab says {title!r}"
-    return check_worker(base, port, log, person)
+    return check_worker(base, port, log)
 
 
-def check_worker(base: str, port: int, log: pathlib.Path, person: str) -> str:
+def check_worker(base: str, port: int, log: pathlib.Path) -> str:
     """A worker that a frame of another site started moves to the share of its own site's tab."""
     call = wasm_compile.call
 
-    def new_tab() -> None:
+    def new_tab() -> str:
         handle = call(f"{base}/window/new", "POST", {"type": "tab"})["handle"]
         call(f"{base}/window", "POST", {"handle": handle})
+        return handle
 
     new_tab()
     starter = dict(asked(log, 1))
@@ -233,8 +235,9 @@ def check_worker(base: str, port: int, log: pathlib.Path, person: str) -> str:
             return "the frame's worker or the opened windows did not start"
     before = dict(ASKED.findall(log.read_text(errors="replace")))
     busy_shares = {share for process, share in before.items() if process not in starter}
-    new_tab()
-    call(f"{base}/url", "POST", {"url": f"http://{HOSTS[1]}:{port}/uses-worker"})
+    holder = new_tab()
+    uses_worker = f"http://{HOSTS[1]}:{port}/uses-worker"
+    call(f"{base}/url", "POST", {"url": uses_worker})
     # The tab's page and the worker's manager are the two that had asked for nothing before.
     deadline = time.monotonic() + TIMEOUT
     while len(new := {p: s for p, s in ASKED.findall(log.read_text(errors="replace")) if p not in before}) < 2:
@@ -245,6 +248,47 @@ def check_worker(base: str, port: int, log: pathlib.Path, person: str) -> str:
         return f"the worker is not in the share of its own site's tab: {new}, the starter's {busy_shares}"
     if (title := wasm_compile.title_of(base)) != "PASS":
         return f"the worker of the site's own tab says {title!r}"
+
+    # The page asked first, and then the worker that it asked to compile.
+    worker = list(new)[1]
+    holder_share = new[worker]
+
+    def use_worker() -> tuple[str, str]:
+        """Has this tab's page connect and the worker compile. Gives the share of the page and of the worker."""
+        count = len(ASKED.findall(log.read_text(errors="replace")))
+        call(f"{base}/url", "POST", {"url": uses_worker})
+        if (title := wasm_compile.title_of(base)) != "PASS":
+            raise OSError(f"a tab of the worker's site says {title!r}")
+        # The windows that compile without end go on asking: leave out all that had asked before.
+        since = ASKED.findall(log.read_text(errors="replace"))[count:]
+        found = {process: share for process, share in since if process == worker or process not in before}
+        shares = [share for process, share in found.items() if process != worker]
+        if worker not in found or len(shares) != 1:
+            raise OSError(f"expected the page and the worker {worker} to compile: {found}")
+        return shares[0], found[worker]
+
+    second = new_tab()
+    page_share, worker_share = use_worker()
+    if page_share == holder_share or worker_share != holder_share:
+        return f"a second tab of the site took the worker: {worker_share}, the first tab's {holder_share}"
+
+    call(f"{base}/window", "POST", {"handle": holder})
+    call(f"{base}/url", "POST", {"url": f"http://{HOSTS[0]}:{port}/person"})
+    if (title := wasm_compile.title_of(base)) != "PASS":
+        return f"the first tab, on another site, says {title!r}"
+    call(f"{base}/window", "POST", {"handle": second})
+    new_tab()
+    page_share, worker_share = use_worker()
+    if worker_share != page_share:
+        return f"a tab that has left the site keeps the worker: {worker_share}, not {page_share}"
+
+    # The new holder.
+    call(f"{base}/window", "DELETE")
+    call(f"{base}/window", "POST", {"handle": holder})
+    new_tab()
+    page_share, worker_share = use_worker()
+    if worker_share != page_share:
+        return f"a closed tab keeps the worker: {worker_share}, not {page_share}"
     return ""
 
 

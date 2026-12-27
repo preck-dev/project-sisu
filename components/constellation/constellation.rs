@@ -1401,7 +1401,7 @@ where
         &self,
         pipeline_id: PipelineId,
         origin: &ImmutableOrigin,
-    ) -> Option<(ManagerClaim, u64)> {
+    ) -> Option<(ManagerClaim, WebViewId, u64)> {
         let pipeline = self.pipelines.get(&pipeline_id)?;
         let webview = self.webviews.get(&pipeline.webview_id)?;
         let top_level = BrowsingContextId::from(pipeline.webview_id);
@@ -1420,7 +1420,19 @@ where
         } else {
             ManagerClaim::PersonsTabOfItsSite
         };
-        Some((claim, webview.compile_share))
+        Some((claim, pipeline.webview_id, webview.compile_share))
+    }
+
+    /// Whether the tab that holds a worker manager's share is closed, or now shows a page of
+    /// another site than the manager's.
+    fn manager_holder_left(&self, holder: Option<WebViewId>, origin: &ImmutableOrigin) -> bool {
+        holder.is_some_and(|webview_id| {
+            !self
+                .browsing_contexts
+                .get(&BrowsingContextId::from(webview_id))
+                .and_then(|context| self.pipelines.get(&context.pipeline_id))
+                .is_some_and(|page| is_same_site(&page.origin(), origin))
+        })
     }
 
     /// Helper function for creating a pipeline
@@ -3266,6 +3278,12 @@ where
         let is_private = pipeline.event_loop.is_private();
         let key = (origin.clone(), is_private);
         let claim = self.manager_claim_of(pipeline_id, &origin);
+        let holder_left = self.manager_holder_left(
+            self.shared_worker_managers
+                .get(&key)
+                .and_then(|manager| manager.compile_share.holder()),
+            &origin,
+        );
         request.creation.browsing_context_id = pipeline.browsing_context_id;
         let (resource_threads, storage_threads) =
             self.shared_worker_threads(&key, &origin, is_private);
@@ -3354,8 +3372,8 @@ where
             .expect("The manager was there or has just been made");
         // Before the manager is told of the connection, so that what the worker compiles for this
         // page is in the right share.
-        if let Some((claim, share)) = claim {
-            manager.compile_share.claim(claim, share);
+        if let Some((claim, tab, share)) = claim {
+            manager.compile_share.claim(claim, tab, share, holder_left);
         }
         manager.owners.insert(pipeline_id);
         manager.stays |= request.creation.options.extended_lifetime;
@@ -4458,6 +4476,12 @@ where
         // A manager's compiles count for the tab that it is started for, until a tab of its own
         // site uses it.
         let claim = self.manager_claim_of(pipeline_id, &origin);
+        let holder_left = self.manager_holder_left(
+            self.sw_managers
+                .get(&(origin.clone(), is_private))
+                .and_then(|manager| manager.compile_share.holder()),
+            &origin,
+        );
         let starter_share = self
             .pipelines
             .get(&pipeline_id)
@@ -4592,8 +4616,8 @@ where
                 })
             },
         };
-        if let Some((claim, share)) = claim {
-            manager.compile_share.claim(claim, share);
+        if let Some((claim, tab, share)) = claim {
+            manager.compile_share.claim(claim, tab, share, holder_left);
         }
         if let Err(err) = manager
             .sender
