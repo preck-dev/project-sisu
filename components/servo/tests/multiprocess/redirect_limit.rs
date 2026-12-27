@@ -82,7 +82,7 @@ fn follow(cases: &[(String, Option<usize>)]) {
                 format!("{count} {count}"),
             ),
             None => (
-                "String(document.body.textContent.includes('TooManyRedirects'))",
+                "String(document.body.textContent.includes('Too many redirects'))",
                 "true".to_owned(),
             ),
         };
