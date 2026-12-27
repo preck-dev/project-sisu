@@ -85,6 +85,11 @@ pub(crate) struct MediaFrameRenderer {
     poster_frame: Option<MediaFrame>,
     /// Holds pictures back while a new player is catching up.
     held: HeldPicture<VideoFrame>,
+    /// The picture that was to be presented when a video frame last asked for layout. A later
+    /// frame of the same picture reaches the screen without it. Forgotten whenever the show
+    /// poster flag is set, as layout may have been run for another picture in between.
+    /// Kept here and not in the element, whose size is watched.
+    frame_laid_out: Option<ImageKey>,
 }
 
 impl MediaFrameRenderer {
@@ -105,7 +110,12 @@ impl MediaFrameRenderer {
             current_frame_holder: None,
             poster_frame: None,
             held: Default::default(),
+            frame_laid_out: None,
         }
+    }
+
+    pub(crate) fn replace_frame_laid_out(&mut self, key: Option<ImageKey>) -> Option<ImageKey> {
+        std::mem::replace(&mut self.frame_laid_out, key)
     }
 
     pub(crate) fn current_frame(&self) -> Option<MediaFrame> {

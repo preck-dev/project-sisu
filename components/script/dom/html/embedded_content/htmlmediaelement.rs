@@ -40,7 +40,6 @@ use servo_media::{ClientContextId, ServoMedia, SupportsMediaType};
 use servo_url::ServoUrl;
 use stylo_atoms::Atom;
 use uuid::Uuid;
-use webrender_api::ImageKey;
 
 use crate::dom::audio::audiotrack::AudioTrack;
 use crate::dom::audio::audiotracklist::AudioTrackList;
@@ -240,11 +239,6 @@ pub(crate) struct HTMLMediaElement {
     event_handler: RefCell<Option<Arc<Mutex<HTMLMediaElementEventHandler>>>>,
     /// <https://html.spec.whatwg.org/multipage/#show-poster-flag>
     show_poster: Cell<bool>,
-    /// The picture that was to be presented when a video frame last asked for layout. A later
-    /// frame of the same picture reaches the screen without it. Forgotten whenever the show
-    /// poster flag is set, as layout may have been run for another picture in between.
-    #[no_trace]
-    frame_laid_out: Cell<Option<ImageKey>>,
     /// <https://html.spec.whatwg.org/multipage/#dom-media-duration>
     duration: Cell<f64>,
     /// <https://html.spec.whatwg.org/multipage/#current-playback-position>
@@ -451,7 +445,6 @@ impl HTMLMediaElement {
             audio_renderer: Default::default(),
             event_handler: Default::default(),
             show_poster: Cell::new(true),
-            frame_laid_out: Cell::new(None),
             duration: Cell::new(f64::NAN),
             current_playback_position: Cell::new(0.),
             official_playback_position: Cell::new(0.),
@@ -3012,7 +3005,11 @@ impl HTMLMediaElement {
         let presented = self
             .get_current_frame_to_present()
             .map(|frame| frame.image_key);
-        let laid_out = self.frame_laid_out.replace(presented);
+        let laid_out = self
+            .video_renderer
+            .lock()
+            .unwrap()
+            .replace_frame_laid_out(presented);
 
         if video_element.set_natural_dimensions(
             no_gc,
@@ -3351,7 +3348,10 @@ impl HTMLMediaElement {
 
     fn set_show_poster(&self, show_poster: bool) {
         self.show_poster.set(show_poster);
-        self.frame_laid_out.set(None);
+        self.video_renderer
+            .lock()
+            .unwrap()
+            .replace_frame_laid_out(None);
     }
 
     pub(crate) fn show_poster(&self) -> bool {
