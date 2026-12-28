@@ -10,7 +10,7 @@ The `cargo test` steps of this crate in the two build workflows, one row for eac
 
 | Command | Runs on | What it is |
 | --- | --- | --- |
-| `cargo test -p preck-broker` | Linux and Windows | What the first process checks of what a content process asks for (issue #95, [`design/process-broker.md`](../../design/process-broker.md)). A check that is taken out of the code fails its own test (section 4 of the design note). One item for each test file [below](#cargo-test--p-preck-broker). |
+| `cargo test -p preck-broker` | Linux and Windows | What the first process checks of what a content process asks for (issue #95, [`design/process-broker.md`](../../design/process-broker.md)). A check that is taken out of the code fails its own test (section 4 of the design note). One item for each test file [below](#cargo-test--p-preck-broker). On Linux it is run with `cargo nextest run`, which runs the test programs side by side (issue #2232, `.config/nextest.toml`, profile `broker`). |
 
 ## `cargo test -p preck-broker`
 
