@@ -58,6 +58,9 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         if phases_run.contains(ReflowPhasesRun::BuiltStackingContextTree) {
             phases.push(DOMString::from_static("BuiltStackingContextTree"))
         }
+        if phases_run.contains(ReflowPhasesRun::UpdatedProperties) {
+            phases.push(DOMString::from_static("UpdatedProperties"))
+        }
         if phases_run.contains(ReflowPhasesRun::BuiltDisplayList) {
             phases.push(DOMString::from_static("BuiltDisplayList"))
         }

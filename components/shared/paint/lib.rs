@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bitflags::bitflags;
-use display_list::{DisplayListDepth, PaintDisplayListInfo};
+use display_list::{DisplayListDepth, PaintDisplayListInfo, PropertyUpdate};
 use embedder_traits::ScreenGeometry;
 use euclid::default::Size2D as UntypedSize2D;
 use profile_traits::mem::{OpaqueSender, ReportsChan};
@@ -181,6 +181,16 @@ pub enum PaintMessage {
         display_list_data: SerializableDisplayListPayload,
         /// How deep the display list goes, and where in it the embedded pages are.
         display_list_depth: DisplayListDepth,
+    },
+    /// Change values of the display list that a pipeline has, in the place of a new list.
+    UpdateProperties {
+        /// The [`WebViewId`] of the list.
+        webview_id: WebViewId,
+        /// The `Pipeline` of the list.
+        pipeline_id: PipelineId,
+        /// [`PaintDisplayListInfo::list_number`] of the list. Another list is not changed.
+        list_number: u64,
+        update: PropertyUpdate,
     },
     /// Ask the renderer to generate a frame for the current set of display lists
     /// from the given `PainterId`s that have been sent to the renderer.
@@ -638,6 +648,24 @@ impl CrossProcessPaintApi {
 
         if let Err(error) = display_list_data_sender.send(display_list_data) {
             warn!("Error sending display list: {error}");
+        }
+    }
+
+    /// Change values of the display list number `list_number` of a pipeline.
+    pub fn update_properties(
+        &self,
+        webview_id: WebViewId,
+        pipeline_id: PipelineId,
+        list_number: u64,
+        update: PropertyUpdate,
+    ) {
+        if let Err(error) = self.0.send(PaintMessage::UpdateProperties {
+            webview_id,
+            pipeline_id,
+            list_number,
+            update,
+        }) {
+            warn!("Error sending property update: {error}");
         }
     }
 
