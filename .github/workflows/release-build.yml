@@ -46,8 +46,11 @@ concurrency:
   cancel-in-progress: false
 
 # Cargo tries a download that breaks off this often again (docs/checks.md, "Downloads that break off").
+# RELEASE_ENGINE is the JavaScript engine of what a release holds, `spidermonkey` or `boa`, named
+# here so that the default features do not choose it (issue #2209).
 env:
   CARGO_NET_RETRY: "10"
+  RELEASE_ENGINE: spidermonkey
 
 jobs:
   windows:
@@ -154,15 +157,17 @@ jobs:
           python release-tools\etc\ci\check_release_version.py $env:TAG preck\shell\Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw "The tag $env:TAG does not name the version of the program" }
 
-      # The engine of the tag is what the window's default features name. A release on Boa also
-      # builds and packs the compiler of WebAssembly (issue #2119). Asked here and nowhere else;
-      # the script stops if the list names no engine or both (issue #2162).
-      - name: Find out the engine of the tag (etc\ci\release_engine.py)
+      # The engine is the one that RELEASE_ENGINE names, whatever the tag's default features say. A
+      # release on Boa also builds and packs the compiler of WebAssembly (issue #2119). The script
+      # stops if the tag cannot be built with the engine. It is kept for the check of the program.
+      - name: Take the engine that RELEASE_ENGINE names (etc\ci\release_engine.py)
         run: |
-          $engine = python release-tools\etc\ci\release_engine.py preck\shell\Cargo.toml
-          if ($LASTEXITCODE -ne 0) { throw "The engine of the tag $env:TAG could not be found out" }
-          "The engine: $engine"
-          "BOA=$("$($engine -eq 'boa')".ToLowerInvariant())" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          $features = python release-tools\etc\ci\release_engine.py features $env:RELEASE_ENGINE preck\shell\Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "The tag $env:TAG cannot be built with the engine '$env:RELEASE_ENGINE'" }
+          Copy-Item release-tools\etc\ci\release_engine.py $env:RUNNER_TEMP
+          "The engine: $env:RELEASE_ENGINE; the features of the window: '$features'"
+          "WINDOW_FEATURES=$features" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "BOA=$("$($env:RELEASE_ENGINE -eq 'boa')".ToLowerInvariant())" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       # No release is made while a text of the first-run screen is still to be written (rule
       # FN9 of docs/design/first-run.md, issue #553).
@@ -270,8 +275,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force target\release | Out-Null
           New-Item -ItemType File -Force target\release\servoshell.exe | Out-Null
-          # On Boa `mach` must be told the feature, or it does not build the compiler.
-          $engine = @(if ($env:BOA -eq 'true') { '--no-default-features', '--features', 'window,boa' })
+          # The engine by name (on Boa `mach` also needs it to build the compiler). Empty for a tag
+          # from before the engine was a feature.
+          $engine = @(if ($env:WINDOW_FEATURES) { '--no-default-features', '--features', $env:WINDOW_FEATURES })
           if ($env:PLAIN -eq 'true' -or -not (Test-Path etc\pgo\build.py)) {
             'One build, without a recorded profile'
             .\mach build --release --media-stack dummy --locked -p preck-shell @engine
@@ -402,6 +408,10 @@ jobs:
             throw "LICENCES.html in the zip does not name the tag $env:TAG, or holds the word PLACEHOLDER"
           }
           if (Test-Path "$unzipped\servoshell.exe") { throw 'The zip holds servoshell.exe (the empty file that the build needs), which it must not' }
+          # The program holds the engine that RELEASE_ENGINE names and not the other (issue #2209).
+          python "$env:RUNNER_TEMP\release_engine.py" holds $env:RELEASE_ENGINE "$unzipped\preck-shell.exe"
+          if ($LASTEXITCODE -ne 0) { throw "preck-shell.exe in the zip is not a program on $env:RELEASE_ENGINE alone" }
+          if ($env:BOA -ne 'true' -and (Test-Path "$unzipped\preck-wasm-compiler.exe")) { throw 'The zip of a release on SpiderMonkey holds preck-wasm-compiler.exe, which belongs to Boa' }
           $gst = @(Get-ChildItem $unzipped -Recurse -File | Where-Object { $_.Name -like 'gst*' -or $_.Name -like 'avcodec-*' })
           if ($gst.Count -gt 0) { throw "The zip holds files of GStreamer or FFmpeg, which a published build must not (issue #269): $(($gst | ForEach-Object { $_.Name }) -join ', ')" }
           "{0} files in the zip" -f (Get-ChildItem $unzipped -Recurse -File).Count
@@ -568,10 +578,22 @@ jobs:
 
           Invoke-WithRetry 'mach fetch' { .\mach fetch }
 
+      # The script is that of the commit of this workflow, as in the first job.
+      - name: Get the check of the engine
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-tools
+          sparse-checkout: etc/ci/release_engine.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Build servoshell and the headless test program, release mode
         id: build
         run: |
-          .\mach build --release --media-stack dummy --locked
+          # The engine that RELEASE_ENGINE names, not the default one (issue #2209).
+          $engine = @(if ($env:RELEASE_ENGINE -eq 'boa') { '--features', 'boa' } else { '--no-default-features', '--features', 'default_base' })
+          .\mach build --release --media-stack dummy --locked @engine
           if ($LASTEXITCODE -ne 0) { throw 'mach build --release failed' }
           .\mach build --release --media-stack dummy --locked -p preck-headless
           if ($LASTEXITCODE -ne 0) { throw 'mach build --release -p preck-headless failed' }
@@ -588,6 +610,12 @@ jobs:
         run: |
           target\release\preck-headless.exe smoke --sandbox
           if ($LASTEXITCODE -ne 0) { throw 'preck-headless smoke --sandbox of the release build failed' }
+
+      - name: Check that servoshell.exe holds the engine that RELEASE_ENGINE names, and no other
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python release-tools\etc\ci\release_engine.py holds $env:RELEASE_ENGINE target\release\servoshell.exe
+          if ($LASTEXITCODE -ne 0) { throw "servoshell.exe is not a program on $env:RELEASE_ENGINE alone" }
 
       # As in the first job (issue #1251).
       - name: Check that servoshell.exe holds no C zlib
