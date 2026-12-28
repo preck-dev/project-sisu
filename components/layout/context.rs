@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU32};
 
 use embedder_traits::UntrustedNodeAddress;
 use euclid::Size2D;
@@ -72,6 +72,9 @@ pub(crate) struct LayoutContext<'a> {
 
     /// Set by the style traversal when it styles a query container for the inline size.
     pub met_size_container: AtomicBool,
+
+    /// How many elements the style traversal gave a new style.
+    pub styled_element_count: AtomicU32,
 
     /// The number of this reflow. A reflow that only goes on with the query containers of
     /// the one before keeps its number.

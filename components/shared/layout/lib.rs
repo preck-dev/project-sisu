@@ -838,6 +838,9 @@ pub struct ReflowStatistics {
     /// A count of the number of fragments that are reused, but may have had some descendant
     /// fragment change.
     pub only_descendants_changed_count: u32,
+    /// A count of the number of elements that the style traversal gave a new style, in all
+    /// passes of the reflow.
+    pub styled_element_count: u32,
     /// A count of the number of accessibility nodes which were checked for changes based on their
     /// corresponding DOM nodes (whether the check resulted in changes or not).
     pub nodes_updated_from_dom: u32,

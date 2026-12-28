@@ -17,10 +17,10 @@ State: the inline size is built and the pref is on by default. Section 7 lists w
 The model is Firefox's (`nsPresContext`, the update of the container query styles): whole passes, not style from inside layout.
 
 1. Style, build boxes and lay out as now. A container that has no size yet answers "unknown": its queries do not match.
-2. Walk the flat tree from the root, outer before inner. For each size container, take the content box of its box. If it differs from the size stored on the element, store the new one, mark the element's whole subtree to be styled again, mark its ancestors as having dirty descendants, and do not go below it in this walk.
+2. Walk the flat tree from the root, outer before inner. For each size container, take the content box of its box. If it differs from the size stored on the element, store the new one and mark what it can change under the container (section 4). If anything was marked, mark its ancestors as having dirty descendants, and do not go below it in this walk.
 3. If something was marked, run another pass of style, boxes and layout, then walk again.
 
-Stylo is made for this. Our fork needed one change: `@container` and the `container` shorthand were parsed for Gecko only, and are now parsed here behind the same pref. `TElement::query_container_size` is the hook, its cascade already flags what depends on a size container, it does not share styles between containers, and it restyles a subtree itself when an element stops being a size container.
+Stylo is made for this. Our fork needed one change: `@container` and the `container` shorthand were parsed for Gecko only, and are now parsed here behind the same pref. `TElement::query_container_size` is the hook, its cascade already flags what uses container units (our fork also what a size query was asked about), it does not share styles between containers, and it restyles a subtree itself when an element stops being a size container.
 
 **What is kept:** the box and fragment trees, their caches, and the styles outside the marked subtrees; the usual restyle damage says what is built again. **The stored size** is one field in `StyleData` (in `layout_api`, so that `script` can read it). Only layout writes it, between two traversals.
 
@@ -39,9 +39,17 @@ A container's size must not depend on its contents, or the passes could flip for
 
 ## 4. When a container changes its size
 
-Every layout ends with the walk, whatever caused it: a resized window, a changed style, new content, a script. So there is no invalidation of its own to keep up to date: the comparison with the stored size is the invalidation. The whole subtree is styled again, also where no query changes its answer. For a container near the root that is nearly the whole document, on each step of a window resize. Firefox does the same and notes it as something to refine; we measure before we refine.
+Every layout ends with the walk, whatever caused it: a resized window, a changed style, new content, a script. So there is no invalidation of its own to keep up to date: the comparison with the stored size is the invalidation.
 
-**The first style.** An element that a reflow styles for the first time may get its final style only in a later pass. When a container gets a new size, what under it was first styled in this reflow (or in the reflows that go on with it after the limit of passes) loses that style, and the next pass styles it as new. So no transition starts from a style that was never shown. Each element keeps the number of the reflow that first styled it.
+Not the whole subtree is styled again, only what the size can change:
+
+- **An element that a size query was asked about**, also when the answer was no, and also for a pseudo-element that the answer keeps away. Our Stylo fork notes it in the style (`DEPENDS_ON_CONTAINER_SIZE_QUERY`). The element is matched and cascaded again by itself. Which limit of a query was crossed is not looked at: where no answer changed, the new style is the old one and nothing below follows.
+- **An element with container units** (`cqw` and the others).
+- **An element with animations**: the keyframes may hold container units.
+
+What inherits from these follows in the style traversal, as after any change. A container under which nothing is marked passes the walk on at once to the containers inside it.
+
+**The first style.** An element that a reflow styles for the first time may get its final style only in a later pass. When a container gets a new size, each element that is marked, and each one under a marked one, loses that style if it got it in this reflow (or in the reflows that go on with it after the limit of passes), and the next pass styles it as new. So no transition starts from a style that was never shown. Each element keeps the number of the reflow that first styled it.
 
 **Time of nesting** (release build on a GitHub Linux runner, headless, 28 December 2026). A page of nested `inline-size` containers, one paragraph in each, timed by forcing layout from script. The first time is measured until the innermost query has its
 answer. After the body got narrower only the first reflow is timed (the innermost answer does not
