@@ -114,6 +114,15 @@ enum Role {
 }
 
 fn main() {
+    // nextest asks each test program for its tests before it runs any (issue #2232). This one
+    // is one test to it, and none of them is ignored.
+    let listing: Vec<String> = std::env::args().skip(1).collect();
+    if listing.iter().any(|argument| argument == "--list") {
+        if !listing.iter().any(|argument| argument == "--ignored") {
+            println!("lifeline: test");
+        }
+        return;
+    }
     opts::initialize_options(Opts {
         multiprocess: true,
         ..Opts::default()
