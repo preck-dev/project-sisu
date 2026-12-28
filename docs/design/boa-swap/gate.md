@@ -6,68 +6,75 @@
 
 # The gate for the switch, line by line
 
-- **Issue:** [#2069](https://github.com/preck-dev/project-sisu/issues/2069)
-- **Date:** 27 December 2026
+- **Issues:** [#2069](https://github.com/preck-dev/project-sisu/issues/2069), and [#2106](https://github.com/preck-dev/project-sisu/issues/2106) for the figures below
+- **Date:** 28 December 2026
 - **The gate:** [the plan](../boa-swap.md), section 5, milestone 10, as changed by [milestones 6 to 10](milestone-6.md), section 7.
 - This page holds today's figures. [How far it is to the switch](distance.md) keeps the earlier ones and their detail.
 - **The second page:** [before Boa is in a download](download.md), what a person who downloads the browser may rely on ([#2118](https://github.com/preck-dev/project-sisu/issues/2118)).
 
 ## 1. In brief
 
-**Not yet: lines 1 and 2 of the gate are not met.** Line 3 is met in part: of 100 target sites 91 become usable on Boa's build and 92 on SpiderMonkey's (the quieter of two runs; the busy one had 90 and 93).
+**Recommendation: switch `dev` to Boa, with the exceptions below accepted by name.** Lines 1 and 2 are not met as they are written; what they lack is narrow and known. This is about the engine that `dev` is built with. **A release built on Boa is a separate step:** [download.md](download.md), section 3 (`WebAssembly` off while content processes are off), and site 88 mended.
 
-- **Not met:** two directories are short of 95 % (`wasm/`, `import-maps/`), and 5 tests crashed on Boa only, two of them by faults of WebDriver and not of Boa.
-- **Met:** both speed lines (on the benchmarks, not in the browser) and the ban on new machine code.
-- **Met but for one item:** one stub is left, `CSS.paintWorklet`, behind a preference that is off.
-- **Outside the gate:** the window's features that were tried work on Boa on Windows and Linux. A person would notice that pages on Boa are usable later (a median of 4.3 s against 3.5 s on the target sites) and that its pauses are longer. Developers lose the debugger of `servoshell --devtools`.
+| Line | Verdict | The exception |
+| --- | --- | --- |
+| 1 | Not met | `wasm/` at 92.98 %; 204 of its 205 missing subtests are of features that are off on Boa |
+| 2 | Not met | 3 tests end as `CRASH` on Boa only: two are too slow for a debug build, on the third SpiderMonkey's build runs out of time |
+| 3 | Met, but for one site | Site 88 stops answering on Boa in some visits. Boa is slower: over 3 s later on 16 of 93 sites |
+| 4, 5, 6 | Met | |
+| 7 | Met, but for one stub | `CSS.paintWorklet`, off by default |
+
+What speaks against switching now: a person notices the slower sites and the collector's long pauses (section 4), and the times of line 3 are not of a quiet machine (section 2.1).
 
 ## 2. The lines
 
-| # | The gate asks | Today | Met? | Commit | Open issues |
-| --- | --- | --- | --- | --- | --- |
-| 1 | In every directory, 95 % of the subtests that SpiderMonkey's build passes (`wasm/` against the default build; a directory with fewer than 100 subtests may lack five) | 94 of 96 directories. Short: `wasm/`, 22 of 192,410 (`WebAssembly` is off on Boa). That figure is the whole directory, `wasm/core/` included; the line counts `wasm/jsapi`, `wasm/webapi` and `wasm/serialization`. With the preference on, a later run of those three has 3,463 of 3,688 (93.9%, `8d1d0b29b8` with the change of [2095](https://github.com/preck-dev/project-sisu/pull/2095); [milestone 8](milestone-8.md), section 9), still short. `wasm/core/`, the garbage-collected types and 64-bit memories are [#2092](https://github.com/preck-dev/project-sisu/issues/2092), open until it has its recommendation (before the switch or after it); `import-maps/`, 369 of 394 (one test ends as `CRASH`, by a fault of WebDriver, not of Boa, mended on `dev` by [2083](https://github.com/preck-dev/project-sisu/pull/2083) after this run). `focus/` passes by the floor only | No | `14e250768d6`, pin `2eae9432` | [#1953](https://github.com/preck-dev/project-sisu/issues/1953), [#2092](https://github.com/preck-dev/project-sisu/issues/2092) |
-| 2 | No test crashes that does not crash on the baseline | 5 tests: two of WebGL (slow loops; since the run, [2091](https://github.com/preck-dev/project-sisu/pull/2091) made both faster, and `multisample-corruption` still runs out of time), one that another test leaves no browser for (a fault of WebDriver's close, mended on `dev` by [2064](https://github.com/preck-dev/project-sisu/pull/2064)), one too slow in a debug build on both engines, one of import maps (a fault of WebDriver when a window closes, not of Boa, mended on `dev` by [2083](https://github.com/preck-dev/project-sisu/pull/2083)) | No | `14e250768d6` | [#2046](https://github.com/preck-dev/project-sisu/issues/2046), [#1955](https://github.com/preck-dev/project-sisu/issues/1955) (its window test: [2064](https://github.com/preck-dev/project-sisu/pull/2064)) |
-| 3 | Real pages load, scroll and navigate; the target sites on both builds, the differences recorded | Loading, 100 sites, three visits each: in the quieter run 91 usable within 60 s on Boa and 92 on SpiderMonkey, in the busy run 90 and 93. A link worked on 54 and 57 of the 90 usable on both (busy run). Scrolling was tried on 14 sites only, which scroll on both ([distance.md](distance.md), section 6). The differences are in section 2.1 | In part | `14e250768d6`, pin `2eae9432` | [#2014](https://github.com/preck-dev/project-sisu/issues/2014), [#2078](https://github.com/preck-dev/project-sisu/issues/2078), [#2079](https://github.com/preck-dev/project-sisu/issues/2079), [#2086](https://github.com/preck-dev/project-sisu/issues/2086), [#2101](https://github.com/preck-dev/project-sisu/issues/2101) |
-| 4 | The kernels' total at most 3 times SpiderMonkey without compilers | 1.48 times: 1,743 ms against 1,181 ms of processor time for the six kernels (medians of 5 runs; SpiderMonkey with its compilers: 195 ms) | Yes | `cd530407c9`, pin `86c7a955` | |
-| 5 | A first visit to the heavy sites at most 1.5 times SpiderMonkey without compilers | 1.20 times: 45.9 s against 38.2 s of processor time, added up over the 99 sites (medians of 5 runs; SpiderMonkey with its compilers: 28.5 s). Measured with `preck-js-measure` and jemalloc, not in the browser, on a machine that did other work | Yes | `cd530407c9`, pin `86c7a955` | [#561](https://github.com/preck-dev/project-sisu/issues/561) (the further goal; the gate does not need it) |
-| 6 | Content processes start and load pages under the ban on new machine code, WebAssembly included | Linux: yes. The window's page tests run in content processes that say new machine code is banned, and `tests/boa/wasm-compile` passes with its pages in such a process (job). Windows: the page tests pass under the ban (checks); WebAssembly: `tests/boa/wasm-compile` passes with its pages in such a process ([job](https://github.com/preck-dev/project-sisu/actions/runs/52043430925)). `WebAssembly` was on by preference for that test; it is off by default on Boa. Since these runs, a module is compiled in a process of its own ([2042](https://github.com/preck-dev/project-sisu/pull/2042)); the job was not run again with that | Yes | `65084a3d1a`, `18c0fbfa6dc` | [#1953](https://github.com/preck-dev/project-sisu/issues/1953) (`WebAssembly` off by default) |
-| 7 | No "not yet ported" mark remains | No mark: 0 `// not yet ported` comments, 0 stubs and 0 pieces of glue not written in the generator's output and in `script_bindings`. One stub is left in the scripting crates, marked `7`: `CSS.paintWorklet`, which is behind `dom_worklet_enabled` (off by default). That `WebAssembly` is off has no mark | Yes, but for that one stub | `cd530407c9` | [#2074](https://github.com/preck-dev/project-sisu/issues/2074) |
-| Outside the gate | No line: the time until a site is usable, against SpiderMonkey **with** its compilers, which is what a person feels | Median of the 91 sites usable in both: 4.3 s on Boa, 3.5 s on SpiderMonkey. The middle of the ratios is 1.19. Boa is more than 1 s sooner on 4 sites, within 1 s on 51, 1 to 3 s later on 23, 3 to 10 s on 7 and more than 10 s on 6 (quieter run of section 2.1) | No line | `14e250768d6`, pin `2eae9432` | [#2101](https://github.com/preck-dev/project-sisu/issues/2101), [#2071](https://github.com/preck-dev/project-sisu/issues/2071), [#2013](https://github.com/preck-dev/project-sisu/issues/2013), [#2086](https://github.com/preck-dev/project-sisu/issues/2086) |
+All figures are of one commit of `dev`, `d4bec7ac98`, Boa pin `0861acbf`, with `WebAssembly` on. The times of line 3 alone are of a machine that was not quiet.
+
+| # | The gate asks | Today | Met? | Open issues |
+| --- | --- | --- | --- | --- |
+| 1 | In every directory, 95 % of the subtests that SpiderMonkey's build passes (`wasm/` against the default build, counting `wasm/jsapi`, `wasm/webapi` and `wasm/serialization`; a directory with fewer than 100 subtests may lack five) | 95 of 96 directories ([run](https://github.com/preck-dev/project-sisu/actions/runs/52118469952), shared and service worker variants apart). **The exception: `wasm/`**, 2,717 of 2,922 (92.98 %; 93.7 % with all variants). Of the 205 missing, 120 are features that are off on Boa (garbage-collected types 70, promise integration 40, legacy exceptions 10), 84 are the `js-string` built-ins (off too) and 1 is in `webapi/`; without the 120 it is 96.97 %, without all 204 only that one is missing. The whole directory, `wasm/core/` included, has 30,126 of 192,410: its harness needs 64-bit memories and garbage-collected types ([#2092](https://github.com/preck-dev/project-sisu/issues/2092); none before the switch) | No, one directory | [#2092](https://github.com/preck-dev/project-sisu/issues/2092) |
+| 2 | No test crashes that does not crash on the baseline | **3 tests, the exceptions by name**, none of them run again alone: `_webgl/conformance/uniforms/out-of-bounds-uniform-array-access.html` (33 subtests, a slow loop); `encoding/encodeInto-tail-unmodified.any.html` (1 subtest; 12.3 s in a debug build, limit 10 s); `dom/nodes/NodeList-static-length-getter-tampered-2.html` (1 subtest; SpiderMonkey's build runs out of time on it). 28 more crash on both builds, 2 on SpiderMonkey's only | No, 3 tests | [#2046](https://github.com/preck-dev/project-sisu/issues/2046), [#561](https://github.com/preck-dev/project-sisu/issues/561) |
+| 3 | Real pages load, scroll and navigate; the target sites on both builds, the differences recorded | 93 of 100 sites are usable within 60 s on each build, the same 93. A first link worked on 61 sites on SpiderMonkey and 59 on Boa. No crash. Median time until usable 3.9 s and 4.7 s. Scrolling was not tried (section 2.1) | Yes, but for site 88 | [#2086](https://github.com/preck-dev/project-sisu/issues/2086), [#2101](https://github.com/preck-dev/project-sisu/issues/2101) |
+| 4 | The kernels' total at most 3 times SpiderMonkey without compilers | 1.35 times: 1,775 ms against 1,313 ms of processor time for the six kernels (medians of 5 runs; SpiderMonkey with its compilers: 206 ms) | Yes | |
+| 5 | A first visit to the heavy sites at most 1.5 times SpiderMonkey without compilers | 1.15 times: 46.8 s against 40.6 s of processor time, added up over the 99 sites (medians of 5 runs; SpiderMonkey with its compilers: 30.6 s). Measured with `preck-js-measure`, not in the browser | Yes | [#561](https://github.com/preck-dev/project-sisu/issues/561) |
+| 6 | Content processes start and load pages under the ban on new machine code, WebAssembly included | The push runs on this commit passed, [Linux](https://github.com/preck-dev/project-sisu/actions/runs/52115002259) and [Windows](https://github.com/preck-dev/project-sisu/actions/runs/52115002184). `tests/boa/wasm-compile` passed on both, in one process, with `--multiprocess` and with `--multiprocess --sandbox`; `wasm-shares` passed on both | Yes | |
+| 7 | No "not yet ported" mark remains | 0 `// not yet ported` comments, 0 stubs and 0 pieces of glue not written in the generator's output. One stub is left in the scripting crates, marked `7`: `CSS.paintWorklet`, behind `dom_worklet_enabled` (off by default) | Yes, but for that one stub | [#2074](https://github.com/preck-dev/project-sisu/issues/2074) |
 
 ### 2.1 Line 3: the differences on the target sites
 
-**The sites were run on `14e250768d6`, pin `2eae9432`, and not again since.** `dev` has pin `e023813c` (`00a7ef0428`), which brings among other things young collections ([2049](https://github.com/preck-dev/project-sisu/pull/2049)), the mend for site 56, constants computed through parentheses and a jump table for `switch` ([2068](https://github.com/preck-dev/project-sisu/pull/2068)), and variables that stay in registers beside a direct `eval` ([2091](https://github.com/preck-dev/project-sisu/pull/2091)), and quicker `charCodeAt` and `Math.imul` ([2098](https://github.com/preck-dev/project-sisu/pull/2098)). What they change on the sites is not measured.
+Release builds of `d4bec7ac98`, Linux, on Google's build machine, 28 December 2026. Sites are named by their position in [the list](../../measurements/compatibility-target-sites.csv). Two passes: the times alone, one visit at a time; then what a person sees and the memory, three sites at a time. The method is [`boa-sites.md`](../../measurements/boa-sites.md), section 1. An earlier attempt on this commit is not used: its script did not copy the `WebAssembly` compiler, so no module compiled. The script is mended, and a module is now compiled before each part.
 
-The fourth run of [#1830](https://github.com/preck-dev/project-sisu/issues/1830): release builds, Linux, on Google's build machine. Sites are named by their position in the list. Its write-up is [2093](https://github.com/preck-dev/project-sisu/pull/2093), still under review: the figures were counted a second time there, and the wording of its verdicts is being corrected. There were two passes:
+**Times.** Three visits each, a time is the median. **The machine was not quiet:** load over one minute, median 7.0, from 0.6 to 30. No new job was let onto it, but jobs that were running went on. The pass ran in two sessions, because the machine was restarted after site 32.
 
-- **Busy:** all that is compared (times, search, link, pictures, memory), in two halves, the machine building other things (load over one minute: median 37).
-- **Quieter:** the times alone, of all 100 again, in one slot. It was not alone: four other jobs were running when it started and one towards its end (load over one minute: median 2.6, about 10 over positions 1 to 10, at most 29 as a site's median).
+| Boa until usable, against SpiderMonkey, on the 93 sites usable in both | Sites | Positions |
+| --- | ---: | --- |
+| More than 1 s sooner | 3 | 27, 34, 81 |
+| **Within 1 s** | **53** | |
+| 1 to 3 s later | 21 | |
+| **Over 3 s later** | **16** | 14, 88, 28, 100, 36, 63, 80, 77, 78, 13, 84, 60, 97, 54, 99, 56 |
 
-| Three visits each; a time is the median | SpiderMonkey | Boa |
-| --- | --- | --- |
-| Usable within 60 s, quieter pass | 92 | 91 |
-| Usable within 60 s, busy pass | 93 | 90 |
-| Median time until usable, quieter pass, on the 91 usable in both | 3.5 s | 4.3 s |
-| Median time until usable, busy pass, on the 90 usable in both | 4.8 s | 7.0 s |
-| A link worked (first visit, of the 90 of the busy pass) | 57 | 54 |
-| The search field took text (first visit, of the 90) | 49 | 48 |
-| Sites where a script thread panicked, behind the link ([#2088](https://github.com/preck-dev/project-sisu/issues/2088)) | 2 (28, 76) | 0 |
-| Memory of the browser's processes (PSS) after arrival, median of the sites | 1,124 MiB | 1,125 MiB |
+The latest (SpiderMonkey and Boa, seconds): 14 (6.7 and 37.4), 88 (4.3 and 21.5), 28 (12.0 and 28.7), 100 (6.2 and 17.6), 36 (6.4 and 16.5). Of the 16, [#2086](https://github.com/preck-dev/project-sisu/issues/2086) names 14, [#2071](https://github.com/preck-dev/project-sisu/issues/2071) 36, [#2013](https://github.com/preck-dev/project-sisu/issues/2013) 100, and [#2101](https://github.com/preck-dev/project-sisu/issues/2101) 28, 77 and 78. Never usable in either build: 20, 46, 51, 62, 71, 86, 91.
 
-Boa's processes hold more on 74 of the 100 sites (the median difference is 70 MiB), and 6 % more added up over all.
+**The front pages by eye,** one picture of each build. 98 sites show the same page, block page, error page or human check, apart from what changes from visit to visit, and apart from what is named here:
 
-**The front pages by eye:** 79 look the same on Boa as on SpiderMonkey, and 3 more are the same by text and element counts where a picture is missing (24, 45, 90). 13 show the same block page, error page or human check in both. 2 are held up on Boa (35, 56), and 3 have no picture on Boa (37, 57, 64).
+- **88:** no picture on Boa. The page stopped answering in 2 visits of 3 in the second pass, as it did in an [earlier run](../../measurements/boa-sites.md#7-the-fourth-run). Not reduced.
+- **97:** the first picture is missing on Boa. After the consent dialogue both builds show the same page, with equal counts.
+- **14:** Boa shows the page in dark colours, SpiderMonkey in light ones. Not looked into.
+- **36:** the video at the top is black on Boa.
+- **35, 37, 38, 57, 64:** human checks. In the picture, Boa still says it is verifying where SpiderMonkey shows the box to press.
+- **45, 56:** no front page picture in either build; the linked page looks alike. Site 56 no longer shows its error page on Boa.
 
-- **Usable in neither (quieter pass):** 20, 35, 46, 51, 62, 71, 86, 91.
-- **Usable on SpiderMonkey only:** 88 (in 2 visits of 3 Boa stopped answering for more than 45 s; in a second look it was usable in all 3; not reduced, no issue of its own).
-- **Usable on Boa only:** none.
-- **Later on Boa:** by more than 10 s on 14, 28, 100, 36, 26 and 78; by 3 to 10 s on 89, 77, 80, 63, 99, 84 and 97. 14 is in [#2086](https://github.com/preck-dev/project-sisu/issues/2086), 36 in [#2071](https://github.com/preck-dev/project-sisu/issues/2071), 100 in [#2013](https://github.com/preck-dev/project-sisu/issues/2013), and 26, 28, 77, 78 and 89 in [#2101](https://github.com/preck-dev/project-sisu/issues/2101); 80, 63, 99, 84 and 97 are named in none of these. For 26, SpiderMonkey's 1.0 s was counted on a page still loading; about 5 s against 13 s is the fair pair.
-- **14:** usable on Boa after 43 s, on SpiderMonkey after 4 s, in the quieter pass; not within 60 s in the busy one. Cause not known ([#2086](https://github.com/preck-dev/project-sisu/issues/2086)).
-- **24:** the page stops answering at times, on both builds.
-- **35:** blank in 2 visits of 3 on both builds and at its human check in 1, in the quieter pass; in the busy one Boa was blank in 3 of 3 and SpiderMonkey in 1 ([#2078](https://github.com/preck-dev/project-sisu/issues/2078)). A mend of its check box ([#2035](https://github.com/preck-dev/project-sisu/issues/2035)) came after the commit of the run.
-- **56:** an error page of the site on Boa. The cause is known and mended in the Boa fork ([#1988](https://github.com/preck-dev/project-sisu/issues/1988)); the pin of this run did not have the mend, `dev`'s pin has it now. Not tried again in the browser.
-- **37, 57, 64:** the screenshot timed out on Boa only, with equal counts of text and elements. 57 and 64 are human checks that keep the engine busy ([#2079](https://github.com/preck-dev/project-sisu/issues/2079)).
-- **87:** the page behind a link stayed empty on Boa in the busy pass, because its script could not be fetched (`client error (SendRequest)`). In a second look, three visits each, it was empty on SpiderMonkey and filled on Boa. So it is not a fault of Boa's alone.
+**Search and link** (first visit). The search field took text on 52 sites in each build (only SpiderMonkey: 88; only Boa: 83). A link worked on 61 and 59 (only SpiderMonkey: 29, 54, 88; only Boa: 44). No script thread panicked in either build.
+
+**Memory** of all processes 12 s after the page is usable, shared pages divided among them (PSS), for each site the median of three visits:
+
+| MiB | SpiderMonkey | Boa |
+| --- | ---: | ---: |
+| Median of the sites | 1,140 | 1,176 |
+| All sites added up | 120,518 | 129,398 |
+| Largest site | 2,976 | 3,885 |
+
+Boa holds more on 86 of 100 sites (median difference 55 MiB), and 7 % more added up. More than 200 MiB more on 14, 23, 24, 39, 48, 78, 80, 88, 97, 99 and 100; the most on 97 (1,312 and 3,885) and 78 (1,497 and 2,502). More than 200 MiB less on 35, 37, 38, 57 and 64, the human checks. Why 97 holds three times as much is not looked into.
 
 ## 3. The command for each line
 
@@ -88,7 +95,7 @@ Boa's processes hold more on 74 of the 100 sites (the median difference is 70 Mi
 
 ## 4. What the plan does not name
 
-Tried on the window built on Boa. "Checks" means the steps of `Windows build and test` ([run](https://github.com/preck-dev/project-sisu/actions/runs/52031160666), `18c0fbfa6dc`) and of the Linux build; "job" means [`measure/window_on_boa.sh`](measure/window_on_boa.sh), a [job by hand](../../checks/jobs-by-hand.md).
+These trials are of earlier commits, named with each, and were not repeated by hand on `d4bec7ac98`. The push runs on `d4bec7ac98` passed (line 6). Tried on the window built on Boa. "Checks" means the steps of `Windows build and test` ([run](https://github.com/preck-dev/project-sisu/actions/runs/52031160666), `18c0fbfa6dc`) and of the Linux build; "job" means [`measure/window_on_boa.sh`](measure/window_on_boa.sh), a [job by hand](../../checks/jobs-by-hand.md).
 
 "Job (Linux)" is [run 52039206039](https://github.com/preck-dev/project-sisu/actions/runs/52039206039) on `65084a3d1a`; the Linux checks are [run 52038000366](https://github.com/preck-dev/project-sisu/actions/runs/52038000366) on `cd530407c9`. All builds are debug builds.
 
@@ -109,15 +116,13 @@ The Linux checks do not run the page tests of `preck-shell` on Boa ([#2075](http
 
 ## 5. Missing, and the order
 
-What is missing has an issue. The proposed order: first what the gate needs and takes longest, then what a person notices, then the rest.
+`WebAssembly` is on ([#1953](https://github.com/preck-dev/project-sisu/issues/1953)), and the figures of section 2 are of one commit. What is still open:
 
 | Order | What | Issue | Why here |
 | --- | --- | --- | --- |
-| 1 | `WebAssembly` on by default, with what is left of milestone 8 | [#1953](https://github.com/preck-dev/project-sisu/issues/1953), [#2092](https://github.com/preck-dev/project-sisu/issues/2092) | Line 1: by far the largest shortfall, and pages use it. [#2092](https://github.com/preck-dev/project-sisu/issues/2092) is an open line of the gate until it recommends before the switch or after it |
-| 2 | The crashes (two were WebDriver's: [2064](https://github.com/preck-dev/project-sisu/pull/2064) and [2083](https://github.com/preck-dev/project-sisu/pull/2083) are on `dev`; the latter also mends the short `import-maps/`) | [#1955](https://github.com/preck-dev/project-sisu/issues/1955), [#2046](https://github.com/preck-dev/project-sisu/issues/2046) | Lines 1 and 2; beside order 1. The figures of both lines need a new run |
-| 3 | The site that differs with no known cause: 14 (87's empty linked page showed on SpiderMonkey too) | [#2086](https://github.com/preck-dev/project-sisu/issues/2086) | Line 3 |
-| 4 | The sites that are usable much later | [#2101](https://github.com/preck-dev/project-sisu/issues/2101), [#2071](https://github.com/preck-dev/project-sisu/issues/2071), [#2014](https://github.com/preck-dev/project-sisu/issues/2014) | No line of the gate asks for it, but a person notices it most |
-| 5 | The collector's long pauses | [#2013](https://github.com/preck-dev/project-sisu/issues/2013) | No line of the gate asks for it, but a person notices it. Recommended before the switch |
-| 6 | The page tests of `preck-shell` on Boa in the Linux checks | [#2075](https://github.com/preck-dev/project-sisu/issues/2075) | So that the window on Boa does not break unseen |
-| 7 | The whole run and this page's figures again, on the commit that is to be switched | [#2069](https://github.com/preck-dev/project-sisu/issues/2069) (the commands of section 3) | The figures above are of several commits |
-| After the switch | The debugger, the engine's heap in `about:memory`, `CSS.paintWorklet`, script-heavy pages 100 times as fast | [#2073](https://github.com/preck-dev/project-sisu/issues/2073), [#2072](https://github.com/preck-dev/project-sisu/issues/2072), [#2074](https://github.com/preck-dev/project-sisu/issues/2074), [#561](https://github.com/preck-dev/project-sisu/issues/561) | Nobody who uses the window meets the first three, and the gate does not ask for the last |
+| 1 | The collector's long pauses | [#2013](https://github.com/preck-dev/project-sisu/issues/2013) | No line of the gate asks for it, but a person notices it |
+| 2 | The sites that do not work, or are usable much later, on Boa | [#2086](https://github.com/preck-dev/project-sisu/issues/2086), [#2101](https://github.com/preck-dev/project-sisu/issues/2101) | Line 3, and what a person notices most |
+| 3 | The tests that end as `CRASH` by being too slow | [#2046](https://github.com/preck-dev/project-sisu/issues/2046), [#1955](https://github.com/preck-dev/project-sisu/issues/1955), [#561](https://github.com/preck-dev/project-sisu/issues/561) | Line 2 |
+| 4 | The page tests of `preck-shell` on Boa in the Linux checks | [#2075](https://github.com/preck-dev/project-sisu/issues/2075) | So that the window on Boa does not break unseen |
+| Before a release | What a person who downloads may rely on | [download.md](download.md), section 3 | `WebAssembly` is off in the first release built on Boa while content processes are off |
+| After the switch | `WebAssembly`'s garbage-collected types, then the JavaScript string built-ins ([order](wasm-features.md)); the debugger; the engine's heap in `about:memory`; `CSS.paintWorklet` | [#2073](https://github.com/preck-dev/project-sisu/issues/2073), [#2072](https://github.com/preck-dev/project-sisu/issues/2072), [#2074](https://github.com/preck-dev/project-sisu/issues/2074) | Line 1 lacks only what these features bring, and one subtest |
