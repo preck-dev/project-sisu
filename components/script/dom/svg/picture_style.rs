@@ -45,6 +45,7 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::element::Element;
 use crate::dom::node::{Node, NodeTraits};
+use crate::dom::svg::foreign_object::ForeignObjectFill;
 use crate::dom::svg::used_copies::is_reached_by_url;
 
 /// The properties that are written into the picture.
@@ -86,7 +87,11 @@ struct ElementStyle {
 
 /// What has to be written into the copy of one tree of the page.
 #[derive(Debug, Default, MallocSizeOf, PartialEq)]
-pub(crate) struct PictureStyle(Vec<ElementStyle>);
+pub(crate) struct PictureStyle {
+    elements: Vec<ElementStyle>,
+    /// What is shown of each `<foreignObject>` that can be.
+    foreign_objects: Vec<ForeignObjectFill>,
+}
 
 impl PictureStyle {
     /// Read what has to be written from the current styles of the `<svg>` of the picture and its
@@ -112,7 +117,15 @@ impl PictureStyle {
                 ElementStyle::new(index, element, &style, parent_style, Place::Other)
             })
             .collect();
-        Self(elements)
+        let foreign_objects = nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, node)| ForeignObjectFill::new(index, node))
+            .collect();
+        Self {
+            elements,
+            foreign_objects,
+        }
     }
 
     /// What has to be written into the copy of an element that a `<use>` shows. `nodes` are those of
@@ -146,18 +159,25 @@ impl PictureStyle {
             ));
             styles_of_nodes.insert(node.to_opaque(), &**style);
         }
-        Self(elements)
+        Self {
+            elements,
+            foreign_objects: Vec::new(),
+        }
     }
 
     /// Write the values into the nodes of a clone of the tree that they are for, in tree order.
     pub(crate) fn apply(&self, cx: &mut JSContext, nodes: &[DomRoot<Node>]) {
-        for style in &self.0 {
+        for style in &self.elements {
             if let Some(element) = nodes
                 .get(style.index)
                 .and_then(|node| node.downcast::<Element>())
             {
                 style.apply(cx, element);
             }
+        }
+        // After the styles, because the attributes go over to what takes the element's place.
+        for foreign_object in &self.foreign_objects {
+            foreign_object.apply(cx, nodes);
         }
     }
 }
@@ -321,13 +341,18 @@ fn values<'a>(
     ]
 }
 
-/// The color as `#rrggbb` or `#rrggbbaa`. The parser of the picture does not know the newer ways to
-/// write a color, such as `oklch()` or `color()`.
-fn color_to_svg(color: &AbsoluteColor) -> String {
-    let [red, green, blue, alpha] = color
+/// The red, green, blue and alpha of a color in sRGB.
+pub(crate) fn color_to_rgba(color: &AbsoluteColor) -> [u8; 4] {
+    color
         .into_srgb_legacy()
         .raw_components()
-        .map(|component| (component.clamp(0.0, 1.0) * 255.0).round() as u8);
+        .map(|component| (component.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// The color as `#rrggbb` or `#rrggbbaa`. The parser of the picture does not know the newer ways to
+/// write a color, such as `oklch()` or `color()`.
+pub(crate) fn color_to_svg(color: &AbsoluteColor) -> String {
+    let [red, green, blue, alpha] = color_to_rgba(color);
     match alpha {
         u8::MAX => format!("#{red:02x}{green:02x}{blue:02x}"),
         _ => format!("#{red:02x}{green:02x}{blue:02x}{alpha:02x}"),
