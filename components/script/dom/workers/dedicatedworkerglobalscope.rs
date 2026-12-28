@@ -57,7 +57,9 @@ use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::bindings::str::DOMString;
 use crate::dom::bindings::structuredclone;
-use crate::dom::bindings::trace::{CustomTraceable, RootedTraceableBox};
+#[cfg(feature = "spidermonkey")]
+use crate::dom::bindings::trace::CustomTraceable;
+use crate::dom::bindings::trace::RootedTraceableBox;
 use crate::dom::csp::Violation;
 use crate::dom::errorevent::ErrorEvent;
 use crate::dom::event::{Event, EventBubbles, EventCancelable};

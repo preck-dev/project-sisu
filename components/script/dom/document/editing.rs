@@ -253,6 +253,7 @@ impl Document {
         event.flags().into()
     }
 
+    #[cfg_attr(not(feature = "spidermonkey"), allow(clippy::useless_conversion))]
     /// <https://www.w3.org/TR/clipboard-apis/#fire-a-clipboard-event>
     fn fire_clipboard_event(
         &self,

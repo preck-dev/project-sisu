@@ -16,6 +16,7 @@ use js::context::JSContext;
 use layout_api::SegmentGranularity;
 use script_bindings::match_domstring_ascii;
 use script_bindings::root::Dom;
+#[cfg(feature = "spidermonkey")]
 use script_bindings::trace::CustomTraceable;
 use script_traits::MouseButtons;
 use servo_base::generic_channel::GenericCallback;

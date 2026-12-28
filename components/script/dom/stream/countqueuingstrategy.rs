@@ -5,7 +5,9 @@
 use dom_struct::dom_struct;
 use js::context::JSContext;
 use js::jsapi::CallArgs;
-use js::jsval::{Int32Value, JSVal};
+use js::jsval::Int32Value;
+#[cfg(feature = "spidermonkey")]
+use js::jsval::JSVal;
 use js::rust::HandleObject;
 use script_bindings::reflector::{Reflector, reflect_dom_object_with_proto};
 

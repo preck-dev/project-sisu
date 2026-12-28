@@ -6,7 +6,9 @@ use dom_struct::dom_struct;
 use js::context::JSContext;
 use js::error::throw_type_error;
 use js::jsapi::CallArgs;
-use js::jsval::{JSVal, UndefinedValue};
+#[cfg(feature = "spidermonkey")]
+use js::jsval::JSVal;
+use js::jsval::UndefinedValue;
 use js::rust::HandleObject;
 use script_bindings::callback::RootedCallback;
 use script_bindings::reflector::{Reflector, reflect_dom_object_with_proto};

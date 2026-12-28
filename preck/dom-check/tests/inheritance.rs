@@ -286,7 +286,7 @@ fn a_document_is_a_node_and_not_an_element() {
     on_a_thread_of_its_own(|| {
         let node = document("document");
         assert!(Dom::downcast::<Element>(node.clone()).is_none());
-        let as_document = Dom::downcast::<Document>(node.clone()).expect("a document");
+        let as_document = Dom::downcast::<Document>(node).expect("a document");
         assert!(!as_document.loaded().get());
         // And an element is not a document.
         let as_node: Dom<Node> = Dom::upcast(element("div"));

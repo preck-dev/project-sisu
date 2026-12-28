@@ -775,7 +775,6 @@ pub fn with_a_script_thread(
 
         // The constellation's last message to a script thread: every pipeline exits, and layout shuts down.
         script_thread.exit_for_a_test(&mut cx);
-        drop(cx);
         drop(script_thread);
         drop(others);
     });

@@ -13,7 +13,7 @@ use std::mem;
 use std::ops::{Deref, DerefMut, Drop};
 
 #[cfg(not(feature = "spidermonkey"))]
-pub(crate) use js::dom::{DOMTracker, MutableWeakRef, WeakRefEntry, WeakRefVec};
+pub(crate) use js::dom::{DOMTracker, MutableWeakRef, WeakRefVec};
 #[cfg(feature = "spidermonkey")]
 use js::jsapi::JSTracer;
 #[cfg(feature = "spidermonkey")]
