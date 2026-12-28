@@ -65,7 +65,7 @@ Never usable in either build: 20, 46, 51, 62, 71, 86, 91.
 
 **The front pages by eye,** one picture of each build. 98 sites show the same page, block page, error page or human check, apart from what changes from visit to visit, and apart from what is named here:
 
-- **88:** no picture on Boa. The page stopped answering in 2 visits of 3 in the second pass, as it did in an [earlier run](../../measurements/boa-sites.md#7-the-fourth-run). Not reduced.
+- **88:** no picture on Boa. The page stopped answering in 2 visits of 3 in the pass for the pictures and memory, as it did in an [earlier run](../../measurements/boa-sites.md#7-the-fourth-run). Not reduced.
 - **97:** the first picture is missing on Boa. After the consent dialogue both builds show the same page, with equal counts.
 - **14:** Boa shows the page in dark colours, SpiderMonkey in light ones. Not looked into.
 - **36:** the video at the top is black on Boa.
@@ -84,7 +84,7 @@ Never usable in either build: 20, 46, 51, 62, 71, 86, 91.
 
 Boa's largest is 97, in visits with many more processes (below).
 
-Boa holds more on 86 of 100 sites (median difference 55 MiB), and 7 % more added up. More than 200 MiB more on 14, 23, 24, 39, 48, 78, 80, 88, 97, 99 and 100; the most on 97 (1,312 and 3,885) and 78 (1,497 and 2,502). More than 200 MiB less on 35, 37, 38, 57 and 64, the human checks. 97's figure goes with the number of processes in a visit, on either engine. In this pass Boa's three visits had 39, 39 and 6 processes (3,923, 3,885 and 1,657 MiB) and SpiderMonkey's 5 each (1,299 to 1,356 MiB). In the times pass both builds' visits had 5 (SpiderMonkey 1,469 MiB, Boa 1,557, medians). In the pass for the limits, below, it was SpiderMonkey that had 40 processes (3,362 MiB) and Boa 5 (1,430). What starts the processes is not looked into.
+Boa holds more on 86 of 100 sites (median difference 55 MiB), and 7 % more added up. More than 200 MiB more on 14, 23, 24, 39, 48, 78, 80, 88, 97, 99 and 100; the most on 97 (1,312 and 3,885) and 78 (1,497 and 2,502). More than 200 MiB less on 35, 37, 38, 57 and 64, the human checks. 97's figure goes with the number of processes in a visit, on either engine. In this pass Boa's three visits had 39, 39 and 6 processes (3,923, 3,885 and 1,657 MiB) and SpiderMonkey's 5 each (1,299 to 1,356 MiB). In the times pass, of the later commit, both builds' visits had 5 (SpiderMonkey 1,447 MiB, Boa 1,578, medians). In the pass for the limits, below, it was SpiderMonkey that had 40 processes (3,362 MiB) and Boa 5 (1,430). What starts the processes is not looked into.
 
 **The limits of `WebAssembly`** ([#2120](https://github.com/preck-dev/project-sisu/issues/2120)). No site met one. This pass alone is of a later commit, `d69baf7cda` (Boa pin `b66d35d5`), which writes each limit that is met to the log: release build, the 100 sites once, three at a time, on Boa 93 usable. It is the front page and one link of each site, with content processes on (the default of `preck-headless`), so each fixed count was one content process's. One process for the whole browser was not tried, and the pass says nothing about a long session or many tabs. It does not count the sites that compiled a module; in the attempt without the compiler (above), 22 sites asked for one. Also with content processes, [`wasm-frames.html`](../../../tests/boa/window-proxy/wasm-frames.html) passed once on the same build: 100 of 100 frames made their memories and used them, and 1 removed frame was still alive after a collection (at most 3 may be).
 
@@ -128,7 +128,7 @@ The Linux checks of those commits did not run the page tests of `preck-shell` on
 
 ## 5. Missing, and the order
 
-`WebAssembly` is on ([#1953](https://github.com/preck-dev/project-sisu/issues/1953)), and the figures of the table in section 2 are of one commit. What is still open:
+`WebAssembly` is on ([#1953](https://github.com/preck-dev/project-sisu/issues/1953)), and the figures of the table in section 2 are of one commit, but for the times of line 3. What is still open:
 
 | Order | What | Issue | Why here |
 | --- | --- | --- | --- |
