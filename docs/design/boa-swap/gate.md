@@ -20,21 +20,21 @@
 | --- | --- | --- |
 | 1 | Not met | `wasm/` at 92.98 %; 204 of its 205 missing subtests are of features that are off on Boa |
 | 2 | Not met | 3 tests end as `CRASH` on Boa only: two are too slow for a debug build, on the third SpiderMonkey's build runs out of time |
-| 3 | Met, but for one site | Site 88 stops answering on Boa in some visits. Boa is slower: over 3 s later on 16 of 93 sites |
+| 3 | Met, but for one site | Site 88 stops answering on Boa in some visits. Boa is slower: over 3 s later on 17 of 93 sites |
 | 4, 5, 6 | Met | |
 | 7 | Met, but for one stub | `CSS.paintWorklet`, off by default |
 
-What speaks against switching now: a person notices the slower sites and the collector's long pauses (section 4), and the times of line 3 are not of a quiet machine (section 2.1).
+What speaks against switching now: a person notices the slower sites and the collector's long pauses (section 4).
 
 ## 2. The lines
 
-All figures are of one commit of `dev`, `d4bec7ac98`, Boa pin `0861acbf`, with `WebAssembly` on; only the record of the limits of `WebAssembly` (section 2.1) is of a later one. The times of line 3 alone are of a machine that was not quiet.
+All figures are of one commit of `dev`, `d4bec7ac98`, Boa pin `0861acbf`, with `WebAssembly` on; only the times until usable and the record of the limits of `WebAssembly` (section 2.1) are of later ones.
 
 | # | The gate asks | Today | Met? | Open issues |
 | --- | --- | --- | --- | --- |
 | 1 | In every directory, 95 % of the subtests that SpiderMonkey's build passes (`wasm/` against the default build, counting `wasm/jsapi`, `wasm/webapi` and `wasm/serialization`; a directory with fewer than 100 subtests may lack five) | 95 of 96 directories ([run](https://github.com/preck-dev/project-sisu/actions/runs/52118469952), shared and service worker variants apart). **The exception: `wasm/`**, 2,717 of 2,922 (92.98 %; 93.7 % with all variants). Of the 205 missing, 120 are features that are off on Boa (garbage-collected types 70, promise integration 40, legacy exceptions 10), 84 are the `js-string` built-ins (off too) and 1 is in `webapi/`; without the 120 it is 96.97 %, without all 204 only that one is missing. The whole directory, `wasm/core/` included, has 30,126 of 192,410: its harness needs 64-bit memories and garbage-collected types (looked at in [#2092](https://github.com/preck-dev/project-sisu/issues/2092), closed: none of them before the switch, [which and why](wasm-features.md)) | No, one directory | |
 | 2 | No test crashes that does not crash on the baseline | **3 tests, the exceptions by name**, none of them run again alone: `_webgl/conformance/uniforms/out-of-bounds-uniform-array-access.html` (33 subtests, a slow loop); `encoding/encodeInto-tail-unmodified.any.html` (1 subtest; 12.3 s in a debug build, limit 10 s); `dom/nodes/NodeList-static-length-getter-tampered-2.html` (1 subtest; SpiderMonkey's build runs out of time on it). 28 more crash on both builds, 2 on SpiderMonkey's only | No, 3 tests | [#2046](https://github.com/preck-dev/project-sisu/issues/2046), [#561](https://github.com/preck-dev/project-sisu/issues/561) |
-| 3 | Real pages load, scroll and navigate; the target sites on both builds, the differences recorded | 93 of 100 sites are usable within 60 s on each build, the same 93. A first link worked on 61 sites on SpiderMonkey and 59 on Boa. No crash. Median time until usable 3.9 s and 4.7 s. Scrolling was not tried (section 2.1) | Yes, but for site 88 | [#2200](https://github.com/preck-dev/project-sisu/issues/2200), [#2086](https://github.com/preck-dev/project-sisu/issues/2086), [#2140](https://github.com/preck-dev/project-sisu/issues/2140), [#2013](https://github.com/preck-dev/project-sisu/issues/2013) and [#2167](https://github.com/preck-dev/project-sisu/issues/2167) to [#2169](https://github.com/preck-dev/project-sisu/issues/2169) |
+| 3 | Real pages load, scroll and navigate; the target sites on both builds, the differences recorded | 93 of 100 sites are usable within 60 s on each build, the same 93. A first link worked on 61 sites on SpiderMonkey and 59 on Boa. No crash. Median time until usable 3.4 s and 4.0 s (a later commit, section 2.1). Scrolling was not tried (section 2.1) | Yes, but for site 88 | [#2200](https://github.com/preck-dev/project-sisu/issues/2200), [#2086](https://github.com/preck-dev/project-sisu/issues/2086), [#2140](https://github.com/preck-dev/project-sisu/issues/2140), [#2013](https://github.com/preck-dev/project-sisu/issues/2013) and [#2167](https://github.com/preck-dev/project-sisu/issues/2167) to [#2169](https://github.com/preck-dev/project-sisu/issues/2169) |
 | 4 | The kernels' total at most 3 times SpiderMonkey without compilers | 1.35 times: 1,775 ms against 1,313 ms of processor time for the six kernels (medians of 5 runs; SpiderMonkey with its compilers: 206 ms) | Yes | |
 | 5 | A first visit to the heavy sites at most 1.5 times SpiderMonkey without compilers | 1.15 times: 46.8 s against 40.6 s of processor time, added up over the 99 sites (medians of 5 runs; SpiderMonkey with its compilers: 30.6 s). Measured with `preck-js-measure`, not in the browser | Yes | [#561](https://github.com/preck-dev/project-sisu/issues/561) |
 | 6 | Content processes start and load pages under the ban on new machine code, WebAssembly included | The push runs on this commit passed, [Linux](https://github.com/preck-dev/project-sisu/actions/runs/52115002259) and [Windows](https://github.com/preck-dev/project-sisu/actions/runs/52115002184). `tests/boa/wasm-compile` passed on both, in one process, with `--multiprocess` and with `--multiprocess --sandbox`; `wasm-shares` passed on both | Yes | |
@@ -42,18 +42,26 @@ All figures are of one commit of `dev`, `d4bec7ac98`, Boa pin `0861acbf`, with `
 
 ### 2.1 Line 3: the differences on the target sites
 
-Release builds of `d4bec7ac98`, Linux, on Google's build machine, 28 December 2026. Sites are named by their position in [the list](../../measurements/compatibility-target-sites.csv). Two passes: the times alone, one visit at a time; then what a person sees and the memory, three sites at a time. The method is [`boa-sites.md`](../../measurements/boa-sites.md), section 1. An earlier attempt on this commit is not used: its script did not copy the `WebAssembly` compiler, so no module compiled. The script is mended, and a module is now compiled before each part.
+Release builds of `d4bec7ac98`, Linux, on Google's build machine, 28 December 2026, but for the times. Sites are named by their position in [the list](../../measurements/compatibility-target-sites.csv). The method is [`boa-sites.md`](../../measurements/boa-sites.md), section 1. What a person sees and the memory are of one pass, three sites at a time. An earlier attempt on this commit is not used: its script did not copy the `WebAssembly` compiler, so no module compiled. The script is mended, and a module is now compiled before each part.
 
-**Times.** Three visits each, a time is the median. **The machine was not quiet:** load over one minute, median 7.0, from 0.6 to 30. No new job was let onto it, but jobs that were running went on. The pass ran in two sessions, because the machine was restarted after site 32.
+**Times.** Of a later commit, `498513202f` (Boa pin `554f5a71`, with the change of [#2200](https://github.com/preck-dev/project-sisu/issues/2200)), the same day. Three visits each, a time is the median, one visit at a time, on a machine kept free of other jobs. One other job did run for a while; the sites measured then (28 to 46) were visited again, and only the second visits count. Load over one minute beside the 600 visits, the browser's own work included: median 1.5, at most 7.3. Usable within 60 s: 93 sites on each build, the same 93. Median of those sites: 3.4 s on SpiderMonkey, 4.0 s on Boa.
 
 | Boa until usable, against SpiderMonkey, on the 93 sites usable in both | Sites | Positions |
 | --- | ---: | --- |
-| More than 1 s sooner | 3 | 27, 34, 81 |
-| **Within 1 s** | **53** | |
-| 1 to 3 s later | 21 | |
-| **Over 3 s later** | **16** | 14, 88, 28, 100, 36, 63, 80, 77, 78, 13, 84, 60, 97, 54, 99, 56 |
+| More than 1 s sooner | 3 | 16, 27, 34 |
+| **Within 1 s** | **57** | |
+| 1 to 3 s later | 16 | |
+| **Over 3 s later** | **17** | 14, 28, 95, 100, 36, 78, 63, 22, 26, 40, 80, 77, 99, 84, 89, 94, 56 |
 
-The latest (SpiderMonkey and Boa, seconds): 14 (6.7 and 37.4), 88 (4.3 and 21.5), 28 (12.0 and 28.7), 100 (6.2 and 17.6), 36 (6.4 and 16.5). Of the 16, [#2086](https://github.com/preck-dev/project-sisu/issues/2086) names 14 and [#2013](https://github.com/preck-dev/project-sisu/issues/2013) 100. 36 was [#2071](https://github.com/preck-dev/project-sisu/issues/2071)'s, and 28, 77 and 78 were [#2101](https://github.com/preck-dev/project-sisu/issues/2101)'s; both are closed and the sites are still later here. What [#2101](https://github.com/preck-dev/project-sisu/issues/2101) left is in [#2140](https://github.com/preck-dev/project-sisu/issues/2140), [#2013](https://github.com/preck-dev/project-sisu/issues/2013) and [#2167](https://github.com/preck-dev/project-sisu/issues/2167) to [#2169](https://github.com/preck-dev/project-sisu/issues/2169). Never usable in either build: 20, 46, 51, 62, 71, 86, 91.
+The pass of the night before, on `d4bec7ac98` and a busy machine (load median 7.0, up to 30), had 3, 53, 21 and 16, with medians of 3.9 s and 4.7 s. Commit, pin and load all differ, so the two do not show what any one of them changed.
+
+The latest (SpiderMonkey and Boa, seconds): 14 (5.1 and 29.2), 28 (11.4 and 22.3), 95 (13.0 and 23.1), 100 (6.5 and 16.3), 36 (6.1 and 13.5). Of the 17, [#2086](https://github.com/preck-dev/project-sisu/issues/2086) names 14 and [#2013](https://github.com/preck-dev/project-sisu/issues/2013) 100. Three figures say less than they seem to:
+
+- **95:** single visits spread from 9.7 to 22.1 s on SpiderMonkey, and on Boa one of the three did not get there.
+- **26:** SpiderMonkey counted as usable on an earlier state of the page, with about a third of the text that Boa counted on.
+- **88** is within 1 s, but in all visits on Boa and two of three on SpiderMonkey it counted on a first page of 265 characters. These visits end a few seconds after arrival, so they do not show whether the page stops answering later.
+
+Never usable in either build: 20, 46, 51, 62, 71, 86, 91.
 
 **The front pages by eye,** one picture of each build. 98 sites show the same page, block page, error page or human check, apart from what changes from visit to visit, and apart from what is named here:
 
