@@ -21,12 +21,14 @@ had Windows search for a proxy (the name `wpad`): a service makes that lookup, s
 The page and its rows are those of `check_proxy_leaks.py`, and after them a download. A second page is an HTTPS page
 for the certificate checks, with a certificate of an authority made for this run (`openssl`), which is in the
 computer's store of roots while the script runs. Only that certificate names the hosts of its revocation, so no service
-of Windows has a reason to look one up: a lookup of them comes from the browser's check. A third run only starts the browser and closes it, and a fourth starts it at a
-`file:` address of another computer (rule XP16), for which Windows itself would look the computer up and connect. Each
-is run without a proxy (the control, which must show the lookups and direct connections, or nothing here proves
-anything; that of the HTTPS page must also fail when it is judged as a run with a proxy), with an HTTP proxy and with a SOCKS5 proxy, both set in the settings of the profile. A run with no browser
-shows what the computer does by itself. `report.txt` in RESULTS_FOLDER holds every run; the captures are not kept. A lookup that a service of Windows
-made is named with the service; which program had it make the lookup, these records cannot show, and the report says so.
+of Windows has a reason to look one up: a lookup of them comes from the browser's check. A third run only starts the
+browser and closes it, and a fourth starts it at a `file:` address of another computer (rule XP16), for which Windows
+itself would look the computer up and connect. Each is run without a proxy (the control, which must show the lookups and
+direct connections, or nothing here proves anything; that of the HTTPS page must also fail when it is judged as a run
+with a proxy), with an HTTP proxy and with a SOCKS5 proxy, both set in the settings of the profile. A run with no browser
+shows what the computer does by itself. `report.txt` in RESULTS_FOLDER holds every run; the captures are not kept. A
+lookup that a service of Windows made is named with the service; which program had it make the lookup, these records
+cannot show, and the report says so.
 """
 
 import atexit
@@ -1003,14 +1005,14 @@ def self_test() -> int:
             == [],
         ),
         (
-            "a control of the real page",
+            "a control of the HTTPS page",
             control_failures(
                 with_(connections=[direct], queries=[Query(10, OCSP_HOST)], packets=opened, searchers={PROGRAM}),
                 "https",
             )
             == [],
         ),
-        ("a silent control of the real page fails", len(control_failures(clean, "https")) == 4),
+        ("a silent control of the HTTPS page fails", len(control_failures(clean, "https")) == 4),
         ("the calls that a client began are read", read_calls(header + called) == ([(10, SEARCH_SERVICE)], 2)),
         ("a trace that does not say what it lost", read_calls(called)[1] is None),
         ("a search for a proxy by Windows itself passes", search_passes()),
