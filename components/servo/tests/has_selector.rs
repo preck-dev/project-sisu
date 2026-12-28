@@ -24,7 +24,12 @@ use crate::common::{
 /// Puts `body` with `style` into a page and returns a function that runs a script in it.
 /// Neither may hold a `#` or a `%`.
 fn open(style: &str, body: &str) -> (ServoTest, WebView) {
-    let servo_test = ServoTest::new();
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = servo::Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.dom_adoptedstylesheet_enabled = true;
+        builder.preferences(preferences)
+    });
     let delegate = Rc::new(WebViewDelegateImpl::default());
     let page = format!(
         "data:text/html,<!DOCTYPE html><style>.t {{ z-index: 0 }} {style}</style>\
@@ -239,6 +244,179 @@ fn test_has_in_not_behind_a_sibling_combinator() {
             ("z('.a .t', '.a ~ .a .t')", "01"),
             ("q('.a ~ .a .t').append(el('y')); z('.a ~ .a .t')", "0"),
             ("q('.a ~ .a .y').remove(); z('.a ~ .a .t')", "1"),
+        ],
+    );
+}
+
+/// A sibling combinator inside `:is()` can reach siblings of what holds the anchor, and nothing
+/// marks those.
+#[test]
+fn test_has_follows_siblings_outside_of_the_anchor() {
+    let (servo_test, webview) = open(
+        ".p:has(.d:is(.a + .b .d)) .t, .n:has(.d:not(.a + .b .d)) .t, \
+         .m:has(.d:is(:is(.a + .b) .d)) .t { z-index: 1 }",
+        "<div><div class=b><div class=p><i class=d></i><b class=t></b></div></div></div>\
+         <div><div class=b><div class=n><i class=d></i><b class=t></b></div></div></div>\
+         <div><div class=b><div class=m><i class=d></i><b class=t></b></div></div></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.p .t', '.n .t', '.m .t')", "010"),
+            (
+                "document.querySelectorAll('.b').forEach(b => b.before(el('a'))); \
+                 z('.p .t', '.n .t', '.m .t')",
+                "101",
+            ),
+            (
+                "document.querySelectorAll('.a').forEach(a => a.after(el('between'))); \
+                 z('.p .t', '.n .t', '.m .t')",
+                "010",
+            ),
+            (
+                "document.querySelectorAll('.between').forEach(e => e.remove()); \
+                 z('.p .t', '.n .t', '.m .t')",
+                "101",
+            ),
+            (
+                "document.querySelectorAll('.a').forEach(a => a.remove()); \
+                 z('.p .t', '.n .t', '.m .t')",
+                "010",
+            ),
+        ],
+    );
+}
+
+/// `:host:has()` asks what the shadow tree holds.
+#[test]
+fn test_has_on_a_shadow_host() {
+    let (servo_test, webview) = open("", "<div class=one></div><div class=two></div>");
+    check(
+        &servo_test,
+        &webview,
+        &[
+            (
+                "window.roots = ['.one', '.two'].map(c => q(c).attachShadow({mode: 'open'})); \
+                 for (const r of roots) r.innerHTML = '<style>:host { z-index: 0 } \
+                 .t { z-index: 0 } :host:has(.q) { z-index: 1 } :host:has(> .c) .t { z-index: 1 } \
+                 :has(.q) .u { z-index: 1 }</style><div class=p></div><b class=t></b>\
+                 <b class=\"u t\"></b>'; \
+                 window.s = () => roots.map(r => getComputedStyle(r.host).zIndex \
+                 + getComputedStyle(r.querySelector('.t')).zIndex \
+                 + getComputedStyle(r.querySelector('.u')).zIndex).join(' '); s()",
+                "000 000",
+            ),
+            // A class deep in the shadow tree, then taken away.
+            (
+                "roots[0].querySelector('.p').append(el('x')); \
+                 roots[0].querySelector('.x').className = 'q'; s()",
+                "100 000",
+            ),
+            (
+                "roots[0].querySelector('.q').className = ''; s()",
+                "000 000",
+            ),
+            // Put before everything in the shadow root: no sibling before it has a mark.
+            ("roots[1].prepend(el('q')); s()", "000 100"),
+            ("roots[1].querySelector('.q').remove(); s()", "000 000"),
+            // Added to and removed from the shadow root itself.
+            ("roots[1].append(el('q')); s()", "000 100"),
+            ("roots[1].querySelector('.q').remove(); s()", "000 000"),
+            // `.u` is a `.t` too, so this rule reaches both.
+            ("roots[1].append(el('c')); s()", "000 011"),
+            (
+                "roots[1].querySelector('.c').className = ''; s()",
+                "000 000",
+            ),
+            // The light tree of the host is not what it has.
+            ("q('.one').append(el('q')); s()", "000 000"),
+            // A change of the shadow root's children styles the host again, not what is below
+            // it. No sibling before the first child has a mark, so only the host's mark counts.
+            ("roots[1].prepend(el('c')); s()", "000 011"),
+            ("roots[1].querySelector('.c').remove(); s()", "000 000"),
+        ],
+    );
+}
+
+/// `:is()` inside `:host:has()`: the way from the changed element to the host goes through the
+/// inner selector.
+#[test]
+fn test_has_on_a_shadow_host_through_is() {
+    let (servo_test, webview) = open("", "<div class=one></div>");
+    check(
+        &servo_test,
+        &webview,
+        &[
+            (
+                "window.root = q('.one').attachShadow({mode: 'open'}); \
+                 root.innerHTML = '<style>:host { z-index: 0 } .t, .u { z-index: 0 } \
+                 :host:has(:is(.a .b)) { z-index: 1 } :host:has(:is(.a .b)) .t { z-index: 1 } \
+                 :host:has(:is(.q)) .u { z-index: 1 }</style>\
+                 <div class=p><i class=b></i></div><b class=t></b><b class=u></b>'; \
+                 window.s = () => [root.host, root.querySelector('.t'), root.querySelector('.u')]\
+                 .map(e => getComputedStyle(e).zIndex).join(''); s()",
+                "000",
+            ),
+            ("root.querySelector('.p').classList.add('a'); s()", "110"),
+            ("root.querySelector('.p').classList.remove('a'); s()", "000"),
+            ("root.querySelector('i').classList.add('q'); s()", "001"),
+            ("root.querySelector('i').classList.remove('q'); s()", "000"),
+        ],
+    );
+}
+
+/// One sheet in the document and in the shadow tree: from inside, the host has what its shadow
+/// root holds, from outside what it holds itself. Neither answer may stand for the other.
+#[test]
+fn test_has_on_a_shadow_host_with_a_shared_sheet() {
+    let (servo_test, webview) = open("", "<div id=h><div class=c></div></div>");
+    check(
+        &servo_test,
+        &webview,
+        &[(
+            "const sheet = new CSSStyleSheet(); \
+             sheet.replaceSync(':is(:host, [id=h]):has(.c) { z-index: 1 }'); \
+             const root = q('[id=h]').attachShadow({mode: 'open'}); \
+             root.innerHTML = '<slot></slot>'; \
+             document.adoptedStyleSheets = [sheet]; root.adoptedStyleSheets = [sheet]; z('[id=h]')",
+            "1",
+        )],
+    );
+}
+
+/// `:read-only` follows the attribute, with and without `:has()`.
+#[test]
+fn test_has_follows_read_only() {
+    let (servo_test, webview) = open(
+        "input:read-only + .t, .p:has(input:read-only) .u { z-index: 1 }",
+        "<div class=p><input><b class=t></b><b class=u></b></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.t', '.u')", "0auto"),
+            ("q('input').readOnly = true; z('.t', '.u')", "11"),
+            ("q('input').readOnly = false; z('.t', '.u')", "0auto"),
+        ],
+    );
+}
+
+/// `:open` follows the attribute of a dialog, with and without `:has()`.
+#[test]
+fn test_has_follows_the_open_dialog() {
+    let (servo_test, webview) = open(
+        "dialog:open + .t, .p:has(dialog:open) .u { z-index: 1 }",
+        "<div class=p><dialog open></dialog><b class=t></b><b class=u></b></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.t', '.u')", "11"),
+            ("q('dialog').open = false; z('.t', '.u')", "0auto"),
+            ("q('dialog').open = true; z('.t', '.u')", "11"),
         ],
     );
 }

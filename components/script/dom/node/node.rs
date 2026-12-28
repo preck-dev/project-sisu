@@ -465,10 +465,14 @@ impl Node {
             element.get_selector_flags().intersects(marks)
         };
         let either = ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING;
-        let parent = self
-            .parent_node
-            .get()
-            .and_then(DomRoot::downcast::<Element>);
+        // A child of a shadow root has its host here: `:host:has()` marks it.
+        let parent_node = self.parent_node.get();
+        let parent = parent_node.as_deref().and_then(|parent| {
+            parent
+                .downcast::<Element>()
+                .map(DomRoot::from_ref)
+                .or_else(|| parent.downcast::<ShadowRoot>().map(|root| root.Host()))
+        });
         match mutation {
             RelativeSelectorMutation::Insertion => {
                 parent.is_some_and(|parent| {
@@ -482,6 +486,9 @@ impl Node {
                     .is_some_and(|sibling| marked(&sibling, either))
             },
             RelativeSelectorMutation::Removal => marked(element, either),
+            // What matters is matched from further down, so no mark is near. Layout asks
+            // the style sheets whether any `:has()` needs it.
+            RelativeSelectorMutation::EarlierSiblings => true,
             RelativeSelectorMutation::TreeStructuralChange(_) => {
                 marked(element, either) || parent.is_some_and(|parent| marked(&parent, either))
             },
