@@ -356,10 +356,7 @@ fn test_has_on_a_shadow_host_through_is() {
                 "000",
             ),
             ("root.querySelector('.p').classList.add('a'); s()", "110"),
-            (
-                "root.querySelector('.p').classList.remove('a'); s()",
-                "000",
-            ),
+            ("root.querySelector('.p').classList.remove('a'); s()", "000"),
             ("root.querySelector('i').classList.add('q'); s()", "001"),
             ("root.querySelector('i').classList.remove('q'); s()", "000"),
         ],
