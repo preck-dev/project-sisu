@@ -104,11 +104,12 @@ enum Ancestors {
 }
 
 /// Mark what a new size of a query container can change in `node` and under it: the elements
-/// that a size query was asked about, those with container units, and those with animations
-/// (their keyframes may have container units). What inherits from them follows in the style
-/// traversal. Of these and of what is under them, an element that got its first style in this
-/// reflow (`reflow_number`) loses it, so that the second style counts as the first: no
-/// transition starts from a style that was never shown.
+/// that a size query was asked about and those with container units. What inherits from them
+/// follows in the style traversal. Of these and of what is under them, an element that got its
+/// first style in this reflow (`reflow_number`) loses it, so that the second style counts as
+/// the first: no transition starts from a style that was never shown. An element with
+/// animations from this reflow loses its style too: their keyframes may have container units,
+/// and are only computed for a new animation.
 ///
 /// Returns whether anything was marked; the elements above it then have dirty descendants.
 #[expect(unsafe_code)]
@@ -127,6 +128,7 @@ fn mark_dependents(
 
     let size_dependent = ComputedValueFlags::DEPENDS_ON_CONTAINER_SIZE_QUERY |
         ComputedValueFlags::USES_CONTAINER_UNITS;
+    let first_styled = style_data.first_styled_reflow.load(Ordering::Relaxed) == reflow_number;
     let depends = {
         let data = style_data.element_data.borrow();
         data.styles.get_primary().is_some_and(|primary| {
@@ -134,10 +136,9 @@ fn mark_dependents(
                 .chain(data.styles.pseudos.as_array().iter().flatten())
                 .any(|style| style.flags.intersects(size_dependent))
         })
-    } || has_animations(node.opaque(), animations);
+    } || (first_styled && has_animations(node.opaque(), animations));
 
-    let first_style = style_data.first_styled_reflow.load(Ordering::Relaxed) == reflow_number &&
-        (depends || ancestors == Ancestors::Marked);
+    let first_style = first_styled && (depends || ancestors == Ancestors::Marked);
     if first_style {
         let mut data = style_data.element_data.borrow_mut();
         data.styles = Default::default();
