@@ -197,7 +197,8 @@ impl Caches {
 
     /// The cache thread waits for this when it makes a cache.
     fn make_the_database(&self) {
-        match self.databases.recv().expect("a question") {
+        let question = self.databases.try_recv_timeout(WAIT);
+        match question.expect("the question for a database is late or cannot be read") {
             ClientStorageThreadMessage::CreateDatabase { sender, .. } => {
                 sender.send(Ok((Default::default(), true))).expect("sent");
             },
