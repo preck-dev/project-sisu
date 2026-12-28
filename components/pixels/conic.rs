@@ -82,10 +82,10 @@ fn fix_up(stops: &[(Option<f32>, [u8; 4])]) -> Option<Vec<(f32, [u8; 4])>> {
         let Some(position) = *position else {
             continue;
         };
-        for between in result.len()..index {
+        for (between, stop) in stops.iter().enumerate().take(index).skip(result.len()) {
             let share = (between - before.0) as f32 / (index - before.0) as f32;
             let place = before.1 + share * (position - before.1);
-            result.push((place, stops[between].1));
+            result.push((place, stop.1));
         }
         result.push((position, stops[index].1));
         before = (index, position);
