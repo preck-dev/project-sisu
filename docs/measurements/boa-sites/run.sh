@@ -28,6 +28,8 @@ cp target/release/servoshell "${out}/bin/servoshell-sm"
 cp target/release/preck-headless "${out}/bin/preck-headless"
 ./mach build --release --locked --features boa
 cp target/release/servoshell "${out}/bin/servoshell-boa"
+# Boa's build compiles WebAssembly in a program of its own, which it looks for beside itself.
+cp target/release/preck-wasm-compiler "${out}/bin/preck-wasm-compiler"
 
 export PRECK_HEADLESS="${out}/bin/preck-headless"
 export SERVOSHELL_SM="${out}/bin/servoshell-sm"

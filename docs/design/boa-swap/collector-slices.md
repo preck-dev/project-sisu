@@ -7,7 +7,7 @@
 # Boa: a full collection in slices, tried and not merged
 
 - **Issue:** [#2013](https://github.com/preck-dev/project-sisu/issues/2013). The goal: the longest pause on 14 sites is at most 50 ms, and scripts take no more than 2% longer.
-- **State, 28 December 2026:** built as two trials in our fork of Boa and measured. Nothing of it is in the browser.
+- **State, 28 December 2026:** built as three trials in our fork of Boa and measured. No slices are in the browser. From the third trial a higher limit, without slices, is merged into the fork ([pull request 191](https://github.com/Preckster/boa/pull/191)) and in the browser since the pin to `554f5a71`.
 
 **In short.**
 
@@ -16,6 +16,7 @@
 - **It does not reach the goal either.** Four of the 14 sites stay above 50 ms with marking in slices. Dropping in slices was tried on test heaps only, not on sites.
 - **Slices only where a full collection takes 100 ms or more do not help enough** (the second trial). The middle one of the five heavy sites gets no shorter longest stop, on Linux or on Windows, and three of the 14 scripts are more than 2% slower on Linux. For most of these the loss is probably not the work of the slices.
 - **Most long stops on the heavy sites never ask for slices.** On Windows about 73% of them come from another limit, 64 MiB of memory reported outside the heap, which always collects in one stop.
+- **A limit of 128 MiB makes fewer long stops, not shorter ones** (the third trial). The full collections of the heavy sites take 31% less time on Linux and 21% less on Windows, and no site needs much more memory. The goal for the longest stop is not reached, with slices at that limit either.
 
 ## The idea
 
@@ -158,7 +159,7 @@ The builds for Windows also printed the collector's counts at the start of each 
 - **It also makes the longest stops.** With `rule` it caused the longest stop in all 24 visits to positions 12, 36, 44 and 100. At position 36 it caused every long stop, which is why no slice ran there.
 - **The limit was 256 MiB in the first trial.** Fork pull request 182, in the base of the second, lowered it to 64. That is a likely part of why the first trial shortened the stops of the heavy sites and the second did not. It was not measured apart, and the first trial also sliced the short full collections, not only the long ones.
 - **So no rule at the threshold alone can mend these four sites,** however well it guesses the length.
-- On Linux the counts were not printed, so the causes there are not known.
+- On Linux the counts were not printed in this trial. The third one has them.
 
 ### The rule depends on the speed of the machine
 
@@ -175,17 +176,88 @@ On a slower machine with other work on it, one round each, three of the 14 scrip
 - So the same script is sliced on one machine and not on another. A slow computer can pay the price of `queue` that the rule was meant to avoid.
 - **On `tree` the last step is nearly as long as the full collection it replaces.** One round on a shared machine is little, but in the first trial the longest stop of `tree` hardly fell either: 97 and 94 ms.
 
+## A higher limit for the memory outside the heap
+
+A third trial, 28 December 2026, without slices first. One program held six rules for `MOST_OUTSIDE`, chosen by a variable, so the compiler placed the code alike for all:
+
+- **`now`:** 64 MiB. **`flat`:** 128 MiB. **`heap`:** 64 MiB and what the last full collection left alive. **`gave`:** doubles, up to 256 MiB, when a full collection gave little back.
+- **`cycle`:** at 64 MiB a cycle in slices starts in place of one stop, if a stop of 100 ms or more is expected. Above 128 MiB everything is collected in one stop. **`both`:** the same, and slices at the threshold too.
+
+The goal was a longest stop of at most 50 ms, or half of today's, at the middle one of the five heavy sites. No site's largest process may grow by more than 10% or 100 MiB, whichever is less.
+
+### Sites, third trial
+
+Content processes, 12 visits to each site with each rule in turns, on Linux ([run 52195873011](https://github.com/preck-dev/project-sisu/actions/runs/52195873011)) and Windows ([run 52195898486](https://github.com/preck-dev/project-sisu/actions/runs/52195898486)), none failed. Medians; the full collections and their time (slices included) are summed over the five sites.
+
+| Linux | Middle longest stop, ms | Full collections | Their time, s | Largest growth of the largest process |
+| --- | ---: | ---: | ---: | ---: |
+| `now` | 409 | 210.5 | 22.0 | |
+| **`flat`** | 443 | 168.5 | 15.1 | +17 MiB |
+| `heap` | 426 | 173.5 | 15.5 | +30 MiB |
+| `gave` | 445 | 159.5 | 14.2 | **+201 MiB** |
+| `cycle` | 334 | 193 | 20.9 | +4 MiB |
+| `both` | 332 | 186.5 | 22.3 | **+66 MiB** |
+
+| Windows | Middle longest stop, ms | Full collections | Their time, s | Largest growth of the largest process |
+| --- | ---: | ---: | ---: | ---: |
+| `now` | 420 | 144 | 18.2 | |
+| **`flat`** | 478 | 119.5 | 14.3 | +13 MiB |
+| `heap` | 468 | 131.5 | 14.0 | **+54 MiB** |
+| `gave` | 443 | 120 | 13.9 | **+58 MiB** |
+| `cycle` | 352 | 146 | 19.2 | +41 MiB |
+| `both` | 246 | 142 | 17.5 | +14 MiB |
+
+Bold growth is above the limit for that site. At position 36 on Windows the limit is 45 MiB.
+
+- **No rule reaches the goal for the length.** The best, `both`, takes the middle one from 409 to 332 ms on Linux and from 420 to 246 on Windows, where 210 was the goal.
+- **Slices help one site much.** At position 36 `cycle` takes the longest stop from 285 to 98 ms on Linux and from 241 to 113 on Windows.
+- **`flat` makes fewer long stops, not shorter ones.** The time of the full collections falls by 31% on Linux and 21% on Windows. At position 36 there are 22 full collections in place of 37, and 13 in place of 21. The middle longest stop is not shorter in either table (443 for 409 ms, 478 for 420); the visits overlap widely.
+- **The growth with `gave` on Linux may be chance.** The largest process at position 44 has two levels, about 970 and 1,400 MiB, with today's rule too.
+
+### Why the longest stop stays
+
+Full collections of 100 ms or more in one stop, 60 visits with each rule on each system:
+
+| Why it ran | Linux, `now` | `flat` | Windows, `now` | `flat` |
+| --- | ---: | ---: | ---: | ---: |
+| Only the limit outside the heap was passed | 647 | 237 | 473 | 159 |
+| The limit and the threshold | 88 | 1 | 76 | 3 |
+| Only the threshold | 230 | 364 | 188 | 350 |
+| Neither: something else asked for it | 79 | 37 | 14 | 11 |
+| All | 1044 | 639 | 751 | 523 |
+
+So the limit is the main cause on Linux too (70% with `now`; 73% on Windows). With a higher limit a part of these collections comes later, by the threshold, and is as long.
+
+### Scripts, third trial
+
+[Run 52206753360](https://github.com/preck-dev/project-sisu/actions/runs/52206753360), Linux, 15 rounds, the clean change without the variable against `preck-0.22` (a777a116):
+
+| | Mean of 14 | Dearest script |
+| --- | ---: | ---: |
+| `flat` | -1.4% | `strings` +1.1% |
+| `heap` | -1.3% | **`buffers 4 KiB` +2.4%** |
+| The same program again | -0.4% | `weak`, -2.3% (the largest difference) |
+
+- `queue` is 15% cheaper with `flat`. In the program with all six rules the choice of rule changed no script much, so do not count on that gain.
+- The program with all six rules is 4.0 to 4.7% dearer on `small arrays`, whichever rule is chosen. So `cycle` and `both`, as built, are above the 2%.
+
+### What `flat` costs
+
+Garbage in small blocks that old objects keep is found later. A test loop made of it needs 145 MiB at its peak, not 89; with a large heap 289, not 233. That loop is why the limit was set to 64 MiB. The median of none of the five sites shows this growth. One visit of 12 to position 40 on Windows reached 703 MiB; the most with `now` was 517.
+
 ## What was checked
 
 - **Marking:** the collector's tests, also with the address sanitizer, and the engine's tests pass; 14 of 15 mutants were caught. The one left takes out the second round over the weak entries, and changes no result. With wrong guesses on purpose, only tests that count collections or reported bytes fail.
 - **Dropping:** the same tests pass; 25 of 27 mutants were caught. The two others change no result; one of them is the one named under marking.
 - **The second trial:** the tests of the collector and of the engine pass with both rules; 6 of 6 mutants of `rule` and 4 of 4 of `forecast` were caught. With a cycle forced at every allocation, one test of the engine's library fails with each rule: it asserts that an allocation does not collect. The collector without the rules was not run with that setting.
-- **Not run:** Test262 with slices, the browser's own tests with slices, and any site with dropping in slices.
+- **The third trial:** the clean change with 128 MiB passes the tests of the collector, the strings and the engine, and 4 of 4 mutants of the limit were caught ([run 52218786444](https://github.com/preck-dev/project-sisu/actions/runs/52218786444)). With `both`, the collector's tests pass.
+- **Run for the merge of pull request 191:** Test262 with `-O`, the same tree with and without the higher limit: 45,174 passed, 6,927 failed and no panic on both sides, no difference.
+- **Not run:** Test262 with slices, the light sites with the higher limit, the scripts on Windows, the browser's own tests with slices, and any site with dropping in slices.
 
 ## If somebody takes it up again
 
-- The code is in our fork of Boa: `topic/full-in-slices` (56761385) and, on top of it, `topic/dead-in-slices` (bcb5da85). The later start is on `trial/2013-start-at-threshold`, and with dropping on `trial/2013-late-dead`. The second trial is on `trial/2013-long-ones` (`rule`, d01b4417) and, on top of it, `trial/2013-forecast` (09a48ae1).
+- The code is in our fork of Boa: `topic/full-in-slices` (56761385) and, on top of it, `topic/dead-in-slices` (bcb5da85). The later start is on `trial/2013-start-at-threshold`, and with dropping on `trial/2013-late-dead`. The second trial is on `trial/2013-long-ones` (`rule`, d01b4417) and, on top of it, `trial/2013-forecast` (09a48ae1). The six rules of the third are on `trial/2013-limit` (25b00285).
 - **The open question is a heap in which much of what is old is dead.** Marking in slices from the threshold on gained nothing on `queue`. With the earlier start, and glibc's fast bins off, its longest stop fell from 43 to 26 ms, for 13.9% more time. A rule that sees this and collects in one stop might be enough: on `queue` the longest such stop is about 48 ms. The second trial asked only how long the last full collection took, not how much of the heap was dead. On a fast machine that keeps `queue` in one stop, on a slow one it does not.
-- **On the heavy sites the limit of 64 MiB outside the heap comes first.** As long as it collects in one stop, slices at the threshold can't shorten most long stops there. It could start a cycle instead, or be higher; neither was tried. A cycle needs time to finish, and meanwhile more memory outside can pile up.
+- **Slices at both limits (`both`) come nearest to the goal on the heavy sites**, above all on Windows. What stands against them is the cost for the scripts, and on Linux 66 MiB more at position 40 (56 are allowed). `small arrays` is dearer even when no slice runs, so the first step would be to find out where that comes from.
 - The rule of 2% was set for the two dearest scripts. By the mean of all 14 the trial would have passed, so whether shorter pauses on heavy sites are worth a dearer `queue` can be asked again.
 - Measure the scripts on Windows first, or on Linux with the fast bins off as well. Otherwise the figures for dropping show glibc.

@@ -478,6 +478,14 @@ jobs:
           .\mach build --media-stack dummy --locked -p preck-shell
           if ($LASTEXITCODE -ne 0) { throw 'mach build -p preck-shell failed' }
 
+      # What a release build asks of its program (release-build.yml), tried on every pull request,
+      # so that a text that the check looks for is not missed first at a release (issue #2209).
+      - name: The browser window holds SpiderMonkey and not Boa (etc\ci\release_engine.py)
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}
+        run: |
+          python etc\ci\release_engine.py holds spidermonkey target\debug\preck-shell.exe
+          if ($LASTEXITCODE -ne 0) { throw 'the check of the engine of a release would not pass on this build' }
+
       # Issue #701: the program has now and then hung at its start. Until the job ends, the call
       # stacks of each preck-shell that runs for more than 150 seconds are kept as text; where the
       # program has a time limit, it ends itself at 180. See docs/checks.md.
@@ -1508,6 +1516,13 @@ jobs:
           & .\etc\ci\write-boa-licence-pages.ps1 -CompilerPage "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html"
           .\mach build --media-stack dummy --locked -p preck-shell --no-default-features --features window,boa
           if ($LASTEXITCODE -ne 0) { throw 'mach build -p preck-shell on Boa failed' }
+
+      # As for the window on SpiderMonkey, in the window part.
+      - name: The browser window on Boa holds Boa and not SpiderMonkey (etc\ci\release_engine.py)
+        if: ${{ !cancelled() && steps.build-boa-shell.conclusion == 'success' && github.job == 'boa' }}
+        run: |
+          python etc\ci\release_engine.py holds boa target\debug\preck-shell.exe
+          if ($LASTEXITCODE -ne 0) { throw 'the check of the engine of a release would not pass on this build' }
 
       - name: The browser window's self-check on Boa (preck-shell --check)
         if: ${{ !cancelled() && steps.build-boa-shell.conclusion == 'success' && github.job == 'boa' }}
