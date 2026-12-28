@@ -516,7 +516,7 @@ impl AnimationManager {
         }
 
         for animation in &set.animations {
-            if animation.state == AnimationState::Canceled {
+            if animation.state == AnimationState::Canceled && !animation.canceled_after_end {
                 self.add_animation_event(
                     key,
                     animation,
