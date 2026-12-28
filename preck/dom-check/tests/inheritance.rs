@@ -193,7 +193,7 @@ fn check_12_a_dom_node_can_be_read_as_its_element() {
         assert_eq!(element.as_parent().name(), "holder");
 
         // And a node that is not an element cannot.
-        assert!(Dom::downcast::<Element>(document.clone()).is_none());
+        assert!(Dom::downcast::<Element>(document).is_none());
     });
 }
 
