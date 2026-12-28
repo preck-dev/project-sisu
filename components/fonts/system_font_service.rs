@@ -362,7 +362,14 @@ impl SystemFontService {
     ) -> Vec<FontTemplateRef> {
         // TODO(Issue #188): look up localized font family names if canonical name not found
         // look up canonical name
-        let family_name = self.family_name_for_single_font_family(family);
+        let mut family_name = self.family_name_for_single_font_family(family);
+        // A search with no descriptor is one for `@font-face`'s `local()`, which names a font
+        // that is installed and, as in Chromium, is given no other (issue #2204).
+        if descriptor_to_match.is_some() {
+            if let Some(replacement) = self.replacement_for_missing_family(&family_name) {
+                family_name = replacement;
+            }
+        }
         self.local_families
             .families
             .get_mut(&family_name)
@@ -376,6 +383,33 @@ impl SystemFontService {
                 font_templates.find_for_descriptor(descriptor_to_match)
             })
             .unwrap_or_default()
+    }
+
+    /// The installed family with the same letter widths as `family_name`, if that is not
+    /// installed. Only Fontconfig is asked for one.
+    fn replacement_for_missing_family(
+        &self,
+        family_name: &LowercaseFontFamilyName,
+    ) -> Option<LowercaseFontFamilyName> {
+        let families = &self.local_families.families;
+        if families.contains_key(family_name) {
+            return None;
+        }
+        #[cfg(any(
+            all(target_os = "linux", not(target_env = "ohos"), not(ohos_mock)),
+            target_os = "freebsd"
+        ))]
+        {
+            crate::platform::freetype::same_widths::replacement_family(family_name, |name| {
+                families.contains_key(&name.into())
+            })
+            .map(Into::into)
+        }
+        #[cfg(not(any(
+            all(target_os = "linux", not(target_env = "ohos"), not(ohos_mock)),
+            target_os = "freebsd"
+        )))]
+        None
     }
 
     /// Read the file of a system font, for a process that is not allowed to open it. This is
