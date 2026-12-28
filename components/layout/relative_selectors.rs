@@ -372,16 +372,18 @@ fn invalidate_for_removal(
 }
 
 /// The relative selector invalidator does not see a sibling combinator that `:is()` or `:not()`
-/// takes outside of the anchor of `:has()`. Only a page with `:has()` pays for this.
+/// takes outside of the anchor of `:has()`. Only a page whose `:has()` holds one pays for this.
 fn invalidate_for_earlier_siblings(
     stylist: &Stylist,
     element: ServoDangerousStyleElement,
 ) -> Vec<UntrustedNodeAddress> {
-    let mut has_relative_selectors = false;
+    let mut has_sibling_combinator = false;
     stylist.for_each_cascade_data_with_scope(element, |data, _| {
-        has_relative_selectors |= data.relative_invalidation_map_attributes().used;
+        has_sibling_combinator |= data
+            .relative_invalidation_map_attributes()
+            .sibling_combinator_in_list;
     });
-    if !has_relative_selectors {
+    if !has_sibling_combinator {
         return Vec::new();
     }
     std::iter::successors(Some(element), |element| element.next_sibling_element())

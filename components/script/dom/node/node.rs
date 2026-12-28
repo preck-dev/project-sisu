@@ -487,7 +487,7 @@ impl Node {
             },
             RelativeSelectorMutation::Removal => marked(element, either),
             // What matters is matched from further down, so no mark is near. Layout asks
-            // whether any style sheet has `:has()`.
+            // the style sheets whether any `:has()` needs it.
             RelativeSelectorMutation::EarlierSiblings => true,
             RelativeSelectorMutation::TreeStructuralChange(_) => {
                 marked(element, either) || parent.is_some_and(|parent| marked(&parent, either))
