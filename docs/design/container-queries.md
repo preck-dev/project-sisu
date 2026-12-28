@@ -45,7 +45,8 @@ Not the whole subtree is styled again, only what the size can change:
 
 - **An element that a size query was asked about**, also when the answer was no, and also for a pseudo-element that the answer keeps away. Our Stylo fork notes it in the style (`DEPENDS_ON_CONTAINER_SIZE_QUERY`). The element is matched and cascaded again by itself. Which limit of a query was crossed is not looked at: where no answer changed, the new style is the old one and nothing below follows.
 - **An element with container units** (`cqw` and the others).
-- **An element with animations from this reflow**: its keyframes may have been computed before the container had its size, so the animation starts anew. A running animation keeps the values of its keyframes, also where they are in container units.
+- **An element with animations that was first styled in this reflow**: its keyframes may have been computed before the container had its size, so the animation starts anew. A running animation keeps the values of its keyframes, also where they are in container units.
+- **An element first styled in this reflow that can have a `::marker` or a `::backdrop` box**: a list item (also as `::before` or `::after`), or an element in the top layer. The styles of these boxes are computed when the box is built and leave no flag on the element, so the first pass would stay. A later new size does not rebuild these boxes.
 
 What inherits from these follows in the style traversal, as after any change. A container under which nothing is marked passes the walk on at once to the containers inside it.
 

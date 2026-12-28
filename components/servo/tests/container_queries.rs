@@ -546,3 +546,41 @@ fn test_an_animation_starts_with_the_units_of_its_container() {
         assert_eq!(run("getComputedStyle(t).marginLeft"), "10px");
     });
 }
+
+/// The styles of `::marker` and `::backdrop` are computed when their box is built, and leave no
+/// flag on their element. The first pass, which does not know the size of the container, must
+/// not be what they keep. The markers are inside their boxes, so they give them their height:
+/// one asks a query, one has a container unit, one belongs to the `::before` of an element that
+/// is no list item itself (`#b::marker` matches that marker too). `#d` is a modal dialog whose
+/// `::backdrop` a query narrows to the left edge.
+#[test]
+fn test_markers_and_backdrops_of_the_first_pass() {
+    let page = "<style>body { margin: 0 } %23c { container-type: inline-size; width: 400px }\
+        li { list-style: inside decimal } li::marker { font-size: 10px }\
+        %23b::before { content: ''; display: list-item; list-style: inside decimal }\
+        @container (min-width: 300px) { %23a::marker { font-size: 100px }\
+        %23d::backdrop { right: auto; width: 5px } }\
+        %23u::marker, %23b::marker { font-size: 20cqw }</style>\
+        <div id=c><ul><li id=a></li><li id=u></li></ul><div id=b></div></div>";
+    check(page, |_, run| {
+        let tall = "[a, u, b].map(e => e.offsetHeight > 50).join()";
+        assert_eq!(run(tall), "true,true,true");
+        // A new container, whose elements all get their first style before it has a size.
+        assert_eq!(
+            run(&format!(
+                "window.html = document.body.innerHTML; document.body.innerHTML = ''; \
+                 document.body.offsetHeight; document.body.innerHTML = html; {tall}"
+            )),
+            "true,true,true"
+        );
+        // The backdrop is hit as its dialog: at the left edge, and no longer further right.
+        assert_eq!(
+            run(
+                "document.body.innerHTML = '<div id=c><dialog id=d></dialog></div>'; \
+                 d.showModal(); \
+                 [2, 200].map(x => document.elementFromPoint(x, 300) === d).join()"
+            ),
+            "true,false"
+        );
+    });
+}
