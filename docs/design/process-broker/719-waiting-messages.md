@@ -65,7 +65,9 @@ a gate with a thread of its own, not in `admit_relay`.
   gates hold in their hands;
 - client storage and cache storage: the constellation sends into the same channels and must not
   wait behind a process;
-- painting's queues;
+- painting's queues; among what waits there is `UpdateProperties` (#2192), up to about 110 KB
+  in one message. Painting only takes its values in and gives the last ones to the next frame,
+  but the number of messages that wait has no bound;
 - the service worker managers' channels to the constellation;
 - the constellation's queue of redirected page loads (`redirect_receiver`, #941), which has no
   bound;
