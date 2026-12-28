@@ -6,54 +6,97 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-"""The engine that a release is built with (issue #2162, docs/checks.md, "Releases").
+"""The engine of a release (issues #2162 and #2209, docs/checks.md, "Releases").
 
-Usage: python3 etc/ci/release_engine.py <Cargo.toml of preck-shell>
+The release workflow names the engine (`RELEASE_ENGINE`); the default features of the tag do not
+choose it. The workflow runs this to build that engine and to see that the program holds it.
+
+Usage: python3 etc/ci/release_engine.py features <engine> <Cargo.toml of preck-shell>
+       python3 etc/ci/release_engine.py holds <engine> <program>...
        python3 etc/ci/release_engine.py --self-test
 
-Prints `boa` or `spidermonkey`: the one of the two features that the window's `default` list names.
-It fails if the list names none or both. A tag from before the engine was a feature has neither
-`boa` nor `spidermonkey` among its features; it is built with SpiderMonkey.
+`features` prints the list for `--no-default-features --features` that builds the window with the
+engine. It prints an empty line for a tag from before the engine was a feature, which can only be
+built as it is, with SpiderMonkey.
 
-The release workflow is the one that runs it, so that it asks in one place.
+`holds` fails unless every program has the text of the engine and none of the other engine's.
 """
 
+import mmap
+import os
+import re
 import sys
+import tempfile
 import tomllib
 
-ENGINES = ("boa", "spidermonkey")
+# What a program that links the engine holds, stripped or not. Boa: the paths of its source files,
+# which its panics name. SpiderMonkey: words of its own messages, and the name of its crate.
+TEXTS = {
+    "boa": re.compile(rb"core[\\/]engine[\\/]src[\\/]"),
+    "spidermonkey": re.compile(rb"self-hosted|mozjs_sys"),
+}
 
 
-def engine(manifest: str) -> str:
-    """The engine of the manifest, or a `ValueError` that says why there is not exactly one."""
-    features = tomllib.loads(manifest).get("features", {})
-    if not any(name in features for name in ENGINES):
-        return "spidermonkey"
-    default = features.get("default", [])
-    named = [name for name in ENGINES if name in default]
-    if len(named) != 1:
-        found = "both `boa` and `spidermonkey`" if named else "neither `boa` nor `spidermonkey`"
-        raise ValueError(f"the default features {default} name {found}; a release has one engine")
-    return named[0]
+def features(engine: str, manifest: str) -> str:
+    """The features of the window with `engine`, or a `ValueError` if the manifest cannot build it."""
+    declared = tomllib.loads(manifest).get("features", {})
+    if not any(name in declared for name in TEXTS):
+        if engine != "spidermonkey":
+            raise ValueError(f"the window has no feature for an engine, so it cannot be built with `{engine}`")
+        return ""
+    if engine not in declared:
+        raise ValueError(f"the window has no feature `{engine}`")
+    return f"window,{engine}"
+
+
+def wrong(engine: str, program: str) -> list[str]:
+    """Why the program does not hold `engine` and only it. Empty if it does."""
+    with open(program, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as bytes_:
+        found = [name for name, text in TEXTS.items() if text.search(bytes_)]
+    reasons = []
+    if engine not in found:
+        reasons.append(f"{program} holds no text of {engine}")
+    reasons.extend(f"{program} holds {name}, and the engine is to be {engine}" for name in found if name != engine)
+    return reasons
 
 
 def self_test() -> None:
-    def manifest(default: str) -> str:
-        return f"[features]\ndefault = {default}\nspidermonkey = []\nboa = []\nwindow = []\n"
+    def manifest(names: str) -> str:
+        return f"[features]\ndefault = []\nwindow = []\n{names}"
 
-    assert engine(manifest('["window", "spidermonkey"]')) == "spidermonkey"
-    assert engine(manifest('["window", "boa"]')) == "boa"
-    # A list over several lines, with a comment that names the other engine.
-    assert engine(manifest('[\n    "window",\n    # not "spidermonkey"\n    "boa",\n]')) == "boa"
-    for default, found in [('["window"]', "neither"), ("[]", "neither"), ('[\n "boa",\n "spidermonkey",\n]', "both")]:
-        try:
-            engine(manifest(default))
-        except ValueError as error:
-            assert found in str(error), error
-        else:
-            raise AssertionError(f"no error for {default}")
+    both = manifest("spidermonkey = []\nboa = []\n")
+    assert features("spidermonkey", both) == "window,spidermonkey"
+    assert features("boa", both) == "window,boa"
     # Before the engine was a feature (v0.5.1).
-    assert engine('[features]\ndefault = ["window"]\nwindow = []\n') == "spidermonkey"
+    assert features("spidermonkey", manifest("")) == ""
+    for engine, text in [("boa", manifest("")), ("boa", manifest("spidermonkey = []\n"))]:
+        try:
+            features(engine, text)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"no error for {engine} with {text!r}")
+
+    samples = {
+        "boa": [rb"C:\git\checkouts\boa-0\554f5a7\core\engine\src\lib.rs", b"/boa-0/554f5a7/core/engine/src/vm.rs"],
+        "spidermonkey": [b"self-hosted", b"mozjs_sys"],
+    }
+    with tempfile.TemporaryDirectory() as folder:
+        program = os.path.join(folder, "program")
+
+        def reasons(engine: str, content: bytes) -> list[str]:
+            with open(program, "wb") as file:
+                file.write(b"\0MZ\0" + content + b"\0")
+            return wrong(engine, program)
+
+        for engine, other in [("boa", "spidermonkey"), ("spidermonkey", "boa")]:
+            for own in samples[engine]:
+                assert reasons(engine, own) == [], (engine, own)
+                # The other engine alone, and both at once.
+                assert len(reasons(other, own)) == 2, (other, own)
+                for foreign in samples[other]:
+                    assert len(reasons(engine, own + foreign)) == 1, (engine, own, foreign)
+            assert len(reasons(engine, b"neither")) == 1
     print("release_engine: self-test passed")
 
 
@@ -61,16 +104,24 @@ def main(arguments: list[str]) -> int:
     if arguments == ["--self-test"]:
         self_test()
         return 0
-    if len(arguments) != 1:
+    if len(arguments) < 3 or arguments[0] not in ("features", "holds") or arguments[1] not in TEXTS:
         print(__doc__, file=sys.stderr)
         return 2
-    with open(arguments[0], encoding="utf-8") as file:
-        try:
-            print(engine(file.read()))
-        except ValueError as error:
-            print(f"error: {error}.", file=sys.stderr)
-            return 1
-    return 0
+    command, engine, paths = arguments[0], arguments[1], arguments[2:]
+    if command == "features":
+        with open(paths[0], encoding="utf-8") as file:
+            try:
+                print(features(engine, file.read()))
+            except ValueError as error:
+                print(f"error: {error}.", file=sys.stderr)
+                return 1
+        return 0
+    reasons = [reason for program in paths for reason in wrong(engine, program)]
+    for reason in reasons:
+        print(f"error: {reason}.", file=sys.stderr)
+    if not reasons:
+        print(f"{', '.join(paths)}: {engine}, and not the other engine")
+    return 1 if reasons else 0
 
 
 if __name__ == "__main__":
