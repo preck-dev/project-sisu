@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev -->
+<meta charset="utf-8">
+<title>Insertions at the front of a long list, with a sibling combinator and one :has()</title>
+<style>
+.item ~ .item { margin-top: 1px }
+.box:has(> .none) { color: red }
+</style>
+<body>
+<div id="list" class="box"></div>
+<script>
+const list = document.getElementById("list");
+function item(i) {
+  const r = document.createElement("div");
+  r.className = "item";
+  for (let c = 0; c < 3; ++c) {
+    const s = document.createElement("span");
+    s.textContent = "c" + i;
+    r.appendChild(s);
+  }
+  return r;
+}
+for (let i = 0; i < 5000; ++i) list.appendChild(item(i));
+list.offsetHeight;
+const start = performance.now();
+for (let k = 0; k < 40; ++k) {
+  list.prepend(item(k)); list.offsetHeight;
+  list.firstChild.remove(); list.offsetHeight;
+}
+console.log("RESULT ms=" + (performance.now() - start).toFixed(0));
+</script>

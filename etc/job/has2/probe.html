@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev -->
+<meta charset="utf-8">
+<style>
+  b { z-index: 0; position: relative }
+  /* lang set on an ancestor: without and with :has(). */
+  #l1 b:lang(en) { z-index: 1 }
+  .l2:has(#l2 i:lang(en)) > b { z-index: 1 }
+  .ro:has(input:read-only) > b { z-index: 1 }
+</style>
+<div id="l1" lang="fr"><b></b></div>
+<div class="l2"><div id="l2" lang="fr"><i></i></div><b></b></div>
+<div class="ro"><b></b></div>
+<div id="host"></div>
+<div id="dlg"></div>
+<script>
+const $ = s => document.querySelector(s);
+const z = e => getComputedStyle(e).zIndex;
+const say = (name, ...v) => console.log("PROBE " + name + " " + v.join(" "));
+
+let before = z($("#l1 b")); $("#l1").lang = "en"; say("lang-ancestor-plain", before, z($("#l1 b")));
+before = z($(".l2 > b")); $("#l2").lang = "en"; say("lang-ancestor-has", before, z($(".l2 > b")));
+
+// Direct children of a shadow root.
+function shadow(rule, html) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = host.attachShadow({ mode: "open" });
+  root.innerHTML = "<style>.t { z-index: 0 } " + rule + " { z-index: 1 }</style>" + html;
+  return root;
+}
+const a = () => Object.assign(document.createElement("div"), { className: "a" });
+for (const wrap of [false, true]) {
+  const name = wrap ? "in-element" : "in-root";
+  const w = html => wrap ? "<div>" + html + "</div>" : html;
+  let r = shadow(".a + .b", w('<div class="b t"></div>'));
+  before = z(r.querySelector(".t")); r.querySelector(".b").before(a());
+  say("sibling-plain-" + name, before, z(r.querySelector(".t")));
+  r = shadow(".p:has(.d:is(.a + .b .d)) .t",
+             w('<div class="b"><div class="p"><i class="d"></i><u class="t"></u></div></div>'));
+  before = z(r.querySelector(".t")); r.querySelector(".b").before(a());
+  say("sibling-has-" + name, before, z(r.querySelector(".t")));
+}
+
+// A read-only element that is inserted, and only :has() asks.
+before = z($(".ro > b"));
+$(".ro").append(document.createElement("span"));
+say("insert-read-only", before, z($(".ro > b")));
+
+// The same with a bare :read-only: only the inserted element can match.
+document.body.insertAdjacentHTML("beforeend",
+  "<style>#ro2 + b { z-index: 0 } #ro2:has(> :read-only) + b { z-index: 1 }</style><div id=\"ro2\"></div><b></b>");
+before = z($("#ro2 + b"));
+$("#ro2").append(document.createElement("span"));
+say("insert-bare-read-only", before, z($("#ro2 + b")));
+
+// :modal and a focused element that is removed.
+const d = document.createElement("dialog");
+document.body.append(d);
+say("select-showPicker", typeof HTMLSelectElement.prototype.showPicker);
+const f = document.createElement("input");
+document.body.append(f);
+f.focus();
+f.remove();
+say("focus-after-removal", document.activeElement === document.body, f.matches(":focus"));
+</script>

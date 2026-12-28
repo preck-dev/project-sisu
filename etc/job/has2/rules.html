@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev -->
+<meta charset="utf-8">
+<title>500 rules with :has(), 1,000 cards</title>
+<style id="s"></style>
+<body>
+<div id="list"></div>
+<script>
+let css = ".card { padding: 1px }\n";
+for (let i = 0; i < 500; ++i) css += `.card:has(> .m${i}) { margin-left: 1px }\n`;
+document.getElementById("s").textContent = css;
+const list = document.getElementById("list");
+function card(i) {
+  const r = document.createElement("div");
+  r.className = "card";
+  for (const c of ["m" + (i % 500), "body", "foot"]) {
+    const s = document.createElement("span");
+    s.className = c;
+    s.textContent = c;
+    r.appendChild(s);
+  }
+  return r;
+}
+for (let i = 0; i < 1000; ++i) list.appendChild(card(i));
+list.offsetHeight;
+const start = performance.now();
+for (let k = 0; k < 60; ++k) {
+  list.insertBefore(card(k), list.children[k * 11]); list.offsetHeight;
+  list.children[k * 13].remove(); list.offsetHeight;
+  list.children[k * 7].firstChild.classList.toggle("m1"); list.offsetHeight;
+  list.children[k].appendChild(document.createElement("i")); list.offsetHeight;
+}
+console.log("RESULT ms=" + (performance.now() - start).toFixed(0));
+</script>
