@@ -79,7 +79,8 @@ class Engine(unittest.TestCase):
             with self.subTest(features=features):
                 line, _ = run("check", features, [])
                 assert line is not None
-                self.assertNotIn("--no-default-features", line)
+                # Without media (`run` turns it off) the groups are named one by one: `default_base` is Boa's.
+                self.assertIn("default_base", line[line.index("--features") + 1].split())
                 given = line[line.index("--features") + 1].split()
                 self.assertEqual({"js_jit", "spidermonkey"} & set(given), set())
 
