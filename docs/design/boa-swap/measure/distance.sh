@@ -41,7 +41,7 @@ tests() {
 
 case "${JOB_PART}" in
 1)
-    ./mach build --locked
+    ./mach build --locked --features spidermonkey
     tests sm "${first[@]}" "${second[@]}"
     ;;
 2)
@@ -56,7 +56,7 @@ case "${JOB_PART}" in
     programs="$(mktemp -d)"
     ./mach build --release --locked --features boa
     cp target/release/servoshell "${programs}/boa"
-    ./mach build --release --locked
+    ./mach build --release --locked --features spidermonkey
     cp target/release/servoshell "${programs}/sm"
     measure=docs/design/boa-swap/measure
     export RUNS=1

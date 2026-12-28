@@ -86,7 +86,7 @@ Two builds of `preck-js-measure`, one for each engine:
 ```sh
 cargo build --release -p preck-js-measure --no-default-features --features boa
 cp target/release/preck-js-measure /tmp/pjm-boa
-cargo build --release -p preck-js-measure
+cargo build --release -p preck-js-measure --no-default-features --features spidermonkey
 cp target/release/preck-js-measure /tmp/pjm-spidermonkey
 ```
 
