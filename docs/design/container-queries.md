@@ -6,11 +6,11 @@
 
 # Size container queries (issue #2176)
 
-State: the inline size is built, behind the pref. Section 7 lists what is open before the pref goes on.
+State: the inline size is built and the pref is on by default. Section 7 lists what is open.
 
 ## 1. What is missing
 
-`@container` with a size query, and the units `cqw` and the others, need the size of an ancestor, the query container, while styles are computed. That size comes from layout. The pref `layout_css_container_queries_enabled` is off, and `query_container_size` always answers "unknown". A page that puts its columns into `@container` rules therefore shows its narrowest form, or a broken one.
+`@container` with a size query, and the units `cqw` and the others, need the size of an ancestor, the query container, while styles are computed. That size comes from layout. Without it a page that puts its columns into `@container` rules shows its narrowest form, or a broken one.
 
 ## 2. Style and layout by turns
 
@@ -32,14 +32,28 @@ Stylo is made for this. Our fork needed one change: `@container` and the `contai
 
 A container's size must not depend on its contents, or the passes could flip for ever.
 
-- **`inline-size` (first pull request):** the box's min-content and max-content inline sizes are zero, in one place, `LayoutBoxBase::inline_content_sizes`. Padding and border are added outside as before.
+- **`inline-size`:** the box's min-content and max-content inline sizes are zero, in one place, `LayoutBoxBase::inline_content_sizes`. Padding and border are added outside as before. Size containment has no effect on tables and their internal boxes: they keep their width, and a query to them answers "unknown", as in Chromium.
 - **`size` (second step):** the block size must also be that of an empty box, in block, flex, grid, table and replaced layout. Until then such a container answers "unknown".
-- **Layout and style containment** (an independent formatting context, a containing block for positioned boxes, counters that stay inside): not in the first version. It is needed before the pref goes on; without it a margin of a child can leave the container.
+- **What else `container-type` brings** ([css-conditional-5](https://drafts.csswg.org/css-conditional-5/#container-type), read on 28 December 2026): an independent formatting context, which is built, and style containment. Layout containment is no longer part of it, so a container is no containing block for positioned boxes. Style containment keeps counters and quotes inside; our layout has no values of counters yet, so there is nothing to keep in.
 - Inline boxes, `display: contents` and elements without a box answer "unknown". The `contain` property is a separate matter and is not implemented by this.
 
 ## 4. When a container changes its size
 
 Every layout ends with the walk, whatever caused it: a resized window, a changed style, new content, a script. So there is no invalidation of its own to keep up to date: the comparison with the stored size is the invalidation. The whole subtree is styled again, also where no query changes its answer. For a container near the root that is nearly the whole document, on each step of a window resize. Firefox does the same and notes it as something to refine; we measure before we refine.
+
+**The first style.** An element that a reflow styles for the first time may get its final style only in a later pass. When a container gets a new size, what under it was first styled in this reflow (or in the reflows that go on with it after the limit of passes) loses that style, and the next pass styles it as new. So no transition starts from a style that was never shown. Each element keeps the number of the reflow that first styled it.
+
+**Time of nesting** (release build on a GitHub Linux runner, headless, 28 December 2026). A page of nested `inline-size` containers, one paragraph in each, timed by forcing layout from script. The first time is measured until the innermost query has its
+answer. After the body got narrower only the first reflow is timed (the innermost answer does not
+change then, so the script stops there); passes that may follow it are not in that number. In brackets the same page without containers. Two runs each, rounded:
+
+| Levels | First time: all reflows, the longest one | After the body got narrower: first reflow only |
+| --- | --- | --- |
+| 10 | 2 ms in 1 reflow (0.3 ms) | 1 ms (0.2 ms) |
+| 100 | 31 ms in 4 reflows, longest 14 ms (1 ms) | 10 ms (0.4 ms) |
+| 500 | 645 ms in 16 reflows, longest 68 ms (5 ms) | 47 ms (1.5 ms) |
+
+No single reflow holds the page noticeably, so the limit stays at 16 passes.
 
 ## 5. Script
 
@@ -51,9 +65,10 @@ With the pref off `container-type` is not parsed: nothing runs. With the pref on
 
 ## 7. Open points
 
-1. **Transitions and loads from the first pass.** An element is first styled with "unknown" and then again. A `transition` does run from the first value to the second on a new page (the test is there and is ignored), and a resource that only the first style names can be asked for. To do: the second style of a container that never had a size counts as the first.
+1. **Loads from the first pass.** A resource that only the first style of an element names can be asked for. Transitions do not start from that style (section 4).
 2. **A later sibling.** A container whose size changes because of a sibling that was done after it keeps the styles of the first answer until the next layout.
 3. **Vertical writing modes** are stored by the container's writing mode but not tested.
+4. **A changed `container-name`** alone, with the size unchanged, does not style the descendants again: a script that takes a name away leaves the answers of the name until something else restyles them (one subtest of `query-container-name-dynamic.html`).
 
 ## 8. Upstream (read only)
 
@@ -62,6 +77,5 @@ Servo has an open request to implement size queries and an open, unmerged pull r
 ## 9. Order
 
 1. Pull request: `inline-size`, the passes, the flag, tests, behind the pref.
-2. Layout and style containment; the results page of the issue compared with other browsers; the web platform tests of `css/css-conditional/container-queries`, before and after.
-3. The pref on, when the page is right and the tests hold.
-4. `container-type: size`.
+2. The pref on: an independent formatting context, tables, transitions, the web platform tests of `css/css-conditional/container-queries`.
+3. `container-type: size`.

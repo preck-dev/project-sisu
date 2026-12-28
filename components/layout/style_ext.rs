@@ -29,8 +29,9 @@ use style::values::CSSFloat;
 use style::values::computed::basic_shape::ClipPath;
 use style::values::computed::image::Image as ComputedImageLayer;
 use style::values::computed::{
-    BorderSideWidth, BorderStyle, Inert, Inset, Interactivity, ItemPlacement, LengthPercentage,
-    Margin, PointerEvents, SelfAlignment, TextWrapMode, TopLayer, Visibility, WhiteSpaceCollapse,
+    BorderSideWidth, BorderStyle, ContainerType, Inert, Inset, Interactivity, ItemPlacement,
+    LengthPercentage, Margin, PointerEvents, SelfAlignment, TextWrapMode, TopLayer, Visibility,
+    WhiteSpaceCollapse,
 };
 use style::values::generics::box_::Perspective;
 use style::values::generics::position::{GenericAspectRatio, PreferredRatio};
@@ -377,6 +378,7 @@ pub(crate) trait ComputedValuesExt {
         fragment_flags: FragmentFlags,
         parent_box_style: &Self,
     ) -> bool;
+    fn has_inline_size_containment(&self) -> bool;
     fn establishes_stacking_context(&self, fragment_flags: FragmentFlags) -> bool;
     fn establishes_scroll_container(&self, fragment_flags: FragmentFlags) -> bool;
     fn establishes_or_extends_3d_rendering_context(&self, fragment_flags: FragmentFlags) -> bool;
@@ -816,8 +818,35 @@ impl ComputedValuesExt for ComputedValues {
             return true;
         }
 
+        // Per <https://drafts.csswg.org/css-conditional-5/#container-type>, a size query
+        // container establishes an independent formatting context.
+        if self.get_box().container_type.is_size_container_type() {
+            return true;
+        }
+
         // TODO: We need to handle CSS Contain here.
         false
+    }
+
+    /// Whether this box is as wide as if it were empty, as a query container for the inline
+    /// size. Size containment has no effect on tables and their internal boxes:
+    /// <https://drafts.csswg.org/css-contain-2/#containment-size>
+    fn has_inline_size_containment(&self) -> bool {
+        let box_style = self.get_box();
+        box_style
+            .container_type
+            .intersects(ContainerType::INLINE_SIZE) &&
+            !matches!(
+                box_style.display.inside(),
+                stylo::DisplayInside::Table |
+                    stylo::DisplayInside::TableRowGroup |
+                    stylo::DisplayInside::TableColumn |
+                    stylo::DisplayInside::TableColumnGroup |
+                    stylo::DisplayInside::TableHeaderGroup |
+                    stylo::DisplayInside::TableFooterGroup |
+                    stylo::DisplayInside::TableRow |
+                    stylo::DisplayInside::TableCell
+            )
     }
 
     /// Whether or not the `overflow` value of this style establishes a scroll container.
