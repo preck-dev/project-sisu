@@ -70,8 +70,11 @@ CHECK_WORKFLOWS = tuple(
 )
 # A row of the table: the command in backticks, then the systems it runs on.
 ROW = re.compile(r"^\| `(cargo test[^`]*)` \| ([^|]*) \|")
-# A line of a workflow that starts a `cargo test` command, in a one-line `run:` or in a block.
-STEP = re.compile(r"^\s*(?:run:\s+)?(cargo test\b.*)$")
+# A line of a workflow that starts a `cargo test` command, in a one-line `run:` or in a block. `cargo
+# nextest run` runs the same tests, so it counts as that command.
+STEP = re.compile(r"^\s*(?:run:\s+)?(cargo (?:test|nextest run)\b.*)$")
+# What nextest is given beyond that: its own profile, which says how long a test may take.
+NEXTEST_PROFILE = re.compile(r" --profile \S+")
 
 
 def normalise(command: str) -> str:
@@ -89,7 +92,10 @@ def workflow_commands(text: str) -> list[str]:
     for line in text.split("\n"):
         match = STEP.match(line)
         if match:
-            commands.append(normalise(match.group(1)))
+            command = match.group(1)
+            if command.startswith("cargo nextest run"):
+                command = NEXTEST_PROFILE.sub("", command).replace("cargo nextest run", "cargo test")
+            commands.append(normalise(command))
     return commands
 
 

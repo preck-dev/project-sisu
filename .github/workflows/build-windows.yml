@@ -684,6 +684,8 @@ jobs:
           target\debug\preck-shell.exe --check-private-look --size 600x700 --screenshot "$env:RUNNER_TEMP\preck-shell-check-windows-look.png" 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw 'preck-shell --check-private-look failed' }
           if (-not (Select-String -Path $log -Pattern 'preck-shell: the check passed' -Quiet)) { throw 'preck-shell --check-private-look did not finish' }
+          target\debug\preck-shell.exe --multiprocess --check-private-look --size 600x700 --screenshot "$env:RUNNER_TEMP\preck-shell-check-windows-look-processes.png"
+          if ($LASTEXITCODE -ne 0) { throw 'preck-shell --multiprocess --check-private-look failed' }
 
       - name: Keep the pictures of the page test of a second window (kept for 14 days)
         if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}
@@ -1550,27 +1552,6 @@ jobs:
           python etc\ci\release_engine.py holds boa target\debug\preck-shell.exe
           if ($LASTEXITCODE -ne 0) { throw 'the check of the engine of a release would not pass on this build' }
 
-      - name: The browser window's self-check on Boa (preck-shell --check)
-        if: ${{ !cancelled() && steps.build-boa-shell.conclusion == 'success' && github.job == 'boa' }}
-        timeout-minutes: 15
-        run: |
-          function Test-Shell {
-            target\debug\preck-shell.exe @args | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "preck-shell $args failed" }
-          }
-          foreach ($processes in @(), @('--multiprocess')) {
-            $profile = Join-Path $env:RUNNER_TEMP "preck-boa-$($processes.Count)"
-            Test-Shell @processes --check
-            Test-Shell @processes --check-tabs --profile $profile
-            Test-Shell @processes --check-tabs-again --profile $profile
-            Test-Shell @processes --check-downloads --profile "$profile-downloads" --downloads-folder "$profile-files"
-            # A private window (issue #1874): nothing of it is left, and it has its mark.
-            python etc\ci\check_private_session.py target\debug\preck-shell.exe @processes
-            if ($LASTEXITCODE -ne 0) { throw "check_private_session.py $processes failed" }
-            Test-Shell @processes --check-private-look --size 600x700 --screenshot "$profile-private.png"
-          }
-          Test-Shell --multiprocess --sandbox --check
-
       - name: Collect the window on Boa for a person to try, and run it from there
         id: collect-boa
         if: ${{ !cancelled() && steps.build-boa-shell.conclusion == 'success' && github.job == 'boa' }}
@@ -1721,27 +1702,6 @@ jobs:
           cargo test --locked -p preck-shell --no-default-features
           if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-shell failed' }
 
-      # Issue #1870: the page tests of the window on Boa (the part "servoshell on Boa", after its
-      # build of the window), with the pages in content processes under the lockdown, and so under
-      # the ban on new machine code (`ProhibitDynamicCode`). Each content process tries to make new
-      # machine code when it has locked itself down, does not start unless Windows refuses it, and
-      # writes the line that the step asks for, so that a run without the ban cannot pass. A test
-      # that does not run on Boa yet says why where it is marked as ignored.
-      - name: The page tests of preck-shell on Boa under the ban on new machine code (cargo test)
-        if: ${{ !cancelled() && steps.build-boa-shell.conclusion == 'success' && github.job == 'boa' }}
-        env:
-          PRECK_SHELL_TEST_MULTIPROCESS: '1'
-          PRECK_SHELL_TEST_SANDBOX: '1'
-        timeout-minutes: 40
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'preck-shell-boa-page-tests.log'
-          & {
-            cargo test --locked -p preck-shell --no-default-features --features window,boa --test '*' --no-fail-fast
-          } 2>&1 | Tee-Object -FilePath $log
-          if ($LASTEXITCODE -ne 0) { throw 'the page tests of preck-shell failed on Boa' }
-          $said = '^\[content (\d+)\] preck-lockdown: content process \1: new machine code is banned'
-          if (-not (Select-String -Path $log -Pattern $said -Quiet)) { throw 'no content process said that new machine code is banned' }
-
       # Issue #2209: the page tests of the window on SpiderMonkey, in one process and then with the pages in
       # content processes under the lockdown. The other page tests run on Boa, the default engine.
       - name: The page tests of preck-shell on SpiderMonkey (cargo test)
@@ -1762,6 +1722,10 @@ jobs:
 
       # Issue #934: every page test of the window with the pages in content processes
       # (preck/shell/tests/support/processes.rs). It includes crash_page, which ends one.
+      # Under the lockdown the content processes are also under the ban on new machine code
+      # (`ProhibitDynamicCode`, issue #1870): each tries to make some when it has locked itself down,
+      # does not start unless Windows refuses it, and writes the line that the step asks for, so
+      # that a run without the ban cannot pass.
       - name: The page tests of preck-shell with pages in content processes (cargo test)
         if: ${{ !cancelled() && github.job == 'window' }}
         env:
@@ -1776,10 +1740,15 @@ jobs:
             if ($lockdown -eq 'under') { $env:PRECK_SHELL_TEST_SANDBOX = '1' }
             else { Remove-Item Env:PRECK_SHELL_TEST_SANDBOX -ErrorAction SilentlyContinue }
             "::group::The page tests $lockdown the lockdown"
-            cargo test --locked -p preck-shell --tests --no-fail-fast
+            $log = Join-Path $env:RUNNER_TEMP "preck-shell-page-tests-$lockdown.log"
+            & {
+              cargo test --locked -p preck-shell --tests --no-fail-fast
+            } 2>&1 | Tee-Object -FilePath $log
             if ($LASTEXITCODE -ne 0) { $failed += "$lockdown the lockdown" }
             '::endgroup::'
           }
+          $said = '^\[content (\d+)\] preck-lockdown: content process \1: new machine code is banned'
+          if (-not (Select-String -Path (Join-Path $env:RUNNER_TEMP 'preck-shell-page-tests-under.log') -Pattern $said -Quiet)) { throw 'no content process said that new machine code is banned' }
           if ($failed) { throw "the page tests of preck-shell failed $($failed -join ' and ')" }
 
       # The comparison of `uia-dump` (the step "Read the window through UI Automation" above) is
