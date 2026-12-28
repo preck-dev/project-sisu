@@ -4,8 +4,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! A new name in `animation-name` starts, also after a name whose animation goes on (issue
-//! #2208). <https://drafts.csswg.org/css-animations/#animation-name>
+//! A new name in `animation-name` starts, also after a name whose animation goes on, and an
+//! animation which has ended does not start again while its name stays (issue #2208).
+//! <https://drafts.csswg.org/css-animations/#animation-name>
 
 use std::rc::Rc;
 
@@ -20,11 +21,15 @@ use crate::common::{
 tests![
     test_a_new_second_name_starts_and_the_replaced_one_is_canceled,
     test_a_name_added_after_a_running_one_starts,
+    test_an_ended_animation_after_a_running_one_stays_ended,
+    test_an_ended_animation_before_a_running_one_stays_ended,
+    test_an_ended_animation_alone_stays_ended,
+    test_an_animation_finished_by_script_stays_finished,
 ];
 
 /// An element, a `::before` and an `::after`. The animation `a` moves their width by 1000px a
 /// second, so that one which started again would be narrower. `b` makes them 100px high, `c`
-/// gives them a margin of 7px.
+/// gives them a margin of 7px. The class `paused` pauses the animations.
 const PAGE: &str = "<style>\
   @keyframes a { from { width: 0px } to { width: 1000000px } }\
   @keyframes b { from { height: 100px } to { height: 100px } }\
@@ -33,9 +38,17 @@ const PAGE: &str = "<style>\
   %23e.a, %23b.a::before, %23f.a::after { animation: a 1000s linear }\
   %23e.ab, %23b.ab::before, %23f.ab::after { animation: a 1000s linear, b 1000s linear }\
   %23e.ac, %23b.ac::before, %23f.ac::after { animation: a 1000s linear, c 1000s linear }\
+  %23e.a-short, %23b.a-short::before, %23f.a-short::after {\
+    animation: a 1000s linear, b 0.3s linear }\
+  %23e.short-a, %23b.short-a::before, %23f.short-a::after {\
+    animation: b 0.3s linear, a 1000s linear }\
+  %23e.short, %23b.short::before, %23f.short::after { animation: b 0.3s linear }\
+  %23e.a-thrice, %23b.a-thrice::before, %23f.a-thrice::after {\
+    animation: a 1000s linear, b 1000s linear 3 }\
+  %23e.paused, %23b.paused::before, %23f.paused::after { animation-play-state: paused }\
 </style><script>\
   window.events = [];\
-  for (const type of ['animationstart', 'animationcancel'])\
+  for (const type of ['animationstart', 'animationend', 'animationcancel'])\
     addEventListener(type, e =>\
       events.push(type.slice(9) + ' ' + e.target.id + e.pseudoElement + ' ' + e.animationName));\
 </script><div id=e class=CLASS></div><div id=b class=CLASS></div><div id=f class=CLASS></div>";
@@ -109,6 +122,34 @@ impl Page {
         assert_eq!(boxes, "true");
     }
 
+    /// The heights of the three boxes, which `b` makes 100px.
+    fn heights(&self) -> String {
+        self.run(&format!("return {BOXES}.map(([width, height]) => height)"))
+    }
+
+    /// Adds a style sheet, then pauses the animations and lets them go on, and checks that
+    /// none of this brings `b` back.
+    fn restyle_without_b(&self) {
+        self.render_twice();
+        let events = self.run("return events.sort().join(', ')");
+        for change in [
+            "document.head.appendChild(document.createElement('style')).textContent = \
+             '#e, #b::before, #f::after { color: green }'",
+            "for (const element of [e, b, f]) element.classList.add('paused')",
+            "for (const element of [e, b, f]) element.classList.remove('paused')",
+        ] {
+            self.run(change);
+            assert_eq!(self.heights(), "20,20,20", "{change}");
+            self.render_twice();
+            self.render_twice();
+            assert_eq!(
+                self.run("return events.sort().join(', ')"),
+                events,
+                "{change}"
+            );
+        }
+    }
+
     /// Every event so far, in order of its text.
     fn events(&self, count: usize) -> String {
         self.wait_for(&format!("events.length >= {count}"));
@@ -140,4 +181,39 @@ fn test_a_name_added_after_a_running_one_starts() {
         "start b::before a, start b::before c, start e a, start e c, \
          start f::after a, start f::after c"
     );
+}
+
+/// Lets `b` of the class `class` end and restyles the boxes. Then takes the boxes out of the
+/// page's layout and back, which does start `b` again.
+fn check_that_an_ended_animation_stays_ended(class: &str) {
+    let page = Page::new(class);
+    page.wait_for("events.filter(e => e.startsWith('end ')).length === 3");
+    page.restyle_without_b();
+
+    page.run("for (const element of [e, b, f]) element.style.display = 'none'");
+    page.render_twice();
+    page.run("for (const element of [e, b, f]) element.style.display = ''");
+    page.wait_for("events.filter(e => e.startsWith('start ') && e.endsWith(' b')).length === 6");
+}
+
+fn test_an_ended_animation_after_a_running_one_stays_ended() {
+    check_that_an_ended_animation_stays_ended("a-short");
+}
+
+fn test_an_ended_animation_before_a_running_one_stays_ended() {
+    check_that_an_ended_animation_stays_ended("short-a");
+}
+
+fn test_an_ended_animation_alone_stays_ended() {
+    check_that_an_ended_animation_stays_ended("short");
+}
+
+fn test_an_animation_finished_by_script_stays_finished() {
+    let page = Page::new("a-thrice");
+    page.wait_for("events.length >= 6");
+    page.run(
+        "document.getAnimations().filter(x => x.animationName === 'b').forEach(x => x.finish())",
+    );
+    assert_eq!(page.heights(), "20,20,20");
+    page.restyle_without_b();
 }
