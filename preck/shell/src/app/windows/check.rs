@@ -9,7 +9,8 @@
 //! is bookmarked, Ctrl+N opens a second window with one tab, whose page reads the cookie,
 //! Ctrl+Shift+W closes it, the first goes on. Then rule WN5: a new tab's field is typed into, the
 //! tab's menu moves it to a new window and back, its page still holds what was typed, and the
-//! server counts one request. Ctrl+Shift+W ends the program. With `--screenshot FILE` it saves a
+//! server counts one request; while `moved::BETWEEN_WINDOWS` is off, that menu offers no move and
+//! closes the tab instead. Ctrl+Shift+W ends the program. With `--screenshot FILE` it saves a
 //! picture of the second window (`…-second.png`), of the menu of the tab (`…-tab-menu.png`), of
 //! the window the tab moved to (`…-moved.png`) and of the menu of the first (`…-menu.png`).
 
@@ -281,8 +282,49 @@ impl Windows {
         }
     }
 
+    /// The first window has its menu opened, for the last picture, once `closed` has closed the
+    /// tab with the field; without pictures the run ends.
+    fn check_ends(&mut self, id: window::Id, closed: Task<Routed>) -> Task<Routed> {
+        if !self.wants_pictures() {
+            let passed = self.check_passes();
+            return Task::batch([closed, passed]);
+        }
+        let menu = self.one(id, Message::MenuButton);
+        if let Some(run) = self.check.as_mut() {
+            run.step = Step::Menu(5);
+        }
+        Task::batch([closed, menu])
+    }
+
+    /// The open menu of the first window offers no move to another window; its "Close tab" closes
+    /// the tab.
+    fn check_offers_no_move(&mut self) -> Task<Routed> {
+        let Some((id, menu)) = self.first().map(|(id, app)| (id, app.tab_menu_data())) else {
+            return Task::none();
+        };
+        let Some(menu) = menu else {
+            return self.check_fails("the menu of the tab is not open");
+        };
+        if menu
+            .stops()
+            .iter()
+            .any(|stop| matches!(stop, Stop::MoveToNew | Stop::MoveTo(_)))
+        {
+            return self.check_fails("the menu of the tab offers a move to another window");
+        }
+        let closed = self.one(id, Message::TabMenuPressed(Stop::Close));
+        if self.open.len() != 1 || self.open[0].1.tabs.len() != 1 {
+            return self.check_fails("the menu did not close the tab");
+        }
+        ok("the menu of a tab offers no move to another window, and closed the tab");
+        self.check_ends(id, closed)
+    }
+
     /// Chooses "Move to a new window" in the open menu of the first window.
     fn check_moves_out(&mut self) -> Task<Routed> {
+        if !moved::BETWEEN_WINDOWS {
+            return self.check_offers_no_move();
+        }
         if let Some(run) = self.check.as_mut() {
             run.step = Step::Out;
         }
@@ -374,8 +416,9 @@ impl Windows {
                 if self.wants_pictures() {
                     (Step::TabMenu(5), menu)
                 } else {
+                    // It says itself what is waited for next.
                     let moved = self.check_moves_out();
-                    (Step::Out, Task::batch([menu, moved]))
+                    return Task::batch([menu, moved]);
                 }
             },
             (Step::TabMenu(0), [(id, a)]) => {
@@ -420,12 +463,7 @@ impl Windows {
                 );
                 let id = *id;
                 let closed = self.one(id, Message::Command(Command::CloseTab));
-                if !self.wants_pictures() {
-                    let passed = self.check_passes();
-                    return Task::batch([closed, passed]);
-                }
-                let menu = self.one(id, Message::MenuButton);
-                (Step::Menu(5), Task::batch([closed, menu]))
+                return self.check_ends(id, closed);
             },
             (Step::Menu(0), [(id, a)]) => {
                 if !a.menu_is_open() {

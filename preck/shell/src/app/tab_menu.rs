@@ -41,7 +41,12 @@ impl App {
         let open = self.tab_menu?;
         match open.about {
             About::Tab(tab) if open.shown == self.tabs.active().id => {
-                Some(TabMenu::new(&self.tabs, tab)?.with_windows(&self.other_windows))
+                let menu = TabMenu::new(&self.tabs, tab)?;
+                Some(if moved::BETWEEN_WINDOWS {
+                    menu.with_windows(&self.other_windows)
+                } else {
+                    menu.without_moving()
+                })
             },
             _ => None,
         }

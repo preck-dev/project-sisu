@@ -6,7 +6,7 @@
 
 # A second window, and a private window
 
-- **Status:** specification. The window has a second window and a private window; a tab moves between windows of one kind
+- **Status:** specification. The window has a second window and a private window; moving a tab between windows of one kind is built, and switched off in 0.7.0 (`moved::BETWEEN_WINDOWS`, issue #2275)
 - **Date:** 22 December 2026
 - **Issue:** [#554](https://github.com/Preckster/project-sisu/issues/554)
 - **Builds on:** [the UX direction](../ux-direction.md), section 5.8; [the tabs](tabs.md) (TB); [the menu](menu.md) (MN); [the commands](commands.md); [the permission questions](permission-prompts.md) (PA9); [the site button](site-button.md) (SW6, SD7); [the settings](settings.md) (EL8, EG1, EG2); [the address field](address-field.md), section 4.4 and W8; [the pages for a broken site](broken-site.md) (NM6, NC5, NH4, NR10); [crash reports](crash-reports.md) (CR8); [history](history.md), [downloads](downloads.md), [find and zoom](find-and-zoom.md), [bookmarks](bookmarks.md)

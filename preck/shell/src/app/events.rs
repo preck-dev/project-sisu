@@ -48,7 +48,7 @@ pub(super) fn subscription(windows: &Windows) -> Subscription<Routed> {
     // Listened for at all times too, for the same reason.
     subscriptions.push(listen!(press_over));
     // Where the pointer goes while a tab is held, also out of the row and out of the window.
-    if windows.apps().any(|app| app.hand.is_down()) {
+    if moved::BETWEEN_WINDOWS && windows.apps().any(|app| app.hand.is_down()) {
         subscriptions.push(listen!(pointer_at));
     }
     if windows.apps().any(|app| app.load != Load::Idle) {

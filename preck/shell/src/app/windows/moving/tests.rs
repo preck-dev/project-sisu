@@ -219,26 +219,31 @@ fn a_tab_behind_leaves_the_shown_one_shown() {
     assert_eq!(windows.open[1].1.tabs.active().address, "a");
 }
 
+/// 0.7.0 does not move a tab between windows (`moved::BETWEEN_WINDOWS`): the menu does not offer
+/// it, also with another window open, and an assistive tool that asks for the entry gets nothing.
 #[test]
-fn the_menu_names_the_other_windows_and_a_window_with_one_tab_offers_no_new_one() {
-    let mut windows = windows(&["a"], &["c"]);
-    let number = windows.open[1].1.number;
-    windows.open[1].1.tabs.active_mut().page.title = Some("Title".to_owned());
-    windows.tell_of_others(0);
-    let _ = windows.open[0].1.open_tab_menu(0, true);
-    let menu = windows.open[0].1.tab_menu_data().expect("the menu");
-    let labels: Vec<&str> = menu.items().map(|item| item.label.as_str()).collect();
-    assert_eq!(
-        labels,
-        ["Add to new group", "Move to window: Title", "Close tab"]
-    );
-    let _ = windows.open[0].1.tab_menu_press(Stop::MoveTo(number));
-    assert!(windows.open[0].1.tab_move.is_some());
-
-    let windows = self::windows(&["a", "b"], &["c"]);
-    let app = &windows.open[0].1;
-    let menu = crate::tab_menu::TabMenu::new(&app.tabs, app.tabs.active().id).expect("a menu");
-    assert!(menu.stops().contains(&Stop::MoveToNew));
+fn the_menu_offers_no_move_and_does_none() {
+    for kind in BOTH_KINDS {
+        for tabs in [&["a"][..], &["a", "b"]] {
+            let mut windows = windows_of([kind; 2], tabs, &["c"]);
+            let id = windows.open[0].0;
+            let number = windows.open[1].1.number;
+            windows.tell_of_others(0);
+            assert!(!windows.open[0].1.other_windows.is_empty());
+            for stop in [Stop::MoveToNew, Stop::MoveTo(number)] {
+                let _ = windows.open[0].1.open_tab_menu(0, true);
+                let menu = windows.open[0].1.tab_menu_data().expect("the menu");
+                let labels: Vec<&str> = menu.items().map(|item| item.label.as_str()).collect();
+                assert_eq!(labels, ["Add to new group", "Close tab"], "{kind:?}");
+                assert_eq!(menu.sections.len(), 2, "{kind:?}");
+                let _ = windows.one(id, Message::TabMenuPressed(stop));
+                assert!(windows.open[0].1.tab_move.is_none());
+                assert_eq!(windows.open.len(), 2, "{kind:?}, {stop:?}");
+                assert_eq!(addresses(&windows.open[0].1), tabs, "{kind:?}, {stop:?}");
+                assert_eq!(addresses(&windows.open[1].1), ["c"], "{kind:?}, {stop:?}");
+            }
+        }
+    }
 }
 
 /// Where the row of a window begins, in the window's coordinates: a private one has its mark
@@ -268,34 +273,33 @@ fn press(app: &mut App, x: f32) {
 
 const BOTH_KINDS: [WindowKind; 2] = [WindowKind::Ordinary, WindowKind::Private];
 
-/// What a press and a drag do in the window: pulled straight down out of the row and let go, a
-/// tab is asked to leave; Escape ends such a drag too.
+/// 0.7.0 does not move a tab between windows (`moved::BETWEEN_WINDOWS`): a tab that is dragged
+/// along the row, pulled out of it and let go there, or on another window, stays in its window
+/// where the row has put it.
 #[test]
-fn a_tab_pulled_straight_down_is_asked_to_leave() {
+fn a_tab_let_go_outside_the_row_stays() {
     for kind in BOTH_KINDS {
-        for (y, escape, leaves) in [
-            (300.0, false, true),
-            (300.0, true, false),
-            (11.0, false, false),
-        ] {
-            let mut windows = windows_of([kind; 2], &["a", "b"], &["c"]);
-            let app = &mut windows.open[0].1;
-            let moving = app.tabs.get(1).expect("the tab").id;
-            let (x, width) = placed(app, Hit::Tab(1));
-            let x = x + width / 2.0;
-            press(app, x);
-            let _ = app.update(Message::PointerAt(Point::new(row_left(app) + x, y)));
-            if escape {
-                assert!(app.cancel_drag().is_some(), "{kind:?}");
-            }
-            let _ = app.update(Message::PointerReleased);
-            assert!(!app.hand.is_down());
-            match &app.tab_move {
-                Some(moved::Request::Drag { tab, place, .. }) => {
-                    assert!(leaves, "{kind:?}, {y}, escape: {escape}");
-                    assert_eq!((*tab, *place), (moving, 1));
-                },
-                _ => assert!(!leaves, "{kind:?}, {y}, escape: {escape}"),
+        for along in [false, true] {
+            for at in [Point::new(300.0, 300.0), Point::new(3000.0, 10.0)] {
+                let mut windows = windows_of([kind; 2], &["a", "b"], &["c"]);
+                let id = windows.open[0].0;
+                let app = &mut windows.open[0].1;
+                let (first, width) = placed(app, Hit::Tab(0));
+                let (second, _) = placed(app, Hit::Tab(1));
+                press(app, first + width / 2.0);
+                if along {
+                    let onto = Point::new(second + width - 2.0, 10.0);
+                    let _ = windows.one(id, Message::TabsMoved(onto));
+                }
+                let _ = windows.one(id, Message::PointerAt(at));
+                let _ = windows.one(id, Message::PointerReleased);
+                let app = &windows.open[0].1;
+                assert!(!app.hand.is_down());
+                assert!(app.tab_move.is_none(), "{kind:?}, {along}, {at:?}");
+                assert_eq!(windows.open.len(), 2, "{kind:?}, {along}, {at:?}");
+                let expected = if along { ["b", "a"] } else { ["a", "b"] };
+                assert_eq!(addresses(app), expected, "{kind:?}, {along}, {at:?}");
+                assert_eq!(addresses(&windows.open[1].1), ["c"], "{kind:?}");
             }
         }
     }
