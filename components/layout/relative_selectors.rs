@@ -162,6 +162,9 @@ pub(crate) fn invalidate_for_mutation(
     match mutation {
         RelativeSelectorMutation::Insertion => invalidate_for_insertion(stylist, element),
         RelativeSelectorMutation::Removal => invalidate_for_removal(stylist, element),
+        RelativeSelectorMutation::EarlierSiblings => {
+            invalidate_for_earlier_siblings(stylist, element)
+        },
         RelativeSelectorMutation::TreeStructuralChange(state) => {
             invalidate_for_tree_structural_change(stylist, element, state)
         },
@@ -354,6 +357,30 @@ fn invalidate_for_removal(
             .with_borrow_mut(|invalidated| invalidated.push(parent.as_node().opaque().into()));
     }
     take_invalidated_for_dom_mutation()
+}
+
+/// The relative selector invalidator does not see a sibling combinator that `:is()` or `:not()`
+/// takes outside of the anchor of `:has()`. Only a page with `:has()` pays for this.
+fn invalidate_for_earlier_siblings(
+    stylist: &Stylist,
+    element: ServoDangerousStyleElement,
+) -> Vec<UntrustedNodeAddress> {
+    let mut has_relative_selectors = false;
+    stylist.for_each_cascade_data_with_scope(element, |data, _| {
+        has_relative_selectors |= data.relative_invalidation_map_attributes().used;
+    });
+    if !has_relative_selectors {
+        return Vec::new();
+    }
+    std::iter::successors(Some(element), |element| element.next_sibling_element())
+        .filter_map(|element| {
+            element
+                .mutate_data()?
+                .hint
+                .insert(RestyleHint::restyle_subtree());
+            Some(element.as_node().opaque().into())
+        })
+        .collect()
 }
 
 /// Ported from <https://github.com/mozilla-firefox/firefox/blob/3e9b55ee9bf86e8de3b35bab1770b9474f9cf6dc/servo/ports/geckolib/glue.rs#L8695-L8732>.

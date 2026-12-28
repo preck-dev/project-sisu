@@ -243,6 +243,43 @@ fn test_has_in_not_behind_a_sibling_combinator() {
     );
 }
 
+/// A sibling combinator inside `:is()` can reach siblings of what holds the anchor, and nothing
+/// marks those.
+#[test]
+fn test_has_follows_siblings_outside_of_the_anchor() {
+    let (servo_test, webview) = open(
+        ".p:has(.d:is(.a + .b .d)) .t, .n:has(.d:not(.a + .b .d)) .t { z-index: 1 }",
+        "<div><div class=b><div class=p><i class=d></i><b class=t></b></div></div></div>\
+         <div><div class=b><div class=n><i class=d></i><b class=t></b></div></div></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.p .t', '.n .t')", "01"),
+            (
+                "document.querySelectorAll('.b').forEach(b => b.before(el('a'))); \
+                 z('.p .t', '.n .t')",
+                "10",
+            ),
+            (
+                "document.querySelectorAll('.a').forEach(a => a.after(el('between'))); \
+                 z('.p .t', '.n .t')",
+                "01",
+            ),
+            (
+                "document.querySelectorAll('.between').forEach(e => e.remove()); \
+                 z('.p .t', '.n .t')",
+                "10",
+            ),
+            (
+                "document.querySelectorAll('.a').forEach(a => a.remove()); z('.p .t', '.n .t')",
+                "01",
+            ),
+        ],
+    );
+}
+
 #[test]
 fn test_has_in_a_shadow_tree() {
     let (servo_test, webview) = open("", "<div class=host></div>");
