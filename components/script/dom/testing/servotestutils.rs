@@ -37,6 +37,10 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
             .advance_animation_clock(no_gc, Duration::milliseconds(ms as i64));
     }
 
+    fn PendingRestyleCount(global: &GlobalScope) -> u32 {
+        global.as_window().Document().pending_restyle_count() as u32
+    }
+
     #[expect(unsafe_code)]
     fn CrashHard(_: &GlobalScope) {
         unsafe { std::ptr::null_mut::<i32>().write(42) }
