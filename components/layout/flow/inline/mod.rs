@@ -1638,9 +1638,14 @@ impl InlineFormattingContextLayout<'_> {
             let style = self.ifc.shared_inline_styles.style.borrow();
             let text_overflow = &style.get_text().text_overflow;
             // The text directly in a flex or grid container is in no block container.
+            // The cut is made at layout, which scrolling does not run again. So a box that the
+            // user can scroll gets no ellipsis: what is scrolled into view must be drawn.
             if !text_overflow.sides_are_logical ||
                 text_overflow.second != TextOverflowSide::Ellipsis ||
-                style.get_box().overflow_x == Overflow::Visible ||
+                !matches!(
+                    style.get_box().overflow_x,
+                    Overflow::Hidden | Overflow::Clip
+                ) ||
                 matches!(
                     style.get_box().display.inside(),
                     DisplayInside::Flex | DisplayInside::Grid

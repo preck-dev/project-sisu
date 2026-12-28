@@ -28,16 +28,19 @@
 <div class="row"><div class="b"><span class="i"></span>X…</div></div>
 <div class="row"><div class="b" style="width: 10px">X</div></div>
 <div class="row"><div class="b" style="width: 40px"><span class="i"></span></div></div>
-<div class="row"><div class="b rtl">…XXpp</div></div>
-<div class="row"><div class="b rtl">…<bdo dir="rtl">ppXX</bdo></div></div>
+<!-- In a right-to-left paragraph, what is written last is drawn at the left end. -->
+<div class="row"><div class="b rtl">XXpp…</div></div>
+<div class="row"><div class="b rtl"><bdo dir="rtl">ppXX</bdo>…</div></div>
 <div class="row"><div class="b">XX<b>XX</b>…</div></div>
-<div class="row"><div class="b">XX<b>XX</b>…</div></div>
+<div class="row"><div class="b">XX<b style="opacity: 0.99">XX</b>…</div></div>
 <div class="row"><div class="b" style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal">XXXXX<br>XXXX…</div></div>
 <div class="row"><div class="b" style="white-space: normal">XX<br>XXXX…<br>XX</div></div>
 <div class="row"><div class="b">XXXX…<div>XX</div></div></div>
-<div class="row"><div class="b" style="font-family: NoEllipsis, Ahem">AAAA<span style="font-family: Ahem">…</span></div></div>
+<div class="row"><div class="b" style="font-family: NoEllipsis, Ahem">AAAA<span style="font-family: Ahem; line-height: 0">…</span></div></div>
 <div class="row"><div class="b">XXXXX</div></div>
 <div class="row"><div class="b" style="white-space: pre">XXXXX</div></div>
 <div class="row"><div class="b" style="overflow: visible">XXXXXXX</div></div>
 <div class="row"><div class="b" style="text-overflow: clip">XXXXXXX</div></div>
 <div class="row"><div class="b">XXXXXXXXXX</div></div>
+<div class="row"><div class="b" style="width: 10px; padding-right: 40px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; white-space: normal"><br>XX</div></div>
+<div class="row"><div class="b" style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal">XXXX…<br>XX</div></div>
