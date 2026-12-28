@@ -725,10 +725,9 @@ impl VirtualMethods for ShadowRoot {
 
 impl<'dom> LayoutDom<'dom, ShadowRoot> {
     #[inline]
-    #[expect(unsafe_code)]
     pub(crate) fn insert_selector_flags(self, flags: ElementSelectorFlags) {
         debug_assert!(thread_state::get().is_layout());
-        unsafe { self.unsafe_get() }
+        self.unsafe_get()
             .selector_flags
             .fetch_or(flags.bits(), Ordering::Relaxed);
     }
