@@ -365,10 +365,10 @@ impl SystemFontService {
         let mut family_name = self.family_name_for_single_font_family(family);
         // A search with no descriptor is one for `@font-face`'s `local()`, which names a font
         // that is installed and, as in Chromium, is given no other (issue #2204).
-        if descriptor_to_match.is_some() {
-            if let Some(replacement) = self.replacement_for_missing_family(&family_name) {
-                family_name = replacement;
-            }
+        if descriptor_to_match.is_some() &&
+            let Some(replacement) = self.replacement_for_missing_family(&family_name)
+        {
+            family_name = replacement;
         }
         self.local_families
             .families
