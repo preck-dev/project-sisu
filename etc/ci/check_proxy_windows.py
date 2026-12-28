@@ -25,8 +25,8 @@ of Windows has a reason to look one up: a lookup of them comes from the browser'
 browser and closes it, and a fourth starts it at a `file:` address of another computer (rule XP16), for which Windows
 itself would look the computer up and connect. Each is run without a proxy (the control, which must show the lookups and
 direct connections, or nothing here proves anything; that of the HTTPS page must also fail when it is judged as a run
-with a proxy), with an HTTP proxy and with a SOCKS5 proxy, both set in the settings of the profile. A run with no browser
-shows what the computer does by itself. `report.txt` in RESULTS_FOLDER holds every run; the captures are not kept. A
+with a proxy), with an HTTP proxy and with a SOCKS5 proxy, both set in the settings of the profile. A run with no
+browser shows what the computer does by itself. `report.txt` in RESULTS_FOLDER holds every run; the captures are not kept. A
 lookup that a service of Windows made is named with the service; which program had it make the lookup, these records
 cannot show, and the report says so.
 """
