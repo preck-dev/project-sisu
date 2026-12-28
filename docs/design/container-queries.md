@@ -43,9 +43,11 @@ Every layout ends with the walk, whatever caused it: a resized window, a changed
 
 **The first style.** An element that a reflow styles for the first time may get its final style only in a later pass. When a container gets a new size, what under it was first styled in this reflow (or in the reflows that go on with it after the limit of passes) loses that style, and the next pass styles it as new. So no transition starts from a style that was never shown. Each element keeps the number of the reflow that first styled it.
 
-**Time of nesting** (release build on a GitHub Linux runner, headless, 28 December 2026). A page of nested `inline-size` containers, one paragraph in each, timed by forcing layout from script until the innermost query has its answer; in brackets the same page without containers. Two runs each, rounded:
+**Time of nesting** (release build on a GitHub Linux runner, headless, 28 December 2026). A page of nested `inline-size` containers, one paragraph in each, timed by forcing layout from script. The first time is measured until the innermost query has its
+answer. After the body got narrower only the first reflow is timed (the innermost answer does not
+change then, so the script stops there); passes that may follow it are not in that number. In brackets the same page without containers. Two runs each, rounded:
 
-| Levels | First time: all reflows, the longest one | After the body got narrower |
+| Levels | First time: all reflows, the longest one | After the body got narrower: first reflow only |
 | --- | --- | --- |
 | 10 | 2 ms in 1 reflow (0.3 ms) | 1 ms (0.2 ms) |
 | 100 | 31 ms in 4 reflows, longest 14 ms (1 ms) | 10 ms (0.4 ms) |

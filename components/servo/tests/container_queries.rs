@@ -327,6 +327,48 @@ fn test_no_transition_from_the_first_pass() {
     });
 }
 
+/// An animation that only the style of the first pass names does not run, on a new page and
+/// for an element added by script, also on `::before` and `::after`. No `animationcancel` is
+/// sent for it. One that both styles name runs.
+#[test]
+fn test_no_animation_from_the_first_pass() {
+    let page = "<style>%23c { container-type: inline-size; width: 300px }\
+        @keyframes k { from { opacity: 0.2 } to { opacity: 0.8 } }\
+        @keyframes l { from { opacity: 0.2 } to { opacity: 0.8 } }\
+        .t, .t::before, .t::after { animation: k 100s linear infinite }\
+        .t::before { content: 'a' } .t::after { content: 'b' }\
+        .u { animation: l 100s -50s linear infinite }\
+        @container (min-width: 200px) { .t, .t::before, .t::after { animation: none } }</style>\
+        <script>var cancels = 0, starts = 0;\
+        addEventListener('animationcancel', () => cancels++);\
+        addEventListener('animationstart', () => starts++);</script>\
+        <div id=c><div class=t id=t></div><div class=u id=u></div></div>";
+    check(page, |servo_test, run| {
+        let read = "[null, '::before', '::after'].map(pseudo => {\
+            const style = getComputedStyle(t, pseudo);\
+            return style.animationName + ' ' + style.opacity;\
+        }).join()";
+        let none = "none 1,none 1,none 1";
+        let opacity = || run("getComputedStyle(u).opacity").parse::<f32>().unwrap();
+        let kept_one_runs = || {
+            let first = opacity();
+            assert!(first >= 0.5, "{first}");
+            servo_test.spin(|| opacity() <= first);
+        };
+        assert_eq!(run(read), none);
+        kept_one_runs();
+        servo_test.spin(|| run("String(starts)") != "1");
+
+        run("c.innerHTML = '<div class=t id=t></div><div class=u id=u></div>'; ''");
+        assert_eq!(run(read), none);
+        kept_one_runs();
+        // The kept animation of the new element has started, so the events of that time are
+        // through. (The event of the removed `.u` does not reach the window.)
+        servo_test.spin(|| run("String(starts)") != "2");
+        assert_eq!(run("String(cancels)"), "0");
+    });
+}
+
 /// The same for elements that a script adds, and for elements that are shown again, inside
 /// nested containers. An element that was there before still has its transition.
 #[test]

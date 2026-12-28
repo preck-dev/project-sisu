@@ -1342,6 +1342,7 @@ impl LayoutThread {
                     if !container_queries::update_container_sizes(
                         root_element.as_node(),
                         self.reflow_number.get(),
+                        &reflow_request.animations,
                         &mut updated,
                     ) {
                         break;

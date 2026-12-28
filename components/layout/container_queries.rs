@@ -12,9 +12,10 @@ use std::sync::atomic::Ordering;
 use layout_api::{LayoutElement, LayoutNode};
 use rustc_hash::FxHashSet;
 use script::layout_dom::ServoLayoutNode;
+use style::animation::{AnimationSetKey, AnimationState, DocumentAnimationSet};
 use style::dom::{OpaqueNode, TElement};
 use style::invalidation::element::restyle_hints::RestyleHint;
-use style::selector_parser::RestyleDamage;
+use style::selector_parser::{PseudoElement, RestyleDamage};
 
 use crate::dom::NodeExt;
 use crate::style_ext::ComputedValuesExt;
@@ -34,6 +35,7 @@ pub(crate) const MAX_PASSES: usize = 16;
 pub(crate) fn update_container_sizes(
     node: ServoLayoutNode<'_>,
     reflow_number: u32,
+    animations: &DocumentAnimationSet,
     updated: &mut FxHashSet<OpaqueNode>,
 ) -> bool {
     let Some(element) = node.as_element() else {
@@ -82,7 +84,7 @@ pub(crate) fn update_container_sizes(
             .insert(RestyleHint::restyle_subtree());
         mark_ancestors_dirty(node);
         for child in node.flat_tree_children() {
-            forget_first_styles(child, reflow_number);
+            forget_first_styles(child, reflow_number, animations);
         }
         // Inner containers wait until this subtree has its new style and layout.
         return true;
@@ -93,13 +95,18 @@ pub(crate) fn update_container_sizes(
 
     let mut changed = false;
     for child in node.flat_tree_children() {
-        changed |= update_container_sizes(child, reflow_number, updated);
+        changed |= update_container_sizes(child, reflow_number, animations, updated);
     }
     changed
 }
 
-/// Drop the styles of the elements under `node` that had none before this reflow.
-fn forget_first_styles(node: ServoLayoutNode<'_>, reflow_number: u32) {
+/// Drop the styles of the elements under `node` that had none before this reflow, and the
+/// animations that those styles started.
+fn forget_first_styles(
+    node: ServoLayoutNode<'_>,
+    reflow_number: u32,
+    animations: &DocumentAnimationSet,
+) {
     let Some(element) = node.as_element() else {
         return;
     };
@@ -111,9 +118,33 @@ fn forget_first_styles(node: ServoLayoutNode<'_>, reflow_number: u32) {
         data.styles = Default::default();
         data.damage = RestyleDamage::reconstruct();
         data.hint.insert(RestyleHint::restyle_subtree());
+        forget_first_animations(node.opaque(), animations);
     }
     for child in node.flat_tree_children() {
-        forget_first_styles(child, reflow_number);
+        forget_first_styles(child, reflow_number, animations);
+    }
+}
+
+/// Remove, without canceling them, the animations of an element and of its `::before` and
+/// `::after`: the page must not get an `animationcancel` for something that was never shown.
+/// What is canceled already is from before this reflow (the element was taken out and put
+/// back), and its event is still to be sent.
+fn forget_first_animations(node: OpaqueNode, animations: &DocumentAnimationSet) {
+    let mut sets = animations.sets.write();
+    for pseudo_element in [
+        None,
+        Some(PseudoElement::Before),
+        Some(PseudoElement::After),
+    ] {
+        let key = AnimationSetKey::new(node, pseudo_element);
+        let Some(set) = sets.get_mut(&key) else {
+            continue;
+        };
+        set.animations
+            .retain(|animation| animation.state == AnimationState::Canceled);
+        if set.is_empty() {
+            sets.remove(&key);
+        }
     }
 }
 
