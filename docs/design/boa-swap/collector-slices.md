@@ -7,7 +7,7 @@
 # Boa: a full collection in slices
 
 - **Issue:** [#2013](https://github.com/preck-dev/project-sisu/issues/2013). The goal: the longest pause on 14 sites is at most 50 ms, and scripts take no more than 2% longer.
-- **State, 28 December 2026:** built as four trials in our fork of Boa and measured. No slices are in the browser. The fourth trial, `paced`, keeps the rules for the length and the scripts, and for the memory after one site was measured again, and is proposed for the fork ([pull request 195](https://github.com/Preckster/boa/pull/195)). From the third trial a higher limit, without slices, is merged into the fork ([pull request 191](https://github.com/Preckster/boa/pull/191)) and in the browser since the pin to `554f5a71`.
+- **State, 28 December 2026:** built as four trials in our fork of Boa and measured. No slices are in the browser. The fourth trial, `paced`, keeps the rules for the length and the scripts, and is proposed for the fork ([pull request 195](https://github.com/Preckster/boa/pull/195)). The rule for the memory failed at one site on Windows. That site ran again alone, and for that run the rule was changed from the median to the mean, after two of the three parts of the first run had been seen. It passes by both. From the third trial a higher limit, without slices, is merged into the fork ([pull request 191](https://github.com/Preckster/boa/pull/191)) and in the browser since the pin to `554f5a71`.
 
 **In short.**
 
@@ -304,7 +304,7 @@ The two rows of seconds are sums of the five medians. The goal was set before th
 
 - **`paced` reaches the goal on both systems,** `both` on neither.
 - **Memory:** on Linux no site's largest process grows by the median with `paced` (-22 to -9 MiB). On Windows four of the five sites change by -16 to +16 MiB. Position 44 grows by 382 MiB, and 100 were allowed, so **this run fails the memory rule there.**
-- **Position 44 again, alone:** the site has two levels of memory, about 1,000 and 1,400 MiB, with every rule. In the run above `flat` was at the high one in 8 of 18 visits and `paced` in 12 (one-sided p = 0.16), and near a half one visit moves the median by 400 MiB. So the site ran alone on Windows, 40 visits with each rule in turns ([run 52276730188](https://github.com/preck-dev/project-sisu/actions/runs/52276730188)). Set before that run: the mean decides, with the same limit, and `paced` may not be high clearly more often. The mean is 1,373 MiB with `flat` and 1,346 with `paced` (27 ± 26 less), the median 1,397 and 1,394, and the high level came in 38 and 35 of 40 visits. So the growth in the first run was most likely chance. The largest script heap is the same at both levels, 180 to 188 MB; what the other 400 MiB are is not known.
+- **Position 44 again, alone:** the site has two levels of memory, about 1,000 and 1,400 MiB, with every rule. In the run above `flat` was at the high one in 8 of 18 visits and `paced` in 12 (one-sided p = 0.16), and near a half one visit moves the median by 400 MiB. So the site ran alone on Windows, 40 visits with each rule in turns ([run 52276730188](https://github.com/preck-dev/project-sisu/actions/runs/52276730188)). **For it the rule was changed: the mean decides, no longer the median.** The limit stayed, and `paced` may not be high clearly more often. The change was made before that run, but after two of the three parts of the run above had been seen, with the growth in them. It decides nothing: the run passes by the median too. The mean is 1,373 MiB with `flat` and 1,346 with `paced` (27 ± 26 less), the median 1,397 and 1,394, and the high level came in 38 and 35 of 40 visits. So the growth in the first run was most likely chance. The largest script heap is the same at both levels, 180 to 188 MB; what the other 400 MiB are is not known.
 - **The price is more work in all.** On Linux the full collections with their slices take 43% more time than in one stop, and all collections 18%; on Windows 62% and 26%.
 - **50 ms is not reached.** Of the 195 long stops left on Linux with `paced`, 86 are last steps (median 120 ms), 74 came after a full collection of less than 100 ms, so none was expected, and 28 are cycles that were given up (median 297 ms). Of the 425 on Windows, 190 are last steps (median 141 ms), 126 young collections, 116 of them at position 44, 94 came after a full collection of less than 100 ms, and 8 are cycles that were given up (median 388 ms).
 
@@ -338,6 +338,21 @@ We take the runs above +1% for those with a cycle: a cycle runs only where a ful
 - **Two values are just above 2%,** each on one machine only and within twice its error.
 - **`weak` and `tree` again, 25 rounds on three machines** ([run 52257337013](https://github.com/preck-dev/project-sisu/actions/runs/52257337013)): `weak` +0.2 ± 0.6, -0.3 ± 1.4 and -1.0 ± 1.9%, `tree` -0.6 ± 0.8, -1.0 ± 0.9 and -0.1 ± 0.9%. No mean is above 2%. Single orders lie between -8.2 and +5.9%.
 
+### Two recorded pages, fourth trial
+
+Replays of positions 57 and 26 in the browser (`dev` 90a6a698 with 486df4e6), measured in the review of the pull request: one program, the rule chosen by a variable, 5 rounds in turns. Medians of the script thread against no slices:
+
+| | Cycles that ended | Instructions | Processor time | Collector time | Longest stop, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 57, `paced` | 0 | 0.0% | -3.5% | -3% | 33 to 35 |
+| 26, `paced` | 0 | +0.1% | -0.5% | -4% | 61 to 59 |
+| 57, slices from 30 ms on | 1 | 0.0% | -5.3% | -3% | 33 to 34 |
+| 26, slices from 30 ms on | 11 | +1.2% | **+2.4%** | +34% | 61 to 25 |
+
+- **As proposed, `paced` costs nothing here.** No full collection is expected to take 100 ms, so no cycle starts. The differences in time are noise.
+- **Slices from 30 ms on stand for a machine about three times slower.** There position 26 would pay slightly more than 2% of its time for a longest stop of 25 ms, not 61.
+- Other replays ran on the machine at the same time, so trust the instructions more than the times.
+
 ## What was checked
 
 - **Marking:** the collector's tests, also with the address sanitizer, and the engine's tests pass; 14 of 15 mutants were caught. The one left takes out the second round over the weak entries, and changes no result. With wrong guesses on purpose, only tests that count collections or reported bytes fail.
@@ -345,13 +360,14 @@ We take the runs above +1% for those with a cycle: a cycle runs only where a ful
 - **The second trial:** the tests of the collector and of the engine pass with both rules; 6 of 6 mutants of `rule` and 4 of 4 of `forecast` were caught. With a cycle forced at every allocation, one test of the engine's library fails with each rule: it asserts that an allocation does not collect. The collector without the rules was not run with that setting.
 - **The third trial:** the clean change with 128 MiB passes the tests of the collector, the strings and the engine, and 4 of 4 mutants of the limit were caught ([run 52218786444](https://github.com/preck-dev/project-sisu/actions/runs/52218786444)). With `both`, the collector's tests pass.
 - **Run for the merge of pull request 191:** Test262 with `-O`, the same tree with and without the higher limit: 45,174 passed, 6,927 failed and no panic on both sides, no difference.
-- **The fourth trial:** the tests of the collector and of the engine pass, and 13 of 13 mutants were caught. With a slice at every allocation, also with wrong guesses on purpose, one test of the engine's library fails (`new_memory_is_reported_once`, which expects no collection). Test262 before and after `topic/slices-in-time`: 44,973 passed, 7,128 failed and no panic on both sides, no difference.
+- **The fourth trial:** the tests of the collector and of the engine pass, and 13 of 13 mutants were caught. With a slice at every allocation, also with wrong guesses on purpose, one test of the engine's library fails (`new_memory_is_reported_once`, which expects no collection). Test262 before and after `topic/slices-in-time`: 44,973 passed, 7,128 failed and no panic on both sides, no difference. That run most likely never started a cycle, since a cycle needs a full collection of about 100 ms; it was not counted.
+- **The fourth trial with slices always on,** from the review of pull request 195 (486df4e6): Test262 with a slice at every allocation, random guesses and the checks of the whole heap has 44,974 passed, 7,127 failed and no panic. The only difference to the normal run of the same program is `notify-all-on-loc`, a test that depends on timing. The address sanitizer finds nothing in random object graphs (1,500 seeds for each of 4 guesses and 2 sizes of slices), nor in the engine's library tests with a slice at every allocation, where only the test named above fails. One of those was left out, `large_patterns_do_not_end_the_process`: under the sanitizer the compiler of regular expressions overflows its small stack. Six more mutants were caught.
 - **Not run:** the light sites with the higher limit or with `paced`, the scripts on Windows, the browser's own tests with slices, and any site with dropping in slices.
 
 ## If somebody takes it up again
 
 - The code is in our fork of Boa: `topic/full-in-slices` (56761385) and, on top of it, `topic/dead-in-slices` (bcb5da85). The later start is on `trial/2013-start-at-threshold`, and with dropping on `trial/2013-late-dead`. The second trial is on `trial/2013-long-ones` (`rule`, d01b4417) and, on top of it, `trial/2013-forecast` (09a48ae1). The six rules of the third are on `trial/2013-limit` (25b00285). The fourth is on `trial/2013-slices-paced` (68c27930, all rules in one program) and, in its clean form, on `topic/slices-in-time`.
 - **The open question is a heap in which much of what is old is dead.** Marking in slices from the threshold on gained nothing on `queue`. With the earlier start, and glibc's fast bins off, its longest stop fell from 43 to 26 ms, for 13.9% more time. A rule that sees this and collects in one stop might be enough: on `queue` the longest such stop is about 48 ms. The second trial asked only how long the last full collection took, not how much of the heap was dead. On a fast machine that keeps `queue` in one stop, on a slow one it does not.
-- **What is left of the long stops with `paced`:** the last step, which still drops and frees all that died, and the first long stop of a heap, which nothing announces. Dropping in slices would shorten the first; it was not tried together with `paced`.
+- **What is left of the long stops with `paced`:** the last step, which still drops and frees all that died, and the first long stop of a heap, which nothing announces. Dropping in slices would shorten the first; it was not tried together with `paced`. And when a window is suspended while a cycle runs, `JS_MaybeGC` ends the cycle in one full stop: safe, but the pause that the slices were to save.
 - The rule of 2% was set for the two dearest scripts. By the mean of all 14 the trial would have passed, so whether shorter pauses on heavy sites are worth a dearer `queue` can be asked again.
 - Measure the scripts on Windows first, or on Linux with the fast bins off as well. Otherwise the figures for dropping show glibc.
