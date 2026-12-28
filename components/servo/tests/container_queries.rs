@@ -1,0 +1,459 @@
+/* Copyright (c) Preck.Dev
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Size container queries for the inline size.
+//! <https://drafts.csswg.org/css-conditional-5/#container-queries>
+mod common;
+
+use std::rc::Rc;
+
+use servo::{JSValue, WebView, WebViewBuilder};
+use servo_config::prefs::Preferences;
+use url::Url;
+
+use crate::common::{
+    ServoTest, WebViewDelegateImpl, evaluate_javascript,
+    show_webview_and_wait_for_rendering_to_be_ready,
+};
+
+/// `.col` moves to the second grid column once the named container `page` is wide enough.
+/// `#inner` asks `#half`, which is half of `#outer` only once `#outer`'s own query has
+/// matched: the second pass depends on the first. `#shrink` shows inline-size containment:
+/// a container that would take the width of its contents is as wide as an empty one.
+const PAGE: &str = "data:text/html,<!DOCTYPE html>\
+<style>\
+  body { margin: 0; container: page / inline-size }\
+  .grid { display: grid; grid-template-columns: 0 1fr }\
+  .col { grid-column: 2; height: 10px }\
+  @container page (min-width: 500px) { .grid { grid-template-columns: 58px 300px } }\
+  %23outer { container-type: inline-size; width: 400px }\
+  %23half { container-type: inline-size; width: 10px }\
+  @container (min-width: 300px) { %23half { width: 50% } }\
+  %23inner { height: 1px }\
+  @container (min-width: 150px) { %23inner { height: 2px } }\
+  %23shrink { float: left; container-type: inline-size; padding: 0 3px }\
+  %23shrink div { width: 70px; height: 1px }\
+</style>\
+<div class=grid><div class=col id=col></div></div>\
+<div id=outer><div id=half><div id=inner></div></div></div>\
+<div id=shrink><div></div></div>";
+
+const LATE_PAGE: &str = "data:text/html,<!DOCTYPE html>\
+<style>\
+  %23outer { width: 300px }\
+  %23inner { height: 1px }\
+  @container (min-width: 200px) { %23inner { height: 2px } }\
+</style>\
+<div id=outer><div id=inner></div></div>";
+
+/// The column's left edge and width, the widths of `#half` and `#shrink`, and the height
+/// of `#inner`.
+const MEASURE: &str = "\
+(() => {\
+  const box = id => document.getElementById(id).getBoundingClientRect();\
+  return [box('col').x, box('col').width, box('half').width, box('inner').height,\
+    box('shrink').width].join();\
+})()";
+
+#[test]
+fn test_size_container_queries_follow_the_container() {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.layout_css_container_queries_enabled = true;
+        builder.preferences(preferences)
+    });
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview: WebView =
+        WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(Url::parse(PAGE).unwrap())
+            .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    let run = |script: &str| evaluate_javascript(&servo_test, webview.clone(), script);
+    let string = |value: &str| Ok(JSValue::String(value.into()));
+
+    // The window of the tests is 500px wide.
+    assert_eq!(run("String(innerWidth)"), string("500"));
+    assert_eq!(run(MEASURE), string("58,300,200,2,6"));
+
+    // A script that changes a container must get the new answers at once.
+    run("document.body.style.width = '499px'").unwrap();
+    assert_eq!(run(MEASURE), string("0,499,200,2,6"));
+    run("document.getElementById('outer').style.width = '200px'").unwrap();
+    assert_eq!(run(MEASURE), string("0,499,10,1,6"));
+    run("document.getElementById('outer').style.width = '600px'").unwrap();
+    assert_eq!(run(MEASURE), string("0,499,300,2,6"));
+}
+
+/// The page has no query container at first, so layout does not look for one. A script
+/// that makes one must still get the answers.
+#[test]
+fn test_a_query_container_made_by_script() {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.layout_css_container_queries_enabled = true;
+        builder.preferences(preferences)
+    });
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview: WebView =
+        WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(Url::parse(LATE_PAGE).unwrap())
+            .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    let run = |script: &str| evaluate_javascript(&servo_test, webview.clone(), script);
+    let height = "String(document.getElementById('inner').getBoundingClientRect().height)";
+    let string = |value: &str| Ok(JSValue::String(value.into()));
+
+    assert_eq!(run(height), string("1"));
+    run("document.getElementById('outer').style.containerType = 'inline-size'").unwrap();
+    assert_eq!(run(height), string("2"));
+    // No container any more, and then one again with another width.
+    run("document.getElementById('outer').style.containerType = 'normal'").unwrap();
+    assert_eq!(run(height), string("1"));
+    run("document.getElementById('outer').style.width = '100px'").unwrap();
+    run("document.getElementById('outer').style.containerType = 'inline-size'").unwrap();
+    assert_eq!(run(height), string("1"));
+    run("document.getElementById('outer').style.width = '300px'").unwrap();
+    assert_eq!(run(height), string("2"));
+}
+
+/// A page with the pref on, and a way to run a script that answers with a string.
+fn check(page: &str, steps: impl Fn(&ServoTest, &dyn Fn(&str) -> String)) {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.layout_css_container_queries_enabled = true;
+        builder.preferences(preferences)
+    });
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview: WebView =
+        WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(Url::parse(&format!("data:text/html,<!DOCTYPE html>{page}")).unwrap())
+            .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    let run = |script: &str| match evaluate_javascript(&servo_test, webview.clone(), script) {
+        Ok(JSValue::String(value)) => value,
+        other => panic!("{script}: {other:?}"),
+    };
+    steps(&servo_test, &run);
+}
+
+/// A reflow adds a limited number of passes; the reflows after it do the rest.
+#[test]
+fn test_nesting_deeper_than_the_limit_of_passes() {
+    let page = "<style>.c { container-type: inline-size } p { margin: 0; height: 1px }\
+        @container (min-width: 1px) { p { height: 2px } }</style><body></body>";
+    check(page, |servo_test, run| {
+        // One query only, so this is the answer of one reflow.
+        let first = run("(() => {\
+            let at = document.body;\
+            for (let i = 0; i < 40; i++) {\
+                at = at.appendChild(document.createElement('div'));\
+                at.className = 'c';\
+            }\
+            window.last = at.appendChild(document.createElement('p'));\
+            return String(last.getBoundingClientRect().height);\
+        })()");
+        assert_eq!(first, "1");
+        servo_test.spin(|| run("String(last.getBoundingClientRect().height)") != "2");
+    });
+}
+
+/// An element that stops being a container, for a while, is noticed again when it is one
+/// again with the size that it had before. `#mid` matches the query and `#outer` does not,
+/// so a kept size would leave `#inner` with the answer of the time in between.
+#[test]
+fn test_a_container_switched_off_and_on() {
+    let page = "<style>%23outer { container-type: inline-size; width: 100px }\
+        %23mid { width: 250px; container-type: inline-size } %23inner { height: 1px }\
+        @container (min-width: 200px) { %23inner { height: 2px } }</style>\
+        <div id=outer><div id=mid><div id=inner></div></div></div>";
+    check(page, |_, run| {
+        let set = |property: &str, value: &str| {
+            run(&format!(
+                "mid.style.{property} = '{value}'; String(inner.getBoundingClientRect().height)"
+            ))
+        };
+        assert_eq!(set("containerType", "inline-size"), "2");
+        assert_eq!(set("containerType", "normal"), "1");
+        assert_eq!(set("containerType", "inline-size"), "2");
+        // Still the container that is asked, but without a box the answer is unknown.
+        assert_eq!(set("display", "contents"), "1");
+        assert_eq!(set("display", "block"), "2");
+        assert_eq!(set("display", "none"), "0");
+        assert_eq!(set("display", "block"), "2");
+    });
+}
+
+/// Inline-size containment, where a box takes its width from its contents.
+#[test]
+fn test_containment_where_the_width_comes_from_the_contents() {
+    let page = "<style>.c { container-type: inline-size; padding: 0 3px }\
+        .c div { width: 70px; height: 1px } table { border-spacing: 0 } td { padding: 0 }</style>\
+        <div style='display: flex'><div class=c><div></div></div></div>\
+        <div style='display: grid; grid-template-columns: max-content'><div class=c><div></div></div></div>\
+        <table><tr><td><div class=c><div></div></div></td></tr></table>\
+        <div style='position: absolute'><div class=c><div></div></div></div>\
+        <div><span class=c style='display: inline-block'><div></div></span></div>";
+    check(page, |_, run| {
+        assert_eq!(
+            run("[...document.querySelectorAll('.c')]\
+                .map(e => e.getBoundingClientRect().width).join()"),
+            "6,6,6,6,6"
+        );
+    });
+}
+
+/// Script reads what follows from the container as it is now, also in a loop.
+#[test]
+fn test_computed_style_follows_the_container() {
+    let page = "<style>%23c { container-type: inline-size; width: 100px }\
+        %23t { color: rgb(0, 0, 0) }\
+        @container (min-width: 200px) { %23t { color: rgb(1, 2, 3) } }</style>\
+        <div id=c><div id=t></div></div>";
+    check(page, |_, run| {
+        let got = run("(() => {\
+            const got = [];\
+            for (const width of [300, 100, 300, 100]) {\
+                c.style.width = width + 'px';\
+                got.push(getComputedStyle(t).color);\
+            }\
+            return got.join(';');\
+        })()");
+        assert_eq!(got, "rgb(1, 2, 3);rgb(0, 0, 0);rgb(1, 2, 3);rgb(0, 0, 0)");
+    });
+}
+
+/// The query of one container changes the width of the one beside it. The reflow ends, and
+/// reading again without a change gives the same answer.
+#[test]
+fn test_sibling_containers_that_size_each_other() {
+    let page = "<style>body { margin: 0; width: 500px }\
+        %23a { float: left; width: 100px; container-type: inline-size }\
+        %23b { display: flow-root; container-type: inline-size }\
+        @container (min-width: 50px) { %23a1 { height: 50px } }\
+        %23b1 { height: 3px } @container (max-width: 450px) { %23b1 { height: 7px } }</style>\
+        <div id=a><div id=a1></div></div><div id=b><div id=b1></div></div>";
+    check(page, |_, run| {
+        let read = "[a1.getBoundingClientRect().height, b.getBoundingClientRect().width,\
+            b1.getBoundingClientRect().height].join()";
+        let first = run(read);
+        assert!(first.starts_with("50,400,"), "{first}");
+        assert_eq!(run(read), first);
+    });
+}
+
+/// Without the pref, `@container` and `container` are unknown, also to `CSS.supports`
+/// and in a serialised sheet. With it, a list of conditions with a range is kept.
+fn what_the_parser_knows(pref: bool, wanted: &str) {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.layout_css_container_queries_enabled = pref;
+        builder.preferences(preferences)
+    });
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let page = "data:text/html,<!DOCTYPE html><style>\
+        @container card (200px <= width < 400px), (width > 900px) { p { color: red } }\
+        p { container: a / inline-size }</style>";
+    let webview: WebView =
+        WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(Url::parse(page).unwrap())
+            .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    let got = evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "(() => {\
+            const rules = [...document.styleSheets[0].cssRules];\
+            return [CSS.supports('container', 'a / inline-size'),\
+                CSS.supports('container-name', 'a'), CSS.supports('at-rule(@container)'),\
+                rules.length, ...rules.map(rule => rule.conditionText ?? rule.cssText)].join('|');\
+        })()",
+    );
+    assert_eq!(got, Ok(JSValue::String(wanted.into())));
+}
+
+#[test]
+fn test_the_parser_without_the_pref() {
+    what_the_parser_knows(false, "false|false|false|1|p { }");
+}
+
+#[test]
+fn test_the_parser_with_the_pref() {
+    what_the_parser_knows(
+        true,
+        "true|true|true|2|card (200px <= width < 400px), (width > 900px)|\
+         p { container: a / inline-size; }",
+    );
+}
+
+/// The CSSOM of a `@container` rule.
+#[test]
+fn test_the_rule_as_script_sees_it() {
+    let page = "<style>@container card (min-width: 200px) { p { color: red } }</style>";
+    check(page, |_, run| {
+        let got = run("(() => {\
+            const rule = document.styleSheets[0].cssRules[0];\
+            return [rule.constructor.name, rule.type, rule.containerName, rule.containerQuery,\
+                rule.conditionText, rule.cssRules.length].join('|');\
+        })()");
+        assert_eq!(
+            got,
+            "CSSContainerRule|0|card|(min-width: 200px)|card (min-width: 200px)|1"
+        );
+    });
+}
+
+/// The first pass styles without the size of the container. That must not count as a
+/// style to make a transition from.
+#[test]
+fn test_no_transition_from_the_first_pass() {
+    let page = "<style>%23c { container-type: inline-size; width: 300px }\
+        %23t { color: rgb(0, 0, 0); transition: color 100s }\
+        @container (min-width: 200px) { %23t { color: rgb(100, 200, 250) } }</style>\
+        <div id=c><div id=t></div></div>";
+    check(page, |_, run| {
+        // With a transition from the first pass this would still be close to black.
+        assert_eq!(run("getComputedStyle(t).color"), "rgb(100, 200, 250)");
+    });
+}
+
+/// An animation that only the style of the first pass names does not run, on a new page and
+/// for an element added by script, also on `::before` and `::after`. No `animationcancel` is
+/// sent for it. One that both styles name runs.
+#[test]
+fn test_no_animation_from_the_first_pass() {
+    let page = "<style>%23c { container-type: inline-size; width: 300px }\
+        @keyframes k { from { opacity: 0.2 } to { opacity: 0.8 } }\
+        @keyframes l { from { opacity: 0.2 } to { opacity: 0.8 } }\
+        .t, .t::before, .t::after { animation: k 100s linear infinite }\
+        .t::before { content: 'a' } .t::after { content: 'b' }\
+        .u { animation: l 100s -50s linear infinite }\
+        @container (min-width: 200px) { .t, .t::before, .t::after { animation: none } }</style>\
+        <script>var cancels = 0, starts = 0;\
+        addEventListener('animationcancel', () => cancels++);\
+        addEventListener('animationstart', () => starts++);</script>\
+        <div id=c><div class=t id=t></div><div class=u id=u></div></div>";
+    check(page, |servo_test, run| {
+        let read = "[null, '::before', '::after'].map(pseudo => {\
+            const style = getComputedStyle(t, pseudo);\
+            return style.animationName + ' ' + style.opacity;\
+        }).join()";
+        let none = "none 1,none 1,none 1";
+        let opacity = || run("getComputedStyle(u).opacity").parse::<f32>().unwrap();
+        let kept_one_runs = || {
+            let first = opacity();
+            assert!(first >= 0.5, "{first}");
+            servo_test.spin(|| opacity() <= first);
+        };
+        assert_eq!(run(read), none);
+        kept_one_runs();
+        servo_test.spin(|| run("String(starts)") != "1");
+
+        run("c.innerHTML = '<div class=t id=t></div><div class=u id=u></div>'; ''");
+        assert_eq!(run(read), none);
+        kept_one_runs();
+        // The kept animation of the new element has started, so the events of that time are
+        // through. (The event of the removed `.u` does not reach the window.)
+        servo_test.spin(|| run("String(starts)") != "2");
+        assert_eq!(run("String(cancels)"), "0");
+    });
+}
+
+/// The same for elements that a script adds, and for elements that are shown again, inside
+/// nested containers. An element that was there before still has its transition.
+#[test]
+fn test_transitions_of_elements_added_or_shown_later() {
+    let page = "<style>.c { container-type: inline-size; width: 300px }\
+        .t, .t::before { color: rgb(0, 0, 0); transition: color 100s } .t::before { content: 'a' }\
+        @container (min-width: 200px) { .t, .t::before { color: rgb(100, 200, 250) } }\
+        </style><div class=c id=outer></div>";
+    check(page, |_, run| {
+        let new = "rgb(100, 200, 250) rgb(100, 200, 250)";
+        let read = "getComputedStyle(t).color + ' ' + getComputedStyle(t, '::before').color";
+        // Into a container that has its size, and with a container of its own around it.
+        let add = |html: &str| run(&format!("outer.innerHTML = '{html}'; {read}"));
+        assert_eq!(add("<div class=t id=t></div>"), new);
+        assert_eq!(
+            add("<div class=c><div class=c><div class=t id=t></div></div></div>"),
+            new
+        );
+        let show = |display: &str| run(&format!("outer.style.display = '{display}'; {read}"));
+        show("none");
+        assert_eq!(show("block"), new);
+
+        // A change of size that the user can see is a change to make a transition from.
+        // The colour is then still the old one, at the start of its transition.
+        let shrink = "document.querySelectorAll('.c').forEach(e => e.style.width = '100px')";
+        assert_eq!(run(&format!("{shrink}; {read}")), new);
+    });
+}
+
+/// Size containment has no effect on tables and table cells, and a query to them has no
+/// answer: <https://drafts.csswg.org/css-contain-2/#containment-size>
+#[test]
+fn test_tables_and_cells_are_not_contained() {
+    let page = "<style>.c { container-type: inline-size } .x { width: 70px; height: 1px }\
+        table { border-spacing: 0 } td { padding: 0 }\
+        @container (min-width: 1px) { .x { height: 2px } }</style>\
+        <table class=c><tr><td><div class=x></div></td></tr></table>\
+        <table><tr><td class=c><div class=x></div></td></tr></table>\
+        <div style='display: table' class=c><div class=x></div></div>\
+        <div class=c style='width: 300px'><div style='display: table' class=c>\
+        <div class=x></div></div></div>";
+    check(page, |_, run| {
+        // The last one is the container around the last table, which is a plain one.
+        assert_eq!(
+            run(
+                "[...document.querySelectorAll('table.c, td.c, div[style*=table].c')]\
+                .map(e => e.getBoundingClientRect().width).join()"
+            ),
+            "70,70,70,70"
+        );
+        // Also inside a container that could answer: the table is the one that is asked.
+        assert_eq!(
+            run("[...document.querySelectorAll('.x')]\
+                .map(e => e.getBoundingClientRect().height).join()"),
+            "1,1,1,1"
+        );
+    });
+}
+
+/// A query container is an independent formatting context, also one made by script: the
+/// margin of a child stays inside, and it makes room for a float. It is no containing block
+/// for positioned descendants.
+#[test]
+fn test_a_container_is_an_independent_formatting_context() {
+    let page = "<style>body { margin: 0; width: 400px } %23f { float: left; width: 30px; height: 50px }\
+        %23c { height: 100px } %23m { margin-top: 10px; height: 5px }\
+        %23a { position: absolute; left: 0; width: 1px; height: 1px }</style>\
+        <div id=f></div><div id=c><div id=m></div><div id=a></div></div>";
+    check(page, |_, run| {
+        let read = "[c.getBoundingClientRect().x, c.getBoundingClientRect().y,\
+            m.getBoundingClientRect().y, a.getBoundingClientRect().x].join()";
+        assert_eq!(run(read), "0,10,10,0");
+        assert_eq!(
+            run(&format!("c.style.containerType = 'inline-size'; {read}")),
+            "30,0,10,0"
+        );
+        assert_eq!(
+            run(&format!("c.style.containerType = 'normal'; {read}")),
+            "0,10,10,0"
+        );
+    });
+}
+
+/// The pref is on without anyone asking for it.
+#[test]
+fn test_container_queries_are_on_by_default() {
+    assert!(Preferences::default().layout_css_container_queries_enabled);
+}

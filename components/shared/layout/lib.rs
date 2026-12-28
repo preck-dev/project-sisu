@@ -127,6 +127,16 @@ pub struct StyleData {
 
     /// Information needed during parallel traversals.
     pub parallel: DomParallelInfo,
+
+    /// The size that layout last gave for this element as a query container. Layout writes
+    /// it between two style traversals; the traversals read it.
+    #[ignore_malloc_size_of = "no heap memory"]
+    pub container_size:
+        atomic_refcell::AtomicRefCell<euclid::default::Size2D<Option<app_units::Au>>>,
+
+    /// The reflow whose style traversal gave this element its first style.
+    #[ignore_malloc_size_of = "no heap memory"]
+    pub first_styled_reflow: std::sync::atomic::AtomicU32,
 }
 
 /// Information that we need stored in each DOM node.
@@ -174,7 +184,7 @@ pub enum LayoutElementType {
 
 /// Whether nothing inside of an SVG element with this name is shown where it is written: the
 /// [never-rendered elements] and other definitions, and `<foreignObject>`, which the pictures that
-/// inline SVGs are drawn from leave out. Their computed `display` does not tell.
+/// inline SVGs are drawn from hold at most the background of. Their computed `display` does not tell.
 ///
 /// [never-rendered elements]: https://w3c.github.io/svgwg/svg2-draft/render.html#TermNeverRenderedElement
 pub fn svg_element_hides_its_content(local_name: &str) -> bool {
@@ -728,6 +738,7 @@ bitflags! {
         const ViewportChanged = 1 << 5;
         const PaintWorkletLoaded = 1 << 6;
         const TopLayerChanged = 1 << 7;
+        const ContainerQueriesPending = 1 << 8;
     }
 }
 
@@ -762,6 +773,8 @@ pub struct ReflowResult {
     pub iframe_sizes: Option<IFrameSizes>,
     /// Enumerates web fonts that were added or removed as part of restyling.
     pub changed_web_fonts: WebFontSetDifference,
+    /// Layout stopped before every query container had its size: another reflow is needed.
+    pub container_queries_pending: bool,
     /// The LCP candidate during this layout pass, if any.
     pub lcp_candidate: Option<LCPCandidate>,
     /// Actions which have been requested by assistive technology, if any.

@@ -491,10 +491,16 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
         self.element.namespace()
     }
 
-    fn query_container_size(&self, _display: &Display) -> Size2D<Option<app_units::Au>> {
-        // Layout cannot say yet. Container units then take the small viewport, and a size
-        // query in `@container` does not match. Only with the pref for container queries.
-        Size2D::new(None, None)
+    fn query_container_size(&self, display: &Display) -> Size2D<Option<app_units::Au>> {
+        // What layout said after its last pass. Where it said nothing, container units take
+        // the small viewport, and a size query in `@container` does not match.
+        if display.is_contents() {
+            return Default::default();
+        }
+        self.element
+            .style_data()
+            .map(|data| *data.container_size.borrow())
+            .unwrap_or_default()
     }
 
     fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
@@ -588,6 +594,11 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
             }
 
             if old.get_writing_mode() != new.get_writing_mode() {
+                return true;
+            }
+
+            // Containment and the formatting context of a query container.
+            if old_box.container_type != new_box.container_type {
                 return true;
             }
 
