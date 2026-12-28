@@ -24,7 +24,12 @@ use crate::common::{
 /// Puts `body` with `style` into a page and returns a function that runs a script in it.
 /// Neither may hold a `#` or a `%`.
 fn open(style: &str, body: &str) -> (ServoTest, WebView) {
-    let servo_test = ServoTest::new();
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = servo::Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.dom_adoptedstylesheet_enabled = true;
+        builder.preferences(preferences)
+    });
     let delegate = Rc::new(WebViewDelegateImpl::default());
     let page = format!(
         "data:text/html,<!DOCTYPE html><style>.t {{ z-index: 0 }} {style}</style>\
