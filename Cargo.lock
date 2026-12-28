@@ -10421,6 +10421,7 @@ dependencies = [
  "once_cell",
  "parking_lot",
  "phf",
+ "postcard",
  "quickcheck",
  "rayon",
  "rustc-hash 2.1.4",

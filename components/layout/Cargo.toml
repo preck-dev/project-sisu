@@ -53,6 +53,7 @@ paint_api = { workspace = true }
 parking_lot = { workspace = true }
 phf = { workspace = true }
 pixels = { workspace = true }
+postcard = { workspace = true }
 profile_traits = { workspace = true }
 rayon = { workspace = true }
 rustc-hash = { workspace = true }
