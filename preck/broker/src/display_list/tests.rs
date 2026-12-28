@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use dpi::PhysicalSize;
 use embedder_traits::ViewportDetails;
-use paint_api::display_list::{AxesScrollSensitivity, ScrollType};
+use paint_api::display_list::{
+    AxesScrollSensitivity, MOST_PROPERTY_UPDATES, ScrollType, property_binding_key,
+};
 use paint_api::rendering_context::{RenderingContext, SoftwareRenderingContext};
 use paint_api::scene_work::{MOST_SCENE_WORK, MOST_SHADOWS_TOGETHER};
 use servo_base::Epoch as PageEpoch;
@@ -1731,13 +1733,6 @@ fn check_18_a_list_asks_for_nothing_that_layout_never_makes() {
                 Box::new(move |builder| builder.push_rect(&flagged, bounds(), ColorF::BLACK)),
             ),
             (
-                "a transform that moves",
-                Box::new(move |builder| {
-                    let space = root().spatial_id;
-                    push_transform(builder, space, moving, ReferenceFrameKind::default());
-                }),
-            ),
-            (
                 "a sticky frame that moves",
                 Box::new(move |builder| {
                     push_sticky(builder, root().spatial_id, Some(moving));
@@ -1771,13 +1766,6 @@ fn check_18_a_list_asks_for_nothing_that_layout_never_makes() {
             (
                 "a filter with data",
                 Box::new(with_filter(FilterOp::ComponentTransfer)),
-            ),
-            (
-                "a filter that moves",
-                Box::new(with_filter(FilterOp::Opacity(
-                    PropertyBinding::Binding(PropertyBindingKey::new(1), 1.0),
-                    1.0,
-                ))),
             ),
             (
                 "a filter of a graph",
@@ -1832,8 +1820,57 @@ fn check_18_a_list_scrolls_and_animates_only_its_own_page() {
                     builder.push_rect_with_animation(&common(), bounds(), color);
                 }),
             ),
+            (
+                "a transform that is bound",
+                Box::new(|builder| bound_transform(builder, layout_key(OTHER_PAGE, 0))),
+            ),
+            (
+                "an opacity that is bound",
+                Box::new(|builder| bound_opacity(builder, layout_key(OTHER_PAGE, 0))),
+            ),
+            // The caret's key is for a colour, not for what an animation moves.
+            (
+                "a transform with the caret's key",
+                Box::new(|builder| {
+                    bound_transform(builder, PropertyBindingKey::new((1 << 32) + 1));
+                }),
+            ),
+            (
+                "an opacity with the caret's key",
+                Box::new(|builder| bound_opacity(builder, PropertyBindingKey::new((1 << 32) + 1))),
+            ),
         ],
     );
+}
+
+/// The key that layout makes for binding `number` of `page`.
+fn layout_key<T: Copy>(page: PipelineId, number: usize) -> PropertyBindingKey<T> {
+    property_binding_key(page, number).expect("a key")
+}
+
+fn bound_transform(builder: &mut DisplayListBuilder, key: PropertyBindingKey<LayoutTransform>) {
+    let binding = PropertyBinding::Binding(key, LayoutTransform::identity());
+    let space = root().spatial_id;
+    push_transform(builder, space, binding, ReferenceFrameKind::default());
+}
+
+fn bound_opacity(builder: &mut DisplayListBuilder, key: PropertyBindingKey<f32>) {
+    let filter = FilterOp::Opacity(PropertyBinding::Binding(key, 0.5), 0.5);
+    push_context(builder, root().spatial_id, None, &[filter]);
+    builder.pop_stacking_context();
+}
+
+/// What layout binds for an animation is taken, and drawn.
+#[test]
+fn check_18_a_list_may_bind_what_its_own_page_animates() {
+    for number in [0, MOST_PROPERTY_UPDATES - 1] {
+        let build = move |builder: &mut DisplayListBuilder| {
+            bound_transform(builder, layout_key(PAGE, number));
+            bound_opacity(builder, layout_key(PAGE, number));
+        };
+        assert_eq!(check(build), Ok(Vec::new()));
+        draw(list(build));
+    }
 }
 
 fn an_information() -> PaintDisplayListInfo {

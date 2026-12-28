@@ -346,6 +346,16 @@ pub fn property_binding_key<T: Copy>(
     ))
 }
 
+/// Whether `key` is one that [`property_binding_key`] makes for `pipeline_id`.
+pub fn is_property_binding_key_of<T: Copy>(
+    key: PropertyBindingKey<T>,
+    pipeline_id: PipelineId,
+) -> bool {
+    let key: u64 = key.into();
+    let number = (key >> 32) as usize % MOST_PROPERTY_UPDATES;
+    property_binding_key::<T>(pipeline_id, number).is_some_and(|own| Into::<u64>::into(own) == key)
+}
+
 /// Returns the minimum and maximum allowed scroll offsets for a scroll container,
 /// given its scrolling area and scrollport rectangles.
 pub fn scroll_range_for_scrolling_area_and_scrollport(

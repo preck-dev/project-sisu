@@ -72,6 +72,8 @@ The message comes from a content process, which may be taken over.
   binding, opacities of binding numbers below 1,024, areas of scroll nodes. It leaves out what is
   no number and holds opacity between 0 and 1.
 - The keys of the bindings are made from the page's own number, not taken from the message.
+- A display list names the keys itself, so the check of lists takes a bound transform or opacity
+  only with a key of the list's own page (`process-broker/1014-whole-display-lists.md`).
 - A scroll node that is further than its new area goes is moved back, and script is told.
 
 ## Not done yet
