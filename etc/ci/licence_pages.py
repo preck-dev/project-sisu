@@ -107,6 +107,8 @@ class Page:
     lacks: list = field(default_factory=list)
     # (package, notice): a part of the page that lists the package must also hold the notice.
     notices: list = field(default_factory=list)
+    # False: built with `--no-default-features`.
+    default_features: bool = True
 
 
 @dataclass
@@ -159,12 +161,16 @@ INTER_LINES = [
     "SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007",
 ]
 
-# The programs that are published. A program that is added gets a row here.
+# The programs that are published. A program that is added gets a row here. A page that is checked in is
+# the page of the engine of a release (.github/workflows/release-build.yml, RELEASE_ENGINE), which is
+# SpiderMonkey and not the default one (issue #2209): so the engine is named.
 PAGES = [
     Page(
         "servoshell",
         "ports/servoshell/Cargo.toml",
         "resources/resource_protocol/license.html",
+        features="default_engine,spidermonkey,js_jit,media-gstreamer",
+        default_features=False,
         packages=["servo", "servoshell", "mozjs_sys"],
         holds=["Libraries that are not Rust crates", "It is built on the "],
         # FreeType left the build in issue #108, and libpng, which came with it, too. A page may
@@ -176,6 +182,8 @@ PAGES = [
         "preck-shell",
         "preck/shell/Cargo.toml",
         "preck/shell/LICENCES.html",
+        features="window,spidermonkey",
+        default_features=False,
         packages=["servo", "preck-shell", "iced"],
         holds=["Libraries that are not Rust crates", "It is built on the ", TOWNS_HEADING, *TOWNS_LINES, *INTER_LINES],
         notices=[(name, "Copyright 2019 Héctor Ramón, Iced contributors") for name in ICED_PACKAGES],
@@ -253,6 +261,8 @@ VARIANTS = [
     Variant(
         "preck-js without the boa feature",
         "preck/js/Cargo.toml",
+        features="spidermonkey",
+        default_features=False,
         no_packages=["boa_engine", "wasmtime"],
         lacks=[CLDR_LINES[0]],
     ),
@@ -591,9 +601,9 @@ def check() -> int:
     problems = check_pins()
     for page in PAGES:
         print(f"{page.program}: generating the page for {page.manifest}")
-        fresh = generate(page.manifest, page.features)
+        fresh = generate(page.manifest, page.features, default_features=page.default_features)
         problems += mistakes_in(page.program, fresh, **expectations(page))
-        problems += notice_problems(page.program, fresh, page.manifest, page.features)
+        problems += notice_problems(page.program, fresh, page.manifest, page.features, page.default_features)
         path = ROOT / page.path
         have = path.read_text(encoding="utf-8") if path.exists() else ""
         if have != fresh:
@@ -635,9 +645,9 @@ def write() -> int:
     check_version()
     check_copies()
     for page in PAGES:
-        text = generate(page.manifest, page.features)
+        text = generate(page.manifest, page.features, default_features=page.default_features)
         problems = mistakes_in(page.program, text, **expectations(page))
-        problems += notice_problems(page.program, text, page.manifest, page.features)
+        problems += notice_problems(page.program, text, page.manifest, page.features, page.default_features)
         if problems:
             print("\n".join(problems), file=sys.stderr)
             return 1

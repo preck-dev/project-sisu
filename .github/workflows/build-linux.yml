@@ -866,24 +866,24 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         timeout-minutes: 30
-        run: cargo test --locked -p preck-js-check -p preck-dom-check
+        run: cargo test --locked -p preck-js-check -p preck-dom-check --no-default-features --features spidermonkey
 
       # The program of the measurement of Boa against SpiderMonkey (issue #6,
       # docs/measurements/boa-vs-spidermonkey.md): it runs files on one engine and prints the
       # time of each. Built once with each engine; the tests run the program on small files.
-      - name: Unit tests of preck-js-measure with SpiderMonkey (cargo test)
-        if: ${{ !cancelled() && github.job == 'engines' }}
-        env:
-          RUSTFLAGS: -D warnings
-        timeout-minutes: 10
-        run: cargo test --locked -p preck-js-measure
-
       - name: Unit tests of preck-js-measure with Boa (cargo test)
         if: ${{ !cancelled() && github.job == 'engines' }}
         env:
           RUSTFLAGS: -D warnings
         timeout-minutes: 10
         run: cargo test --locked -p preck-js-measure --no-default-features --features boa
+
+      - name: Unit tests of preck-js-measure with SpiderMonkey (cargo test)
+        if: ${{ !cancelled() && github.job == 'engines' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-js-measure --no-default-features --features spidermonkey
 
       # The protocol between a content process and its media process (issue #460, section 8.4 of
       # docs/design/process-broker/454-media-process.md). Its tests run both ends with a pretended
@@ -1306,18 +1306,11 @@ jobs:
       # starts a runtime with a global and runs script in it. The same test runs with each engine,
       # and with Boa also in the mode that collects at every allocation. Each step builds the
       # crate again, with the features it names.
-      - name: Tests of generated glue with SpiderMonkey (cargo test)
-        if: ${{ !cancelled() && github.job == 'engines' }}
-        env:
-          RUSTFLAGS: -D warnings
-        timeout-minutes: 30
-        run: cargo test --locked -p servo-script-bindings --features generator-tests
-
       - name: Tests of generated glue with Boa (cargo test)
         if: ${{ !cancelled() && github.job == 'engines' }}
         env:
           RUSTFLAGS: -D warnings
-        timeout-minutes: 10
+        timeout-minutes: 30
         run: cargo test --locked -p servo-script-bindings --no-default-features --features boa,generator-tests
 
       - name: Tests of generated glue with Boa, collecting at every allocation (cargo test)
@@ -1326,6 +1319,13 @@ jobs:
           RUSTFLAGS: -D warnings
         timeout-minutes: 15
         run: cargo test --locked -p servo-script-bindings --no-default-features --features boa,generator-tests,gc-stress
+
+      - name: Tests of generated glue with SpiderMonkey (cargo test)
+        if: ${{ !cancelled() && github.job == 'engines' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 30
+        run: cargo test --locked -p servo-script-bindings --no-default-features --features spidermonkey,generator-tests
 
       # The Boa build (issue 14 of milestone 4, docs/design/boa-swap/milestone-4.md, docs/building.md): the same
       # servoshell with the other engine, as `./mach build --features boa` makes it. It is a part of its own (issue
