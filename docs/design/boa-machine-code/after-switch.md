@@ -6,7 +6,7 @@
 
 # How the slowest sites get faster after the switch: the decision
 
-- **Status:** a recommendation. No compiler is built. Sections 4 and 5 are for the Senior.
+- **Status:** a recommendation. No compiler is built. The answers of the second review are at the end of section 5.
 - **Date:** 28 December 2026
 - **Issue:** [#2215](https://github.com/preck-dev/project-sisu/issues/2215). It takes up the question that [weighed-again.md](weighed-again.md) (#2110) left for after the switch, and continues [boa-machine-code.md](../boa-machine-code.md), called "the note" below.
 - **Tools and every figure:** [`after-switch/`](after-switch/README.md)
@@ -139,8 +139,10 @@ Nothing of #2110's steps has become wrong. This is what has changed since, and w
 | --- | --- | --- |
 | Before all | **Content processes and their lockdown are off in the download** ([download.md](../boa-swap/download.md), section 2), and stay off until the lockdown has been audited | With one process there is no ban to keep and no wall round the page. The compiler would have to be off there, so **no person who downloads the browser would gain anything until then** |
 | 1 and 2: the arena, and a process that lives long | The compiler for `WebAssembly` ([check 68](../process-broker/1990-compiler.md)) shows that the first process can start one, limit it and end it. It ends after one module, shares no memory, and has 60 s of processor time | Its start and its channel can be used. The arena, the long life and the many messages are new, and so is every rule for them |
-| 5: code is called at an address | On Windows a view can be mapped with every place in it refused as a target of Control Flow Guard (`FILE_MAP_TARGETS_INVALID`) [1]. To allow single places later, a process needs the section's handle [2], which the note wants closed after the start | Either one fixed entrance, allowed at the start, through which all code is called, or the handle stays open in the first process. Not tried. **No build setting of ours turns Control Flow Guard on today,** so it protects none of our calls yet |
-| 6: a wrong check in the code | Microsoft's newest count: with V8's compilers off, people were safe from 55 % of the faults in Chromium that were used in attacks since February 2022 [3] | That is for optimising compilers most of all. It is still the best figure there is for what a missing compiler is worth. **Who has what today:** the download is SpiderMonkey with its compilers and without the lockdown, so it has neither the ban nor a missing compiler. The first download on Boa will have no compiler for scripts, but no ban either while the lockdown is off. Only content processes on Boa with their lockdown on have both, and that has to be switched on today |
+| 5: code is called at an address | On Windows a view can be mapped with every place in it refused as a target of Control Flow Guard (`FILE_MAP_TARGETS_INVALID`) [1]. To allow single places later, a process needs the section's handle [2], which the note wants closed after the start | **One fixed entrance, allowed at the start, through which all code is called.** The handle is closed after the start, as the note wants. Keeping it open, so that the first process could allow places later, is ruled out by the rule below this table. Not tried. **No build setting of ours turns Control Flow Guard on today,** so it protects none of our calls yet |
+| 6: a wrong check in the code | Microsoft's newest count: people who had Edge's Enhanced Security Mode on were safe from 55 % of the faults in Chromium that are known to have been used in attacks since February 2022 [3]. The mode switches V8's compilers off, and also turns on the ban on new machine code (ACG) and the shadow stack (CET) | The figure is for the three together, and the source does not take them apart. So it says what a missing compiler **and** the ban are worth, and not what a simple compiler would cost. **Who has what today:** the download is SpiderMonkey with its compilers and without the lockdown, so it has neither the ban nor a missing compiler. The first download on Boa will have no compiler for scripts, but no ban either while the lockdown is off. Only content processes on Boa with their lockdown on have both, and that has to be switched on today |
+
+**The rule for any compiler process: after the lockdown no other process changes the content process's mappings, its protections or its call targets.** Only the contents of the arena change, and the arena is mapped before the lockdown. Edge once had its compiler in a process of its own, under the same ban. Project Zero studied it in 2018, found several faults in that process, and expects similar ones in any design of this kind [6].
 
 What an attacker gains is as #2110 has it, step by step: by taking over the compiler, any machine code in that one content process; and by a fault in one piece of code, without taking anything over, a fault of memory safety that a page can reach.
 
@@ -153,7 +155,7 @@ What an attacker gains is as #2110 has it, step by step: by taking over the comp
 
 | Step | What changes for the ban | What an attacker gains |
 | --- | --- | --- |
-| 1. More opcodes, calls and cache hits in Boa's loop, in Rust | Nothing. No new process, no permission, no executable memory | Nothing from a takeover. The loop has `unsafe` reads of registers today, and each new opcode in it adds some: a wrong one is a fault that a page can reach. Reviewed and fuzzed as now |
+| 1. More opcodes, calls and cache hits in Boa's loop, in Rust | Nothing. No new process, no permission, no executable memory | Nothing from a takeover. The loop has `unsafe` reads of registers today, and each new opcode in it adds some: a wrong one is a fault that a page can reach. **Calls and cache hits also change what keeps an object alive,** so they need a review of the collector too. Nothing fuzzes the engine on a schedule today, only the bridge to `WebAssembly` ([fuzzing.md](../boa-swap/fuzzing.md)). What each topic has to keep and to pass is in section 5 |
 | 2. Handlers that call each other directly instead of a loop | Nothing | The same. Rust has this only as an unfinished feature, planned to be stable in 2027 [5]: not now |
 | 3. Handlers or cache pieces in assembler, if ever | Nothing: they are in the signed program | A wrong piece is row 6 of the other way, without the compiler that can be taken over. Not proposed |
 
@@ -170,25 +172,37 @@ What an attacker gains is as #2110 has it, step by step: by taking over the comp
 | 3 | Inline caches that answer by comparing addresses, without borrowing and without a weak reference taken up | Reads and writes by name are 10 % at 14 and 89 and 11 % at 100 | 300 to 800 lines, two pull requests |
 | 4 | Not the interpreter, but much of the time at 78, and some at 63: functions parsed and compiled at their first call, and the young collections of a page that loads | At 78, until the page can be used: 22 % for functions compiled at their first call, with all that this calls, and 18 % for young collections ([`at-78.txt`](after-switch/results/at-78.txt)). The 37 % and 19 % of section 2 are all reading and compiling, and the whole collector | To be looked into first |
 
+**What topics 1 to 3 have to keep, and what each runs before it is merged:**
+
+| | The rule | Review | Checks |
+| --- | --- | --- | --- |
+| **1** | The results stay the same, also for -0, NaN, 2^31, 2^32 and objects with a `valueOf`. Nothing changes in what is kept alive | Of the `unsafe` code | Test262 with no new failure against the pin; the fork's fuzz target `vm-implied` for a night on the topic's head |
+| 2 | What a frame borrows can be reached from a root that the collector follows, wherever a collection or a slice of one can run: also while a generator or an async function is put aside, and when a getter or a proxy runs script in the middle of a call | Of the `unsafe` code **and of the collector** | As topic 1, and the engine's tests with a collection at every allocation and again with collections in slices; `vm-implied` with a collection at every allocation too |
+| 3 | **The collector clears an entry whose shape has died, before that memory can be used again.** The other safe way, an entry that keeps its shape alive, is simpler, but could keep objects of closed pages alive with it. It is the way back if the clearing costs too much | As topic 2 | As topic 2, and a test that lets a cached shape die, has its address used by another shape, and runs the same place again: it must miss |
+
 Together about 1,000 to 2,000 lines, all in the fork, each step of use by itself. The note's compiler is 6,000 to 10,000 lines for x86-64 and the lockdown's part of 1,000 to 1,500, of use only at the end, and a third more for aarch64.
 
 **What it should reach:** half of the way to V8 in section 3 would be about 16 s at 14, 7 s at 26 and 11 s at 57. That is a goal and no forecast.
 
 **The compiler is decided again when all three hold:**
 
-1. **Content processes with their lockdown are the default in the download,** and the lockdown has been audited. Before that nobody would have the compiler.
+1. **Content processes with their lockdown are the default in the download,** and the lockdown has been audited. Before that nobody would have the compiler. That audit cannot cover the arena and the compiler process, which do not exist yet: they get their own, below.
 2. **Boa is within 1.5 times of V8 without compilers at 14, 26 and 57,** or two topics in a row brought less than 3 % at each of 14, 26, 57 and 89.
 3. **A site of the 100 is still over 3 s behind SpiderMonkey with all its compilers,** and those compilers, without the generated interpreter, are more than half of that distance. Two clocks count, and one is enough: the time until the page can be used, and the script thread's time over a whole replay. The second is there for the human checks, whose work runs on after the page counts as usable: by the first clock 57 is only 0.3 s behind in the quiet run. Of the sites taken apart here the condition holds at the two human checks only, by replay: 11.1 s behind at 57 and 22.4 s at 89, of which the compilers are 80 and 75 %. At 26 the visits say so too, but "usable" is not sound there, and its replay says 37 %. `distance.py` works it out.
 
-Then it is the small compiler in a process of its own, in the steps of [#2110, section 5](weighed-again.md#5-recommendation), and the first is the arena without a compiler.
+Then it is the small compiler in a process of its own, in the steps of [#2110, section 5](weighed-again.md#5-recommendation), and the first (step a) is the arena without a compiler. For it:
+
+- **Step a changes the lockdown, so it has an audit of its own,** of the arena and of the compiler process, before any code goes into the arena.
+- **Each content process has one compiler process of its own,** never a shared one.
+- **The rule of section 4 holds:** after the lockdown no other process changes the content process's mappings, protections or call targets. On Windows that means the one fixed entrance.
 
 **What stays "never":** a compiler inside the content process.
 
-**What the Senior is asked:**
+**What the Senior was asked, and the answers** (second review, 28 December 2026):
 
-1. Is it right that topics 1 to 3 need no more than the usual review of `unsafe` code, because the ban and the lockdown do not change?
-2. Is the first condition right: no arena before content processes and an audited lockdown are the default?
-3. Is there a point of section 4 that would make the compiler process a no for good? Then the third condition can go, and the human checks stay at what an interpreter reaches.
+1. *Do topics 1 to 3 need no more than the usual review of `unsafe` code?* Topic 1: yes. Topics 2 and 3: no, they need a review of the collector as well. The table of rules above follows from this.
+2. *No arena before content processes and an audited lockdown are the default?* Yes, with the audit of step a and one compiler process for each content process.
+3. *Is there a point that makes the compiler process a no for good?* No. What Edge's compiler process showed is a rule and not a no, and the third condition stays.
 
 ## 6. Seen beside it
 
@@ -206,3 +220,4 @@ Read on 28 December 2026.
 3. Microsoft Edge, "Reducing the Opportunity for Exploitation with Edge Lockdown Mode", 13 November 2026: <https://microsoftedge.github.io/edgevr/posts/Lockdown-Mode/>
 4. Justin Meimar, "AOT SpiderMonkey Part II: AmberMonkey", 25 November 2026: <https://justinmeimar.com/posts/11_25_2026_ambermonkey/>
 5. Trifecta Tech, "Rust should have stable tail calls", 2026: <https://trifectatech.org/blog/tail-calls-project-goal/>
+6. Ivan Fratric, Project Zero, "Bypassing Mitigations by Attacking JIT Server in Microsoft Edge", 10 May 2018: <https://googleprojectzero.blogspot.com/2018/05/bypassing-mitigations-by-attacking-jit.html>
