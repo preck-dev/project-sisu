@@ -22,8 +22,11 @@ use crate::common::{
 
 tests![
     test_animations_start_again_after_display_none_on_the_element,
+    test_animations_start_again_after_display_none_on_the_element_without_rendering,
     test_animations_start_again_after_display_none_on_an_ancestor,
+    test_animations_start_again_after_display_none_on_an_ancestor_without_rendering,
     test_animations_start_again_after_display_none_on_the_pseudo_element,
+    test_animations_start_again_after_display_none_on_the_pseudo_element_without_rendering,
     test_nothing_starts_on_the_pseudo_elements_of_a_hidden_element,
     test_the_later_name_wins_also_after_a_change_of_the_list,
 ];
@@ -134,50 +137,75 @@ const STARTS_AND_CANCELS: &str = "cancel b::before a, cancel e a, cancel f::afte
 
 /// Runs `hide`, lets the page render or only asks for a style, then runs `show`. All three
 /// animations must be canceled and start again from nothing.
-fn check_that_animations_start_again(hide: &str, show: &str) {
-    for render in [true, false] {
-        let page = Page::new("a");
-        assert_eq!(page.events(3), STARTS);
-        page.wait_for(&format!("{BOXES}.every(([width]) => width > 2000)"));
-        if render {
-            page.run(hide);
-            page.render_twice();
-        }
-        // Without rendering, the style is asked for between the two changes.
-        let hide_now = if render {
-            String::new()
-        } else {
-            format!("{hide}; getComputedStyle(e).display;")
-        };
-        let widths = page.run(&format!(
-            "{hide_now} {show};\
-            const widths = {BOXES}.map(([width]) => width);\
-            return widths.every(width => width < 1000) || widths.join()"
-        ));
-        assert_eq!(widths, "true", "rendered while hidden: {render}");
-        assert_eq!(page.events(6), STARTS_AND_CANCELS);
-        // And they run.
-        page.wait_for(&format!("{BOXES}.every(([width]) => width > 1000)"));
+fn check_that_animations_start_again(hide: &str, show: &str, render: bool) {
+    let page = Page::new("a");
+    assert_eq!(page.events(3), STARTS);
+    page.wait_for(&format!("{BOXES}.every(([width]) => width > 2000)"));
+    if render {
+        page.run(hide);
+        page.render_twice();
     }
+    // Without rendering, the style is asked for between the two changes.
+    let hide_now = if render {
+        String::new()
+    } else {
+        format!("{hide}; getComputedStyle(e).display;")
+    };
+    let widths = page.run(&format!(
+        "{hide_now} {show};\
+        const widths = {BOXES}.map(([width]) => width);\
+        return widths.every(width => width < 1000) || widths.join()"
+    ));
+    assert_eq!(widths, "true");
+    assert_eq!(page.events(6), STARTS_AND_CANCELS);
+    // And they run.
+    page.wait_for(&format!("{BOXES}.every(([width]) => width > 1000)"));
 }
 
-fn test_animations_start_again_after_display_none_on_the_element() {
+fn check_the_element(render: bool) {
     check_that_animations_start_again(
         &format!("{THREE} element.classList.add('gone')"),
         &format!("{THREE} element.classList.remove('gone')"),
+        render,
     );
 }
 
-fn test_animations_start_again_after_display_none_on_an_ancestor() {
-    check_that_animations_start_again("wrap.className = 'gone'", "wrap.className = ''");
+fn check_an_ancestor(render: bool) {
+    check_that_animations_start_again("wrap.className = 'gone'", "wrap.className = ''", render);
 }
 
-fn test_animations_start_again_after_display_none_on_the_pseudo_element() {
+fn check_the_pseudo_element(render: bool) {
     // The element `e` has no pseudo-element, so it is hidden itself.
     check_that_animations_start_again(
         &format!("{THREE} element.classList.add('gone-pseudo')"),
         &format!("{THREE} element.classList.remove('gone-pseudo')"),
+        render,
     );
+}
+
+// A process can have only one `ServoTest`, so each case is a test of its own.
+fn test_animations_start_again_after_display_none_on_the_element() {
+    check_the_element(true);
+}
+
+fn test_animations_start_again_after_display_none_on_the_element_without_rendering() {
+    check_the_element(false);
+}
+
+fn test_animations_start_again_after_display_none_on_an_ancestor() {
+    check_an_ancestor(true);
+}
+
+fn test_animations_start_again_after_display_none_on_an_ancestor_without_rendering() {
+    check_an_ancestor(false);
+}
+
+fn test_animations_start_again_after_display_none_on_the_pseudo_element() {
+    check_the_pseudo_element(true);
+}
+
+fn test_animations_start_again_after_display_none_on_the_pseudo_element_without_rendering() {
+    check_the_pseudo_element(false);
 }
 
 fn test_nothing_starts_on_the_pseudo_elements_of_a_hidden_element() {
