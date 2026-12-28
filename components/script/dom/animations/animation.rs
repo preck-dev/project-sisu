@@ -651,7 +651,7 @@ impl Animation {
                     }
                     match (&change, &animation.state) {
                         (CssChange::Finish, _) => animation.state = AnimationState::Finished,
-                        (CssChange::Cancel, _) => animation.state = AnimationState::Canceled,
+                        (CssChange::Cancel, _) => animation.cancel(),
                         (CssChange::Pause, AnimationState::Running | AnimationState::Pending) => {
                             animation.state = AnimationState::Paused(
                                 (now - animation.started_at) / animation.duration,

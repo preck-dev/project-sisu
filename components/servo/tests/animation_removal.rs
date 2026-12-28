@@ -169,8 +169,45 @@ fn test_a_finished_animation_without_fill_mode() {
     assert_eq!(page.greys(), [0, 0, 0]);
 }
 
+/// The colours of `::before` and `::after`, which they inherit from their element.
+const INHERITED: &str = "['::before', '::after']\
+  .map((pseudo) => getComputedStyle(e, pseudo).color).join('; ')";
+
+#[test]
+fn test_pseudo_elements_do_not_keep_an_inherited_value_of_an_animation() {
+    let page = Page::new(
+        "<style>@keyframes k { from { color: rgb(200, 0, 0) } to { color: rgb(220, 0, 0) } }\
+        %23e::before, %23e::after { content: 'x' }\
+        %23e.a { animation: k 1000s infinite }</style><div id=e class=a></div>",
+    );
+    page.wait_for(&format!(
+        "{INHERITED}.split('; ').every((c) => c.startsWith('rgb(20'))"
+    ));
+    let taken = page.run(&format!("e.className = ''; return {INHERITED}"));
+    assert_eq!(taken, "rgb(0, 0, 0); rgb(0, 0, 0)");
+}
+
+#[test]
+fn test_pseudo_elements_do_not_keep_an_inherited_value_of_a_transition() {
+    let page = Page::new(
+        "<style>%23e::before, %23e::after { content: 'x' }\
+        %23e { color: black; transition: color 1000s linear }\
+        %23e.dim { color: rgb(200, 200, 200) }\
+        %23e.off { transition: none }</style><div id=e></div>",
+    );
+    let started = page.run(&format!("e.className = 'dim'; return {INHERITED}"));
+    assert!(
+        started
+            .split("; ")
+            .all(|c| c.starts_with("rgb(0,") || c.starts_with("rgb(1,")),
+        "{started}"
+    );
+    let taken = page.run(&format!("e.className = 'dim off'; return {INHERITED}"));
+    assert_eq!(taken, "rgb(200, 200, 200); rgb(200, 200, 200)");
+}
+
 /// One `animationcancel` for each animation that was still going, and none for one that had
-/// ended and only filled.
+/// ended and only filled, whether its style or script takes it away.
 #[test]
 fn test_animationcancel_is_sent_once() {
     let page = Page::new(
@@ -178,13 +215,14 @@ fn test_animationcancel_is_sent_once() {
             .replace("<div id=f class=a>", "<div id=f class=ended>")
             .replace(
                 "</style>",
-                "%23f.ended { animation: k 0.1s forwards }</style>\
+                "%23f.ended, %23g { animation: k 0.1s forwards }</style><div id=g></div>\
                 <script>window.cancels = []; window.ends = 0;\
                 addEventListener('animationcancel', e => cancels.push(e.target.id + e.pseudoElement));\
                 addEventListener('animationend', () => ++ends);</script>",
             ),
     );
-    page.wait_for("ends === 1");
+    page.wait_for("ends === 2");
+    page.run("g.getAnimations()[0].cancel()");
     page.run("for (const element of [e, b, f]) element.className = ''");
     page.wait_for("cancels.length >= 2");
     page.render_twice();
