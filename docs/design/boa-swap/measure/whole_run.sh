@@ -24,7 +24,7 @@ if ((sm_parts < 1)); then
     exit 2
 fi
 if ((JOB_PART <= sm_parts)); then
-    name=sm features=() parts=${sm_parts} part=${JOB_PART}
+    name=sm features=(--features spidermonkey) parts=${sm_parts} part=${JOB_PART}
 else
     name=boa features=(--features boa) parts=$((JOB_PARTS - sm_parts)) part=$((JOB_PART - sm_parts))
 fi

@@ -5,8 +5,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! `preck-js-measure` as the measurement scripts use it: files in, one `RESULT` line each out.
-//! The same tests run on whichever engine the binary was built with (SpiderMonkey by default,
-//! Boa with `--no-default-features --features boa`).
+//! The same tests run on whichever engine the binary was built with (Boa by default,
+//! SpiderMonkey with `--no-default-features --features spidermonkey`).
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};

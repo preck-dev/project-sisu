@@ -139,7 +139,7 @@ The objects that count their finalizations are what show that a collection frees
 ## How to run it
 
 ```sh
-cargo test -p preck-js-check                                                    # SpiderMonkey
+cargo test -p preck-js-check --no-default-features --features spidermonkey      # SpiderMonkey
 cargo test -p preck-js -p preck-js-check --no-default-features --features boa   # Boa
 ```
 

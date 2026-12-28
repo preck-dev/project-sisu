@@ -109,7 +109,7 @@ From the root of a checkout on Linux, with the tools of [building.md](../../buil
 
 ```sh
 T="console html/webappapis/timers dom html/dom"
-./mach build --locked
+./mach build --locked --features spidermonkey
 ./mach test-wpt --processes 4 --log-raw sm.log $T
 ./mach build --locked --features boa
 ./mach test-wpt --processes 4 --log-raw boa.log $T

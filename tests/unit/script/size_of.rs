@@ -4,8 +4,8 @@
 
 use script::test::size_of;
 
-// Each size is given twice: `$sm_size` for SpiderMonkey (the default build) and `$boa_size` for Boa
-// (`--no-default-features --features boa`). A DOM struct begins with the `Reflector`, which is 16 bytes on
+// Each size is given twice: `$sm_size` for SpiderMonkey (`--no-default-features --features spidermonkey`) and
+// `$boa_size` for Boa (the default build). A DOM struct begins with the `Reflector`, which is 16 bytes on
 // SpiderMonkey and 80 on Boa (the page world's slot, the table for the other worlds, the prototype id and the
 // count of associated memory), so every DOM struct is 64 bytes larger on Boa. `Dom<T>` and `Option<Dom<T>>` are
 // one word on both. `docs/design/boa-swap/measure/dom_nodes_real.rs` prints these sizes and measures what a tree
