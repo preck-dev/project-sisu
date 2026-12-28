@@ -528,6 +528,22 @@ impl ScriptThreadReceivers {
         }
     }
 
+    /// The next message from the constellation, if one is waiting.
+    pub(crate) fn try_recv_from_constellation(&self) -> Option<MixedMessage> {
+        let message = self
+            .constellation_receiver
+            .try_recv()
+            .ok()?
+            .inspect_err(|e| {
+                log::warn!(
+                    "ScriptThreadReceivers IPC error on constellation_receiver: {:?}",
+                    e
+                );
+            })
+            .ok()?;
+        Some(MixedMessage::FromConstellation(message))
+    }
+
     /// Try to receive a from any of the receivers of this [`ScriptThreadReceivers`] or the given
     /// [`TaskQueue`]. Return `None` if no messages are ready to be received.
     pub(crate) fn try_recv(
@@ -535,16 +551,8 @@ impl ScriptThreadReceivers {
         task_queue: &TaskQueue<MainThreadScriptMsg>,
         fully_active: &FxHashSet<PipelineId>,
     ) -> Option<MixedMessage> {
-        if let Ok(message) = self.constellation_receiver.try_recv() {
-            let message = message
-                .inspect_err(|e| {
-                    log::warn!(
-                        "ScriptThreadReceivers IPC error on constellation_receiver: {:?}",
-                        e
-                    );
-                })
-                .ok()?;
-            return MixedMessage::FromConstellation(message).into();
+        if let Some(message) = self.try_recv_from_constellation() {
+            return Some(message);
         }
         if let Ok(message) = task_queue.take_tasks_and_recv(fully_active) {
             return MixedMessage::FromScript(message).into();
