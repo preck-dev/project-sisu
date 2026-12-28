@@ -67,6 +67,10 @@ pub(crate) struct LayoutContext<'a> {
 
     /// Set by the style traversal when it styles a query container for the inline size.
     pub met_size_container: AtomicBool,
+
+    /// The number of this reflow. A reflow that only goes on with the query containers of
+    /// the one before keeps its number.
+    pub reflow_number: u32,
 }
 
 impl LayoutContext<'_> {

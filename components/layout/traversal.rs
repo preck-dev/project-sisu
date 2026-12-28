@@ -61,6 +61,14 @@ where
             element_data.damage = RestyleDamage::reconstruct();
         }
 
+        if element_data.styles.get_primary().is_none() &&
+            let Some(style_data) = layout_element.style_data()
+        {
+            style_data
+                .first_styled_reflow
+                .store(self.context.reflow_number, Ordering::Relaxed);
+        }
+
         recalc_style_at(
             self,
             context,

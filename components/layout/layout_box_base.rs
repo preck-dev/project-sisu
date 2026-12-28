@@ -14,7 +14,6 @@ use servo_arc::Arc as ServoArc;
 use style::computed_values::position::T as Position;
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
-use style::values::computed::ContainerType;
 use style::values::specified::align::AlignFlags;
 
 use crate::containing_block::{
@@ -33,6 +32,7 @@ use crate::positioned::{PositioningContext, relative_adjustement};
 use crate::sizing::{
     ComputeInlineContentSizes, ContentSizes, InlineContentSizesResult, SizeConstraint,
 };
+use crate::style_ext::ComputedValuesExt;
 use crate::traversal::ElementDamageSet;
 
 /// A box tree node that handles containing information about style and the original DOM
@@ -120,12 +120,7 @@ impl LayoutBoxBase {
             layout_box.compute_inline_content_sizes_with_fixup(layout_context, constraint_space);
         // Inline-size containment: a query container is as wide as if it were empty.
         // <https://drafts.csswg.org/css-contain-3/#containment-inline-size>
-        if self
-            .style
-            .get_box()
-            .container_type
-            .intersects(ContainerType::INLINE_SIZE)
-        {
+        if self.style.has_inline_size_containment() {
             result.sizes = ContentSizes::default();
         }
         *cache = Some(Box::new((
