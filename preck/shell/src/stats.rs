@@ -87,6 +87,10 @@ impl Stats {
         );
         let _ = writeln!(
             out,
+            "  (taken from the engine, not what the screen showed as new: etc/screen-reading)"
+        );
+        let _ = writeln!(
+            out,
             "  the engine drawing the page:       {}",
             self.paint.describe(self.frames)
         );

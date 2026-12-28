@@ -512,8 +512,19 @@ impl AnimatedBoxes {
         !self.pending.borrow().is_empty()
     }
 
-    pub(crate) fn boxes_to_bind(&self) -> FxHashSet<AnimationSetKey> {
+    /// The boxes that the next tree gives a binding. None while an assistive tool reads the
+    /// page: each step builds a new list for it then, and a binding that no value is ever sent
+    /// for made every second picture of such a list show nothing new (issue #2258).
+    pub(crate) fn boxes_to_bind(&self, accessibility_active: bool) -> FxHashSet<AnimationSetKey> {
+        if accessibility_active {
+            return Default::default();
+        }
         self.to_bind.borrow().clone()
+    }
+
+    /// Whether a box has a binding, which only a new tree takes out.
+    pub(crate) fn has_bindings(&self) -> bool {
+        !self.to_bind.borrow().is_empty()
     }
 
     pub(crate) fn next_list_number(&self) -> u64 {
@@ -534,5 +545,21 @@ impl AnimatedBoxes {
         let (number, _) = self.sent_list.get()?;
         let update = self.pending.take();
         (!update.is_empty()).then_some((number, update))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_box_is_bound_while_an_assistive_tool_reads_the_page() {
+        let boxes = AnimatedBoxes::default();
+        let key = animation_key(OpaqueNode(1), None);
+        boxes.to_bind.borrow_mut().insert(key.clone());
+        assert!(boxes.boxes_to_bind(true).is_empty());
+        // The box keeps its place: once the tool has gone, the next tree binds it again.
+        assert!(boxes.has_bindings());
+        assert!(boxes.boxes_to_bind(false).contains(&key));
     }
 }
