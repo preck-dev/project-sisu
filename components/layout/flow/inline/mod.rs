@@ -118,7 +118,7 @@ use style::properties::ComputedValues;
 use style::values::computed::{BaselineShift, Overflow};
 use style::values::generics::box_::BaselineShiftKeyword;
 use style::values::generics::font::LineHeight;
-use style::values::specified::box_::{BaselineSource, DisplayInside};
+use style::values::specified::box_::BaselineSource;
 use style::values::specified::text::{TextAlignKeyword, TextOverflowSide};
 use style::values::specified::{AlignmentBaseline, DominantBaseline, TextAlignLast, TextJustify};
 use text_run::{TextRun, get_font_for_first_font_for_style};
@@ -1637,7 +1637,6 @@ impl InlineFormattingContextLayout<'_> {
             // The style of the element, also where this context is in an anonymous block.
             let style = self.ifc.shared_inline_styles.style.borrow();
             let text_overflow = &style.get_text().text_overflow;
-            // The text directly in a flex or grid container is in no block container.
             // The cut is made at layout, which scrolling does not run again. So a box that the
             // user can scroll gets no ellipsis: what is scrolled into view must be drawn.
             if !text_overflow.sides_are_logical ||
@@ -1645,10 +1644,6 @@ impl InlineFormattingContextLayout<'_> {
                 !matches!(
                     style.get_box().overflow_x,
                     Overflow::Hidden | Overflow::Clip
-                ) ||
-                matches!(
-                    style.get_box().display.inside(),
-                    DisplayInside::Flex | DisplayInside::Grid
                 )
             {
                 return None;
