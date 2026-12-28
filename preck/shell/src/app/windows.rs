@@ -115,6 +115,7 @@ impl Windows {
             .clone()
             .map(|which| private_check::Run::start(which, options.screenshot.take()));
         let (mut app, started) = App::boot(options);
+        app.takes_keyboard = true;
         if tabs_check.as_ref().is_some_and(tabs_check::Run::is_first) {
             let profile = crate::settings::profile::change(
                 &app.context,
