@@ -39,12 +39,14 @@ use crate::server::Hit;
 use crate::server::{Server, THIRD_SITE};
 #[cfg(windows)]
 use crate::shell::handles_held;
-#[cfg(target_os = "linux")]
-use crate::shell::take_refusals;
 use crate::shell::{
     PAGE_LOG, Shell, end_content_processes, find_servoshell, give_back_broker_refusals,
     running_content_processes, take_broker_passes, take_broker_refusals,
 };
+#[cfg(target_os = "linux")]
+use crate::shell::{end_engine, processes_of_engine, take_refusals};
+#[cfg(target_os = "linux")]
+use crate::watch::{Bounds, threads_of, watched};
 use crate::webdriver::Client;
 #[cfg(windows)]
 use crate::windows_handle_list::{
@@ -58,10 +60,22 @@ use crate::windows_handles::{Held, PipeEnd};
 /// `media-reclaim-waits.html`, which gives each of its steps up to 60 seconds (#797).
 const PAGE_PATIENCE: Duration = Duration::from_secs(70);
 
-/// The same for the heavy pages of issue #532, and the bound of their load event: they need many
-/// rounds of answers, and the work of a debug build.
+/// The same for the heavy pages of issue #532, from the navigation to the last word of the page:
+/// they need many rounds of answers, and the work of a debug build. The longest takes about 40 s.
+/// The limit has to end well before the limit of the whole run does (`etc/ci/smoke_runs.py`, 1,200 s,
+/// of which the checks before these take about 520), or a page that stands is never told of
+/// (issue #1656).
 #[cfg(target_os = "linux")]
-const HEAVY_PATIENCE: Duration = Duration::from_secs(600);
+const HEAVY_WATCH: Bounds = Bounds {
+    step: Duration::from_secs(5),
+    stall: Duration::from_secs(60),
+    limit: Duration::from_secs(240),
+};
+
+/// The bound that the engine is given for the load event of a heavy page. Behind the watch's
+/// limit, so that it is the watch that ends the wait and says what stands.
+#[cfg(target_os = "linux")]
+const HEAVY_PATIENCE: Duration = Duration::from_secs(HEAVY_WATCH.limit.as_secs() + 30);
 
 /// What servoshell logs in the check of a page that cannot be loaded, so that a failure says how
 /// far the load got (issue #1067).
@@ -2531,7 +2545,25 @@ fn check_heavy_frames_of_other_sites(
     let all = format!("{0} of {0} fetched, 0 failed", totals[0]);
     let all_say = |text: &str| text.matches(&all).count() == totals.len();
     // (The load event has a bound of its own, `page_load_timeout`, set above.)
-    let page = collect_text_when(&mut run, &url, HEAVY_PATIENCE, all_say);
+    let progress = || {
+        let frames: Vec<String> = sites
+            .iter()
+            .zip(totals)
+            .enumerate()
+            .map(|(index, (site, total))| {
+                let hits = site.hits();
+                let asked = hits.iter().any(|hit| hit.path == "/gallery.html");
+                format!(
+                    "frame {} ({}asked for): {}",
+                    index + 1,
+                    if asked { "" } else { "not " },
+                    request_counts(&hits, *total)
+                )
+            })
+            .collect();
+        frames.join("; ")
+    };
+    let page = collect_heavy_text(&mut run, &url, &result.name, progress, all_say);
     if !page.as_ref().is_ok_and(|text| all_say(text)) {
         let hits: Vec<Hit> = sites.iter().flat_map(Server::hits).collect();
         result
@@ -2540,6 +2572,7 @@ fn check_heavy_frames_of_other_sites(
     }
     let content = run.content_processes();
     run.finish();
+    let loaded = page.is_ok();
     match page {
         Ok(text) if all_say(&text) => {},
         Ok(text) => result.problems.push(format!(
@@ -2552,7 +2585,7 @@ fn check_heavy_frames_of_other_sites(
     }
     // The page's own process and one for each of the four sites.
     match content {
-        Ok(content) if content.len() > totals.len() => {},
+        Ok(content) if content.len() > totals.len() || !loaded => {},
         Ok(content) => result.problems.push(format!(
             "the page and its frames ran in only {} content processes",
             content.len()
@@ -2615,7 +2648,8 @@ fn check_all_arrive(
     // Up to 100 rounds, and the work of a debug build.
     let before = server.hits().len();
     let started = Instant::now();
-    let page = collect_text_when(&mut run, url, HEAVY_PATIENCE, all_say);
+    let progress = || request_counts(&server.hits().split_off(before), total * frames);
+    let page = collect_heavy_text(&mut run, url, &result.name, progress, all_say);
     println!("        {}: {} s", result.name, started.elapsed().as_secs());
     if !page.as_ref().is_ok_and(|text| all_say(text)) {
         let hits = server.hits().split_off(before);
@@ -2635,6 +2669,39 @@ fn check_all_arrive(
             .push(format!("could not load the page: {error}")),
     }
     result
+}
+
+/// [`collect_text_when`] for a heavy page, watched: when `progress` stands still, and at the
+/// limit, the check `name` says how far the page came and what the engine's threads do, and at
+/// the limit the engine is ended (issue #1656).
+#[cfg(target_os = "linux")]
+fn collect_heavy_text(
+    run: &mut Run,
+    url: &str,
+    name: &str,
+    progress: impl Fn() -> String + Send,
+    finished: impl Fn(&str) -> bool,
+) -> Result<String> {
+    let engine = run.engine_process();
+    let (page, ended) = watched(
+        HEAVY_WATCH,
+        progress,
+        move || engine.map_or_else(String::new, |pid| threads_of(&processes_of_engine(pid))),
+        |line| println!("        {name}: {line}"),
+        move || {
+            if let Some(pid) = engine {
+                end_engine(pid);
+            }
+        },
+        || collect_text_when(run, url, HEAVY_PATIENCE, finished),
+    );
+    if ended {
+        return Err(Error::new(format!(
+            "the page had not finished after {} s, and the engine was ended",
+            HEAVY_WATCH.limit.as_secs()
+        )));
+    }
+    page
 }
 
 /// How far a heavy page that did not get everything came (issue #1656): what it says now (a load
