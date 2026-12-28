@@ -52,6 +52,10 @@ struct Page {
 
 impl Page {
     fn new() -> Self {
+        Self::of(PAGE)
+    }
+
+    fn of(source: &str) -> Self {
         let test = ServoTest::new_with_builder(|builder| {
             let mut preferences = Preferences::default();
             preferences.network_proxy_mode = "none".into();
@@ -61,7 +65,7 @@ impl Page {
         });
         test.set_deadline(Duration::from_secs(30));
         // A `#` would end the address there.
-        let page = PAGE.replace('%', "%25").replace('#', "%23");
+        let page = source.replace('%', "%25").replace('#', "%23");
         let url = Url::parse(&format!("data:text/html,{page}")).unwrap();
         let webview = WebViewBuilder::new(test.servo(), test.rendering_context.clone())
             .delegate(Rc::new(WebViewDelegateImpl::default()))
@@ -181,6 +185,65 @@ fn test_what_takes_the_ordinary_way() {
          still.style.transform = 'translateX(1px)'; step(0); \
          still.style.transform = 'translateX(2px)'; step(0)",
     );
+    assert!(phases.contains("BuiltDisplayList"), "{phases}");
+    assert!(!phases.contains("UpdatedProperties"), "{phases}");
+}
+
+/// A box that fades out and stays at 0 for most of its time, then comes back; and one whose
+/// animation starts when the test says.
+const HELD_PAGE: &str = "<!DOCTYPE html><style>\
+    @keyframes away { 0% { opacity: 0.9 } 10% { opacity: 0 } 50% { opacity: 0 } \
+                      60% { opacity: 0.9 } 100% { opacity: 0.1 } }\
+    @keyframes fade { from { opacity: 0.9 } to { opacity: 0.1 } }\
+    div { width: 100px; height: 100px; background: black }\
+    #held { animation: away 100s linear forwards }\
+    </style><div id=held></div><div id=later></div>\
+    <script>\
+    function step(milliseconds) { \
+        ServoTestUtils.advanceClock(milliseconds); \
+        return ServoTestUtils.forceLayout().phases.join(' '); \
+    } \
+    </script>";
+
+#[test]
+fn test_a_box_keeps_its_opacity_binding_at_nothing() {
+    let page = Page::of(HELD_PAGE);
+    // Bound, then down to 0, where the second box starts and the tree is built again.
+    let phases = page.text(
+        "step(1000); step(1000); step(18000); \
+         document.getElementById('later').style.animation = 'fade 100s linear'; \
+         step(1000); step(1000); \
+         step(34000); \
+         step(1000)",
+    );
+    assert_eq!(phases, "UpdatedProperties");
+}
+
+/// More fading boxes than there are bindings for one list: three for each element. All but the
+/// last one stop changing after a second, though their animations go on.
+const MANY_PAGE: &str = "<!DOCTYPE html><style>\
+    @keyframes hold { 0% { opacity: 0.9 } 1% { opacity: 0.5 } 100% { opacity: 0.5 } }\
+    @keyframes fade { from { opacity: 0.9 } to { opacity: 0.1 } }\
+    div, div::before, div::after { display: block; width: 2px; height: 2px; \
+                                   animation: hold 100s linear forwards }\
+    div::before, div::after { content: '' }\
+    #last::after { animation-name: fade }\
+    </style><body>\
+    <script>\
+    for (let i = 0; i < 342; i++) { document.body.appendChild(document.createElement('div')); } \
+    document.body.lastChild.id = 'last'; \
+    function step(milliseconds) { \
+        ServoTestUtils.advanceClock(milliseconds); \
+        return ServoTestUtils.forceLayout().phases.join(' '); \
+    } \
+    </script>";
+
+#[test]
+fn test_a_box_past_the_last_binding_takes_the_ordinary_way() {
+    let page = Page::of(MANY_PAGE);
+    // All move once and are bound, in the order of the tree: the last one is number 1,025.
+    // From 1% on only that one moves.
+    let phases = page.text("step(500); step(1000); step(100)");
     assert!(phases.contains("BuiltDisplayList"), "{phases}");
     assert!(!phases.contains("UpdatedProperties"), "{phases}");
 }

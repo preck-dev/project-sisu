@@ -32,7 +32,8 @@ after it send values. A box without an animation has no binding, so WebRender dr
 
 ## What goes with a moved box
 
-- **Hit tests** are WebRender's, which uses the values that it was given.
+- **Hit tests** of input are WebRender's, which uses the values that it was given.
+  `elementFromPoint` is answered by layout's own hit test, which reads layout's scroll tree.
 - **`getBoundingClientRect`, `IntersectionObserver`** read layout's scroll tree, see above.
 - **Clips** and **nested scrolling** hang on spatial nodes and move with them. Scroll offsets are
   kept.

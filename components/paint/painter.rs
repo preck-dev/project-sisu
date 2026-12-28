@@ -22,8 +22,8 @@ use image::RgbaImage;
 use log::{debug, error, info, trace, warn};
 use media::WindowGLContext;
 use paint_api::display_list::{
-    DisplayListDepth, MOST_PROPERTY_UPDATES, PaintDisplayListInfo, PaintTimingInfo,
-    PaintTimingReport, PropertyUpdate, ScrollType, SpatialTreeNodeInfo, property_binding_key,
+    DisplayListDepth, PaintDisplayListInfo, PaintTimingInfo, PaintTimingReport, PropertyUpdate,
+    ScrollType, SpatialTreeNodeInfo, property_binding_key,
 };
 use paint_api::rendering_context::RenderingContext;
 use paint_api::viewport_description::ViewportDescription;
@@ -1731,12 +1731,8 @@ impl Painter {
         let moved_back = details.scroll_tree.apply_property_update(&update);
         // The areas are in the scroll tree now.
         update.scrolling_areas.clear();
-        details.updated_values.merge(update);
-        // Numbers that the list did not have must not add up over many messages.
-        details
-            .updated_values
-            .opacities
-            .truncate(MOST_PROPERTY_UPDATES);
+        // Places that the list did not have must not add up over many messages.
+        details.updated_values.merge_and_cut(update);
 
         let mut transaction = Transaction::new();
         self.add_dynamic_properties_to_transaction(&mut transaction);

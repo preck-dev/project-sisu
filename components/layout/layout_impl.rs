@@ -935,7 +935,7 @@ impl Layout for LayoutThread {
     }
 
     fn needs_new_display_list(&self) -> bool {
-        self.need_new_display_list.get()
+        self.need_new_display_list.get() || self.animated.has_update()
     }
 
     fn set_needs_new_display_list(&self) {

@@ -304,6 +304,10 @@ impl StackingContextTree {
     /// Binds the opacity of `fragment`, if it is one to bind.
     pub(crate) fn bind_opacity(&mut self, fragment: &Arc<BoxFragment>) {
         let next = self.moving.opacity_bindings;
+        // A box without a key is drawn with a plain value, so no value can be sent for it.
+        if property_binding_key::<f32>(self.paint_info.pipeline_id, next).is_none() {
+            return;
+        }
         let Some(moving) = self.moving.entry(fragment) else {
             return;
         };

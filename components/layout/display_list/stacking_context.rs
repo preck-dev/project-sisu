@@ -895,7 +895,8 @@ impl BoxFragment {
         parent_info: &StackingContextParentInfo,
     ) {
         let opacity = self.style().get_effects().opacity;
-        if opacity > 0.0 && opacity < 1.0 {
+        // Also at 0: an animation can go on from there, without a new tree.
+        if opacity < 1.0 {
             stacking_context_tree.bind_opacity(self);
         }
         let with_style = &self.with_style();
