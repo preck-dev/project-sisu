@@ -19,7 +19,9 @@ use servo_base::id::{ContainerTimingID, LCPCandidateID, ScrollTreeNodeId};
 use servo_base::print_tree::PrintTree;
 use servo_geometry::FastLayoutTransform;
 use style::values::specified::Overflow;
-use webrender_api::units::{LayoutPixel, LayoutPoint, LayoutRect, LayoutSize, LayoutVector2D};
+use webrender_api::units::{
+    LayoutPixel, LayoutPoint, LayoutRect, LayoutSize, LayoutTransform, LayoutVector2D,
+};
 use webrender_api::{
     ColorF, ExternalScrollId, PipelineId, PropertyBindingKey, ReferenceFrameKind, ScrollLocation,
     SpatialId, StickyOffsetBounds, TransformStyle,
@@ -252,6 +254,96 @@ pub struct ReferenceFrameNodeInfo {
     pub transform_style: TransformStyle,
     pub transform: FastLayoutTransform,
     pub kind: ReferenceFrameKind,
+    /// The number of the binding of the transform, if the display list binds it, so that a
+    /// [`PropertyUpdate`] can change it without a new list.
+    pub binding: Option<usize>,
+}
+
+/// The most values of one kind that a [`PropertyUpdate`] may name.
+pub const MOST_PROPERTY_UPDATES: usize = 1024;
+
+/// New values for a display list that `Paint` already has: what a step of a CSS animation
+/// changes. See `docs/design/animated-properties.md`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct PropertyUpdate {
+    /// The new transform of a bound reference frame, by its index in the scroll tree.
+    pub transforms: Vec<(usize, LayoutTransform)>,
+    /// The new opacity of a bound stacking context, by the number of its binding.
+    pub opacities: Vec<(usize, f32)>,
+    /// The new scrolling area of a scroll node, by its index in the scroll tree.
+    pub scrolling_areas: Vec<(usize, LayoutRect)>,
+}
+
+impl PropertyUpdate {
+    pub fn is_empty(&self) -> bool {
+        self.transforms.is_empty() && self.opacities.is_empty() && self.scrolling_areas.is_empty()
+    }
+
+    /// Whether one of the kinds of values names more than [`MOST_PROPERTY_UPDATES`] places.
+    pub fn is_too_large(&self) -> bool {
+        self.transforms.len() > MOST_PROPERTY_UPDATES ||
+            self.opacities.len() > MOST_PROPERTY_UPDATES ||
+            self.scrolling_areas.len() > MOST_PROPERTY_UPDATES
+    }
+
+    /// Leaves out what `scroll_tree` has no place for, and what is no number. `Paint` does this
+    /// before it keeps values: a content process must not make it keep more than its list has.
+    pub fn keep_what_has_a_place(&mut self, scroll_tree: &ScrollTree) {
+        self.transforms.truncate(MOST_PROPERTY_UPDATES);
+        self.opacities.truncate(MOST_PROPERTY_UPDATES);
+        self.scrolling_areas.truncate(MOST_PROPERTY_UPDATES);
+        self.transforms.retain(|(index, transform)| {
+            matches!(
+                scroll_tree.nodes.get(*index).map(|node| &node.info),
+                Some(SpatialTreeNodeInfo::ReferenceFrame(frame)) if frame.binding.is_some()
+            ) && transform.to_array().iter().all(|value| value.is_finite())
+        });
+        self.opacities
+            .retain(|(number, opacity)| *number < MOST_PROPERTY_UPDATES && opacity.is_finite());
+        for (_, opacity) in &mut self.opacities {
+            *opacity = opacity.clamp(0.0, 1.0);
+        }
+        self.scrolling_areas.retain(|(index, area)| {
+            matches!(
+                scroll_tree.nodes.get(*index).map(|node| &node.info),
+                Some(SpatialTreeNodeInfo::Scroll(_))
+            ) && [area.min.x, area.min.y, area.max.x, area.max.y]
+                .iter()
+                .all(|value| value.is_finite())
+        });
+    }
+
+    /// Takes in a later update: its values replace those of the same places.
+    pub fn merge(&mut self, later: PropertyUpdate) {
+        fn merge_values<T>(into: &mut Vec<(usize, T)>, later: Vec<(usize, T)>) {
+            for (place, value) in later {
+                match into.iter_mut().find(|(old, _)| *old == place) {
+                    Some(old) => old.1 = value,
+                    None => into.push((place, value)),
+                }
+            }
+        }
+        merge_values(&mut self.transforms, later.transforms);
+        merge_values(&mut self.opacities, later.opacities);
+        merge_values(&mut self.scrolling_areas, later.scrolling_areas);
+    }
+}
+
+/// The key of binding number `number` of the display list of `pipeline_id`. Layout and `Paint`
+/// both make it, so that no message has to name a binding. The high bit keeps it apart from
+/// the keys that `Paint` makes for itself. No bit of the pipeline is left out, so two pipelines
+/// never share a key. `None` if the numbers are too high for a binding.
+pub fn property_binding_key<T: Copy>(
+    pipeline_id: PipelineId,
+    number: usize,
+) -> Option<PropertyBindingKey<T>> {
+    if number >= MOST_PROPERTY_UPDATES || pipeline_id.0 >= 1 << 21 {
+        return None;
+    }
+    let namespace = u64::from(0x8000_0000 | (pipeline_id.0 << 10) | number as u32);
+    Some(PropertyBindingKey::new(
+        (namespace << 32) | u64::from(pipeline_id.1),
+    ))
 }
 
 /// Returns the minimum and maximum allowed scroll offsets for a scroll container,
@@ -302,7 +394,7 @@ pub struct ScrollableNodeInfo {
 }
 
 impl ScrollableNodeInfo {
-    fn scroll_range(&self) -> (LayoutVector2D, LayoutVector2D) {
+    pub fn scroll_range(&self) -> (LayoutVector2D, LayoutVector2D) {
         scroll_range_for_scrolling_area_and_scrollport(&self.content_rect, &self.clip_rect)
     }
 
@@ -992,6 +1084,45 @@ impl ScrollTree {
         }
     }
 
+    /// Writes the values of `update` that belong to the spatial tree: the transforms of bound
+    /// reference frames and the scrolling areas. A node that is scrolled further than its new
+    /// area goes is moved back; those are returned with their new offsets.
+    pub fn apply_property_update(
+        &mut self,
+        update: &PropertyUpdate,
+    ) -> Vec<(ExternalScrollId, LayoutVector2D)> {
+        for (index, transform) in &update.transforms {
+            if let Some(SpatialTreeNodeInfo::ReferenceFrame(frame)) =
+                self.nodes.get_mut(*index).map(|node| &mut node.info) &&
+                frame.binding.is_some()
+            {
+                frame.transform = (*transform).into();
+            }
+        }
+        let mut moved_back = Vec::new();
+        for (index, area) in &update.scrolling_areas {
+            if let Some(SpatialTreeNodeInfo::Scroll(scroll)) =
+                self.nodes.get_mut(*index).map(|node| &mut node.info)
+            {
+                scroll.content_rect = *area;
+                let (least, most) = scroll.scroll_range();
+                let offset = LayoutVector2D::new(
+                    scroll.offset.x.max(least.x).min(most.x),
+                    scroll.offset.y.max(least.y).min(most.y),
+                );
+                if offset != scroll.offset {
+                    scroll.offset = offset;
+                    moved_back.push((scroll.external_id, offset));
+                }
+            }
+        }
+        // Every node below a changed one has a cached transform of the old value.
+        for node in &self.nodes {
+            node.transformation_cache.set(None);
+        }
+        moved_back
+    }
+
     #[servo_tracing::instrument(name = "ScrollTree::invalidate_cached_transforms", skip_all)]
     fn invalidate_cached_transforms(&self) {
         let Some(root_node) = self.nodes.first() else {
@@ -1166,6 +1297,9 @@ pub struct PaintDisplayListInfo {
     /// The epoch of the display list.
     pub epoch: Epoch,
 
+    /// Which of the lists of its layout this is. A [`PropertyUpdate`] names it.
+    pub list_number: u64,
+
     /// A ScrollTree used by `Paint` to scroll the contents of the
     /// display list.
     pub scroll_tree: ScrollTree,
@@ -1228,6 +1362,7 @@ impl PaintDisplayListInfo {
                 transform_style: TransformStyle::Flat,
                 transform: FastLayoutTransform::identity(),
                 kind: ReferenceFrameKind::default(),
+                binding: None,
             }),
         );
         let root_scroll_node_id = scroll_tree.add_scroll_tree_node(
@@ -1252,6 +1387,7 @@ impl PaintDisplayListInfo {
             viewport_details,
             content_size: content_rect.size(),
             epoch,
+            list_number: 0,
             scroll_tree,
             root_reference_frame_id,
             root_scroll_node_id,
@@ -1280,5 +1416,120 @@ impl PaintDisplayListInfo {
         self.scroll_tree
             .external_scroll_id_for_scroll_tree_node(id, only_user_scrollable)
             .unwrap_or(ExternalScrollId(0, self.pipeline_id))
+    }
+}
+
+#[cfg(test)]
+mod property_update_tests {
+    use webrender_api::units::{LayoutRect, LayoutTransform, LayoutVector2D};
+    use webrender_api::{PipelineId, PropertyBindingKey};
+
+    use super::*;
+
+    /// A tree with its root frame bound, whose page can scroll 900 down.
+    fn info() -> PaintDisplayListInfo {
+        let mut info = PaintDisplayListInfo::new(
+            Default::default(),
+            LayoutRect::from_size((100., 1000.).into()),
+            PipelineId(1, 1),
+            Epoch(1),
+            AxesScrollSensitivity {
+                x: ScrollType::InputEvents | ScrollType::Script,
+                y: ScrollType::InputEvents | ScrollType::Script,
+            },
+            false,
+        );
+        if let SpatialTreeNodeInfo::ReferenceFrame(frame) = &mut info.scroll_tree.nodes[0].info {
+            frame.binding = Some(0);
+        }
+        if let SpatialTreeNodeInfo::Scroll(scroll) = &mut info.scroll_tree.nodes[1].info {
+            scroll.clip_rect = LayoutRect::from_size((100., 100.).into());
+        }
+        info
+    }
+
+    #[test]
+    fn values_without_a_place_are_left_out() {
+        let info = info();
+        let mut not_a_number = LayoutTransform::identity();
+        not_a_number.m41 = f32::NAN;
+        let good = LayoutTransform::translation(1., 2., 0.);
+        let mut update = PropertyUpdate {
+            // Place 1 is a scroll node, place 7 is none.
+            transforms: vec![(1, good), (7, good), (0, not_a_number)],
+            opacities: vec![(MOST_PROPERTY_UPDATES, 0.5), (0, f32::NAN)],
+            scrolling_areas: vec![(0, LayoutRect::zero()), (7, LayoutRect::zero())],
+        };
+        update.keep_what_has_a_place(&info.scroll_tree);
+        assert!(update.is_empty());
+
+        let mut update = PropertyUpdate {
+            transforms: vec![(0, good)],
+            opacities: vec![(3, 7.)],
+            scrolling_areas: Vec::new(),
+        };
+        update.keep_what_has_a_place(&info.scroll_tree);
+        assert_eq!(update.transforms.len(), 1);
+        assert_eq!(update.opacities, vec![(3, 1.)]);
+    }
+
+    #[test]
+    fn a_later_update_replaces_the_values_of_the_same_places() {
+        let mut update = PropertyUpdate {
+            opacities: vec![(0, 0.1), (1, 0.2)],
+            ..Default::default()
+        };
+        update.merge(PropertyUpdate {
+            opacities: vec![(1, 0.3), (2, 0.4)],
+            ..Default::default()
+        });
+        assert_eq!(update.opacities, vec![(0, 0.1), (1, 0.3), (2, 0.4)]);
+        assert!(!update.is_too_large());
+        update.merge(PropertyUpdate {
+            opacities: (3..=MOST_PROPERTY_UPDATES)
+                .map(|number| (number, 0.5))
+                .collect(),
+            ..Default::default()
+        });
+        assert!(update.is_too_large());
+    }
+
+    #[test]
+    fn a_shrunk_area_moves_its_node_back() {
+        let mut info = info();
+        let external_id = ExternalScrollId(0, PipelineId(1, 1));
+        info.scroll_tree
+            .set_scroll_offset_for_node_with_external_scroll_id(
+                external_id,
+                LayoutVector2D::new(0., 900.),
+                ScrollType::Script,
+            );
+        let mut shrink = |height: f32| {
+            info.scroll_tree.apply_property_update(&PropertyUpdate {
+                scrolling_areas: vec![(1, LayoutRect::from_size((100., height).into()))],
+                ..Default::default()
+            })
+        };
+        assert_eq!(
+            shrink(500.),
+            vec![(external_id, LayoutVector2D::new(0., 400.))]
+        );
+        // Also when nothing is left to scroll.
+        assert_eq!(shrink(100.), vec![(external_id, LayoutVector2D::zero())]);
+        assert_eq!(shrink(100.), vec![]);
+    }
+
+    #[test]
+    fn no_two_pipelines_share_a_binding_key() {
+        let key = |namespace, index, number| {
+            property_binding_key::<f32>(PipelineId(namespace, index), number)
+                .map(|key: PropertyBindingKey<f32>| (key.id.namespace.0, key.id.uid))
+        };
+        assert_ne!(key(1, 1, 0), key(1, 0x1_0001, 0));
+        assert_ne!(key(1, 1, 0), key(2, 1, 0));
+        assert_ne!(key(1, 1, 0), key(1, 1, 1));
+        assert!(key(1, u32::MAX, MOST_PROPERTY_UPDATES - 1).is_some());
+        assert_eq!(key(1, 1, MOST_PROPERTY_UPDATES), None);
+        assert_eq!(key(1 << 21, 1, 0), None);
     }
 }

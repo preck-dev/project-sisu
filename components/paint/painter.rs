@@ -22,7 +22,8 @@ use image::RgbaImage;
 use log::{debug, error, info, trace, warn};
 use media::WindowGLContext;
 use paint_api::display_list::{
-    DisplayListDepth, PaintDisplayListInfo, PaintTimingInfo, PaintTimingReport, ScrollType,
+    DisplayListDepth, MOST_PROPERTY_UPDATES, PaintDisplayListInfo, PaintTimingInfo,
+    PaintTimingReport, PropertyUpdate, ScrollType, SpatialTreeNodeInfo, property_binding_key,
 };
 use paint_api::rendering_context::RenderingContext;
 use paint_api::viewport_description::ViewportDescription;
@@ -1179,9 +1180,33 @@ impl Painter {
                 })
             })
             .collect();
+        let mut transforms = transforms;
+        let mut floats = Vec::new();
+        for webview_renderer in self.webview_renderers.values() {
+            for (pipeline_id, details) in &webview_renderer.pipelines {
+                let pipeline_id: WebRenderPipelineId = (*pipeline_id).into();
+                let updated = &details.updated_values;
+                transforms.extend(updated.transforms.iter().filter_map(|(index, value)| {
+                    let node = details.scroll_tree.nodes.get(*index)?;
+                    let SpatialTreeNodeInfo::ReferenceFrame(frame) = &node.info else {
+                        return None;
+                    };
+                    Some(PropertyValue {
+                        key: property_binding_key(pipeline_id, frame.binding?)?,
+                        value: *value,
+                    })
+                }));
+                floats.extend(updated.opacities.iter().filter_map(|(place, value)| {
+                    Some(PropertyValue {
+                        key: property_binding_key(pipeline_id, *place)?,
+                        value: *value,
+                    })
+                }));
+            }
+        }
         transaction.append_dynamic_properties(DynamicProperties {
             transforms,
-            floats: Vec::new(),
+            floats,
             colors,
         });
     }
@@ -1682,6 +1707,57 @@ impl Painter {
             .prepare_screenshot_requests_for_render(&*self);
     }
 
+    /// Changes values of the display list that a pipeline has. Nothing is drawn until the
+    /// `GenerateFrame` that follows.
+    pub(crate) fn update_properties(
+        &mut self,
+        webview_id: WebViewId,
+        pipeline_id: PipelineId,
+        list_number: u64,
+        mut update: PropertyUpdate,
+    ) {
+        let Some(details) = self
+            .webview_renderers
+            .get_mut(&webview_id)
+            .and_then(|webview_renderer| webview_renderer.pipelines.get_mut(&pipeline_id))
+        else {
+            return;
+        };
+        // The values are places in one list: in another they would mean other boxes.
+        if details.list_number != list_number {
+            return debug!("Values for a display list that is not there are dropped");
+        }
+        update.keep_what_has_a_place(&details.scroll_tree);
+        let moved_back = details.scroll_tree.apply_property_update(&update);
+        // The areas are in the scroll tree now.
+        update.scrolling_areas.clear();
+        details.updated_values.merge(update);
+        // Numbers that the list did not have must not add up over many messages.
+        details
+            .updated_values
+            .opacities
+            .truncate(MOST_PROPERTY_UPDATES);
+
+        let mut transaction = Transaction::new();
+        self.add_dynamic_properties_to_transaction(&mut transaction);
+        for (external_id, offset) in &moved_back {
+            transaction.set_scroll_offsets(
+                *external_id,
+                vec![SampledScrollOffset {
+                    offset: *offset,
+                    generation: 0,
+                }],
+            );
+        }
+        self.send_transaction(transaction);
+        if let Some(webview_renderer) = self.webview_renderers.get(&webview_id) {
+            for (external_id, _) in moved_back {
+                webview_renderer
+                    .send_scroll_positions_to_layout_for_pipeline(pipeline_id, external_id);
+            }
+        }
+    }
+
     /// A display list whose data follows on two channels. Waits for it without limit, so it is
     /// only for a sender in this process: what a content process sends, the first process reads
     /// on a thread of that process and passes on as `DisplayListReceived`.
@@ -1752,6 +1828,9 @@ impl Painter {
             display_list_info.iframes,
         );
         details.viewport_scale = Some(display_list_info.viewport_details.hidpi_scale_factor);
+        details.list_number = display_list_info.list_number;
+        // The new list says its own values: those that were given to the old one must go.
+        let had_updated_values = !std::mem::take(&mut details.updated_values).is_empty();
 
         let epoch = display_list_info.epoch.into();
         let first_reflow = display_list_info.first_reflow;
@@ -1812,6 +1891,9 @@ impl Painter {
         }
 
         self.update_transaction_with_all_scroll_offsets(&mut transaction);
+        if had_updated_values {
+            self.add_dynamic_properties_to_transaction(&mut transaction);
+        }
         self.send_transaction(transaction);
     }
 

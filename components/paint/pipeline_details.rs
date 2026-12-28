@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 
 use euclid::Scale;
-use paint_api::display_list::{PaintTimingInfo, ScrollTree};
+use paint_api::display_list::{PaintTimingInfo, PropertyUpdate, ScrollTree};
 use paint_api::{CompositionPipeline, PipelineExitSource};
 use rustc_hash::FxHashMap;
 use servo_base::Epoch;
@@ -70,6 +70,12 @@ pub(crate) struct PipelineDetails {
     /// display list has been received.
     pub display_list_epoch: Option<Epoch>,
 
+    /// [`paint_api::display_list::PaintDisplayListInfo::list_number`] of the installed list.
+    pub list_number: u64,
+
+    /// The values that the installed list was given after it arrived, by their places.
+    pub updated_values: PropertyUpdate,
+
     /// Paint-driven animations associated with this [`PipelineDetails`]. Currently only text caret
     /// is handled this way.
     ///
@@ -106,6 +112,8 @@ impl PipelineDetails {
             container_timing_candidates: VecDeque::new(),
             exited: PipelineExitSource::empty(),
             display_list_epoch: None,
+            list_number: 0,
+            updated_values: Default::default(),
             animations: Default::default(),
         }
     }
