@@ -18,6 +18,7 @@ Nothing here is used by the browser. Sites are named by their position in [the l
 
 | Figures | |
 | --- | --- |
+| `results/quiet-run.tsv` | Seconds until usable in the quiet run of 28 December, medians of three visits: the eleven sites with the longest delay on Boa, and the human checks at 89 and 57. How it was done, and the classes of all 100 sites: [gate.md, section 2.1](../../boa-swap/gate.md#21-line-3-the-differences-on-the-target-sites) |
 | `results/parts.txt` | The profiles by the groups of the note, and the bounds |
 | `results/at-78.txt` | Two shares at 78 that the groups do not show: functions compiled at their first call, and young collections, each with all that it calls |
 | `results/by-kind.txt` | The replays by kind of work, Boa and V8 ([`by_kind.py`](../../../measurements/boa-speed/replay/by_kind.py)) |
@@ -33,7 +34,7 @@ Linux x86-64, 28 December 2026, AMD Ryzen 7 5800X, 16 threads, shared: its load 
 - **`v8-*`:** Chromium 156.0.8078.159 with `--jitless`; `--no-sparkplug --no-maglev --no-turbofan` (`v8-ignition`); `--no-maglev --no-turbofan --always-sparkplug` (`v8-baseline`); nothing (`v8-full`).
 - **The trial:** servoshell of `dev` at `c0878293cf` with the fork at `2e919639`, as it is and with the two forms of `loop-trial.py`, built in one job on GitHub's machines (run 52320504754).
 
-The ten sites are those with the longest delay on Boa in the quiet run of the 100 sites on 28 December (issue #2209, Boa pin `554f5a71`): the median of three visits, Boa less SpiderMonkey.
+The ten sites are ten of the eleven with the longest delay on Boa in the quiet run of the 100 sites on 28 December (issue #2209, Boa pin `554f5a71`): the median of three visits, Boa less SpiderMonkey. They were chosen before 28 to 46 were visited again; with those visits 40 is tenth and 80 eleventh. 40 was not measured here.
 
 ## Again
 

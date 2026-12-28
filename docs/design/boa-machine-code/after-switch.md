@@ -22,7 +22,7 @@
 
 ## 1. Where the distance comes from
 
-The ten sites with the longest delay on Boa in today's quiet run of the 100 sites. Each was visited three times with Boa and with SpiderMonkey, whose compilers were switched off one by one. Seconds until the page can be used, medians:
+Ten of the eleven sites with the longest delay on Boa in the quiet run of the 100 sites on 28 December ([`quiet-run.tsv`](after-switch/results/quiet-run.tsv)). 40 is missing: its delay is tenth, 0.1 s longer than that of 80, but only since it was visited again, after these ten had been chosen. Each was visited three times with Boa and with SpiderMonkey, whose compilers were switched off one by one. Seconds until the page can be used, medians:
 
 | Position | Boa | SpiderMonkey, interpreter in C++ only | with its generated interpreter and inline caches | with its simple compiler | with all compilers |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -188,7 +188,7 @@ Together about 1,000 to 2,000 lines, all in the fork, each step of use by itself
 
 1. **Content processes with their lockdown are the default in the download,** and the lockdown has been audited. Before that nobody would have the compiler. That audit cannot cover the arena and the compiler process, which do not exist yet: they get their own, below.
 2. **Boa is within 1.5 times of V8 without compilers at 14, 26 and 57,** or two topics in a row brought less than 3 % at each of 14, 26, 57 and 89.
-3. **A site of the 100 is still over 3 s behind SpiderMonkey with all its compilers,** and those compilers, without the generated interpreter, are more than half of that distance. Two clocks count, and one is enough: the time until the page can be used, and the script thread's time over a whole replay. The second is there for the human checks, whose work runs on after the page counts as usable: by the first clock 57 is only 0.3 s behind in the quiet run. Of the sites taken apart here the condition holds at the two human checks only, by replay: 11.1 s behind at 57 and 22.4 s at 89, of which the compilers are 80 and 75 %. At 26 the visits say so too, but "usable" is not sound there, and its replay says 37 %. `distance.py` works it out.
+3. **A site of the 100 is still over 3 s behind SpiderMonkey with all its compilers,** and those compilers, without the generated interpreter, are more than half of that distance. Two clocks count, and one is enough: the time until the page can be used, and the script thread's time over a whole replay. The second is there for the human checks, whose work runs on after the page counts as usable: by the first clock 57 is only 0.3 s behind in the quiet run of 28 December (0.5 and 0.8 s, [`quiet-run.tsv`](after-switch/results/quiet-run.tsv)), and 0.1 s in the one of 27 December (0.9 and 1.0 s, [boa-sites.md, section 7](../../measurements/boa-sites.md#7-the-fourth-run)). Of the sites taken apart here the condition holds at the two human checks only, by replay: 11.1 s behind at 57 and 22.4 s at 89, of which the compilers are 80 and 75 %. At 26 the visits say so too, but "usable" is not sound there, and its replay says 37 %. `distance.py` works it out.
 
 Then it is the small compiler in a process of its own, in the steps of [#2110, section 5](weighed-again.md#5-recommendation), and the first (step a) is the arena without a compiler. For it:
 
