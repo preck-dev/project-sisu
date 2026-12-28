@@ -199,16 +199,18 @@ fn test_a_name_added_after_a_running_one_starts() {
     );
 }
 
-/// Lets `b` of the class `class` end and restyles the boxes. Then takes the boxes out of the
-/// page's layout and back, which does start `b` again.
+/// Lets `b` of the class `class` end and restyles the boxes. Then takes the names away and gives
+/// them back, which does start `b` again.
 fn check_that_an_ended_animation_stays_ended(class: &str) {
     let page = Page::new(class);
     page.wait_for("events.filter(e => e.startsWith('end ')).length === 3");
     page.restyle_without_b();
 
-    page.run("for (const element of [e, b, f]) element.style.display = 'none'");
+    page.run("for (const element of [e, b, f]) element.className = ''");
     page.render_twice();
-    page.run("for (const element of [e, b, f]) element.style.display = ''");
+    page.run(&format!(
+        "for (const element of [e, b, f]) element.className = '{class}'"
+    ));
     page.wait_for("events.filter(e => e.startsWith('start ') && e.endsWith(' b')).length === 6");
 }
 
