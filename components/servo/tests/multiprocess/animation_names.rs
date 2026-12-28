@@ -8,9 +8,11 @@
 //! animation which has ended does not start again while its name stays (issue #2208).
 //! <https://drafts.csswg.org/css-animations/#animation-name>
 
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
-use servo::{JSValue, WebView, WebViewBuilder};
+use servo::{JSValue, Preferences, WebView, WebViewBuilder};
 use url::Url;
 
 use crate::common::{
@@ -67,7 +69,15 @@ struct Page {
 impl Page {
     /// Shows the page with the three boxes in the class `class`.
     fn new(class: &str) -> Page {
-        let servo_test = ServoTest::new();
+        // For `document.getAnimations()`.
+        let servo_test = ServoTest::new_with_builder(|builder| {
+            builder.preferences(Preferences {
+                dom_web_animations_enabled: true,
+                ..Preferences::default()
+            })
+        });
+        // Before the test runner's limit, so that a wait that hangs says what it waits for.
+        servo_test.set_deadline(Duration::from_secs(15));
         let delegate = Rc::new(WebViewDelegateImpl::default());
         let content = PAGE.replace("CLASS", class);
         let url = format!("data:text/html,<!DOCTYPE html>{content}");
@@ -92,9 +102,15 @@ impl Page {
 
     /// Waits until the script answers `true`.
     fn wait_for(&self, condition: &str) {
+        let events = RefCell::new(String::new());
         self.servo_test.spin_for(
-            || condition.to_owned(),
-            || self.run(&format!("return {condition}")) != "true",
+            || format!("{condition}, with the events: {}", events.borrow()),
+            || {
+                let answer = self.run(&format!("return ({condition}) || events.join(', ')"));
+                let waiting = answer != "true";
+                *events.borrow_mut() = answer;
+                waiting
+            },
         );
     }
 
