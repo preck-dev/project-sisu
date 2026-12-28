@@ -1310,8 +1310,8 @@ jobs:
       # its thread and fails if a DOM object is still alive. The command builds `script` again with the
       # features of the tests (and its dependents `layout` and `net`'s image cache), since `gc-stress`
       # changes the features of `preck-js`. Only the tests of glue.rs and of size_of.rs (whose sizes for Boa
-      # no other step compares, issue #848) are run: the other tests of the crate are SpiderMonkey's and
-      # are run by `./mach test-unit`. Its warnings are not turned into errors, as
+      # no step compares with `gc-stress`, issue #848) are run: `./mach test-unit` runs the other tests of
+      # the crate. Its warnings are not turned into errors, as
       # the Boa build's are not. The step prints the seconds that the build and the tests take together.
       #
       # Its compiles go through sccache into the Boa part's own store (issue #592), and never into the

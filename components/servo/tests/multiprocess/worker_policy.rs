@@ -92,15 +92,23 @@ fn test_a_worker_follows_the_policy_of_its_script() {
         .url(url.url().into_url())
         .build();
 
+    // What the compiling of a module comes to where the policy allows it. Boa has it compiled by
+    // `preck-wasm-compiler`, a program beside the browser's, and there is none beside a test program:
+    // a `RangeError` then, which is still not the `CompileError` of the policy.
+    let compiled = if cfg!(feature = "spidermonkey") {
+        "ran"
+    } else {
+        "RangeError"
+    };
     let mut expected = BTreeSet::new();
     for kind in [
         "ServiceWorkerGlobalScope",
         "SharedWorkerGlobalScope",
         "DedicatedWorkerGlobalScope",
     ] {
-        expected.insert(format!("{kind},none,ran,ran,ran"));
+        expected.insert(format!("{kind},none,ran,ran,{compiled}"));
         expected.insert(format!("{kind},strict,EvalError,EvalError,CompileError"));
-        expected.insert(format!("{kind},wasm,EvalError,EvalError,ran"));
+        expected.insert(format!("{kind},wasm,EvalError,EvalError,{compiled}"));
     }
     servo_test.spin_for(
         || format!("nine workers, heard {:?}", said.lock().unwrap()),

@@ -484,12 +484,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'mach build -p preck-shell failed' }
 
       # What a release build asks of its program (release-build.yml), tried on every pull request,
-      # so that a text that the check looks for is not missed first at a release (issue #2209).
-      - name: The browser window holds the engine it was built with, and not the other (etc\ci\release_engine.py)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && (github.job == 'window' || github.job == 'build') }}
+      # so that a text that the check looks for is not missed first at a release (issue #2209). Not in
+      # the part "window": its Boa program holds the checked-in licence page, which is SpiderMonkey's and
+      # names its crate. The part "boa" asks this of a Boa program with its own licence page.
+      - name: The browser window holds SpiderMonkey and not Boa (etc\ci\release_engine.py)
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
         run: |
-          $engine = if ($env:GITHUB_JOB -eq 'build') { 'spidermonkey' } else { 'boa' }
-          python etc\ci\release_engine.py holds $engine target\debug\preck-shell.exe
+          python etc\ci\release_engine.py holds spidermonkey target\debug\preck-shell.exe
           if ($LASTEXITCODE -ne 0) { throw 'the check of the engine of a release would not pass on this build' }
 
       # Issue #701: the program has now and then hung at its start. Until the job ends, the call
