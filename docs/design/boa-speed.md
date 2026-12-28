@@ -1424,6 +1424,15 @@ Position 14 ships two interpreters of its own, which make 88 % of all calls whil
 
 The browser has this since the pin `2e919639`, with fork pull requests 193 (above) and 194 (tests, and the table is emptied through a counter of the collector). Test262 with `-O`, `554f5a71` against `2e919639`: 45,173 passed on both sides, and none of the 53,578 results differs.
 
+**The whole pin, replayed** (192, 193 and 194 together; the two builds differ in the pin only). Builds of GitHub's machines, run in turns on the machine of [boa-speed-against-v8.md](boa-speed-against-v8.md) with other work on it, medians of the busiest script thread (smallest to largest), series 10 of [`replays.tsv`](../measurements/boa-speed/replay/replays.tsv). "Window" is position 14 with the settings of the window.
+
+| Position | Runs of each | Instructions before and after | Time before and after |
+| --- | ---: | ---: | ---: |
+| 14, window | 6 | 270.0 and 252.6 G, 6.4 % fewer | 26.0 s (25.6 to 27.6) and 23.7 s (23.3 to 25.3), 9 % less |
+| 14 | 6 | 117.7 and 107.4 G, 8.8 % fewer | 10.6 s (10.4 to 11.0) and 9.4 s (9.1 to 10.0), 11 % less |
+| 57 | 5 | 122.6 and 121.1 G, 1.2 % fewer | 13.2 s (13.0 to 13.4) and 13.2 s (13.1 to 15.0), no difference |
+| 26 | 14 | 124.7 and 124.6 G, no difference | 10.6 s (10.2 to 13.0) and 10.6 s (10.2 to 14.0), no difference |
+
 ### Tried and not merged
 
 - **`further-prototypes`: no gain that shows.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. It was measured on positions 12, 13 and 23, three rounds with the old and the new build in turn. The load took 71.6 s of the script threads before and 59.6 s after, 17 % less, and less in each round (23.5, 23.9 and 24.2 s before; 20.4, 18.8 and 20.5 s after); the interpreter's part went from 42.2 to 32.8 s. **But the new build had three changes**, `typed-elements` and a first form of `text-search` too, and this comparison cannot tell them apart. Visits differ much as well: position 13 took 4.5 to 8.2 s with the old build alone. The reads that no cache answers, which this change is about, went from 5.1 to 4.5 s, less than 1 % of the load; the estimate was a few percent. So a gain of its own is not shown, and not ruled out. **Measured alone since (the section before this one): no round showed more than 2% less until loaded, so the 17% were not this change's.** The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
