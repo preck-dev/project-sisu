@@ -131,7 +131,7 @@ The obfuscator of the human check writes its texts and names in backticks. Boa t
 | 26, before | 17 | 14.70 s | 175.9 billion |
 | 26, after | 17 | 15.51 s | 176.1 billion |
 
-57 meets the rule of section 5, so the change is kept. **26 is not faster, and its medians look slower.** Its runs are of two kinds (section 1), and more runs after the change were of the longer kind (13 of 17, before 9 of 17). Within one kind the two builds differ by at most 0.1 % in instructions; in time by nothing in the shorter kind and by 0.4 s in the longer one. The form does not occur at 26, so we take this for chance, but it was not proved. Test262 with `-O` gave the same results before and after (45,174 passed, no panic).
+57 meets the rule of section 5, so the change is kept. **26 is not faster, and its medians look slower.** Its runs are of two kinds (section 1), and more runs after the change were of the longer kind (13 of 17, before 9 of 17). Within one kind the two builds differ by at most 0.1 % in instructions; in time by nothing in the shorter kind and by 0.4 s in the longer one. At 26 the template opcode did not run, and names in quotes were not counted in a run; a text search of its scripts finds about 450 constant names and 90 plain templates (at 57: 11,400 templates). Builds without the change had the longer kind in 7 of 10 earlier runs, so we take this for chance, but it was not proved. Test262 with `-O` gave the same results before and after (45,174 passed, no panic), and again on the merged head with the fork's pull requests 186 and 188 in.
 
 ### 2. Calls of functions that are one operator
 
