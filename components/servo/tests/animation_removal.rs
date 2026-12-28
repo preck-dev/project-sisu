@@ -192,7 +192,8 @@ fn test_animationcancel_is_sent_once() {
     assert_eq!(page.run("return cancels.sort()"), "b::before,e");
     assert_eq!(
         page.run("return getComputedStyle(f).backgroundColor"),
-        "rgb(0, 0, 0)"
+        // Only the `::after` of this element is black: the element itself has no background.
+        "rgba(0, 0, 0, 0)"
     );
 }
 
