@@ -1,3 +1,9 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
 # A connection to client storage has a gate (check 69, issue #2268)
 
 `NewClientStorageConnection` has the constellation hand an end of a content process to the
@@ -14,7 +20,7 @@ no gate, so the message was refused (F43 b).
 | Each message on the gate is at most 64 bytes, is a `ToBackend` that reads, and is for an origin whose site the process still holds. A new kind does not compile until the rule names it | `storage::check_connection_message` |
 | The storage thread has at most 32 unanswered requests of a connection; the gate reads no further until it has answered one | `storage::connection_gate` |
 | A process has at most 64 connections at a time, each with its descriptors in the process's share. One more is refused and not counted against the process: a page can ask for it | `storage::gate_connection` |
-| Nothing is passed on once the process is to be ended or the constellation has let go of it, and the thread's end is dropped | `storage::connection_gate` |
+| Nothing is passed on once the process is to be ended or the constellation has let go of it, or after a `Close`; the thread's end is then dropped | `storage::connection_gate` |
 
 A worker's manager may send the message too (check 37): `navigator.storage` is in workers.
 

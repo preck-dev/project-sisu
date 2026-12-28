@@ -294,6 +294,26 @@ fn check_69_a_message_that_is_too_large_or_of_no_kind_is_not_passed_on() {
 }
 
 #[test]
+fn check_69_one_close_is_passed_on() {
+    // `storage::connection_gate`.
+    let world = world();
+    let connection = connect(&world);
+    for _ in 0..2 {
+        connection.to_backend.send(ToBackend::Close).expect("sent");
+    }
+    assert!(matches!(
+        connection.reached.recv_timeout(PATIENCE),
+        Ok(ToBackend::Close)
+    ));
+    // Nothing more, and the storage thread's end is let go of.
+    assert_eq!(
+        connection.reached.recv_timeout(PATIENCE).err(),
+        Some(RecvTimeoutError::Disconnected)
+    );
+    assert_eq!(world.record.refused(), 0);
+}
+
+#[test]
 fn check_69_the_storage_thread_has_only_so_many_requests_unanswered() {
     // `storage::connection_gate` and `gate_connection`.
     let world = world();

@@ -623,13 +623,23 @@ fn connection_gate(
                 record.turn_away(CLIENT_STORAGE, &refused);
                 return;
             }
+            // Nothing is passed on after a `Close`, or once the thread has let go.
+            if backend.is_none() {
+                return;
+            }
             // Waits while the storage thread has as many of this connection's requests as it
             // may. An error: the thread has let go of the connection.
             if matches!(message, ToBackend::Request { .. }) && unanswered.send(()).is_err() {
                 backend = None;
             }
+            let close = matches!(message, ToBackend::Close);
             if let Some(backend) = &backend {
                 let _ = backend.send(message);
+            }
+            // One `Close` for each connection: the storage thread's callback runs on the router
+            // thread that all processes share.
+            if close {
+                backend = None;
             }
         },
     )
