@@ -191,6 +191,18 @@ fn take_invalidated_for_dom_mutation() -> Vec<UntrustedNodeAddress> {
     INVALIDATED_FOR_DOM_MUTATION.take()
 }
 
+/// The parent element, or for a child of a shadow root its host, which `:host:has()` looks from.
+fn parent_element_or_host(
+    element: ServoDangerousStyleElement,
+) -> Option<ServoDangerousStyleElement> {
+    element.parent_element().or_else(|| {
+        element
+            .parent_node_is_shadow_root()
+            .then(|| element.containing_shadow_host())
+            .flatten()
+    })
+}
+
 /// Ported from <https://github.com/mozilla-firefox/firefox/blob/3e9b55ee9bf86e8de3b35bab1770b9474f9cf6dc/servo/ports/geckolib/glue.rs#L8431-L8448>.
 fn inherited_search_direction(
     parent: Option<ServoDangerousStyleElement>,
@@ -238,7 +250,7 @@ fn invalidate_for_insertion(
 ) -> Vec<UntrustedNodeAddress> {
     let prev_sibling = element.prev_sibling_element();
     let next_sibling = element.next_sibling_element();
-    let inherited = inherited_search_direction(element.parent_element(), prev_sibling);
+    let inherited = inherited_search_direction(parent_element_or_host(element), prev_sibling);
     if inherited.is_empty() {
         return Vec::new();
     }
@@ -299,7 +311,7 @@ fn invalidate_for_removal(
 
     let prev_sibling = element.prev_sibling_element();
     let next_sibling = element.next_sibling_element();
-    let inherited = inherited_search_direction(element.parent_element(), prev_sibling);
+    let inherited = inherited_search_direction(parent_element_or_host(element), prev_sibling);
     if inherited.is_empty() {
         return Vec::new();
     }

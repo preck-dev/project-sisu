@@ -280,6 +280,50 @@ fn test_has_follows_siblings_outside_of_the_anchor() {
     );
 }
 
+/// `:host:has()` asks what the shadow tree holds.
+#[test]
+fn test_has_on_a_shadow_host() {
+    let (servo_test, webview) = open("", "<div class=one></div><div class=two></div>");
+    check(
+        &servo_test,
+        &webview,
+        &[
+            (
+                "window.roots = ['.one', '.two'].map(c => q(c).attachShadow({mode: 'open'})); \
+                 for (const r of roots) r.innerHTML = '<style>:host { z-index: 0 } \
+                 .t { z-index: 0 } :host:has(.q) { z-index: 1 } :host:has(> .c) .t { z-index: 1 } \
+                 :has(.q) .u { z-index: 1 }</style><div class=p></div><b class=t></b>\
+                 <b class=\"u t\"></b>'; \
+                 window.s = () => roots.map(r => getComputedStyle(r.host).zIndex \
+                 + getComputedStyle(r.querySelector('.t')).zIndex \
+                 + getComputedStyle(r.querySelector('.u')).zIndex).join(' '); s()",
+                "000 000",
+            ),
+            // A class deep in the shadow tree, then taken away.
+            (
+                "roots[0].querySelector('.p').append(el('x')); \
+                 roots[0].querySelector('.x').className = 'q'; s()",
+                "100 000",
+            ),
+            (
+                "roots[0].querySelector('.q').className = ''; s()",
+                "000 000",
+            ),
+            // Added to and removed from the shadow root itself.
+            ("roots[1].append(el('q')); s()", "000 100"),
+            ("roots[1].querySelector('.q').remove(); s()", "000 000"),
+            // `.u` is a `.t` too, so this rule reaches both.
+            ("roots[1].append(el('c')); s()", "000 011"),
+            (
+                "roots[1].querySelector('.c').className = ''; s()",
+                "000 000",
+            ),
+            // The light tree of the host is not what it has.
+            ("q('.one').append(el('q')); s()", "000 000"),
+        ],
+    );
+}
+
 #[test]
 fn test_has_in_a_shadow_tree() {
     let (servo_test, webview) = open("", "<div class=host></div>");
