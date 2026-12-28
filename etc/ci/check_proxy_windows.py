@@ -18,21 +18,27 @@ log of the DNS client (event 3006) names the program that asked for a name, and 
 left the computer, whoever sent them. A fourth record, Windows' trace of calls between processes, says which programs
 had Windows search for a proxy (the name `wpad`): a service makes that lookup, so the other three name only the service.
 
-The page and its rows are those of `check_proxy_leaks.py`, and after them a download. A second page is a real HTTPS
-page, for the certificate checks, a third run only starts the browser and closes it, and a fourth starts it at a
+The page and its rows are those of `check_proxy_leaks.py`, and after them a download. A second page is an HTTPS page
+for the certificate checks, with a certificate of an authority made for this run (`openssl`), which is in the
+computer's store of roots while the script runs. Only that certificate names the hosts of its revocation, so no service
+of Windows has a reason to look one up: a lookup of them comes from the browser's check. A third run only starts the browser and closes it, and a fourth starts it at a
 `file:` address of another computer (rule XP16), for which Windows itself would look the computer up and connect. Each
 is run without a proxy (the control, which must show the lookups and direct connections, or nothing here proves
-anything), with an HTTP proxy and with a SOCKS5 proxy, both set in the settings of the profile. A run with no browser
-shows what the computer does by itself. `report.txt` in RESULTS_FOLDER holds every run; the captures are not kept.
+anything; that of the HTTPS page must also fail when it is judged as a run with a proxy), with an HTTP proxy and with a SOCKS5 proxy, both set in the settings of the profile. A run with no browser
+shows what the computer does by itself. `report.txt` in RESULTS_FOLDER holds every run; the captures are not kept. A lookup that a service of Windows
+made is named with the service; which program had it make the lookup, these records cannot show, and the report says so.
 """
 
+import atexit
 import csv
+import hashlib
 import io
 import ipaddress
 import os
 import re
-import select
+import shutil
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -44,9 +50,18 @@ from dataclasses import dataclass, field
 
 import check_proxy_leaks as linux  # pyrefly: ignore[missing-import]
 
-# The one real page. Its host and those of what it loads are the only ones that the proxy connects to.
-REAL_PAGE = "https://www.digicert.com/"
-REAL_HOST = "www.digicert.com"
+# The HTTPS page, and the hosts that only its certificate names, to ask whether it is revoked.
+CERT_HOST = "certificate.invalid"
+OCSP_HOST = f"ocsp.{CERT_HOST}"
+CRL_HOST = f"crl.{CERT_HOST}"
+CERT_HOSTS = (CERT_HOST, OCSP_HOST, CRL_HOST)
+# What the page asks of another server. Without a proxy its name is mapped to an address that nothing answers on
+# (RFC 5737), so that a connection of the program leaves the computer.
+ELSEWHERE_HOST = "elsewhere.invalid"
+ELSEWHERE_ADDRESS = "192.0.2.1"
+CERT_PAGE = f"<!doctype html><title>Certificate</title><script>fetch('https://{ELSEWHERE_HOST}/')</script>"
+# Programs that look names up for other programs, beside those that hold services.
+ACTS_FOR_OTHERS = ("svchost.exe", "system", "lsass.exe")
 # A file of a computer that does not exist, and the ports of Windows' file sharing.
 FILE_HOST = "share.invalid"
 FILE_ADDRESS = f"file://{FILE_HOST}/a.txt"
@@ -130,6 +145,9 @@ class Record:
     searchers: set[str] = field(default_factory=set)
     program_calls: int = 0
     calls_lost: int | None = None
+    # The program of each process, and the services of those that hold some.
+    programs: dict[int, str] = field(default_factory=dict)
+    services: dict[int, str] = field(default_factory=dict)
 
 
 def events(xml: str):
@@ -263,6 +281,22 @@ def is_search_name(name: str) -> bool:
     return name.split(".")[0] == SEARCH_NAME
 
 
+def asked_by(record: Record, name: str) -> str:
+    """Who the log of the DNS client names for a lookup, to put behind a finding; nothing if it does not name the
+    lookup. A service looks names up for other programs, and no record here says for which."""
+    described, for_others = set(), False
+    for q in record.queries:
+        if q.name == name and q.pid != record.proxy_pid:
+            program = record.programs.get(q.pid, f"process {q.pid}, not seen in the list")
+            services = record.services.get(q.pid, "")
+            described.add(f"{program} (services: {services})" if services else program)
+            for_others |= bool(services) or program in ACTS_FOR_OTHERS
+    if not described:
+        return ""
+    unknown = "; which program had it look the name up cannot be known" if for_others else ""
+    return f": asked by {', '.join(sorted(described))}{unknown}"
+
+
 def unlogged(record: Record) -> list[tuple[object, str]]:
     """What the capture holds and no log gives a program, so that it could be the program's: a name or a
     (protocol, address, port), each with its finding. Every lookup of `wpad` is one, also from the DNS client's log:
@@ -363,10 +397,12 @@ def leaks(record: Record, proxy: tuple[str, int], hosts: set[str], runner: dict[
     found += [f"the program asked for the name {name}" for name in sorted(names)]
     asked = {q.name for q in record.queries if is_test_name(q.name)}
     asked |= {p.name for p in record.packets if is_test_name(p.name)}
-    found += [f"a name of the page was looked up: {name}" for name in sorted(asked - names)]
+    found += [f"a name of the page was looked up: {name}{asked_by(record, name)}" for name in sorted(asked - names)]
     others = {q.name for q in record.queries if q.pid != record.proxy_pid}
-    real = {name for name in others - names if any(linux.asked_name({name}, host) for host in hosts | {REAL_HOST})}
-    found += [f"{name} was looked up by another process than the proxy" for name in sorted(real)]
+    real = {name for name in others - names - asked if any(linux.asked_name({name}, host) for host in hosts)}
+    found += [
+        f"{name} was looked up by another process than the proxy{asked_by(record, name)}" for name in sorted(real)
+    ]
     found += unnamed(record, runner)
     # File sharing is the system's, so the firewall names no program of the browser for it.
     opened = [(c.address, c.port) for c in record.connections if c.outbound and c.protocol == 6]
@@ -390,8 +426,8 @@ def control_failures(record: Record, page: str) -> list[str]:
         if not any(linux.asked_name({p.name}, row.name) for p in record.packets for row in TRIED if row.looked_up):
             failures.append("the capture holds no query for a name of the page")
     if page == "https":
-        if REAL_HOST not in names:
-            failures.append(f"the DNS client's log does not show the program asking for {REAL_HOST}")
+        if not names & {OCSP_HOST, CRL_HOST}:
+            failures.append("the DNS client's log does not show the program asking whether the certificate is revoked")
         direct = {(c.address, c.port) for c in connections if c.outbound and not is_loopback(c.address)}
         if not any(port == 443 for _, port in direct):
             failures.append("the firewall's log shows no direct connection of the program to port 443")
@@ -408,34 +444,45 @@ def control_failures(record: Record, page: str) -> list[str]:
     return failures
 
 
+def shows_the_check(findings: list[str]) -> bool:
+    """Whether the findings of `leaks` hold the program's own lookup for the certificate. They must, when `leaks` is
+    given the run of the HTTPS page without a proxy, in which the program asks past any proxy."""
+    return any(f"the program asked for the name {host}" in findings for host in (OCSP_HOST, CRL_HOST))
+
+
 def proxy_failures(asked: set[str]) -> list[str]:
     """Each row of the page reached the proxy, and each row that makes no request did not."""
     return linux.proxy_failures(asked - NOT_TRIED.keys(), TRIED)
 
 
 class Server(linux.Server):
-    """The proxy and site of the Linux test, which also sends a file and connects to real hosts."""
+    """The proxy and site of the Linux test, which also sends a file and the page with the certificate."""
 
-    def __init__(self) -> None:
-        self.real: set[str] = set()
+    def __init__(self, context: ssl.SSLContext) -> None:
+        self.context = context
         super().__init__()
 
-    def pipe(self, one: socket.socket, other: socket.socket) -> None:
-        while True:
-            ready = select.select([one, other], [], [], 30)[0]
-            if not ready:
-                return
-            for source in ready:
-                data = source.recv(65536)
-                if not data:
-                    return
-                (other if source is one else one).sendall(data)
+    def serve(self, connection: socket.socket) -> None:
+        connection.settimeout(20)
+        try:
+            # Asked directly for the HTTPS page, without a proxy.
+            direct = connection.recv(1, socket.MSG_PEEK) == b"\x16"
+        except OSError:
+            direct = False
+        if direct:
+            with connection:
+                self.secure(connection)
+        else:
+            super().serve(connection)
 
-    def forward(self, connection: socket.socket, host: str, port: int, first: bytes = b"") -> None:
-        self.real.add(host)
-        with socket.create_connection((host, port), 20) as upstream:
-            upstream.sendall(first)
-            self.pipe(connection, upstream)
+    def secure(self, connection: socket.socket) -> None:
+        """Answer one request for the page with the certificate, over TLS."""
+        try:
+            with self.context.wrap_socket(connection, server_side=True) as tls:
+                self.http(tls, tls.recv(65536), CERT_HOST)
+        except OSError:
+            # The browser gave the connection up.
+            pass
 
     def socks(self, connection: socket.socket) -> None:
         connection.sendall(b"\x05\x00")
@@ -444,37 +491,26 @@ class Server(linux.Server):
             self.asked.add("(a SOCKS5 request without a name)")
             return
         host = request[5 : 5 + request[4]].decode()
-        port = struct.unpack_from("!H", request, 5 + request[4])[0]
         self.asked.add(host)
         connection.sendall(b"\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00")
-        if is_test_name(host):
-            self.http(connection, connection.recv(65536), host)
+        if host == CERT_HOST:
+            self.secure(connection)
         else:
-            self.forward(connection, host, port)
+            self.http(connection, connection.recv(65536), host)
 
     def http(self, connection: socket.socket, data: bytes, tunnel: str = "") -> None:
         words = data.split(b"\r\n")[0].decode(errors="replace").split(" ")
-        if not tunnel and len(words) == 3:
-            method, target = words[0], words[1]
-            if method == "CONNECT":
-                host, _, port = target.rpartition(":")
-                if not is_test_name(host):
-                    self.asked.add(host)
-                    connection.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                    self.forward(connection, host, int(port))
-                    return
-            elif target.startswith("http://"):
-                address, _, path = target[len("http://") :].partition("/")
-                host, _, port = address.partition(":")
-                if not is_test_name(host):
-                    self.asked.add(host)
-                    line = f"{method} /{path} {words[2]}".encode()
-                    self.forward(connection, host, int(port or 80), line + data[data.index(b"\r\n") :])
-                    return
+        if not tunnel and words[0] == "CONNECT" and words[1].rpartition(":")[0] == CERT_HOST:
+            self.asked.add(CERT_HOST)
+            connection.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            self.secure(connection)
+            return
         super().http(connection, data, tunnel)
 
     def answer(self, connection: socket.socket, method: str, host: str, path: str, headers: dict[str, str]) -> None:
-        if path == "/page":
+        if host == CERT_HOST:
+            kind, more, body = "text/html", "", CERT_PAGE.encode()
+        elif path == "/page":
             kind, more, body = "text/html", "", (linux.PAGE + MORE_OF_THE_PAGE).encode()
         elif host == DOWNLOAD_HOST:
             kind, body = "application/octet-stream", DOWNLOAD_BODY
@@ -494,6 +530,40 @@ def command(*words: str, check: bool = True) -> str:
     if check and done.returncode:
         raise RuntimeError(f"{' '.join(words)}: {done.returncode}: {(done.stdout + done.stderr)[-500:]!r}")
     return done.stdout.decode("utf-8", "replace")
+
+
+def certificate(folder: str) -> tuple[str, str, str]:
+    """Make an authority and a certificate of CERT_HOST signed by it. Returns the files of the authority, of the
+    certificate and of its key. The certificate names OCSP_HOST and CRL_HOST."""
+    openssl = shutil.which("openssl") or os.path.join(
+        os.environ.get("ProgramFiles", ""), "Git", "usr", "bin", "openssl.exe"
+    )
+    files = {name: os.path.join(folder, name) for name in ("ca.pem", "ca.key", "leaf.pem", "leaf.key", "csr", "ext")}
+    # Each run has an authority of its own, by name too: Windows keeps what it learnt about a chain.
+    subject = f"/CN=Preck proxy check {os.urandom(8).hex()}"
+    new = (openssl, "req", "-newkey", "rsa:2048", "-nodes")
+    command(*new, "-x509", "-days", "2", "-subj", subject, "-keyout", files["ca.key"], "-out", files["ca.pem"])
+    command(*new, "-subj", f"/CN={CERT_HOST}", "-keyout", files["leaf.key"], "-out", files["csr"])
+    with open(files["ext"], "w") as file:
+        file.write(
+            f"basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:{CERT_HOST}\n"
+            f"authorityInfoAccess=OCSP;URI:http://{OCSP_HOST}/\ncrlDistributionPoints=URI:http://{CRL_HOST}/ca.crl\n"
+        )
+    signer = ("-CA", files["ca.pem"], "-CAkey", files["ca.key"], "-set_serial", "2")
+    made = ("-in", files["csr"], "-out", files["leaf.pem"], "-extfile", files["ext"], "-days", "2")
+    command(openssl, "x509", "-req", *signer, *made)
+    return files["ca.pem"], files["leaf.pem"], files["leaf.key"]
+
+
+def read_services(listed: str) -> dict[int, str]:
+    """The services of each process that holds some, from `tasklist /SVC /FO CSV /NH`."""
+    return {
+        int(row[1]): row[2] for row in csv.reader(io.StringIO(listed)) if len(row) > 2 and row[2] not in ("", "N/A")
+    }
+
+
+def services() -> dict[int, str]:
+    return read_services(command("tasklist", "/SVC", "/FO", "CSV", "/NH"))
 
 
 def processes() -> dict[int, str]:
@@ -523,6 +593,7 @@ def stop_calls(trace: str) -> tuple[list[tuple[int, str]], int | None]:
 def recorded(folder: str, case: str, act) -> tuple[Record, dict[int, str]]:
     """Record all four ways while `act` runs. `act` adds the processes it sees to the dictionary it is given."""
     names = processes()
+    held = services()
     command("ipconfig", "/flushdns")
     # Certificate lists and answers that Windows keeps would hide that it fetches them.
     command("certutil", "-urlcache", "*", "delete", check=False)
@@ -550,6 +621,7 @@ def recorded(folder: str, case: str, act) -> tuple[Record, dict[int, str]]:
     with open(capture, "rb") as file:
         record.packets = read_capture(file.read())
     names.update(processes())
+    held.update(services())
     for connection in record.connections:
         names.setdefault(connection.pid, connection.program)
     record.program_pids = {pid for pid, name in names.items() if name == PROGRAM}
@@ -558,6 +630,7 @@ def recorded(folder: str, case: str, act) -> tuple[Record, dict[int, str]]:
     }
     record.program_calls = sum(pid in record.program_pids for pid, _ in calls)
     record.calls_lost = lost
+    record.programs, record.services = names, held
     return record, names
 
 
@@ -614,7 +687,13 @@ def described(record: Record, names: dict[int, str]) -> list[str]:
         }
     )
     lines = [f"  firewall: {p} protocol {n} {d} {a} port {port}" for p, n, d, a, port in connections]
-    lines += sorted({f"  DNS client: {names.get(q.pid, q.pid)} asked for {q.name}" for q in record.queries})
+    lines += sorted(
+        {
+            f"  DNS client: {names.get(q.pid, q.pid)}"
+            f"{f' (services: {record.services[q.pid]})' if q.pid in record.services else ''} asked for {q.name}"
+            for q in record.queries
+        }
+    )
     lines += sorted({f"  capture: DNS query for {p.name}" for p in record.packets if p.name})
     lines += sorted({f"  capture: connection opened to {p.address} port {p.port}" for p in record.packets if p.opens})
     udp = {(p.address, p.port) for p in record.packets if p.protocol == 17 and p.port != 53}
@@ -641,6 +720,14 @@ def measure(binary: str, results: str) -> int:
     runs: list[tuple[str, Record, dict[int, str]]] = []
     judged = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        authority, leaf, key = certificate(folder)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(leaf, key)
+        with open(authority) as file:
+            thumbprint = hashlib.sha1(ssl.PEM_cert_to_DER_cert(file.read())).hexdigest()
+        command("certutil", "-addstore", "-f", "Root", authority)
+        # Removed when the script ends; a run that is killed leaves a root whose key was deleted with the folder.
+        atexit.register(command, "certutil", "-delstore", "Root", thumbprint, check=False)
         record, names = recorded(folder, "idle", lambda names: time.sleep(45))
         say("== no browser")
         for line in described(record, names):
@@ -649,25 +736,32 @@ def measure(binary: str, results: str) -> int:
         for kind in ("control", "http", "socks5"):
             for page in ("page", "https", "start", "file"):
                 case = f"{kind}-{page}"
-                server = Server()
+                server = Server(context)
                 proxy = ("127.0.0.1", server.port)
                 values = '"network.proxy": "none"'
                 if kind != "control":
                     server_url = f"{kind}://127.0.0.1:{server.port}"
                     values = f'"network.proxy": "manual", "network.proxy_server": "{server_url}"'
                 env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy") and k != "HOST_FILE"}
-                address = {"page": "http://page.invalid/page", "https": REAL_PAGE, "start": "", "file": FILE_ADDRESS}[
-                    page
-                ]
+                https = f"https://{CERT_HOST}/"
+                address = {"page": "http://page.invalid/page", "https": https, "start": "", "file": FILE_ADDRESS}[page]
                 if kind == "control" and page == "page":
                     host_file = os.path.join(folder, "hosts")
                     with open(host_file, "w") as file:
                         file.write("127.0.0.1 page.invalid\n")
                     env["HOST_FILE"] = host_file
                     address = f"http://page.invalid:{server.port}/page"
+                if kind == "control" and page == "https":
+                    host_file = os.path.join(folder, "hosts-https")
+                    with open(host_file, "w") as file:
+                        file.write(f"127.0.0.1 {CERT_HOST}\n{ELSEWHERE_ADDRESS} {ELSEWHERE_HOST}\n")
+                    env["HOST_FILE"] = host_file
+                    address = f"https://{CERT_HOST}:{server.port}/"
                 act, after = browser(binary, folder, case, values, address, server, env)
                 record, names = recorded(folder, case, act)
                 problems = after()
+                if page == "https" and (CERT_HOST, "/") not in server.requests:
+                    problems.append("the page with the certificate was not asked for")
                 server.close()
                 runs.append((case, record, names))
                 with open(os.path.join(folder, f"{case}.out"), errors="replace") as output:
@@ -678,19 +772,24 @@ def measure(binary: str, results: str) -> int:
                 say(f"  the proxy was asked for: {', '.join(sorted(server.asked)) or 'nothing'}")
                 for line in described(record, names):
                     say(line)
-    pages = hosts | {REAL_HOST, FILE_HOST}
+    pages = hosts | {*CERT_HOSTS, FILE_HOST}
     runner = of_the_runner(runs, pages)
     for kind, page, record, proxy, server, problems, ending in judged:
         case = f"{kind}-{page}"
         explained = runner | of_windows(record, pages)
         if kind == "control":
             problems += control_failures(record, page)
+            if page == "https":
+                findings = leaks(record, proxy, pages, explained)
+                if not shows_the_check(findings):
+                    problems.append("judged as a run with a proxy, the lookup for the certificate is not found")
+                say(f"{case}, judged as a run with a proxy, which it must fail:")
+                for finding in findings:
+                    say(f"  ? {finding}")
         else:
-            problems += leaks(record, proxy, hosts, explained)
+            problems += leaks(record, proxy, hosts | set(CERT_HOSTS), explained)
             if page == "page":
                 problems += proxy_failures(server.asked)
-            if page == "https" and REAL_HOST not in server.real:
-                problems.append(f"the proxy was not asked for {REAL_HOST}")
         say(f"{case}: {'FAILED' if problems else 'ok'}")
         for problem in problems:
             say(f"  ! {problem}")
@@ -807,6 +906,8 @@ def self_test() -> int:
     def looking_up(name: str) -> bool:
         return search_passes(packets=[Packet(17, "192.0.2.53", 53, name, False)])
 
+    service_asks = with_(queries=[Query(5, "ocsp.example")], programs=seen, services={5: "CryptSvc"})
+    listed = '"svchost.exe","5","CryptSvc,Dnscache"\r\n"other.exe","7","N/A"\r\n'
     agents = [*opened, Packet(17, "192.0.2.53", 53, "agent.example", False)]
     checks = [
         ("the firewall's events are read", connections[0] == Connection(10, PROGRAM, True, 6, "192.0.2.7", 443)),
@@ -851,8 +952,37 @@ def self_test() -> int:
             "a lookup of the page's name by any process",
             len(leaks(with_(queries=[Query(7, "a.onion")]), proxy, set(), {})) == 1,
         ),
-        ("the real host looked up by another", len(leaks(with_(queries=[Query(7, REAL_HOST)]), proxy, set(), {})) == 1),
-        ("the proxy may look the real host up", leaks(with_(queries=[Query(1, REAL_HOST)]), proxy, set(), {}) == []),
+        (
+            "a lookup by a service names it, and says that its caller is unknown",
+            leaks(service_asks, proxy, {"ocsp.example"}, {})
+            == [
+                "ocsp.example was looked up by another process than the proxy: asked by svchost.exe (services: "
+                "CryptSvc); which program had it look the name up cannot be known"
+            ],
+        ),
+        (
+            "one by another program names that program",
+            leaks(with_(queries=[Query(7, "ocsp.example")], programs=seen), proxy, {"ocsp.example"}, {})
+            == ["ocsp.example was looked up by another process than the proxy: asked by other.exe"],
+        ),
+        (
+            "a name of the page names who asked too",
+            leaks(with_(queries=[Query(5, OCSP_HOST)], programs=seen), proxy, set(CERT_HOSTS), {})
+            == [
+                f"a name of the page was looked up: {OCSP_HOST}: asked by svchost.exe; which program had it look "
+                "the name up cannot be known"
+            ],
+        ),
+        ("the services are read", read_services(listed) == {5: "CryptSvc,Dnscache"}),
+        (
+            "a run that asks past the proxy is red",
+            shows_the_check(leaks(with_(queries=[Query(10, OCSP_HOST)]), proxy, set(CERT_HOSTS), {})),
+        ),
+        ("one that does not is not", not shows_the_check(leaks(clean, proxy, set(CERT_HOSTS), {}))),
+        (
+            "a lookup by a service is not the program's",
+            not shows_the_check(leaks(with_(queries=[Query(5, OCSP_HOST)]), proxy, set(CERT_HOSTS), {})),
+        ),
         (
             "a program that connects elsewhere on this computer only",
             len(leaks(with_(connections=[Connection(10, PROGRAM, True, 6, "127.0.0.1", 9)]), proxy, set(), {})) == 1,
@@ -875,7 +1005,7 @@ def self_test() -> int:
         (
             "a control of the real page",
             control_failures(
-                with_(connections=[direct], queries=[Query(10, REAL_HOST)], packets=opened, searchers={PROGRAM}),
+                with_(connections=[direct], queries=[Query(10, OCSP_HOST)], packets=opened, searchers={PROGRAM}),
                 "https",
             )
             == [],
