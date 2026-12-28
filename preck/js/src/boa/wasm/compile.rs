@@ -25,6 +25,7 @@ use std::time::Duration;
 use boa_engine::error::RuntimeLimitError;
 use boa_engine::{JsError, JsNativeError};
 
+use super::limits::met;
 use super::{MODULE_BYTES, Module, build, throw_compile_error};
 use crate::boa::context::JSContext;
 use crate::boa::dom::ContextAccess;
@@ -208,6 +209,7 @@ pub fn compile_off_thread(
 pub fn throw_refusal(cx: &mut JSContext, refusal: Refusal) {
     match refusal {
         Refusal::Limit(message) => {
+            met(message);
             cx.set_pending(JsNativeError::range().with_message(message).into());
         },
         Refusal::Invalid(message) => throw_compile_error(cx, &message),

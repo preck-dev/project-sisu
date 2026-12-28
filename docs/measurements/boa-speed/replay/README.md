@@ -1,0 +1,51 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
+# A visit repeated without a network
+
+The tools and figures of [boa-speed-against-v8.md](../../../design/boa-speed-against-v8.md) (issue [#2161](https://github.com/preck-dev/project-sisu/issues/2161)). Linux, x86-64, root for the kernel's perf events, nothing to install.
+
+**A recording holds other people's scripts, and so does the output of some tools. Keep both outside the repository.** Sites are named by their position in [the list](../../compatibility-target-sites.csv).
+
+| File | What it does |
+| --- | --- |
+| `replay_proxy.py` | Records the answers of a visit, and gives them again without a network |
+| `counted_visit.py` | One visit through it: instructions, cycles, indirect jumps and time of each thread; with `PROFILE=time` samples too |
+| `v8_sampler.py` | The samples for Chromium. Those for servoshell are taken by [`../pages/sampler.py`](../pages/sampler.py) |
+| `by_kind.py` | The samples by kind of work, for both engines |
+| `by_opcode.py` | What each opcode of Boa costs with everything it calls |
+| `count-opcodes.patch` | For the fork at `b66d35d5`, only to measure: counts opcodes and the calls of each function and prints them (`OPCOUNT`, `CALLED`, `CALL`). Its `plain_run` runs one script file |
+| `v8_calls.py` | How often each function runs in V8 on a replayed visit |
+| `same_work.py` | Whether both engines called the same functions equally often |
+| `small_functions.py`, `forms.py` | How many calls are of functions of one operator; how many make an array that never leaves them |
+| `loops.py` | The small loops of section 4 |
+
+| Figures | |
+| --- | --- |
+| `replays.tsv` | Every counted run. `series` are runs made in turns. `base` and `all` are the fork at `b66d35d5` without and with all topics (its branch `probe/all-2161`, for measuring only); `before-arrays`, `small-arrays` and `small-arrays-and-storage` are the builds of issue 2133, `before-texts` and `texts-and-outer` those of issue 2099, `before-constant-texts` and `constant-texts` those of issue 2167. The page of position 26 works by the clock, so its runs are of two kinds |
+| `by-kind.tsv` | The table of section 3, each profile by itself |
+| `opcodes.tsv` | How often each opcode of Boa ran, one run for each position |
+| `loops.tsv` | The small loops: for one round, `nothing` taken off, median of five runs. `arrays` is the build with all topics |
+
+## Again
+
+```sh
+cd docs/measurements/boa-speed/replay
+export REPLAY_NAME='...'   # only if the page gives a frame a random name: see replay_proxy.py
+python3 counted_visit.py record RECORDING https://SITE/ first.json .../servoshell
+python3 counted_visit.py replay RECORDING https://SITE/ boa-1.json .../servoshell
+python3 counted_visit.py replay RECORDING https://SITE/ sm-1.json .../servoshell-with-spidermonkey --pref=js_disable_jit=true
+python3 counted_visit.py replay RECORDING https://SITE/ v8-1.json /usr/bin/chromium --js-flags=--jitless
+PROFILE=time python3 counted_visit.py replay RECORDING https://SITE/ p.json /usr/bin/chromium \
+    "--js-flags=--jitless --perf-basic-prof --perf-basic-prof-path=MAPS"
+python3 by_kind.py v8 p.json CHROMIUM_SYMBOLS MAPS
+python3 loops.py loops.tsv .../counting-plain_run base=.../plain_run v8=/usr/local/bin/node,--jitless,--no-warnings
+```
+
+- **After the first replay look at `missing.txt` in the recording:** what the page asked for and was not recorded. A page that stops early looks fast, so compare the time and the pages it asked for (`served.txt`) with the visit that was recorded.
+- `CHROMIUM_SYMBOLS` is `nm -n --defined-only FILE | c++filt` of the debugging symbols that Debian has for exactly that Chromium (`chromium-dbgsym`; unpack it, do not install it).
+- `by_kind.py` follows the machine code of the interpreter's loop from each opcode. To go by the nearest start of an opcode is wrong: the compiler puts the rarer half of an opcode far away, and `SetAccumulator` then seemed to take 5.8 % of the time, where it takes 0.6 %.
+- `plain_run` is an example of `boa_engine` and is built with the features of the browser (`annex-b,float16,intl_bundled,xsum`, not `trace`), `lto=fat` and one codegen unit.

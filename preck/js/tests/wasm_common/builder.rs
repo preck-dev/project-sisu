@@ -35,6 +35,8 @@ pub struct Builder {
     /// The type of each tag that the module defines, and how many it imports.
     tags: Vec<usize>,
     imported_tags: usize,
+    /// How many of the imports are tables, memories and globals.
+    imported_others: usize,
     exports: Vec<Vec<u8>>,
     table: Option<u32>,
     memory: Option<u32>,
@@ -100,6 +102,25 @@ impl Builder {
         self
     }
 
+    /// Imports `env.name` as `descriptor` says, which begins with the kind: a table (1), a
+    /// memory (2) or a global (3).
+    pub fn import_item(mut self, item: &str, descriptor: &[u8]) -> Self {
+        let mut import = name("env");
+        import.extend(name(item));
+        import.extend_from_slice(descriptor);
+        self.imports.push(import);
+        self.imported_others += 1;
+        self
+    }
+
+    /// Exports the table (1), memory (2), global (3) or tag (4) `index` as `export`.
+    pub fn export_item(mut self, export: &str, kind: u8, index: u8) -> Self {
+        let mut entry = name(export);
+        entry.extend([kind, index]);
+        self.exports.push(entry);
+        self
+    }
+
     /// Imports the tag `env.name` with `params`. Before the module's own tags.
     pub fn import_tag(mut self, tag: &str, params: &[u8]) -> Self {
         let ty = self.signature(params, &[]);
@@ -141,7 +162,8 @@ impl Builder {
         body: &[u8],
     ) -> Self {
         let ty = self.signature(params, results);
-        let index = self.imports.len() - self.imported_tags + self.functions.len();
+        let functions = self.imports.len() - self.imported_tags - self.imported_others;
+        let index = functions + self.functions.len();
         self.functions.push((ty, locals, body.to_vec()));
         let mut entry = name(export);
         entry.push(0x00);

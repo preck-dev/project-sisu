@@ -257,6 +257,11 @@ pub unsafe fn choose(software: bool) {
         // SAFETY: the caller says that no other thread is running.
         unsafe { std::env::set_var(name, value) };
     }
+    // With a real card on Windows, showing a picture that waits for the screen took two to
+    // three of its pictures (issue #2152): no wait there, and the pictures are counted here.
+    if cfg!(windows) {
+        iced_wgpu::without_waiting(crate::pace::take_picture);
+    }
 }
 
 #[cfg(all(feature = "window", not(windows)))]

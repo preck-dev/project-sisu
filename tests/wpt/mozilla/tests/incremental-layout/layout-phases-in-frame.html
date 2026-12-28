@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<iframe srcdoc="<div id='text'>Example</div>"></iframe>
+<script>
+    setup({explicit_done:true});
+    window.onload = () => {
+        const frame = document.querySelector("iframe").contentWindow;
+        const phases = () => frame.ServoTestUtils.forceLayout().phases;
+
+        // `Paint` may have refused or left out the last list of a page in a frame, and layout
+        // is not told.
+        test(() => {
+            phases();
+            frame.document.getElementById("text").style.setProperty("--unused", "1");
+            assert_true(phases().includes("BuiltDisplayList"));
+        }, "A page in a frame sends a list that shows what the last one did");
+
+        done();
+    }
+</script>

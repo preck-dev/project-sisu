@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use layout_api::{
     DangerousStyleElement, DangerousStyleNode, LayoutDamage, LayoutElement, LayoutNode,
@@ -12,6 +13,7 @@ use style::context::{SharedStyleContext, StyleContext};
 use style::dom::{NodeInfo, TElement, TNode};
 use style::selector_parser::RestyleDamage;
 use style::traversal::{DomTraversal, recalc_style_at};
+use style::values::computed::ContainerType;
 
 use crate::BoxTree;
 use crate::context::LayoutContext;
@@ -59,6 +61,14 @@ where
             element_data.damage = RestyleDamage::reconstruct();
         }
 
+        if element_data.styles.get_primary().is_none() &&
+            let Some(style_data) = layout_element.style_data()
+        {
+            style_data
+                .first_styled_reflow
+                .store(self.context.reflow_number, Ordering::Relaxed);
+        }
+
         recalc_style_at(
             self,
             context,
@@ -66,6 +76,17 @@ where
             &mut element_data,
             note_child,
         );
+
+        if element_data.styles.get_primary().is_some_and(|style| {
+            style
+                .get_box()
+                .container_type
+                .intersects(ContainerType::INLINE_SIZE)
+        }) {
+            self.context
+                .met_size_container
+                .store(true, Ordering::Relaxed);
+        }
     }
 
     #[inline]

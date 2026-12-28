@@ -1,0 +1,66 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The fuzz targets of `js::wasm` (docs/design/boa-swap/fuzzing.md). Run them with run.sh, which
+# takes the versions of the browser's Cargo.lock: this workspace keeps no lock file.
+
+[package]
+name = "preck-js-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# A workspace of its own: the browser's does not build with a sanitizer.
+[workspace]
+
+[workspace.dependencies]
+js = { package = "preck-js", path = "..", default-features = false }
+preck-wasm-compiler = { path = "../../wasm-compiler", default-features = false }
+
+[workspace.lints]
+
+[lints]
+workspace = true
+
+[dependencies]
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "b66d35d51b606a568a323cbd2ecfeab3c8282906", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "b66d35d51b606a568a323cbd2ecfeab3c8282906" }
+js = { workspace = true, features = ["boa", "intl", "libz-rs"] }
+libfuzzer-sys = "0.4"
+preck-wasm-compiler = { workspace = true, features = ["in-this-process"] }
+wasmparser = "=0.254.2"
+wasmtime = { version = "=48.0.12", default-features = false, features = ["gc", "gc-drc", "pulley", "runtime", "std"] }
+
+[[bin]]
+name = "bridge"
+path = "fuzz_targets/bridge.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "module"
+path = "fuzz_targets/module.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1
+debug-assertions = true
+overflow-checks = true
+
+# The compiler's own assertions take much of the time of a run under the sanitizer, and Wasmtime
+# fuzzes its compiler itself.
+[profile.release.package.cranelift-codegen]
+debug-assertions = false
+
+[profile.release.package.regalloc2]
+debug-assertions = false

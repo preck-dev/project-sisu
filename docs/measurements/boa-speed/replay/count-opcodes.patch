@@ -1,0 +1,192 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# For measuring only, on the fork's commit b66d35d5: counts opcodes and calls, and prints them (README.md).
+
+diff -ruN a/core/engine/examples/plain_run.rs b/core/engine/examples/plain_run.rs
+--- a/core/engine/examples/plain_run.rs
++++ b/core/engine/examples/plain_run.rs
+@@ -0,0 +1,34 @@
++//! Runs one script with `console.log`, with the features that the browser has. `boa` has the feature `trace`, and
++//! with it the loop that the browser runs (`Context::run_simple`) is left out. Not for merging.
++use boa_engine::{Context, JsValue, NativeFunction, Source, js_string};
++
++fn main() {
++    let path = std::env::args().nth(1).expect("a file");
++    let text = std::fs::read(path).expect("readable");
++    let mut context = Context::default();
++    context
++        .register_global_builtin_callable(
++            js_string!("print"),
++            1,
++            NativeFunction::from_fn_ptr(|_, args, context| {
++                let mut line = Vec::new();
++                for arg in args {
++                    line.push(arg.to_string(context)?.to_std_string_escaped());
++                }
++                println!("{}", line.join(" "));
++                Ok(JsValue::undefined())
++            }),
++        )
++        .expect("new name");
++    context
++        .eval(Source::from_bytes("var console = { log: print };"))
++        .expect("runs");
++    let done = context
++        .eval(Source::from_bytes(&text))
++        .and_then(|_| context.run_jobs());
++    boa_engine::last_opcode_counts();
++    if let Err(error) = done {
++        println!("ERROR {error}");
++        std::process::exit(1);
++    }
++}
+diff -ruN a/core/engine/src/lib.rs b/core/engine/src/lib.rs
+--- a/core/engine/src/lib.rs
++++ b/core/engine/src/lib.rs
+@@ -531,3 +531,8 @@
+         }
+     }
+ }
++
++/// Measurement only.
++pub fn last_opcode_counts() {
++    vm::opcode::simple::opcode_count::last();
++}
+diff -ruN a/core/engine/src/vm/mod.rs b/core/engine/src/vm/mod.rs
+--- a/core/engine/src/vm/mod.rs
++++ b/core/engine/src/vm/mod.rs
+@@ -736,6 +736,7 @@
+             frame.active_runnable.clone_from(&current.active_runnable);
+         }
+
++        opcode::simple::opcode_count::entered(&frame.code_block);
+         self.frames.push(frame);
+     }
+
+@@ -1165,7 +1166,12 @@
+                 opcode,
+             ) {
+                 ControlFlow::Continue(()) => {}
+-                ControlFlow::Break(()) => return self.take_completion(),
++                ControlFlow::Break(()) => {
++                    if self.vm.frames.len() <= 2 {
++                        opcode::simple::opcode_count::rest();
++                    }
++                    return self.take_completion();
++                }
+             }
+         }
+
+diff -ruN a/core/engine/src/vm/opcode/mod.rs b/core/engine/src/vm/opcode/mod.rs
+--- a/core/engine/src/vm/opcode/mod.rs
++++ b/core/engine/src/vm/opcode/mod.rs
+@@ -44,7 +44,7 @@
+ mod rest_parameter;
+ mod set;
+ #[cfg(not(any(feature = "trace", feature = "fuzz")))]
+-mod simple;
++pub(crate) mod simple;
+ mod switch;
+ mod templates;
+ mod to;
+diff -ruN a/core/engine/src/vm/opcode/simple.rs b/core/engine/src/vm/opcode/simple.rs
+--- a/core/engine/src/vm/opcode/simple.rs
++++ b/core/engine/src/vm/opcode/simple.rs
+@@ -130,6 +130,7 @@
+
+         loop {
+             let opcode = Opcode::decode(*code.get(pc)?);
++            opcode_count::note(opcode as u8);
+             match opcode {
+                 Opcode::Move => {
+                     let ([dst, src], next) = read::<[u32; 2]>(code, pc + 1);
+@@ -310,3 +311,85 @@
+         }
+     }
+ }
++
++/// MEASUREMENT ONLY. Counts the opcodes of this thread and prints the counts every 32 million.
++pub(crate) mod opcode_count {
++    use std::cell::UnsafeCell;
++    use std::fmt::Write;
++    thread_local! {
++        static COUNTS: UnsafeCell<([u64; 256], u64)> = const { UnsafeCell::new(([0; 256], 0)) };
++    }
++    #[inline(always)]
++    pub(crate) fn note(opcode: u8) {
++        COUNTS.with(|c| {
++            // SAFETY: only this thread, and nothing below keeps a reference.
++            let c = unsafe { &mut *c.get() };
++            c.0[opcode as usize] += 1;
++            c.1 += 1;
++            if c.1 & 0x1ff_ffff == 0 {
++                show(&c.0, c.1);
++            }
++        });
++    }
++    type Called = rustc_hash::FxHashMap<usize, (u64, String)>;
++    thread_local! {
++        static CALLED: std::cell::RefCell<Called> = std::cell::RefCell::default();
++        static SHOWN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
++    }
++    /// A frame of this code was pushed. The code is kept alive, so that its address stays its own.
++    pub(crate) fn entered(code: &boa_gc::Gc<crate::vm::CodeBlock>) {
++        CALLED.with_borrow_mut(|c| {
++            c.entry(std::ptr::from_ref::<crate::vm::CodeBlock>(code).addr())
++                .or_insert_with(|| {
++                    std::mem::forget(code.clone());
++                    let info = code.source_info();
++                    let text = info.text_spanned().to_code_points().unwrap_or_default();
++                    let start: String = String::from_utf16_lossy(&text[..text.len().min(60)])
++                        .replace(char::is_whitespace, " ");
++                    let name = info.function_name().to_std_string_escaped();
++                    (0, format!("{}|{}|{}|{start}", name, info.map().path(), text.len()))
++                })
++                .0 += 1;
++        });
++    }
++    /// The outermost run ends.
++    pub(crate) fn rest() {
++        let all = COUNTS.with(|c| unsafe { &*c.get() }.1);
++        if all - SHOWN.get() < 2_000_000 {
++            return;
++        }
++        last();
++        if all / 100_000_000 == SHOWN.get() / 100_000_000 {
++            SHOWN.set(all);
++            return;
++        }
++        SHOWN.set(all);
++        CALLED.with_borrow(|c| {
++            let mut rows: Vec<_> = c.values().collect();
++            rows.sort_by_key(|r| std::cmp::Reverse(r.0));
++            let sum: u64 = rows.iter().map(|r| r.0).sum();
++            let id = std::thread::current().id();
++            let mut text = format!("CALLED {id:?} all={sum} functions={}\n", rows.len());
++            for (n, name) in rows.iter().take(1500) {
++                let _ = writeln!(text, "CALL {id:?} {n} {name}");
++            }
++            eprint!("{text}");
++        });
++    }
++    #[cold]
++    #[inline(never)]
++    fn show(counts: &[u64; 256], all: u64) {
++        let mut line = String::new();
++        for (i, n) in counts.iter().enumerate().filter(|(_, n)| **n > 0) {
++            let _ = write!(line, " {:?}={n}", super::Opcode::decode(i as u8));
++        }
++        eprintln!("OPCOUNT {:?} all={all}{line}", std::thread::current().id());
++    }
++    /// The last counts of this thread.
++    pub(crate) fn last() {
++        COUNTS.with(|c| {
++            let c = unsafe { &*c.get() };
++            show(&c.0, c.1);
++        });
++    }
++}

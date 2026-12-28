@@ -71,7 +71,7 @@ Counted over the 32 sites that are held up (in part, nothing, crash or no pictur
 - **C and D** are crashes that SpiderMonkey's build did not have in any visit. Both are in the engine's bookkeeping of scripts that have arrived. 8, 28 and 33 crashed in all three visits, 49 in two. What leads to them was not looked into. [#1816](https://github.com/preck-dev/project-sisu/issues/1816) is about how a panicking script thread ends, not about these two.
 - **E** is all that the console says on 14, which stays blank.
 - Once each and not looked into: `class constructor cannot be invoked without 'new'` (2), `Maximum call stack size exceeded` (18), `invalid scope analysis: duplicate lexical declaration` (28), `cyclic object value` (30), `requestIdleCallback is not defined` (50). They are listed in [#1867](https://github.com/preck-dev/project-sisu/issues/1867) too.
-- **WebAssembly:** no console message of the 50 front pages names it. That does not show that none of them needs it.
+- **WebAssembly:** no console message of the 50 front pages names it. That does not show that none of them needs it. Since issue 2120, `visit.py` also lists every limit of `WebAssembly` that a visit met on Boa ([milestone 8](../design/boa-swap/milestone-8.md), section 7); no run has been made with that yet. `WebAssembly` was off on Boa in the runs of this page and is on by default since issue 1953, so the run of the target sites (issue 2106) can meet a limit.
 - `indexedDB is not defined` appears in both builds and is no difference between them.
 
 ## 4. The 50 sites

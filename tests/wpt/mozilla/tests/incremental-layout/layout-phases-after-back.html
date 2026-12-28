@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script>
+    // What a page sends while it is being left may be dropped, and layout is not told.
+    for (const [query, name] of [["", "A page"], ["?empty", "A page that draws nothing"]]) {
+        promise_test(async t => {
+            const message = new Promise(resolve => window.onmessage = resolve);
+            const page = window.open("resources/left-and-shown-again.html" + query);
+            t.add_cleanup(() => page.close());
+            assert_true((await message).data);
+        }, name + " that is shown again by Back sends a list that shows what the last one did");
+    }
+</script>

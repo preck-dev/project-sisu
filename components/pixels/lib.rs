@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+mod conic;
 mod cur_decoder;
 mod decoder_panic;
 mod default_image_codec;
@@ -16,6 +17,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub use conic::{CONIC_GRADIENT_IMAGE_SIZE, ConicGradient};
 use euclid::default::{Point2D, Rect, Size2D};
 use image::imageops::{self, FilterType};
 use image::{ImageBuffer, Luma, Rgba};

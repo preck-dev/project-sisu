@@ -155,7 +155,7 @@ Site 35 is another matter. It says "unsupported client" to a string without the 
 | `flex-direction: row-reverse` with `justify-content: flex-end` packs the row at the wrong side. Small; it can go along with proposal 2 | 28 | `flex-reverse.html` |
 | An SVG with a `viewBox` is stretched to its box in place of keeping its shape | 37 | `svg-aspect-ratio.html` |
 | CSS columns are not built. The setting `layout_css_columns_enabled` exists and changes nothing | 7 | `switched-off.html` |
-| Container queries are not built either: with the setting on, the test page stays wrong, and one function they need is a `todo!()`. **Do not switch them on** | none seen | `switched-off.html` |
+| Container queries were not built either on that day. Since [#2176](https://github.com/preck-dev/project-sisu/issues/2176) they are built for the inline size and switched on; `container-type: size` is still missing ([`container-queries.md`](../design/container-queries.md)) | none seen | `switched-off.html` |
 | `background-clip: text` is not there: a coloured block stands behind the words | 4, outside the 40 | `background-clip-text.html` |
 | Arial and Helvetica are not replaced as the system says, so a much wider font (or, on 5, one with serifs) is taken. Linux only, where these fonts are not installed | 5, 6, 9, 11, 13, 19, 30, 42 | none |
 | Other abilities that scripts asked for in vain: `indexedDB` (22, 30, 38, 40, 44), `document.fonts.load` (37), `checkVisibility` (28, 38), `getVideoPlaybackQuality` (40), `caches` (30) | as named | `switched-off.html` for the first |

@@ -1561,6 +1561,9 @@ impl ScriptThread {
             document.is_fully_active() &&
                 !document.window().throttled() &&
                 (document.animation_manager().running_animation_count() != 0 ||
+                    // A cancelled animation runs no more, but its event still waits, and
+                    // a display list that says nothing new brings no frame to send it.
+                    document.animation_manager().has_pending_events() ||
                     document.animation_manager().script_animations_present() ||
                     document.has_active_request_animation_frame_callbacks())
         });

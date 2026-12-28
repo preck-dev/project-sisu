@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use embedder_traits::UntrustedNodeAddress;
 use euclid::Size2D;
@@ -63,6 +64,13 @@ pub(crate) struct LayoutContext<'a> {
 
     /// The device dimensions on which this layout is running, in device pixels.
     pub device_size: Size2D<f32, DevicePixel>,
+
+    /// Set by the style traversal when it styles a query container for the inline size.
+    pub met_size_container: AtomicBool,
+
+    /// The number of this reflow. A reflow that only goes on with the query containers of
+    /// the one before keeps its number.
+    pub reflow_number: u32,
 }
 
 impl LayoutContext<'_> {

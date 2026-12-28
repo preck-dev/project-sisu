@@ -8,7 +8,9 @@
 # browser window for Windows is made from the release's tag, zipped with the licence
 # texts and SOURCE.txt, started once from the unzipped copy, and attached to the
 # release together with a SHA-256 file. It can also be run by hand for a tag whose
-# release exists. See docs/checks.md, "Releases".
+# release exists. A run by hand with `trial` builds the commit it is started from in the
+# same way, without a tag or a release, and attaches nothing (issue #2162).
+# See docs/checks.md, "Releases".
 
 name: Release build
 
@@ -18,9 +20,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The tag of an existing release to build and attach the files to, for example v0.2.0"
-        required: true
+        description: "The tag of an existing release to build and attach the files to, for example v0.2.0. Empty for a trial"
+        required: false
         type: string
+      trial:
+        description: "Try the build on the commit of the branch, as a release of its version: no tag, nothing attached"
+        type: boolean
+        default: false
       plain:
         description: "Build once, without a recorded profile: about an hour sooner, and the program is slower"
         type: boolean
@@ -36,7 +42,7 @@ permissions:
 # One build of a tag at a time. A second one (a re-run, say) waits for the first and then
 # replaces its files, so that the zip and its checksum always belong together.
 concurrency:
-  group: release-build-${{ github.event.release.tag_name || inputs.tag }}
+  group: release-build-${{ github.event.release.tag_name || inputs.tag || github.ref }}
   cancel-in-progress: false
 
 # Cargo tries a download that breaks off this often again (docs/checks.md, "Downloads that break off").
@@ -47,7 +53,8 @@ jobs:
   windows:
     name: Windows zip of the browser window
     runs-on: windows-2022
-    # The window is built twice (issue #561).
+    # The window is built twice (issue #561). On Boa the job took 186 minutes in a trial
+    # (issue #2162; docs/checks.md, "Releases").
     timeout-minutes: 240
     env:
       # Each download is checked against a SHA-256 sum before it is unpacked (the same
@@ -72,14 +79,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_GIVEN: ${{ github.event.release.tag_name || inputs.tag }}
+          TRIAL: ${{ inputs.trial }}
         run: |
           $ErrorActionPreference = 'Stop'
+          # A trial has no tag and no release: it builds the commit it was started from. Its tag
+          # is made up from the version of the program, after the checkout.
+          if ($env:TRIAL -eq 'true') {
+            if ($env:TAG_GIVEN) { throw "A trial takes no tag: leave the tag empty, or do not ask for a trial." }
+            "REF=$env:GITHUB_SHA" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+            exit 0
+          }
           if ($env:TAG_GIVEN -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') {
             throw "The tag '$env:TAG_GIVEN' is not of the form v1.2.3 (or v1.2.3-rc.1)."
           }
           $version = $env:TAG_GIVEN.Substring(1)
           gh release view $env:TAG_GIVEN --repo $env:GITHUB_REPOSITORY --json tagName,isDraft,isPrerelease
           if ($LASTEXITCODE -ne 0) { throw "The repository has no release for the tag '$env:TAG_GIVEN'. Publish the release first." }
+          "REF=refs/tags/$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           "TAG=$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           "VERSION=$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           "ASSET=shell-$version-windows-x64" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
@@ -87,8 +103,19 @@ jobs:
       - name: Check out the code at the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ env.REF }}
           persist-credentials: false
+
+      - name: Name a trial after the version of the program
+        if: ${{ inputs.trial }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $line = Select-String -Path preck\shell\Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+          if (-not $line) { throw 'preck\shell\Cargo.toml has no version' }
+          $version = $line.Matches[0].Groups[1].Value
+          "TAG=v$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "VERSION=$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "ASSET=shell-$version-windows-x64" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       # A tag from before the browser window and this script cannot be built by this
       # workflow, and should say so at once. Nor can a tag from before the window's
@@ -118,6 +145,7 @@ jobs:
           sparse-checkout: |
             etc/ci/check_release_version.py
             etc/ci/check_legal_texts.py
+            etc/ci/release_engine.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -125,6 +153,16 @@ jobs:
         run: |
           python release-tools\etc\ci\check_release_version.py $env:TAG preck\shell\Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw "The tag $env:TAG does not name the version of the program" }
+
+      # The engine of the tag is what the window's default features name. A release on Boa also
+      # builds and packs the compiler of WebAssembly (issue #2119). Asked here and nowhere else;
+      # the script stops if the list names no engine or both (issue #2162).
+      - name: Find out the engine of the tag (etc\ci\release_engine.py)
+        run: |
+          $engine = python release-tools\etc\ci\release_engine.py preck\shell\Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "The engine of the tag $env:TAG could not be found out" }
+          "The engine: $engine"
+          "BOA=$("$($engine -eq 'boa')".ToLowerInvariant())" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       # No release is made while a text of the first-run screen is still to be written (rule
       # FN9 of docs/design/first-run.md, issue #553).
@@ -188,6 +226,14 @@ jobs:
 
           Invoke-WithRetry 'mach fetch' { .\mach fetch }
 
+      # A release on Boa has other licence pages than the checked-in ones: the window's is written
+      # over the checked-in one, and the compiler of WebAssembly has one of its own.
+      - name: Write the licence pages of a release on Boa
+        if: env.BOA == 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\etc\ci\write-boa-licence-pages.ps1 -CompilerPage "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html" -Ref $env:TAG
+
       # The licence page is compiled into the program, so the tag goes into it before the build
       # (issue #190; docs/releasing.md, step 2). The pages that are checked in say "named in the
       # release that holds this build"; this puts the tag there. It needs no cargo-about: the
@@ -224,15 +270,17 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force target\release | Out-Null
           New-Item -ItemType File -Force target\release\servoshell.exe | Out-Null
+          # On Boa `mach` must be told the feature, or it does not build the compiler.
+          $engine = @(if ($env:BOA -eq 'true') { '--no-default-features', '--features', 'window,boa' })
           if ($env:PLAIN -eq 'true' -or -not (Test-Path etc\pgo\build.py)) {
             'One build, without a recorded profile'
-            .\mach build --release --media-stack dummy --locked -p preck-shell
+            .\mach build --release --media-stack dummy --locked -p preck-shell @engine
             if ($LASTEXITCODE -ne 0) { throw 'mach build --release -p preck-shell failed' }
           } else {
             $work = Join-Path $env:RUNNER_TEMP 'profile-build'
             $out = Join-Path $env:RUNNER_TEMP 'release-files'
             python etc\pgo\build.py --work $work --program target\release\preck-shell.exe --as preck-shell '--' `
-              .\mach build --release --media-stack dummy --locked -p preck-shell
+              .\mach build --release --media-stack dummy --locked -p preck-shell @engine
             if ($LASTEXITCODE -ne 0) { throw 'the build with a recorded profile failed' }
             New-Item -ItemType Directory -Force $out | Out-Null
             Copy-Item "$work\merged.profdata" "$out\$env:ASSET.profdata"
@@ -258,10 +306,19 @@ jobs:
 
           # The same script as the Windows check's download uses: the program, the DLLs, the
           # resources, LICENSE, SOURCE.txt and the licences, and the check that none is missing.
+          $boa = @{}
+          $compiler = ''
+          $pages = ''
+          if ($env:BOA -eq 'true') {
+            $boa.BoaCompilerPage = "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html"
+            $compiler = "`npreck-wasm-compiler.exe`n                   compiles WebAssembly for the window, which starts it itself"
+            $pages = "`nLICENCES-preck-wasm-compiler.html`n                   the licences of the parts of preck-wasm-compiler.exe"
+          }
           & .\etc\ci\collect-windows-build.ps1 -Stage $stage -TargetDir release `
             -Programs 'preck-shell.exe' `
             -Commit $commit `
-            -Origin "release $env:TAG, run $env:GITHUB_RUN_ID of the release build"
+            -Origin "release $env:TAG, run $env:GITHUB_RUN_ID of the release build" `
+            @boa
 
           @"
           The browser window, version $env:VERSION, for Windows (64-bit)
@@ -274,9 +331,9 @@ jobs:
           browser and cannot yet run real web sites well.
 
           preck-shell.exe    the browser window, with tabs, bookmarks, history, downloads and
-                             settings
+                             settings$compiler
           LICENCES.html      the licences of the parts it is built from, and the tag its source
-                             is at; the program shows the same page: preck-shell.exe --licences
+                             is at; the program shows the same page: preck-shell.exe --licences$pages
 
           Keep all the files together: the DLLs and the resources folder are needed.
           How to run it, and what is known not to work: docs/shell.md in the repository.
@@ -333,6 +390,13 @@ jobs:
           $missing = 'preck-shell.exe', 'README.txt', 'LICENSE', 'LICENCES.html', 'SOURCE.txt', 'licences\index.txt', 'resources' |
             Where-Object { -not (Test-Path "$unzipped\$_") }
           if ($missing) { throw "The zip does not hold: $($missing -join ', ')" }
+          if ($env:BOA -eq 'true') {
+            $missing = 'preck-wasm-compiler.exe', 'LICENCES-preck-wasm-compiler.html' | Where-Object { -not (Test-Path "$unzipped\$_") }
+            if ($missing) { throw "The zip of a release on Boa does not hold: $($missing -join ', ')" }
+            if (-not (Select-String -Path "$unzipped\LICENCES-preck-wasm-compiler.html" -SimpleMatch "at the tag or commit $($env:TAG).")) {
+              throw "LICENCES-preck-wasm-compiler.html in the zip does not name the tag $env:TAG"
+            }
+          }
           # The page of licences beside the program names this tag, and holds no placeholder (docs/releasing.md, step 2).
           if (-not (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch "at the tag or commit $($env:TAG).") -or (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch 'PLACEHOLDER')) {
             throw "LICENCES.html in the zip does not name the tag $env:TAG, or holds the word PLACEHOLDER"
@@ -345,7 +409,7 @@ jobs:
           $python = (Get-Command python).Source
           $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
           # Issue #2131: a release built on Boa has no `WebAssembly` unless its content processes are on and locked down.
-          if (Select-String -Path preck\shell\Cargo.toml -Pattern '^default = .*"boa"') {
+          if ($env:BOA -eq 'true') {
             & $python tests\boa\wasm-release\run.py "$unzipped\preck-shell.exe" absent
             if ($LASTEXITCODE -ne 0) { throw 'the release built on Boa has WebAssembly, or the check could not be made' }
           }
@@ -383,11 +447,16 @@ jobs:
             }
             "preck-shell.exe --check ($way), started from the unzipped zip, finished with exit code 0"
           }
+          # On Boa `--check` compiles a WebAssembly module (issue #2119), in a release only under
+          # the lockdown. Once more that way, where the compiler is locked down too; and the folder
+          # must be refused without its compiler. From a copy: the zip's folder is left as it is.
+          if ($env:BOA -eq 'true') { & .\etc\ci\check-boa-folder.ps1 -Folder $unzipped -Release }
 
       # `--clobber` replaces a file of the same name, so that running this again after a
       # failure (or for the same tag a second time) leaves one zip and one checksum, from
       # the same run.
       - name: Attach the zip and the SHA-256 file to the release
+        if: ${{ !inputs.trial }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
