@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>A load or error listener that sets an image's source again does not hold up the page</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+// Each listener asks for the same source again. A timer set by the first one has to get its turn:
+// the image's events come from tasks, never from inside the microtask that asked for the image.
+const LIMIT = 100000;
+
+function ask_again(img, event, attribute, value) {
+  return new Promise(resolve => {
+    let events = 0;
+    let done = false;
+    img.addEventListener(event, () => {
+      events++;
+      if (events === 1) {
+        setTimeout(() => {
+          done = true;
+          resolve(events);
+        }, 0);
+      }
+      // The limit ends the loop of a build that never gets to the timer.
+      if (!done && events < LIMIT) {
+        img.setAttribute(attribute, value);
+      }
+    });
+    img.setAttribute(attribute, value);
+    document.body.append(img.parentNode || img);
+  });
+}
+
+promise_test(async () => {
+  const events = await ask_again(new Image(), "load", "srcset", "2x2.png?srcset 1x");
+  assert_less_than(events, LIMIT);
+}, "load listener, image with srcset");
+
+promise_test(async () => {
+  const picture = document.createElement("picture");
+  const img = picture.appendChild(document.createElement("img"));
+  const events = await ask_again(img, "load", "src", "2x2.png?picture");
+  assert_less_than(events, LIMIT);
+}, "load listener, image in a picture element");
+
+promise_test(async () => {
+  const events = await ask_again(new Image(), "error", "src", "no-such-image.png");
+  assert_less_than(events, LIMIT);
+}, "error listener, image that cannot be loaded");
+</script>
+</body>
