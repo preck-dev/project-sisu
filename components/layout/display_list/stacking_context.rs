@@ -631,7 +631,7 @@ impl Fragment {
         stacking_context: &mut StackingContext,
         parent_info: &StackingContextParentInfo,
     ) {
-        if self.is_hidden_by_line_clamp() {
+        if self.is_hidden_from_painting() {
             self.place_hidden_for_queries(containing_block_info);
             return;
         }

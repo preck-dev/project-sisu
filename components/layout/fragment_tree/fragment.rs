@@ -143,6 +143,19 @@ pub(crate) struct TextFragment {
     pub is_empty_for_text_cursor: bool,
     /// Whether or not this [`TextFragment`] is using a font that has synthetic oblique.
     pub synthetic_oblique: bool,
+    /// Set when `text-overflow` cuts this fragment off: the part of it that is still
+    /// painted. Its place and its text are not changed.
+    pub text_overflow_cut: Option<TextOverflowCut>,
+}
+
+/// The part of a [`TextFragment`] that `text-overflow` leaves to be painted.
+#[derive(Clone, Copy, MallocSizeOf)]
+pub(crate) struct TextOverflowCut {
+    /// The advance that is painted, from the inline start of the line's block. Zero hides
+    /// the whole fragment.
+    pub shown: Au,
+    /// Whether that start is at the right, as in a right-to-left block.
+    pub from_right: bool,
 }
 
 #[derive(MallocSizeOf)]
@@ -190,9 +203,9 @@ impl Fragment {
         })
     }
 
-    pub(crate) fn is_hidden_by_line_clamp(&self) -> bool {
+    pub(crate) fn is_hidden_from_painting(&self) -> bool {
         self.base()
-            .is_some_and(|base| base.is_hidden_by_line_clamp())
+            .is_some_and(|base| base.is_hidden_from_painting())
     }
 
     pub(crate) fn set_cumulative_content_rect(&self, content_rect: &PhysicalRect<Au>) {

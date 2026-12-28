@@ -68,6 +68,10 @@ pub(crate) struct BaseFragment {
     /// Whether `-webkit-line-clamp` hides this fragment and all that is in it. It keeps its
     /// place for scripts, but is not painted and cannot be hit.
     hidden_by_line_clamp: AtomicBool,
+
+    /// Whether `text-overflow` leaves this atomic box out of its line, so that the ellipsis
+    /// takes its place. It is not painted and cannot be hit, but keeps its place for scripts.
+    hidden_by_text_overflow: AtomicBool,
 }
 
 impl std::fmt::Debug for BaseFragment {
@@ -95,6 +99,7 @@ impl BaseFragment {
             rect: SyncPhysicalRectAu::new(PhysicalRect::new(origin, size)),
             status: AtomicU8::new(FragmentStatus::New as u8),
             hidden_by_line_clamp: AtomicBool::new(false),
+            hidden_by_text_overflow: AtomicBool::new(false),
         }
     }
 
@@ -118,6 +123,16 @@ impl BaseFragment {
 
     pub(crate) fn set_hidden_by_line_clamp(&self, hidden: bool) {
         self.hidden_by_line_clamp.store(hidden, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_hidden_by_text_overflow(&self, hidden: bool) {
+        self.hidden_by_text_overflow
+            .store(hidden, Ordering::Relaxed);
+    }
+
+    /// Whether this fragment and all that is in it is left out of painting and hit testing.
+    pub(crate) fn is_hidden_from_painting(&self) -> bool {
+        self.is_hidden_by_line_clamp() || self.hidden_by_text_overflow.load(Ordering::Relaxed)
     }
 
     pub(crate) fn status(&self) -> FragmentStatus {

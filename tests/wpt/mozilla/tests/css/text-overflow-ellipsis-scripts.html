@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>text-overflow: ellipsis changes only what is drawn</title>
+<link rel="stylesheet" href="/fonts/ahem.css">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<style>
+  @font-face { font-family: NoEllipsis; src: url(/fonts/CanvasTest.ttf); }
+  body { margin: 0; font: 20px/20px Ahem; color: black; }
+  .row { display: flex; gap: 40px; margin-bottom: 8px; align-items: start; }
+  .b { width: 100px; flex: none; white-space: nowrap; overflow: hidden; }
+  .e { text-overflow: ellipsis; }
+  b { font-weight: normal; color: blue; }
+  u { color: purple; }
+  .i { display: inline-block; width: 60px; height: 20px; background: green; vertical-align: top; }
+  img { width: 60px; height: 20px; vertical-align: top; }
+  .rtl { direction: rtl; }
+</style>
+<div class="b e" id="box">XX<b id="bold">XXXXXX</b><span class="i" id="atomic"></span></div>
+<script>
+function measure() {
+  const rect = element => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return [x, y, width, height];
+  };
+  const range = document.createRange();
+  range.selectNodeContents(box);
+  getSelection().selectAllChildren(box);
+  return {
+    scrollWidth: box.scrollWidth,
+    bold: rect(bold),
+    atomic: rect(atomic),
+    range: Array.from(range.getClientRects(), r => [r.x, r.width]),
+    text: box.innerText,
+    selection: getSelection().toString(),
+  };
+}
+
+promise_test(async () => {
+  assert_equals(getComputedStyle(box).textOverflow, "ellipsis");
+  assert_true(CSS.supports("text-overflow", "clip"));
+}, "The property is supported without a preference");
+
+promise_test(async () => {
+  await document.fonts.ready;
+  const cut = measure();
+  box.style.textOverflow = "clip";
+  const clipped = measure();
+  box.style.textOverflow = "";
+  assert_equals(cut.scrollWidth, 220);
+  assert_equals(cut.text, "XXXXXXXX");
+  assert_object_equals(cut, clipped);
+}, "Scripts and selections see the whole text");
+</script>

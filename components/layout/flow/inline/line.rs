@@ -27,7 +27,8 @@ use crate::containing_block::ContainingBlock;
 use crate::flow::inline::text_run::{FontAndScriptInfo, SharedTextRunData};
 use crate::fragment_tree::{
     BaseFragment, BaseFragmentInfo, BoxFragment, Fragment, FragmentAndLogicalRect,
-    FragmentChildren, FragmentFlags, PhysicalBoxSides, TextFragment, WithLogicalRect,
+    FragmentChildren, FragmentFlags, PhysicalBoxSides, TextFragment, TextOverflowCut,
+    WithLogicalRect,
 };
 use crate::geom::{LogicalRect, LogicalSides, LogicalVec2, PhysicalSize};
 use crate::positioned::{
@@ -124,6 +125,77 @@ bitflags! {
         /// The containing block's inline-end padding, border, and margin of this inline
         /// box were encoutered when processing this piece of the box.
         const HAD_INLINE_END_PBM = 1 << 3;
+    }
+}
+
+/// Where `text-overflow: ellipsis` cuts a line that is too long for its block. Positions
+/// are inline ones from the start edge of the block, and the items of a line are seen in
+/// the order from that edge.
+pub(super) struct TextOverflowEllipsis {
+    /// Content that reaches past this position does not leave room for the ellipsis.
+    pub limit: Au,
+    /// Where the ellipsis goes, once something did not fit.
+    pub cut: Option<Au>,
+    /// The end of the last content that is painted. The first character or atomic box of a
+    /// line is painted even if it does not fit.
+    pub content_end: Option<Au>,
+    /// Whether the block is right-to-left.
+    pub from_right: bool,
+}
+
+impl TextOverflowEllipsis {
+    /// Cut the line before the content at `start`, which does not fit.
+    fn cut_at(&mut self, start: Au) {
+        self.cut = Some(start.min(self.limit));
+    }
+
+    /// Whether to paint the atomic box or tab between these positions.
+    fn fits_whole(&mut self, start: Au, end: Au) -> bool {
+        if self.cut.is_some() {
+            return false;
+        }
+        if end > self.limit && self.content_end.is_some() {
+            self.cut_at(start);
+            return false;
+        }
+        self.content_end = Some(end);
+        if end > self.limit {
+            self.cut = Some(end);
+        }
+        true
+    }
+
+    /// How much of a text run that starts at `start` to paint, if not all of it.
+    fn shown_advance(&mut self, start: Au, slice: &ShapedTextSlice, advance: Au) -> Option<Au> {
+        if self.cut.is_some() {
+            return Some(Au::zero());
+        }
+        if start + advance <= self.limit {
+            self.content_end = Some(start + advance);
+            return None;
+        }
+
+        let mut advances: Vec<Au> = slice.glyphs().map(|glyph| glyph.advance()).collect();
+        // Glyphs are stored from left to right.
+        if self.from_right {
+            advances.reverse();
+        }
+        let mut shown = Au::zero();
+        let mut has_content = self.content_end.is_some();
+        for glyph_advance in advances {
+            if has_content && start + shown + glyph_advance > self.limit {
+                break;
+            }
+            shown += glyph_advance;
+            has_content |= glyph_advance > Au::zero();
+        }
+        if shown > Au::zero() {
+            self.content_end = Some(start + shown);
+            self.cut = Some(start + shown);
+        } else {
+            self.cut_at(start);
+        }
+        Some(shown)
     }
 }
 
@@ -237,6 +309,9 @@ pub(super) struct LineItemLayout<'layout_data, 'layout> {
 
     /// The cumulative relative offset of all the current inline boxes due to relative positioning.
     cumulative_relative_offset: LogicalVec2<Au>,
+
+    /// Set for a line that `text-overflow: ellipsis` cuts off.
+    text_overflow: Option<TextOverflowEllipsis>,
 }
 
 impl LineItemLayout<'_, '_> {
@@ -248,6 +323,7 @@ impl LineItemLayout<'_, '_> {
         justification_adjustment: Au,
         is_phantom_line: bool,
         for_block_level: bool,
+        text_overflow: Option<TextOverflowEllipsis>,
     ) -> Vec<FragmentAndLogicalRect> {
         LineItemLayout {
             layout,
@@ -261,6 +337,7 @@ impl LineItemLayout<'_, '_> {
             is_phantom_line,
             for_block_level,
             cumulative_relative_offset: LogicalVec2::zero(),
+            text_overflow,
         }
         .layout(line_items)
     }
@@ -412,8 +489,30 @@ impl LineItemLayout<'_, '_> {
 
         // Move back to the root of the inline box tree, so that all boxes are ended.
         self.prepare_layout_for_inline_box(None);
+        self.layout_text_overflow_ellipsis();
 
         std::mem::take(&mut self.current_state.fragments_and_logical_rect)
+    }
+
+    /// The inline position of the next item, from the start edge of the containing block.
+    fn position_in_line(&self) -> Au {
+        self.current_state.content_box_offset_in_line.inline + self.current_state.inline_advance
+    }
+
+    /// Add the ellipsis of `text-overflow` to the line, where the content was cut.
+    fn layout_text_overflow_ellipsis(&mut self) {
+        let Some(text_overflow) = self.text_overflow.take() else {
+            return;
+        };
+        let Some(position) = text_overflow.cut.or(text_overflow.content_end) else {
+            return;
+        };
+        let Some((info, ellipsis)) = self.layout.shape_ellipsis() else {
+            return;
+        };
+        self.current_state.inline_advance = position;
+        let item = self.layout.ellipsis_line_item(info, ellipsis);
+        self.layout_text_run(item);
     }
 
     fn current_positioning_context_mut(&mut self) -> &mut PositioningContext {
@@ -709,6 +808,16 @@ impl LineItemLayout<'_, '_> {
             },
         };
 
+        let position = self.position_in_line();
+        let text_overflow_cut = self.text_overflow.as_mut().and_then(|text_overflow| {
+            let slice = text_item.shaped_text_slice.as_ref()?;
+            let shown = text_overflow.shown_advance(position, slice, inline_advance)?;
+            Some(TextOverflowCut {
+                shown,
+                from_right: text_overflow.from_right,
+            })
+        });
+
         let font = text_item.info.font_info.font.clone();
         let font_key = font.key(
             self.layout.layout_context.painter_id,
@@ -731,6 +840,7 @@ impl LineItemLayout<'_, '_> {
                     character_range_in_dom_node: text_item.character_range_in_dom_node,
                     is_empty_for_text_cursor: text_item.is_empty_for_text_cursor,
                     synthetic_oblique: text_item.info.font_info.font.synthetic_oblique(),
+                    text_overflow_cut,
                 })),
                 content_rect,
             ));
@@ -772,6 +882,13 @@ impl LineItemLayout<'_, '_> {
                 size: atomic.size - padding_border_margin_sides.sum(),
             }
         };
+
+        let position = self.position_in_line();
+        let hidden = self.text_overflow.as_mut().is_some_and(|text_overflow| {
+            !text_overflow.fits_whole(position, position + atomic.size.inline)
+        });
+        // The fragment of an atomic box is kept from one layout to the next.
+        atomic.fragment.base.set_hidden_by_text_overflow(hidden);
 
         let mut positioning_context = atomic.positioning_context;
         positioning_context.adjust_static_position_of_hoisted_fragments(
@@ -894,6 +1011,10 @@ impl LineItemLayout<'_, '_> {
     }
 
     fn layout_tab(&mut self, advance: Au) {
+        let position = self.position_in_line();
+        if let Some(text_overflow) = self.text_overflow.as_mut() {
+            text_overflow.fits_whole(position, position + advance);
+        }
         self.current_state.inline_advance += advance;
     }
 }

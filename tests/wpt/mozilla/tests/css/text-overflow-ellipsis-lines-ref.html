@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>text-overflow: ellipsis in plain text, inline boxes, beside atomic boxes and right-to-left (reference)</title>
+<link rel="stylesheet" href="/fonts/ahem.css">
+<style>
+  @font-face { font-family: NoEllipsis; src: url(/fonts/CanvasTest.ttf); }
+  body { margin: 0; font: 20px/20px Ahem; color: black; }
+  .row { display: flex; gap: 40px; margin-bottom: 8px; align-items: start; }
+  .b { width: 100px; flex: none; white-space: nowrap; overflow: hidden; }
+  .e { text-overflow: ellipsis; }
+  b { font-weight: normal; color: blue; }
+  u { color: purple; }
+  .i { display: inline-block; width: 60px; height: 20px; background: green; vertical-align: top; }
+  img { width: 60px; height: 20px; vertical-align: top; }
+  .rtl { direction: rtl; }
+</style>
+<div class="row"><div class="b">XXXX…</div></div>
+<div class="row"><div class="b">XX<b>XX</b>…</div></div>
+<div class="row"><div class="b">X<u>XXX</u>…</div></div>
+<div class="row"><div class="b"><b>XXXX</b>…</div></div>
+<div class="row"><div class="b">XX…</div></div>
+<div class="row"><div class="b">XX…</div></div>
+<div class="row"><div class="b"><span class="i"></span>X…</div></div>
+<div class="row"><div class="b" style="width: 10px">X</div></div>
+<div class="row"><div class="b" style="width: 40px"><span class="i"></span></div></div>
+<div class="row"><div class="b rtl">…XXpp</div></div>
+<div class="row"><div class="b rtl">…<bdo dir="rtl">ppXX</bdo></div></div>
+<div class="row"><div class="b">XX<b>XX</b>…</div></div>
+<div class="row"><div class="b">XX<b>XX</b>…</div></div>
+<div class="row"><div class="b" style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal">XXXXX<br>XXXX…</div></div>
+<div class="row"><div class="b" style="white-space: normal">XX<br>XXXX…<br>XX</div></div>
+<div class="row"><div class="b">XXXX…<div>XX</div></div></div>
+<div class="row"><div class="b" style="font-family: NoEllipsis, Ahem">AAAA<span style="font-family: Ahem">…</span></div></div>
+<div class="row"><div class="b">XXXXX</div></div>
+<div class="row"><div class="b" style="white-space: pre">XXXXX</div></div>
+<div class="row"><div class="b" style="overflow: visible">XXXXXXX</div></div>
+<div class="row"><div class="b" style="text-overflow: clip">XXXXXXX</div></div>
+<div class="row"><div class="b">XXXXXXXXXX</div></div>

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>text-overflow: ellipsis in plain text, inline boxes, beside atomic boxes and right-to-left</title>
+<link rel="stylesheet" href="/fonts/ahem.css">
+<link rel="match" href="text-overflow-ellipsis-lines-ref.html">
+<style>
+  @font-face { font-family: NoEllipsis; src: url(/fonts/CanvasTest.ttf); }
+  body { margin: 0; font: 20px/20px Ahem; color: black; }
+  .row { display: flex; gap: 40px; margin-bottom: 8px; align-items: start; }
+  .b { width: 100px; flex: none; white-space: nowrap; overflow: hidden; }
+  .e { text-overflow: ellipsis; }
+  b { font-weight: normal; color: blue; }
+  u { color: purple; }
+  .i { display: inline-block; width: 60px; height: 20px; background: green; vertical-align: top; }
+  img { width: 60px; height: 20px; vertical-align: top; }
+  .rtl { direction: rtl; }
+</style>
+<div class="row"><div class="b e">XXXXXXXXXX</div></div>
+<div class="row"><div class="b e">XX<b>XXXXXX</b></div></div>
+<div class="row"><div class="b e">X<u>XXXXXXX</u></div></div>
+<div class="row"><div class="b e"><b>XXXXXXX</b>XXX</div></div>
+<div class="row"><div class="b e">XX<span class="i"></span>XX</div></div>
+<div class="row"><div class="b e">XX<img src="/images/green.png">XX</div></div>
+<div class="row"><div class="b e"><span class="i"></span>XXXX</div></div>
+<div class="row"><div class="b e" style="width: 10px">XXXX</div></div>
+<div class="row"><div class="b e" style="width: 40px"><span class="i"></span>XX</div></div>
+<div class="row"><div class="b rtl e">XXXXXXXXpp</div></div>
+<div class="row"><div class="b rtl e"><bdo dir="rtl">ppXXXXXXXX</bdo></div></div>
+<div class="row"><div class="b e">XX<b style="position: relative">XXXXXX</b></div></div>
+<div class="row"><div class="b e">XX<b style="opacity: 0.99">XXXXXX</b></div></div>
+<div class="row"><div class="b e" style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal">XXXXX XXXXX XXXXX</div></div>
+<div class="row"><div class="b e" style="white-space: normal">XX XXXXXXXXXX XX</div></div>
+<div class="row"><div class="b e">XXXXXXXXXX<div>XX</div></div></div>
+<div class="row"><div class="b e" style="font-family: NoEllipsis, Ahem">AAAAAAAAAA</div></div>
+<div class="row"><div class="b e">XXXXX</div></div>
+<div class="row"><div class="b e" style="white-space: pre">XXXXX     </div></div>
+<div class="row"><div class="b e" style="overflow: visible">XXXXXXX</div></div>
+<div class="row"><div class="b e" style="text-overflow: clip">XXXXXXX</div></div>
+<div class="row"><div class="b e" style="display: flex">XXXXXXXXXX</div></div>
