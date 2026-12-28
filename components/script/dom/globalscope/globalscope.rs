@@ -102,9 +102,9 @@ use crate::dom::bindings::codegen::Bindings::WorkerGlobalScopeBinding::WorkerGlo
 use crate::dom::bindings::conversions::{root_from_object, root_from_object_static};
 #[cfg(feature = "js_backtrace")]
 use crate::dom::bindings::error::LAST_EXCEPTION_BACKTRACE;
-use crate::dom::bindings::error::{
-    ErrorInfo, Fallible, report_pending_exception, take_and_report_pending_exception_for_api,
-};
+#[cfg(feature = "spidermonkey")]
+use crate::dom::bindings::error::report_pending_exception;
+use crate::dom::bindings::error::{ErrorInfo, Fallible, take_and_report_pending_exception_for_api};
 use crate::dom::bindings::frozenarray::CachedFrozenArray;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::refcounted::{Trusted, TrustedPromise};
@@ -112,7 +112,9 @@ use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
 use crate::dom::bindings::settings_stack::{entry_global, incumbent_global};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::bindings::structuredclone;
-use crate::dom::bindings::trace::{CustomTraceable, HashMapTracedValues};
+#[cfg(feature = "spidermonkey")]
+use crate::dom::bindings::trace::CustomTraceable;
+use crate::dom::bindings::trace::HashMapTracedValues;
 use crate::dom::bindings::weakref::{DOMTracker, WeakRef};
 use crate::dom::blob::Blob;
 use crate::dom::dedicatedworkerglobalscope::{

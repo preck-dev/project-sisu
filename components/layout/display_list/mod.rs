@@ -1571,6 +1571,23 @@ impl Fragment {
             );
         }
 
+        // `text-overflow` may leave only a part of the fragment to be painted, as offsets from
+        // the line-left edge of it.
+        let visible = fragment.text_overflow_cut.as_ref().map(|cut| {
+            if cut.from_right {
+                inline_size - cut.shown..inline_size
+            } else {
+                Au::zero()..cut.shown
+            }
+        });
+        let text_run_baseline = match &visible {
+            Some(visible) => Box2D::from_points([
+                text_run_baseline.min + orientation.line_right_advance_to_physical(visible.start),
+                text_run_baseline.min + orientation.line_right_advance_to_physical(visible.end),
+            ]),
+            None => text_run_baseline,
+        };
+
         let shaped_text_slice = fragment.shaped_text_slice.as_ref();
         let largest_advance = shaped_text_slice
             .map(|shaped_text_slice| {
@@ -1580,6 +1597,7 @@ impl Fragment {
                     text_run_baseline_origin,
                     orientation,
                     fragment.justification_adjustment,
+                    fragment.text_overflow_cut.as_ref().map(|cut| &cut.glyphs),
                 )
             })
             .unwrap_or_default();
@@ -1589,6 +1607,13 @@ impl Fragment {
         let Some(shaped_text_slice) = shaped_text_slice else {
             return;
         };
+        if fragment
+            .text_overflow_cut
+            .as_ref()
+            .is_some_and(|cut| cut.glyphs.is_empty())
+        {
+            return;
+        }
 
         // Gecko gets the text bounding box based on the ink overflow bounds. Since
         // we don't need to calculate this yet (as we do not implement `contain:
@@ -2705,29 +2730,32 @@ fn rgba(color: AbsoluteColor) -> wr::ColorF {
 }
 
 /// Clear `glyphs` and fill it with a [`GlyphInstance`] for every glyph in the given
-/// `shaped_text_slice`. Return the largest advance encountered.
+/// `shaped_text_slice`, or only for those in `visible`, a range of the slice's glyphs.
+/// Return the largest advance encountered.
 fn collect_glyphs(
     glyphs: &mut Vec<GlyphInstance>,
     shaped_text_slice: &ShapedTextSlice,
     mut baseline_origin: PhysicalPoint<Au>,
     orientation: TypesetOrientation,
     justification_adjustment: Au,
+    visible: Option<&Range<usize>>,
 ) -> Au {
     glyphs.clear();
     let mut largest_advance = Au::zero();
 
-    for glyph in shaped_text_slice.glyphs() {
+    for (index, glyph) in shaped_text_slice.glyphs().enumerate() {
         let glyph_offset = glyph.offset().unwrap_or(Point2D::zero());
         let point = baseline_origin + orientation.glyph_offset_to_physical(glyph_offset);
         let glyph_instance = GlyphInstance {
             index: glyph.id(),
             point: point.map(Au::to_f32_px).cast_unit(),
         };
-        glyphs.push(glyph_instance);
-
         let mut advance = glyph.advance();
         if glyph.char_is_word_separator() {
             advance += justification_adjustment;
+        }
+        if visible.is_none_or(|visible| visible.contains(&index)) {
+            glyphs.push(glyph_instance);
         }
 
         baseline_origin += orientation.line_right_advance_to_physical(advance);

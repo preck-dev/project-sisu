@@ -20,7 +20,7 @@ workspace = true
 [features]
 # The engine, handed on to `preck-js`, `script_bindings` and `malloc_size_of`: exactly one of the two
 # (docs/design/boa-swap/milestone-4.md, D1). `servo-script` chooses it.
-default = ["spidermonkey"]
+default = ["boa"]
 spidermonkey = ["preck-js/spidermonkey", "script_bindings/spidermonkey", "malloc_size_of/spidermonkey"]
 boa = ["preck-js/boa", "script_bindings/boa", "malloc_size_of/boa"]
 

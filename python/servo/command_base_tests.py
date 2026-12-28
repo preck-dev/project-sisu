@@ -47,10 +47,13 @@ class CargoCommand(unittest.TestCase):
                 self.assertIn("test-util", self.features(cargo_args, requested_features=["test-util"]))
 
     def test_only_servoshell_gets_its_own_features(self):
-        self.assertIn("debugmozjs", self.features([], debug_mozjs=True))
+        # `debugmozjs` belongs to SpiderMonkey, which is asked for by name (issue #2209).
+        spidermonkey = {"requested_features": ["spidermonkey"], "debug_mozjs": True}
+        self.assertIn("debugmozjs", self.features([], **spidermonkey))
         for cargo_args in self.OTHER_PACKAGE:
             with self.subTest(cargo_args):
-                self.assertEqual([], self.features(cargo_args, debug_mozjs=True))
+                args = [*cargo_args, "--no-default-features"]
+                self.assertEqual(["spidermonkey"], self.features(args, **spidermonkey))
 
     def test_frame_pointers_are_always_used(self):
         for cargo_args in [[], *self.OTHER_PACKAGE]:

@@ -1020,6 +1020,7 @@ unsafe impl js::structured_clone::Host for BoaReader<'_, '_> {
     }
 }
 
+#[cfg_attr(not(feature = "spidermonkey"), allow(clippy::needless_update))]
 /// Writes a structured clone. Returns a `DataClone` error if that fails.
 ///
 /// On Boa the bytes are those of `js::structured_clone` (4.4 of the plan), with the platform objects in the same

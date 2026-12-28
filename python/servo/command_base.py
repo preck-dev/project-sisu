@@ -775,21 +775,27 @@ class CommandBase(object):
         has_package = any(arg.startswith(("-p", "--package")) for arg in cargo_args)
         use_servoshell_features = not (has_manifest or has_package)
 
-        use_boa = "boa" in feature_names(self.features)
-        if use_boa:
-            # The Boa build (docs/design/boa-swap/milestone-4.md, D1) is the default build with the engine swapped,
-            # so the two engines never meet in one build, and the tools that belong to SpiderMonkey are not run.
-            for name, reason in (
-                ("js_jit", "`js_jit` lifts the ban on new machine code, which the Boa build keeps"),
-                ("spidermonkey", "with both engines on, the build is SpiderMonkey's only"),
-                ("crown", "`crown` lints SpiderMonkey's garbage collection and is not run on Boa"),
-            ):
-                if name in feature_names(self.features):
-                    print(f"Error: `--features boa` cannot be combined with `--features {name}`: {reason}.")
-                    sys.exit(1)
-            if use_crown:
-                print("Error: `--use-crown` cannot be combined with `--features boa`: `crown` is not run on Boa.")
+        # Boa is the engine unless SpiderMonkey is asked for by name (docs/design/boa-swap/milestone-4.md, D1).
+        # The two never meet in one build, and the tools that belong to SpiderMonkey are not run on Boa.
+        names = feature_names(self.features)
+        use_spidermonkey = "spidermonkey" in names
+        if use_spidermonkey:
+            if "boa" in names:
+                print(
+                    "Error: `--features boa` cannot be combined with `--features spidermonkey`:"
+                    " with both engines on, the build is SpiderMonkey's only."
+                )
                 sys.exit(1)
+        else:
+            for given, option, reason in (
+                ("js_jit" in names, "--features js_jit", "`js_jit` lifts the ban on new machine code, which Boa keeps"),
+                ("crown" in names, "--features crown", "`crown` lints SpiderMonkey's garbage collection"),
+                (use_crown, "--use-crown", "`crown` lints SpiderMonkey's garbage collection"),
+                (debug_mozjs, "--debug-mozjs", "it is a build of SpiderMonkey"),
+            ):
+                if given:
+                    print(f"Error: `{option}` needs `--features spidermonkey`: {reason}.")
+                    sys.exit(1)
 
         if use_crown:
             if "CARGO_BUILD_RUSTC" in env:
@@ -810,18 +816,19 @@ class CommandBase(object):
                 features += ["crown"]
 
         if use_servoshell_features:
-            if use_boa:
+            if use_spidermonkey:
                 # Like `--media-stack dummy` below: `--no-default-features` and the default features without the
-                # engine's (`js_jit` and `spidermonkey`, which servoshell's `default_base` holds). `boa` itself
-                # is in `self.features` already.
+                # engine's (`boa`, which servoshell's `default_base` holds). `spidermonkey` itself is in
+                # `self.features` already.
                 if "--no-default-features" not in cargo_args:
                     cargo_args.insert(0, "--no-default-features")
                     features.append("default_engine")
+                    features.append("js_jit")
                     if self.enable_media:
                         features.append("media-gstreamer")
                 else:
                     print(
-                        "Info: Explicit `--no-default-features` passed in a `--features boa` build."
+                        "Info: Explicit `--no-default-features` passed in a `--features spidermonkey` build."
                         " Skipping `mach` override of default features. If you are not sure what"
                         " you are doing, consider removing `--no-default-features` from your invocation."
                     )
@@ -849,29 +856,18 @@ class CommandBase(object):
             # storage SQL implementation, which is only for development and CI.
             if build_type is None or not build_type.is_prod():
                 features.append("storage-sql-conformance")
-        elif use_boa and command in ("build", "check", "clippy", "fix", "test", "nextest", "bench", "llvm-cov"):
-            # `mach build`, `check`, `clippy` and `cargo-fix` of one package (`-p`) and `mach test-unit`, which
-            # names every package, leave the engine's features alone: a package may not have them. The features
-            # that the person asked for with `--features` are passed on as they are, for example
-            # `./mach build -p preck-shell --features media-gstreamer` (docs/building.md). Cargo ends with
-            # an error when none of the named packages has one of them.
-            if command in ("build", "check", "clippy", "fix"):
-                # With the default features still on, both engines would be on, and that is SpiderMonkey's build.
-                if "--no-default-features" not in itertools.takewhile(lambda arg: arg != "--", cargo_args):
-                    name = "cargo-fix" if command == "fix" else command
-                    print(
-                        f"Error: `./mach {name} -p` keeps the default features on, so `--features boa` would not take"
-                        " the Boa build. Leave the default features out:\n"
-                        f"  ./mach {name} -p <package> --no-default-features --features boa\n"
-                        f"Without `-p`, `./mach {name} --features boa` takes the Boa build of servoshell."
-                    )
-                    sys.exit(1)
-            else:
-                # The default features stay on here, and with both engines on the tests would be SpiderMonkey's.
+        elif use_spidermonkey and command in ("build", "check", "clippy", "fix"):
+            # `mach build`, `check`, `clippy` and `cargo-fix` of one package (`-p`) leave the engine's features
+            # alone: a package may not have them. The features that the person asked for with `--features` are
+            # passed on as they are, for example `./mach build -p preck-shell --features media-gstreamer`
+            # (docs/building.md). With the default features still on, both engines would be on.
+            if "--no-default-features" not in itertools.takewhile(lambda arg: arg != "--", cargo_args):
+                name = "cargo-fix" if command == "fix" else command
                 print(
-                    "Error: `./mach test-unit` does not test the Boa build. Use Cargo for one package:\n"
-                    "  cargo test -p <package> --no-default-features --features boa\n"
-                    "docs/checks.md lists the commands of the Boa tests."
+                    f"Error: `./mach {name} -p` keeps the default features on, so `--features spidermonkey` would"
+                    " build Boa as well. Leave the default features out:\n"
+                    f"  ./mach {name} -p <package> --no-default-features --features spidermonkey\n"
+                    f"Without `-p`, `./mach {name} --features spidermonkey` takes the SpiderMonkey build of servoshell."
                 )
                 sys.exit(1)
 

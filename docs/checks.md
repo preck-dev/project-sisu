@@ -20,7 +20,7 @@ The rulesets of `dev` and `main` require 15 checks, one for each job of these si
 | `Dependencies` | `.github/workflows/dependencies.yml` | Licences, banned crates, security advisories and sources of every crate in `Cargo.lock`; that no code that a content process on Windows could reach calls `OpenProcess`; that every crate that can bring C, C++ or assembly into a program is on a list; and that the three licence pages are what `cargo-about` writes for the current `Cargo.lock` | 6 min 50 s (1 min 15 s of it before the licence pages; the pages add 5 min 30 s, see [Dependencies](#dependencies)) |
 | `Sign-off` | `.github/workflows/sign-off.yml` | The commit messages of the pull request | 10 s |
 | `Clippy` | `.github/workflows/clippy.yml` | Rust's lints (`./mach clippy`) over the whole workspace, and over our own crates with their tests | 8 min, and about 3 min more for our crates and their tests |
-| `Linux build and test` | `.github/workflows/build-linux.yml` | A debug build of servoshell on Ubuntu, its smoke test, the script tests and the unit tests, and the same page rendered by a build of it on Boa, in five parts that run at the same time, each a check | 18 to 22 min (about 41 before issue #477) |
+| `Linux build and test` | `.github/workflows/build-linux.yml` | Debug builds of servoshell on Ubuntu, on Boa (the default) and on SpiderMonkey, their smoke tests, the script tests and the unit tests, and the same page rendered by both, in five parts that run at the same time, each a check | 18 to 22 min (about 41 before issue #477) |
 | `Windows build and test` | `.github/workflows/build-windows.yml` | Listed below the table; four parts, each a check | 17 to 24 min (about 41 before issue #477) |
 
 What `Style` looks at:
@@ -131,7 +131,7 @@ The rulesets of `dev` and `main` require 15 checks, by the names of the jobs. Th
 ### Linux build and test
 
 ```sh
-RUSTFLAGS='-D warnings' ./mach build --use-crown --locked
+RUSTFLAGS='-D warnings' ./mach build --use-crown --locked --features spidermonkey
 xvfb-run ./mach smoketest
 ./mach test-scripts
 ./mach test-unit
@@ -142,7 +142,7 @@ Every step and how to run it, the window's checks and the tests of our crates in
 ### Windows build and test
 
 ```bat
-.\mach build --media-stack dummy --use-crown --locked
+.\mach build --media-stack dummy --use-crown --locked --features spidermonkey
 .\mach smoketest
 .\mach test-unit
 ```

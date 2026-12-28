@@ -8,6 +8,7 @@ use std::ffi::CStr;
 use std::fs::read_to_string;
 use std::path::PathBuf;
 use std::rc::Rc;
+#[cfg(feature = "spidermonkey")]
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
@@ -28,6 +29,7 @@ use script_bindings::cell::DomRefCell;
 use script_bindings::domstring::{DOMString, TracedDOMString};
 use script_bindings::trace::RootedTraceableBox;
 use servo_base::id::WebViewId;
+#[cfg(feature = "spidermonkey")]
 use servo_config::pref;
 use servo_url::ServoUrl;
 use style::attr::AttrValue;

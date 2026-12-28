@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>text-overflow: ellipsis follows the width of the box and changes of the property</title>
+<link rel="stylesheet" href="/fonts/ahem.css">
+<link rel="match" href="text-overflow-ellipsis-changes-ref.html">
+<style>
+  @font-face { font-family: NoEllipsis; src: url(/fonts/CanvasTest.ttf); }
+  body { margin: 0; font: 20px/20px Ahem; color: black; }
+  .row { display: flex; gap: 40px; margin-bottom: 8px; align-items: start; }
+  .b { width: 100px; flex: none; white-space: nowrap; overflow: hidden; }
+  .e { text-overflow: ellipsis; }
+  b { font-weight: normal; color: blue; }
+  u { color: purple; }
+  .i { display: inline-block; width: 60px; height: 20px; background: green; vertical-align: top; }
+  img { width: 60px; height: 20px; vertical-align: top; }
+  .rtl { direction: rtl; }
+</style>
+<div class="b e" id="widened">XX<span class="i"></span>XX</div>
+<div class="b e" id="narrowed" style="width: 200px">XX<span class="i"></span>XX</div>
+<div class="b" id="set">XXXXXXXXXX</div>
+<div class="b e" id="unset">XXXXXXXXXX</div>
+<div class="b" id="mixed">XXXXXXXXXX<div>XX</div></div>
+<div class="b e" id="shown" style="overflow: visible">XXXXXXXXXX</div>
+<script>
+document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+  widened.style.width = "200px";
+  narrowed.style.width = "100px";
+  set.classList.add("e");
+  unset.classList.remove("e");
+  mixed.classList.add("e");
+  shown.style.overflow = "hidden";
+  document.documentElement.classList.remove("reftest-wait");
+})));
+</script>

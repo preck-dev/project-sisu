@@ -20,8 +20,8 @@ name = "preck_js_check"
 path = "src/lib.rs"
 
 [features]
-# Exactly one of the two. Build with `--no-default-features --features boa` for the second.
-default = ["spidermonkey"]
+# Exactly one of the two. Build with `--no-default-features --features spidermonkey` for the second.
+default = ["boa"]
 spidermonkey = ["preck-js/spidermonkey"]
 boa = ["preck-js/boa"]
 # Hands the feature of `preck-js` on: every thread of a test that uses a `Runtime` starts, once

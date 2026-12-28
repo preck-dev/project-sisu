@@ -38,9 +38,9 @@ ProductName = "ServoShell"
 default = ["default_base", "media-gstreamer"]
 # Feature groups:
 # Base default features, without GStreamer media support.
-default_base = ["default_engine", "spidermonkey", "js_jit"]
-# The default features that do not depend on the engine: what `./mach build --features boa` builds with
-# `--no-default-features`, with `boa` and without `spidermonkey` and `js_jit`, as it does for
+default_base = ["default_engine", "boa"]
+# The default features that do not depend on the engine: what `./mach build --features spidermonkey` builds
+# with `--no-default-features`, with `spidermonkey` and `js_jit` and without `boa`, as it does for
 # `--media-stack dummy` (docs/design/boa-swap/milestone-4.md, D1). A feature that is not tied to an engine
 # belongs here.
 default_engine = [

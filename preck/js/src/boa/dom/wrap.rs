@@ -207,7 +207,7 @@ fn wrapper_in<T: DomObject>(
     // `from_proto_and_data` makes a shape for each object, with a table that costs about 320 bytes once the
     // first property is defined (`docs/design/boa-swap/unforgeable-members.md`).
     let object = ObjectInitializer::with_native_data_and_proto(
-        WrapperData::new(base_handle, realm.clone(), number),
+        WrapperData::new(base_handle, realm, number),
         prototype,
         ctx,
     )

@@ -592,7 +592,7 @@ jobs:
         id: build
         run: |
           # The engine that RELEASE_ENGINE names, not the default one (issue #2209).
-          $engine = @(if ($env:RELEASE_ENGINE -eq 'boa') { '--features', 'boa' } else { '--no-default-features', '--features', 'default_base' })
+          $engine = @(if ($env:RELEASE_ENGINE -eq 'boa') { '--features', 'boa' } else { '--no-default-features', '--features', 'default_engine,spidermonkey,js_jit' })
           .\mach build --release --media-stack dummy --locked @engine
           if ($LASTEXITCODE -ne 0) { throw 'mach build --release failed' }
           .\mach build --release --media-stack dummy --locked -p preck-headless

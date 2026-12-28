@@ -67,6 +67,7 @@ use script_bindings::domstring::TracedDOMString;
 use script_bindings::interfaces::DocumentHelpers;
 use script_bindings::reflector::reflect_dom_object_with_proto;
 use script_bindings::tasks::NonSendTaskBox;
+#[cfg(feature = "spidermonkey")]
 use script_bindings::trace::CustomTraceable;
 use script_traits::{DocumentActivity, LeftPage, ProgressiveWebMetricType};
 use servo_arc::Arc;
@@ -5466,6 +5467,11 @@ impl Document {
 
     pub(crate) fn get_element_by_id(&self, no_gc: &NoGC, id: &Atom) -> Option<DomRoot<Element>> {
         self.id_map.get(no_gc, self.upcast(), id)
+    }
+
+    /// How many elements have a restyle waiting for the next reflow.
+    pub(crate) fn pending_restyle_count(&self) -> usize {
+        self.pending_restyles.borrow().len()
     }
 
     pub(crate) fn ensure_pending_restyle(&self, el: &Element) -> RefMut<'_, PendingRestyle> {

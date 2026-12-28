@@ -10,11 +10,11 @@ The `cargo test` steps of this crate in the two build workflows, one row for eac
 
 | Command | Runs on | What it is |
 | --- | --- | --- |
-| `cargo test -p servo-script-bindings --features generator-tests` | Linux | The tests of generated glue. More [below](#cargo-test--p-servo-script-bindings---features-generator-tests). |
 | `cargo test -p servo-script-bindings --no-default-features --features boa,generator-tests` | Linux | The same test build and the same test with Boa. More [below](#cargo-test--p-servo-script-bindings---no-default-features---features-boagenerator-tests). |
 | `cargo test -p servo-script-bindings --no-default-features --features boa,generator-tests,gc-stress` | Linux | The same, collecting at every allocation. More [below](#cargo-test--p-servo-script-bindings---no-default-features---features-boagenerator-testsgc-stress). |
+| `cargo test -p servo-script-bindings --no-default-features --features spidermonkey,generator-tests` | Linux | The tests of generated glue. More [below](#cargo-test--p-servo-script-bindings---no-default-features---features-spidermonkeygenerator-tests). |
 
-## `cargo test -p servo-script-bindings --features generator-tests`
+## `cargo test -p servo-script-bindings --no-default-features --features spidermonkey,generator-tests`
 
 The tests of generated glue (issue #301, milestone 3 of the Boa plan, [`design/boa-swap/milestone-3.md`](../../design/boa-swap/milestone-3.md), issue 7), with SpiderMonkey: `servo-script-bindings` built with the feature `generator-tests`, which makes `build.rs` read the small set of WebIDL files (`codegen/tests/webidls/`, which the generator's own tests use, and `tests/webidls/`, the 13 interfaces that the crate's own code names, each as small as the crate allows) and `tests/Bindings.conf` instead of the 589 files of `webidls/`.
 `components/script_bindings/tests/generator_tests/` has the test `DomTypes` (DOM structs written with `#[dom_struct]`, in `tests/generator_tests/dom.rs`, `helpers.rs` and `methods.rs`: they do nothing, and say so when a test calls them) and a harness (`harness.rs`) that starts a runtime with a global, runs script in it and ends the thread.

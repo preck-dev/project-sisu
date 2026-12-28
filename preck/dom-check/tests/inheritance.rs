@@ -193,7 +193,7 @@ fn check_12_a_dom_node_can_be_read_as_its_element() {
         assert_eq!(element.as_parent().name(), "holder");
 
         // And a node that is not an element cannot.
-        assert!(Dom::downcast::<Element>(document.clone()).is_none());
+        assert!(Dom::downcast::<Element>(document).is_none());
     });
 }
 
@@ -286,7 +286,7 @@ fn a_document_is_a_node_and_not_an_element() {
     on_a_thread_of_its_own(|| {
         let node = document("document");
         assert!(Dom::downcast::<Element>(node.clone()).is_none());
-        let as_document = Dom::downcast::<Document>(node.clone()).expect("a document");
+        let as_document = Dom::downcast::<Document>(node).expect("a document");
         assert!(!as_document.loaded().get());
         // And an element is not a document.
         let as_node: Dom<Node> = Dom::upcast(element("div"));

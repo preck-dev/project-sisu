@@ -999,7 +999,6 @@ fn unwrap_finds_the_object_as_its_own_interface_or_an_ancestor() {
                 .expect("an object")
                 .as_object()
                 .expect("an object")
-                .clone()
         });
         assert!(unwrap_dom::<Node>(&plain).is_none());
         assert_eq!(wrapper_world(&plain), None);

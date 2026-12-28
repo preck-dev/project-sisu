@@ -31,6 +31,7 @@ use webgpu_traits::WebGPUMsg;
 
 use crate::dom::WorkletExecutor;
 use crate::dom::abstractworker::WorkerScriptMsg;
+#[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::trace::CustomTraceable;
 use crate::dom::csp::Violation;
 use crate::dom::dedicatedworkerglobalscope::DedicatedWorkerScriptMsg;

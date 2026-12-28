@@ -54,8 +54,8 @@ SYSTEMS = {"windows": "x86_64-pc-windows-msvc", "linux": "x86_64-unknown-linux-g
 # is to follow them.
 NEXT = "boa"
 BUILDS = {
-    "window": ["-p", "preck-shell"],
-    "servoshell": ["-p", "servoshell", "--no-default-features", "--features", "default_base"],
+    "window": ["-p", "preck-shell", "--no-default-features", "--features", "window,spidermonkey"],
+    "servoshell": ["-p", "servoshell", "--no-default-features", "--features", "default_engine,spidermonkey,js_jit"],
     NEXT: ["-p", "servoshell", "--no-default-features", "--features", "default_engine,boa"],
 }
 

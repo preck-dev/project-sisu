@@ -25,11 +25,11 @@ path = "src/main.rs"
 required-features = ["window"]
 
 [features]
-default = ["window", "spidermonkey"]
+default = ["window", "boa"]
 
 # The JavaScript engine of the window, as servoshell's two features: exactly one of the two with
-# `window`. The build on Boa is `--no-default-features --features window,boa` (docs/building.md,
-# "Building with Boa"). `js_jit` belongs to SpiderMonkey: it lifts the ban on new machine code in
+# `window`. The build on SpiderMonkey is `--no-default-features --features window,spidermonkey`
+# (docs/building.md, "Building with SpiderMonkey"). `js_jit` belongs to SpiderMonkey: it lifts the ban on new machine code in
 # content processes, which the Boa build keeps. With both on, the engine is SpiderMonkey's only.
 spidermonkey = ["servo?/spidermonkey", "servo?/js_jit", "preck-blocker/spidermonkey"]
 boa = ["servo?/boa", "preck-blocker/boa"]

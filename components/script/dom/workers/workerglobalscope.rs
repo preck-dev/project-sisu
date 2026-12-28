@@ -45,6 +45,7 @@ use script_bindings::domstring::TracedDOMString;
 use script_bindings::reflector::DomObject;
 #[cfg(feature = "devtools")]
 use script_bindings::root::rooted_heap_handle;
+#[cfg(feature = "spidermonkey")]
 use script_bindings::trace::CustomTraceable;
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::generic_channel::{GenericSend, GenericSender, RoutedReceiver};

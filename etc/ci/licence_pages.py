@@ -22,7 +22,7 @@ a build needs no cargo-about. This script is what keeps them true:
 `boa` writes that page over preck/shell/LICENCES.html, so that a Boa build of the window that is handed
 to a person holds its own licences; it is for a build machine and is not committed. `check` also
 generates, without keeping them, that page, the page of a build that has the `boa` feature and
-the page of one that has not, and tests what each says (VARIANTS below). The template marks the parts
+tests what each says (VARIANTS below). The template marks the parts
 that belong to one package (`<!-- if-package NAME -->`, see select()), so that the page of a program
 that does not hold the engine, or SQLite, does not say that it does. Run it from anywhere in
 a checkout, with `cargo about` on the path at the version named below (`./mach bootstrap`
@@ -107,6 +107,8 @@ class Page:
     lacks: list = field(default_factory=list)
     # (package, notice): a part of the page that lists the package must also hold the notice.
     notices: list = field(default_factory=list)
+    # False: built with `--no-default-features`.
+    default_features: bool = True
 
 
 @dataclass
@@ -159,28 +161,35 @@ INTER_LINES = [
     "SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007",
 ]
 
-# The programs that are published. A program that is added gets a row here.
+# The programs that are published. A program that is added gets a row here. A page that is checked in is
+# the page of the engine of a release (.github/workflows/release-build.yml, RELEASE_ENGINE), which is
+# SpiderMonkey and not the default one (issue #2209): so the engine is named.
 PAGES = [
     Page(
         "servoshell",
         "ports/servoshell/Cargo.toml",
         "resources/resource_protocol/license.html",
+        features="default_engine,spidermonkey,js_jit,media-gstreamer",
+        default_features=False,
         packages=["servo", "servoshell", "mozjs_sys"],
         holds=["Libraries that are not Rust crates", "It is built on the "],
         # FreeType left the build in issue #108, and libpng, which came with it, too. A page may
         # hold neither again until a crate that carries it is added to the build.
-        no_packages=["freetype-sys", "freetype"],
-        lacks=["FreeType", "libpng", "The list of towns", "GeoNames", "The Inter typeface"],
+        # A page of a SpiderMonkey build lists nothing of Boa either.
+        no_packages=["freetype-sys", "freetype", "boa_engine", "wasmtime"],
+        lacks=["FreeType", "libpng", "The list of towns", "GeoNames", "The Inter typeface", "Unicode CLDR data"],
     ),
     Page(
         "preck-shell",
         "preck/shell/Cargo.toml",
         "preck/shell/LICENCES.html",
+        features="window,spidermonkey",
+        default_features=False,
         packages=["servo", "preck-shell", "iced"],
         holds=["Libraries that are not Rust crates", "It is built on the ", TOWNS_HEADING, *TOWNS_LINES, *INTER_LINES],
         notices=[(name, "Copyright 2019 Héctor Ramón, Iced contributors") for name in ICED_PACKAGES],
-        no_packages=["freetype-sys", "freetype"],
-        lacks=["FreeType", "libpng"],
+        no_packages=["freetype-sys", "freetype", "boa_engine", "wasmtime"],
+        lacks=["FreeType", "libpng", "Unicode CLDR data"],
     ),
     # preck-headless starts servoshell and does not link the engine, so its page names none of the
     # engine's packages, and the parts of the template that belong to them are left out (select).
@@ -210,7 +219,7 @@ CLDR_LINES = [
     "Copyright © 2015-2024 Unicode, Inc.",
 ]
 
-# The browser window on Boa (docs/building.md, "Building with Boa"): what its own page holds, and the
+# The browser window on Boa (docs/building.md, "Building with SpiderMonkey"): what its own page holds, and the
 # engine's in place of SpiderMonkey.
 BOA_WINDOW = Variant(
     "preck-shell on Boa",
@@ -237,8 +246,10 @@ BOA_COMPILER = Variant(
     holds=["LLVM Exceptions to the Apache 2.0 License"],
 )
 
-# These pages show what a program that turns `boa` on lists, and that one that does not lists none
-# of it.
+# These pages show what a program that turns `boa` on lists. That one that does not lists none of it
+# is checked on the checked-in pages of SpiderMonkey's build (PAGES): a page of `preck-js` alone cannot
+# be made without `boa`, because Cargo resolves the other crates of the workspace with their default
+# features, which turn it on.
 VARIANTS = [
     BOA_WINDOW,
     BOA_COMPILER,
@@ -249,12 +260,6 @@ VARIANTS = [
         packages=["boa_engine", "wasmtime"],
         holds=["LLVM Exceptions to the Apache 2.0 License", *CLDR_LINES],
         notices=[(name, "Copyright (c) 2019 Jason Williams") for name in BOA_PACKAGES],
-    ),
-    Variant(
-        "preck-js without the boa feature",
-        "preck/js/Cargo.toml",
-        no_packages=["boa_engine", "wasmtime"],
-        lacks=[CLDR_LINES[0]],
     ),
 ]
 
@@ -591,9 +596,9 @@ def check() -> int:
     problems = check_pins()
     for page in PAGES:
         print(f"{page.program}: generating the page for {page.manifest}")
-        fresh = generate(page.manifest, page.features)
+        fresh = generate(page.manifest, page.features, default_features=page.default_features)
         problems += mistakes_in(page.program, fresh, **expectations(page))
-        problems += notice_problems(page.program, fresh, page.manifest, page.features)
+        problems += notice_problems(page.program, fresh, page.manifest, page.features, page.default_features)
         path = ROOT / page.path
         have = path.read_text(encoding="utf-8") if path.exists() else ""
         if have != fresh:
@@ -635,9 +640,9 @@ def write() -> int:
     check_version()
     check_copies()
     for page in PAGES:
-        text = generate(page.manifest, page.features)
+        text = generate(page.manifest, page.features, default_features=page.default_features)
         problems = mistakes_in(page.program, text, **expectations(page))
-        problems += notice_problems(page.program, text, page.manifest, page.features)
+        problems += notice_problems(page.program, text, page.manifest, page.features, page.default_features)
         if problems:
             print("\n".join(problems), file=sys.stderr)
             return 1

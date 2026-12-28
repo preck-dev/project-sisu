@@ -54,11 +54,15 @@ fn defined_zlib_names(lines: &str) -> Vec<&str> {
 
 #[test]
 fn the_program_exports_no_name_of_zlib() {
-    // The control: zlib is in the program, so there is a name that could be exported.
-    assert!(
-        defined_zlib_names(&nm(&[])).contains(&"inflate"),
-        "the program does not define inflate, so the test would see nothing"
-    );
+    // The control, in SpiderMonkey's build: zlib's C names are in the program, so there is a name
+    // that could be exported. The build on Boa has nothing that asks for them (issue #2075), so
+    // there the test says only that no such name is exported.
+    if cfg!(feature = "spidermonkey") {
+        assert!(
+            defined_zlib_names(&nm(&[])).contains(&"inflate"),
+            "the program does not define inflate, so the test would see nothing"
+        );
+    }
     let dynamic = nm(&["--dynamic"]);
     assert!(!dynamic.is_empty(), "the program has no dynamic table");
     assert_eq!(defined_zlib_names(&dynamic), Vec::<&str>::new());

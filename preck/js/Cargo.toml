@@ -20,12 +20,12 @@ name = "js"
 path = "src/lib.rs"
 
 [features]
-default = ["spidermonkey"]
+default = ["boa"]
 
 # Passes SpiderMonkey through unchanged: `mozjs` is re-exported whole.
 spidermonkey = ["dep:mozjs"]
 
-# Boa and Wasmtime, built next to SpiderMonkey and used by nothing yet. Off by default.
+# Boa and Wasmtime: the default engine. With `spidermonkey` on as well, SpiderMonkey is offered.
 # See docs/decisions/0003-boa-and-wasmtime.md.
 boa = [
     "dep:boa_engine",
