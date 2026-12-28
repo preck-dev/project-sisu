@@ -343,12 +343,18 @@ jobs:
       # The browser window of issue #55 (docs/shell.md), on Boa. Cargo builds the engine again for it,
       # without crown, which is SpiderMonkey's. Two parts build it: "build", before the smoke test, because
       # the typing check runs beside it, and "page tests", which runs the checks of the window (issue #2223).
-      - name: Build the browser window (./mach build -p preck-shell)
+      # Cargo and not `./mach build -p`: mach ends by looking for the servoshell program and fails without
+      # one, and "page tests" builds none. The second command is what mach builds beside it: the program
+      # that compiles WebAssembly (issue #1990).
+      - name: Build the browser window (cargo build -p preck-shell)
         id: build-shell
         if: ${{ !cancelled() && ((github.job == 'build' && steps.build.conclusion == 'success') || github.job == 'pages') }}
         env:
           RUSTFLAGS: -D warnings
-        run: ./mach build --locked -p preck-shell
+        run: |
+          set -euo pipefail
+          cargo build --locked -p preck-shell
+          cargo build --locked --manifest-path preck/wasm-compiler/Cargo.toml --features compile
 
       # The headless smoke test of issue #5 (docs/headless.md): it loads
       # pages in servoshell with no window and checks what they show. Page
