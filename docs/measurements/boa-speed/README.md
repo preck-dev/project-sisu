@@ -121,7 +121,7 @@ Instructions are counted with Callgrind (`VALGRIND` names the program). That tak
 
 ## A handler of several seconds (issue 2257)
 
-At position 28 one task stood out: the page's `DOMContentLoaded` handler, 9 s on Boa and 2.1 s on SpiderMonkey in the visits of issue 2255. It is a script of the page that walks the whole tree, shadow roots included, in a `querySelectorAll` of its own, once for each kind of component. No layout is asked for.
+At position 28 one task stood out: the page's `DOMContentLoaded` handler, 9 s on Boa and 2.1 s on SpiderMonkey with its compilers in the visits of issue 2255. It is a script of the page that walks the whole tree, shadow roots included, in a `querySelectorAll` of its own, once for each kind of component. No layout is asked for.
 
 **Where the time goes**, from samples of one replay (`replay/`) on 28 December 2026, as shares of 8 s within the task, callees included:
 
@@ -143,23 +143,25 @@ python3 replay/counted_visit.py live - "file://$PWD/walk.html" walk.json .../ser
 grep "part " walk.json.log
 ```
 
-Milliseconds, median of five runs in turns of `dev` with the pin at `263aa912` (before) and with the fork's topic `array-of-length` on it (after), and of three runs of SpiderMonkey, on 28 December 2026:
+Milliseconds. Before and after are the median of five runs in turns of `dev` with the pin at `263aa912` (before) and with the fork's topic `array-of-length` on it (after). SpiderMonkey is the median of three runs with its compilers and of three, made later, without them (`--pref=js_disable_jit=true`, load about 5). All on 28 December 2026:
 
-| Part | Before | After | SpiderMonkey |
-| --- | --- | --- | --- |
-| whole walk | 169 | 151 | 27 |
-| `Array.from(children)` | 41 | 40 | 8 |
-| `children`, by index | 29 | 28 | 6 |
-| `Array.from` of an array of 4 | 112 | 114 | 7 |
-| `matches` | 66 | 63 | 19 |
-| `instanceof` | 56 | 54 | 24 |
-| `shadowRoot` | 39 | 38 | 2 |
-| `split` | 76 | 76 | 6 |
-| `push.apply` of an empty array | 33 | 34 | 4 |
-| copy of an empty array with `Array(n)` | 111 | 64 | 2 |
+| Part | Boa before | Boa after | SpiderMonkey with compilers | SpiderMonkey without compilers |
+| --- | --- | --- | --- | --- |
+| whole walk | 169 | 151 | 27 | 193 |
+| `Array.from(children)` | 41 | 40 | 8 | 98 |
+| `children`, by index | 29 | 28 | 6 | 37 |
+| `Array.from` of an array of 4 | 112 | 114 | 7 | 688 |
+| `matches` | 66 | 63 | 19 | 127 |
+| `instanceof` | 56 | 54 | 24 | 132 |
+| `shadowRoot` | 39 | 38 | 2 | 120 |
+| `split` | 76 | 76 | 6 | 174 |
+| `push.apply` of an empty array | 33 | 34 | 4 | 122 |
+| copy of an empty array with `Array(n)` | 111 | 64 | 2 | 140 |
 
 **What the topic does:** `Array(n)` made an empty array, looked up `Array.prototype` and then wrote `length`; now the array is made with its length.
 
-**The task before and after**, seven replays each in turns, from the first to the last sample of the task, on a machine with other work (load 4 to 9 on 16 cores): median 7.45 s before (7.05 to 9.86) and 7.35 s after (6.84 to 8.13). The clock does not tell them apart. The instructions of the busiest script thread over the whole visit fell from 135.5 to 129.7 thousand million (4 %).
+**The task before and after**, seven replays each in turns, from the first to the last sample of the task, on a machine with other work (load 4 to 9 on 16 cores): median 7.45 s before (7.05 to 9.86) and 7.35 s after (6.84 to 8.13). The clock does not tell them apart. The share of the `Array` constructor in the task did fall, from 7.9 % to 1.8 % (medians of the seven). The instructions of the busiest script thread over the whole visit fell from 135.5 to 129.7 thousand million (4 %).
+
+**Without compilers:** the same task, replayed twice with SpiderMonkey and `js_disable_jit`, under the same load, took 6.52 and 7.14 s, against 7.35 s on Boa with the topic. So nothing in the task is unusually expensive on Boa: it is about as fast here as SpiderMonkey without its compilers, and the far shorter 2.1 s come from the compilers.
 
 **Still open:** reading `length` and the items of a list of the DOM without the general `get`. It can gain at most the 13 % of the task named above.
