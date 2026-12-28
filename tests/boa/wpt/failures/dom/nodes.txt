@@ -253,7 +253,6 @@ FAIL /dom/nodes/moveBefore/moveBefore-nodeiterator.html "moveBefore() runs NodeI
 FAIL /dom/nodes/moveBefore/moveBefore-shadow-root.html "moveBefore() of <slot> within the same shadow tree preserves state on the slot, fallback content, and assigned nodes"
 FAIL /dom/nodes/moveBefore/moveBefore-shadow-root.html "moveBefore() of a subtree across trees detaches assigned nodes only for slots in the source TreeScope"
 FAIL /dom/nodes/moveBefore/moveBefore-shadow-root.html "moveBefore() preserves active fallback state and invalidates style across same-task slot roundtrips"
-FAIL /dom/nodes/moveBefore/moveBefore-size-query.html "moveBefore() between different size containers invalidates target"
 FAIL /dom/nodes/moveBefore/moveBefore-style-roots.html "moveBefore() with dirty pseudo-element into display:none container clears recalc root"
 FAIL /dom/nodes/moveBefore/mutation-observer-moved-subtree.window.html "A subtree moved out of an observed subtree by moveBefore() is observed until mutation observers are notified"
 FAIL /dom/nodes/moveBefore/pointer-events.html "Pointer capture should not be released when moving"
