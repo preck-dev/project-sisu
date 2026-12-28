@@ -919,6 +919,9 @@ struct App {
     /// Set once the window is open and has been shown: the page test waits for it. A window on
     /// a start page has no `page_size`, which only the view of a web page reports.
     shown: bool,
+    /// Set for the window that the program starts with: it asks for the keyboard when it is
+    /// shown (issue #2256). Windows gives a program that a script started none by itself.
+    takes_keyboard: bool,
     /// Set by the command "New window" until the window has been opened (`app/windows.rs`).
     wants_window: Option<WindowKind>,
     /// What the tab's menu or a drag asked for, until `app/windows.rs` has done it.
@@ -1606,7 +1609,14 @@ impl App {
                 self.shown = true;
                 let show = match self.access.window {
                     Some(id) if bridge::HIDE_UNTIL_INSTALLED => {
-                        window::set_mode(id, window::Mode::Windowed)
+                        let visible = window::set_mode(id, window::Mode::Windowed);
+                        // Does nothing where the window has the keyboard already, as after a
+                        // double click. Only Windows hides the window until here.
+                        if self.takes_keyboard {
+                            visible.chain(window::gain_focus(id))
+                        } else {
+                            visible
+                        }
                     },
                     _ => Task::none(),
                 };
