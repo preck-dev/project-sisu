@@ -851,7 +851,8 @@ impl LineItemLayout<'_, '_> {
         // offset, which is the sum of the start component of the padding, border, and margin.
         // This needs to be added to the calculated block and inline positions.
         // Make the final result relative to the parent box.
-        let containing_block = self.containing_block();
+        // Borrowed through `self.layout` alone, as `self.text_overflow` is changed below.
+        let containing_block = self.layout.containing_block();
         let ifc_writing_mode = containing_block.style.writing_mode;
         let content_rect = {
             let atomic_fragment = &atomic.fragment;
