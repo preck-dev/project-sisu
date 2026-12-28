@@ -175,8 +175,7 @@ fn test_what_takes_the_ordinary_way() {
     assert!(phases[2].contains("BuiltDisplayList"), "{phases:?}");
     assert!(!phases[2].contains("UpdatedProperties"), "{phases:?}");
 
-    // A transform that a script sets has no animation. It is set on a box that had none: one
-    // that had keeps the last value of its animation (#2194).
+    // A transform that a script sets has no animation.
     let phases = page.text(
         "const still = document.getElementById('still'); \
          still.style.transform = 'translateX(1px)'; step(0); \
