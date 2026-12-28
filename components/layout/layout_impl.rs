@@ -200,6 +200,10 @@ pub struct LayoutThread {
     /// Whether the last reflow stopped at its limit of passes for query containers.
     container_queries_pending: Cell<bool>,
 
+    /// The number of the current reflow, to tell which elements it styled for the first
+    /// time. See [`StyleData::first_styled_reflow`].
+    reflow_number: Cell<u32>,
+
     /// What the last display list sent to `Paint` was.
     last_display_list_hash: LastSent,
 
@@ -1071,6 +1075,7 @@ impl LayoutThread {
             need_new_display_list: Cell::new(false),
             has_size_containers: Cell::new(false),
             container_queries_pending: Cell::new(false),
+            reflow_number: Cell::new(0),
             last_display_list_hash: Default::default(),
             need_new_stacking_context_tree: Cell::new(false),
             box_tree: Default::default(),
@@ -1305,6 +1310,10 @@ impl LayoutThread {
                 animation_timeline_value: reflow_request.animation_timeline_value,
             });
 
+            if !self.container_queries_pending.get() {
+                self.reflow_number
+                    .set(self.reflow_number.get().wrapping_add(1));
+            }
             let (mut reflow_phases_run, iframe_sizes, changed_web_fonts) = self
                 .restyle_and_build_trees(
                     &mut reflow_request,
@@ -1332,6 +1341,7 @@ impl LayoutThread {
                     }
                     if !container_queries::update_container_sizes(
                         root_element.as_node(),
+                        self.reflow_number.get(),
                         &mut updated,
                     ) {
                         break;
@@ -1605,6 +1615,7 @@ impl LayoutThread {
             parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
             device_size: reflow_request.viewport_details.device_size.cast_unit(),
             met_size_container: AtomicBool::new(false),
+            reflow_number: self.reflow_number.get(),
         };
 
         let restyle = reflow_request

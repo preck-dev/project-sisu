@@ -133,6 +133,10 @@ pub struct StyleData {
     #[ignore_malloc_size_of = "no heap memory"]
     pub container_size:
         atomic_refcell::AtomicRefCell<euclid::default::Size2D<Option<app_units::Au>>>,
+
+    /// The reflow whose style traversal gave this element its first style.
+    #[ignore_malloc_size_of = "no heap memory"]
+    pub first_styled_reflow: std::sync::atomic::AtomicU32,
 }
 
 /// Information that we need stored in each DOM node.

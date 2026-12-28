@@ -316,7 +316,6 @@ fn test_the_rule_as_script_sees_it() {
 /// The first pass styles without the size of the container. That must not count as a
 /// style to make a transition from.
 #[test]
-#[ignore = "a transition from the first pass still starts; to be fixed behind the pref (#2176)"]
 fn test_no_transition_from_the_first_pass() {
     let page = "<style>%23c { container-type: inline-size; width: 300px }\
         %23t { color: rgb(0, 0, 0); transition: color 100s }\
@@ -326,4 +325,93 @@ fn test_no_transition_from_the_first_pass() {
         // With a transition from the first pass this would still be close to black.
         assert_eq!(run("getComputedStyle(t).color"), "rgb(100, 200, 250)");
     });
+}
+
+/// The same for elements that a script adds, and for elements that are shown again, inside
+/// nested containers. An element that was there before still has its transition.
+#[test]
+fn test_transitions_of_elements_added_or_shown_later() {
+    let page = "<style>.c { container-type: inline-size; width: 300px }\
+        .t, .t::before { color: rgb(0, 0, 0); transition: color 100s } .t::before { content: 'a' }\
+        @container (min-width: 200px) { .t, .t::before { color: rgb(100, 200, 250) } }\
+        </style><div class=c id=outer></div>";
+    check(page, |_, run| {
+        let new = "rgb(100, 200, 250) rgb(100, 200, 250)";
+        let read = "getComputedStyle(t).color + ' ' + getComputedStyle(t, '::before').color";
+        // Into a container that has its size, and with a container of its own around it.
+        let add = |html: &str| run(&format!("outer.innerHTML = '{html}'; {read}"));
+        assert_eq!(add("<div class=t id=t></div>"), new);
+        assert_eq!(
+            add("<div class=c><div class=c><div class=t id=t></div></div></div>"),
+            new
+        );
+        let show = |display: &str| run(&format!("outer.style.display = '{display}'; {read}"));
+        show("none");
+        assert_eq!(show("block"), new);
+
+        // A change of size that the user can see is a change to make a transition from.
+        // The colour is then still the old one, at the start of its transition.
+        let shrink = "document.querySelectorAll('.c').forEach(e => e.style.width = '100px')";
+        assert_eq!(run(&format!("{shrink}; {read}")), new);
+    });
+}
+
+/// Size containment has no effect on tables and table cells, and a query to them has no
+/// answer: <https://drafts.csswg.org/css-contain-2/#containment-size>
+#[test]
+fn test_tables_and_cells_are_not_contained() {
+    let page = "<style>.c { container-type: inline-size } .x { width: 70px; height: 1px }\
+        table { border-spacing: 0 } td { padding: 0 }\
+        @container (min-width: 1px) { .x { height: 2px } }</style>\
+        <table class=c><tr><td><div class=x></div></td></tr></table>\
+        <table><tr><td class=c><div class=x></div></td></tr></table>\
+        <div style='display: table' class=c><div class=x></div></div>\
+        <div class=c style='width: 300px'><div style='display: table' class=c>\
+        <div class=x></div></div></div>";
+    check(page, |_, run| {
+        // The last one is the container around the last table, which is a plain one.
+        assert_eq!(
+            run(
+                "[...document.querySelectorAll('table.c, td.c, div[style*=table].c')]\
+                .map(e => e.getBoundingClientRect().width).join()"
+            ),
+            "70,70,70,70"
+        );
+        // Also inside a container that could answer: the table is the one that is asked.
+        assert_eq!(
+            run("[...document.querySelectorAll('.x')]\
+                .map(e => e.getBoundingClientRect().height).join()"),
+            "1,1,1,1"
+        );
+    });
+}
+
+/// A query container is an independent formatting context, also one made by script: the
+/// margin of a child stays inside, and it makes room for a float. It is no containing block
+/// for positioned descendants.
+#[test]
+fn test_a_container_is_an_independent_formatting_context() {
+    let page = "<style>body { margin: 0; width: 400px } %23f { float: left; width: 30px; height: 50px }\
+        %23c { height: 100px } %23m { margin-top: 10px; height: 5px }\
+        %23a { position: absolute; left: 0; width: 1px; height: 1px }</style>\
+        <div id=f></div><div id=c><div id=m></div><div id=a></div></div>";
+    check(page, |_, run| {
+        let read = "[c.getBoundingClientRect().x, c.getBoundingClientRect().y,\
+            m.getBoundingClientRect().y, a.getBoundingClientRect().x].join()";
+        assert_eq!(run(read), "0,10,10,0");
+        assert_eq!(
+            run(&format!("c.style.containerType = 'inline-size'; {read}")),
+            "30,0,10,0"
+        );
+        assert_eq!(
+            run(&format!("c.style.containerType = 'normal'; {read}")),
+            "0,10,10,0"
+        );
+    });
+}
+
+/// The pref is on without anyone asking for it.
+#[test]
+fn test_container_queries_are_on_by_default() {
+    assert!(Preferences::default().layout_css_container_queries_enabled);
 }
