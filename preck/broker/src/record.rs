@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -45,7 +45,7 @@ use uuid::Uuid;
 use webrender_api::{FontInstanceKey, FontKey};
 
 use crate::answers::{AnswerBounds, Answers};
-use crate::budget::DescriptorBudget;
+use crate::budget::{DescriptorBudget, Slot};
 use crate::compiler::MOST_COMPILES;
 use crate::handed_ports::HandedPorts;
 use crate::ids::{COOKIE_LISTENERS, HISTORY_STATES, Owner, SERVICE_WORKER_NAMESPACES};
@@ -187,6 +187,11 @@ pub const MOST_PENDING_BOTTLE_REQUESTS: usize = 32;
 
 /// How many bottles the first process gives one process, over its life (check 30).
 pub const MOST_BOTTLES: usize = 1024;
+
+/// How many connections to client storage a process may have at a time (check 69). Each has a
+/// thread of the first process that reads it. A window or a worker opens one, the first time that
+/// its script asks `navigator.storage` for something.
+pub const MOST_STORAGE_CONNECTIONS: usize = 64;
 
 /// How many hang alerts a process may send in [`HANG_ALERT_WINDOW`] (check 31). The hang monitor
 /// sends one for each hang that it finds, at most one every few seconds for each thread. The
@@ -889,6 +894,8 @@ struct Held {
     /// The gate of this process's client-storage channel, kept so that a bottle's handle can be
     /// swapped for it. Taken away by [`ProcessRecord::close`], so that the gate can end.
     client_storage_gate: Option<GenericSender<ClientStorageThreadMessage>>,
+    /// The connections to client storage that the process has (check 69).
+    storage_connections: Arc<AtomicUsize>,
     /// Whether [`ProcessRecord::close`] was called: the constellation let go of the process, which
     /// may still send what it does while it ends.
     closed: bool,
@@ -3867,6 +3874,17 @@ impl ProcessRecord {
 
     pub(crate) fn client_storage_gate(&self) -> Option<GenericSender<ClientStorageThreadMessage>> {
         self.held().client_storage_gate.clone()
+    }
+
+    /// A place for one more connection to client storage (check 69), given back when it is
+    /// dropped.
+    pub(crate) fn storage_connection_slot(&self) -> Option<Slot> {
+        Slot::take(&self.held().storage_connections, MOST_STORAGE_CONNECTIONS)
+    }
+
+    /// How many connections to client storage the process has.
+    pub fn storage_connections(&self) -> usize {
+        self.held().storage_connections.load(Ordering::Relaxed)
     }
 
     /// The process's number, for what is counted as its own outside the record.

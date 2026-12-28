@@ -12,10 +12,14 @@
 use std::sync::Arc;
 use std::thread;
 
-use servo_base::generic_channel::{self, GenericSender};
+use crossbeam_channel::{Sender, bounded};
+use servo_base::generic_channel::{self, GenericCallback, GenericSender, SendError};
 use servo_base::id::WebViewId;
 use servo_url::ImmutableOrigin;
 use storage_traits::cache_storage::{CacheStorageThreadMessage, CacheStorageThreadResponse};
+use storage_traits::client_storage::connection::{
+    Request, StorageManagerRequest, ToBackend, ToClient,
+};
 use storage_traits::client_storage::{
     ClientStorageThreadHandle, ClientStorageThreadMessage, StorageProxyMap,
 };
@@ -26,9 +30,9 @@ use storage_traits::indexeddb::{
 use storage_traits::webstorage_thread::WebStorageThreadMsg;
 
 use crate::Refused;
-use crate::budget::{DESCRIPTORS_OF_A_CHANNEL, HeldDescriptors};
+use crate::budget::{DESCRIPTORS_OF_A_CHANNEL, HeldDescriptors, Slot};
 use crate::gate::Owed;
-use crate::record::ProcessRecord;
+use crate::record::{MOST_STORAGE_CONNECTIONS, ProcessRecord};
 
 pub const WEB_STORAGE: &str = "web-storage";
 pub const INDEXED_DB: &str = "indexed-db";
@@ -536,6 +540,166 @@ pub fn client_storage_rule(
     };
     record.turn_away(CLIENT_STORAGE, &refused);
     None
+}
+
+// ---------------------------------------------------------------------------------------------
+// A connection to client storage: `navigator.storage`.
+
+/// The largest message that is taken on a connection to client storage, in bytes. The largest
+/// that the engine sends is under 20.
+pub const MOST_CONNECTION_MESSAGE_BYTES: usize = 64;
+
+/// How many requests of one connection the storage thread may have that it has not answered. The
+/// gate reads no further until it has answered one, so that a process cannot fill the thread's
+/// queue, which has no end.
+pub const MOST_UNANSWERED_STORAGE_REQUESTS: usize = 32;
+
+/// **Check 69, what is sent on a connection to client storage.** The connection is for `origin`:
+/// the process must hold its site, and the message must be a small one of the kinds below.
+pub fn check_connection_message(
+    record: &ProcessRecord,
+    origin: &ImmutableOrigin,
+    message: &ToBackend,
+    size: usize,
+) -> Result<(), Refused> {
+    if size > MOST_CONNECTION_MESSAGE_BYTES {
+        return Err(Refused::new(
+            "(too large)",
+            format!("it sent a message of {size} bytes on a connection to client storage"),
+        ));
+    }
+    match message {
+        ToBackend::Request {
+            request: Request::StorageManager(request),
+            ..
+        } => match request {
+            StorageManagerRequest::Persisted => storage_of(record, "Persisted", origin),
+            StorageManagerRequest::Persist { .. } => storage_of(record, "Persist", origin),
+            StorageManagerRequest::Estimate => storage_of(record, "Estimate", origin),
+        },
+        ToBackend::Close => Ok(()),
+    }
+}
+
+/// What a connection holds of the first process until its gate ends.
+struct ConnectionPlace {
+    _slot: Slot,
+    /// Those of the gate's channel and of the one that the storage thread answers into.
+    _descriptors: HeldDescriptors,
+}
+
+/// The gate of one connection: a thread of the first process that reads what the process sends,
+/// and passes on to `backend`, the storage thread's end, what [`check_connection_message`] lets
+/// by. It ends when the process has dropped its sender, and `backend` is dropped with it, so the
+/// storage thread lets go of the connection.
+fn connection_gate(
+    record: Arc<ProcessRecord>,
+    origin: ImmutableOrigin,
+    backend: GenericCallback<ToBackend>,
+    place: ConnectionPlace,
+    unanswered: Sender<()>,
+) -> Result<GenericCallback<ToBackend>, SendError> {
+    let scope = record.answers().scope_of(CLIENT_STORAGE);
+    let mut backend = Some(backend);
+    GenericCallback::new_read_on_thread_sized(
+        "Gate:storage-connection".to_owned(),
+        scope,
+        move |received| {
+            let _place = &place;
+            // Nothing of a process that is to be ended is passed on (#1334), and nothing of one
+            // that the constellation has let go of.
+            if record.broke_the_rules() || record.is_closed() {
+                backend = None;
+                return;
+            }
+            let (message, size) = match received {
+                Ok(received) => received,
+                Err(error) => {
+                    record.refuse(CLIENT_STORAGE, "(unreadable)", error.to_string());
+                    return;
+                },
+            };
+            if let Err(refused) = check_connection_message(&record, &origin, &message, size) {
+                record.turn_away(CLIENT_STORAGE, &refused);
+                return;
+            }
+            // Waits while the storage thread has as many of this connection's requests as it
+            // may. An error: the thread has let go of the connection.
+            if matches!(message, ToBackend::Request { .. }) && unanswered.send(()).is_err() {
+                backend = None;
+            }
+            if let Some(backend) = &backend {
+                let _ = backend.send(message);
+            }
+        },
+    )
+}
+
+/// **Check 69, a connection to client storage.** The constellation hands `client`, the process's
+/// end, to the storage thread, which answers it with a sender for the requests, and what is sent
+/// on that sender would come past no gate. So the thread is given a callback of the first process
+/// in its place, which passes the answers on and hands the process the sender of a gate
+/// ([`connection_gate`]) instead of the thread's.
+pub(crate) fn gate_connection(
+    record: &Arc<ProcessRecord>,
+    origin: &ImmutableOrigin,
+    client: GenericCallback<ToClient>,
+) -> Result<GenericCallback<ToClient>, Refused> {
+    let refused = |reason: String| {
+        Refused::asked_by_a_page(
+            "NewClientStorageConnection",
+            format!("it asked for another connection to client storage, and {reason}"),
+        )
+    };
+    let slot = record
+        .storage_connection_slot()
+        .ok_or_else(|| refused(format!("it has {MOST_STORAGE_CONNECTIONS} already")))?;
+    let descriptors = record
+        .answers()
+        .hold_descriptors(2 * DESCRIPTORS_OF_A_CHANNEL)
+        .map_err(refused)?;
+    let (unanswered, answered) = bounded::<()>(MOST_UNANSWERED_STORAGE_REQUESTS);
+    // Taken by the gate, once the storage thread has accepted the connection.
+    let mut waiting = Some((
+        ConnectionPlace {
+            _slot: slot,
+            _descriptors: descriptors,
+        },
+        unanswered,
+    ));
+    let record = Arc::clone(record);
+    let origin = origin.clone();
+    GenericCallback::new(move |message| match message {
+        Ok(ToClient::Connected { to_backend }) => {
+            let Some((place, unanswered)) = waiting.take() else {
+                return;
+            };
+            match connection_gate(
+                Arc::clone(&record),
+                origin.clone(),
+                to_backend,
+                place,
+                unanswered,
+            ) {
+                Ok(to_backend) => {
+                    let _ = client.send(ToClient::Connected { to_backend });
+                },
+                // The thread's sender is dropped, so it lets go of the connection, and the
+                // process sees it close.
+                Err(error) => log::warn!("No gate for a connection to client storage: {error}"),
+            }
+        },
+        Ok(response @ ToClient::Response { .. }) => {
+            let _ = answered.try_recv();
+            let _ = client.send(response);
+        },
+        Err(error) => log::warn!("The storage thread's answer does not read: {error}"),
+    })
+    .map_err(|error| {
+        refused(format!(
+            "the first process could not make a channel: {error}"
+        ))
+    })
 }
 
 // ---------------------------------------------------------------------------------------------

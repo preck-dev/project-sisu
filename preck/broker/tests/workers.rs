@@ -155,6 +155,13 @@ fn worker_messages() -> Vec<(&'static str, M)> {
             ),
         ),
         (
+            "NewClientStorageConnection",
+            M::NewClientStorageConnection(
+                origin.clone(),
+                GenericCallback::new(|_| {}).expect("a callback"),
+            ),
+        ),
+        (
             "ScheduleBroadcast",
             M::ScheduleBroadcast(
                 routers,
@@ -216,13 +223,6 @@ fn page_messages(own_page: PipelineId, webview: WebViewId) -> Vec<(&'static str,
         (
             "RegisterInterest",
             M::RegisterInterest(ConstellationInterest::StorageEvent),
-        ),
-        (
-            "NewClientStorageConnection",
-            M::NewClientStorageConnection(
-                url("http://www.own.example/").origin(),
-                GenericCallback::new(|_| {}).expect("a callback"),
-            ),
         ),
         (
             "DiscardTopLevelBrowsingContext",
