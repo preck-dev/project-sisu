@@ -26,13 +26,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - SpiderMonkey: the window's unit and page tests on it (issue #2209)
 - Tab close: a tab with an endless script is closed (`python3 tests/boa/tab-close/run.py target/debug/servoshell`, issue #855), and before that, in the same run, a tab whose last handlers never end (issue #1391), which also fails unless a tab that opened and then lost a second tab on its own thread still runs script, or if the tab that opened a second one with an endless handler loses its mutation observer's notifications (issue #1243)
 - Time zone: the page of `Date` and `Intl` in the system's time zone on the SpiderMonkey build (`python3 tests/boa/time-zone/run.py target/debug/servoshell`, issue #1932)
-- Window: the browser window (`-p preck-shell`) and every check that runs it
-- Window check, downloads: the check of downloads
-- Window check, place: the check of the place
-- Window check, self-check: the window's self-check
-- Window check, start pages: the check of the start pages
-- Window check, `strace`: the `strace` checks, typing in the address field (issue #551) among them
-- Window check, tabs: the check of tabs
+- Window: the browser window (`-p preck-shell`), for the typing check; its other checks are in the page tests' part (issue #2223)
 
 ## `Linux part (unit tests)`
 
@@ -63,6 +57,13 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Page tests: the `cargo test -p preck-shell --test …` page tests that start a server on the loopback address and load pages in the engine
 - preck-shell with the window: the `cargo test` of its unit tests with the window
 - Search field and check box: the tests of the search field of Settings and of the check box, which need neither a server nor pages in the engine
+- Window: the browser window (`-p preck-shell`) and the checks that run it (issue #2223)
+- Window check, downloads: the check of downloads
+- Window check, place: the check of the place
+- Window check, self-check: the window's self-check
+- Window check, start pages: the check of the start pages
+- Window check, `strace`: the `strace` checks, typing in the address field (issue #551) among them
+- Window check, tabs: the check of tabs
 
 ## `Linux part (servoshell on Boa)`
 
