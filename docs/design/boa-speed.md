@@ -1353,6 +1353,64 @@ V8 without any compiler needs 2.2 times less time than Boa at position 57 and ab
 - **Three forms of code are named and priced, and are to be built next:** texts and names in backticks, calls of functions that are one operator, and small arrays that never leave their function. By calculation 16 to 17% of the script time at 57 and 12% at 26.
 - **All topics of issues 2099, 2130, 2132 and 2133 together** take 3.6% off the instructions at 57 and nothing at 26. `small-arrays` alone gives 2.9% of it and is recommended for the merge; the others stay out.
 
+### A script that is read again (issue 2140), 27 December 2026
+
+**What was there already:** section 8. A function of a script is checked, and parsed when it is called, so "compile only what is called" is in the pinned Boa. `eval`, `Function` and modules are still parsed whole.
+
+**What two target sites read**, one visit each with a Boa that prints every text it reads (the fork at `b66d35d5`, `dev` at `bdfceccb08`; a release build, a shared Linux machine). "Again" means the same text in the same script thread:
+
+| | Position 78 | Position 89 |
+| --- | ---: | ---: |
+| Scripts read (of them again) | 595 (348) | 201 (84) |
+| Code units of scripts (again) | 39.8 million (15.3) | 10.3 million (0.3) |
+| Functions parsed at a call (again) | 62,333 (53,796) | 13,076 (1,791) |
+| Code units of them (again) | 29.8 million (22.7) | 10.0 million (0.3) |
+| Functions compiled, never called | 3,637 of 82,596 | 5,936 of 22,639 |
+| Check, ms (again) | 695 (247) | 152 (7) |
+| Parse of scripts, ms (again) | 842 (259) | 141 (11) |
+| Parse at a call, ms (again) | 2,034 (1,666) | 534 (46) |
+| Analysis of scopes, ms | 551 | 118 |
+
+So the functions that are never called are mostly not compiled any more, and the analysis of scopes is the small part. On 78 the large part is that the frames of a page run the same scripts, and each realm checked and parsed them again.
+
+**What changed** (the fork's topic `read-before`): a context keeps the table of the check of a script and, from the second reading on, the parsed body of each function that it compiles. Scope analysis and the compiler work on a copy. The check and the parse are the same as before, so an early error is reported at the same time. Scripts only. What is kept is bounded: 32 Mi code units of scripts and 4 Mi of function bodies for a context. The parser still reads each script again for what is outside its functions. The browser gets the change with a move of the Boa pin, which is made apart from this text.
+
+**Read again with the change**, one visit each in the same way, with a first limit of 8 Mi for scripts (the time of a parse at a call now includes looking up and copying a kept body):
+
+| Milliseconds, all (of them again) | Position 78 before | with it | Position 89 before | with it |
+| --- | ---: | ---: | ---: | ---: |
+| Check | 695 (247) | 535 (59) | 152 (7) | 160 (7) |
+| Parse of scripts | 842 (259) | 785 (256) | 141 (11) | 129 (10) |
+| Parse at a call | 2,034 (1,666) | 1,704 (1,355) | 534 (46) | 508 (46) |
+
+**The limits.** The heaviest script thread on 78 reads 23 million code units of different scripts. With a limit of 8 Mi everything kept was dropped two or three times in a visit, so the limit is 32 Mi now. Counted with a Boa that prints each parse at a call, on the same two sites (medians, smallest to largest in brackets; 16 visits of each site with 8 Mi, 4 with each of the others, on the same machine at another hour):
+
+| Limits for scripts / bodies | 8 Mi / 4 Mi | 32 Mi / 4 Mi | 32 Mi / 16 Mi |
+| --- | ---: | ---: | ---: |
+| 78: times everything was dropped | 2 to 3 | 0 | 0 |
+| 78: kept body used, of about 62,500 calls | 10,400 (9,100 to 16,000) | 20,000 (18,400 to 20,100) | 20,100 (20,065 to 20,083) |
+| 78: parse or copy at a call, ms | 1,612 (1,373 to 1,807) | 1,491 (1,430 to 1,562) | 1,528 (1,413 to 1,616) |
+| 78: `rss`, MiB | 2,948 | 3,059 | 3,058 |
+| 89: kept body used, of about 15,200 calls | 42 | 817 | 817 |
+| 89: parse or copy at a call, ms | 591 (541 to 647) | 592 (558 to 613) | 566 (545 to 615) |
+| 89: `rss`, MiB | 1,882 | 1,912 | 1,904 |
+
+- A copy of a kept body takes about 8 ns for each code unit of the function, a parse about 70 ns.
+- 32 Mi costs about 110 MiB on 78 and 30 MiB on 89. On 78 the kept body is used about twice as often as with 8 Mi; the time saved is small against the spread of the visits.
+- More room for bodies changes nothing that shows, so it stays 4 Mi.
+- With 32 Mi about two thirds of the calls on 78 still parse. A body is kept only from the second reading of its script on, so a script that is read twice gains nothing. How much of the rest this explains is **not measured**.
+
+**The two sites**, with the limit of 8 Mi, five visits with each build in turns (`visit.py` of [boa-sites](../measurements/boa-sites/visit.py)); seconds until usable, median (smallest to largest), and the memory of all processes as the median of `rss`:
+
+| Position | Before | With `read-before` | `rss` before, MiB | with it |
+| --- | ---: | ---: | ---: | ---: |
+| 78 | 18.4 (16.8 to 19.6) | 17.1 (15.7 to 18.8) | 2,924 | 2,942 |
+| 89 | 13.2 (5.8 to 19.6) | 14.7 (9.1 to 20.9) | 1,885 | 1,886 |
+
+**No gain in the time until usable shows.** The visits differ by far more than the parsing that is saved, the pages come from the network, and the machine was busy.
+
+**Correctness.** Test262 with the optimiser on: 45,173 passed, 6,928 failed and 1,477 ignored, before and after. The random programs give the same lines before and after, and now run each program with late functions again in other realms. Four mutants are caught (kept at the first reading, a tagged template kept, strictness not part of the key, nothing kept). These runs were with the limit of 8 Mi. The drop at the limit has a test of its own since, which catches two more mutants (the bodies not cleared, the list of scripts read twice not cleared).
+
 ### Tried and not merged
 
 - **`further-prototypes`: no gain that shows.** The inline caches keep a property that stands further up the chain of prototypes than the direct one, up to eight levels; a `div` has six. It was measured on positions 12, 13 and 23, three rounds with the old and the new build in turn. The load took 71.6 s of the script threads before and 59.6 s after, 17 % less, and less in each round (23.5, 23.9 and 24.2 s before; 20.4, 18.8 and 20.5 s after); the interpreter's part went from 42.2 to 32.8 s. **But the new build had three changes**, `typed-elements` and a first form of `text-search` too, and this comparison cannot tell them apart. Visits differ much as well: position 13 took 4.5 to 8.2 s with the old build alone. The reads that no cache answers, which this change is about, went from 5.1 to 4.5 s, less than 1 % of the load; the estimate was a few percent. So a gain of its own is not shown, and not ruled out. **Measured alone since (the section before this one): no round showed more than 2% less until loaded, so the 17% were not this change's.** The branch `topic/prototypes-further-up` of the fork keeps it, with the `length` of typed arrays; its tests and Test262 are clean.
