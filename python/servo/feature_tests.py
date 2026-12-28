@@ -21,7 +21,7 @@ from servo import command_base
 TOP_DIR = Path(__file__).resolve().parents[2]
 
 
-def run(command: str, features: list[str], cargo_args: list[str]) -> tuple[list[str] | None, str]:
+def run(command: str, features: list[str], cargo_args: list[str], **options: bool) -> tuple[list[str] | None, str]:
     """The Cargo command line (None if `mach` ended before it) and what `mach` printed."""
     base = command_base.CommandBase.__new__(command_base.CommandBase)
     base.context = SimpleNamespace(topdir=str(TOP_DIR))
@@ -33,7 +33,7 @@ def run(command: str, features: list[str], cargo_args: list[str]) -> tuple[list[
     output = io.StringIO()
     with mock.patch.object(command_base, "call", return_value=0) as call, contextlib.redirect_stdout(output):
         try:
-            base.run_cargo_build_like_command(command, list(cargo_args), env={"RUSTFLAGS": ""})
+            base.run_cargo_build_like_command(command, list(cargo_args), env={"RUSTFLAGS": ""}, **options)
         except SystemExit as error:
             assert error.code == 1 and not call.called
             return None, output.getvalue()
@@ -100,6 +100,11 @@ class Engine(unittest.TestCase):
         for features in (["js_jit"], ["crown"], ["boa", "js_jit"]):
             with self.subTest(features=features):
                 line, output = run("check", features, [])
+                self.assertIsNone(line)
+                self.assertIn("needs `--features spidermonkey`", output)
+        for option in ("use_crown", "debug_mozjs"):
+            with self.subTest(option=option):
+                line, output = run("check", [], [], **{option: True})
                 self.assertIsNone(line)
                 self.assertIn("needs `--features spidermonkey`", output)
 
