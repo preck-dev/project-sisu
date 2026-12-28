@@ -22,7 +22,7 @@ a build needs no cargo-about. This script is what keeps them true:
 `boa` writes that page over preck/shell/LICENCES.html, so that a Boa build of the window that is handed
 to a person holds its own licences; it is for a build machine and is not committed. `check` also
 generates, without keeping them, that page, the page of a build that has the `boa` feature and
-the page of one that has not, and tests what each says (VARIANTS below). The template marks the parts
+tests what each says (VARIANTS below). The template marks the parts
 that belong to one package (`<!-- if-package NAME -->`, see select()), so that the page of a program
 that does not hold the engine, or SQLite, does not say that it does. Run it from anywhere in
 a checkout, with `cargo about` on the path at the version named below (`./mach bootstrap`
@@ -175,8 +175,9 @@ PAGES = [
         holds=["Libraries that are not Rust crates", "It is built on the "],
         # FreeType left the build in issue #108, and libpng, which came with it, too. A page may
         # hold neither again until a crate that carries it is added to the build.
-        no_packages=["freetype-sys", "freetype"],
-        lacks=["FreeType", "libpng", "The list of towns", "GeoNames", "The Inter typeface"],
+        # A page of a SpiderMonkey build lists nothing of Boa either.
+        no_packages=["freetype-sys", "freetype", "boa_engine", "wasmtime"],
+        lacks=["FreeType", "libpng", "The list of towns", "GeoNames", "The Inter typeface", "Unicode CLDR data"],
     ),
     Page(
         "preck-shell",
@@ -187,8 +188,8 @@ PAGES = [
         packages=["servo", "preck-shell", "iced"],
         holds=["Libraries that are not Rust crates", "It is built on the ", TOWNS_HEADING, *TOWNS_LINES, *INTER_LINES],
         notices=[(name, "Copyright 2019 Héctor Ramón, Iced contributors") for name in ICED_PACKAGES],
-        no_packages=["freetype-sys", "freetype"],
-        lacks=["FreeType", "libpng"],
+        no_packages=["freetype-sys", "freetype", "boa_engine", "wasmtime"],
+        lacks=["FreeType", "libpng", "Unicode CLDR data"],
     ),
     # preck-headless starts servoshell and does not link the engine, so its page names none of the
     # engine's packages, and the parts of the template that belong to them are left out (select).
@@ -245,8 +246,10 @@ BOA_COMPILER = Variant(
     holds=["LLVM Exceptions to the Apache 2.0 License"],
 )
 
-# These pages show what a program that turns `boa` on lists, and that one that does not lists none
-# of it.
+# These pages show what a program that turns `boa` on lists. That one that does not lists none of it
+# is checked on the checked-in pages of SpiderMonkey's build (PAGES): a page of `preck-js` alone cannot
+# be made without `boa`, because Cargo resolves the other crates of the workspace with their default
+# features, which turn it on.
 VARIANTS = [
     BOA_WINDOW,
     BOA_COMPILER,
@@ -257,14 +260,6 @@ VARIANTS = [
         packages=["boa_engine", "wasmtime"],
         holds=["LLVM Exceptions to the Apache 2.0 License", *CLDR_LINES],
         notices=[(name, "Copyright (c) 2019 Jason Williams") for name in BOA_PACKAGES],
-    ),
-    Variant(
-        "preck-js without the boa feature",
-        "preck/js/Cargo.toml",
-        features="spidermonkey",
-        default_features=False,
-        no_packages=["boa_engine", "wasmtime"],
-        lacks=[CLDR_LINES[0]],
     ),
 ]
 
