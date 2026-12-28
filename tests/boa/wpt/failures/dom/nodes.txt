@@ -87,7 +87,6 @@ ERROR /dom/nodes/Element-childElementCount-dynamic-add-svg.svg
 ERROR /dom/nodes/Element-childElementCount-dynamic-remove-svg.svg
 ERROR /dom/nodes/Element-childElementCount-nochild-svg.svg
 ERROR /dom/nodes/Element-childElementCount-svg.svg
-FAIL /dom/nodes/Element-closest.html "Element.closest with context node 'test4' and selector ':has(> :scope)'"
 FAIL /dom/nodes/Element-firstElementChild-entity-xhtml.xhtml "Entity References"
 ERROR /dom/nodes/Element-firstElementChild-entity.svg
 ERROR /dom/nodes/Element-firstElementChild-namespace-svg.svg
@@ -158,10 +157,8 @@ FAIL /dom/nodes/ParentNode-querySelector-All.html "In-document Element.querySele
 FAIL /dom/nodes/ParentNode-querySelector-All.html "In-document Element.querySelector: :first-line pseudo-element (one-colon syntax) selector, not matching any elements: #pseudo-element:first-line"
 FAIL /dom/nodes/ParentNode-querySelector-All.html "In-document Element.querySelectorAll: ::first-line pseudo-element (two-colon syntax) selector, not matching any elements: #pseudo-element::first-line"
 FAIL /dom/nodes/ParentNode-querySelector-All.html "In-document Element.querySelectorAll: :first-line pseudo-element (one-colon syntax) selector, not matching any elements: #pseudo-element:first-line"
-FAIL /dom/nodes/ParentNode-querySelector-basic-has.html "Basic :has() support in querySelector"
 FAIL /dom/nodes/ParentNode-querySelector-escapes.html "\"\\ud83dsurrogateFirst\" should never match with \"#\\\\d83d surrogateFirst\""
 FAIL /dom/nodes/ParentNode-querySelector-escapes.html "\"surrogateSecond\\udd11\" should never match with \"#surrogateSecond\\\\dd11\""
-FAIL /dom/nodes/ParentNode-querySelectorAll-nested-not-has.html "querySelectorAll with :not(:has(..))"
 FAIL /dom/nodes/ParentNode-replaceChildren-mutated-in-unload.https.html "ParentNode.replaceChildren() when an unload handler moves the parent into the new child"
 FAIL /dom/nodes/ParentNode-replaceChildren.html "Document.replaceChildren() with a DocumentFragment containing a single element, replacing an existing doctype and element."
 FAIL /dom/nodes/ParentNode-replaceChildren.html "Document.replaceChildren() with a doctype, replacing an existing doctype and element."
@@ -196,8 +193,6 @@ FAIL /dom/nodes/moveBefore/continue-css-transition-transform.html "Node.moveBefo
 FAIL /dom/nodes/moveBefore/css-animation-commit-styles.html "Calling commitStyles after Node.moveBefore should commit mid-transition value"
 TIMEOUT /dom/nodes/moveBefore/css-transition-trigger.html
 FAIL /dom/nodes/moveBefore/dialog-moveBefore-shadow-root.html "moveBefore of an open non-modal dialog out of a ShadowRoot updates :focus-within"
-FAIL /dom/nodes/moveBefore/fire-focusin-focusout.html "Don't fire focusin and then correct when moving to a tree that is made inert using style"
-FAIL /dom/nodes/moveBefore/focus-within.html ":focus-within should be eventually up to date when moving to a subtree that would become inert via style"
 FAIL /dom/nodes/moveBefore/form-associated-custom-element-reset.html "Moving a custom control without an ID across a shadow boundary resets its form owner"
 FAIL /dom/nodes/moveBefore/form-associated-custom-element-reset.html "Moving a non-form ID match updates custom control form owners in a shadow tree"
 FAIL /dom/nodes/moveBefore/form-associated-custom-element-reset.html "Moving an ancestor of an ID match across a shadow boundary updates custom control form owners in both trees"
@@ -232,7 +227,6 @@ FAIL /dom/nodes/moveBefore/moveBefore-child-list-selector-invalidation.html ".a 
 FAIL /dom/nodes/moveBefore/moveBefore-child-list-selector-invalidation.html ":empty on the old and new parents when moving an element"
 FAIL /dom/nodes/moveBefore/moveBefore-child-list-selector-invalidation.html ":first-child on siblings in the old and new parents"
 FAIL /dom/nodes/moveBefore/moveBefore-child-list-selector-invalidation.html ":first-child when reordering children of the same parent"
-FAIL /dom/nodes/moveBefore/moveBefore-child-list-selector-invalidation.html ":has(> .marked) on the old and new parents"
 FAIL /dom/nodes/moveBefore/moveBefore-child-list-selector-invalidation.html ":last-child on siblings in the old and new parents"
 FAIL /dom/nodes/moveBefore/moveBefore-child-list-selector-invalidation.html ":nth-child(2) on later siblings in the old and new parents"
 FAIL /dom/nodes/moveBefore/moveBefore-child-list-selector-invalidation.html ":nth-last-child(2) on earlier siblings in the old and new parents"
