@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+use selectors::matching::ElementSelectorFlags;
 use style::dom::TShadowRoot;
 use style::stylist::CascadeData;
 
@@ -25,6 +26,12 @@ pub struct ServoDangerousStyleShadowRoot<'dom> {
 impl fmt::Debug for ServoDangerousStyleShadowRoot<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         self.as_node().fmt(f)
+    }
+}
+
+impl ServoDangerousStyleShadowRoot<'_> {
+    pub(crate) fn insert_selector_flags(&self, flags: ElementSelectorFlags) {
+        self.shadow_root.insert_selector_flags(flags);
     }
 }
 

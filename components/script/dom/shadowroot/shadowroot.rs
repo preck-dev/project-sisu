@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dom_struct::dom_struct;
 use html5ever::serialize::TraversalScope;
@@ -14,16 +15,19 @@ use script_bindings::dom::UnrootedDom;
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::error::{ErrorResult, Fallible};
 use script_bindings::reflector::reflect_dom_object;
+use selectors::matching::ElementSelectorFlags;
 use servo_arc::Arc;
 use style::author_styles::AuthorStyles;
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::shared_lock::SharedRwLockReadGuard;
 use style::stylesheets::Stylesheet;
 use style::stylist::{CascadeData, Stylist};
+use style::thread_state;
 use stylo_atoms::Atom;
 
 use crate::conversions::Convert;
 use crate::css::stylesheet_set::StylesheetSetRef;
+use crate::dom::ChildrenMutation;
 use crate::dom::animation::Animation;
 use crate::dom::bindings::codegen::Bindings::ElementBinding::GetHTMLOptions;
 use crate::dom::bindings::codegen::Bindings::HTMLSlotElementBinding::HTMLSlotElement_Binding::HTMLSlotElementMethods;
@@ -113,6 +117,9 @@ pub(crate) struct ShadowRoot {
     adopted_stylesheets: DomRefCell<Vec<Dom<CSSStyleSheet>>>,
 
     details_name_groups: DomRefCell<Option<DetailsNameGroups>>,
+
+    /// What matching has found out about the children, as `Element::selector_flags`.
+    selector_flags: AtomicUsize,
 }
 
 impl ShadowRoot {
@@ -150,6 +157,7 @@ impl ShadowRoot {
             delegates_focus: Cell::new(false),
             adopted_stylesheets: Default::default(),
             details_name_groups: Default::default(),
+            selector_flags: Default::default(),
         }
     }
 
@@ -692,6 +700,17 @@ impl VirtualMethods for ShadowRoot {
         }
     }
 
+    fn children_changed(&self, cx: &mut JSContext, mutation: &ChildrenMutation) {
+        if let Some(s) = self.super_type() {
+            s.children_changed(cx, mutation);
+        }
+
+        let flags =
+            ElementSelectorFlags::from_bits_retain(self.selector_flags.load(Ordering::Relaxed));
+        self.upcast::<Node>()
+            .restyle_after_children_mutation(cx.no_gc(), flags, mutation);
+    }
+
     fn unbind_from_tree(&self, cx: &mut JSContext, context: &UnbindContext) {
         if let Some(s) = self.super_type() {
             s.unbind_from_tree(cx, context);
@@ -705,6 +724,15 @@ impl VirtualMethods for ShadowRoot {
 }
 
 impl<'dom> LayoutDom<'dom, ShadowRoot> {
+    #[inline]
+    #[expect(unsafe_code)]
+    pub(crate) fn insert_selector_flags(self, flags: ElementSelectorFlags) {
+        debug_assert!(thread_state::get().is_layout());
+        unsafe { self.unsafe_get() }
+            .selector_flags
+            .fetch_or(flags.bits(), Ordering::Relaxed);
+    }
+
     #[inline]
     pub(crate) fn get_host_for_layout(self) -> LayoutDom<'dom, Element> {
         self.upcast::<DocumentFragment>()

@@ -52,6 +52,7 @@ use style::Atom;
 use style::context::QuirksMode;
 use style::dom::OpaqueNode;
 use style::dom_apis::{QueryAll, QueryFirst};
+use style::invalidation::element::invalidation_map::TSStateForInvalidation;
 use style::selector_parser::PseudoElement;
 use style::values::computed::{Inert, Interactivity};
 use style_traits::CSSPixel;
@@ -450,6 +451,83 @@ impl Node {
             if let Some(element) = node.downcast::<Element>() {
                 document.note_dirty_element(no_gc, element);
             }
+        }
+    }
+
+    /// Style again what a change of the children of this element or shadow root can reach
+    /// through sibling and position selectors, by the marks that matching left on it.
+    pub(crate) fn restyle_after_children_mutation(
+        &self,
+        no_gc: &NoGC,
+        flags: ElementSelectorFlags,
+        mutation: &ChildrenMutation,
+    ) {
+        // Relative selector invalidation follows Firefox:
+        // <https://github.com/mozilla-firefox/firefox/blob/3e9b55ee9bf86e8de3b35bab1770b9474f9cf6dc/layout/style/RestyleManager.cpp#L427-L633>
+        let invalidate_relative_selectors = |node: &Node, state| {
+            node.invalidate_relative_selectors(
+                no_gc,
+                RelativeSelectorMutation::TreeStructuralChange(state),
+            );
+        };
+
+        if flags.intersects(ElementSelectorFlags::HAS_EMPTY_SELECTOR) {
+            invalidate_relative_selectors(self, TSStateForInvalidation::EMPTY);
+        }
+
+        let has_nth_selector = flags.intersects(
+            ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH |
+                ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH_OF,
+        );
+        if flags.intersects(ElementSelectorFlags::HAS_SLOW_SELECTOR) {
+            // All children of this node need to be restyled when any child changes.
+            self.dirty(no_gc, NodeDamage::Other);
+            // Dirtying a shadow root styles only its host again.
+            let is_shadow_root = self.is::<ShadowRoot>();
+            if has_nth_selector || is_shadow_root {
+                for child in self.children_unrooted(no_gc) {
+                    if is_shadow_root && child.is::<Element>() {
+                        child.dirty(no_gc, NodeDamage::Other);
+                    }
+                    if has_nth_selector {
+                        invalidate_relative_selectors(&child, TSStateForInvalidation::NTH);
+                    }
+                }
+            }
+        } else {
+            if flags.intersects(ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS) &&
+                let Some(next_child) = mutation.next_child()
+            {
+                for child in next_child.inclusively_following_siblings_unrooted(no_gc) {
+                    if child.is::<Element>() {
+                        child.dirty(no_gc, NodeDamage::Other);
+                        if has_nth_selector {
+                            invalidate_relative_selectors(&child, TSStateForInvalidation::NTH);
+                        }
+                    }
+                }
+            }
+            if flags.intersects(ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR) &&
+                let Some(child) = mutation.modified_edge_element(no_gc)
+            {
+                child.dirty(no_gc, NodeDamage::Other);
+                invalidate_relative_selectors(
+                    &child,
+                    TSStateForInvalidation::NTH_EDGE_FIRST | TSStateForInvalidation::NTH_EDGE_LAST,
+                );
+            }
+        }
+
+        // Inside `:is()` and `:not()`, the argument of `:has()` can look at siblings of what
+        // holds the anchor. Nothing marks those, so the whole of what follows is styled again.
+        if flags.intersects(ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS) &&
+            let Some(next_child) = mutation.next_child() &&
+            let Some(next_element) = next_child
+                .inclusively_following_siblings_unrooted(no_gc)
+                .find(|child| child.is::<Element>())
+        {
+            next_element
+                .invalidate_relative_selectors(no_gc, RelativeSelectorMutation::EarlierSiblings);
         }
     }
 
