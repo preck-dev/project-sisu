@@ -1573,7 +1573,7 @@ impl Fragment {
 
         // `text-overflow` may leave only a part of the fragment to be painted, as offsets from
         // the line-left edge of it.
-        let visible = fragment.text_overflow_cut.map(|cut| {
+        let visible = fragment.text_overflow_cut.as_ref().map(|cut| {
             if cut.from_right {
                 inline_size - cut.shown..inline_size
             } else {
@@ -1597,7 +1597,7 @@ impl Fragment {
                     text_run_baseline_origin,
                     orientation,
                     fragment.justification_adjustment,
-                    visible.as_ref(),
+                    fragment.text_overflow_cut.as_ref().map(|cut| &cut.glyphs),
                 )
             })
             .unwrap_or_default();
@@ -1609,7 +1609,8 @@ impl Fragment {
         };
         if fragment
             .text_overflow_cut
-            .is_some_and(|cut| cut.shown == Au::zero())
+            .as_ref()
+            .is_some_and(|cut| cut.glyphs.is_empty())
         {
             return;
         }
@@ -2729,21 +2730,20 @@ fn rgba(color: AbsoluteColor) -> wr::ColorF {
 }
 
 /// Clear `glyphs` and fill it with a [`GlyphInstance`] for every glyph in the given
-/// `shaped_text_slice`, or only for those that start in `visible`, a range of advances from
-/// `baseline_origin`. Return the largest advance encountered.
+/// `shaped_text_slice`, or only for those in `visible`, a range of the slice's glyphs.
+/// Return the largest advance encountered.
 fn collect_glyphs(
     glyphs: &mut Vec<GlyphInstance>,
     shaped_text_slice: &ShapedTextSlice,
     mut baseline_origin: PhysicalPoint<Au>,
     orientation: TypesetOrientation,
     justification_adjustment: Au,
-    visible: Option<&Range<Au>>,
+    visible: Option<&Range<usize>>,
 ) -> Au {
     glyphs.clear();
     let mut largest_advance = Au::zero();
-    let mut position = Au::zero();
 
-    for glyph in shaped_text_slice.glyphs() {
+    for (index, glyph) in shaped_text_slice.glyphs().enumerate() {
         let glyph_offset = glyph.offset().unwrap_or(Point2D::zero());
         let point = baseline_origin + orientation.glyph_offset_to_physical(glyph_offset);
         let glyph_instance = GlyphInstance {
@@ -2754,10 +2754,9 @@ fn collect_glyphs(
         if glyph.char_is_word_separator() {
             advance += justification_adjustment;
         }
-        if visible.is_none_or(|visible| visible.contains(&position)) {
+        if visible.is_none_or(|visible| visible.contains(&index)) {
             glyphs.push(glyph_instance);
         }
-        position += advance;
 
         baseline_origin += orientation.line_right_advance_to_physical(advance);
         largest_advance.max_assign(advance);

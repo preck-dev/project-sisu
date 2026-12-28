@@ -149,10 +149,11 @@ pub(crate) struct TextFragment {
 }
 
 /// The part of a [`TextFragment`] that `text-overflow` leaves to be painted.
-#[derive(Clone, Copy, MallocSizeOf)]
+#[derive(Clone, MallocSizeOf)]
 pub(crate) struct TextOverflowCut {
-    /// The advance that is painted, from the inline start of the line's block. Zero hides
-    /// the whole fragment.
+    /// The glyphs of the fragment's slice that are painted. Empty hides the whole fragment.
+    pub glyphs: Range<usize>,
+    /// Their advance, from the inline start of the line's block.
     pub shown: Au,
     /// Whether that start is at the right, as in a right-to-left block.
     pub from_right: bool,

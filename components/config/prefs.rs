@@ -91,12 +91,12 @@ pub fn set(preferences: Preferences) {
         preferences.mathml_core_enabled
     );
     stylo_static_prefs::set_pref!(
-        "layout.css.text-overflow.enabled",
-        preferences.layout_css_text_overflow_enabled
-    );
-    stylo_static_prefs::set_pref!(
         "layout.css.webkit-text-fill-color.enabled",
         preferences.layout_css_webkit_text_fill_color_enabled
+    );
+    stylo_static_prefs::set_pref!(
+        "layout.css.text-overflow.enabled",
+        preferences.layout_css_text_overflow_enabled
     );
     stylo_static_prefs::set_pref!(
         "layout.css.text-combine-upright.enabled",

@@ -139,6 +139,9 @@ pub struct DetailedGlyphEntry {
     character_count: Utf32CodeUnits,
     /// Whether or not the originating character for this glyph was a word separator
     is_word_separator: bool,
+    /// Whether this glyph is of the same cluster as the one stored before it. The
+    /// character count does not tell that: the last glyph of a cluster may have one.
+    continues_cluster: bool,
 }
 
 // This enum is a proxy that's provided to ShapedText clients when iterating
@@ -178,6 +181,14 @@ impl GlyphInfo<'_> {
         match self {
             GlyphInfo::Simple(entry) => entry.char_is_word_separator(),
             GlyphInfo::Detail(entry) => entry.is_word_separator,
+        }
+    }
+
+    /// Whether this is the first glyph that is stored for its cluster.
+    fn starts_cluster(self) -> bool {
+        match self {
+            GlyphInfo::Simple(..) => true,
+            GlyphInfo::Detail(entry) => !entry.continues_cluster,
         }
     }
 
@@ -391,6 +402,7 @@ impl ShapedText {
             offset: shaped_glyph.offset,
             character_count,
             is_word_separator,
+            continues_cluster: character.is_none(),
         });
         self.glyphs
             .push(GlyphEntry::complex(self.detailed_glyphs.len() - 1));
@@ -444,6 +456,7 @@ impl ShapedText {
             offset: Default::default(),
             character_count: Utf32CodeUnits(1),
             is_word_separator: last_glyph.char_is_word_separator(),
+            continues_cluster: false,
         });
 
         let detailed_glyph_index = self.detailed_glyphs.len() - 1;
@@ -774,37 +787,60 @@ impl ShapedTextSlice {
         })
     }
 
-    /// The longest beginning of this slice, in the order of the text, that advances no
-    /// further than `max_advance` and does not cut a cluster of glyphs apart. `None` if not
-    /// even the first cluster fits.
-    pub fn truncated_to_advance(&self, max_advance: Au) -> Option<Arc<Self>> {
-        // Glyphs are stored from left to right.
-        let glyphs = if self.is_rtl() {
-            Either::Left(self.glyphs().rev())
-        } else {
-            Either::Right(self.glyphs())
-        };
-
-        let mut kept = (0, Au::zero(), Utf32CodeUnits(0), 0);
-        let mut seen = kept;
-        for glyph in glyphs {
-            // A glyph without characters of its own belongs to the cluster before it.
-            if glyph.character_count().0 > 0 {
-                if seen.1 > max_advance {
-                    break;
-                }
-                kept = seen;
+    /// The parts of this slice that a cut must not take apart, from left to right: the
+    /// range of each one in [`Self::glyphs`] and its advance. A part is a cluster of
+    /// glyphs, with the clusters of no advance, as those of marks, that follow it in the
+    /// order of the text.
+    pub fn unbreakable_parts(&self) -> Vec<(Range<usize>, Au)> {
+        // Glyphs are stored from left to right, and the glyphs of a cluster side by side.
+        let mut clusters: Vec<(Range<usize>, Au)> = Vec::new();
+        for (index, glyph) in self.glyphs().enumerate() {
+            match clusters.last_mut() {
+                Some((range, advance)) if !glyph.starts_cluster() => {
+                    range.end = index + 1;
+                    *advance += glyph.advance();
+                },
+                _ => clusters.push((index..index + 1, glyph.advance())),
             }
-            seen.0 += 1;
-            seen.1 += glyph.advance();
-            seen.2 += glyph.character_count();
-            seen.3 += usize::from(glyph.char_is_word_separator());
-        }
-        if seen.1 <= max_advance {
-            kept = seen;
         }
 
-        let (glyph_count, total_advance, character_count, total_word_separators) = kept;
+        if self.is_rtl() {
+            clusters.reverse();
+        }
+        let mut parts: Vec<(Range<usize>, Au)> = Vec::with_capacity(clusters.len());
+        for (range, advance) in clusters {
+            match parts.last_mut() {
+                Some((part, _)) if advance == Au::zero() => {
+                    part.start = part.start.min(range.start);
+                    part.end = part.end.max(range.end);
+                },
+                _ => parts.push((range, advance)),
+            }
+        }
+        if self.is_rtl() {
+            parts.reverse();
+        }
+        parts
+    }
+
+    /// The longest beginning of this slice, in the order of the text, that advances no
+    /// further than `max_advance` and does not cut one of its
+    /// [`Self::unbreakable_parts`]. `None` if not even the first one fits.
+    pub fn truncated_to_advance(&self, max_advance: Au) -> Option<Arc<Self>> {
+        let mut parts = self.unbreakable_parts();
+        if self.is_rtl() {
+            parts.reverse();
+        }
+
+        let mut glyph_count = 0;
+        let mut total_advance = Au::zero();
+        for (range, advance) in parts {
+            if total_advance + advance > max_advance {
+                break;
+            }
+            glyph_count += range.len();
+            total_advance += advance;
+        }
         if glyph_count == 0 {
             return None;
         }
@@ -813,6 +849,13 @@ impl ShapedTextSlice {
         } else {
             self.glyph_range.start..self.glyph_range.start + glyph_count
         };
+
+        let mut character_count = Utf32CodeUnits(0);
+        let mut total_word_separators = 0;
+        for glyph in self.shaped_text.glyph_slice(glyph_range.clone()) {
+            character_count += glyph.character_count();
+            total_word_separators += usize::from(glyph.char_is_word_separator());
+        }
         Some(Arc::new(Self {
             shaped_text: self.shaped_text.clone(),
             glyph_range,

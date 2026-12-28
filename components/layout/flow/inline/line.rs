@@ -165,29 +165,45 @@ impl TextOverflowEllipsis {
         true
     }
 
-    /// How much of a text run that starts at `start` to paint, if not all of it.
-    fn shown_advance(&mut self, start: Au, slice: &ShapedTextSlice, advance: Au) -> Option<Au> {
+    /// What of a text run that starts at `start` to paint, if not all of it.
+    fn cut_text_run(
+        &mut self,
+        start: Au,
+        slice: &ShapedTextSlice,
+        advance: Au,
+    ) -> Option<TextOverflowCut> {
+        let from_right = self.from_right;
+        let cut = |glyphs, shown| TextOverflowCut {
+            glyphs,
+            shown,
+            from_right,
+        };
         if self.cut.is_some() {
-            return Some(Au::zero());
+            return Some(cut(0..0, Au::zero()));
         }
         if start + advance <= self.limit {
             self.content_end = Some(start + advance);
             return None;
         }
 
-        let mut advances: Vec<Au> = slice.glyphs().map(|glyph| glyph.advance()).collect();
-        // Glyphs are stored from left to right.
-        if self.from_right {
-            advances.reverse();
+        let mut parts = slice.unbreakable_parts();
+        // The parts are from left to right.
+        if from_right {
+            parts.reverse();
         }
+        let mut glyphs: Option<Range<usize>> = None;
         let mut shown = Au::zero();
         let mut has_content = self.content_end.is_some();
-        for glyph_advance in advances {
-            if has_content && start + shown + glyph_advance > self.limit {
+        for (range, part_advance) in parts {
+            if has_content && start + shown + part_advance > self.limit {
                 break;
             }
-            shown += glyph_advance;
-            has_content |= glyph_advance > Au::zero();
+            shown += part_advance;
+            has_content |= part_advance > Au::zero();
+            glyphs = Some(match glyphs {
+                Some(glyphs) => glyphs.start.min(range.start)..glyphs.end.max(range.end),
+                None => range,
+            });
         }
         if shown > Au::zero() {
             self.content_end = Some(start + shown);
@@ -195,7 +211,7 @@ impl TextOverflowEllipsis {
         } else {
             self.cut_at(start);
         }
-        Some(shown)
+        Some(cut(glyphs.unwrap_or(0..0), shown))
     }
 }
 
@@ -315,6 +331,7 @@ pub(super) struct LineItemLayout<'layout_data, 'layout> {
 }
 
 impl LineItemLayout<'_, '_> {
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn layout_line_items(
         layout: &mut InlineFormattingContextLayout,
         line_items: Vec<LineItem>,
@@ -811,11 +828,7 @@ impl LineItemLayout<'_, '_> {
         let position = self.position_in_line();
         let text_overflow_cut = self.text_overflow.as_mut().and_then(|text_overflow| {
             let slice = text_item.shaped_text_slice.as_ref()?;
-            let shown = text_overflow.shown_advance(position, slice, inline_advance)?;
-            Some(TextOverflowCut {
-                shown,
-                from_right: text_overflow.from_right,
-            })
+            text_overflow.cut_text_run(position, slice, inline_advance)
         });
 
         let font = text_item.info.font_info.font.clone();
