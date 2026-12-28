@@ -7,7 +7,7 @@
 # Boa: a full collection in slices
 
 - **Issue:** [#2013](https://github.com/preck-dev/project-sisu/issues/2013). The goal: the longest pause on 14 sites is at most 50 ms, and scripts take no more than 2% longer.
-- **State, 28 December 2026:** built as four trials in our fork of Boa and measured. No slices are in the browser. The fourth trial, `paced`, keeps the rules for the length and the scripts, and is proposed for the fork ([pull request 195](https://github.com/Preckster/boa/pull/195)). The rule for the memory failed at one site on Windows. That site ran again alone, and for that run the rule was changed from the median to the mean, after two of the three parts of the first run had been seen. It passes by both. From the third trial a higher limit, without slices, is merged into the fork ([pull request 191](https://github.com/Preckster/boa/pull/191)) and in the browser since the pin to `554f5a71`.
+- **State, 28 December 2026:** built as four trials in our fork of Boa and measured. The fourth trial, `paced`, keeps the rules for the length and the scripts, is merged into the fork ([pull request 195](https://github.com/Preckster/boa/pull/195)) and is in the browser since the pin to `263aa912` ([In the browser](#in-the-browser)). The rule for the memory failed at one site on Windows. That site ran again alone, and for that run the rule was changed from the median to the mean, after two of the three parts of the first run had been seen. It passes by both. From the third trial a higher limit, without slices, is merged into the fork ([pull request 191](https://github.com/Preckster/boa/pull/191)) and in the browser since the pin to `554f5a71`.
 
 **In short.**
 
@@ -362,7 +362,24 @@ Replays of positions 57 and 26 in the browser (`dev` 90a6a698 with 486df4e6), me
 - **Run for the merge of pull request 191:** Test262 with `-O`, the same tree with and without the higher limit: 45,174 passed, 6,927 failed and no panic on both sides, no difference.
 - **The fourth trial:** the tests of the collector and of the engine pass, and 13 of 13 mutants were caught. With a slice at every allocation, also with wrong guesses on purpose, one test of the engine's library fails (`new_memory_is_reported_once`, which expects no collection). Test262 before and after `topic/slices-in-time`: 44,973 passed, 7,128 failed and no panic on both sides, no difference. That run most likely never started a cycle, since a cycle needs a full collection of about 100 ms; it was not counted.
 - **The fourth trial with slices always on,** from the review of pull request 195 (486df4e6): Test262 with a slice at every allocation, random guesses and the checks of the whole heap has 44,974 passed, 7,127 failed and no panic. The only difference to the normal run of the same program is `notify-all-on-loc`, a test that depends on timing. The address sanitizer finds nothing in random object graphs (1,500 seeds for each of 4 guesses and 2 sizes of slices), nor in the engine's library tests with a slice at every allocation, where only the test named above fails. One of those was left out, `large_patterns_do_not_end_the_process`: under the sanitizer the compiler of regular expressions overflows its small stack. Six more mutants were caught.
-- **Not run:** the light sites with the higher limit or with `paced`, the scripts on Windows, the browser's own tests with slices, and any site with dropping in slices.
+- **Not run:** the light sites with the higher limit, the scripts on Windows, and any site with dropping in slices.
+
+## In the browser
+
+The pin from `2e919639` to `263aa912` brought `paced`, on 28 December 2026. It costs more work in all on the five heavy sites (18% more collector time on Linux, 26% on Windows), and when a window is suspended while a cycle runs, the cycle ends in one full stop. The goal of 50 ms is not reached.
+
+- **The browser's tests with a slice at every allocation** (`BOA_GC_SLICES_ALWAYS=1` at build time, [run 52330219037](https://github.com/preck-dev/project-sisu/actions/runs/52330219037)). The 16 runs of page tests in `tests/boa` pass. Cycles ended in every run in one process. In the runs with `--multiprocess` (`wasm-shares` is one of them) none was counted, because nothing can be counted there: a content process is not handed the variable that names the file of the count (`preck/process/src/environment.rs`). Slices were forced in content processes all the same, as `BOA_GC_SLICES_ALWAYS` is read at build time. In `preck-js` 396 tests pass and 6 fail: four count collections, which run far more often this way, and two examples in the documentation did not compile with the flags of that run.
+- **Test262** with `-O` (features `annex-b`, `xsum`, `intl_bundled`): 44,974 passed, 7,127 failed and no panic on both sides, with identical results. No slices were forced.
+- **Replays** (series 11 of [replays.tsv](../../measurements/boa-speed/replay/replays.tsv), no cycle started): at position 57, 5 rounds, instructions of the script thread -0.1% and processor time +1.2%. At position 26, 10 rounds, the page does two kinds of work: in the runs of the shorter kind (7 before, 8 after) instructions are +0.3%.
+- **Five light sites,** live, 5 visits to each in turns, Linux, one process, 25 seconds each. No cycle started. Medians, before and after:
+
+| Site | Peak memory, MiB | Longest collection, ms |
+| --- | ---: | ---: |
+| example.com | 238 and 238 | none |
+| en.wikipedia.org | 356 and 346 | 7.7 and 7.2 |
+| news.ycombinator.com | 224 and 224 | none |
+| duckduckgo.com | 429 and 430 | 15.1 and 12.5 |
+| developer.mozilla.org | 358 and 358 | 2.1 and 1.8 |
 
 ## If somebody takes it up again
 
