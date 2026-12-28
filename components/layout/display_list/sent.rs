@@ -8,10 +8,11 @@
 //! that the old one did not. If it says nothing new, it is not sent and `Paint` keeps the old one.
 
 use std::cell::RefCell;
-use std::fmt::{self, Debug, Write};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{Hash, Hasher};
 
 use paint_api::display_list::{PaintDisplayListInfo, SpatialTreeNodeInfo};
+use rustc_hash::FxHasher;
+use serde::Serialize;
 use webrender_api::DisplayListPayload;
 
 /// Hashes of a display list and of the information that goes with it.
@@ -23,16 +24,19 @@ pub(crate) struct DisplayListHash {
 
 impl DisplayListHash {
     pub(crate) fn new(info: &PaintDisplayListInfo, payload: &DisplayListPayload) -> Self {
-        let mut items = DefaultHasher::new();
+        // Every list is hashed, also one of megabytes that an animation brings at each frame, so
+        // the hash is a fast one. A page that makes two of its lists collide only stops its own
+        // picture.
+        let mut items = FxHasher::default();
         payload.items_data.hash(&mut items);
         payload.spatial_tree.hash(&mut items);
 
-        let mut hashed_info = HashWriter(DefaultHasher::new());
-        write_info(&mut hashed_info, info).expect("Writing to a hasher cannot fail");
+        let mut hashed_info = FxHasher::default();
+        info_bytes(info).hash(&mut hashed_info);
 
         Self {
             items: items.finish(),
-            info: hashed_info.0.finish(),
+            info: hashed_info.finish(),
         }
     }
 
@@ -66,15 +70,95 @@ impl LastSent {
     }
 }
 
+/// What the information says, as bytes. Not as text: formatting the numbers of a long scroll tree
+/// cost more than hashing them.
+///
+/// Every field is named, so that a new one is not left out without somebody deciding it.
+fn info_bytes(info: &PaintDisplayListInfo) -> Vec<u8> {
+    let PaintDisplayListInfo {
+        pipeline_id,
+        iframes,
+        viewport_details,
+        content_size,
+        scroll_tree,
+        root_reference_frame_id,
+        root_scroll_node_id,
+        caret_property_binding,
+        depth,
+        // Only read for a paint metric, and a list that reports one is sent. It changes with the
+        // second stacking context tree, whatever that one shows.
+        first_reflow: _,
+        // These two are of the list that is being sent, not of what it shows.
+        epoch: _,
+        paint_timing_info: _,
+        // A list that has something to report is sent whatever it shows.
+        paint_timing_report: _,
+        lcp_candidate: _,
+        container_timing_candidates: _,
+    } = info;
+    let mut out = Vec::new();
+    append(
+        &mut out,
+        (
+            pipeline_id,
+            iframes,
+            viewport_details,
+            content_size,
+            root_reference_frame_id,
+            root_scroll_node_id,
+            caret_property_binding,
+            depth,
+        ),
+    );
+
+    // Not how far a node is scrolled: `Paint` keeps its own offsets when a new list arrives.
+    // The number before the fields of a node says of which kind the node is.
+    for node in &scroll_tree.nodes {
+        append(&mut out, node.parent);
+        match &node.info {
+            SpatialTreeNodeInfo::ReferenceFrame(frame) => append(
+                &mut out,
+                (
+                    0u8,
+                    frame.origin,
+                    frame.frame_origin_for_query,
+                    frame.transform_style,
+                    frame.transform.to_transform(),
+                    frame.kind,
+                ),
+            ),
+            SpatialTreeNodeInfo::Scroll(scroll) => append(
+                &mut out,
+                (
+                    1u8,
+                    scroll.external_id,
+                    scroll.content_rect,
+                    scroll.clip_rect,
+                    scroll.scroll_sensitivity,
+                    scroll.touch_action,
+                ),
+            ),
+            SpatialTreeNodeInfo::Sticky(sticky) => append(&mut out, (2u8, sticky)),
+        }
+    }
+    out
+}
+
+fn append(out: &mut Vec<u8>, value: impl Serialize) {
+    *out =
+        postcard::to_extend(&value, std::mem::take(out)).expect("Writing to a vector cannot fail");
+}
+
 #[cfg(test)]
 mod tests {
     use paint_api::display_list::{
         AxesScrollSensitivity, PaintDisplayListInfo, PaintTimingReport, ScrollType,
+        SpatialTreeNodeInfo,
     };
     use servo_base::Epoch;
     use servo_base::id::{ContainerTimingID, LCPCandidateID};
-    use webrender_api::PipelineId;
     use webrender_api::units::LayoutRect;
+    use webrender_api::{DisplayListPayload, PipelineId};
 
     use super::{DisplayListHash, LastSent};
 
@@ -90,6 +174,55 @@ mod tests {
             },
             false,
         )
+    }
+
+    fn payload() -> DisplayListPayload {
+        DisplayListPayload {
+            items_data: vec![1; 100],
+            spatial_tree: vec![2; 10],
+        }
+    }
+
+    #[test]
+    fn a_change_in_the_items_or_the_spatial_tree_is_news() {
+        let hash = |payload: &DisplayListPayload| DisplayListHash::new(&info(), payload);
+        assert!(hash(&payload()) == hash(&payload()));
+
+        let mut other_item = payload();
+        other_item.items_data[50] = 3;
+        assert!(hash(&other_item) != hash(&payload()));
+
+        let mut other_node = payload();
+        other_node.spatial_tree[5] = 3;
+        assert!(hash(&other_node) != hash(&payload()));
+    }
+
+    #[test]
+    fn a_change_in_the_information_is_news_unless_it_is_only_of_the_sending() {
+        let hash = |info: &PaintDisplayListInfo| DisplayListHash::new(info, &payload());
+
+        let mut next = info();
+        next.epoch = Epoch(2);
+        next.first_reflow = !next.first_reflow;
+        assert!(hash(&next) == hash(&info()));
+
+        let mut longer = info();
+        longer.content_size.height = 1.;
+        assert!(hash(&longer) != hash(&info()));
+
+        let mut with_frame = info();
+        let node = with_frame.root_scroll_node_id;
+        with_frame
+            .iframes
+            .insert(PipelineId::dummy(), (node, LayoutRect::zero()));
+        assert!(hash(&with_frame) != hash(&info()));
+
+        let mut moved = info();
+        match &mut moved.scroll_tree.nodes[0].info {
+            SpatialTreeNodeInfo::ReferenceFrame(frame) => frame.origin.x = 1.,
+            _ => unreachable!("The first node is the root reference frame"),
+        }
+        assert!(hash(&moved) != hash(&info()));
     }
 
     #[test]
@@ -122,84 +255,4 @@ mod tests {
             .push(ContainerTimingID(1));
         assert!(news(&with_container));
     }
-}
-
-struct HashWriter(DefaultHasher);
-
-impl Write for HashWriter {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        self.0.write(text.as_bytes());
-        Ok(())
-    }
-}
-
-/// Every field is named, so that a new one is not left out without somebody deciding it.
-fn write_info(out: &mut impl Write, info: &PaintDisplayListInfo) -> fmt::Result {
-    let PaintDisplayListInfo {
-        pipeline_id,
-        iframes,
-        viewport_details,
-        content_size,
-        scroll_tree,
-        root_reference_frame_id,
-        root_scroll_node_id,
-        caret_property_binding,
-        depth,
-        // Only read for a paint metric, and a list that reports one is sent. It changes with the
-        // second stacking context tree, whatever that one shows.
-        first_reflow: _,
-        // These two are of the list that is being sent, not of what it shows.
-        epoch: _,
-        paint_timing_info: _,
-        // A list that has something to report is sent whatever it shows.
-        paint_timing_report: _,
-        lcp_candidate: _,
-        container_timing_candidates: _,
-    } = info;
-    write_debug(
-        out,
-        (
-            pipeline_id,
-            iframes,
-            viewport_details,
-            content_size,
-            root_reference_frame_id,
-            root_scroll_node_id,
-            caret_property_binding,
-            depth,
-        ),
-    )?;
-
-    // Not how far a node is scrolled: `Paint` keeps its own offsets when a new list arrives.
-    for node in &scroll_tree.nodes {
-        write_debug(out, node.parent)?;
-        match &node.info {
-            SpatialTreeNodeInfo::ReferenceFrame(frame) => write_debug(
-                out,
-                (
-                    frame.origin,
-                    frame.frame_origin_for_query,
-                    frame.transform_style,
-                    frame.transform.to_transform(),
-                    frame.kind,
-                ),
-            )?,
-            SpatialTreeNodeInfo::Scroll(scroll) => write_debug(
-                out,
-                (
-                    scroll.external_id,
-                    scroll.content_rect,
-                    scroll.clip_rect,
-                    scroll.scroll_sensitivity,
-                    scroll.touch_action,
-                ),
-            )?,
-            SpatialTreeNodeInfo::Sticky(sticky) => write_debug(out, sticky)?,
-        }
-    }
-    Ok(())
-}
-
-fn write_debug(out: &mut impl Write, value: impl Debug) -> fmt::Result {
-    write!(out, "{value:?};")
 }
