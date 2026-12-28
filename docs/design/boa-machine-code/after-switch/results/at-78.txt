@@ -1,0 +1,8 @@
+Position 78 until the page can be used, the live visit of parts.txt (9.2 s of samples, all script threads).
+Share of the samples that have the function anywhere in their stack, so with everything it calls. A sample can be in both.
+
+ 22.3 %  <boa_engine::bytecompiler::late::LateFunction>::compiled   a function parsed and compiled at its first call
+ 17.9 %  <boa_gc::Collector>::collect_new                           a young collection
+
+parts.txt counts otherwise: 37.1 % is all parsing, scopes and compiling, also of whole scripts, without the collector
+below it; 19.3 % is the whole collector.

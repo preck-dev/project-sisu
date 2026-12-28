@@ -12,6 +12,7 @@
 - **Builds on:** [process-lockdown-linux.md](process-lockdown-linux.md), [process-lockdown-windows.md](process-lockdown-windows.md), [boa-swap.md, 4.8](boa-swap.md#48-no-new-machine-code)
 - **The experiment:** [`boa-machine-code/probe`](boa-machine-code/probe); the count: [`boa-machine-code/count`](boa-machine-code/count/README.md)
 - **Weighed again on 27 December 2026** with the sites that are far slower on Boa ([#2110](https://github.com/preck-dev/project-sisu/issues/2110)): [weighed-again.md](boa-machine-code/weighed-again.md). There a simple compiler is worth 1.5 to 1.7 times, and the answer is still "not before the switch": the interpreter can win as much first. It also goes through what each way means for the ban, step by step.
+- **Decided after the switch, 28 December 2026** ([#2215](https://github.com/preck-dev/project-sisu/issues/2215)): [after-switch.md](boa-machine-code/after-switch.md). Still no compiler: on the ten slowest sites most of the distance is the interpreter's. It names the first step, and three conditions for deciding again.
 
 **In short.**
 

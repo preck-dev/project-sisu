@@ -5855,6 +5855,18 @@ impl VirtualMethods for Element {
                 );
             }
         }
+
+        // Inside `:is()` and `:not()`, the argument of `:has()` can look at siblings of what
+        // holds the anchor. Nothing marks those, so the whole of what follows is styled again.
+        if flags.intersects(ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS) &&
+            let Some(next_child) = mutation.next_child() &&
+            let Some(next_element) = next_child
+                .inclusively_following_siblings_unrooted(no_gc)
+                .find(|child| child.is::<Element>())
+        {
+            next_element
+                .invalidate_relative_selectors(no_gc, RelativeSelectorMutation::EarlierSiblings);
+        }
     }
 
     fn adopting_steps(&self, cx: &mut JSContext, old_doc: &Document) {

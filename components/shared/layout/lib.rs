@@ -858,6 +858,9 @@ pub enum RelativeSelectorMutation {
     Insertion,
     /// The element is about to be removed from the tree.
     Removal,
+    /// A sibling before the element, one that selectors can tell from another by its
+    /// position, was inserted or removed.
+    EarlierSiblings,
     /// The tree-structural pseudo-classes that the element matches may have changed.
     TreeStructuralChange(TSStateForInvalidation),
 }

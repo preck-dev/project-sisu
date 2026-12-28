@@ -774,6 +774,13 @@ impl<'dom> ::selectors::Element for ServoDangerousStyleElement<'dom> {
             .find_map(|child| child.as_element())
     }
 
+    fn first_element_child_in_shadow_tree(&self) -> Option<Self> {
+        self.shadow_root()?
+            .as_node()
+            .dom_children()
+            .find_map(|child| child.as_element())
+    }
+
     fn attr_matches(
         &self,
         ns: &NamespaceConstraint<&style::Namespace>,

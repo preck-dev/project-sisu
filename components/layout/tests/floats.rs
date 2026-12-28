@@ -632,10 +632,15 @@ fn check_floats_rule_7(placement: &FloatPlacement) {
 
         // Make sure there are no previous floats to the left or right.
         for prev_float in &placement.placed_floats[0..placed_float_index] {
+            // As in rules 3 and 10, a zero-height float at the top of an earlier float is
+            // next to it.
             assert!(
                 prev_float.info.side != placed_float.info.side ||
                     prev_float.rect().max_block_position() <= placed_float.origin.block ||
-                    prev_float.origin.block >= placed_float.rect().max_block_position()
+                    (placed_float.info.size.block.is_zero() &&
+                        prev_float.origin.block > placed_float.rect().max_block_position()) ||
+                    (placed_float.info.size.block > Au::zero() &&
+                        prev_float.origin.block >= placed_float.rect().max_block_position())
             );
         }
     }
@@ -832,6 +837,38 @@ fn test_floats_rule_8() {
     fn check(floats: Vec<(FloatInput, u32)>) {
         check_floats_rule_8(floats);
     }
+}
+
+// The smallest input with which rule 8 has failed: the second float has no height and sticks out
+// of its containing block, so rule 7 keeps it below the first one, one pixel lower than the top
+// of the first.
+#[test]
+fn test_floats_rule_8_zero_height_float_that_sticks_out() {
+    let float = |width, height, clear, ceiling, start, end| FloatInput {
+        info: PlacementInfo {
+            size: LogicalVec2 {
+                inline: Au::from_px(width),
+                block: Au::from_px(height),
+            },
+            side: FloatSide::InlineStart,
+            clear,
+        },
+        ceiling: Au::from_px(ceiling),
+        containing_block_info: ContainingBlockPositionInfo::new_with_inline_offsets(
+            Au::from_px(start),
+            Au::from_px(end),
+        ),
+    };
+    let first = float(1, 1, Clear::InlineStart, 9864, 5083, 6055);
+    let second = float(6447, 0, Clear::InlineEnd, 6825, 5906, 10184);
+
+    let placement = FloatPlacement::place(vec![first.clone(), second.clone()]);
+    assert_eq!(placement.placed_floats[0].origin.block, Au::from_px(9864));
+    assert_eq!(placement.placed_floats[1].origin.block, Au::from_px(9865));
+    check_basic_float_rules(&placement);
+
+    // Moving the second float up by one pixel must break a rule.
+    check_floats_rule_8(vec![(first, 0), (second, 1)]);
 }
 
 #[test]

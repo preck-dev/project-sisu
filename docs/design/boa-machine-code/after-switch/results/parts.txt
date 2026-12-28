@@ -1,0 +1,47 @@
+Until the page can be used, live visits, one each (until_usable.py with PROFILE=1):
+share of samples, %                     14      22      26      28      36      63      78      80      95     100
+seconds                               27.9     1.9     6.0    19.2    11.2     6.7     9.2     6.7     7.2    14.9
+1 loop                                28.8    15.1    25.7     7.3    18.7    10.1     6.4    23.5    14.9    14.8
+2 handlers                            11.7     6.2     8.0     4.1    11.1     6.8     3.7    13.0     6.5     9.4
+3 calls and frames                    11.0     3.2     9.4     3.4     8.0     4.1     2.2     8.3     4.4     6.1
+4 caches, keys, values                 6.7     4.6     7.3     4.1     8.3     5.1     2.4     8.5     2.6     6.5
+5 properties in tables                10.6    10.5     8.5    15.9    12.0    12.6     8.1     9.6     4.8    13.5
+6 environments                         3.4     2.4     2.5     3.5     2.7     1.3     1.4     1.7     4.2     2.3
+built-ins                              1.5     2.4     8.5     3.5     4.7     2.4     2.4     3.9     1.5     4.0
+collector                              9.7     9.1     5.8     8.3     8.7     8.2    19.3     4.6     6.2    12.0
+memory                                 2.1     2.4     3.4     3.7     3.8     4.1     4.7     3.6     4.6     3.7
+not in the loop                        0.6    11.0     1.5    14.0     1.7    15.7     2.5     5.0    33.8     5.5
+parse, scopes, compile                 5.0    22.3    11.0     7.8     7.6    15.9    37.1     8.4     8.0     8.5
+strings                                3.4     3.2     4.9     5.6     5.9     6.1     4.5     4.2     3.4     5.2
+the browser, called by scripts         3.5     3.2     1.3    13.3     3.1     4.6     2.8     3.1     3.7     4.3
+the rest of Boa                        1.9     4.3     2.3     5.5     3.6     3.1     2.4     2.8     1.3     4.2
+loop, handlers, calls, at the speed of the experiment            1.60   1.22   1.46   1.12   1.38   1.18   1.10   1.48   1.23   1.28
+loop, handlers, calls, free                                      2.06   1.32   1.76   1.17   1.61   1.27   1.14   1.81   1.35   1.43
+and caches, keys, values, at the speed of the experiment         1.74   1.27   1.58   1.16   1.51   1.24   1.12   1.63   1.26   1.37
+and caches, keys, values, free                                   2.39   1.41   2.02   1.23   1.85   1.35   1.17   2.14   1.40   1.58
+and properties, environments, at the speed of the experiment     2.11   1.44   1.81   1.39   1.80   1.41   1.21   1.89   1.38   1.62
+and properties, environments, free                               3.59   1.72   2.59   1.62   2.55   1.67   1.32   2.82   1.60   2.11
+
+The whole visit, replays, one each (counted_visit.py with PROFILE=time, for_parts.py):
+share of samples, %                     14      26      57      89     100
+seconds                               23.9    10.9    12.8    28.3    12.7
+1 loop                                28.7    23.8    41.3    43.0    17.4
+2 handlers                            12.5     7.5     7.6    19.9     9.6
+3 calls and frames                    10.2    10.6    10.1     2.1     6.2
+4 caches, keys, values                 6.2     7.0     6.6     6.0     7.1
+5 properties in tables                10.8     8.2     8.8     5.4    14.0
+6 environments                         3.3     3.0     3.9     1.0     2.1
+built-ins                              1.3     5.1     4.1     3.2     3.6
+collector                             10.2     9.1     4.5     6.5    12.7
+memory                                 2.0     3.4     2.8     2.5     3.6
+not in the loop                        1.6     2.5     0.4     1.3     1.5
+parse, scopes, compile                 5.0     8.0     2.2     3.7     7.9
+strings                                3.0     6.5     3.3     3.1     6.6
+the browser, called by scripts         3.6     2.2     1.1     1.2     3.5
+the rest of Boa                        1.6     2.9     3.2     1.0     4.3
+loop, handlers, calls, at the speed of the experiment            1.60   1.44   1.76   1.90   1.32
+loop, handlers, calls, free                                      2.06   1.72   2.44   2.86   1.50
+and caches, keys, values, at the speed of the experiment         1.73   1.55   1.92   2.08   1.42
+and caches, keys, values, free                                   2.36   1.96   2.92   3.45   1.67
+and properties, environments, at the speed of the experiment     2.10   1.78   2.34   2.30   1.70
+and properties, environments, free                               3.54   2.51   4.63   4.42   2.28
