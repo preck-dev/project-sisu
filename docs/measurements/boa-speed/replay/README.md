@@ -25,7 +25,7 @@ The tools and figures of [boa-speed-against-v8.md](../../../design/boa-speed-aga
 
 | Figures | |
 | --- | --- |
-| `replays.tsv` | Every counted run. `series` are runs made in turns. `base` and `all` are the fork at `b66d35d5` without and with all topics (its branch `probe/all-2161`, for measuring only); `before-arrays`, `small-arrays` and `small-arrays-and-storage` are the builds of issue 2133, `before-texts` and `texts-and-outer` those of issue 2099. The page of position 26 works by the clock, so its runs are of two kinds |
+| `replays.tsv` | Every counted run. `series` are runs made in turns. `base` and `all` are the fork at `b66d35d5` without and with all topics (its branch `probe/all-2161`, for measuring only); `before-arrays`, `small-arrays` and `small-arrays-and-storage` are the builds of issue 2133, `before-texts` and `texts-and-outer` those of issue 2099, `before-constant-texts` and `constant-texts` those of issue 2167. The page of position 26 works by the clock, so its runs are of two kinds |
 | `by-kind.tsv` | The table of section 3, each profile by itself |
 | `opcodes.tsv` | How often each opcode of Boa ran, one run for each position |
 | `loops.tsv` | The small loops: for one round, `nothing` taken off, median of five runs. `arrays` is the build with all topics |
