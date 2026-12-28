@@ -457,6 +457,8 @@ Where the output goes:
 
 **No console window on Windows (issue #2256).** A release build of `preck-shell.exe` is a program for Windows' desktop (`src/main.rs`), because a console window beside the browser can have the keyboard when it opens. The program joins the console it was started from, so `--help`, `--version`, the checks and other messages show there. A shell does not wait for such a program unless it is asked to: in `cmd` type `start /wait preck-shell.exe --check` (in a `.cmd` file the wait happens by itself), in PowerShell `.\preck-shell.exe --check | Out-Host`, and then `%errorlevel%` or `$LASTEXITCODE` is the exit code. A debug build, such as the download of the Windows check, is still a console program with a console window.
 
+**The keyboard at the start (Windows).** The window that the program starts with asks for the keyboard when it is shown, also when a script started the program: Windows gives a new window of a desktop program none while the window of another program is in use. The UI Automation checks, which start the program from a script, rely on this.
+
 ### Settings (issue #285)
 
 ```sh
