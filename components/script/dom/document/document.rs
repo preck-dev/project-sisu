@@ -67,6 +67,7 @@ use script_bindings::domstring::TracedDOMString;
 use script_bindings::interfaces::DocumentHelpers;
 use script_bindings::reflector::reflect_dom_object_with_proto;
 use script_bindings::tasks::NonSendTaskBox;
+#[cfg(feature = "spidermonkey")]
 use script_bindings::trace::CustomTraceable;
 use script_traits::{DocumentActivity, LeftPage, ProgressiveWebMetricType};
 use servo_arc::Arc;

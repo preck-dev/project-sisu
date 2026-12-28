@@ -16,14 +16,18 @@ use js::context::RawJSContext;
 #[cfg(feature = "spidermonkey")]
 use js::error::throw_type_error;
 #[cfg(feature = "spidermonkey")]
+use js::jsapi::JSObject;
+use js::jsapi::ModuleType;
+#[cfg(feature = "spidermonkey")]
 use js::jsapi::{
     CallArgs, GetFunctionNativeReserved, Heap, JS_GetFunctionObject, JS_GetGlobalFromScript,
     JSScript, SetFunctionNativeReserved,
 };
-use js::jsapi::{JSObject, ModuleType};
 #[cfg(feature = "spidermonkey")]
 use js::jsval::{JSVal, PrivateValue, UndefinedValue};
+#[cfg(feature = "spidermonkey")]
 use js::realm::CurrentRealm;
+#[cfg(feature = "spidermonkey")]
 use js::rust::Handle;
 #[cfg(feature = "spidermonkey")]
 use js::rust::wrappers2::{
@@ -62,6 +66,7 @@ use crate::dom::serviceworkerglobalscope::ServiceWorkerGlobalScope;
 use crate::dom::window::Window;
 #[cfg(feature = "spidermonkey")]
 use crate::dom::workletglobalscope::WorkletGlobalScope;
+#[cfg(feature = "spidermonkey")]
 use crate::realms::enter_auto_realm;
 #[cfg(feature = "spidermonkey")]
 use crate::runtime::script_runtime::IntroductionType;

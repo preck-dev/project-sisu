@@ -617,7 +617,7 @@ pub mod wrappers2 {
     unsafe fn detach(cx: &mut JSContext, buffer: HandleObject) -> Option<Option<AlignedVec<u8>>> {
         // SAFETY: as for the callers.
         let object = unsafe { object_of(buffer.get()) }?;
-        let Ok(array) = object.clone().downcast::<ArrayBuffer>() else {
+        let Ok(array) = object.downcast::<ArrayBuffer>() else {
             set_pending_type_error(cx, "not an ArrayBuffer");
             return None;
         };

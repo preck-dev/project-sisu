@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 pub(crate) mod base {
+    #[cfg(feature = "spidermonkey")]
     pub(crate) use std::ptr;
     pub(crate) use std::rc::Rc;
 
@@ -13,11 +14,16 @@ pub(crate) mod base {
 }
 
 pub(crate) mod module {
+    #[cfg(feature = "spidermonkey")]
     pub(crate) use script_bindings::codegen::PrototypeList;
+    #[cfg(feature = "spidermonkey")]
     pub(crate) use script_bindings::conversions::IDLInterface;
+    #[cfg(feature = "spidermonkey")]
+    pub(crate) use script_bindings::reflector::Reflector;
     pub(crate) use script_bindings::reflector::{
-        DomObjectIteratorWrap, DomObjectWrap, Reflector, WeakReferenceableDomObjectWrap,
+        DomObjectIteratorWrap, DomObjectWrap, WeakReferenceableDomObjectWrap,
     };
+    #[cfg(feature = "spidermonkey")]
     pub(crate) use script_bindings::utils::DOMClass;
 
     pub(crate) use super::base::*;

@@ -135,6 +135,7 @@ impl Response {
             .is_some_and(|stream| stream.is_disturbed())
     }
 
+    #[cfg_attr(not(feature = "spidermonkey"), allow(dead_code))]
     pub(crate) fn is_locked(&self) -> bool {
         let body_stream = self.body_stream.get();
         body_stream

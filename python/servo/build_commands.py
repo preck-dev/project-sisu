@@ -165,7 +165,7 @@ class MachCommands(CommandBase):
             "rustc", opts, env=env, verbose=verbose, build_type=build_type, **kwargs
         )
 
-        if status == 0 and "boa" in feature_names(self.features):
+        if status == 0 and "spidermonkey" not in feature_names(self.features):
             status = self.build_wasm_compiler(cargo_options, env, kwargs.get("target_override"), verbose)
 
         if status == 0:

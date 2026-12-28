@@ -24,6 +24,7 @@ use script_bindings::codegen::GenericBindings::DocumentFragmentBinding::Document
 use script_bindings::dom::UnrootedDom;
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::match_domstring_ascii;
+#[cfg(feature = "spidermonkey")]
 use script_bindings::reflector::DomObject;
 use servo_base::generic_channel::GenericSharedMemory;
 use servo_constellation_traits::{FormPost, LoadData, LoadOrigin, NavigationHistoryBehavior};

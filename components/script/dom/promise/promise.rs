@@ -20,9 +20,11 @@ use dom_struct::dom_struct;
 use js::context::JSContext;
 use js::conversions::{ConversionResult, FromJSValConvertible, ToJSValConvertible};
 use js::gc::MutableHandleValue;
+#[cfg(feature = "spidermonkey")]
+use js::jsapi::JSContext as RawJSContext;
 use js::jsapi::{
-    CallArgs, GetFunctionNativeReserved, Heap, JS_GetFunctionObject, JSContext as RawJSContext,
-    JSObject, PromiseState, PromiseUserInputEventHandlingState, SetFunctionNativeReserved,
+    CallArgs, GetFunctionNativeReserved, Heap, JS_GetFunctionObject, JSObject, PromiseState,
+    PromiseUserInputEventHandlingState, SetFunctionNativeReserved,
 };
 use js::jsval::{Int32Value, JSVal, NullValue, ObjectValue, UndefinedValue};
 use js::realm::CurrentRealm;
@@ -505,6 +507,7 @@ fn native_handler_callback(cx: &mut JSContext, args: CallArgs) -> bool {
     native_handler(cx, args)
 }
 
+#[cfg_attr(not(feature = "spidermonkey"), allow(unused_unsafe))]
 #[expect(unsafe_code)]
 fn native_handler(cx: &mut JSContext, args: CallArgs) -> bool {
     let mut cx = CurrentRealm::assert(cx);

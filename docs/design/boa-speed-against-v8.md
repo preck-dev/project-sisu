@@ -6,7 +6,7 @@
 
 # Where Boa's distance to V8's interpreter comes from on two slow sites
 
-- **Status:** measured; a recommendation of what to build next. At that date nothing of it was built; since 28 December the browser has all of it ("With the pin", after section 5).
+- **Status:** measured; a recommendation of what to build next. At that date nothing of it was built; since 28 December the browser has all of it ("With the pin", before section 5).
 - **Date:** 27 December 2026
 - **Issue:** [#2161](https://github.com/preck-dev/project-sisu/issues/2161). It continues [weighed-again.md](boa-machine-code/weighed-again.md), section 2.
 - **Tools and every figure:** [`replay/`](../measurements/boa-speed/replay/README.md)

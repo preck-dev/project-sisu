@@ -20,9 +20,9 @@ name = "preck-js-measure"
 path = "src/main.rs"
 
 [features]
-# Exactly one of the two. SpiderMonkey is the default, as in `preck-js-check`; build the second
-# with `--no-default-features --features boa`. Both together do not compile.
-default = ["spidermonkey"]
+# Exactly one of the two. Boa is the default, as in `preck-js-check`; build the second
+# with `--no-default-features --features spidermonkey`. Both together do not compile.
+default = ["boa"]
 spidermonkey = ["dep:preck-js", "preck-js/spidermonkey"]
 boa = ["dep:boa_engine"]
 

@@ -14,6 +14,7 @@ use servo_url::ServoUrl;
 use tempfile::{NamedTempFile, TempDir};
 use uuid::Uuid;
 
+#[cfg_attr(not(feature = "spidermonkey"), allow(dead_code))]
 pub(crate) struct ScriptSource<'a> {
     pub source: Cow<'a, str>,
     pub url: &'a ServoUrl,
@@ -38,6 +39,7 @@ pub(crate) fn create_temp_files() -> Option<(NamedTempFile, File)> {
 #[derive(Debug)]
 pub(crate) enum BeautifyFileType {
     Css,
+    #[cfg_attr(not(feature = "spidermonkey"), allow(dead_code))]
     Js,
 }
 
@@ -119,6 +121,7 @@ pub(crate) fn create_output_file(url: &ServoUrl, external: Option<bool>) -> Resu
     create_output_file_in_directory(&path, url, external)
 }
 
+#[cfg_attr(not(feature = "spidermonkey"), allow(dead_code))]
 pub(crate) fn unminify_js(script: &mut ScriptSource) {
     if let Some((mut input, mut output)) = create_temp_files() {
         input.write_all(script.source.as_bytes()).unwrap();

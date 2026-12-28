@@ -100,9 +100,11 @@ use crate::tasks::task::NonSendTaskBox;
 #[cfg(feature = "spidermonkey")]
 use crate::unminify::{ScriptSource, unminify_js};
 
+#[cfg_attr(not(feature = "spidermonkey"), allow(dead_code))]
 #[derive(JSTraceable)]
 pub(crate) struct ModuleObject(RootedTraceableBox<Heap<*mut JSObject>>);
 
+#[cfg_attr(not(feature = "spidermonkey"), allow(dead_code))]
 impl ModuleObject {
     pub(crate) fn new(obj: HandleObject) -> ModuleObject {
         ModuleObject(RootedTraceableBox::from_box(Heap::boxed(obj.get())))
@@ -486,6 +488,7 @@ impl ModuleTree {
     }
 }
 
+#[cfg_attr(not(feature = "spidermonkey"), allow(dead_code))]
 #[derive(JSTraceable, MallocSizeOf)]
 pub(crate) struct ModuleHandler {
     #[ignore_malloc_size_of = "Measuring trait objects is hard"]
@@ -493,6 +496,7 @@ pub(crate) struct ModuleHandler {
 }
 
 impl ModuleHandler {
+    #[cfg_attr(not(feature = "spidermonkey"), allow(dead_code))]
     pub(crate) fn new_boxed(task: Box<dyn NonSendTaskBox>) -> Box<dyn Callback> {
         Box::new(Self {
             task: DomRefCell::new(Some(task)),

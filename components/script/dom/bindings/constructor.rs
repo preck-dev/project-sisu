@@ -4,25 +4,39 @@
 
 #![cfg_attr(crown, allow(crown::jscontext_first_arg))]
 
+#[cfg(feature = "spidermonkey")]
 use std::ptr;
 
+#[cfg(feature = "spidermonkey")]
 use html5ever::interface::QualName;
-use html5ever::{LocalName, local_name, ns};
+#[cfg(feature = "spidermonkey")]
+use html5ever::ns;
+use html5ever::{LocalName, local_name};
+#[cfg(feature = "spidermonkey")]
 use js::conversions::ToJSValConvertible;
 #[cfg(feature = "spidermonkey")]
 use js::glue::{UnwrapObjectDynamic, UnwrapObjectStatic};
 #[cfg(feature = "spidermonkey")]
 use js::jsapi::CallArgs;
+#[cfg(feature = "spidermonkey")]
 use js::jsapi::JSObject;
 #[cfg(feature = "spidermonkey")]
 use js::realm::AutoRealm;
-use js::rust::wrappers2::{JS_SetPrototype, JS_WrapObject};
-use js::rust::{HandleObject, MutableHandleObject, MutableHandleValue};
+#[cfg(feature = "spidermonkey")]
+use js::rust::MutableHandleValue;
+#[cfg(feature = "spidermonkey")]
+use js::rust::wrappers2::JS_SetPrototype;
+#[cfg(feature = "spidermonkey")]
+use js::rust::wrappers2::JS_WrapObject;
+use js::rust::{HandleObject, MutableHandleObject};
+#[cfg(feature = "spidermonkey")]
 use script_bindings::interface::get_desired_proto;
+#[cfg(feature = "spidermonkey")]
 use script_bindings::reflector::DomObject;
 
 #[cfg(feature = "spidermonkey")]
 use super::utils::ProtoOrIfaceArray;
+#[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
 use crate::dom::bindings::codegen::Bindings::{
     HTMLAnchorElementBinding, HTMLAreaElementBinding, HTMLAudioElementBinding,
@@ -49,16 +63,33 @@ use crate::dom::bindings::codegen::Bindings::{
     HTMLTimeElementBinding, HTMLTitleElementBinding, HTMLTrackElementBinding,
     HTMLUListElementBinding, HTMLVideoElementBinding,
 };
+#[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::codegen::PrototypeList;
+#[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::conversions::DerivedFrom;
-use crate::dom::bindings::error::{Error, throw_dom_exception};
+#[cfg(feature = "spidermonkey")]
+use crate::dom::bindings::error::Error;
+#[cfg(feature = "spidermonkey")]
+use crate::dom::bindings::error::throw_dom_exception;
+#[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::inheritance::Castable;
+#[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::root::DomRoot;
-use crate::dom::customelementregistry::{ConstructionStackEntry, CustomElementState};
+#[cfg(feature = "spidermonkey")]
+use crate::dom::customelementregistry::ConstructionStackEntry;
+#[cfg(feature = "spidermonkey")]
+use crate::dom::customelementregistry::CustomElementState;
+#[cfg(feature = "spidermonkey")]
+use crate::dom::element::Element;
+#[cfg(feature = "spidermonkey")]
+use crate::dom::element::ElementCreator;
+#[cfg(feature = "spidermonkey")]
 use crate::dom::element::create::create_native_html_element;
-use crate::dom::element::{Element, ElementCreator};
+#[cfg(feature = "spidermonkey")]
 use crate::dom::globalscope::GlobalScope;
+#[cfg(feature = "spidermonkey")]
 use crate::dom::html::htmlelement::HTMLElement;
+#[cfg(feature = "spidermonkey")]
 use crate::dom::window::Window;
 
 /// <https://html.spec.whatwg.org/multipage/#htmlconstructor>

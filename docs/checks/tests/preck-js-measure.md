@@ -10,5 +10,5 @@ The `cargo test` steps of this crate in the two build workflows, one row for eac
 
 | Command | Runs on | What it is |
 | --- | --- | --- |
-| `cargo test -p preck-js-measure` | Linux | The program of the measurement of Boa against SpiderMonkey ([`measurements/boa-vs-spidermonkey.md`](../../measurements/boa-vs-spidermonkey.md), issue #6), built with SpiderMonkey: the tests run it on small files and check what it reports (`ok`, `threw`, `aborted`, the promise jobs of a file, the stand-in for the page). `./mach test-unit` covers none of them. |
 | `cargo test -p preck-js-measure --no-default-features --features boa` | Linux | The same tests with the program built on Boa, so that both engines give the same answers to them. |
+| `cargo test -p preck-js-measure --no-default-features --features spidermonkey` | Linux | The program of the measurement of Boa against SpiderMonkey ([`measurements/boa-vs-spidermonkey.md`](../../measurements/boa-vs-spidermonkey.md), issue #6), built with SpiderMonkey: the tests run it on small files and check what it reports (`ok`, `threw`, `aborted`, the promise jobs of a file, the stand-in for the page). `./mach test-unit` covers none of them. |

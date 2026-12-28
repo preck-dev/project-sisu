@@ -15,6 +15,7 @@ use html5ever::tree_builder::{QuirksMode as HTML5EverQuirksMode, TreeBuilder, Tr
 use html5ever::{QualName, local_name, ns};
 use markup5ever::TokenizerResult;
 use script_bindings::script_runtime::temp_cx;
+#[cfg(feature = "spidermonkey")]
 use script_bindings::trace::CustomTraceable;
 use servo_url::ServoUrl;
 use smallvec::SmallVec;

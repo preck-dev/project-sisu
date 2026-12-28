@@ -38,7 +38,9 @@ pub(crate) use js::conversions::{
 };
 use js::jsapi::JSObject;
 use js::rust::HandleObject;
-pub(crate) use script_bindings::conversions::{is_dom_proxy, *};
+#[cfg(feature = "spidermonkey")]
+pub(crate) use script_bindings::conversions::is_dom_proxy;
+pub(crate) use script_bindings::conversions::*;
 use script_bindings::reflector::DomObject;
 
 use crate::dom::bindings::root::DomRoot;

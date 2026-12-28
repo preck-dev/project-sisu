@@ -144,8 +144,10 @@ jobs:
           # Unquoted: one `-p` and one name for each crate.
           ./mach clippy --locked --all-targets --keep-going $packages -- -- --deny warnings
 
-      # `./mach clippy` builds with SpiderMonkey, so the stand-in on Boa (issue #39) is not
-      # looked at by it. This is the same lint, for `preck-js` and its test crate on Boa.
+      # The stand-in on Boa (issue #39) by name: the trial's checks (`preck-dom-trial`) have no engine
+      # unless it is named, so the step above lints an empty crate there. The lint covers Boa, the
+      # default engine (issue #2209); SpiderMonkey's build is compiled by the two build workflows,
+      # with warnings as errors, and is not linted.
       - name: Clippy of the stand-in on Boa (cargo clippy)
         if: ${{ steps.decide.outputs.build != 'false' }}
         run: >
@@ -153,9 +155,8 @@ jobs:
           -p preck-js -p preck-js-check -p preck-dom-check -p preck-dom-trial -p preck-js-measure --no-default-features --features boa
           -- --deny warnings
 
-      # The bindings crate on Boa (issue #299, milestone 3 of the Boa plan): `./mach clippy` builds it with
-      # SpiderMonkey, so the Boa side (`--features boa`, which the generator and `import.rs` choose by) is
-      # never compiled by it. The files that do not compile on Boa yet are left out with the marker
+      # The bindings crate on Boa (issue #299, milestone 3 of the Boa plan), alone and with every web
+      # feature of a real build. The files that do not compile on Boa yet are left out with the marker
       # `not yet ported: issue N`, so this is the check that the rest, and the generator's Boa output, do. Since
       # issue 2 of milestone 4 it has every web feature of a real build, so that the generated code of
       # `SubtleCrypto` (a dictionary with buffer sources) and of `WebXR` (`Finger`'s trace) is compiled too.
@@ -168,9 +169,7 @@ jobs:
       # servoshell on Boa (milestone 4 of the Boa plan, decisions D1 to D4 of
       # docs/design/boa-swap/milestone-4.md). `script`, `script_webcrypto`, `script_webgpu`, `servo` and
       # `servoshell` have the features `spidermonkey` and `boa`, as `script_bindings` does, and `layout`, `servo` and
-      # the others hand the choice down. This is the Boa build of `./mach build --features boa` (python/servo/
-      # command_base.py: `--no-default-features`, the default features without `js_jit` and `spidermonkey`, which are
-      # `default_engine` and the media stack), checked and not built: every crate from `preck-js` up to `servoshell`
+      # the others hand the choice down. This is the build of `./mach build`, checked and not built: every crate from `preck-js` up to `servoshell`
       # is type-checked and borrow-checked, with every web feature of a real build and the developer tools. Until
       # issue 14 of the milestone this was a ratchet: files that did not build were listed, and the check failed when
       # a file had an error and was on no list, or was listed and had none. The lists are gone, since the whole build

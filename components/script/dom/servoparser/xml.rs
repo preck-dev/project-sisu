@@ -7,6 +7,7 @@
 use std::cell::Cell;
 
 use markup5ever::TokenizerResult;
+#[cfg(feature = "spidermonkey")]
 use script_bindings::trace::CustomTraceable;
 use servo_url::ServoUrl;
 use xml5ever::buffer_queue::BufferQueue;

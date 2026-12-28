@@ -84,11 +84,12 @@ path = "tests/generator_tests/main.rs"
 required-features = ["generator-tests"]
 
 [features]
-# The engine, handed on to `preck-js`: exactly one of the two. `spidermonkey` is the default, and
-# `cargo check -p servo-script-bindings --no-default-features --features boa` is the build on Boa
+# The engine, handed on to `preck-js`: exactly one of the two. `boa` is the default, and
+# `cargo check -p servo-script-bindings --no-default-features --features spidermonkey` is the build on
+# SpiderMonkey
 # (docs/design/boa-swap/milestone-3.md, issue 5). With both on, `preck-js` offers SpiderMonkey only,
 # and so does `build.rs`.
-default = ["spidermonkey"]
+default = ["boa"]
 spidermonkey = ["preck-js/spidermonkey", "malloc_size_of/spidermonkey"]
 boa = ["preck-js/boa", "malloc_size_of/boa"]
 # A build of the crate for the tests of generated glue (docs/design/boa-swap/milestone-3.md, issue 7): `build.rs`

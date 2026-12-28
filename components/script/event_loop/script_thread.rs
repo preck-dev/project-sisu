@@ -736,6 +736,7 @@ impl ScriptThread {
         ))
     }
 
+    #[cfg_attr(not(feature = "spidermonkey"), allow(dead_code))]
     pub(crate) fn prepare_for_shutdown() {
         with_script_thread(|script_thread| {
             script_thread.prepare_for_shutdown_inner();
@@ -1273,6 +1274,7 @@ impl ScriptThread {
         true
     }
 
+    #[cfg_attr(not(feature = "spidermonkey"), allow(dead_code))]
     /// We are closing, ensure no script can run and potentially hang.
     fn prepare_for_shutdown_inner(&self) {
         let docs = self.documents.borrow();

@@ -9,10 +9,10 @@
 **What it does.** The same, on `windows-2022` (Windows Server 2022, 4 processor cores, 16 GB of memory), in PowerShell, split into four parts that run at the same time ([above](parts.md#the-parts-of-the-two-build-workflows)):
 
 1. **Prepare.** `uv` and `cargo-nextest` are downloaded at pinned versions and checked against SHA-256 sums. The Rust toolchain named in `rust-toolchain.toml` is installed with `rustup toolchain install`. `.\mach fetch` downloads the crates and the Windows build tools Servo keeps (`moztools`), and `.\mach bootstrap-gstreamer` downloads and unpacks GStreamer 1.22.8 from Servo's `servo-build-deps` releases. GStreamer is for the unit tests only: `.\mach test-unit` builds and runs the engine's GStreamer back end. The programs themselves are built without it (step 2), and the download holds none of it. `crown` is installed as on Linux.
-2. **Build.** `.\mach build --media-stack dummy --use-crown --locked` with `RUSTFLAGS=-D warnings`, in the debug profile. `--media-stack dummy` (issue #269) builds the engine with its dummy media back end and makes `.\mach build` copy no GStreamer DLL beside the program, so what the download offers is what was tested. Every `.\mach build` of this job has it, because each one runs the copying step.
+2. **Build.** `.\mach build --media-stack dummy --use-crown --locked --features spidermonkey` with `RUSTFLAGS=-D warnings`, in the debug profile. The default engine is Boa, which the other parts build; this part builds SpiderMonkey by name (issue #2209), runs the window's unit and page tests on it, and makes the download of it. `--media-stack dummy` (issue #269) builds the engine with its dummy media back end and makes `.\mach build` copy no GStreamer DLL beside the program, so what the download offers is what was tested. Every `.\mach build` of this job has it, because each one runs the copying step.
 3. **Smoke test, Servo's: `.\mach smoketest`.**
 4. **The programs of `preck/` that are built and run**, one line each, in alphabetical order:
-   - **Headless smoke test, issue #5: `.\mach build --media-stack dummy --use-crown --locked -p preck-headless`, then `python etc/ci/smoke_runs.py target\debug\preck-headless.exe default single-process sandbox`**, which runs the three runs below side by side, as on Linux. `docs/headless.md` says the program has been run on Linux only, so this is also its first run on Windows.
+   - **Headless smoke test, issue #5: `.\mach build --media-stack dummy --locked -p preck-headless`, then `python etc/ci/smoke_runs.py target\debug\preck-headless.exe default single-process sandbox`**, which runs the three runs below side by side, as on Linux. `docs/headless.md` says the program has been run on Linux only, so this is also its first run on Windows.
      Page content runs in content processes by default, and this run is the only place where that mode is tried on Windows.
      It is also the Windows test of issue #87: a check in it kills `servoshell.exe` and requires that no content process (a `servoshell.exe` started with `--content-process`) it started is still running 5 seconds later;
      the engine ties them to itself with a job object.
@@ -63,7 +63,7 @@ There is no `mach test-scripts` step: it tests `mach`'s Python code, which is th
 ```powershell
 .\mach bootstrap
 $env:RUSTFLAGS = '-D warnings'
-.\mach build --use-crown --locked
+.\mach build --use-crown --locked --features spidermonkey
 .\mach smoketest
 .\mach test-unit
 ```
