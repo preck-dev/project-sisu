@@ -21,7 +21,7 @@ out=$(realpath -m "${1:?usage: run.sh OUT_DIR [options of visit.py]}")
 shift
 mkdir -p "${out}/bin"
 
-./mach build --release --locked
+./mach build --release --locked --features spidermonkey
 cp target/release/servoshell "${out}/bin/servoshell-sm"
 # After servoshell: `mach build` ends with an error while there is no servoshell to be found.
 ./mach build --release --locked -p preck-headless

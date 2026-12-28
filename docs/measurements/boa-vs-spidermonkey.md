@@ -232,11 +232,11 @@ The pull request proposes this edit to `ROADMAP.md`: the open question is answer
 
 ## 11. Rerunning it
 
-From a checkout, with Rust 1.99.1 and a debug build of `servoshell` and `preck-headless` (`./mach build`; the first step only needs them to load the pages):
+From a checkout, with Rust 1.99.1 and a debug build of `servoshell` and `preck-headless` (`./mach build --features spidermonkey`; the first step only needs them to load the pages):
 
 ```sh
 M=docs/measurements/boa-vs-spidermonkey
-cargo build --release -p preck-js-measure
+cargo build --release -p preck-js-measure --no-default-features --features spidermonkey
 cp target/release/preck-js-measure /tmp/pjm-spidermonkey
 cargo build --release -p preck-js-measure --no-default-features --features boa
 cp target/release/preck-js-measure /tmp/pjm-boa

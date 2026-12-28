@@ -92,7 +92,7 @@ From the root of a checkout, with the tools of [building.md](../../building.md).
 
 ```sh
 ./mach build --release --features boa && cp target/release/servoshell /tmp/servoshell-boa
-./mach build --release && cp target/release/servoshell /tmp/servoshell-sm
+./mach build --release --features spidermonkey && cp target/release/servoshell /tmp/servoshell-sm
 
 M=docs/design/boa-swap/measure
 export RUNS=1

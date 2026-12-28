@@ -15,8 +15,8 @@ set -o pipefail
 case "${JOB_PART}" in
     1) name=boa-debug features=(--features boa) build=() ;;
     2) name=boa-release features=(--features boa) build=(--release) ;;
-    3) name=sm-debug features=() build=() ;;
-    4) name=sm-release features=() build=(--release) ;;
+    3) name=sm-debug features=(--features spidermonkey) build=() ;;
+    4) name=sm-release features=(--features spidermonkey) build=(--release) ;;
     *) echo "there are 4 parts" && exit 2 ;;
 esac
 

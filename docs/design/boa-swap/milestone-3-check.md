@@ -248,6 +248,6 @@ python3 docs/design/boa-swap/measure/generator_output.py components/script_bindi
 cargo check --locked -p servo-script-bindings --no-default-features --features boa
 cargo test --locked -p servo-script-bindings --no-default-features --features boa,generator-tests
 cargo test --locked -p servo-script-bindings --no-default-features --features boa,generator-tests,gc-stress
-cargo test --locked -p servo-script-bindings --features generator-tests
+cargo test --locked -p servo-script-bindings --no-default-features --features spidermonkey,generator-tests
 # The names, as section 9 of milestone 3's document gives them (probe, cargo check, report, names).
 ```

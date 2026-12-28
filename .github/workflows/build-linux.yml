@@ -1352,12 +1352,12 @@ jobs:
         timeout-minutes: 30
         run: cargo test --locked -p servo-script-bindings --no-default-features --features spidermonkey,generator-tests
 
-      # The Boa build (issue 14 of milestone 4, docs/design/boa-swap/milestone-4.md, docs/building.md): the same
-      # servoshell with the other engine, as `./mach build --features boa` makes it. It is a part of its own (issue
-      # #477): it needs nothing that the SpiderMonkey build makes, and Cargo compiles the engine's crates again for
-      # it. What it compiles is kept in the part's own store (above) and not in the build cache, which is at its
-      # size limit. Its warnings are not turned into errors: the files of `script` that carry two engines have
-      # imports that only one of them uses, and the milestone's later issues are where they are cleaned.
+      # The Boa build (issue 14 of milestone 4, docs/design/boa-swap/milestone-4.md, docs/building.md): servoshell
+      # with the default engine (issue #2209), as `./mach build` makes it; here the engine is named. The part
+      # "build" builds the same servoshell with SpiderMonkey. This is a part of its own (issue #477): it needs
+      # nothing that the SpiderMonkey build makes. What it compiles is kept in the part's own store (above) and
+      # not in the build cache, which is at its size limit. This step does not turn warnings into errors; the
+      # part "page tests" builds the engine on Boa with `-D warnings`.
       #
       # Since issue 15 of the milestone the program is run, on the build-check page
       # (docs/design/boa-swap/pictures/; check-page.sh says what each run must show): once in one process, and once
@@ -1521,7 +1521,7 @@ jobs:
 
       # The browser window on Boa (issue #1829, docs/building.md, "Building with SpiderMonkey"): it brings no
       # SpiderMonkey, and passes its self-check in one process, with content processes and with the test
-      # lockdown. The page tests of preck-shell are not run on Boa.
+      # lockdown. The page tests of preck-shell on Boa are not here but in the part "page tests".
       - name: Build the browser window on Boa (./mach build -p preck-shell --features window,boa)
         id: boa-shell
         if: ${{ !cancelled() && github.job == 'boa' }}

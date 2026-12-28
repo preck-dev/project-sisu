@@ -129,8 +129,8 @@ fn engine() -> &'static str {
         "boa"
     } else {
         panic!(
-            "servo-script-bindings needs an engine: the feature `spidermonkey` (the default) or \
-             `boa` (with `--no-default-features`)"
+            "servo-script-bindings needs an engine: the feature `boa` (the default) or \
+             `spidermonkey` (with `--no-default-features`)"
         );
     }
 }
