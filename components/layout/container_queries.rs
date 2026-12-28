@@ -14,6 +14,7 @@ use rustc_hash::FxHashMap;
 use script::layout_dom::ServoLayoutNode;
 use style::animation::{AnimationSetKey, AnimationState, DocumentAnimationSet};
 use style::computed_value_flags::ComputedValueFlags;
+use style::data::ElementStyles;
 use style::dom::{OpaqueNode, TElement};
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::selector_parser::{PseudoElement, RestyleDamage};
@@ -122,9 +123,10 @@ enum Ancestors {
 /// that a size query was asked about and those with container units. What inherits from them
 /// follows in the style traversal. Of these and of what is under them, an element that got its
 /// first style in this reflow (`reflow_number`) loses it, so that the second style counts as
-/// the first: no transition starts from a style that was never shown. An element with
-/// animations from this reflow loses its style too: their keyframes may have container units,
-/// and are only computed for a new animation.
+/// the first: no transition starts from a style that was never shown. An element first styled
+/// in this reflow loses its style too if it has animations (their keyframes may have container
+/// units, and are only computed for a new animation), or if it can have a box whose style
+/// leaves no flag (see `can_have_lazy_box`).
 ///
 /// Returns whether anything was marked; the elements above it then have dirty descendants.
 #[expect(unsafe_code)]
@@ -151,7 +153,9 @@ fn mark_dependents(
                 .chain(data.styles.pseudos.as_array().iter().flatten())
                 .any(|style| style.flags.intersects(size_dependent))
         })
-    } || (first_styled && has_animations(node.opaque(), animations));
+    } || (first_styled &&
+        (has_animations(node.opaque(), animations) ||
+            can_have_lazy_box(&style_data.element_data.borrow().styles)));
 
     let first_style = first_styled && (depends || ancestors == Ancestors::Marked);
     if first_style {
@@ -179,6 +183,19 @@ fn mark_dependents(
         unsafe { element.dangerous_style_element().set_dirty_descendants() };
     }
     marked || marked_below
+}
+
+/// Whether the element can have a box for a `::marker` or a `::backdrop`. Their styles are
+/// computed when the box is built and leave no flag on the element, so a size query that they
+/// ask is not seen: a list item (also as `::before` or `::after`), or an element in the top
+/// layer.
+fn can_have_lazy_box(styles: &ElementStyles) -> bool {
+    styles.get_primary().is_some_and(|primary| {
+        primary.in_top_layer() ||
+            std::iter::once(primary)
+                .chain(styles.pseudos.as_array().iter().flatten())
+                .any(|style| style.get_box().display.is_list_item())
+    })
 }
 
 /// The keys of the animations of an element and of its `::before` and `::after`.
