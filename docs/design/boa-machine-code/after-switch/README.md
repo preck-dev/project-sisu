@@ -19,6 +19,7 @@ Nothing here is used by the browser. Sites are named by their position in [the l
 | Figures | |
 | --- | --- |
 | `results/parts.txt` | The profiles by the groups of the note, and the bounds |
+| `results/at-78.txt` | Two shares at 78 that the groups do not show: functions compiled at their first call, and young collections, each with all that it calls |
 | `results/by-kind.txt` | The replays by kind of work, Boa and V8 ([`by_kind.py`](../../../measurements/boa-speed/replay/by_kind.py)) |
 | `results/opcodes.txt` | The share of each opcode with everything it calls ([`by_opcode.py`](../../../measurements/boa-speed/replay/by_opcode.py), without counts) |
 | `results/replays.tsv` | Every counted replay. `boa` is the build of the visits; `boa-base`, `boa-numbers` and `boa-names` are the trial |

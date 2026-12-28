@@ -123,9 +123,9 @@ A trial of 50 lines in the fork puts them into the loop (`numbers`), and in a se
 | 57 | 3, 3, 3 | 121.2 to 119.8 (-1.1 %) | 121.2 to 120.1 (-0.9 %) | 13.2 to 13.0 (-1.7 %) | 13.2 to 13.3 (+0.8 %) |
 | 100 | 3, 3, 3 | 88.7 to 88.4 (-0.4 %) | 88.7 to 87.4 (-1.5 %) | 13.2 to 13.1 (-1.0 %) | 13.2 to 13.7 (+3.5 %) |
 
-- **`numbers` is worth it for one site:** 11 % of the instructions at 89, and about as much time. At 14, 57 and 100 it is about 1 % of the instructions, and the time does not differ from chance. 26 was not tried.
+- **`numbers` is worth it for one site:** 11 % of the instructions at 89. **How much time that saves is open:** the build of the visits, with the same fork and the same 359.2 billion instructions, took 25.4 s there, the trial's build without the change 28.3 s and `numbers` 25.1 s. So two builds without the change differ by as much as the change seems to bring. At 14, 57 and 100 it is about 1 % of the instructions or less, and the time does not differ from chance. 26 was not tried.
 - **`names` is not worth it in this form:** no better than `numbers` anywhere beyond chance, and 2 % more instructions at 89. A hit in the cache has to become cheaper first (topic 3 below).
-- The programs ran in turns, but the runs of `names` at 57 and 89, and three of its eight at 14, came after the others: compare their instructions and not their time. At 14 the instructions go from 239 to 258 billion with every build.
+- The programs ran in turns, but the runs of `names` at 57 and 89, and three of its eight at 14, came after the others: compare their instructions and not their time. At 14 the instructions differ from run to run: 250.7 to 258.5 billion in the eleven runs of the two builds without the change, 239.3 to 258.2 in the sixteen with it. So 1 % is within chance there.
 
 The fork's 1,609 engine tests pass with both. Test262 was not run: this was a trial to measure.
 
@@ -140,7 +140,7 @@ Nothing of #2110's steps has become wrong. This is what has changed since, and w
 | Before all | **Content processes and their lockdown are off in the download** ([download.md](../boa-swap/download.md), section 2), and stay off until the lockdown has been audited | With one process there is no ban to keep and no wall round the page. The compiler would have to be off there, so **no person who downloads the browser would gain anything until then** |
 | 1 and 2: the arena, and a process that lives long | The compiler for `WebAssembly` ([check 68](../process-broker/1990-compiler.md)) shows that the first process can start one, limit it and end it. It ends after one module, shares no memory, and has 60 s of processor time | Its start and its channel can be used. The arena, the long life and the many messages are new, and so is every rule for them |
 | 5: code is called at an address | On Windows a view can be mapped with every place in it refused as a target of Control Flow Guard (`FILE_MAP_TARGETS_INVALID`) [1]. To allow single places later, a process needs the section's handle [2], which the note wants closed after the start | Either one fixed entrance, allowed at the start, through which all code is called, or the handle stays open in the first process. Not tried. **No build setting of ours turns Control Flow Guard on today,** so it protects none of our calls yet |
-| 6: a wrong check in the code | Microsoft's newest count: with V8's compilers off, people were safe from 55 % of the faults in Chromium that were used in attacks since February 2022 [3] | That is for optimising compilers most of all. It is still the best figure there is for what the ban and the missing compiler are worth, and we have both for nothing today |
+| 6: a wrong check in the code | Microsoft's newest count: with V8's compilers off, people were safe from 55 % of the faults in Chromium that were used in attacks since February 2022 [3] | That is for optimising compilers most of all. It is still the best figure there is for what a missing compiler is worth. **Who has what today:** the download is SpiderMonkey with its compilers and without the lockdown, so it has neither the ban nor a missing compiler. The first download on Boa will have no compiler for scripts, but no ban either while the lockdown is off. Only content processes on Boa with their lockdown on have both, and that has to be switched on today |
 
 What an attacker gains is as #2110 has it, step by step: by taking over the compiler, any machine code in that one content process; and by a fault in one piece of code, without taking anything over, a fault of memory safety that a page can reach.
 
@@ -165,10 +165,10 @@ What an attacker gains is as #2110 has it, step by step: by taking over the comp
 
 | | Topic | What it can reach | Size (an estimate) |
 | --- | --- | --- | --- |
-| **1** | **The rest of the number opcodes in the loop: `>>>`, `~`, comparisons, whole numbers stored as doubles** | Measured: 11 % at 89, about 1 % at 14, 57 and 100 | 50 lines and their tests, **one pull request** |
+| **1** | **The rest of the number opcodes in the loop: `>>>`, `~`, comparisons, whole numbers stored as doubles** | Measured: 11 % of the instructions at 89, about 1 % at 14, 57 and 100; the time is open | 50 lines and their tests, **one pull request** |
 | 2 | Calls and returns in the loop, with a frame that borrows what the function holds instead of counting references | "Call" and "Return" are 22 to 30 % of the time at 14, 26 and 57, with the built-ins they call. V8 spends 33 to 41 % of Boa's time on calls | 500 to 1,000 lines, two or three pull requests |
 | 3 | Inline caches that answer by comparing addresses, without borrowing and without a weak reference taken up | Reads and writes by name are 10 % at 14 and 89 and 11 % at 100 | 300 to 800 lines, two pull requests |
-| 4 | Not the interpreter, but much of the time at 78, and some at 63: functions parsed and compiled at their first call, and the young collections of a page that loads | 22 % and 18 % of the time at 78 | To be looked into first |
+| 4 | Not the interpreter, but much of the time at 78, and some at 63: functions parsed and compiled at their first call, and the young collections of a page that loads | At 78, until the page can be used: 22 % for functions compiled at their first call, with all that this calls, and 18 % for young collections ([`at-78.txt`](after-switch/results/at-78.txt)). The 37 % and 19 % of section 2 are all reading and compiling, and the whole collector | To be looked into first |
 
 Together about 1,000 to 2,000 lines, all in the fork, each step of use by itself. The note's compiler is 6,000 to 10,000 lines for x86-64 and the lockdown's part of 1,000 to 1,500, of use only at the end, and a third more for aarch64.
 
@@ -178,7 +178,7 @@ Together about 1,000 to 2,000 lines, all in the fork, each step of use by itself
 
 1. **Content processes with their lockdown are the default in the download,** and the lockdown has been audited. Before that nobody would have the compiler.
 2. **Boa is within 1.5 times of V8 without compilers at 14, 26 and 57,** or two topics in a row brought less than 3 % at each of 14, 26, 57 and 89.
-3. **A site of the 100 is still over 3 s later,** and SpiderMonkey's compilers, without its generated interpreter, are more than half of its distance. Of the sites taken apart here that is so at the two human checks only (80 and 75 %, in replays). At 26 the visits say so too, but "usable" is not sound there, and its replay says 37 %. `distance.py` works it out.
+3. **A site of the 100 is still over 3 s behind SpiderMonkey with all its compilers,** and those compilers, without the generated interpreter, are more than half of that distance. Two clocks count, and one is enough: the time until the page can be used, and the script thread's time over a whole replay. The second is there for the human checks, whose work runs on after the page counts as usable: by the first clock 57 is only 0.3 s behind in the quiet run. Of the sites taken apart here the condition holds at the two human checks only, by replay: 11.1 s behind at 57 and 22.4 s at 89, of which the compilers are 80 and 75 %. At 26 the visits say so too, but "usable" is not sound there, and its replay says 37 %. `distance.py` works it out.
 
 Then it is the small compiler in a process of its own, in the steps of [#2110, section 5](weighed-again.md#5-recommendation), and the first is the arena without a compiler.
 
