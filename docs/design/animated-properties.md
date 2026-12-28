@@ -54,13 +54,14 @@ A step builds the list as before when any of these holds:
 - a scroll container could no longer reach the offset that it is at;
 - the values that wait for one message are more than it may carry;
 - the accessibility tree is kept up to date;
-- the last list is more than a second old.
+- the last list is more than five seconds old.
 
 An animation or transition can end or be paused without any style changing. So each reflow
 asks the animations: a box that is not being ticked any more loses its binding, and a list is
 built. That list also says the last values again. This matters because `Paint` may have refused or
 lost the list that the values were for (#2183), and then dropped them. While the steps go on, the
-list that is at most a second old does the same.
+list that is at most five seconds old does the same. It is not built more often because a list
+of a heavy page takes long enough to make a picture late.
 
 ## What the first process does with the message
 

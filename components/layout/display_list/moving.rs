@@ -31,8 +31,9 @@ use crate::fragment_tree::{BoxFragment, FragmentTree};
 use crate::geom::{PhysicalPoint, PhysicalRect};
 
 /// The longest that steps go without a new list. `Paint` can refuse a list, or lose it under
-/// load, and then drops the values that follow it.
-const LONGEST_WITHOUT_A_LIST: Duration = Duration::from_secs(1);
+/// load, and then drops the values that follow it. Each such list can make a picture late, so
+/// they are not built more often than this.
+const LONGEST_WITHOUT_A_LIST: Duration = Duration::from_secs(5);
 
 /// The most elements whose styles are kept to compare the next step with.
 const MOST_ANIMATED_ELEMENTS: usize = 1024;

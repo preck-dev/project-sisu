@@ -8,7 +8,7 @@
 //! there is, and builds no new one (issue #2192).
 //!
 //! The animation clock is the test's, so each step is taken where the test says. Steps that have
-//! to follow each other within a second are taken in one script.
+//! to follow each other before a new list is due are taken in one script.
 
 mod common;
 
