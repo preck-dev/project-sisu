@@ -328,6 +328,40 @@ fn test_has_on_a_shadow_host() {
             ),
             // The light tree of the host is not what it has.
             ("q('.one').append(el('q')); s()", "000 000"),
+            // A change of the shadow root's children styles the host again, not what is below
+            // it. No sibling before the first child has a mark, so only the host's mark counts.
+            ("roots[1].prepend(el('c')); s()", "000 011"),
+            ("roots[1].querySelector('.c').remove(); s()", "000 000"),
+        ],
+    );
+}
+
+/// `:is()` inside `:host:has()`: the way from the changed element to the host goes through the
+/// inner selector.
+#[test]
+fn test_has_on_a_shadow_host_through_is() {
+    let (servo_test, webview) = open("", "<div class=one></div>");
+    check(
+        &servo_test,
+        &webview,
+        &[
+            (
+                "window.root = q('.one').attachShadow({mode: 'open'}); \
+                 root.innerHTML = '<style>:host { z-index: 0 } .t, .u { z-index: 0 } \
+                 :host:has(:is(.a .b)) { z-index: 1 } :host:has(:is(.a .b)) .t { z-index: 1 } \
+                 :host:has(:is(.q)) .u { z-index: 1 }</style>\
+                 <div class=p><i class=b></i></div><b class=t></b><b class=u></b>'; \
+                 window.s = () => [root.host, root.querySelector('.t'), root.querySelector('.u')]\
+                 .map(e => getComputedStyle(e).zIndex).join(''); s()",
+                "000",
+            ),
+            ("root.querySelector('.p').classList.add('a'); s()", "110"),
+            (
+                "root.querySelector('.p').classList.remove('a'); s()",
+                "000",
+            ),
+            ("root.querySelector('i').classList.add('q'); s()", "001"),
+            ("root.querySelector('i').classList.remove('q'); s()", "000"),
         ],
     );
 }
