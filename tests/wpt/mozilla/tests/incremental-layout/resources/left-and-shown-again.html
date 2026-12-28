@@ -15,10 +15,13 @@
         ServoTestUtils.forceLayout();
         setTimeout(() => location.href = "go-back.html", 0);
     };
-    onpageshow = event => {
-        if (event.persisted) {
+    // Not `pageshow`: that one is queued, and a rendering update before it would have sent
+    // the list already. This event is fired while the page is made active again.
+    // Servo has no `onvisibilitychange` attribute, so this needs a listener.
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState == "visible") {
             const phases = ServoTestUtils.forceLayout().phases;
             opener.postMessage(phases.includes("BuiltDisplayList"), "*");
         }
-    };
+    });
 </script>
