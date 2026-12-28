@@ -849,24 +849,6 @@ impl VirtualMethods for HTMLDialogElement {
         Some(self.upcast::<HTMLElement>() as &dyn VirtualMethods)
     }
 
-    fn attribute_mutated(
-        &self,
-        cx: &mut JSContext,
-        attr: AttrRef<'_>,
-        mutation: AttributeMutation,
-    ) {
-        self.super_type()
-            .unwrap()
-            .attribute_mutated(cx, attr, mutation);
-
-        // <https://html.spec.whatwg.org/multipage/#selector-open>: a dialog with the open
-        // attribute, however the attribute got there, matches :open.
-        if attr.namespace() == &ns!() && attr.local_name() == &local_name!("open") {
-            let open = matches!(mutation, AttributeMutation::Set(..));
-            self.upcast::<Element>().set_open_state(cx.no_gc(), open);
-        }
-    }
-
     /// <https://html.spec.whatwg.org/multipage/#the-dialog-element:is-valid-command-steps>
     fn is_valid_command_steps(&self, command: CommandState) -> bool {
         // Step 1. If command is in the Close state, the Request Close state, or the
@@ -990,6 +972,11 @@ impl VirtualMethods for HTMLDialogElement {
         if attr.local_name() != &local_name!("open") {
             return;
         }
+
+        // <https://html.spec.whatwg.org/multipage/#selector-open>: a dialog with the open
+        // attribute, however the attribute got there, matches :open.
+        let open = matches!(mutation, AttributeMutation::Set(..));
+        self.upcast::<Element>().set_open_state(cx.no_gc(), open);
 
         // Step 3. If value is null and oldValue is not null, then run the dialog cleanup steps
         // given element.
