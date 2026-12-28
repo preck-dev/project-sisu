@@ -940,9 +940,9 @@ jobs:
         run: cargo test --locked -p preck-shaping-check
 
       # The unit tests of the window itself (issue #848): they are behind the feature `window`,
-      # which the step with `--no-default-features` below does not switch on. The engine is what the
-      # page tests of this part need too; this is the first step of the part that compiles it, so it
-      # has longer.
+      # which the step with `--no-default-features` below does not switch on. This compiles the window and
+      # the engine once more, for tests (the window's build above comes first in this part), so it has
+      # longer than the steps that only run tests.
       - name: Unit tests of preck-shell with the window (cargo test)
         if: ${{ !cancelled() && github.job == 'pages' }}
         env:
@@ -961,6 +961,8 @@ jobs:
       # content processes under the lockdown. The other page tests run on Boa, the default engine.
       # The two runs are side by side (issue #2223): the tests wait far more than they compute. Cargo
       # compiles once, and the other run waits for it. The output of each run is printed as one block.
+      # Each run is ended after 35 minutes, before the step's own limit: at that limit GitHub would end
+      # the step before the output of a run that hangs is printed (docs/checks/workflows.md).
       - name: The page tests of preck-shell on SpiderMonkey (cargo test)
         if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
         env:
@@ -969,7 +971,8 @@ jobs:
         run: |
           set -euo pipefail
           tests() {
-            cargo test --locked -p preck-shell --no-default-features --features window,spidermonkey --tests --no-fail-fast
+            timeout --kill-after=30s 35m \
+              cargo test --locked -p preck-shell --no-default-features --features window,spidermonkey --tests --no-fail-fast
           }
           tests > "$RUNNER_TEMP/page-tests-one-process.log" 2>&1 &
           one=$!
