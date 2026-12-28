@@ -270,13 +270,16 @@ jobs:
       # published build is: the download is built the way the tests build. `.\mach build` copies
       # the GStreamer DLLs next to the programs unless it is given this flag, so every
       # `.\mach build` of this job has it.
-      - name: Build (.\mach build --media-stack dummy)
+      # The default engine is Boa, and the other parts build it. This part builds servoshell with SpiderMonkey,
+      # by name (issue #2209): it must compile and pass the smoke test and the window's page tests. The download
+      # that a push to dev offers is made of this part's programs, and stays on SpiderMonkey.
+      - name: Build (.\mach build --media-stack dummy --features spidermonkey)
         id: build
         if: ${{ github.job == 'build' }}
         env:
           RUSTFLAGS: -D warnings
         run: |
-          .\mach build --media-stack dummy --use-crown --locked
+          .\mach build --media-stack dummy --use-crown --locked --features spidermonkey
           if ($LASTEXITCODE -ne 0) { throw 'mach build failed' }
 
       # A content process is servoshell.exe started with --content-process, and it is to run
@@ -323,7 +326,7 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: |
-          .\mach build --media-stack dummy --use-crown --locked -p preck-headless
+          .\mach build --media-stack dummy --locked -p preck-headless
           if ($LASTEXITCODE -ne 0) { throw 'mach build -p preck-headless failed' }
 
       # The headless smoke test of issue #5 (docs/headless.md). Page content
@@ -471,19 +474,22 @@ jobs:
 
       - name: Build the browser window (.\mach build --media-stack dummy -p preck-shell)
         id: build-shell
-        if: ${{ !cancelled() && (github.job == 'window' || (github.job == 'build' && env.PUBLISH == 'true' && steps.build.conclusion == 'success')) }}
+        if: ${{ !cancelled() && (github.job == 'window' || (github.job == 'build' && steps.build.conclusion == 'success')) }}
         env:
           RUSTFLAGS: -D warnings
         run: |
-          .\mach build --media-stack dummy --locked -p preck-shell
+          # The default engine in the part "window", SpiderMonkey in the part "build" (issue #2209).
+          $engine = @(if ($env:GITHUB_JOB -eq 'build') { '--no-default-features', '--features', 'window,spidermonkey' })
+          .\mach build --media-stack dummy --locked -p preck-shell @engine
           if ($LASTEXITCODE -ne 0) { throw 'mach build -p preck-shell failed' }
 
       # What a release build asks of its program (release-build.yml), tried on every pull request,
       # so that a text that the check looks for is not missed first at a release (issue #2209).
-      - name: The browser window holds SpiderMonkey and not Boa (etc\ci\release_engine.py)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}
+      - name: The browser window holds the engine it was built with, and not the other (etc\ci\release_engine.py)
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && (github.job == 'window' || github.job == 'build') }}
         run: |
-          python etc\ci\release_engine.py holds spidermonkey target\debug\preck-shell.exe
+          $engine = if ($env:GITHUB_JOB -eq 'build') { 'spidermonkey' } else { 'boa' }
+          python etc\ci\release_engine.py holds $engine target\debug\preck-shell.exe
           if ($LASTEXITCODE -ne 0) { throw 'the check of the engine of a release would not pass on this build' }
 
       # Issue #701: the program has now and then hung at its start. Until the job ends, the call
@@ -1419,6 +1425,25 @@ jobs:
           .\mach build --media-stack dummy --features boa --locked
           if ($LASTEXITCODE -ne 0) { throw 'mach build --features boa failed' }
 
+      # The smoke tests on Boa and the import table of the Boa program (issue #2209): the part "build" runs them
+      # on SpiderMonkey.
+      - name: Smoke tests on the Boa build (.\mach smoketest, preck-headless smoke)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        timeout-minutes: 30
+        run: |
+          $word = '\b(Nt|Zw)?OpenProcess\b'
+          $listing = @(llvm-objdump -p target\debug\servoshell.exe)
+          if ($LASTEXITCODE -ne 0) { throw 'llvm-objdump could not read target\debug\servoshell.exe' }
+          # A function that every program imports, to show that the listing names functions.
+          if (-not ($listing | Select-String -Pattern '\bCloseHandle\b' -CaseSensitive)) { throw 'the import table of servoshell.exe could not be read' }
+          if ($listing | Select-String -Pattern $word -CaseSensitive) { throw 'servoshell.exe imports OpenProcess: see docs/checks.md' }
+          .\mach smoketest
+          if ($LASTEXITCODE -ne 0) { throw 'mach smoketest failed' }
+          .\mach build --media-stack dummy --locked -p preck-headless --features engine-makes-no-machine-code
+          if ($LASTEXITCODE -ne 0) { throw 'mach build -p preck-headless failed' }
+          python etc/ci/smoke_runs.py target\debug\preck-headless.exe default single-process sandbox
+          if ($LASTEXITCODE -ne 0) { throw 'a run of preck-headless smoke failed' }
+
       # The pages of docs/design/boa-swap/pictures/, as the Linux part renders them: the build-check
       # page with its script, a page of classic scripts, and a page with slots. Each is loaded in
       # one process and in a content process (`--multiprocess --sandbox`: on Windows that is the
@@ -1715,6 +1740,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'the page tests of preck-shell failed on Boa' }
           $said = '^\[content (\d+)\] preck-lockdown: content process \1: new machine code is banned'
           if (-not (Select-String -Path $log -Pattern $said -Quiet)) { throw 'no content process said that new machine code is banned' }
+
+      # Issue #2209: the page tests of the window on SpiderMonkey, in one process and then with the pages in
+      # content processes under the lockdown. The other page tests run on Boa, the default engine.
+      - name: The page tests of preck-shell on SpiderMonkey (cargo test)
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 60
+        run: |
+          $failed = @()
+          foreach ($mode in 'one-process', 'content-processes') {
+            if ($mode -eq 'content-processes') { $env:PRECK_SHELL_TEST_MULTIPROCESS = '1'; $env:PRECK_SHELL_TEST_SANDBOX = '1' }
+            "::group::The page tests on SpiderMonkey, $mode"
+            cargo test --locked -p preck-shell --no-default-features --features window,spidermonkey --tests --no-fail-fast
+            if ($LASTEXITCODE -ne 0) { $failed += $mode }
+            '::endgroup::'
+          }
+          if ($failed) { throw "the page tests of preck-shell failed on SpiderMonkey: $($failed -join ', ')" }
 
       # Issue #934: every page test of the window with the pages in content processes
       # (preck/shell/tests/support/processes.rs). It includes crash_page, which ends one.

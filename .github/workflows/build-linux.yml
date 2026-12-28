@@ -252,12 +252,15 @@ jobs:
         if: ${{ github.job == 'build' }}
         run: cargo install --path support/crown --locked
 
-      - name: Build (./mach build)
+      # The default engine is Boa, and the other parts build it. This part builds servoshell with SpiderMonkey,
+      # by name (issue #2209): it must compile and pass the smoke test and the window's page tests. The browser
+      # window that the steps below check is the default one, on Boa.
+      - name: Build (./mach build --features spidermonkey)
         id: build
         if: ${{ github.job == 'build' }}
         env:
           RUSTFLAGS: -D warnings
-        run: ./mach build --use-crown --locked
+        run: ./mach build --use-crown --locked --features spidermonkey
 
       - name: Smoke test (./mach smoketest)
         if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
@@ -335,11 +338,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
         env:
           RUSTFLAGS: -D warnings
-        run: ./mach build --use-crown --locked -p preck-headless
+        run: ./mach build --locked -p preck-headless
 
-      # The browser window of issue #55 (docs/shell.md). Its engine features differ from
-      # servoshell's, so Cargo builds the engine again, and crown (which the first build ran)
-      # fails on that second build, so it is built without crown. It is built before the smoke
+      # The browser window of issue #55 (docs/shell.md), on Boa. Cargo builds the engine again for it,
+      # without crown, which is SpiderMonkey's. It is built before the smoke
       # test, because the typing check runs beside it.
       - name: Build the browser window (./mach build -p preck-shell)
         id: build-shell
@@ -949,6 +951,29 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --no-default-features
 
+      # Issue #2209: the page tests of the window on SpiderMonkey, in one process and then with the pages in
+      # content processes under the lockdown. The other page tests run on Boa, the default engine.
+      - name: The page tests of preck-shell on SpiderMonkey (cargo test)
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 60
+        run: |
+          # Not to end at the first failure: the second run is made whatever the first did.
+          set +e
+          failed=()
+          for mode in one-process content-processes; do
+            if [ "$mode" = content-processes ]; then export PRECK_SHELL_TEST_MULTIPROCESS=1 PRECK_SHELL_TEST_SANDBOX=1; fi
+            echo "::group::The page tests on SpiderMonkey, $mode"
+            cargo test --locked -p preck-shell --no-default-features --features window,spidermonkey --tests --no-fail-fast
+            if [ $? -ne 0 ]; then failed+=("$mode"); fi
+            echo '::endgroup::'
+          done
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo "::error::the page tests of preck-shell failed on SpiderMonkey: ${failed[*]}"
+            exit 1
+          fi
+
       # The page test of what script animations cost (issue #663, docs/checks.md): a page where
       # nothing moves asks for no rendering updates, and elements that are made, animated and
       # removed are let go. It needs no display. The engine is built by the step that built the
@@ -1396,6 +1421,19 @@ jobs:
             exit 1
           fi
 
+      # The smoke tests on Boa (issue #2209): the part "build" runs them on SpiderMonkey.
+      - name: Smoke tests on the Boa build (./mach smoketest, preck-headless smoke, the proxy check)
+        if: ${{ !cancelled() && steps.boa.outcome != 'skipped' && github.job == 'boa' }}
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends strace
+          xvfb-run ./mach smoketest
+          ./mach build --locked -p preck-headless --features engine-makes-no-machine-code
+          python3 etc/ci/smoke_runs.py target/debug/preck-headless default sandbox single-process \
+            --beside proxy 'python3 etc/ci/check_proxy_leaks.py target/debug/servoshell'
+          python3 etc/ci/check_media_network.py target/debug/servoshell
+
       - name: Keep the pictures that differed on the Boa build, with servoshell's logs (kept for 7 days)
         if: ${{ !cancelled() && github.job == 'boa' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1481,7 +1519,7 @@ jobs:
         timeout-minutes: 15
         run: python3 tests/boa/stack/run.py target/debug/servoshell --multiprocess
 
-      # The browser window on Boa (issue #1829, docs/building.md, "Building with Boa"): it brings no
+      # The browser window on Boa (issue #1829, docs/building.md, "Building with SpiderMonkey"): it brings no
       # SpiderMonkey, and passes its self-check in one process, with content processes and with the test
       # lockdown. The page tests of preck-shell are not run on Boa.
       - name: Build the browser window on Boa (./mach build -p preck-shell --features window,boa)

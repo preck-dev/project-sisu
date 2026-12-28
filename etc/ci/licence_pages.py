@@ -218,7 +218,7 @@ CLDR_LINES = [
     "Copyright © 2015-2024 Unicode, Inc.",
 ]
 
-# The browser window on Boa (docs/building.md, "Building with Boa"): what its own page holds, and the
+# The browser window on Boa (docs/building.md, "Building with SpiderMonkey"): what its own page holds, and the
 # engine's in place of SpiderMonkey.
 BOA_WINDOW = Variant(
     "preck-shell on Boa",
