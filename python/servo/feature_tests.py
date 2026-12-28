@@ -25,7 +25,8 @@ def run(command: str, features: list[str], cargo_args: list[str]) -> tuple[list[
     """The Cargo command line (None if `mach` ended before it) and what `mach` printed."""
     base = command_base.CommandBase.__new__(command_base.CommandBase)
     base.context = SimpleNamespace(topdir=str(TOP_DIR))
-    base.config = {"build": {"debug-assertions": False}}
+    keys = ("debug-assertions", "debug-mozjs", "webgl-backtrace", "dom-backtrace")
+    base.config = {"build": {key: False for key in keys}}
     base.target = SimpleNamespace(is_cross_build=lambda: False)
     base.features = features
     base.enable_media = False
@@ -47,28 +48,59 @@ class Features(unittest.TestCase):
                 assert line is not None
                 self.assertEqual(line[line.index("--features") + 1], "one two")
 
-    def test_boa_with_one_package_ends_with_an_error(self) -> None:
+    def test_spidermonkey_with_one_package_ends_with_an_error(self) -> None:
         for command, name in (("build", "build"), ("check", "check"), ("clippy", "clippy"), ("fix", "cargo-fix")):
             # After `--` the flag is for clippy or rustc and not for Cargo.
             for cargo_args in (["-p", "some-package"], ["-p", "some-package", "--", "--no-default-features"]):
                 with self.subTest(command=command, cargo_args=cargo_args):
-                    line, output = run(command, ["boa"], cargo_args)
+                    line, output = run(command, ["spidermonkey"], cargo_args)
                     self.assertIsNone(line)
-                    self.assertIn(f"./mach {name} -p <package> --no-default-features --features boa", output)
+                    self.assertIn(f"./mach {name} -p <package> --no-default-features --features spidermonkey", output)
 
-    def test_boa_with_one_package_and_no_default_features_is_passed_on(self) -> None:
+    def test_spidermonkey_with_one_package_and_no_default_features_is_passed_on(self) -> None:
         for command in ("build", "check", "clippy", "fix"):
             with self.subTest(command=command):
-                line, _ = run(command, ["boa"], ["-p", "some-package", "--no-default-features", "--", "-Dwarnings"])
+                line, _ = run(command, ["spidermonkey"], ["-p", "p", "--no-default-features", "--", "-Dwarnings"])
                 assert line is not None
-                self.assertEqual(line[line.index("--features") + 1], "boa")
+                self.assertEqual(line[line.index("--features") + 1], "spidermonkey")
 
-    def test_boa_unit_tests_end_with_an_error(self) -> None:
-        for command in ("test", "nextest", "bench", "llvm-cov"):
-            with self.subTest(command=command):
-                line, output = run(command, ["boa"], ["-p", "some-package"])
+    def test_unit_tests_take_either_engine(self) -> None:
+        for features in (["boa"], ["spidermonkey"]):
+            for command in ("test", "nextest", "bench", "llvm-cov"):
+                with self.subTest(command=command, features=features):
+                    line, _ = run(command, features, ["-p", "some-package"])
+                    assert line is not None
+                    self.assertEqual(line[line.index("--features") + 1], features[0])
+
+
+class Engine(unittest.TestCase):
+    def test_servoshell_is_built_with_the_default_features_on_boa(self) -> None:
+        for features in ([], ["boa"]):
+            with self.subTest(features=features):
+                line, _ = run("check", features, [])
+                assert line is not None
+                self.assertNotIn("--no-default-features", line)
+                given = line[line.index("--features") + 1].split()
+                self.assertEqual({"js_jit", "spidermonkey"} & set(given), set())
+
+    def test_spidermonkey_takes_the_other_default_features_and_the_jit(self) -> None:
+        line, _ = run("check", ["spidermonkey"], [])
+        assert line is not None
+        self.assertIn("--no-default-features", line)
+        given = line[line.index("--features") + 1].split()
+        self.assertEqual(given[:3], ["spidermonkey", "default_engine", "js_jit"])
+
+    def test_both_engines_end_with_an_error(self) -> None:
+        line, output = run("check", ["boa,spidermonkey"], [])
+        self.assertIsNone(line)
+        self.assertIn("cannot be combined", output)
+
+    def test_what_belongs_to_spidermonkey_needs_it(self) -> None:
+        for features in (["js_jit"], ["crown"], ["boa", "js_jit"]):
+            with self.subTest(features=features):
+                line, output = run("check", features, [])
                 self.assertIsNone(line)
-                self.assertIn("does not test the Boa build", output)
+                self.assertIn("needs `--features spidermonkey`", output)
 
 
 class BoaGlueStep(unittest.TestCase):

@@ -14,7 +14,7 @@ path = "lib.rs"
 [features]
 # The engine, handed on to `script` (docs/design/boa-swap/milestone-4.md, D1): exactly one of the two, which
 # the test crate asks of `script` in a build of its own.
-default = ["spidermonkey"]
+default = ["boa"]
 spidermonkey = ["script/spidermonkey"]
 boa = [
     "script/boa",

@@ -23,7 +23,7 @@ path = "src/lib.rs"
 # The JavaScript engine under the part that needs one (`engine`): exactly one of the two, as for
 # `preck-shell`, which leaves these defaults out and names its own. Without `engine` both add
 # nothing, so the default costs a build of the matching library nothing.
-default = ["spidermonkey"]
+default = ["boa"]
 spidermonkey = ["servo?/spidermonkey", "servo?/js_jit"]
 boa = ["servo?/boa"]
 

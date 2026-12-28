@@ -18,11 +18,11 @@ crate-type = ["rlib"]
 [features]
 # Note: Servoshell does not use the default features of servo, so you also
 # need to add feature-groups that should be default to ports/servoshell/Cargo.toml
-default = ["aws-lc-rs", "bundled", "clipboard", "default_tooling", "js_jit", "multiprocess", "spidermonkey"]
+default = ["aws-lc-rs", "bundled", "clipboard", "default_tooling", "multiprocess", "boa"]
 
 ## The engine, handed on to `layout` and `script` (docs/design/boa-swap/milestone-4.md, D1): exactly one of the
-#  two. The build on Boa is `--no-default-features` with `boa` and without `js_jit`; `./mach build --features
-#  boa` writes it so. With both on, the engine is SpiderMonkey's only.
+#  two, and `boa` is the default. The build on SpiderMonkey is `--no-default-features` with `spidermonkey` and
+#  `js_jit`; `./mach build --features spidermonkey` writes it so. With both on, the engine is SpiderMonkey's only.
 spidermonkey = ["layout/spidermonkey", "script/spidermonkey"]
 boa = ["layout/boa", "script/boa"]
 

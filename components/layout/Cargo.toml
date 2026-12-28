@@ -17,7 +17,7 @@ doctest = false
 
 [features]
 # The engine, handed on to `script` (docs/design/boa-swap/milestone-4.md, D1): exactly one of the two.
-default = ["spidermonkey"]
+default = ["boa"]
 spidermonkey = ["script/spidermonkey"]
 boa = ["script/boa"]
 tracing = ["dep:tracing"]
