@@ -1,0 +1,84 @@
+boa 14-after-prof-1.json: 23.93 s, 258.0 G instructions, 4762 samples, 0 lost
+numbers, tests, jumps, moves         4.54 s  19.0 %
+variables of outer functions         1.67 s   7.0 %
+calls and returns                    4.17 s  17.4 %
+properties and elements              6.51 s  27.2 %
+arrays, objects, functions made      0.19 s   0.8 %
+texts                                0.89 s   3.7 %
+built-ins                            0.85 s   3.5 %
+memory: taking and giving back       0.62 s   2.6 %
+collector                            2.33 s   9.7 %
+parsing and compiling                1.21 s   5.0 %
+the browser: DOM, style, layout      0.95 s   4.0 %
+boa 26-after-prof-1.json: 10.93 s, 124.7 G instructions, 2175 samples, 0 lost
+numbers, tests, jumps, moves         2.24 s  20.5 %
+variables of outer functions         0.58 s   5.3 %
+calls and returns                    2.40 s  21.9 %
+properties and elements              1.66 s  15.2 %
+arrays, objects, functions made      0.24 s   2.2 %
+texts                                0.88 s   8.1 %
+built-ins                            0.22 s   2.0 %
+memory: taking and giving back       0.50 s   4.6 %
+collector                            0.91 s   8.3 %
+parsing and compiling                0.88 s   8.0 %
+the browser: DOM, style, layout      0.44 s   4.0 %
+boa 57-after-prof-1.json: 12.72 s, 121.1 G instructions, 2539 samples, 0 lost
+numbers, tests, jumps, moves         4.16 s  32.7 %
+variables of outer functions         1.14 s   8.9 %
+calls and returns                    2.95 s  23.2 %
+properties and elements              1.88 s  14.8 %
+arrays, objects, functions made      0.26 s   2.0 %
+texts                                0.43 s   3.4 %
+built-ins                            0.45 s   3.5 %
+memory: taking and giving back       0.47 s   3.7 %
+collector                            0.49 s   3.8 %
+parsing and compiling                0.28 s   2.2 %
+the browser: DOM, style, layout      0.22 s   1.7 %
+boa 89-after-prof-1.json: 28.27 s, 359.2 G instructions, 5626 samples, 0 lost
+numbers, tests, jumps, moves        15.41 s  54.5 %
+variables of outer functions         0.54 s   1.9 %
+calls and returns                    1.61 s   5.7 %
+properties and elements              4.40 s  15.6 %
+arrays, objects, functions made      0.09 s   0.3 %
+texts                                1.08 s   3.8 %
+built-ins                            0.81 s   2.9 %
+memory: taking and giving back       0.58 s   2.1 %
+collector                            1.78 s   6.3 %
+parsing and compiling                1.06 s   3.8 %
+the browser: DOM, style, layout      0.91 s   3.2 %
+boa 100-after-prof-1.json: 12.73 s, 89.1 G instructions, 2534 samples, 0 lost
+numbers, tests, jumps, moves         2.04 s  16.0 %
+variables of outer functions         0.56 s   4.4 %
+calls and returns                    1.70 s  13.4 %
+properties and elements              2.02 s  15.8 %
+arrays, objects, functions made      0.31 s   2.4 %
+texts                                0.97 s   7.6 %
+built-ins                            1.40 s  11.0 %
+memory: taking and giving back       0.63 s   4.9 %
+collector                            1.54 s  12.1 %
+parsing and compiling                1.00 s   7.9 %
+the browser: DOM, style, layout      0.57 s   4.5 %
+v8 14-v8prof-1.json: 7.85 s, 87.6 G instructions, 7793 samples, 0 lost
+numbers, tests, jumps, moves         0.96 s  12.3 %
+variables of outer functions         0.25 s   3.2 %
+calls and returns                    1.36 s  17.3 %
+properties and elements              2.75 s  35.1 %
+arrays, objects, functions made      0.13 s   1.6 %
+texts                                0.09 s   1.2 %
+built-ins                            0.07 s   0.9 %
+memory: taking and giving back       0.00 s   0.0 %
+collector                            0.22 s   2.8 %
+parsing and compiling                1.10 s  14.0 %
+the browser: DOM, style, layout      0.92 s  11.7 %
+v8 100-v8prof-1.json: 3.66 s, 22.7 G instructions, 3611 samples, 0 lost
+numbers, tests, jumps, moves         0.33 s   9.1 %
+variables of outer functions         0.09 s   2.5 %
+calls and returns                    0.84 s  23.1 %
+properties and elements              0.58 s  15.8 %
+arrays, objects, functions made      0.08 s   2.1 %
+texts                                0.08 s   2.3 %
+built-ins                            0.10 s   2.8 %
+memory: taking and giving back       0.00 s   0.0 %
+collector                            0.16 s   4.4 %
+parsing and compiling                0.74 s  20.3 %
+the browser: DOM, style, layout      0.65 s  17.7 %
