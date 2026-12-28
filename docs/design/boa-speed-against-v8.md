@@ -122,6 +122,17 @@ The obfuscator of the human check writes its texts and names in backticks. Boa t
 - **Calculated:** 9 % of the instructions and 5 % of the time if all are plain texts, 11 and 6 % if all are names. In the profile the opcode alone has 5.0 and 5.6 %.
 - **What to build:** the compiler stores a template without a value as the constant it is, and a constant text as a key becomes a read or write by name (not a text that is a number, like `"0"`). It is a rule of the compiler, with no new opcode and nothing new at run time. For what stays a template, the lists on the heap can go too.
 
+**Measured** (28 December, [#2167](https://github.com/preck-dev/project-sisu/issues/2167)): built as above, without the lists. servoshell of `dev` at `bdfceccb08` with the fork at `b66d35d5`, without and with the change, in turns, medians of the busiest script thread:
+
+| | runs | time | instructions |
+| --- | ---: | ---: | ---: |
+| 57, before | 7 | 18.14 s | 169.8 billion |
+| 57, after | 7 | 16.93 s (-6.7 %) | 154.8 billion (-8.8 %) |
+| 26, before | 17 | 14.70 s | 175.9 billion |
+| 26, after | 17 | 15.51 s | 176.1 billion |
+
+57 meets the rule of section 5, so the change is kept. **26 is not faster, and its medians look slower.** Its runs are of two kinds (section 1), and more runs after the change were of the longer kind (13 of 17, before 9 of 17). Within one kind the two builds differ by at most 0.1 % in instructions; in time by nothing in the shorter kind and by 0.4 s in the longer one. At 26 the template opcode did not run, and names in quotes were not counted in a run; a text search of its scripts finds about 450 constant names and 90 plain templates (at 57: 11,400 templates). Builds without the change had the longer kind in 7 of 10 earlier runs, so we take this for chance, but it was not proved. Test262 with `-O` gave the same results before and after (45,174 passed, no panic), and again on the merged head with the fork's pull requests 186 and 188 in.
+
 ### 2. Calls of functions that are one operator
 
 Obfuscators replace `a + b` by a call. At 57 these are small functions kept in variables and objects; at 26 one function gets the operator's number as its first value and picks it by a `switch` of eleven cases.
