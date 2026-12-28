@@ -137,7 +137,7 @@ The probe's `bench` program is built in a scratch directory of its own, with Boa
 
 ### How to repeat the kernels
 
-From the root of a checkout, after `./mach build`:
+From the root of a checkout, after `./mach build --features spidermonkey`:
 
 ```sh
 M=docs/design/boa-swap/measure

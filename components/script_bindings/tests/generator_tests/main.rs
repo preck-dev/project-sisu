@@ -14,12 +14,12 @@
 //! ```text
 //! cargo test -p servo-script-bindings --no-default-features --features boa,generator-tests
 //! cargo test -p servo-script-bindings --no-default-features --features boa,generator-tests,gc-stress
-//! cargo test -p servo-script-bindings --features generator-tests
+//! cargo test -p servo-script-bindings --no-default-features --features spidermonkey,generator-tests
 //! ```
 //!
-//! The first line is Boa, the second is Boa with a collection at every allocation, and the third is
-//! SpiderMonkey (the crate's default). `harness.rs` starts a runtime, runs script in it and ends the thread in
-//! order, under either engine; each later issue of the milestone adds its tests to this file.
+//! The first line is Boa (the crate's default), the second is Boa with a collection at every allocation, and the
+//! third is SpiderMonkey. `harness.rs` starts a runtime, runs script in it and ends the thread in order, under
+//! either engine; each later issue of the milestone adds its tests to this file.
 
 #![cfg(feature = "generator-tests")]
 

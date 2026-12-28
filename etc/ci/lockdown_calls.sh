@@ -63,7 +63,7 @@ esac
 if [[ ${engine} == boa ]]; then
     ./mach build --features boa --locked
 else
-    ./mach build --locked
+    ./mach build --features spidermonkey --locked
 fi
 ./mach build --locked -p preck-headless
 

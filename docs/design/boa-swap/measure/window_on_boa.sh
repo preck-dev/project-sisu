@@ -35,6 +35,7 @@ elif [[ -z "${DISPLAY:-}" ]]; then
     display=(xvfb-run -a -s "-screen 0 1280x1024x24")
 fi
 python=(uv run --frozen python)
+sm_engine=(--no-default-features --features "window,spidermonkey")
 boa=(--no-default-features --features "window,boa")
 failed=0
 summary="${results}/summary.md"
@@ -61,7 +62,7 @@ mkdir -p target/debug
 sm="target/debug/preck-shell-spidermonkey${exe}"
 on_boa="target/debug/preck-shell-boa${exe}"
 
-try build-window-spidermonkey "${python[@]}" mach build --locked -p preck-shell ${media[@]+"${media[@]}"} || exit 1
+try build-window-spidermonkey "${python[@]}" mach build --locked -p preck-shell ${media[@]+"${media[@]}"} "${sm_engine[@]}" || exit 1
 cp "target/debug/preck-shell${exe}" "${sm}"
 cargo fetch --locked >/dev/null
 try build-window-boa "${python[@]}" mach build --locked -p preck-shell ${media[@]+"${media[@]}"} "${boa[@]}" || exit 1

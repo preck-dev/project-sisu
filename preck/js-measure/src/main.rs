@@ -52,11 +52,11 @@ use servo_allocator as _;
 
 #[cfg(all(feature = "boa", feature = "spidermonkey"))]
 compile_error!(
-    "build with one engine, not both: --features spidermonkey, or --no-default-features --features boa"
+    "build with one engine, not both: --features boa (the default), or --no-default-features --features spidermonkey"
 );
 #[cfg(not(any(feature = "boa", feature = "spidermonkey")))]
 compile_error!(
-    "build with one engine: --features spidermonkey, or --no-default-features --features boa"
+    "build with one engine: --features boa (the default), or --no-default-features --features spidermonkey"
 );
 
 #[cfg(feature = "boa")]

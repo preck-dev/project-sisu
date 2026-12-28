@@ -16,12 +16,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from servo import command_base
+from servo import build_commands, command_base
 
 TOP_DIR = Path(__file__).resolve().parents[2]
 
 
-def run(command: str, features: list[str], cargo_args: list[str]) -> tuple[list[str] | None, str]:
+def run(command: str, features: list[str], cargo_args: list[str], **options: bool) -> tuple[list[str] | None, str]:
     """The Cargo command line (None if `mach` ended before it) and what `mach` printed."""
     base = command_base.CommandBase.__new__(command_base.CommandBase)
     base.context = SimpleNamespace(topdir=str(TOP_DIR))
@@ -33,7 +33,7 @@ def run(command: str, features: list[str], cargo_args: list[str]) -> tuple[list[
     output = io.StringIO()
     with mock.patch.object(command_base, "call", return_value=0) as call, contextlib.redirect_stdout(output):
         try:
-            base.run_cargo_build_like_command(command, list(cargo_args), env={"RUSTFLAGS": ""})
+            base.run_cargo_build_like_command(command, list(cargo_args), env={"RUSTFLAGS": ""}, **options)
         except SystemExit as error:
             assert error.code == 1 and not call.called
             return None, output.getvalue()
@@ -102,6 +102,48 @@ class Engine(unittest.TestCase):
                 line, output = run("check", features, [])
                 self.assertIsNone(line)
                 self.assertIn("needs `--features spidermonkey`", output)
+        for option in ("use_crown", "debug_mozjs"):
+            with self.subTest(option=option):
+                line, output = run("check", [], [], **{option: True})
+                self.assertIsNone(line)
+                self.assertIn("needs `--features spidermonkey`", output)
+
+
+def build(features: list[str]) -> list[list[str]]:
+    """The Cargo command lines of `./mach build` of servoshell on Linux."""
+    base = build_commands.MachCommands.__new__(build_commands.MachCommands)
+    base.context = SimpleNamespace(topdir=str(TOP_DIR))
+    keys = ("debug-assertions", "debug-mozjs", "webgl-backtrace", "dom-backtrace")
+    base.config = {"build": {key: False for key in keys}}
+    base.target = SimpleNamespace(
+        is_cross_build=lambda: False, triple=lambda: "x86_64-unknown-linux-gnu", needs_packaging=lambda: False
+    )
+    calls = mock.Mock(return_value=0)
+    with (
+        mock.patch.object(command_base, "call", calls),
+        mock.patch.object(build_commands, "call", calls),
+        mock.patch.object(base, "configure_build_target"),
+        mock.patch.object(base, "is_media_enabled", return_value=False),
+        mock.patch.object(base, "build_env", return_value={"RUSTFLAGS": ""}),
+        mock.patch.object(base, "ensure_bootstrapped"),
+        mock.patch.object(base, "run_post_build_tasks", return_value=0),
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        status = base.build(build_type=command_base.BuildType.dev(), features=features, media_stack="dummy")
+    assert status == 0
+    return [call.args[0] for call in calls.call_args_list]
+
+
+class WasmCompiler(unittest.TestCase):
+    def test_a_build_on_boa_also_builds_the_compiler(self) -> None:
+        # Without the program beside it, a build on Boa compiles no WebAssembly (issue #1990).
+        manifest = str(TOP_DIR / "preck" / "wasm-compiler" / "Cargo.toml")
+        for features, expected in (([], 1), (["boa"], 1), (["spidermonkey"], 0)):
+            with self.subTest(features=features):
+                compilers = [line for line in build(features) if manifest in line]
+                self.assertEqual(len(compilers), expected)
+                for line in compilers:
+                    self.assertEqual(line[line.index("--features") + 1], "compile")
 
 
 class BoaGlueStep(unittest.TestCase):
