@@ -22,6 +22,8 @@ Another check that mostly waits can run beside them: `--beside NAME COMMAND`, a 
 
   smoke_runs.py PROGRAM RUN... [--beside NAME COMMAND]...
                                       RUN is `default`, `sandbox` or `single-process`
+  smoke_runs.py PROGRAM --beside NAME COMMAND...
+                                      no run of the smoke test, only the commands
   smoke_runs.py --self-test
 """
 
@@ -156,6 +158,10 @@ def self_test():
                 out = io.BytesIO()
                 assert main(beside, out) == 1, "a failed command beside does not fail the step"
                 assert b"failed: two" in out.getvalue(), "the failed command beside is not named"
+                out = io.BytesIO()
+                alone = [sys.executable, "--beside", "one", "echo alone-ran"]
+                assert main(alone, out) == 0 and b"alone-ran" in out.getvalue(), "commands without a run do not run"
+                assert commands_of([sys.executable]) is None, "a call with nothing to run is accepted"
         finally:
             os.chdir(here)
     print("smoke_runs.py: self-test passed")
@@ -167,7 +173,7 @@ def commands_of(arguments):
     while len(arguments) >= 3 and arguments[-3] == "--beside":
         beside.insert(0, (arguments[-2], ["bash", "-c", arguments[-1]]))
         arguments = arguments[:-3]
-    if len(arguments) < 2 or any(run not in RUNS for run in arguments[1:]):
+    if not arguments or (len(arguments) == 1 and not beside) or any(run not in RUNS for run in arguments[1:]):
         return None
     program = os.path.abspath(arguments[0])
     return [(run, [program, "smoke", *RUNS[run]]) for run in arguments[1:]] + beside

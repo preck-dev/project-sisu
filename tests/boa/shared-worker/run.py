@@ -51,6 +51,9 @@ from collections.abc import Callable
 TIMEOUT = 600
 # The seconds within which the threads of workers whose last page is closed must be gone.
 END_LIMIT = 10.0
+# The same for a worker that panics: its thread first writes the panic with its backtrace, which in this build takes
+# long on a machine that runs other checks beside this one (issue #2232).
+PANIC_LIMIT = 120.0
 # The seconds for which the workers of a page that is still open must stay.
 STAY = 2.0
 MANY = 100
@@ -306,7 +309,7 @@ def check(program: subprocess.Popen[bytes]) -> None:
     open_page("e")
     tell("e", "connect('/panics.js', 'panics')")
     heard("panicking")
-    threads(0, "after the worker panicked, while its page is open")
+    threads(0, "after the worker panicked, while its page is open", PANIC_LIMIT)
     tell("e", "connect('/many.js', 'after stays')")
     heard("e heard after stays")
     threads(1, "for the worker after the panic")

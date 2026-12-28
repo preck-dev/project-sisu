@@ -41,6 +41,9 @@ from collections.abc import Callable
 TIMEOUT = 600
 # The seconds within which the threads of unregistered workers must be gone.
 END_LIMIT = 10.0
+# The same for a worker that panics: its thread first writes the panic with its backtrace, which in this build takes
+# long on a machine that runs other checks beside this one (issue #2232).
+PANIC_LIMIT = 120.0
 MANY = 50
 # Every worker that the program starts: the first, the endless one, the many, the one that panics, the one after it
 # and the two of step 5.
@@ -199,8 +202,8 @@ def check(program: subprocess.Popen[bytes]) -> None:
         for what in whats:
             wait(program, what, lambda: SAID[what] > 0)
 
-    def threads(count: int, when: str) -> None:
-        wait(program, f"{count} worker threads {when}", lambda: worker_threads(program.pid) == count, END_LIMIT)
+    def threads(count: int, when: str, limit: float = END_LIMIT) -> None:
+        wait(program, f"{count} worker threads {when}", lambda: worker_threads(program.pid) == count, limit)
 
     def unregister(name: str) -> None:
         tell(f"unregister('{name}')")
@@ -230,7 +233,7 @@ def check(program: subprocess.Popen[bytes]) -> None:
 
     tell("register('/panics.js', 'panics')")
     heard("panicking")
-    threads(0, "after the worker panicked, while it is registered")
+    threads(0, "after the worker panicked, while it is registered", PANIC_LIMIT)
     unregister("panics")
     tell("register('/many.js?after', 'after')")
     heard("ran-after")
