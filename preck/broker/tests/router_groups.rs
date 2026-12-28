@@ -50,6 +50,10 @@ use storage_traits::client_storage::{
 
 const WAIT: Duration = Duration::from_secs(20);
 
+/// How long a held router waits to be let go. It is longer than all the waits for answers while
+/// it is held, so that a late answer fails at its own wait and not at the release.
+const HELD: Duration = Duration::from_secs(60);
+
 /// The most unfinished messages of one group (`ipc-channel`, `MOST_OF_A_GROUP`).
 const MOST_OF_A_PROCESS: usize = 8;
 
@@ -103,7 +107,7 @@ fn hold_the_router() -> Sender<()> {
     let (release, released) = unbounded::<()>();
     let holder = GenericCallback::new(move |_: Result<u32, _>| {
         let _ = held.send(());
-        let _ = released.recv_timeout(WAIT);
+        let _ = released.recv_timeout(HELD);
     })
     .expect("a callback");
     holder.send(0).expect("sent");
@@ -163,11 +167,32 @@ impl Caches {
     fn new() -> Caches {
         let (sender, databases) =
             generic_channel::channel::<ClientStorageThreadMessage>().expect("a channel");
-        Caches {
+        let caches = Caches {
             thread: <CacheStorageThreadHandle as CacheStorageThreadFactory>::new(),
             client_storage: ClientStorageThreadHandle::new(sender),
             databases,
-        }
+        };
+        caches.wait_until_it_reads();
+        caches
+    }
+
+    /// The cache thread puts its channel on the router itself, after it has started. A router
+    /// that is held before that does not read what the thread is asked (issue #2273).
+    fn wait_until_it_reads(&self) {
+        let (callback, answers) = GenericCallback::new_blocking().expect("a callback");
+        let origin = ServoUrl::parse("http://www.own.example/")
+            .expect("an address")
+            .origin();
+        self.thread
+            .send(CacheStorageThreadMessage::CacheNames { origin, callback })
+            .expect("sent");
+        assert!(
+            matches!(
+                answers.try_recv_timeout(WAIT),
+                Ok(CacheStorageThreadResponse::CacheNames(_))
+            ),
+            "the cache thread does not read its channel"
+        );
     }
 
     /// The cache thread waits for this when it makes a cache.
@@ -226,7 +251,7 @@ fn handle_in(
 ) -> GenericCallback<CacheOperation> {
     match answers.try_recv_timeout(WAIT) {
         Ok(CacheStorageThreadResponse::OpenCacheResult(Ok(handle))) => handle,
-        _ => panic!("no handle"),
+        _ => panic!("no handle: the answer to `open` is late or an error"),
     }
 }
 
