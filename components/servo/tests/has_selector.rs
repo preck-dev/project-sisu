@@ -309,6 +309,9 @@ fn test_has_on_a_shadow_host() {
                 "roots[0].querySelector('.q').className = ''; s()",
                 "000 000",
             ),
+            // Put before everything in the shadow root: no sibling before it has a mark.
+            ("roots[1].prepend(el('q')); s()", "000 100"),
+            ("roots[1].querySelector('.q').remove(); s()", "000 000"),
             // Added to and removed from the shadow root itself.
             ("roots[1].append(el('q')); s()", "000 100"),
             ("roots[1].querySelector('.q').remove(); s()", "000 000"),
@@ -320,6 +323,43 @@ fn test_has_on_a_shadow_host() {
             ),
             // The light tree of the host is not what it has.
             ("q('.one').append(el('q')); s()", "000 000"),
+        ],
+    );
+}
+
+/// One sheet in the document and in the shadow tree: from inside, the host has what its shadow
+/// root holds, from outside what it holds itself. Neither answer may stand for the other.
+#[test]
+fn test_has_on_a_shadow_host_with_a_shared_sheet() {
+    let (servo_test, webview) = open("", "<div id=h><div class=c></div></div>");
+    check(
+        &servo_test,
+        &webview,
+        &[(
+            "const sheet = new CSSStyleSheet(); \
+             sheet.replaceSync(':is(:host, [id=h]):has(.c) { z-index: 1 }'); \
+             const root = q('[id=h]').attachShadow({mode: 'open'}); \
+             root.innerHTML = '<slot></slot>'; \
+             document.adoptedStyleSheets = [sheet]; root.adoptedStyleSheets = [sheet]; z('[id=h]')",
+            "1",
+        )],
+    );
+}
+
+/// `:read-only` follows the attribute, with and without `:has()`.
+#[test]
+fn test_has_follows_read_only() {
+    let (servo_test, webview) = open(
+        "input:read-only + .t, .p:has(input:read-only) .u { z-index: 1 }",
+        "<div class=p><input><b class=t></b><b class=u></b></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.t', '.u')", "0auto"),
+            ("q('input').readOnly = true; z('.t', '.u')", "11"),
+            ("q('input').readOnly = false; z('.t', '.u')", "0auto"),
         ],
     );
 }
