@@ -639,16 +639,6 @@ impl Paint {
                     painter.update_epoch(webview_id, pipeline_id, epoch);
                 }
             },
-            PaintMessage::UpdateProperties {
-                webview_id,
-                pipeline_id,
-                list_number,
-                update,
-            } => {
-                if let Some(mut painter) = self.maybe_painter_of_mut(webview_id) {
-                    painter.update_properties(webview_id, pipeline_id, list_number, update);
-                }
-            },
             PaintMessage::SendDisplayList {
                 webview_id,
                 display_list_descriptor,

@@ -449,17 +449,6 @@ fn all_that_show(
             }),
         ),
         (
-            "UpdateProperties",
-            AnyPage,
-            false,
-            Paint(PaintMessage::UpdateProperties {
-                webview_id: tab,
-                pipeline_id: page,
-                list_number: 1,
-                update: Default::default(),
-            }),
-        ),
-        (
             "DelayNewFrameForCanvas",
             AnyPage,
             false,

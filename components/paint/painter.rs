@@ -22,8 +22,7 @@ use image::RgbaImage;
 use log::{debug, error, info, trace, warn};
 use media::WindowGLContext;
 use paint_api::display_list::{
-    DisplayListDepth, PaintDisplayListInfo, PaintTimingInfo, PaintTimingReport, PropertyUpdate,
-    ScrollType, SpatialTreeNodeInfo, property_binding_key,
+    DisplayListDepth, PaintDisplayListInfo, PaintTimingInfo, PaintTimingReport, ScrollType,
 };
 use paint_api::rendering_context::RenderingContext;
 use paint_api::viewport_description::ViewportDescription;
@@ -258,9 +257,6 @@ pub(crate) struct Painter {
     /// Tracks whether or not the view needs to be repainted.
     pub(crate) needs_repaint: Cell<RepaintReason>,
 
-    /// Whether `UpdateProperties` brought values that the next frame has yet to get.
-    new_values_waiting: bool,
-
     /// The number of frames pending to receive from WebRender.
     pub(crate) pending_frames: Cell<usize>,
 
@@ -426,7 +422,6 @@ impl Painter {
             webview_renderers: Default::default(),
             rendering_context,
             needs_repaint: Cell::default(),
-            new_values_waiting: false,
             pending_frames: Default::default(),
             screenshot_taker: ScreenshotTaker::new(paint.pending_callbacks.clone()),
             refresh_driver,
@@ -1087,8 +1082,7 @@ impl Painter {
     }
 
     /// Queue a new frame in the transaction and increase the pending frames count.
-    pub(crate) fn generate_frame(&mut self, transaction: &mut Transaction, reason: RenderReasons) {
-        self.add_waiting_values_to_transaction(transaction);
+    pub(crate) fn generate_frame(&self, transaction: &mut Transaction, reason: RenderReasons) {
         transaction.generate_frame(0, true /* present */, false /* tracked */, reason);
         self.pending_frames.set(self.pending_frames.get() + 1);
     }
@@ -1185,33 +1179,9 @@ impl Painter {
                 })
             })
             .collect();
-        let mut transforms = transforms;
-        let mut floats = Vec::new();
-        for webview_renderer in self.webview_renderers.values() {
-            for (pipeline_id, details) in &webview_renderer.pipelines {
-                let pipeline_id: WebRenderPipelineId = (*pipeline_id).into();
-                let updated = &details.updated_values;
-                transforms.extend(updated.transforms.iter().filter_map(|(index, value)| {
-                    let node = details.scroll_tree.nodes.get(*index)?;
-                    let SpatialTreeNodeInfo::ReferenceFrame(frame) = &node.info else {
-                        return None;
-                    };
-                    Some(PropertyValue {
-                        key: property_binding_key(pipeline_id, frame.binding?)?,
-                        value: *value,
-                    })
-                }));
-                floats.extend(updated.opacities.iter().filter_map(|(place, value)| {
-                    Some(PropertyValue {
-                        key: property_binding_key(pipeline_id, *place)?,
-                        value: *value,
-                    })
-                }));
-            }
-        }
         transaction.append_dynamic_properties(DynamicProperties {
             transforms,
-            floats,
+            floats: Vec::new(),
             colors,
         });
     }
@@ -1712,67 +1682,6 @@ impl Painter {
             .prepare_screenshot_requests_for_render(&*self);
     }
 
-    /// Changes values of the display list that a pipeline has. They are only taken in here: the
-    /// next frame gets the last ones, whatever number of messages came before it.
-    pub(crate) fn update_properties(
-        &mut self,
-        webview_id: WebViewId,
-        pipeline_id: PipelineId,
-        list_number: u64,
-        update: PropertyUpdate,
-    ) {
-        let Some(details) = self
-            .webview_renderers
-            .get_mut(&webview_id)
-            .and_then(|webview_renderer| webview_renderer.pipelines.get_mut(&pipeline_id))
-        else {
-            return;
-        };
-        if !details.updated_values.take_in(
-            details.list_number,
-            list_number,
-            &details.scroll_tree,
-            update,
-        ) {
-            return debug!("Values for a display list that is not there are dropped");
-        }
-        self.new_values_waiting = true;
-    }
-
-    /// Writes the values that wait into the scroll trees and into `transaction`, once for
-    /// all the messages that brought them.
-    fn add_waiting_values_to_transaction(&mut self, transaction: &mut Transaction) {
-        if !std::mem::take(&mut self.new_values_waiting) {
-            return;
-        }
-        let mut moved_back = Vec::new();
-        for (webview_id, webview_renderer) in &mut self.webview_renderers {
-            for (pipeline_id, details) in &mut webview_renderer.pipelines {
-                let moved = details.updated_values.apply(&mut details.scroll_tree);
-                moved_back.extend(
-                    moved
-                        .into_iter()
-                        .flatten()
-                        .map(|moved| (*webview_id, *pipeline_id, moved)),
-                );
-            }
-        }
-        self.add_dynamic_properties_to_transaction(transaction);
-        for (webview_id, pipeline_id, (external_id, offset)) in moved_back {
-            transaction.set_scroll_offsets(
-                external_id,
-                vec![SampledScrollOffset {
-                    offset,
-                    generation: 0,
-                }],
-            );
-            if let Some(webview_renderer) = self.webview_renderers.get(&webview_id) {
-                webview_renderer
-                    .send_scroll_positions_to_layout_for_pipeline(pipeline_id, external_id);
-            }
-        }
-    }
-
     /// A display list whose data follows on two channels. Waits for it without limit, so it is
     /// only for a sender in this process: what a content process sends, the first process reads
     /// on a thread of that process and passes on as `DisplayListReceived`.
@@ -1843,9 +1752,6 @@ impl Painter {
             display_list_info.iframes,
         );
         details.viewport_scale = Some(display_list_info.viewport_details.hidpi_scale_factor);
-        details.list_number = display_list_info.list_number;
-        // The new list says its own values: those that were given to the old one must go.
-        let had_updated_values = !std::mem::take(&mut details.updated_values).is_empty();
 
         let epoch = display_list_info.epoch.into();
         let first_reflow = display_list_info.first_reflow;
@@ -1906,9 +1812,6 @@ impl Painter {
         }
 
         self.update_transaction_with_all_scroll_offsets(&mut transaction);
-        if had_updated_values {
-            self.add_dynamic_properties_to_transaction(&mut transaction);
-        }
         self.send_transaction(transaction);
     }
 

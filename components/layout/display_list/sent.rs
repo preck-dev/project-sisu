@@ -90,7 +90,6 @@ fn info_bytes(info: &PaintDisplayListInfo) -> Vec<u8> {
         first_reflow: _,
         // These two are of the list that is being sent, not of what it shows.
         epoch: _,
-        list_number: _,
         paint_timing_info: _,
         // A list that has something to report is sent whatever it shows.
         paint_timing_report: _,
@@ -126,7 +125,6 @@ fn info_bytes(info: &PaintDisplayListInfo) -> Vec<u8> {
                     frame.transform_style,
                     frame.transform.to_transform(),
                     frame.kind,
-                    frame.binding,
                 ),
             ),
             SpatialTreeNodeInfo::Scroll(scroll) => append(

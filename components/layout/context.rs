@@ -32,8 +32,6 @@ use uuid::Uuid;
 use webrender_api::ImageKey;
 use webrender_api::units::{DeviceIntSize, DeviceSize};
 
-use crate::display_list::moving::StyleChanges;
-
 pub(crate) type CachedImageOrError = Result<CachedImage, ResolveImageError>;
 
 pub(crate) struct LayoutContext<'a> {
@@ -45,9 +43,6 @@ pub(crate) struct LayoutContext<'a> {
 
     /// A collection of `<iframe>` sizes to send back to script.
     pub iframe_sizes: Mutex<IFrameSizes>,
-
-    /// What the restyle changed, for the damage traversal to fill in.
-    pub style_changes: Mutex<StyleChanges>,
 
     /// An [`ImageResolver`] used for resolving images during box and fragment
     /// tree construction. Later passed to display list construction.

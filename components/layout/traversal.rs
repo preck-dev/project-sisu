@@ -207,14 +207,6 @@ pub(crate) fn compute_damage_and_rebuild_box_tree_below_dirty_root<'dom>(
 
     let (element_damage, is_display_none) = {
         let mut element_data = element.element_data_mut();
-        if !element_data.damage.is_empty() {
-            layout_context.style_changes.lock().note(
-                node.opaque(),
-                element_data.damage.into(),
-                &element_data.styles,
-                &layout_context.style_context.animations,
-            );
-        }
         (
             LayoutDamage::from(std::mem::take(&mut element_data.damage)),
             element_data.styles.is_display_none(),

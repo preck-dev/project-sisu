@@ -21,7 +21,6 @@ use euclid::{Point2D, Rect, Size2D};
 use ipc_channel::ipc::IpcReceiver;
 use ipc_channel::{IpcError, TryRecvError};
 use net_traits::request::{BodyChunkRequest, BodySource, RequestBody, UnreadableReport};
-use paint_api::display_list::{MOST_PROPERTY_UPDATES, PropertyUpdate};
 use paint_api::{
     ImageBundle, ImageUpdate, PaintMessage, PipelineExitSource, SerializableImageData,
     unused_font_instance_key, unused_font_key,
@@ -2453,33 +2452,6 @@ fn check_18_an_image_lies_within_its_data() {
         ImageUpdate::DeleteImage(ADDED),
     ];
     assert_eq!(update_images(&world, without_data), Ok(()));
-}
-
-#[test]
-fn check_18_new_values_for_a_list_are_of_a_page_of_the_process_and_not_too_many() {
-    // `paint::check`.
-    let world = world();
-    let values = |pipeline_id, count: usize| PaintMessage::UpdateProperties {
-        webview_id: world.webview,
-        pipeline_id,
-        list_number: 1,
-        update: PropertyUpdate {
-            opacities: vec![(0, 0.5); count],
-            ..Default::default()
-        },
-    };
-    assert_eq!(
-        painting(&world, values(world.page, MOST_PROPERTY_UPDATES)),
-        Ok(())
-    );
-    assert!(
-        painting(&world, values(world.page, MOST_PROPERTY_UPDATES + 1)).is_err(),
-        "more values than a message may name"
-    );
-    assert!(
-        painting(&world, values(world.foreign_page, 1)).is_err(),
-        "the page of another process"
-    );
 }
 
 #[test]
