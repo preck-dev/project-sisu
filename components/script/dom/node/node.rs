@@ -45,6 +45,7 @@ use script_bindings::reflector::{
 };
 use script_bindings::trace::{RootedTraceableBox, TraceableSmallVec};
 use script_traits::{DocumentActivity, MouseButtons};
+use selectors::matching::ElementSelectorFlags;
 use servo_base::id::PipelineId;
 use smallvec::SmallVec;
 use style::Atom;
@@ -429,7 +430,10 @@ impl Node {
         no_gc: &NoGC,
         mutation: RelativeSelectorMutation,
     ) {
-        if !self.is::<Element>() || !self.is_connected() {
+        let Some(element) = self.downcast::<Element>() else {
+            return;
+        };
+        if !self.is_connected() || !self.may_affect_relative_selectors(element, mutation) {
             return;
         }
         let document = self.owner_doc_unrooted(no_gc);
@@ -446,6 +450,41 @@ impl Node {
             if let Some(element) = node.downcast::<Element>() {
                 document.note_dirty_element(no_gc, element);
             }
+        }
+    }
+
+    /// Matching `:has()` leaves a mark on every element that it visits. Without one near the
+    /// change no answer can differ, and layout need not be asked: a page without `:has()`
+    /// pays only for reading the marks.
+    fn may_affect_relative_selectors(
+        &self,
+        element: &Element,
+        mutation: RelativeSelectorMutation,
+    ) -> bool {
+        let marked = |element: &Element, marks: ElementSelectorFlags| {
+            element.get_selector_flags().intersects(marks)
+        };
+        let either = ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING;
+        let parent = self
+            .parent_node
+            .get()
+            .and_then(DomRoot::downcast::<Element>);
+        match mutation {
+            RelativeSelectorMutation::Insertion => {
+                parent.is_some_and(|parent| {
+                    marked(
+                        &parent,
+                        ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR,
+                    )
+                }) || self
+                    .preceding_siblings()
+                    .find_map(DomRoot::downcast::<Element>)
+                    .is_some_and(|sibling| marked(&sibling, either))
+            },
+            RelativeSelectorMutation::Removal => marked(element, either),
+            RelativeSelectorMutation::TreeStructuralChange(_) => {
+                marked(element, either) || parent.is_some_and(|parent| marked(&parent, either))
+            },
         }
     }
 

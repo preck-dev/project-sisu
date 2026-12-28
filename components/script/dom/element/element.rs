@@ -3241,7 +3241,7 @@ impl Element {
     }
 
     #[inline]
-    fn get_selector_flags(&self) -> ElementSelectorFlags {
+    pub(crate) fn get_selector_flags(&self) -> ElementSelectorFlags {
         ElementSelectorFlags::from_bits_retain(self.selector_flags.load(Ordering::Relaxed))
     }
 
