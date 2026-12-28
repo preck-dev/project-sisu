@@ -1373,9 +1373,9 @@ V8 without any compiler needs 2.2 times less time than Boa at position 57 and ab
 
 So the functions that are never called are mostly not compiled any more, and the analysis of scopes is the small part. On 78 the large part is that the frames of a page run the same scripts, and each realm checked and parsed them again.
 
-**What changed** (the fork's topic `read-before`): a context keeps the table of the check of a script and, from the second reading on, the parsed body of each function that it compiles. Scope analysis and the compiler work on a copy. The check and the parse are the same as before, so an early error is reported at the same time. Scripts only. What is kept is bounded: 8 Mi code units of scripts and 4 Mi of function bodies for a context. The parser still reads each script again for what is outside its functions.
+**What changed** (the fork's topic `read-before`): a context keeps the table of the check of a script and, from the second reading on, the parsed body of each function that it compiles. Scope analysis and the compiler work on a copy. The check and the parse are the same as before, so an early error is reported at the same time. Scripts only. What is kept is bounded: 32 Mi code units of scripts and 4 Mi of function bodies for a context. The parser still reads each script again for what is outside its functions. The browser gets the change with a move of the Boa pin, which is made apart from this text.
 
-**Read again with the change**, one visit each in the same way (the time of a parse at a call now includes looking up and copying a kept body):
+**Read again with the change**, one visit each in the same way, with a first limit of 8 Mi for scripts (the time of a parse at a call now includes looking up and copying a kept body):
 
 | Milliseconds, all (of them again) | Position 78 before | with it | Position 89 before | with it |
 | --- | ---: | ---: | ---: | ---: |
@@ -1383,9 +1383,24 @@ So the functions that are never called are mostly not compiled any more, and the
 | Parse of scripts | 842 (259) | 785 (256) | 141 (11) | 129 (10) |
 | Parse at a call | 2,034 (1,666) | 1,704 (1,355) | 534 (46) | 508 (46) |
 
-**The change takes only a part of the repeated work on 78.** The heaviest script thread there reads 23 million code units of different scripts, more than the 8 Mi that are kept, so what was kept is dropped on the way, the parsed bodies with it. Replaying the recorded checks, that limit is reached three times in the visit, and with 32 Mi never. Larger limits are **not measured**: neither their memory, nor how many parses at a call they would save, nor what a kept body costs to copy.
+**The limits.** The heaviest script thread on 78 reads 23 million code units of different scripts. With a limit of 8 Mi everything kept was dropped two or three times in a visit, so the limit is 32 Mi now. Counted with a Boa that prints each parse at a call, on the same two sites (medians, smallest to largest in brackets; 16 visits of each site with 8 Mi, 4 with each of the others, on the same machine at another hour):
 
-**The two sites**, five visits with each build in turns (`visit.py` of [boa-sites](../measurements/boa-sites/visit.py)); seconds until usable, median (smallest to largest), and the memory of all processes as the median of `rss`:
+| Limits for scripts / bodies | 8 Mi / 4 Mi | 32 Mi / 4 Mi | 32 Mi / 16 Mi |
+| --- | ---: | ---: | ---: |
+| 78: times everything was dropped | 2 to 3 | 0 | 0 |
+| 78: kept body used, of about 62,500 calls | 10,400 (9,100 to 16,000) | 20,000 (18,400 to 20,100) | 20,100 (20,065 to 20,083) |
+| 78: parse or copy at a call, ms | 1,612 (1,373 to 1,807) | 1,491 (1,430 to 1,562) | 1,528 (1,413 to 1,616) |
+| 78: `rss`, MiB | 2,948 | 3,059 | 3,058 |
+| 89: kept body used, of about 15,200 calls | 42 | 817 | 817 |
+| 89: parse or copy at a call, ms | 591 (541 to 647) | 592 (558 to 613) | 566 (545 to 615) |
+| 89: `rss`, MiB | 1,882 | 1,912 | 1,904 |
+
+- A copy of a kept body takes about 8 ns for each code unit of the function, a parse about 70 ns.
+- 32 Mi costs about 110 MiB on 78 and 30 MiB on 89. On 78 the kept body is used about twice as often as with 8 Mi; the time saved is small against the spread of the visits.
+- More room for bodies changes nothing that shows, so it stays 4 Mi.
+- With 32 Mi about two thirds of the calls on 78 still parse. A body is kept only from the second reading of its script on, so a script that is read twice gains nothing. How much of the rest this explains is **not measured**.
+
+**The two sites**, with the limit of 8 Mi, five visits with each build in turns (`visit.py` of [boa-sites](../measurements/boa-sites/visit.py)); seconds until usable, median (smallest to largest), and the memory of all processes as the median of `rss`:
 
 | Position | Before | With `read-before` | `rss` before, MiB | with it |
 | --- | ---: | ---: | ---: | ---: |
@@ -1394,7 +1409,7 @@ So the functions that are never called are mostly not compiled any more, and the
 
 **No gain in the time until usable shows.** The visits differ by far more than the parsing that is saved, the pages come from the network, and the machine was busy.
 
-**Correctness.** Test262 with the optimiser on: 45,173 passed, 6,928 failed and 1,477 ignored, before and after. The random programs give the same lines before and after, and now run each program with late functions again in other realms. Four mutants are caught (kept at the first reading, a tagged template kept, strictness not part of the key, nothing kept).
+**Correctness.** Test262 with the optimiser on: 45,173 passed, 6,928 failed and 1,477 ignored, before and after. The random programs give the same lines before and after, and now run each program with late functions again in other realms. Four mutants are caught (kept at the first reading, a tagged template kept, strictness not part of the key, nothing kept). These runs were with the limit of 8 Mi. The drop at the limit has a test of its own since, which catches two more mutants (the bodies not cleared, the list of scripts read twice not cleared).
 
 ### Tried and not merged
 
