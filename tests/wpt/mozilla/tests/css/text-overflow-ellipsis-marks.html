@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html class="reftest-wait">
+<meta charset="utf-8">
+<title>text-overflow: ellipsis keeps marks with their letter and cuts no cluster apart</title>
+<link rel="stylesheet" href="/fonts/ahem.css">
+<link rel="match" href="text-overflow-ellipsis-marks-ref.html">
+<style>
+  @font-face { font-family: Deva; src: url(/fonts/noto/NotoSansDevanagari-Regular.ttf); }
+  body { margin: 0; font: 40px/60px Deva, Ahem; }
+  .b { width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  span { display: inline-block; }
+  .rtl { direction: rtl; }
+</style>
+<!-- A vowel sign that is drawn above its letter and does not advance. -->
+<div class="b" data-kept="केके" data-next="के">केकेकेकेके</div>
+<div class="b rtl" data-kept="केके" data-next="के">केकेकेकेके</div>
+<!-- A vowel sign that is drawn before its letter: two glyphs in one cluster, of which
+     the first alone would fit. -->
+<div class="b" data-kept="किकि" data-next="कि">किकिकिकिकि</div>
+<div class="b rtl" data-kept="किकि" data-next="कि">किकिकिकिकि</div>
+<script>
+document.fonts.load("40px Deva", "क").then(() => document.fonts.ready).then(() => {
+  const width = text => {
+    const span = document.body.appendChild(document.createElement("span"));
+    span.textContent = text;
+    const result = span.getBoundingClientRect().width;
+    span.remove();
+    return result;
+  };
+  for (const box of document.querySelectorAll(".b")) {
+    // Room for the kept syllables, the ellipsis, and more than half of the next one.
+    box.style.width =
+      `${width(box.dataset.kept) + width("…") + 0.6 * width(box.dataset.next)}px`;
+  }
+  document.documentElement.classList.remove("reftest-wait");
+});
+</script>
+</html>

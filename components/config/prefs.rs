@@ -99,6 +99,10 @@ pub fn set(preferences: Preferences) {
         preferences.layout_css_webkit_text_fill_color_enabled
     );
     stylo_static_prefs::set_pref!(
+        "layout.css.text-overflow.enabled",
+        preferences.layout_css_text_overflow_enabled
+    );
+    stylo_static_prefs::set_pref!(
         "layout.css.text-combine-upright.enabled",
         preferences.layout_css_writing_mode_enabled
     );
@@ -428,6 +432,7 @@ pub struct Preferences {
     pub layout_css_masking_enabled: bool,
     /// Enable the `scroll-behavior` property.
     pub layout_css_scroll_behavior_enabled: bool,
+    pub layout_css_text_overflow_enabled: bool,
     pub layout_css_webkit_text_fill_color_enabled: bool,
     // feature: CSS writing modes | #2560 | Web/CSS/Guides/Writing_modes
     pub layout_css_writing_mode_enabled: bool,
@@ -720,6 +725,7 @@ impl Preferences {
             layout_css_has_selector_enabled: true,
             layout_css_masking_enabled: true,
             layout_css_scroll_behavior_enabled: true,
+            layout_css_text_overflow_enabled: true,
             layout_css_webkit_text_fill_color_enabled: false,
             layout_css_writing_mode_enabled: false,
             layout_prefers_reduced_motion: false,

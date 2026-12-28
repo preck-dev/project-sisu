@@ -36,7 +36,8 @@ use std::sync::Arc;
 use app_units::Au;
 use fonts::{
     Font, FontData, FontDescriptor, FontIdentifier, FontTemplate, FontTemplateDescriptor,
-    FontTemplateRef, ShapedText, ShapingFlags, ShapingOptions, SkrifaFont, SkrifaFontCache,
+    FontTemplateRef, ShapedText, ShapedTextSlice, ShapedTextSlicer, ShapingFlags, ShapingOptions,
+    SkrifaFont, SkrifaFontCache, TrailingWhiteSpace,
 };
 use read_fonts::{FontRef, TableProvider};
 use skrifa::font::Blob;
@@ -688,6 +689,63 @@ fn a_changed_glyph_or_cluster_is_found() {
             case.name
         );
     }
+}
+
+/// The whole of `text`, shaped as one slice.
+fn shaped_slice(font: &TestFont, case: &Case) -> Arc<ShapedTextSlice> {
+    let shaped = font.font.shape_text(case.text, &shaping_options(case));
+    let character_count = shaped.character_count();
+    ShapedTextSlicer::new(shaped)
+        .slice_until_character_offset(character_count, TrailingWhiteSpace::default(), false)
+        .expect("a slice")
+}
+
+#[test]
+fn a_cut_takes_no_cluster_apart() {
+    let cache = SkrifaFontCache::default();
+
+    // Each syllable is two glyphs: the vowel sign, which is drawn before its letter, and
+    // the letter. The sign alone would fit where the syllable does not.
+    let devanagari = TestFont::new(NOTO_DEVANAGARI, 64, &cache);
+    let slice = shaped_slice(
+        &devanagari,
+        &case("", NOTO_DEVANAGARI, "किकि", "Deva", false, "hi", &[]),
+    );
+    let glyphs: Vec<Au> = slice.glyphs().map(|glyph| glyph.advance()).collect();
+    assert_eq!(glyphs.len(), 4);
+    assert_eq!(
+        slice.unbreakable_parts(),
+        [(0..2, glyphs[0] + glyphs[1]), (2..4, glyphs[2] + glyphs[3])]
+    );
+    assert!(slice.truncated_to_advance(glyphs[0]).is_none());
+    let kept = slice
+        .truncated_to_advance(slice.total_advance() - Au(1))
+        .expect("the first syllable");
+    assert_eq!(kept.glyph_count(), 2);
+
+    // Right to left, with two points that do not advance on the first letter.
+    let hebrew = TestFont::new(DEJAVU, 64, &cache);
+    let slice = shaped_slice(
+        &hebrew,
+        &case(
+            "",
+            DEJAVU,
+            "\u{5e9}\u{5b8}\u{5c1}\u{5dc}",
+            "Hebr",
+            true,
+            "he",
+            &[],
+        ),
+    );
+    let parts = slice.unbreakable_parts();
+    assert_eq!(parts.len(), 2);
+    assert!(parts.iter().all(|(_, advance)| *advance > Au(0)));
+    let kept = slice
+        .truncated_to_advance(slice.total_advance() - Au(1))
+        .expect("the first letter");
+    assert_eq!(kept.glyph_count(), parts[1].0.len());
+    assert_eq!(kept.character_count().0, 3);
+    assert_eq!(kept.total_advance(), parts[1].1);
 }
 
 #[test]
