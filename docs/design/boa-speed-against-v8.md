@@ -6,7 +6,7 @@
 
 # Where Boa's distance to V8's interpreter comes from on two slow sites
 
-- **Status:** measured; a recommendation of what to build next. Nothing of it is built.
+- **Status:** measured; a recommendation of what to build next. At that date nothing of it was built; since 28 December the browser has all of it ("With the pin", after section 5).
 - **Date:** 27 December 2026
 - **Issue:** [#2161](https://github.com/preck-dev/project-sisu/issues/2161). It continues [weighed-again.md](boa-machine-code/weighed-again.md), section 2.
 - **Tools and every figure:** [`replay/`](../measurements/boa-speed/replay/README.md)
@@ -18,7 +18,7 @@
   2. **Calls of functions that only apply one operator to their values:** 43 % of all calls at 57 and 66 % at 26. About 4 and 12 %.
   3. **Small arrays that are taken apart at once and never leave their function:** about 7 % at 57.
 - **They are a third of the distance at 57 and a sixth at 26, not all of it.** What stays is spread out: the price of every call, the collector and the memory, and longer steps. That is the interpreter's design. Decide about it when the three are in.
-- **Of the changes that are written already, one is worth merging: the first change for small arrays** (`topic/small-arrays`, [#2133](https://github.com/preck-dev/project-sisu/issues/2133)). It takes 2.9 % off the instructions of 57 and 4 % off its time. All topics together bring no more than it does alone, and nothing at 26.
+- **Of the changes that are written already, one is worth merging: the first change for small arrays** (`topic/small-arrays`, [#2133](https://github.com/preck-dev/project-sisu/issues/2133)). It takes 2.9 % off the instructions of 57 and 4 % off its time. All topics together bring no more than it does alone, and nothing at 26. **It is merged since** (fork pull request 186), and the browser has it since the pin to `554f5a71`.
 - **A visit can now be repeated without a network.** The instructions of 57 then differ by 0.2 % at most from run to run, where visits differed by 5 % and more. So a gain of 1 % can be seen there.
 
 ## 1. How a visit is repeated
@@ -162,6 +162,22 @@ The check puts values into an array and reads them back by constants: `k = [b, a
 | V8 | 8.5 s | 3.7 s |
 
 These are prices from small loops, where the memory is always near; the kinds of work overlap little, but that was not tried. Earlier estimates for this interpreter were too high more often than too low ([boa-speed.md](boa-speed.md), section 5). So each has a gate.
+
+## With the pin (28 December)
+
+The browser's pin moved from `b66d35d5` to `554f5a71` of the fork: small arrays made by one opcode (pull request 186), constant texts (187), calls of one operator (188), kept function bodies (189), small arrays in registers (190) and the higher limit for memory outside the heap (191). Both builds are servoshell of `dev` at `e8ab92a380`; they differ in the pin only. Replayed in turns on the machine of section 1, medians of the busiest script thread:
+
+| | runs, before and after | instructions | time |
+| --- | ---: | ---: | ---: |
+| 57 | 5, 5 | 169.8 to 122.5 billion (**-27.9 %**) | 18.22 to 13.65 s (**-25.1 %**) |
+| 26, longest kind of run | 9, 7 | 176.8 to 149.8 billion (**-15.3 %**) | 16.77 to 14.56 s (-13.1 %) |
+| 26, middle kind | 5, 2 | 172.3 to 145.4 billion (-15.6 %) | 14.76 to 12.71 s (-13.9 %) |
+| 26, a third kind, only after | 0, 5 | 124.1 billion | 10.61 s |
+
+- **At 26 compare runs of one kind.** The page works by the clock. Which kind after stands against which before is taken from the distance between the kinds, which is about the same on both sides (4.5 billion). The runs that are another 25 billion shorter came with pull request 188 and are not counted as a gain. Over all 14 runs of each the medians are 176.6 to 147.5 billion and 15.24 to 13.07 s.
+- **The check at 57 refuses a recording that is more than about 12 hours old** (Turnstile error 200100, and the page stops at 11 billion instructions). For these runs the clock of both browsers was set back to the time of the recording, with libfaketime.
+- **Test262** with `-O`, `b66d35d5` against `554f5a71`: 45,173 passed before and 45,172 after, no panic. The one difference, `Atomics/notify/bigint/notify-all-on-loc.js`, has several threads wait for each other; run by itself it passed 10 of 10 times with each.
+- **Not measured:** memory, other sites, Windows, and `dev` after `e8ab92a380`.
 
 ## 5. Recommendation
 

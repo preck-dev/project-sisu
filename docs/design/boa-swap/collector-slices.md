@@ -7,7 +7,7 @@
 # Boa: a full collection in slices, tried and not merged
 
 - **Issue:** [#2013](https://github.com/preck-dev/project-sisu/issues/2013). The goal: the longest pause on 14 sites is at most 50 ms, and scripts take no more than 2% longer.
-- **State, 28 December 2026:** built as three trials in our fork of Boa and measured. No slices are in the browser. From the third trial a higher limit, without slices, is proposed for the fork: [pull request 191](https://github.com/Preckster/boa/pull/191).
+- **State, 28 December 2026:** built as three trials in our fork of Boa and measured. No slices are in the browser. From the third trial a higher limit, without slices, is merged into the fork ([pull request 191](https://github.com/Preckster/boa/pull/191)) and in the browser since the pin to `554f5a71`.
 
 **In short.**
 
@@ -251,7 +251,8 @@ Garbage in small blocks that old objects keep is found later. A test loop made o
 - **Dropping:** the same tests pass; 25 of 27 mutants were caught. The two others change no result; one of them is the one named under marking.
 - **The second trial:** the tests of the collector and of the engine pass with both rules; 6 of 6 mutants of `rule` and 4 of 4 of `forecast` were caught. With a cycle forced at every allocation, one test of the engine's library fails with each rule: it asserts that an allocation does not collect. The collector without the rules was not run with that setting.
 - **The third trial:** the clean change with 128 MiB passes the tests of the collector, the strings and the engine, and 4 of 4 mutants of the limit were caught ([run 52218786444](https://github.com/preck-dev/project-sisu/actions/runs/52218786444)). With `both`, the collector's tests pass.
-- **Not run:** Test262 with slices or with the higher limit, the light sites with the higher limit, the scripts on Windows, the browser's own tests with slices, and any site with dropping in slices.
+- **Run for the merge of pull request 191:** Test262 with `-O`, the same tree with and without the higher limit: 45,174 passed, 6,927 failed and no panic on both sides, no difference.
+- **Not run:** Test262 with slices, the light sites with the higher limit, the scripts on Windows, the browser's own tests with slices, and any site with dropping in slices.
 
 ## If somebody takes it up again
 
