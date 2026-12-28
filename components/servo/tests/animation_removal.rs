@@ -20,10 +20,11 @@ use crate::common::{
 };
 
 /// Three black boxes of 20px in a column: an element, a `::before` and an `::after`. With the
-/// class `a` each is almost transparent because of an animation that does not end.
+/// class `a` each is light grey because of an animation that does not end.
 const PAGE: &str = "<style>\
   body { margin: 0; background: white }\
-  @keyframes k { from { opacity: 0.2 } to { opacity: 0.3 } }\
+  @keyframes k { from { background-color: rgb(200, 200, 200) }\
+                 to { background-color: rgb(220, 220, 220) } }\
   %23e, %23b::before, %23f::after { display: block; width: 20px; height: 20px; background: black }\
   %23b::before, %23f::after { content: '' }\
   %23e.a, %23b.a::before, %23f.a::after { animation: k 1000s infinite }\
@@ -31,9 +32,11 @@ const PAGE: &str = "<style>\
   %23e.other, %23b.other::before, %23f.other::after { animation-name: no-such-keyframes }\
 </style><div id=e class=a></div><div id=b class=a></div><div id=f class=a></div>";
 
-/// The opacity of the three boxes, as script sees it.
-const OPACITIES: &str = "[[e], [b, '::before'], [f, '::after']]\
-  .map(([element, pseudo]) => getComputedStyle(element, pseudo).opacity)";
+/// The background colour of the three boxes, as script sees it.
+const COLOURS: &str = "[[e], [b, '::before'], [f, '::after']]\
+  .map(([element, pseudo]) => getComputedStyle(element, pseudo).backgroundColor).join('; ')";
+
+const BLACK: &str = "rgb(0, 0, 0); rgb(0, 0, 0); rgb(0, 0, 0)";
 
 struct Page {
     servo_test: ServoTest,
@@ -101,10 +104,10 @@ impl Page {
 }
 
 fn assert_animated(page: &Page) {
-    let opacities = page.run(&format!("return {OPACITIES}"));
+    let colours = page.run(&format!("return {COLOURS}"));
     assert!(
-        opacities.split(',').all(|o| o.starts_with("0.2")),
-        "{opacities}"
+        colours.split("; ").all(|c| c.starts_with("rgb(20")),
+        "{colours}"
     );
 }
 
@@ -115,10 +118,10 @@ fn check_taken_away(class: &str) {
     let greys = page.greys();
     assert!(greys.iter().all(|&grey| grey > 150), "{greys:?}");
 
-    let opacities = page.run(&format!(
-        "for (const element of [e, b, f]) element.className = '{class}'; return {OPACITIES}"
+    let colours = page.run(&format!(
+        "for (const element of [e, b, f]) element.className = '{class}'; return {COLOURS}"
     ));
-    assert_eq!(opacities, "1,1,1");
+    assert_eq!(colours, BLACK);
     assert_eq!(page.greys(), [0, 0, 0]);
 }
 
@@ -162,7 +165,7 @@ fn test_taken_away_from_pseudo_elements_by_a_variable() {
 #[test]
 fn test_a_finished_animation_without_fill_mode() {
     let page = Page::new(&PAGE.replace("k 1000s infinite", "k 0.3s"));
-    page.wait_for(&format!("({OPACITIES}).join() === '1,1,1'"));
+    page.wait_for(&format!("{COLOURS} === '{BLACK}'"));
     assert_eq!(page.greys(), [0, 0, 0]);
 }
 
@@ -187,29 +190,37 @@ fn test_animationcancel_is_sent_once() {
     page.render_twice();
     page.render_twice();
     assert_eq!(page.run("return cancels.sort()"), "b::before,e");
-    assert_eq!(page.run("return getComputedStyle(f).opacity"), "1");
+    assert_eq!(
+        page.run("return getComputedStyle(f).backgroundColor"),
+        "rgb(0, 0, 0)"
+    );
 }
 
 #[test]
 fn test_a_transition_that_is_taken_away() {
     let page = Page::new(&format!(
-        "{}<style>%23e, %23b::before, %23f::after {{ transition: opacity 1000s linear }}\
-        .dim%23e, .dim%23b::before, .dim%23f::after {{ opacity: 0.2 }}\
+        "{}<style>%23e, %23b::before, %23f::after {{ transition: background-color 1000s linear }}\
+        .dim%23e, .dim%23b::before, .dim%23f::after {{ background: rgb(200, 200, 200) }}\
         .off%23e, .off%23b::before, .off%23f::after {{ transition: none }}</style>",
         PAGE.replace("class=a", "class=''")
     ));
-    // The transitions start from 1 and have hardly moved.
+    // The transitions start from black and have hardly moved.
     let started = page.run(&format!(
-        "for (const element of [e, b, f]) element.className = 'dim'; return {OPACITIES}"
+        "for (const element of [e, b, f]) element.className = 'dim'; return {COLOURS}"
     ));
     assert!(
-        started.split(',').all(|o| o.parse::<f32>().unwrap() > 0.9),
+        started
+            .split("; ")
+            .all(|c| c.starts_with("rgb(0,") || c.starts_with("rgb(1,")),
         "{started}"
     );
     let taken = page.run(&format!(
-        "for (const element of [e, b, f]) element.className = 'dim off'; return {OPACITIES}"
+        "for (const element of [e, b, f]) element.className = 'dim off'; return {COLOURS}"
     ));
-    assert_eq!(taken, "0.2,0.2,0.2");
+    assert_eq!(
+        taken,
+        "rgb(200, 200, 200); rgb(200, 200, 200); rgb(200, 200, 200)"
+    );
     let greys = page.greys();
     assert!(greys.iter().all(|&grey| grey > 150), "{greys:?}");
 }
