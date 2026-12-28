@@ -45,6 +45,7 @@ docs/design/process-split/wpt-multiprocess/suite-sandbox/*.tsv | results of #357
 docs/design/shaping-harfrust/measure/harfbuzz-side/Cargo.lock | lock file that Cargo writes
 
 # Files from other projects, which keep the licence they came with (docs/licences.md).
+components/layout/relative_selectors.rs | from Servo's pull request 50554, taken before Servo merged it (issue #2202); it keeps Servo's header, and this line goes once a merge of Servo brings the file
 etc/licences/iced-LICENSE | Iced's licence file, byte for byte (docs/licences.md)
 tests/wpt/meta/webrtc/RTCConfiguration-iceServers.html.ini | Servo's expectations, which Servo has deleted since; kept because our GStreamer builds refuse WebRTC (issue #569)
 tests/wpt/meta/webrtc/RTCConfiguration-validation.html.ini | Servo's expectations, which Servo has deleted since; kept because our GStreamer builds refuse WebRTC (issue #569)
