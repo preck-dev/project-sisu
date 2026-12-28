@@ -369,6 +369,24 @@ fn test_has_follows_read_only() {
     );
 }
 
+/// `:open` follows the attribute of a dialog, with and without `:has()`.
+#[test]
+fn test_has_follows_the_open_dialog() {
+    let (servo_test, webview) = open(
+        "dialog:open + .t, .p:has(dialog:open) .u { z-index: 1 }",
+        "<div class=p><dialog open></dialog><b class=t></b><b class=u></b></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.t', '.u')", "11"),
+            ("q('dialog').open = false; z('.t', '.u')", "0auto"),
+            ("q('dialog').open = true; z('.t', '.u')", "11"),
+        ],
+    );
+}
+
 #[test]
 fn test_has_in_a_shadow_tree() {
     let (servo_test, webview) = open("", "<div class=host></div>");
