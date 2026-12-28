@@ -1295,6 +1295,11 @@ impl Document {
         // The same for a stop of a smooth scroll: until its answer comes, the page takes in
         // no offset of that node.
         self.window().forget_scroll_stops();
+        // And for the display list: the next one is sent, also if it shows what the last one
+        // did. A page without a root element has no node that `dirty_all_nodes` could mark:
+        // only the second call makes it due for a rendering update.
+        self.window().layout().forget_last_display_list();
+        self.window().layout().set_needs_new_display_list();
         self.window().resume(cx);
         if let Some(media) = ServoMedia::try_get() {
             media.resume(&client_context_id);

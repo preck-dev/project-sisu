@@ -69,6 +69,14 @@
             assert_true(new_list());
         }, "A box that the user can no longer scroll makes a new list, though it draws the same");
 
+        // Only what goes with the list says this; the items and WebRender's spatial tree are
+        // the same.
+        test(() => {
+            phases();
+            document.documentElement.style.overflow = "hidden";
+            assert_true(new_list());
+        }, "A page that the user can no longer scroll makes a new list");
+
         test(() => {
             phases();
             const root = document.documentElement;
