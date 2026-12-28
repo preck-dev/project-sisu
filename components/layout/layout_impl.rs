@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fmt::Debug;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use accesskit::{ActionRequest, Node};
@@ -44,7 +45,7 @@ use profile_traits::time::{
     self as profile_time, TimerMetadata, TimerMetadataFrameType, TimerMetadataReflowType,
 };
 use profile_traits::{path, time_profile};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use script::HTML_INPUT_TYPE_SUBMIT_DEFAULT_VALUE;
 use script::layout_dom::{
     ServoDangerousStyleDocument, ServoDangerousStyleElement, ServoLayoutElement, ServoLayoutNode,
@@ -110,7 +111,7 @@ use crate::query::{
 };
 use crate::selection::PositionInInlineFormattingContext;
 use crate::traversal::{RecalcStyle, compute_damage_and_rebuild_box_tree};
-use crate::{BoxTree, FragmentTree};
+use crate::{BoxTree, FragmentTree, container_queries};
 
 // This mutex is necessary due to syncronisation issues between two different types of thread-local storage
 // which manifest themselves when the layout thread tries to layout iframes in parallel with the main page
@@ -191,6 +192,13 @@ pub struct LayoutThread {
     /// layout requests a display list, it is produced unconditionally, even when the
     /// layout trees remain the same.
     need_new_display_list: Cell<bool>,
+
+    /// Whether a style traversal of this document has ever met a query container. Only
+    /// then are the container sizes looked at after a layout.
+    has_size_containers: Cell<bool>,
+
+    /// Whether the last reflow stopped at its limit of passes for query containers.
+    container_queries_pending: Cell<bool>,
 
     /// What the last display list sent to `Paint` was.
     last_display_list_hash: LastSent,
@@ -1061,6 +1069,8 @@ impl LayoutThread {
             device_has_changed: false,
             need_containing_block_calculation: Cell::new(false),
             need_new_display_list: Cell::new(false),
+            has_size_containers: Cell::new(false),
+            container_queries_pending: Cell::new(false),
             last_display_list_hash: Default::default(),
             need_new_stacking_context_tree: Cell::new(false),
             box_tree: Default::default(),
@@ -1303,6 +1313,47 @@ impl LayoutThread {
                     &image_resolver,
                     accessibility_damage.as_mut(),
                 );
+            let mut iframe_sizes = iframe_sizes;
+
+            // Query containers: style them with the sizes that layout found, and lay out
+            // again, until no size differs from the one that was used or the limit of
+            // passes is reached. What is then left is done by the next reflow.
+            let was_pending = self.container_queries_pending.replace(false);
+            if self.has_size_containers.get() &&
+                reflow_request.restyle.is_some() &&
+                (was_pending || reflow_phases_run.contains(ReflowPhasesRun::RanLayout))
+            {
+                let mut updated = FxHashSet::default();
+                for pass in 0.. {
+                    // Stop before the walk marks anything that no traversal would see.
+                    if pass == container_queries::MAX_PASSES {
+                        self.container_queries_pending.set(true);
+                        break;
+                    }
+                    if !container_queries::update_container_sizes(
+                        root_element.as_node(),
+                        &mut updated,
+                    ) {
+                        break;
+                    }
+                    reflow_request.restyle =
+                        reflow_request.restyle.map(|restyle| ReflowRequestRestyle {
+                            dirty_root: None,
+                            stylesheets_changed: false,
+                            pending_restyles: Vec::new(),
+                            ..restyle
+                        });
+                    let (phases, sizes, _) = self.restyle_and_build_trees(
+                        &mut reflow_request,
+                        document,
+                        root_element,
+                        &image_resolver,
+                        accessibility_damage.as_mut(),
+                    );
+                    reflow_phases_run.insert(phases);
+                    iframe_sizes.extend(sizes);
+                }
+            }
 
             if self.build_stacking_context_tree_for_reflow(&reflow_request) {
                 reflow_phases_run.insert(ReflowPhasesRun::BuiltStackingContextTree);
@@ -1339,6 +1390,7 @@ impl LayoutThread {
                 pending_svg_elements_for_serialization,
                 iframe_sizes: Some(iframe_sizes),
                 changed_web_fonts,
+                container_queries_pending: self.container_queries_pending.get(),
                 lcp_candidate: self.pending_lcp_candidate.take(),
                 container_timing_records: std::mem::take(
                     &mut *self.pending_container_timing_records.borrow_mut(),
@@ -1552,6 +1604,7 @@ impl LayoutThread {
             parallelism_job_count_minimum: pref!(layout_parallelism_job_count_minimum) as usize,
             parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
             device_size: reflow_request.viewport_details.device_size.cast_unit(),
+            met_size_container: AtomicBool::new(false),
         };
 
         let restyle = reflow_request
@@ -1564,11 +1617,15 @@ impl LayoutThread {
         {
             let _span = profile_traits::trace_span!("Styling").entered();
 
-            let original_dirty_root = unsafe {
-                ServoLayoutNode::new(&restyle.dirty_root.unwrap())
-                    .as_element()
-                    .unwrap()
-                    .dangerous_style_element()
+            // Without a dirty root (the passes for container queries) start at the root.
+            let original_dirty_root = match restyle.dirty_root {
+                Some(address) => unsafe {
+                    ServoLayoutNode::new(&address)
+                        .as_element()
+                        .unwrap()
+                        .dangerous_style_element()
+                },
+                None => dangerous_root_element,
             };
 
             recalc_style_traversal = RecalcStyle::new(&layout_context);
@@ -1588,6 +1645,9 @@ impl LayoutThread {
             }
 
             dirty_root = driver::traverse_dom(&recalc_style_traversal, token, rayon_pool).as_node();
+            if layout_context.met_size_container.load(Ordering::Relaxed) {
+                self.has_size_containers.set(true);
+            }
         }
 
         let root_node = root_element.as_node();
