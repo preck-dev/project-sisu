@@ -258,6 +258,9 @@ pub(crate) struct Painter {
     /// Tracks whether or not the view needs to be repainted.
     pub(crate) needs_repaint: Cell<RepaintReason>,
 
+    /// Whether `UpdateProperties` brought values that the next frame has yet to get.
+    new_values_waiting: bool,
+
     /// The number of frames pending to receive from WebRender.
     pub(crate) pending_frames: Cell<usize>,
 
@@ -423,6 +426,7 @@ impl Painter {
             webview_renderers: Default::default(),
             rendering_context,
             needs_repaint: Cell::default(),
+            new_values_waiting: false,
             pending_frames: Default::default(),
             screenshot_taker: ScreenshotTaker::new(paint.pending_callbacks.clone()),
             refresh_driver,
@@ -1083,7 +1087,8 @@ impl Painter {
     }
 
     /// Queue a new frame in the transaction and increase the pending frames count.
-    pub(crate) fn generate_frame(&self, transaction: &mut Transaction, reason: RenderReasons) {
+    pub(crate) fn generate_frame(&mut self, transaction: &mut Transaction, reason: RenderReasons) {
+        self.add_waiting_values_to_transaction(transaction);
         transaction.generate_frame(0, true /* present */, false /* tracked */, reason);
         self.pending_frames.set(self.pending_frames.get() + 1);
     }
@@ -1707,14 +1712,14 @@ impl Painter {
             .prepare_screenshot_requests_for_render(&*self);
     }
 
-    /// Changes values of the display list that a pipeline has. Nothing is drawn until the
-    /// `GenerateFrame` that follows.
+    /// Changes values of the display list that a pipeline has. They are only taken in here: the
+    /// next frame gets the last ones, whatever number of messages came before it.
     pub(crate) fn update_properties(
         &mut self,
         webview_id: WebViewId,
         pipeline_id: PipelineId,
         list_number: u64,
-        mut update: PropertyUpdate,
+        update: PropertyUpdate,
     ) {
         let Some(details) = self
             .webview_renderers
@@ -1723,31 +1728,45 @@ impl Painter {
         else {
             return;
         };
-        // The values are places in one list: in another they would mean other boxes.
-        if details.list_number != list_number {
+        if !details.updated_values.take_in(
+            details.list_number,
+            list_number,
+            &details.scroll_tree,
+            update,
+        ) {
             return debug!("Values for a display list that is not there are dropped");
         }
-        update.keep_what_has_a_place(&details.scroll_tree);
-        let moved_back = details.scroll_tree.apply_property_update(&update);
-        // The areas are in the scroll tree now.
-        update.scrolling_areas.clear();
-        // Places that the list did not have must not add up over many messages.
-        details.updated_values.merge_and_cut(update);
+        self.new_values_waiting = true;
+    }
 
-        let mut transaction = Transaction::new();
-        self.add_dynamic_properties_to_transaction(&mut transaction);
-        for (external_id, offset) in &moved_back {
+    /// Writes the values that wait into the scroll trees and into `transaction`, once for
+    /// all the messages that brought them.
+    fn add_waiting_values_to_transaction(&mut self, transaction: &mut Transaction) {
+        if !std::mem::take(&mut self.new_values_waiting) {
+            return;
+        }
+        let mut moved_back = Vec::new();
+        for (webview_id, webview_renderer) in &mut self.webview_renderers {
+            for (pipeline_id, details) in &mut webview_renderer.pipelines {
+                let moved = details.updated_values.apply(&mut details.scroll_tree);
+                moved_back.extend(
+                    moved
+                        .into_iter()
+                        .flatten()
+                        .map(|moved| (*webview_id, *pipeline_id, moved)),
+                );
+            }
+        }
+        self.add_dynamic_properties_to_transaction(transaction);
+        for (webview_id, pipeline_id, (external_id, offset)) in moved_back {
             transaction.set_scroll_offsets(
-                *external_id,
+                external_id,
                 vec![SampledScrollOffset {
-                    offset: *offset,
+                    offset,
                     generation: 0,
                 }],
             );
-        }
-        self.send_transaction(transaction);
-        if let Some(webview_renderer) = self.webview_renderers.get(&webview_id) {
-            for (external_id, _) in moved_back {
+            if let Some(webview_renderer) = self.webview_renderers.get(&webview_id) {
                 webview_renderer
                     .send_scroll_positions_to_layout_for_pipeline(pipeline_id, external_id);
             }

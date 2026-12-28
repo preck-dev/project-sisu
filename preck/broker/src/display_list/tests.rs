@@ -1873,6 +1873,27 @@ fn check_18_a_list_may_bind_what_its_own_page_animates() {
     }
 }
 
+/// The key of another page is refused: also one of another process, whose pipeline has the
+/// same index, and no key is made for a namespace that does not fit into one.
+#[test]
+fn check_18_a_list_may_not_bind_what_a_page_of_another_namespace_animates() {
+    for other in [PipelineId(2, 1), PipelineId(1 << 21, 1)] {
+        // For the second there is no key, so its bits are put together as for the first.
+        let number = property_binding_key::<f32>(other, 0).map_or_else(
+            || u64::from(0x8000_0000 | (other.0 << 10)) << 32 | u64::from(other.1),
+            Into::into,
+        );
+        let transform = move |builder: &mut DisplayListBuilder| {
+            bound_transform(builder, PropertyBindingKey::new(number));
+        };
+        let opacity = move |builder: &mut DisplayListBuilder| {
+            bound_opacity(builder, PropertyBindingKey::new(number));
+        };
+        assert!(check(transform).is_err(), "{other:?}");
+        assert!(check(opacity).is_err(), "{other:?}");
+    }
+}
+
 fn an_information() -> PaintDisplayListInfo {
     let input = ScrollType::InputEvents;
     PaintDisplayListInfo::new(

@@ -208,15 +208,16 @@ const HELD_PAGE: &str = "<!DOCTYPE html><style>\
 #[test]
 fn test_a_box_keeps_its_opacity_binding_at_nothing() {
     let page = Page::of(HELD_PAGE);
-    // Bound, then down to 0, where the second box starts and the tree is built again.
+    // Bound, then down to 0, where the second box starts. It moves two steps later, so the
+    // tree is built again to bind it while the first box is at 0.
     let phases = page.text(
-        "step(1000); step(1000); step(18000); \
-         document.getElementById('later').style.animation = 'fade 100s linear'; \
-         step(1000); step(1000); \
-         step(34000); \
-         step(1000)",
+        "[step(1000), step(1000), step(18000), \
+          (document.getElementById('later').style.animation = 'fade 100s linear', step(1000)), \
+          step(1000), step(1000), step(34000), step(1000)].join('|')",
     );
-    assert_eq!(phases, "UpdatedProperties");
+    let steps: Vec<&str> = phases.split('|').collect();
+    assert!(steps[5].contains("BuiltStackingContextTree"), "{phases}");
+    assert_eq!(steps[7], "UpdatedProperties", "{phases}");
 }
 
 /// More fading boxes than there are bindings for one list: three for each element. All but the

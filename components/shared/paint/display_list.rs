@@ -328,15 +328,6 @@ impl PropertyUpdate {
         merge_values(&mut self.opacities, later.opacities);
         merge_values(&mut self.scrolling_areas, later.scrolling_areas);
     }
-
-    /// Merges and then cuts each kind to [`MOST_PROPERTY_UPDATES`] places, for what is kept over
-    /// many messages. A process chooses the places, so their number is not to be trusted.
-    pub fn merge_and_cut(&mut self, later: PropertyUpdate) {
-        self.merge(later);
-        self.transforms.truncate(MOST_PROPERTY_UPDATES);
-        self.opacities.truncate(MOST_PROPERTY_UPDATES);
-        self.scrolling_areas.truncate(MOST_PROPERTY_UPDATES);
-    }
 }
 
 /// The key of binding number `number` of the display list of `pipeline_id`. Layout and `Paint`
@@ -1505,24 +1496,6 @@ mod property_update_tests {
         };
         update.keep_what_has_a_place(&info.scroll_tree);
         assert!(update.is_empty());
-    }
-
-    #[test]
-    fn what_many_messages_leave_is_bounded() {
-        let mut kept = PropertyUpdate::default();
-        for message in 0..3 {
-            let places = message * MOST_PROPERTY_UPDATES..(message + 1) * MOST_PROPERTY_UPDATES;
-            kept.merge_and_cut(PropertyUpdate {
-                transforms: places
-                    .clone()
-                    .map(|place| (place, LayoutTransform::identity()))
-                    .collect(),
-                opacities: places.map(|place| (place, 0.5)).collect(),
-                ..Default::default()
-            });
-        }
-        assert_eq!(kept.transforms.len(), MOST_PROPERTY_UPDATES);
-        assert_eq!(kept.opacities.len(), MOST_PROPERTY_UPDATES);
     }
 
     #[test]
