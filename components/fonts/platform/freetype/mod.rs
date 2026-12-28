@@ -15,6 +15,11 @@
     target_os = "freebsd"
 ))]
 pub mod font_list;
+#[cfg(any(
+    all(target_os = "linux", not(target_env = "ohos"), not(ohos_mock)),
+    target_os = "freebsd"
+))]
+pub(crate) mod same_widths;
 
 #[cfg(target_os = "android")]
 mod android {
