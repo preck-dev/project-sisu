@@ -5468,6 +5468,11 @@ impl Document {
         self.id_map.get(no_gc, self.upcast(), id)
     }
 
+    /// How many elements have a restyle waiting for the next reflow.
+    pub(crate) fn pending_restyle_count(&self) -> usize {
+        self.pending_restyles.borrow().len()
+    }
+
     pub(crate) fn ensure_pending_restyle(&self, el: &Element) -> RefMut<'_, PendingRestyle> {
         let map = self.pending_restyles.borrow_mut();
         RefMut::map(map, |m| {
