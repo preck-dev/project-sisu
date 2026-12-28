@@ -42,6 +42,7 @@ mod from_constellation {
                 Self::StopScrollGlide(..) => target!("StopScrollGlide"),
                 Self::ScrollViewportByKey(..) => target!("ScrollViewportByKey"),
                 Self::UpdateEpoch { .. } => target!("UpdateEpoch"),
+                Self::UpdateProperties { .. } => target!("UpdateProperties"),
                 Self::SendDisplayList { .. } | Self::DisplayListReceived { .. } => {
                     target!("SendDisplayList")
                 },

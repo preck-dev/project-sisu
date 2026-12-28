@@ -94,6 +94,7 @@ use webrender_api::{BuiltDisplayList, ExternalScrollId};
 
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
+use crate::display_list::moving::AnimatedBoxes;
 use crate::display_list::{
     DisplayListBuilder, DisplayListHash, HitTest, LastSent, MaskImages, PaintTimingHandler,
     StackingContextTree, TopLayerContents,
@@ -218,6 +219,9 @@ pub struct LayoutThread {
     /// don't simply clear the stacking context tree when it becomes dirty is that we need
     /// to preserve scroll offsets from the old tree to the new one.
     need_new_stacking_context_tree: Cell<bool>,
+
+    /// What is kept to change a moving box without a new display list.
+    animated: AnimatedBoxes,
 
     /// The box tree.
     box_tree: RefCell<Option<Arc<BoxTree>>>,
@@ -945,7 +949,7 @@ impl Layout for LayoutThread {
     }
 
     fn needs_new_display_list(&self) -> bool {
-        self.need_new_display_list.get()
+        self.need_new_display_list.get() || self.animated.has_update()
     }
 
     fn set_needs_new_display_list(&self) {
@@ -1094,6 +1098,7 @@ impl LayoutThread {
             reflow_number: Cell::new(0),
             last_display_list_hash: Default::default(),
             need_new_stacking_context_tree: Cell::new(false),
+            animated: Default::default(),
             box_tree: Default::default(),
             fragment_tree: Default::default(),
             stacking_context_tree: Default::default(),
@@ -1175,7 +1180,7 @@ impl LayoutThread {
             necessary_phases,
             ReflowPhases::StackingContextTreeConstruction | ReflowPhases::DisplayListConstruction
         );
-        !self.need_new_display_list.get()
+        !self.need_new_display_list.get() && !self.animated.has_update()
     }
 
     fn maybe_print_reflow_event(&self, reflow_request: &ReflowRequest) {
@@ -1291,6 +1296,11 @@ impl LayoutThread {
     fn handle_reflow(&mut self, mut reflow_request: ReflowRequest) -> Option<ReflowResult> {
         self.maybe_print_reflow_event(&reflow_request);
 
+        if self.animated.settle(&reflow_request.animations) {
+            self.need_new_stacking_context_tree.set(true);
+            self.need_new_display_list.set(true);
+        }
+
         if self.can_skip_reflow_request_entirely(&reflow_request) {
             // We can skip layout, but we might need to update a scroll node.
             return self
@@ -1387,6 +1397,9 @@ impl LayoutThread {
             }
             if self.build_display_list(&reflow_request, &image_resolver, &mut reflow_statistics) {
                 reflow_phases_run.insert(ReflowPhasesRun::BuiltDisplayList);
+            }
+            if self.send_property_update(&reflow_request) {
+                reflow_phases_run.insert(ReflowPhasesRun::UpdatedProperties);
             }
             if self.handle_update_scroll_node_request(&reflow_request) {
                 reflow_phases_run.insert(ReflowPhasesRun::UpdatedScrollNodeOffset);
@@ -1632,6 +1645,7 @@ impl LayoutThread {
             ),
             font_context: self.font_context.clone(),
             iframe_sizes: Mutex::default(),
+            style_changes: Mutex::default(),
             allow_parallel_layout: rayon_pool.is_some(),
             image_resolver: image_resolver.clone(),
             painter_id: self.webview_id.into(),
@@ -1695,6 +1709,7 @@ impl LayoutThread {
             }
         }
 
+        *layout_context.style_changes.lock() = self.animated.begin_restyle();
         let root_node = root_element.as_node();
         let damage_from_environment = if device_has_changed {
             LayoutDamage::Relayout
@@ -1724,14 +1739,34 @@ impl LayoutThread {
             }
         };
 
+        // A step of an animation that only moves or fades boxes changes the values in the list
+        // that there is, see `docs/design/animated-properties.md`.
+        let style_changes = std::mem::take(&mut *layout_context.style_changes.lock());
+        let layout_needed = damage.intersects(
+            LayoutDamage::DescendantCollectedAsLayoutRoot |
+                LayoutDamage::RecomputeInlineContentSizes,
+        ) || damage.contains(LayoutDamage::Relayout);
+        let owed = layout_needed ||
+            self.need_new_display_list.get() ||
+            self.need_new_stacking_context_tree.get() ||
+            self.accessibility_active();
+        let moved = self.animated.end_restyle(
+            style_changes,
+            owed,
+            self.fragment_tree.borrow().as_deref(),
+            self.stacking_context_tree.borrow_mut().as_mut(),
+            &self.need_new_stacking_context_tree,
+            &self.need_new_display_list,
+        );
+
         // Without damage no box or fragment has a new style, so a hit test would answer the same.
         if !damage.is_empty() {
             self.last_hit_test.take();
         }
-        if damage.contains(LayoutDamage::RebuildStackingContextTree) {
+        if !moved && damage.contains(LayoutDamage::RebuildStackingContextTree) {
             self.need_new_stacking_context_tree.set(true);
         }
-        if damage.contains(LayoutDamage::Repaint) {
+        if !moved && damage.contains(LayoutDamage::Repaint) {
             self.need_new_display_list.set(true);
         }
 
@@ -1745,7 +1780,7 @@ impl LayoutThread {
         };
 
         if !damage.contains(LayoutDamage::Relayout) {
-            if damage.contains(LayoutDamage::RecalculateOverflow) {
+            if !moved && damage.contains(LayoutDamage::RecalculateOverflow) {
                 assert!(self.need_new_display_list.get());
                 assert!(self.need_new_stacking_context_tree.get());
                 self.fragment_tree
@@ -1872,6 +1907,7 @@ impl LayoutThread {
         // applicable spatial and clip nodes.
         let mut new_stacking_context_tree = StackingContextTree::new(
             fragment_tree,
+            self.animated.boxes_to_bind(),
             viewport_details,
             self.id.into(),
             TopLayerContents::new(&self.top_layer.borrow()),
@@ -1903,6 +1939,24 @@ impl LayoutThread {
         self.need_new_stacking_context_tree.set(false);
         assert!(self.need_new_display_list.get());
 
+        true
+    }
+
+    /// Sends `Paint` the values that boxes were given since the last list, in the place of a
+    /// new one. If nothing is to be sent, returns false.
+    fn send_property_update(&self, reflow_request: &ReflowRequest) -> bool {
+        if !ReflowPhases::necessary(&reflow_request.reflow_goal)
+            .contains(ReflowPhases::DisplayListConstruction)
+        {
+            return false;
+        }
+        let Some((list_number, update)) = self.animated.take_update() else {
+            return false;
+        };
+        // `Paint` no longer shows what the last list said.
+        self.last_display_list_hash.forget();
+        self.paint_api
+            .update_properties(self.webview_id, self.id, list_number, update);
         true
     }
 
@@ -1945,6 +1999,7 @@ impl LayoutThread {
         // TODO: Eventually this should be set when `paint_info` is created, but that requires
         // ensuring that the Epoch is passed to any method that can creates `StackingContextTree`.
         stacking_context_tree.paint_info.epoch = reflow_request.epoch;
+        stacking_context_tree.paint_info.list_number = self.animated.next_list_number();
 
         let mut paint_timing_handler = self.paint_timing_handler.borrow_mut();
         // This ensures that we only create the PaintTimingHandler once per layout thread.
@@ -2007,6 +2062,8 @@ impl LayoutThread {
                 DisplayListHash::new(&stacking_context_tree.paint_info, &payload),
                 &stacking_context_tree.paint_info,
             );
+        self.animated
+            .list_built(send.then_some(stacking_context_tree.paint_info.list_number));
         self.send_image_updates(mask_images.take_new_images());
         if send {
             self.paint_api.send_display_list(

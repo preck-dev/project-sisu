@@ -14,11 +14,13 @@ use paint_api::display_list::{
     AxesScrollSensitivity, PaintDisplayListInfo, ReferenceFrameNodeInfo, ScrollType,
     ScrollableNodeInfo, SpatialTreeNodeInfo, StickyNodeInfo, TouchAction,
 };
+use rustc_hash::FxHashSet;
 use servo_base::id::ScrollTreeNodeId;
 use servo_base::print_tree::PrintTree;
 use servo_config::opts::{DiagnosticsLogging, DiagnosticsLoggingOption};
 use servo_geometry::{MaxRect, au_rect_to_f32_rect};
 use style::Zero;
+use style::animation::AnimationSetKey;
 use style::color::AbsoluteColor;
 use style::computed_values::mix_blend_mode::T as ComputedMixBlendMode;
 use style::computed_values::overflow_x::T as ComputedOverflow;
@@ -43,6 +45,7 @@ use wr::units::{LayoutPixel, LayoutSize};
 use super::ClipId;
 use super::clip::StackingContextTreeClipStore;
 use crate::display_list::conversions::ToWebRender;
+use crate::display_list::moving::MovingBoxes;
 use crate::display_list::{
     BuilderForBoxFragment, ContainerTimingRootChain, ContainerTimingRoots, offset_radii,
 };
@@ -228,6 +231,9 @@ pub(crate) struct StackingContextTree {
     /// for things like `overflow`. More clips may be created later during WebRender
     /// display list construction, but they are never added here.
     pub clip_store: StackingContextTreeClipStore,
+
+    /// The boxes that have a binding in this tree, and the boxes that scroll.
+    pub moving: MovingBoxes,
 }
 
 impl StackingContextTree {
@@ -235,6 +241,7 @@ impl StackingContextTree {
     /// pipeline id.
     pub fn new(
         fragment_tree: &FragmentTree,
+        boxes_to_bind: FxHashSet<AnimationSetKey>,
         viewport_details: ViewportDetails,
         pipeline_id: wr::PipelineId,
         top_layer_contents: TopLayerContents<'_>,
@@ -292,6 +299,7 @@ impl StackingContextTree {
             root_stacking_context: StackingContext::root(root_scroll_node_id),
             paint_info,
             clip_store: Default::default(),
+            moving: MovingBoxes::new(boxes_to_bind),
         };
 
         let mut root_stacking_context = StackingContext::root(root_scroll_node_id);
@@ -340,6 +348,7 @@ impl StackingContextTree {
                 transform_style,
                 transform: transform.into(),
                 kind,
+                binding: None,
             }),
         )
     }
@@ -837,6 +846,7 @@ impl BoxFragment {
             reference_frame_data.transform,
             reference_frame_data.kind,
         );
+        stacking_context_tree.bind_transform(self, new_spatial_id, &containing_block.rect);
 
         // WebRender reference frames establish a new coordinate system at their
         // origin (the border box of the fragment). We need to ensure that any
@@ -884,6 +894,11 @@ impl BoxFragment {
         reference_frame_info: Option<StackingContextReferenceFrameInfo>,
         parent_info: &StackingContextParentInfo,
     ) {
+        let opacity = self.style().get_effects().opacity;
+        // Also at 0: an animation can go on from there, without a new tree.
+        if opacity < 1.0 {
+            stacking_context_tree.bind_opacity(self);
+        }
         let with_style = &self.with_style();
         let style = with_style.style();
         let Some(stacking_context_type) = self.stacking_context_type() else {
@@ -1274,6 +1289,7 @@ impl BoxFragmentWithStyle<'_> {
             y: y_sensitivity,
         };
 
+        let scroll_frame_origin = containing_block_rect.origin;
         let scroll_tree_node_id = stacking_context_tree.define_scroll_frame(
             parent_scroll_node_id,
             external_scroll_id,
@@ -1282,6 +1298,11 @@ impl BoxFragmentWithStyle<'_> {
             sensitivity,
             touch_action,
         );
+        stacking_context_tree.moving.scroll_containers.push((
+            self.box_fragment.clone(),
+            scroll_tree_node_id.index,
+            scroll_frame_origin,
+        ));
 
         Some(OverflowFrameData {
             clip_id,

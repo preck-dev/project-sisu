@@ -18,6 +18,7 @@ use layout_api::ReflowStatistics;
 use log::{debug, warn};
 use paint_api::display_list::{
     DisplayListDepth, Nesting, PaintDisplayListInfo, SpatialTreeNodeInfo, TouchAction,
+    property_binding_key,
 };
 use paint_api::scene_work::SceneWork;
 use servo_arc::Arc as ServoArc;
@@ -65,6 +66,7 @@ use crate::context::{ImageResolver, ResolvedImage};
 use crate::display_list::background::BackgroundPainter;
 use crate::display_list::conversions::FilterToWebRender;
 pub(crate) use crate::display_list::conversions::ToWebRender;
+use crate::display_list::moving::MovingBoxes;
 use crate::display_list::paint_traversal::{PaintTraversal, PaintTraversalHandler, TraversalState};
 use crate::flow::inline::TypesetOrientation;
 use crate::fragment_tree::{
@@ -84,6 +86,7 @@ mod conversions;
 mod gradient;
 mod hit_test;
 mod mask;
+pub(crate) mod moving;
 mod paint_timing_handler;
 mod paint_traversal;
 mod painted_region;
@@ -180,6 +183,9 @@ pub(crate) struct DisplayListBuilder<'a> {
     /// The details of the previously added hit test items. This is used to avoid pushing
     /// redundant hit test items.
     previous_hit_test_items: VecDeque<HitTestItemDetails>,
+
+    /// The boxes that have a binding.
+    moving: &'a MovingBoxes,
 
     /// Data about the fragments that are highlighted by the inspector, if any.
     ///
@@ -333,6 +339,7 @@ impl DisplayListBuilder<'_> {
             webrender_display_list_builder: &mut webrender_display_list_builder,
             paint_info,
             previous_hit_test_items: Default::default(),
+            moving: &stacking_context_tree.moving,
             inspector_highlight: highlighted_dom_node.map(InspectorHighlight::for_node),
             paint_body_background: true,
             clip_map: Default::default(),
@@ -465,6 +472,7 @@ impl DisplayListBuilder<'_> {
         mapping.push(SpatialId::root_reference_frame(self.pipeline_id()));
         mapping.push(SpatialId::root_scroll_node(self.pipeline_id()));
 
+        let pipeline_id = self.pipeline_id();
         for node in scroll_tree.nodes.iter().skip(2) {
             let parent_scroll_node_id = node
                 .parent
@@ -479,7 +487,15 @@ impl DisplayListBuilder<'_> {
                         info.origin,
                         *parent_spatial_node_id,
                         info.transform_style,
-                        PropertyBinding::Value(*info.transform.to_transform()),
+                        match info
+                            .binding
+                            .and_then(|number| property_binding_key(pipeline_id, number))
+                        {
+                            Some(key) => {
+                                PropertyBinding::Binding(key, *info.transform.to_transform())
+                            },
+                            None => PropertyBinding::Value(*info.transform.to_transform()),
+                        },
                         info.kind,
                     );
                     self.wr().pop_reference_frame();
@@ -714,8 +730,15 @@ impl DisplayListBuilder<'_> {
                     .map(|filter| FilterToWebRender::to_webrender(filter, &style))
                     .collect();
                 if effects.opacity != 1.0 {
+                    let binding = self
+                        .moving
+                        .opacity_place(fragment)
+                        .and_then(|place| property_binding_key(self.paint_info.pipeline_id, place));
                     filters.push(wr::FilterOp::Opacity(
-                        effects.opacity.into(),
+                        match binding {
+                            Some(key) => PropertyBinding::Binding(key, effects.opacity),
+                            None => effects.opacity.into(),
+                        },
                         effects.opacity,
                     ));
                 }
