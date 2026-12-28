@@ -275,24 +275,24 @@ const BOTH_KINDS: [WindowKind; 2] = [WindowKind::Ordinary, WindowKind::Private];
 
 /// 0.7.0 does not move a tab between windows (`moved::BETWEEN_WINDOWS`): a tab that is dragged
 /// along the row, pulled out of it and let go there, or on another window, stays in its window
-/// where the row has put it.
+/// where the row has put it. The window is told directly: `Windows::one` would take what it asks
+/// for and wait for the system to say where the windows are, which no test does.
 #[test]
 fn a_tab_let_go_outside_the_row_stays() {
     for kind in BOTH_KINDS {
         for along in [false, true] {
             for at in [Point::new(300.0, 300.0), Point::new(3000.0, 10.0)] {
                 let mut windows = windows_of([kind; 2], &["a", "b"], &["c"]);
-                let id = windows.open[0].0;
                 let app = &mut windows.open[0].1;
                 let (first, width) = placed(app, Hit::Tab(0));
                 let (second, _) = placed(app, Hit::Tab(1));
                 press(app, first + width / 2.0);
                 if along {
                     let onto = Point::new(second + width - 2.0, 10.0);
-                    let _ = windows.one(id, Message::TabsMoved(onto));
+                    let _ = app.update(Message::TabsMoved(onto));
                 }
-                let _ = windows.one(id, Message::PointerAt(at));
-                let _ = windows.one(id, Message::PointerReleased);
+                let _ = app.update(Message::PointerAt(at));
+                let _ = app.update(Message::PointerReleased);
                 let app = &windows.open[0].1;
                 assert!(!app.hand.is_down());
                 assert!(app.tab_move.is_none(), "{kind:?}, {along}, {at:?}");
