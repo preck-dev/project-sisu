@@ -28,7 +28,7 @@ What speaks against switching now: a person notices the slower sites and the col
 
 ## 2. The lines
 
-All figures are of one commit of `dev`, `d4bec7ac98`, Boa pin `0861acbf`, with `WebAssembly` on. The times of line 3 alone are of a machine that was not quiet.
+All figures are of one commit of `dev`, `d4bec7ac98`, Boa pin `0861acbf`, with `WebAssembly` on; only the record of the limits of `WebAssembly` (section 2.1) is of a later one. The times of line 3 alone are of a machine that was not quiet.
 
 | # | The gate asks | Today | Met? | Open issues |
 | --- | --- | --- | --- | --- |
@@ -76,6 +76,8 @@ The latest (SpiderMonkey and Boa, seconds): 14 (6.7 and 37.4), 88 (4.3 and 21.5)
 
 Boa holds more on 86 of 100 sites (median difference 55 MiB), and 7 % more added up. More than 200 MiB more on 14, 23, 24, 39, 48, 78, 80, 88, 97, 99 and 100; the most on 97 (1,312 and 3,885) and 78 (1,497 and 2,502). More than 200 MiB less on 35, 37, 38, 57 and 64, the human checks. Why 97 holds three times as much is not looked into.
 
+**The limits of `WebAssembly`** ([#2120](https://github.com/preck-dev/project-sisu/issues/2120)). No site met one. This pass alone is of a later commit, `d69baf7cda` (Boa pin `b66d35d5`), which writes each limit that is met to the log: release build, the 100 sites once, three at a time, on Boa 93 usable. It is the front page and one link of each site, with content processes off, so it says nothing about a long session or many tabs. It does not count the sites that compiled a module; in the attempt without the compiler (above), 22 sites asked for one. With content processes, [`wasm-frames.html`](../../../tests/boa/window-proxy/wasm-frames.html) passed once on the same build: 100 of 100 frames made their memories and used them, and 1 removed frame was still alive after a collection (at most 3 may be).
+
 ## 3. The command for each line
 
 1. and 2. The whole run, both builds of one commit: [the whole run](whole-run.md), section 5.
@@ -116,7 +118,7 @@ The Linux checks do not run the page tests of `preck-shell` on Boa ([#2075](http
 
 ## 5. Missing, and the order
 
-`WebAssembly` is on ([#1953](https://github.com/preck-dev/project-sisu/issues/1953)), and the figures of section 2 are of one commit. What is still open:
+`WebAssembly` is on ([#1953](https://github.com/preck-dev/project-sisu/issues/1953)), and the figures of the table in section 2 are of one commit. What is still open:
 
 | Order | What | Issue | Why here |
 | --- | --- | --- | --- |
