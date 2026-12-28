@@ -11,7 +11,7 @@ mod common;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use servo::{JSValue, WebView, WebViewBuilder};
+use servo::{JSValue, PrefValue, WebView, WebViewBuilder};
 use url::Url;
 
 use crate::common::{
@@ -45,7 +45,10 @@ struct Page {
 
 impl Page {
     fn new(content: &str) -> Page {
-        let servo_test = ServoTest::new();
+        Page::open(ServoTest::new(), content)
+    }
+
+    fn open(servo_test: ServoTest, content: &str) -> Page {
         let delegate = Rc::new(WebViewDelegateImpl::default());
         let url = format!("data:text/html,<!DOCTYPE html>{content}");
         let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
@@ -210,7 +213,13 @@ fn test_pseudo_elements_do_not_keep_an_inherited_value_of_a_transition() {
 /// ended and only filled, whether its style or script takes it away.
 #[test]
 fn test_animationcancel_is_sent_once() {
-    let page = Page::new(
+    let servo_test = ServoTest::new();
+    // For `getAnimations`.
+    servo_test
+        .servo()
+        .set_preference("dom_web_animations_enabled", PrefValue::Bool(true));
+    let page = Page::open(
+        servo_test,
         &PAGE.replace("%23f.a::after { animation", "%23never { animation")
             .replace("<div id=f class=a>", "<div id=f class=ended>")
             .replace(
