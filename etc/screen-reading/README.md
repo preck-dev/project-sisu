@@ -18,6 +18,14 @@ each picture that the screen gets, with DXGI's desktop duplication.
 
 3. Say what was seen: `python etc/screen-reading/summarise.py before-1.log`
 
+**Pictures left out** (issue #2337): take `-Seconds 20`, and `moving.html`, `static.html` with
+`-Scroll` (the wheel turns while the screen is read) or `onebox.html` (one box changes in every
+frame). `summarise.py` says how often the screen got no picture in time, how often it got one with
+nothing new, and how many whole seconds had neither. Read another browser on the same machine too
+before blaming ours: on a virtual machine with a virtual 60 Hz screen, another browser had no whole
+second without a picture left out either. `python etc/screen-reading/test_summarise.py` tests the
+counting.
+
 The figure to compare is "new a second". Compare two programs built the same way, in turns (A, B,
 B, A), and write down the computer, its screen's rate and its load beside the figures.
 

@@ -21,8 +21,21 @@ def figures(line: str) -> dict:
         return {"label": head.split()[0], "seconds": 0}
     seconds = (samples[-1][0] - samples[0][0]) / 1000
     steps = collections.Counter(abs(b[1] - a[1]) for a, b in zip(samples, samples[1:]))
+    between = [b[0] - a[0] for a, b in zip(samples, samples[1:])]
+    # The screen's own time for a picture, from what was seen: most pictures follow in time.
+    period = sorted(between)[len(between) // 2]
+    # A second is clean when the screen got every picture in it, each with something new.
+    spoiled = set()
+    for a, b in zip(samples, samples[1:]):
+        if b[0] - a[0] > 1.5 * period or a[1] == b[1]:
+            spoiled.add(int((b[0] - samples[0][0]) // 1000))
+    whole = int(seconds)
     return {
         "label": head.split()[0],
+        "late": sum(gap > 1.5 * period for gap in between),
+        "longest": max(between),
+        "clean": whole - sum(second < whole for second in spoiled),
+        "whole": whole,
         "seconds": seconds,
         "pictures": (len(samples) - 1) / seconds,
         "new": (len(samples) - 1 - steps[0]) / seconds,
@@ -54,6 +67,11 @@ def main() -> None:
                     f"{f['label']}: {f['new']:.1f} new a second, {f['pictures']:.1f} pictures "
                     f"of the screen a second, {f['seconds']:.1f} s, missed {missed}, "
                     f"steps {f['steps']}"
+                )
+                print(
+                    f"    left out: {f['late']} gaps (longest {f['longest']:.0f} ms), "
+                    f"{f['steps'].get(0, 0)} pictures with nothing new; "
+                    f"{f['clean']} of {f['whole']} seconds without either"
                 )
             elif "pictures of the page" in line:
                 print("   ", line.strip())
