@@ -1752,10 +1752,11 @@ impl LayoutThread {
             LayoutDamage::DescendantCollectedAsLayoutRoot |
                 LayoutDamage::RecomputeInlineContentSizes,
         ) || damage.contains(LayoutDamage::Relayout);
+        // An assistive tool is no reason for a new list: the accessibility tree has no opacity,
+        // and its bounds are without transforms.
         let owed = layout_needed ||
             self.need_new_display_list.get() ||
-            self.need_new_stacking_context_tree.get() ||
-            self.accessibility_active();
+            self.need_new_stacking_context_tree.get();
         let moved = self.animated.end_restyle(
             style_changes,
             owed,

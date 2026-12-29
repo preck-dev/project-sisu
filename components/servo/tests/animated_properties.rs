@@ -61,6 +61,7 @@ impl Page {
             preferences.network_proxy_mode = "none".into();
             preferences.dom_servo_helpers_enabled = true;
             preferences.layout_animations_test_enabled = true;
+            preferences.accessibility_enabled = true;
             builder.preferences(preferences)
         });
         test.set_deadline(Duration::from_secs(30));
@@ -123,6 +124,21 @@ fn test_a_step_of_a_moving_box_changes_values_and_builds_no_list() {
         answer,
         "UpdatedProperties|120|UpdatedProperties|130|moving|"
     );
+}
+
+#[test]
+fn test_an_assistive_tool_does_not_make_a_step_build_anew() {
+    let page = Page::new();
+    assert!(page.webview.set_accessibility_active(true).is_some());
+    // The tree is there: a new name of a box goes into it.
+    let phases = page.text(
+        "step(1000); document.getElementById('still').setAttribute('aria-label', 'a'); step(0)",
+    );
+    assert!(phases.contains("UpdatedAccessibilityTree"), "{phases}");
+    page.bind();
+    // Steps that move and fade boxes build no list and leave the tree as it is.
+    let phases = page.text("[step(100), step(100)].join('|')");
+    assert_eq!(phases, "UpdatedProperties|UpdatedProperties");
 }
 
 #[test]
