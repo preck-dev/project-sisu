@@ -6,8 +6,6 @@
 
 //! Tests for `mix-blend-mode` directly in the root element of a page: it blends with what is below
 //! it in the same page, and not with the page around the frame that the page is in.
-mod common;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

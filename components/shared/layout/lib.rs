@@ -813,13 +813,18 @@ bitflags! {
         /// progressing to a new animated image frame.
         const UpdatedImageData = 1 << 5;
         const UpdatedAccessibilityTree = 1 << 6;
+        /// `Paint` was sent new values for the display list that it has.
+        const UpdatedProperties = 1 << 7;
     }
 }
 
 impl ReflowPhasesRun {
     pub fn needs_frame(&self) -> bool {
         self.intersects(
-            Self::BuiltDisplayList | Self::UpdatedScrollNodeOffset | Self::UpdatedImageData,
+            Self::BuiltDisplayList |
+                Self::UpdatedScrollNodeOffset |
+                Self::UpdatedImageData |
+                Self::UpdatedProperties,
         )
     }
 }
@@ -833,6 +838,9 @@ pub struct ReflowStatistics {
     /// A count of the number of fragments that are reused, but may have had some descendant
     /// fragment change.
     pub only_descendants_changed_count: u32,
+    /// A count of the number of elements that the style traversal gave a new style, in all
+    /// passes of the reflow.
+    pub styled_element_count: u32,
     /// A count of the number of accessibility nodes which were checked for changes based on their
     /// corresponding DOM nodes (whether the check resulted in changes or not).
     pub nodes_updated_from_dom: u32,
@@ -853,6 +861,9 @@ pub enum RelativeSelectorMutation {
     Insertion,
     /// The element is about to be removed from the tree.
     Removal,
+    /// A sibling before the element, one that selectors can tell from another by its
+    /// position, was inserted or removed.
+    EarlierSiblings,
     /// The tree-structural pseudo-classes that the element matches may have changed.
     TreeStructuralChange(TSStateForInvalidation),
 }

@@ -45,3 +45,11 @@ pub fn raise_to(most: libc::rlim_t) {
 
 #[cfg(not(unix))]
 pub fn raise() {}
+
+/// The limit for a test that runs out of descriptors, far above what its neighbours have waiting
+/// in sockets (issue #2291). Linux counts those for the whole user, and refuses to send one
+/// (`ETOOMANYREFS`) when the count is above the **sender's** soft limit. So such a test does not
+/// lower its limit to where it wants to run out: it raises it to this (or to the hard limit if
+/// that is lower), and takes every number below.
+#[cfg(unix)]
+pub const ABOVE_THE_NEIGHBOURS: libc::rlim_t = 65_536;

@@ -107,15 +107,6 @@ impl TabMenu {
         self
     }
 
-    /// The menu without the entries that move the tab to another window.
-    pub fn without_moving(mut self) -> TabMenu {
-        for section in &mut self.sections {
-            section.retain(|item| !matches!(item.stop, Stop::MoveToNew | Stop::MoveTo(_)));
-        }
-        self.sections.retain(|section| !section.is_empty());
-        self
-    }
-
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         self.sections.iter().flatten()
     }

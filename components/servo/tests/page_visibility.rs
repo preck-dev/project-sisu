@@ -7,8 +7,6 @@
 //! A page whose `WebView` is hidden is told so, with all its frames, and is given no position
 //! until it is shown again.
 
-mod common;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};

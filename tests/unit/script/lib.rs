@@ -8,6 +8,8 @@ mod console;
 mod encoding_detection;
 #[cfg(all(test, feature = "spidermonkey"))]
 mod engine_shutdown;
+#[cfg(test)]
+mod gathering;
 #[cfg(all(
     test,
     feature = "boa",
@@ -23,6 +25,8 @@ mod htmlareaelement;
 mod media_players;
 #[cfg(test)]
 mod origin;
+#[cfg(test)]
+mod picture_due;
 #[cfg(test)]
 mod service_worker;
 #[cfg(all(test, target_pointer_width = "64"))]

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU32};
 
 use embedder_traits::UntrustedNodeAddress;
 use euclid::Size2D;
@@ -32,6 +32,8 @@ use uuid::Uuid;
 use webrender_api::ImageKey;
 use webrender_api::units::{DeviceIntSize, DeviceSize};
 
+use crate::display_list::moving::StyleChanges;
+
 pub(crate) type CachedImageOrError = Result<CachedImage, ResolveImageError>;
 
 pub(crate) struct LayoutContext<'a> {
@@ -43,6 +45,9 @@ pub(crate) struct LayoutContext<'a> {
 
     /// A collection of `<iframe>` sizes to send back to script.
     pub iframe_sizes: Mutex<IFrameSizes>,
+
+    /// What the restyle changed, for the damage traversal to fill in.
+    pub style_changes: Mutex<StyleChanges>,
 
     /// An [`ImageResolver`] used for resolving images during box and fragment
     /// tree construction. Later passed to display list construction.
@@ -67,6 +72,9 @@ pub(crate) struct LayoutContext<'a> {
 
     /// Set by the style traversal when it styles a query container for the inline size.
     pub met_size_container: AtomicBool,
+
+    /// How many elements the style traversal gave a new style.
+    pub styled_element_count: AtomicU32,
 
     /// The number of this reflow. A reflow that only goes on with the query containers of
     /// the one before keeps its number.

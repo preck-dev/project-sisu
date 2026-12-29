@@ -106,6 +106,9 @@ pub(crate) struct ConstellationWebView {
     /// The `about:blank` that the embedder began the tab with: the first address that the
     /// person gives the tab takes its place (issue #1170). A window that a page opened has none.
     pub first_blank: Option<PipelineId>,
+    /// A page other than the one shown may have sent its title or icon after that one did
+    /// (issues #2308 and #2316).
+    pub title_in_doubt: bool,
     /// Where each page at the top of the tab was scrolled to when it was last left, for a page
     /// that history has to load again.
     pub left_scroll_positions: FxHashMap<PipelineId, (f32, f32)>,
@@ -270,6 +273,7 @@ impl ConstellationWebView {
             traversals_wait_for_frame: None,
             frames_left_ahead: Default::default(),
             first_blank: None,
+            title_in_doubt: false,
             left_scroll_positions: Default::default(),
             unrestored_scroll: Default::default(),
             not_put_back: Default::default(),

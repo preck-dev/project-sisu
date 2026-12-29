@@ -7,8 +7,6 @@
 //! Issue #920, from a page: an upload that is aborted, whose stream fails or whose tab is closed
 //! ends without the last chunk, so that the server can tell that it did not get all of it.
 
-mod common;
-
 use std::cell::Cell;
 use std::future::Future;
 use std::io::{Read, Write};

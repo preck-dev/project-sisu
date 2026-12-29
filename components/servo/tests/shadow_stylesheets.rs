@@ -6,8 +6,6 @@
 
 //! A style sheet that comes into, leaves or changes in a shadow root whose styles were already
 //! computed.
-mod common;
-
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 

@@ -21,4 +21,4 @@ Part of [The first process checks what a content process asks for](../process-br
 | F28 | Open | An "allow" is noted for a window and not for the site that asked, and taking it back is not told to the first process | #513 |
 | F30 | Open | The nodes of an accepted accessibility update may graft any tree | #513 |
 
-F25 (a process may name any blob of an origin that it holds) is accepted, and F49 is closed by check 67 ([the page on both](1601-referrers-and-blobs.md)). F17 (a redirect to another site) is closed by #941 ([the page on redirects](941-redirects.md)). F43 (two ways to storage round the gates) is closed for now by refusing both.
+F25 (a process may name any blob of an origin that it holds) is accepted, and F49 is closed by check 67 ([the page on both](1601-referrers-and-blobs.md)). F17 (a redirect to another site) is closed by #941 ([the page on redirects](941-redirects.md)). F43 (two ways to storage round the gates): the connection to client storage has a gate since #2268 (check 69), and the handle of a cache is still refused.

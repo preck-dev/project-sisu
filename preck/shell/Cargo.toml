@@ -6,7 +6,7 @@
 
 [package]
 name = "preck-shell"
-version = "0.7.0"
+version = "0.8.0"
 authors = ["Preck.Dev"]
 repository = "https://github.com/preck-dev/project-sisu"
 description = "A minimal browser window: the engine in an Iced window, with an address bar, back, forward and reload."
@@ -135,6 +135,9 @@ rustls = { workspace = true, optional = true, features = ["aws-lc-rs"] }
 # (`src/settings/store.rs`, `src/settings/fixed.rs`).
 serde = { workspace = true }
 serde_json = { workspace = true }
+# A port on which nothing answers is bound and never listens (`src/check_stop.rs`,
+# `tests/failure_pages.rs`, issue #2295). The lock file gains no new package.
+socket2 = { workspace = true }
 # The engine features are close to the ones servoshell turns on in a default build, and are
 # listed in full and not cut down, so that the engine is built in the configuration its own
 # checks (warnings are errors in the automated checks) were written for. They are not quite
@@ -188,6 +191,8 @@ windows = { workspace = true, features = [
     "Win32_System_Registry",
     # The event by which a second start calls the first-run screen (`src/one_screen.rs`).
     "Win32_Security",
+    # The console that the program was started from (`src/main.rs`, issue #2256).
+    "Win32_System_Console",
     "Win32_System_Threading",
     "Win32_System_WinRT",
     "Win32_UI_Accessibility",
@@ -270,6 +275,12 @@ required-features = ["window"]
 # shows that it crashed, the other goes on, and "reload" brings the page back.
 [[test]]
 name = "crash_page"
+required-features = ["window"]
+
+# The page test of what an assistive tool is given when a tab is closed, crashes or moves
+# (issue #2304).
+[[test]]
+name = "tree_updates_page"
 required-features = ["window"]
 
 # The page test of `--sandbox` where the system has neither a user namespace nor Landlock: no

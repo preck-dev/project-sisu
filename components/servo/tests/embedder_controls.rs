@@ -3,8 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! WebView embedder controls API unit tests.
-mod common;
-
 use std::rc::Rc;
 
 use euclid::Point2D;

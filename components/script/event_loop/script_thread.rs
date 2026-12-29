@@ -117,7 +117,6 @@ use servo_constellation_traits::{
     WindowSizeType,
 };
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
-use smallvec::SmallVec;
 use storage_traits::StorageThreads;
 use storage_traits::webstorage_thread::WebStorageType;
 use style::context::QuirksMode;
@@ -173,8 +172,10 @@ use crate::dom::windowproxy::{CreatorBrowsingContextInfo, WindowProxy};
 use crate::event_loop::devtools::{self, DevtoolsState};
 use crate::event_loop::document_collection::DocumentCollection;
 use crate::event_loop::document_loader::DocumentLoader;
+use crate::event_loop::gathering;
 use crate::event_loop::held_responses::{HELD_TASK_LIMIT, HeldResponses};
 use crate::event_loop::last_handler_limit::LastHandlerLimit;
+use crate::event_loop::picture_due::{INPUT_INTERVAL, picture_is_due};
 use crate::event_loop::script_mutation_observers::ScriptMutationObservers;
 use crate::event_loop::script_window_proxies::ScriptWindowProxies;
 use crate::event_loop::svg_font::SvgFontResolver;
@@ -340,6 +341,10 @@ pub struct ScriptThread {
 
     /// <https://html.spec.whatwg.org/multipage/#last-render-opportunity-time>
     last_render_opportunity_time: Cell<Option<Instant>>,
+
+    /// When the last update of the rendering ended.
+    last_rendering_ended: Cell<Option<Instant>>,
+
     /// State that is common to `WebView`s to be shared with all of their `Pipeline`s. Each
     /// is stored as a `Weak` and pruned lazily so that there does not need to be any
     /// management when `WebView`s are closed.
@@ -1169,6 +1174,7 @@ impl ScriptThread {
                     webview_states: Default::default(),
                     documents: DomRefCell::new(DocumentCollection::default()),
                     last_render_opportunity_time: Default::default(),
+                    last_rendering_ended: Default::default(),
                     window_proxies: Default::default(),
                     incomplete_loads: DomRefCell::new(vec![]),
                     incomplete_parser_contexts: IncompleteParserContexts(RefCell::new(vec![])),
@@ -1540,7 +1546,52 @@ impl ScriptThread {
         // Perform a microtask checkpoint as the specifications says that *update the rendering*
         // should be run in a task and a microtask checkpoint is always done when running tasks.
         self.perform_a_microtask_checkpoint(cx);
+        self.last_rendering_ended.set(Some(Instant::now()));
         should_generate_frame
+    }
+
+    /// Whether a document has animations or animation frame callbacks to run.
+    fn has_running_animations(&self) -> bool {
+        self.documents.borrow().iter().any(|(_, document)| {
+            document.is_fully_active() &&
+                !document.window().throttled() &&
+                (document.animation_manager().running_animation_count() != 0 ||
+                    // A cancelled animation runs no more, but its event still waits, and
+                    // a display list that says nothing new brings no frame to send it.
+                    document.animation_manager().has_pending_events() ||
+                    document.animation_manager().script_animations_present() ||
+                    document.has_active_request_animation_frame_callbacks())
+        })
+    }
+
+    /// Updates the rendering between two waiting tasks, if it is due (issue #2246). `batch_start`
+    /// is when the first of the messages in hand began.
+    fn update_the_rendering_between_tasks(&self, cx: &mut JSContext, batch_start: Instant) {
+        let since_picture = self
+            .last_rendering_ended
+            .get()
+            .map_or(Duration::MAX, |ended| ended.elapsed());
+        if since_picture < INPUT_INTERVAL {
+            return;
+        }
+        let input_waits = self
+            .documents
+            .borrow()
+            .iter()
+            .any(|(_, document)| document.event_handler().has_pending_input_events());
+        if !picture_is_due(input_waits, since_picture, batch_start.elapsed()) {
+            return;
+        }
+        let something_to_draw = input_waits ||
+            self.needs_rendering_update.load(Ordering::Relaxed) ||
+            self.documents
+                .borrow()
+                .iter()
+                .any(|(_, document)| document.needs_rendering_update(cx.no_gc())) ||
+            self.has_running_animations();
+        if something_to_draw {
+            self.update_the_rendering(cx);
+        }
     }
 
     /// Schedule a rendering update ("update the rendering"), if necessary. This
@@ -1559,16 +1610,7 @@ impl ScriptThread {
             .borrow()
             .iter()
             .any(|(_, document)| document.needs_rendering_update(no_gc));
-        let running_animations = self.documents.borrow().iter().any(|(_, document)| {
-            document.is_fully_active() &&
-                !document.window().throttled() &&
-                (document.animation_manager().running_animation_count() != 0 ||
-                    // A cancelled animation runs no more, but its event still waits, and
-                    // a display list that says nothing new brings no frame to send it.
-                    document.animation_manager().has_pending_events() ||
-                    document.animation_manager().script_animations_present() ||
-                    document.has_active_request_animation_frame_callbacks())
-        });
+        let running_animations = self.has_running_animations();
 
         // If we are not running animations and no rendering update is
         // necessary, just exit early and schedule the next rendering update
@@ -1650,59 +1692,72 @@ impl ScriptThread {
 
     /// Handle incoming messages from other tasks and the task queue.
     fn handle_messages(&self, cx: &mut JSContext) -> ControlFlow<()> {
-        // Prioritize rendering tasks and others, and gather all other events as `sequential`.
-        let mut sequential: SmallVec<[MixedMessage; 10]> = SmallVec::new();
-
         // Notify the background-hang-monitor we are waiting for an event.
         self.background_hang_monitor.notify_wait();
 
         // Receive at least one message so we don't spinloop.
         debug!("Waiting for event.");
         let fully_active = self.get_fully_active_document_ids();
-        let mut event = self.receivers.recv(
+        let event = self.receivers.recv(
             &self.task_queue,
             &self.timer_scheduler.borrow(),
             &fully_active,
         );
 
-        loop {
-            debug!("Handling event: {event:?}");
+        // Gather all that is waiting as `sequential`, what the first process has sent in front.
+        let mut sequential = gathering::gather(
+            event,
+            || self.receivers.try_recv(&self.task_queue, &fully_active),
+            |event| {
+                debug!("Handling event: {event:?}");
 
-            // Dispatch any completed timers, so that their tasks can be run below.
-            self.timer_scheduler
-                .borrow_mut()
-                .dispatch_completed_timers();
+                // Dispatch any completed timers, so that their tasks can be run below.
+                self.timer_scheduler
+                    .borrow_mut()
+                    .dispatch_completed_timers();
 
-            // https://html.spec.whatwg.org/multipage/#event-loop-processing-model step 7
-            match event {
-                // This has to be handled before the ResizeMsg below,
-                // otherwise the page may not have been added to the
-                // child list yet, causing the find() to fail.
-                MixedMessage::FromConstellation(ScriptThreadMessage::SpawnPipeline(
-                    new_pipeline_info,
-                )) => {
-                    self.spawn_pipeline(cx, new_pipeline_info);
-                },
-                MixedMessage::FromScript(MainThreadScriptMsg::Inactive) => {
-                    // An event came-in from a document that is not fully-active, it has been stored by the task-queue.
-                    // Continue without adding it to "sequential".
-                },
-                _ => {
-                    sequential.push(event);
-                },
-            }
-
-            // If any of our input sources has an event pending, we'll perform another
-            // iteration and check for events. If there are no events pending, we'll move
-            // on and execute the sequential events.
-            match self.receivers.try_recv(&self.task_queue, &fully_active) {
-                Some(new_event) => event = new_event,
-                None => break,
-            }
-        }
+                // https://html.spec.whatwg.org/multipage/#event-loop-processing-model step 7
+                match event {
+                    // This has to be handled before the ResizeMsg below,
+                    // otherwise the page may not have been added to the
+                    // child list yet, causing the find() to fail.
+                    MixedMessage::FromConstellation(ScriptThreadMessage::SpawnPipeline(
+                        new_pipeline_info,
+                    )) => {
+                        self.spawn_pipeline(cx, new_pipeline_info);
+                        None
+                    },
+                    // An event came-in from a document that is not fully-active, it has been
+                    // stored by the task-queue.
+                    MixedMessage::FromScript(MainThreadScriptMsg::Inactive) => None,
+                    event => Some(event),
+                }
+            },
+            MixedMessage::is_from_constellation,
+        );
 
         debug!("Processing {} messages", sequential.len());
-        for message in sequential.drain(..) {
+        let batch_start = Instant::now();
+        while let Some(message) = sequential.pop_front() {
+            // Between tasks: what the constellation has sent goes first, input with it, and
+            // then the picture, if it is due.
+            if matches!(message, MixedMessage::FromScript(_)) {
+                if let Some(newer) = self.receivers.try_recv_from_constellation() {
+                    sequential.push_front(message);
+                    match newer {
+                        MixedMessage::FromConstellation(ScriptThreadMessage::SpawnPipeline(
+                            new_pipeline_info,
+                        )) => self.spawn_pipeline(cx, new_pipeline_info),
+                        newer => gathering::put_behind_older(
+                            &mut sequential,
+                            newer,
+                            MixedMessage::is_from_constellation,
+                        ),
+                    }
+                    continue;
+                }
+                self.update_the_rendering_between_tasks(cx, batch_start);
+            }
             let Some(message) = self.hold_unless_runnable(message) else {
                 continue;
             };
@@ -3915,6 +3970,7 @@ impl ScriptThread {
             ScriptToConstellationMessage::LoadFinished {
                 aborted: true,
                 initial_about_blank: false,
+                iframe_told: false,
             },
             ScriptToConstellationMessage::AbortLoadUrl,
         ] {
@@ -3932,6 +3988,7 @@ impl ScriptThread {
             return warn!("Message sent to closed pipeline {pipeline_id}.");
         };
         document.send_title_to_embedder();
+        document.notify_embedder_favicon();
     }
 
     /// Handles a request to exit a pipeline and shut down layout.

@@ -31,7 +31,7 @@ use js::realm::CurrentRealm;
 use js::rust::HandleObject;
 use layout_api::{
     ACCESSKIT_ROLE_TO_ARIA_ROLE, AccessibilityDamage, LayoutDamage, QueryMsg,
-    RelativeSelectorMutation, ScrollContainerQueryFlags, StyleData, with_layout_state,
+    ScrollContainerQueryFlags, StyleData, with_layout_state,
 };
 use net_traits::ReferrerPolicy;
 use net_traits::request::{CorsSettings, CredentialsMode};
@@ -52,7 +52,6 @@ use style::applicable_declarations::ApplicableDeclarationBlock;
 use style::attr::{AttrValue, LengthOrPercentageOrAuto};
 use style::context::QuirksMode;
 use style::invalidation::element::element_wrapper::ElementSnapshot;
-use style::invalidation::element::invalidation_map::TSStateForInvalidation;
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::properties::longhands::{
     self, background_image, border_spacing, font_family, font_size,
@@ -5529,6 +5528,18 @@ impl VirtualMethods for Element {
                     },
                 }
             },
+            // The language is inherited, also into shadow trees, so each element under this one
+            // may now match another `:lang()`.
+            local_name!("lang")
+                if (*attr.namespace() == ns!() || *attr.namespace() == ns!(xml)) &&
+                    node.is_connected() =>
+            {
+                node.dirty(cx.no_gc(), NodeDamage::Style);
+                node.owner_document()
+                    .ensure_pending_restyle(self)
+                    .hint
+                    .insert(RestyleHint::restyle_subtree());
+            },
             local_name!("style") => self.update_style_attribute(cx, attr, mutation),
             local_name!("id") => {
                 // https://dom.spec.whatwg.org/#ref-for-concept-element-attributes-change-ext%E2%91%A2
@@ -5805,56 +5816,11 @@ impl VirtualMethods for Element {
             s.children_changed(cx, mutation);
         }
 
-        // Relative selector invalidation follows Firefox:
-        // <https://github.com/mozilla-firefox/firefox/blob/3e9b55ee9bf86e8de3b35bab1770b9474f9cf6dc/layout/style/RestyleManager.cpp#L427-L633>
-        let no_gc = cx.no_gc();
-        let invalidate_relative_selectors = |node: &Node, state| {
-            node.invalidate_relative_selectors(
-                no_gc,
-                RelativeSelectorMutation::TreeStructuralChange(state),
-            );
-        };
-
-        let flags = self.get_selector_flags();
-        if flags.intersects(ElementSelectorFlags::HAS_EMPTY_SELECTOR) {
-            invalidate_relative_selectors(self.upcast(), TSStateForInvalidation::EMPTY);
-        }
-
-        let has_nth_selector = flags.intersects(
-            ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH |
-                ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH_OF,
+        self.upcast::<Node>().restyle_after_children_mutation(
+            cx.no_gc(),
+            self.get_selector_flags(),
+            mutation,
         );
-        if flags.intersects(ElementSelectorFlags::HAS_SLOW_SELECTOR) {
-            // All children of this node need to be restyled when any child changes.
-            self.upcast::<Node>().dirty(no_gc, NodeDamage::Other);
-            if has_nth_selector {
-                for child in self.upcast::<Node>().children_unrooted(no_gc) {
-                    invalidate_relative_selectors(&child, TSStateForInvalidation::NTH);
-                }
-            }
-        } else {
-            if flags.intersects(ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS) &&
-                let Some(next_child) = mutation.next_child()
-            {
-                for child in next_child.inclusively_following_siblings_unrooted(no_gc) {
-                    if child.is::<Element>() {
-                        child.dirty(no_gc, NodeDamage::Other);
-                        if has_nth_selector {
-                            invalidate_relative_selectors(&child, TSStateForInvalidation::NTH);
-                        }
-                    }
-                }
-            }
-            if flags.intersects(ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR) &&
-                let Some(child) = mutation.modified_edge_element(no_gc)
-            {
-                child.dirty(no_gc, NodeDamage::Other);
-                invalidate_relative_selectors(
-                    &child,
-                    TSStateForInvalidation::NTH_EDGE_FIRST | TSStateForInvalidation::NTH_EDGE_LAST,
-                );
-            }
-        }
     }
 
     fn adopting_steps(&self, cx: &mut JSContext, old_doc: &Document) {

@@ -17,7 +17,7 @@
 
 use paint_api::display_list::{
     DisplayListDepth, MOST_GRADIENT_STOPS, MOST_NESTED, Nesting, PaintDisplayListInfo, ScrollTree,
-    SpatialTreeNodeInfo,
+    SpatialTreeNodeInfo, is_property_binding_key_of,
 };
 use paint_api::scene_work::SceneWork;
 use webrender_api::units::{LayoutRect, LayoutSize};
@@ -205,8 +205,10 @@ fn primitive_flags(flags: PrimitiveFlags) -> Checked {
 
 /// The filters of CSS. Those of SVG are a graph with numbers of its own, and some of the others
 /// need data beside them.
-fn filter(filter: FilterOp) -> Checked {
+fn filter(filter: FilterOp, page: PipelineId) -> Checked {
     match filter {
+        // What layout binds for an animation, to change it without a new list.
+        FilterOp::Opacity(PropertyBinding::Binding(key, _), _) => own_animation(key, page),
         FilterOp::Identity |
         FilterOp::Blur(..) |
         FilterOp::Brightness(_) |
@@ -218,7 +220,6 @@ fn filter(filter: FilterOp) -> Checked {
         FilterOp::Saturate(_) |
         FilterOp::Sepia(_) |
         FilterOp::DropShadow(_) => Ok(()),
-        FilterOp::Opacity(PropertyBinding::Binding(..), _) |
         FilterOp::ColorMatrix(_) |
         FilterOp::SrgbToLinear |
         FilterOp::LinearToSrgb |
@@ -277,6 +278,15 @@ fn filter(filter: FilterOp) -> Checked {
         FilterOp::SVGFETurbulenceWithTurbulenceNoiseWithNoStitching { .. } |
         FilterOp::SVGFETurbulenceWithTurbulenceNoiseWithStitching { .. } => Err(NOT_LAYOUTS),
     }
+}
+
+/// A binding that layout makes for an animation of `page`: painting finds what a binding names
+/// among those of all pages of the window.
+fn own_animation<T: Copy>(key: PropertyBindingKey<T>, page: PipelineId) -> Checked {
+    if !is_property_binding_key_of(key, page) {
+        return Err("animates something of another page");
+    }
+    Ok(())
 }
 
 /// A node of the spatial tree. A node's number is its place in [`Reader::spatial_nodes`].
@@ -397,8 +407,8 @@ impl<'a> Reader<'a> {
                         binding: PropertyBinding::Value(_),
                     } => {},
                     ReferenceTransformBinding::Static {
-                        binding: PropertyBinding::Binding(..),
-                    } |
+                        binding: PropertyBinding::Binding(key, _),
+                    } => own_animation(key, self.page)?,
                     ReferenceTransformBinding::Computed { .. } => return Err(NOT_LAYOUTS),
                 }
                 (frame.reference_frame.id, frame.parent_spatial_id)
@@ -584,7 +594,7 @@ impl<'a> Reader<'a> {
             DisplayItem::SetFilterOps => {
                 self.filters = 0;
                 for op in item.filters().iter() {
-                    filter(op)?;
+                    filter(op, self.page)?;
                     self.filters += 1;
                 }
                 return Ok(());

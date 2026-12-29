@@ -6,8 +6,6 @@
 
 //! An animation or a transition that is taken away leaves nothing behind.
 //! <https://drafts.csswg.org/css-animations/#animations>
-mod common;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 

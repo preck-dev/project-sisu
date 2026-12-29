@@ -7,8 +7,6 @@
 //! A document that is not fully active keeps its old layout. Queries must not answer with
 //! the nodes that this layout names, and default actions must cope with getting no answer.
 
-mod common;
-
 use std::rc::Rc;
 
 use dpi::PhysicalSize;

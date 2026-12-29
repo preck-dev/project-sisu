@@ -15,11 +15,6 @@ use crate::tab::TabId;
 use crate::tab::group::Group;
 use crate::window_kind::WindowKind;
 
-/// Whether a tab can move to another window. Not in 0.7.0: with a screen reader attached the move
-/// could end the program (issue #2275). While this is `false` the tab's menu does not offer it,
-/// and a tab that is let go outside the row stays where the row has put it.
-pub(super) const BETWEEN_WINDOWS: bool = false;
-
 /// How far beyond the row of tabs the pointer is let go before the tab counts as dragged out.
 const OUT_OF_ROW: f32 = look::TAB_HEIGHT / 2.0;
 
@@ -162,9 +157,6 @@ pub(super) fn move_between(from: &mut App, to: &mut App, id: TabId) -> Option<Mo
 impl App {
     /// The pointer is at `at` while the button is held that was pressed on the row.
     pub(super) fn pointer_at(&mut self, at: Point) {
-        if !BETWEEN_WINDOWS {
-            return;
-        }
         // Along the row it is the row that tells a drag from a press (`Hand::dragging`), in its
         // own coordinates. A pull out of the row is a drag however straight it goes.
         if out_of_row(at, self.window_width) {
@@ -181,8 +173,7 @@ impl App {
     /// The button was let go, wherever the pointer is. A tab that was dragged out of the row is
     /// asked to leave the window (rule WN5); over the row, the row has seen to it already.
     pub(super) fn let_go_outside(&mut self) {
-        if BETWEEN_WINDOWS &&
-            let Some(at) = self.drag.at &&
+        if let Some(at) = self.drag.at &&
             self.hand.is_moving() &&
             out_of_row(at, self.window_width) &&
             let Some((tab, place, group)) = self.take_held_tab()

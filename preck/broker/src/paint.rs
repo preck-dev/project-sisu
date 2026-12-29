@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use embedder_traits::EventLoopWaker;
-use paint_api::display_list::{DisplayListDepth, PaintDisplayListInfo};
+use paint_api::display_list::{DisplayListDepth, MOST_PROPERTY_UPDATES, PaintDisplayListInfo};
 use paint_api::{
     CrossProcessPaintApi, ImageUpdate, PaintMessage, SerializableDisplayListPayload,
     SerializableImageData, UNUSED_KEY_NUMBER, check_image_descriptor,
@@ -336,6 +336,11 @@ fn shown(record: &ProcessRecord, message: &PaintMessage) -> Option<Shown> {
             webview_id,
             pipeline_id,
             ..
+        } |
+        PaintMessage::UpdateProperties {
+            webview_id,
+            pipeline_id,
+            ..
         } => Some(record.shown_page(*pipeline_id, *webview_id)),
         PaintMessage::DelayNewFrameForCanvas(view, named, ..) => {
             Some(record.shown_page(*named, *view))
@@ -438,6 +443,26 @@ fn check_what_it_names(record: &ProcessRecord, message: &PaintMessage) -> Result
             pipeline_id,
             ..
         } => pipeline(record, "UpdateEpoch", *webview_id, *pipeline_id),
+        PaintMessage::UpdateProperties {
+            webview_id,
+            pipeline_id,
+            update,
+            ..
+        } => {
+            pipeline(record, "UpdateProperties", *webview_id, *pipeline_id)?;
+            let most = update
+                .transforms
+                .len()
+                .max(update.opacities.len())
+                .max(update.scrolling_areas.len());
+            if most > MOST_PROPERTY_UPDATES {
+                return Err(Refused::new(
+                    "UpdateProperties",
+                    format!("it named {most} values, and may name {MOST_PROPERTY_UPDATES}"),
+                ));
+            }
+            Ok(())
+        },
         PaintMessage::GenerateImageKeysForPipeline(view, named, _) => {
             pipeline(record, "GenerateImageKeysForPipeline", *view, *named)
         },

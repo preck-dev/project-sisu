@@ -617,13 +617,15 @@ jobs:
         timeout-minutes: 10
         run: |
           $profile = Join-Path $env:RUNNER_TEMP 'preck-tabs-profile'
-          target\debug\preck-shell.exe --check-tabs --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs.png"
+          # PowerShell does not wait for a desktop program, such as the packed one, unless its
+          # output is piped: hence Out-Host. $LASTEXITCODE is still set.
+          target\debug\preck-shell.exe --check-tabs --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs.png" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw 'preck-shell --check-tabs failed' }
           # The window wrote what websites keep when it closed (issue #1126).
           if (-not (Test-Path (Join-Path $profile 'websites\cookie_jar.json'))) { throw 'the window did not write its cookie file when it closed' }
-          target\debug\preck-shell.exe --check-tabs-again --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs-again.png"
+          target\debug\preck-shell.exe --check-tabs-again --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs-again.png" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw 'preck-shell --check-tabs-again failed' }
-          target\debug\preck-shell.exe --check-tabs-restarted --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs-restarted.png"
+          target\debug\preck-shell.exe --check-tabs-restarted --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs-restarted.png" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw 'preck-shell --check-tabs-restarted failed' }
           # Two windows (issue #601). The first run waits with both open and is killed; the
           # next must have both, and closes one; the last must have the other alone.
@@ -684,6 +686,8 @@ jobs:
           target\debug\preck-shell.exe --check-private-look --size 600x700 --screenshot "$env:RUNNER_TEMP\preck-shell-check-windows-look.png" 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw 'preck-shell --check-private-look failed' }
           if (-not (Select-String -Path $log -Pattern 'preck-shell: the check passed' -Quiet)) { throw 'preck-shell --check-private-look did not finish' }
+          target\debug\preck-shell.exe --multiprocess --check-private-look --size 600x700 --screenshot "$env:RUNNER_TEMP\preck-shell-check-windows-look-processes.png"
+          if ($LASTEXITCODE -ne 0) { throw 'preck-shell --multiprocess --check-private-look failed' }
 
       - name: Keep the pictures of the page test of a second window (kept for 14 days)
         if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}
@@ -818,7 +822,7 @@ jobs:
           # Starts the window on an address, runs uia-dump on it, and ends the window and everything
           # it started, whatever happened. The exit code of uia-dump goes to $script:codes.
           $script:codes = @{}
-          function Read-Window([string]$Label, [string[]]$Address, [string[]]$Commands, [string[]]$Keys = @(), [string[]]$Then = @(), [string]$Ready = '') {
+          function Read-Window([string]$Label, [string[]]$Address, [string[]]$Commands, [string[]]$Keys = @(), [string[]]$Then = @(), [string]$Ready = '', [scriptblock]$Between = $null) {
             $log = Join-Path $env:RUNNER_TEMP "uia-shell-$Label.out"
             $err = Join-Path $env:RUNNER_TEMP "uia-shell-$Label.err"
             # A window that is not given a folder keeps nothing: no read touches the account's.
@@ -836,14 +840,16 @@ jobs:
               }
               & target\debug\uia-dump.exe --pid $shell.Id --wait 120 @Commands
               $script:codes[$Label] = $LASTEXITCODE
-              # Keys, as a person presses them (SendKeys notation), and then a second reading of
-              # the same window. The first run has put the window in front.
-              if ($Keys.Count -gt 0) {
+              # Keys, as a person presses them (SendKeys notation), or something done to the
+              # program from outside, and then a second reading of the same window. The first run
+              # has put the window in front.
+              if ($Keys.Count -gt 0 -or $Between) {
                 Add-Type -AssemblyName System.Windows.Forms
                 foreach ($key in $Keys) {
                   [System.Windows.Forms.SendKeys]::SendWait($key)
                   Start-Sleep -Milliseconds 1200
                 }
+                if ($Between) { & $Between $shell }
                 & target\debug\uia-dump.exe --pid $shell.Id --wait 120 @Then
                 if ($LASTEXITCODE -ne 0) { $script:codes[$Label] = $LASTEXITCODE }
               }
@@ -1135,6 +1141,42 @@ jobs:
             'dump'
           )
 
+          # A tab is closed while UI Automation reads its page (issue #2304): the same three tabs,
+          # the first closed with Ctrl+W, as a person closes it. The window must go on to hand
+          # over its trees: the page of the tab that is shown then is found, and after it that
+          # of the other.
+          Read-Window 'closed' @('--profile', $tabsProfile) @(
+            'select', 'Tab one', 'sleep', '1500',
+            'expect-heading', 'Tab one',
+            'focus', 'Address'
+          ) -Keys @('^w') -Then @(
+            'expect-heading', 'Tab three',
+            'select', 'Tab two', 'sleep', '1500',
+            'expect-heading', 'Tab two',
+            'dump'
+          )
+
+          # A page crashes while UI Automation reads it (issue #2304): the pages run in content
+          # processes, and the one of the census page is ended from outside. The window shows its
+          # own page for it, and the census page again after a press of Reload.
+          $censusPage = ([System.Uri](Join-Path $PWD 'docs\design\accessibility-page-content\census\page.html')).AbsoluteUri
+          Read-Window 'crashed' @('--multiprocess', $censusPage) @(
+            'expect-heading', 'Census heading one'
+          ) -Between {
+            param($shell)
+            $found = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($shell.Id)" |
+              Where-Object { $_.Name -eq 'preck-shell.exe' -and $_.CommandLine -like '*--content-process*' })
+            "ending $($found.Count) content process(es)"
+            if ($found.Count -eq 0) { $script:codes['crashed'] = 1 }
+            $found | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep -Seconds 3
+          } -Then @(
+            'expect', 'Document', 'This page stopped working',
+            'invoke', 'Reload', 'sleep', '3000',
+            'expect-heading', 'Census heading one',
+            'dump'
+          )
+
           # A private window (issue #608, rule PM4 of docs/design/ux/windows.md): its name and
           # its first item are "Private window".
           Read-Window 'private' @('--check-private-look') @(
@@ -1316,7 +1358,7 @@ jobs:
             # The same page, with a picture taken once the window shows the notification, which
             # is kept for 14 days by the step after this one.
             $picture = Join-Path $env:RUNNER_TEMP 'preck-shell-check-notification.png'
-            & target\debug\preck-shell.exe --profile $notificationProfile http://127.0.0.1:8731/notification.html --after-notification --screenshot $picture
+            & target\debug\preck-shell.exe --profile $notificationProfile http://127.0.0.1:8731/notification.html --after-notification --screenshot $picture | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'preck-shell --after-notification --screenshot failed' }
             if (-not (Test-Path $picture)) { throw 'the picture of the notification was not made' }
           } finally {
@@ -1550,27 +1592,6 @@ jobs:
           python etc\ci\release_engine.py holds boa target\debug\preck-shell.exe
           if ($LASTEXITCODE -ne 0) { throw 'the check of the engine of a release would not pass on this build' }
 
-      - name: The browser window's self-check on Boa (preck-shell --check)
-        if: ${{ !cancelled() && steps.build-boa-shell.conclusion == 'success' && github.job == 'boa' }}
-        timeout-minutes: 15
-        run: |
-          function Test-Shell {
-            target\debug\preck-shell.exe @args | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "preck-shell $args failed" }
-          }
-          foreach ($processes in @(), @('--multiprocess')) {
-            $profile = Join-Path $env:RUNNER_TEMP "preck-boa-$($processes.Count)"
-            Test-Shell @processes --check
-            Test-Shell @processes --check-tabs --profile $profile
-            Test-Shell @processes --check-tabs-again --profile $profile
-            Test-Shell @processes --check-downloads --profile "$profile-downloads" --downloads-folder "$profile-files"
-            # A private window (issue #1874): nothing of it is left, and it has its mark.
-            python etc\ci\check_private_session.py target\debug\preck-shell.exe @processes
-            if ($LASTEXITCODE -ne 0) { throw "check_private_session.py $processes failed" }
-            Test-Shell @processes --check-private-look --size 600x700 --screenshot "$profile-private.png"
-          }
-          Test-Shell --multiprocess --sandbox --check
-
       - name: Collect the window on Boa for a person to try, and run it from there
         id: collect-boa
         if: ${{ !cancelled() && steps.build-boa-shell.conclusion == 'success' && github.job == 'boa' }}
@@ -1721,27 +1742,6 @@ jobs:
           cargo test --locked -p preck-shell --no-default-features
           if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-shell failed' }
 
-      # Issue #1870: the page tests of the window on Boa (the part "servoshell on Boa", after its
-      # build of the window), with the pages in content processes under the lockdown, and so under
-      # the ban on new machine code (`ProhibitDynamicCode`). Each content process tries to make new
-      # machine code when it has locked itself down, does not start unless Windows refuses it, and
-      # writes the line that the step asks for, so that a run without the ban cannot pass. A test
-      # that does not run on Boa yet says why where it is marked as ignored.
-      - name: The page tests of preck-shell on Boa under the ban on new machine code (cargo test)
-        if: ${{ !cancelled() && steps.build-boa-shell.conclusion == 'success' && github.job == 'boa' }}
-        env:
-          PRECK_SHELL_TEST_MULTIPROCESS: '1'
-          PRECK_SHELL_TEST_SANDBOX: '1'
-        timeout-minutes: 40
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'preck-shell-boa-page-tests.log'
-          & {
-            cargo test --locked -p preck-shell --no-default-features --features window,boa --test '*' --no-fail-fast
-          } 2>&1 | Tee-Object -FilePath $log
-          if ($LASTEXITCODE -ne 0) { throw 'the page tests of preck-shell failed on Boa' }
-          $said = '^\[content (\d+)\] preck-lockdown: content process \1: new machine code is banned'
-          if (-not (Select-String -Path $log -Pattern $said -Quiet)) { throw 'no content process said that new machine code is banned' }
-
       # Issue #2209: the page tests of the window on SpiderMonkey, in one process and then with the pages in
       # content processes under the lockdown. The other page tests run on Boa, the default engine.
       - name: The page tests of preck-shell on SpiderMonkey (cargo test)
@@ -1762,6 +1762,10 @@ jobs:
 
       # Issue #934: every page test of the window with the pages in content processes
       # (preck/shell/tests/support/processes.rs). It includes crash_page, which ends one.
+      # Under the lockdown the content processes are also under the ban on new machine code
+      # (`ProhibitDynamicCode`, issue #1870): each tries to make some when it has locked itself down,
+      # does not start unless Windows refuses it, and writes the line that the step asks for, so
+      # that a run without the ban cannot pass.
       - name: The page tests of preck-shell with pages in content processes (cargo test)
         if: ${{ !cancelled() && github.job == 'window' }}
         env:
@@ -1776,10 +1780,15 @@ jobs:
             if ($lockdown -eq 'under') { $env:PRECK_SHELL_TEST_SANDBOX = '1' }
             else { Remove-Item Env:PRECK_SHELL_TEST_SANDBOX -ErrorAction SilentlyContinue }
             "::group::The page tests $lockdown the lockdown"
-            cargo test --locked -p preck-shell --tests --no-fail-fast
+            $log = Join-Path $env:RUNNER_TEMP "preck-shell-page-tests-$lockdown.log"
+            & {
+              cargo test --locked -p preck-shell --tests --no-fail-fast
+            } 2>&1 | Tee-Object -FilePath $log
             if ($LASTEXITCODE -ne 0) { $failed += "$lockdown the lockdown" }
             '::endgroup::'
           }
+          $said = '^\[content (\d+)\] preck-lockdown: content process \1: new machine code is banned'
+          if (-not (Select-String -Path (Join-Path $env:RUNNER_TEMP 'preck-shell-page-tests-under.log') -Pattern $said -Quiet)) { throw 'no content process said that new machine code is banned' }
           if ($failed) { throw "the page tests of preck-shell failed $($failed -join ' and ')" }
 
       # The comparison of `uia-dump` (the step "Read the window through UI Automation" above) is

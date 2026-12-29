@@ -774,6 +774,13 @@ impl<'dom> ::selectors::Element for ServoDangerousStyleElement<'dom> {
             .find_map(|child| child.as_element())
     }
 
+    fn first_element_child_in_shadow_tree(&self) -> Option<Self> {
+        self.shadow_root()?
+            .as_node()
+            .dom_children()
+            .find_map(|child| child.as_element())
+    }
+
     fn attr_matches(
         &self,
         ns: &NamespaceConstraint<&style::Namespace>,
@@ -963,10 +970,16 @@ impl<'dom> ::selectors::Element for ServoDangerousStyleElement<'dom> {
 
         // Handle flags that apply to the parent.
         let parent_flags = flags.for_parent();
-        if !parent_flags.is_empty() &&
-            let Some(p) = self.as_node().parent_element()
-        {
-            p.element.insert_selector_flags(flags);
+        if !parent_flags.is_empty() {
+            if let Some(p) = self.as_node().parent_element() {
+                p.element.insert_selector_flags(flags);
+            } else if let Some(root) = self
+                .as_node()
+                .parent_node()
+                .and_then(|parent| parent.as_shadow_root())
+            {
+                root.insert_selector_flags(flags);
+            }
         }
     }
 

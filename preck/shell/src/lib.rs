@@ -187,6 +187,7 @@ pub mod tab_menu_view;
 pub mod tab_row;
 pub mod title_bar;
 pub mod toolbar;
+pub mod tree_gate;
 pub mod version;
 pub mod window_kind;
 pub mod zoom;

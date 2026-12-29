@@ -7,8 +7,6 @@
 //! A new graphics device that cannot be had at once (#1416): it is asked for again a limited
 //! number of times, then the processor draws the pages, and the embedder is told that once.
 
-mod common;
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;

@@ -3,8 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! WebView API unit tests.
-mod common;
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
@@ -2128,6 +2126,118 @@ fn wait_for_page(servo_test: &ServoTest, webview: &WebView, url: &Url) {
     spin_for(servo_test, url.as_str(), || {
         webview.url().as_ref() == Some(url) && webview.load_status() == LoadStatus::Complete
     });
+}
+
+/// The `about:blank` that a new tab begins with may be made after the page of an address
+/// given to the tab at once; its empty title must not stay (issue #2308).
+#[test]
+fn test_a_new_tab_given_an_address_keeps_the_title_of_its_page() {
+    let servo_test = ServoTest::new();
+    let url = Url::parse("data:text/html,<title>Given</title>").unwrap();
+    let webviews: Vec<WebView> = (0..40)
+        .map(|_| {
+            let webview =
+                WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+                    .build();
+            webview.load(url.clone());
+            webview
+        })
+        .collect();
+    for webview in &webviews {
+        wait_for_page(&servo_test, webview, &url);
+    }
+    spin_a_while(&servo_test);
+    let titles: Vec<_> = webviews
+        .iter()
+        .map(|webview| webview.page_title())
+        .collect();
+    assert_eq!(titles, vec![Some("Given".to_owned()); 40]);
+}
+
+/// A page that was busy while it was left has not heard of it yet: the title and the icon that
+/// it sets then must not stay in place of those of the page shown (issue #2316).
+#[test]
+fn test_a_page_that_was_left_does_not_change_the_title_of_the_page_shown() {
+    a_left_page_sets_late(Some("Late"));
+}
+
+/// The same for a page that sets only its icon late: no title of its comes to be noticed.
+#[test]
+fn test_a_page_that_was_left_does_not_change_the_icon_of_the_page_shown() {
+    a_left_page_sets_late(None);
+}
+
+/// Leaves a page while `alert` keeps it busy, which lasts until the test answers it. The page
+/// then sets its icon, and `late_title` if there is one.
+fn a_left_page_sets_late(late_title: Option<&str>) {
+    let servo_test = ServoTest::new();
+    // Before nextest ends the test, so that the wait that failed is printed.
+    servo_test.set_deadline(Duration::from_secs(15));
+    let left = Url::parse(
+        "data:text/html,<title>Left</title>\
+         <link rel=icon href=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVQIW2P8z8AARAwMjDAGACwBA/+8RVWvAAAAAElFTkSuQmCC\">",
+    )
+    .unwrap();
+    let shown = Url::parse("data:text/html,<title>Shown</title>").unwrap();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(left.clone())
+        .build();
+    wait_for_page(&servo_test, &webview, &left);
+    servo_test.spin(|| webview.favicon().is_none());
+
+    // The icon comes from the image cache the second time, so it is sent at once.
+    let set_title = late_title
+        .map(|title| format!("document.title = '{title}';"))
+        .unwrap_or_default();
+    let script = format!(
+        "setTimeout(() => {{
+            alert('busy');
+            document.head.append(document.querySelector('link').cloneNode());
+            {set_title}
+        }}, 0)"
+    );
+    evaluate_javascript(&servo_test, webview.clone(), script).expect("Should start the timer");
+    servo_test.spin(|| delegate.active_dialog.borrow().is_none());
+
+    webview.load(shown.clone());
+    wait_for_page(&servo_test, &webview, &shown);
+    servo_test
+        .spin(|| webview.page_title().as_deref() != Some("Shown") || webview.favicon().is_some());
+
+    delegate.titles.borrow_mut().clear();
+    delegate.favicon_changes.set(0);
+    let Some(SimpleDialog::Alert(dialog)) = delegate.active_dialog.borrow_mut().take() else {
+        panic!("Expected the alert of the page that was left");
+    };
+    dialog.confirm();
+    servo_test.spin_for(
+        || "the late icon and title of the page that was left".to_owned(),
+        || {
+            delegate.favicon_changes.get() == 0 ||
+                late_title.is_some_and(|title| {
+                    !delegate.titles.borrow().contains(&Some(title.to_owned()))
+                })
+        },
+    );
+    servo_test.spin_for(
+        || "the title and the icon of the page shown".to_owned(),
+        || webview.page_title().as_deref() != Some("Shown") || webview.favicon().is_some(),
+    );
+    spin_a_while(&servo_test);
+    assert_eq!(webview.page_title().as_deref(), Some("Shown"));
+    assert!(webview.favicon().is_none());
+
+    webview.go_back(1);
+    servo_test.spin_for(
+        || "the newest title and icon of the page gone back to".to_owned(),
+        || {
+            webview.url().as_ref() != Some(&left) ||
+                webview.page_title().as_deref() != Some(late_title.unwrap_or("Left")) ||
+                webview.favicon().is_none()
+        },
+    );
 }
 
 /// The path of the address shown, and the length of the history.
@@ -6187,7 +6297,7 @@ fn test_the_web_font_loads_of_a_shared_worker_end_with_it() {
 
 #[test]
 fn test_the_picture_follows_the_page_zoom() {
-    common::assert_the_picture_follows_the_page_zoom(&ServoTest::new());
+    crate::common::assert_the_picture_follows_the_page_zoom(&ServoTest::new());
 }
 
 /// A reload is a new document, though the load status need not say "started" for it, and so

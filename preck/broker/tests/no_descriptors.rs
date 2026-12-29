@@ -47,6 +47,9 @@ use webrender_api::{
     FontInstanceKey, FontInstanceOptions, FontInstancePlatformOptions, FontKey, ImageKey,
 };
 
+#[path = "support/descriptor_limit.rs"]
+mod descriptor_limit;
+
 fn limit() -> libc::rlimit {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
@@ -102,9 +105,12 @@ fn settled_descriptors() -> Vec<u64> {
     open
 }
 
-/// Fill every free number below the highest that is open, then allow `room` more.
+/// Fill every free number up to a high one, then allow `room` more. High, so that the limit that
+/// is set stays above what the neighbours have on their way (`support/descriptor_limit.rs`).
 fn leave_room_for(room: usize) -> Vec<std::fs::File> {
-    let highest = *settled_descriptors().last().expect("some are open");
+    let open = *settled_descriptors().last().expect("some are open");
+    // Below the test's own limit by more than any `room`.
+    let highest = open.max(limit().rlim_cur - 64);
     let mut held = Vec::new();
     loop {
         let file = std::fs::File::open("/dev/null").expect("/dev/null");
@@ -137,6 +143,8 @@ fn check_532_a_message_whose_descriptors_cannot_be_taken_is_refused_whole() {
     // The first process's shared router runs long before there is a content process. Here it
     // would be started by whatever uses it first, which may be a moment without descriptors.
     std::sync::LazyLock::force(&ipc_channel::router::ROUTER);
+    // Before anything sends a descriptor.
+    descriptor_limit::raise_to(descriptor_limit::ABOVE_THE_NEIGHBOURS);
     let record = ProcessRecord::quiet("no-descriptors");
     let (target, port) = channel::<Vec<GenericCallback<u32>>>().expect("a channel");
     let gate: GenericSender<Vec<GenericCallback<u32>>> =

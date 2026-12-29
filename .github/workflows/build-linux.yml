@@ -202,7 +202,7 @@ jobs:
             echo "CCACHE=sccache"
             echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
             # A push to dev uploads what is in the folder, so it is kept near what one build writes.
-            echo "SCCACHE_CACHE_SIZE=${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && '5G' || github.job == 'unit' && '2500M' || github.job == 'engines' && '3500M' || github.job == 'pages' && '1500M' || '2G' }}"
+            echo "SCCACHE_CACHE_SIZE=${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && '5G' || github.job == 'unit' && '2500M' || github.job == 'engines' && '3500M' || github.job == 'pages' && '2500M' || '2G' }}"
           } >> "$GITHUB_ENV"
           sccache --version
 
@@ -341,14 +341,20 @@ jobs:
         run: ./mach build --locked -p preck-headless
 
       # The browser window of issue #55 (docs/shell.md), on Boa. Cargo builds the engine again for it,
-      # without crown, which is SpiderMonkey's. It is built before the smoke
-      # test, because the typing check runs beside it.
-      - name: Build the browser window (./mach build -p preck-shell)
+      # without crown, which is SpiderMonkey's. Two parts build it: "build", before the smoke test, because
+      # the typing check runs beside it, and "page tests", which runs the checks of the window (issue #2223).
+      # Cargo and not `./mach build -p`: mach ends by looking for the servoshell program and fails without
+      # one, and "page tests" builds none. The second command is what mach builds beside it: the program
+      # that compiles WebAssembly (issue #1990).
+      - name: Build the browser window (cargo build -p preck-shell)
         id: build-shell
-        if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && ((github.job == 'build' && steps.build.conclusion == 'success') || github.job == 'pages') }}
         env:
           RUSTFLAGS: -D warnings
-        run: ./mach build --locked -p preck-shell
+        run: |
+          set -euo pipefail
+          cargo build --locked -p preck-shell
+          cargo build --locked --manifest-path preck/wasm-compiler/Cargo.toml --features compile
 
       # The headless smoke test of issue #5 (docs/headless.md): it loads
       # pages in servoshell with no window and checks what they show. Page
@@ -380,7 +386,7 @@ jobs:
       # The self-check opens the window in a virtual display, types an address, goes back, goes
       # forward and reloads, and saves a screenshot.
       - name: Self-check of the browser window (preck-shell --check)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           set -o pipefail
@@ -392,7 +398,7 @@ jobs:
       # Without a card and unasked, the window takes the processor. No adapter of Metal exists on
       # Linux, so with it the GPU renderer cannot start.
       - name: The window falls back to the processor, and --software chooses it
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           set -o pipefail
@@ -424,7 +430,7 @@ jobs:
       # Tab (three times) and Space to reach and press Continue, which opens the new tab page, and fails
       # if the engine is asked to load anything but about:blank or reports any other address.
       - name: Opening the window's own pages asks the engine for nothing (preck-shell --check-start-pages)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: xvfb-run -a -s "-screen 0 1280x1024x24" target/debug/preck-shell --check-start-pages --screenshot "$RUNNER_TEMP/preck-shell-start-pages.png"
 
@@ -433,7 +439,7 @@ jobs:
       # finished, there must be none, and no profile folder; the control is the same start on a
       # folder with a record of the screen, which does ask for the page.
       - name: Nothing is sent before the first-run screen is finished (check_first_run.py)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: xvfb-run -a -s "-screen 0 1280x1024x24" python3 etc/ci/check_first_run.py target/debug/preck-shell
 
@@ -448,7 +454,7 @@ jobs:
       # loaded until it is gone to. The
       # pages are files, and nothing is fetched.
       - name: Three tabs, switch, close, reopen, restart (preck-shell --check-tabs)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           profile="$RUNNER_TEMP/preck-tabs-profile"
@@ -486,7 +492,7 @@ jobs:
       # a bookmark of the first window are in the second, and closing the last window ends the
       # program. Its server is the program's own, on the loopback address.
       - name: A second window is opened and closed (preck-shell --check-windows)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           log="$RUNNER_TEMP/preck-shell-windows.log"
@@ -496,7 +502,7 @@ jobs:
       # The page tests of a private window (issue #608, docs/design/ux/windows.md): nothing of
       # its session is in a file or in the output (PV7), and its mark, title and pictures.
       - name: A private window leaves nothing behind (preck-shell --check-private)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 15
         run: |
           set -o pipefail
@@ -513,7 +519,7 @@ jobs:
       # (a picture), Escape closes it, Ctrl+J opens the page (a picture), Tab reaches "Clear the
       # list", and Back leaves the page. The file must have the bytes the server sent.
       - name: A file is downloaded, listed and cleared (preck-shell --check-downloads)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           profile="$RUNNER_TEMP/preck-downloads-profile"
@@ -522,7 +528,7 @@ jobs:
 
       # Issue #934: the same three checks with the pages in content processes.
       - name: The window with pages in content processes (preck-shell --multiprocess)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           set -o pipefail
@@ -550,7 +556,7 @@ jobs:
       # --check-location, under `strace` and read the trace, which is the proof that answering a
       # position and choosing a town send nothing).
       - name: The place is chosen in Settings and a page that watches is told (preck-shell --check-place)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           profile="$RUNNER_TEMP/preck-place-profile"
@@ -562,7 +568,7 @@ jobs:
       # so. A control without a proxy shows the lookup. Under a minute; it writes nothing to the
       # build cache.
       - name: The browser window sends nothing past a proxy (check_proxy_leaks.py --window)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -572,7 +578,7 @@ jobs:
       # A load is stopped in the window, with the button and with Escape, by pointer and by keys,
       # on a server of the program's own that never answers one of its addresses (issue #826).
       - name: A load is stopped with the button and with Escape (preck-shell --check-stop)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: xvfb-run -a -s "-screen 0 1280x1024x24" target/debug/preck-shell --check-stop
 
@@ -580,7 +586,7 @@ jobs:
       # with each palette, light and dark, on a page of a server on the loopback address, which
       # must be told the same each time. About a minute (eight starts).
       - name: A page is not told which palette is on (check_pages_not_told_palette.py)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: xvfb-run -a -s "-screen 0 1280x1024x24" python3 etc/ci/check_pages_not_told_palette.py target/debug/preck-shell
 
@@ -605,7 +611,7 @@ jobs:
       # The page of history (issue #358) is opened in the same way, with a profile folder that
       # already holds two pages that were visited, so that its list is read from the folder.
       - name: No network call while the window's own pages open (strace)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -645,7 +651,7 @@ jobs:
       # to that server must be there, so that the run is known to have looked. Showing the
       # notification sends nothing anywhere else.
       - name: No network call but the page's own while a notification is shown (strace)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         env:
           # preck-shell says on standard error why a page could not be loaded (issue #833).
@@ -681,7 +687,7 @@ jobs:
       # system bus, where the engine's own source asks GeoClue, was not connected to. (The window
       # itself asks the session bus for the screen saver, issue #1152.)
       - name: The location is told and nothing leaves the computer (preck-shell --check-location, strace)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           sudo apt-get install -y --no-install-recommends strace
@@ -707,7 +713,7 @@ jobs:
       # delegate, and the run arms the engine's own source with its test position so that it
       # answers without asking GeoClue.
       - name: The system's service is a choice and nothing leaves the computer (preck-shell --check-system-location, strace)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           trace="$RUNNER_TEMP/preck-shell-system-location.strace"
@@ -731,7 +737,7 @@ jobs:
       # trace must hold the loopback server (the page itself) and no other internet address, and no
       # connection to the D-Bus system bus.
       - name: Choosing a town sends nothing (preck-shell --check-place, strace)
-        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
         run: |
           sudo apt-get install -y --no-install-recommends strace
@@ -769,6 +775,13 @@ jobs:
         if: ${{ !cancelled() && github.job == 'unit' }}
         run: python3 etc/ci/flaky_tests.py target/nextest/ci/junit.xml
 
+      # The test programs of the step above take most of the disk, and no later step runs them: without this the
+      # steps below, and the packing of the store, fill the disk (docs/checks/build-cache.md, "Disk on Linux").
+      # Before it deletes, the script says what fills `target`, which is where the part's use is highest.
+      - name: Say what fills target, and delete the test programs (etc/ci/disk_report.py)
+        if: ${{ !cancelled() && github.job == 'unit' }}
+        run: python3 etc/ci/disk_report.py --delete-test-programs
+
       # One step for each `cargo test` command, in alphabetical order of the command (the
       # arguments after `--locked`), so that a new one lands in a place of its own and does not
       # touch its neighbours. docs/checks.md has one row for each, in the same order, and
@@ -794,7 +807,10 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         timeout-minutes: 25
-        run: cargo test --locked -p preck-broker
+        # Its test programs mostly wait, so nextest runs them side by side (issue #2232,
+        # .config/nextest.toml); `cargo test` runs one after the other. nextest runs no
+        # documentation tests, and the crate has none.
+        run: cargo nextest run --locked -p preck-broker --profile broker
 
       # The trial's checks as unit tests (issue #148, docs/design/boa-swap/trial-checks.md): a
       # model of the DOM written with the real macros, run in a Boa context. It builds Boa and
@@ -934,9 +950,9 @@ jobs:
         run: cargo test --locked -p preck-shaping-check
 
       # The unit tests of the window itself (issue #848): they are behind the feature `window`,
-      # which the step with `--no-default-features` below does not switch on. The engine is what the
-      # page tests of this part need too; this is the first step of the part that compiles it, so it
-      # has longer.
+      # which the step with `--no-default-features` below does not switch on. This compiles the window and
+      # the engine once more, for tests (the window's build above comes first in this part), so it has
+      # longer than the steps that only run tests.
       - name: Unit tests of preck-shell with the window (cargo test)
         if: ${{ !cancelled() && github.job == 'pages' }}
         env:
@@ -951,23 +967,37 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --no-default-features
 
-      # Issue #2209: the page tests of the window on SpiderMonkey, in one process and then with the pages in
+      # Issue #2209: the page tests of the window on SpiderMonkey, in one process and with the pages in
       # content processes under the lockdown. The other page tests run on Boa, the default engine.
+      # The two runs are side by side (issue #2223): the tests wait far more than they compute. Cargo
+      # compiles once, and the other run waits for it. The output of each run is printed as one block.
+      # Each run is ended after 35 minutes, before the step's own limit: at that limit GitHub would end
+      # the step before the output of a run that hangs is printed (docs/checks/workflows.md).
       - name: The page tests of preck-shell on SpiderMonkey (cargo test)
         if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
         env:
           RUSTFLAGS: -D warnings
-        timeout-minutes: 60
+        timeout-minutes: 45
         run: |
-          # Not to end at the first failure: the second run is made whatever the first did.
-          set +e
+          set -euo pipefail
+          tests() {
+            timeout --kill-after=30s 35m \
+              cargo test --locked -p preck-shell --no-default-features --features window,spidermonkey --tests --no-fail-fast
+          }
+          tests > "$RUNNER_TEMP/page-tests-one-process.log" 2>&1 &
+          one=$!
+          PRECK_SHELL_TEST_MULTIPROCESS=1 PRECK_SHELL_TEST_SANDBOX=1 tests > "$RUNNER_TEMP/page-tests-content-processes.log" 2>&1 &
+          content=$!
           failed=()
           for mode in one-process content-processes; do
-            if [ "$mode" = content-processes ]; then export PRECK_SHELL_TEST_MULTIPROCESS=1 PRECK_SHELL_TEST_SANDBOX=1; fi
+            pid=$one
+            if [ "$mode" = content-processes ]; then pid=$content; fi
+            result=0
+            wait "$pid" || result=$?
             echo "::group::The page tests on SpiderMonkey, $mode"
-            cargo test --locked -p preck-shell --no-default-features --features window,spidermonkey --tests --no-fail-fast
-            if [ $? -ne 0 ]; then failed+=("$mode"); fi
+            cat "$RUNNER_TEMP/page-tests-$mode.log"
             echo '::endgroup::'
+            if [ "$result" -ne 0 ]; then failed+=("$mode"); fi
           done
           if [ ${#failed[@]} -gt 0 ]; then
             echo "::error::the page tests of preck-shell failed on SpiderMonkey: ${failed[*]}"
@@ -1421,8 +1451,18 @@ jobs:
             exit 1
           fi
 
-      # The smoke tests on Boa (issue #2209): the part "build" runs them on SpiderMonkey.
-      - name: Smoke tests on the Boa build (./mach smoketest, preck-headless smoke, the proxy check)
+      # The smoke tests on Boa (issue #2209): the part "build" runs them on SpiderMonkey. Beside the runs of
+      # the smoke test, which mostly wait, the pages of tests/boa that mostly wait too (issue #2232), each with
+      # its output printed as one block. None of them measures the processor time or changes the machine; those
+      # that do are steps of their own below.
+      # - `window-proxy` (issues #625 and #626): pages of two origins and a navigation.
+      # - `worker` (issue #1827): one starts and imports a script, an endless one ends at terminate() and when
+      #   its page is closed, and a thousand leave no thread. Then the same with content processes.
+      # - `shared-worker` (issue #1887): pages of one origin and name share one, each with a port; it ends with
+      #   its last page; a hundred leave no thread and no DOM object. Then with content processes.
+      # - `service-worker` (issue #1957), with their preference: one starts and answers, and unregistered ones,
+      #   also one in an endless loop, leave no thread and no DOM object. Then with content processes.
+      - name: Smoke tests on the Boa build, with pages of tests/boa beside them (preck-headless smoke and others)
         if: ${{ !cancelled() && steps.boa.outcome != 'skipped' && github.job == 'boa' }}
         timeout-minutes: 30
         run: |
@@ -1430,8 +1470,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends strace
           xvfb-run ./mach smoketest
           ./mach build --locked -p preck-headless --features engine-makes-no-machine-code
+          # Both runs of a pair are made, also after the first has failed.
+          both() {
+            echo "r=0; python3 $1 target/debug/servoshell || r=1; python3 $1 target/debug/servoshell --multiprocess || r=1; exit \$r"
+          }
           python3 etc/ci/smoke_runs.py target/debug/preck-headless default sandbox single-process \
-            --beside proxy 'python3 etc/ci/check_proxy_leaks.py target/debug/servoshell'
+            --beside proxy 'python3 etc/ci/check_proxy_leaks.py target/debug/servoshell' \
+            --beside window-proxy 'python3 tests/boa/window-proxy/run.py target/debug/servoshell' \
+            --beside worker "$(both tests/boa/worker/run.py)" \
+            --beside shared-worker "$(both tests/boa/shared-worker/run.py)" \
+            --beside service-worker "$(both tests/boa/service-worker/run.py)"
           python3 etc/ci/check_media_network.py target/debug/servoshell
 
       - name: Keep the pictures that differed on the Boa build, with servoshell's logs (kept for 7 days)
@@ -1443,13 +1491,6 @@ jobs:
           retention-days: 7
           overwrite: true
           if-no-files-found: ignore
-
-      # The window proxy, the wall between origins (issue #625): pages of two origins and a navigation, in the program
-      # that the step above built. It takes a few seconds.
-      - name: The pages of two origins on the Boa build (tests/boa/window-proxy)
-        if: ${{ !cancelled() && github.job == 'boa' }}
-        timeout-minutes: 10
-        run: python3 tests/boa/window-proxy/run.py target/debug/servoshell
 
       # `Date` and `Intl` show the system's time zone (issue #1932), by `TZ` without the zone files and then by the
       # system's setting, in one process, in content processes and in locked-down ones. A few seconds.
@@ -1475,43 +1516,6 @@ jobs:
         timeout-minutes: 10
         run: python3 tests/boa/tab-close/run.py target/debug/servoshell --multiprocess
 
-      # Dedicated workers (issue #1827): one starts and imports a script, an endless one ends at terminate() and when
-      # its page is closed, and a thousand leave no thread. The program that the step above built.
-      - name: Dedicated workers on the Boa build (tests/boa/worker)
-        if: ${{ !cancelled() && github.job == 'boa' }}
-        timeout-minutes: 15
-        run: python3 tests/boa/worker/run.py target/debug/servoshell
-
-      # The same with the workers in content processes.
-      - name: Dedicated workers on the Boa build with content processes (tests/boa/worker)
-        if: ${{ !cancelled() && github.job == 'boa' }}
-        timeout-minutes: 15
-        run: python3 tests/boa/worker/run.py target/debug/servoshell --multiprocess
-
-      # Shared workers (issue #1887): pages of one origin and name share one, each with a port; it ends with its last
-      # page; a hundred leave no thread and no DOM object. In one process and with content processes.
-      - name: Shared workers on the Boa build (tests/boa/shared-worker)
-        if: ${{ !cancelled() && github.job == 'boa' }}
-        timeout-minutes: 15
-        run: python3 tests/boa/shared-worker/run.py target/debug/servoshell
-
-      - name: Shared workers on the Boa build with content processes (tests/boa/shared-worker)
-        if: ${{ !cancelled() && github.job == 'boa' }}
-        timeout-minutes: 15
-        run: python3 tests/boa/shared-worker/run.py target/debug/servoshell --multiprocess
-
-      # Service workers, with their preference (issue #1957): one starts and answers, and unregistered ones, also one
-      # in an endless loop, leave no thread and no DOM object. In one process and with content processes.
-      - name: Service workers on the Boa build (tests/boa/service-worker)
-        if: ${{ !cancelled() && github.job == 'boa' }}
-        timeout-minutes: 15
-        run: python3 tests/boa/service-worker/run.py target/debug/servoshell
-
-      - name: Service workers on the Boa build with content processes (tests/boa/service-worker)
-        if: ${{ !cancelled() && github.job == 'boa' }}
-        timeout-minutes: 15
-        run: python3 tests/boa/service-worker/run.py target/debug/servoshell --multiprocess
-
       # Layout deep in a recursion through native code finds stack (issue #1872), with the pages in content
       # processes, where a process that ends can be told from the program.
       - name: Layout deep in a recursion on the Boa build (tests/boa/stack)
@@ -1519,13 +1523,10 @@ jobs:
         timeout-minutes: 15
         run: python3 tests/boa/stack/run.py target/debug/servoshell --multiprocess
 
-      # The browser window on Boa (issue #1829, docs/building.md, "Building with SpiderMonkey"): it brings no
-      # SpiderMonkey, and passes its self-check in one process, with content processes and with the test
-      # lockdown. The page tests of preck-shell on Boa are not here but in the part "page tests".
-      - name: Build the browser window on Boa (./mach build -p preck-shell --features window,boa)
-        id: boa-shell
+      # The browser window on Boa (issue #1829, docs/building.md, "Building with SpiderMonkey") brings no
+      # SpiderMonkey. The part "page tests" builds it, the default, and runs its checks and its page tests.
+      - name: The browser window on Boa brings no SpiderMonkey (cargo tree)
         if: ${{ !cancelled() && github.job == 'boa' }}
-        timeout-minutes: 45
         run: |
           set -euo pipefail
           packages=$(cargo tree --locked -p preck-shell --no-default-features --features window,boa \
@@ -1534,53 +1535,19 @@ jobs:
             echo "::error::the Boa build of preck-shell brings SpiderMonkey"
             exit 1
           fi
-          ./mach build --locked -p preck-shell --no-default-features --features window,boa
-          df -h / | tail -n 1
-
-      - name: The browser window's self-check on Boa (preck-shell --check)
-        if: ${{ !cancelled() && steps.boa-shell.outcome == 'success' }}
-        timeout-minutes: 15
-        run: |
-          set -euo pipefail
-          shell() { xvfb-run -a -s "-screen 0 1280x1024x24" target/debug/preck-shell "$@"; }
-          shell --check
-          for processes in --single-process --multiprocess; do
-            option=""
-            if [[ $processes == --multiprocess ]]; then option=--multiprocess; fi
-            profile="$RUNNER_TEMP/preck-boa$processes"
-            shell $option --check-tabs --profile "$profile"
-            shell $option --check-tabs-again --profile "$profile"
-            shell $option --check-downloads --profile "$profile-downloads" --downloads-folder "$profile-files"
-          done
-          shell --multiprocess --check
-          log="$RUNNER_TEMP/preck-boa-sandbox.log"
-          shell --multiprocess --sandbox --check 2>&1 | tee "$log"
-          grep -q '^\[content [0-9]*\] preck-lockdown: content process [0-9]*: open, socket and exec are refused' "$log"
-
-      # A private window on Boa (issue #1874, rules PV7, PM1 and PM4 of docs/design/ux/windows.md):
-      # nothing of its session is in a file or in the output, and it has its mark and title.
-      - name: A private window on Boa leaves nothing behind (preck-shell --check-private)
-        if: ${{ !cancelled() && steps.boa-shell.outcome == 'success' }}
-        timeout-minutes: 15
-        run: |
-          set -euo pipefail
-          command -v strace || sudo apt-get install -y --no-install-recommends strace
-          python3 etc/ci/check_private_session.py target/debug/preck-shell
-          python3 etc/ci/check_private_session.py target/debug/preck-shell --multiprocess
-          log="$RUNNER_TEMP/preck-boa-private-look.log"
-          xvfb-run -a -s "-screen 0 1280x1024x24" target/debug/preck-shell --check-private-look --size 600x700 --screenshot "$RUNNER_TEMP/preck-boa-private-look.png" 2>&1 | tee "$log"
-          grep -q 'preck-shell: the check passed' "$log"
 
       # Issue #2131: a release on Boa has `WebAssembly` only with content processes and the lockdown. The window is built a second time
       # as a release is, with `PRECK_RELEASE_TAG` set, so this step is after all that uses the first one.
       - name: WebAssembly in the window on Boa, built as usual and as a release (tests/boa/wasm-release)
-        if: ${{ !cancelled() && steps.boa-shell.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build-shell.outcome == 'success' && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
         timeout-minutes: 30
         run: |
           set -euo pipefail
           page() { xvfb-run -a -s "-screen 0 1280x1024x24" python3 tests/boa/wasm-release/run.py target/debug/preck-shell "$@"; }
           page present
-          PRECK_RELEASE_TAG=check ./mach build --locked -p preck-shell --no-default-features --features window,boa
+          PRECK_RELEASE_TAG=check cargo build --locked -p preck-shell
           page absent
           page absent --multiprocess
           page present --multiprocess --sandbox
@@ -1596,27 +1563,24 @@ jobs:
             exit 1
           fi
 
-      # Issue #1890: a module is compiled off the page's thread, and the page goes on meanwhile.
-      - name: WebAssembly is compiled off the page's thread on the Boa build (tests/boa/wasm-compile)
-        if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
-        timeout-minutes: 15
-        run: python3 tests/boa/wasm-compile/run.py target/debug/servoshell
-
       # Issue #2070: the windows that a page opens have no share of the compilers of their own.
       - name: Whose turn a WebAssembly compile is, on the Boa build with content processes (tests/boa/wasm-shares)
         if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
         timeout-minutes: 15
         run: python3 tests/boa/wasm-shares/run.py target/debug/servoshell
 
-      - name: WebAssembly on the Boa build with content processes (tests/boa/wasm-compile)
+      # Issue #1890: a module is compiled off the page's thread, and the page goes on meanwhile. In one process, with
+      # content processes and with the lockdown too, the three side by side, as they mostly wait (issue #2232).
+      - name: WebAssembly is compiled off the page's thread on the Boa build (tests/boa/wasm-compile)
         if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
-        timeout-minutes: 15
-        run: python3 tests/boa/wasm-compile/run.py target/debug/servoshell --multiprocess
-
-      - name: WebAssembly on the Boa build with content processes and the lockdown (tests/boa/wasm-compile)
-        if: ${{ !cancelled() && github.job == 'boa' && steps.boa.outcome == 'success' }}
-        timeout-minutes: 15
-        run: python3 tests/boa/wasm-compile/run.py target/debug/servoshell --multiprocess --sandbox
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          run='python3 tests/boa/wasm-compile/run.py target/debug/servoshell'
+          python3 etc/ci/smoke_runs.py target/debug/servoshell \
+            --beside one-process "$run" \
+            --beside content-processes "$run --multiprocess" \
+            --beside lockdown "$run --multiprocess --sandbox"
 
       # Issue #627 (milestone 5, D7): the directories of etc/ci/boa_wpt.py of the web platform tests, run
       # through WebDriver by the program that the build step made. tests/boa/wpt/failures/ lists what fails; the
@@ -1697,6 +1661,7 @@ jobs:
         run: |
           df -h / | tail -n 1
           du -sh target || true
+          python3 etc/ci/disk_report.py || true
           echo "Peak memory in use, MiB: $(sort -n "$RUNNER_TEMP/memory-used-mib.txt" | tail -n 1)"
 
       # Only a push to dev uploads a part's own store (issue #592). sccache has stopped by now
@@ -1708,6 +1673,7 @@ jobs:
         run: |
           tar -C "$SCCACHE_DIR" -cf "$RUNNER_TEMP/store.tar" .
           ls -l "$RUNNER_TEMP/store.tar"
+          df -h / | tail -n 1
 
       - name: Upload the part's own store
         if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.pack.outcome == 'success' }}

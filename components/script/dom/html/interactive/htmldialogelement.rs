@@ -973,6 +973,11 @@ impl VirtualMethods for HTMLDialogElement {
             return;
         }
 
+        // <https://html.spec.whatwg.org/multipage/#selector-open>: a dialog with the open
+        // attribute, however the attribute got there, matches :open.
+        let open = matches!(mutation, AttributeMutation::Set(..));
+        self.upcast::<Element>().set_open_state(cx.no_gc(), open);
+
         // Step 3. If value is null and oldValue is not null, then run the dialog cleanup steps
         // given element.
         if matches!(mutation, AttributeMutation::Removed) {

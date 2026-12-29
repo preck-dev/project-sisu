@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Copyright (c) Preck.Dev
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>A walk over the whole tree, in script</title>
+<body>
+<script>
+"use strict";
+// A tree of 1,365 elements, four children to each, five levels.
+(function grow(at, depth) {
+    for (let i = 0; i < 4 && depth < 5; i++) {
+        const child = document.createElement(depth % 2 ? "span" : "div");
+        child.className = "box level" + depth;
+        at.appendChild(child);
+        grow(child, depth + 1);
+    }
+})(document.body, 0);
+const all = Array.from(document.body.querySelectorAll("*"));
+const SELECTOR = "x-tab, x-tab-v1";
+// What a transpiler makes of [...list].
+function copy(list) {
+    if (Array.isArray(list)) {
+        const out = Array(list.length);
+        for (let i = 0; i < list.length; i++) out[i] = list[i];
+        return out;
+    }
+    return Array.from(list);
+}
+function deep(root, selector) {
+    if (!selector || !(root instanceof Element || root instanceof ShadowRoot)) return [];
+    const found = [];
+    const add = (from, wanted) => found.push.apply(found, copy(deep(from, wanted)));
+    const alternatives = selector.split(",");
+    if (alternatives.length > 1) {
+        for (const one of alternatives) add(root, one.trim());
+        return found;
+    }
+    const words = selector.split(" ");
+    let below = selector;
+    if (root instanceof Element) {
+        if (root.matches(selector)) found.push(root);
+        if (words.length > 1 && root.matches(words[0])) below = words.slice(1).join(" ");
+    }
+    for (const child of Array.from(root.children)) add(child, below);
+    if (root instanceof Element && root.shadowRoot) add(root.shadowRoot, below);
+    return found;
+}
+function measure(name, rounds, body) {
+    const before = performance.now();
+    let kept;
+    for (let r = 0; r < rounds; r++) kept = body();
+    console.log("part " + name + " " + (performance.now() - before).toFixed(0) + " ms");
+    return kept;
+}
+const empty = [], four = [1, 2, 3, 4];
+measure("whole walk", 10, () => deep(document.body, SELECTOR));
+measure("Array.from(children)", 20, () => { for (const e of all) Array.from(e.children); });
+measure("children, by index", 20, () => { for (const e of all) { const c = e.children; for (let i = 0; i < c.length; i++) c[i]; } });
+measure("Array.from(array of 4)", 100, () => { for (const e of all) Array.from(four); });
+measure("matches", 100, () => { for (const e of all) e.matches("x-tab"); });
+measure("instanceof Element", 100, () => { for (const e of all) { e instanceof Element; e instanceof ShadowRoot; } });
+measure("shadowRoot", 100, () => { for (const e of all) e.shadowRoot; });
+measure("split", 100, () => { for (const e of all) { "x-tab".split(","); "x-tab".split(" "); } });
+measure("push.apply(empty)", 100, () => { const out = []; for (const e of all) out.push.apply(out, empty); });
+measure("copy(empty)", 100, () => { for (const e of all) copy(empty); });
+</script>
+</body>

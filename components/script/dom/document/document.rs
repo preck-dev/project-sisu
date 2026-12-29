@@ -1806,12 +1806,8 @@ impl Document {
     pub(crate) fn title_changed(&self) {
         if self.browsing_context().is_some() {
             self.send_title_to_embedder();
-            let title = String::from(self.Title());
-            self.window
-                .send_to_constellation(ScriptToConstellationMessage::TitleChanged(
-                    self.window.pipeline_id(),
-                    title.clone(),
-                ));
+            #[cfg_attr(not(feature = "devtools"), expect(unused_variables))]
+            let title = self.send_title_to_constellation();
             #[cfg(feature = "devtools")]
             if let Some(chan) = self.window.as_global_scope().devtools_chan() {
                 let _ = chan.send(ScriptToDevtoolsControlMsg::TitleChanged(
@@ -1820,6 +1816,18 @@ impl Document {
                 ));
             }
         }
+    }
+
+    /// The constellation hears of each title and icon that is sent to the embedder, and has the
+    /// page shown say its own again if this one is not it (issue #2316).
+    fn send_title_to_constellation(&self) -> String {
+        let title = String::from(self.Title());
+        self.window
+            .send_to_constellation(ScriptToConstellationMessage::TitleChanged(
+                self.window.pipeline_id(),
+                title.clone(),
+            ));
+        title
     }
 
     /// Determine the title of the [`Document`] according to the specification at:
@@ -3427,15 +3435,48 @@ impl Document {
     }
 
     pub(crate) fn notify_constellation_that_load_finished(&self, aborted: bool) {
+        let initial_about_blank = self.is_initial_about_blank.get();
+        let iframe_told = !aborted && !initial_about_blank && self.queue_iframe_load_steps();
         self.window()
             .send_to_constellation(ScriptToConstellationMessage::LoadFinished {
                 aborted,
-                initial_about_blank: self.is_initial_about_blank.get(),
+                initial_about_blank,
+                iframe_told,
             });
 
         if !aborted {
             self.maybe_fetch_fallback_favicon();
         }
+    }
+
+    /// Step 4 of <https://html.spec.whatwg.org/multipage/#completely-finish-loading> for an
+    /// `<iframe>` whose document this script thread has too. The task is queued here and now:
+    /// the two pages reach each other without the constellation, so what they do after this
+    /// load must not run before the `load` event of the `<iframe>` (issue #2289). `false` if
+    /// there is no such element, or it does not wait for this page.
+    fn queue_iframe_load_steps(&self) -> bool {
+        let Some(window_proxy) = self.browsing_context() else {
+            return false;
+        };
+        let Some(iframe) = window_proxy
+            .frame_element()
+            .and_then(|element| element.downcast::<HTMLIFrameElement>())
+        else {
+            return false;
+        };
+        let pipeline_id = self.window.pipeline_id();
+        if !iframe.waits_for_load_of(pipeline_id) {
+            return false;
+        }
+        let trusted_iframe = Trusted::new(iframe);
+        iframe
+            .owner_global()
+            .task_manager()
+            .dom_manipulation_task_source()
+            .queue(task!(iframe_load_event_steps: move |cx| {
+                trusted_iframe.root().load_finished(cx, pipeline_id, false, false);
+            }));
+        true
     }
 
     pub(crate) fn set_current_parser(&self, script: Option<&ServoParser>, reason: SetParserReason) {
@@ -6287,6 +6328,9 @@ impl Document {
     pub(crate) fn set_favicon(&self, favicon: Image) {
         *self.favicon.borrow_mut() = Some(favicon);
         self.notify_embedder_favicon();
+        if self.window.is_top_level() && self.browsing_context().is_some() {
+            self.send_title_to_constellation();
+        }
     }
 
     pub(crate) fn favicon(&self) -> Option<Image> {

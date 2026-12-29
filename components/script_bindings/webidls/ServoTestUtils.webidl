@@ -86,6 +86,7 @@ interface LayoutResult {
     readonly attribute unsigned long rebuiltFragmentCount;
     readonly attribute unsigned long restyleFragmentCount;
     readonly attribute unsigned long onlyDescendantsChangedCount;
+    readonly attribute unsigned long styledElementCount;
 
 };
 

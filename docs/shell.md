@@ -122,7 +122,7 @@ You do not need to build anything to try the window, or to test servoshell with 
 
 **Download from a release (issue #234).** Every published release has, in its list of files, `shell-<version>-windows-x64.zip` and `shell-<version>-windows-x64.zip.sha256`, made from the release's tag and attached by `.github/workflows/release-build.yml` ([checks/releases.md](checks/releases.md#releases)). Unlike the test download, no sign-in is needed, and it does not expire. It is a release build of `preck-shell.exe` only (no `servoshell.exe`), with the DLLs, the `resources` folder, `LICENSE`, `SOURCE.txt`, the folder `licences` and a `README.txt`, and the same remarks as above apply: unsigned, unfinished, SmartScreen. To check the zip, compare `(Get-FileHash -Algorithm SHA256 shell-<version>-windows-x64.zip).Hash` with the digits in the `.sha256` file (on Linux, `sha256sum -c shell-<version>-windows-x64.zip.sha256`). If a release has no zip yet, the workflow is still running or it failed: see [the runs of the workflow](https://github.com/preck-dev/project-sisu/actions/workflows/release-build.yml).
 
-**A release is older than `dev`, and may be older than this page.** The newest, 0.7.0, was made from `dev` of 28 December 2026, and is built with SpiderMonkey, where a build of `dev` has Boa. What was merged into `dev` since then is in a test build of `dev` only.
+**A release is older than `dev`, and may be older than this page.** The newest, 0.8.0, was made from `dev` of 29 December 2026, and is built with SpiderMonkey, where a build of `dev` has Boa. What was merged into `dev` since then is in a test build of `dev` only.
 
 ## Using it
 
@@ -322,6 +322,8 @@ The automated checks run it, in the Linux job in a virtual display.
 
 ### How smooth it is (issue #1220)
 
+A change that is meant to make movement smoother is also judged by what the screen shows, with [`etc/screen-reading`](../etc/screen-reading/README.md): the program's own counts do not say how many pictures were new.
+
 On your own computer, from the folder of a download or build, run `.\preck-shell.exe --check-smooth` (on Linux `preck-shell --check-smooth`; an address after it scrolls that page instead) and leave the window in front for half a minute.
 It scrolls a page for ten seconds with the wheel's steps, opens and closes a tab and the menu twenty times each, prints a report and ends.
 Send the lines from `=== smoothness report` to `=== to here ===`: they hold the version, what draws (with the name of the graphics card, or of the system's stand-in for one), the number of processor cores, the sizes, the screen's rate and the figures, and no address and nothing about you.
@@ -450,10 +452,14 @@ Where the output goes:
 
 | System | Started from | The output goes to |
 | --- | --- | --- |
-| Windows (the published zip) | a double click or a shortcut | a console window that opens with the program and closes with it: the program is built as a console program. Nothing is kept. |
+| Windows (the published zip) | a double click or a shortcut | nowhere: the program is one for the desktop and there is no console window (see below). Nothing is kept. |
 | Windows | a terminal | that terminal |
 | Linux (no package is published) | a menu entry of the desktop | on a desktop that runs on systemd, usually the user's journal (`journalctl --user`), which keeps it after the program has ended; on others, often a file such as `~/.xsession-errors` |
 | Linux | a terminal | that terminal |
+
+**No console window on Windows (issue #2256).** A release build of `preck-shell.exe` is a program for Windows' desktop (`src/main.rs`), because a console window beside the browser can have the keyboard when it opens. The program joins the console it was started from, so `--help`, `--version`, the checks and other messages show there. A shell does not wait for such a program unless it is asked to: in `cmd` type `start /wait preck-shell.exe --check` (in a `.cmd` file the wait happens by itself), in PowerShell `.\preck-shell.exe --check | Out-Host`, and then `%errorlevel%` or `$LASTEXITCODE` is the exit code. A debug build, such as the download of the Windows check, is still a console program with a console window.
+
+**The keyboard at the start (Windows).** The window that the program starts with asks for the keyboard when it is shown, also when a script started the program: Windows gives a new window of a desktop program none while the window of another program is in use. The UI Automation checks, which start the program from a script, rely on this.
 
 ### Settings (issue #285)
 
@@ -783,7 +789,7 @@ What the window on `dev` has, checked on 26 December 2026. What the open issues 
 | **There: with a site** | Pointer movement, clicks and the wheel on the page. Keys and the text of an input method ([Typing into a page](#typing-into-a-page-issue-331)). The clipboard, as far as [Permission questions](#permission-questions-issue-322) says. Downloads. Questions for notifications and the location, and the notifications themselves. The content blocker, with a lists file of your own. |
 | **There: for testing** | A self-check and a screenshot (`--check`, `--screenshot`), and a report of the copy's cost (`--stats`). |
 | **Not there: input** | Tab inside the page (Tab is the window's key and always leaves the page), dragging a file or text onto the page, touch and gamepads on the page (the window's own controls take a finger; the page is given the mouse and the keys). |
-| **Not there: windows and parts** | Moving a tab to another window (built, and switched off in 0.7.0, issue #2275), a search of the open tabs, pinned tabs, pinned sites on the new tab page, and pages that ask for a new window (`target="_blank"`, `window.open`; they are ignored). Dialogs and controls of a page (`alert`, `confirm`, file pickers, colour pickers, the `<select>` drop-down, context menus, sign-in prompts). Printing (issue #555), the first-run screen at an ordinary start (issue #553: it is built, and shown only with `--first-run`), an updater, fullscreen. |
+| **Not there: windows and parts** | A search of the open tabs, pinned tabs, pinned sites on the new tab page, and pages that ask for a new window (`target="_blank"`, `window.open`; they are ignored). Dialogs and controls of a page (`alert`, `confirm`, file pickers, colour pickers, the `<select>` drop-down, context menus, sign-in prompts). Printing (issue #555), the first-run screen at an ordinary start (issue #553: it is built, and shown only with `--first-run`), an updater, fullscreen. |
 | **Not there: feedback** | The pointer's shape over links and text. A message for a page that failed to load is there only in part: see [When a site does not work](#when-a-site-does-not-work-issue-291) (most kinds of failure cannot be told apart yet, and there is no way past a certificate warning). |
 | **Search** | Words are searched for with Qwant when Enter is pressed. There is no other engine to choose yet, and no suggestions from Qwant. |
 | **Not there: looks** | The window has been looked at only at a scale factor of 1, and its title bar has not been tried by hand on Windows 11 ([the title bar](design/ux/title-bar.md), section 9). On Windows the window follows a contrast theme ([the palette](design/ux/palette.md)). |

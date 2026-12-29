@@ -279,6 +279,7 @@ impl App {
             number,
             focused: true,
             shown: false,
+            takes_keyboard: false,
             wants_window: None,
             tab_move: None,
             other_windows: Vec::new(),

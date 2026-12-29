@@ -11,7 +11,7 @@
 **What a draft runs.** For a draft pull request into `dev`:
 
 - `Style`, `Dependencies`, `Sign-off` and `Clippy`, whole;
-- on Linux the parts `build` (the build, the smoke tests and the window) and `unit`; the parts `engines`, `pages` and `boa` and the comparison of the two builds' pictures are left out;
+- on Linux the parts `build` (the build and the smoke tests) and `unit`; the parts `engines`, `pages` (which also runs the window's checks) and `boa` and the comparison of the two builds' pictures are left out;
 - on Windows the part `unit`, and only if the change concerns Windows. With it goes `window` for a change in `preck/shell` or `preck/uia-check`, and `build` for one in another crate under `preck/`, because the unit tests of our own crates are steps of those parts. If nothing concerns Windows, no Windows part runs.
 
 A change **concerns Windows** when a changed file is `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` of the root, `build-linux.yml` or `build-windows.yml`, a `.ps1` file, or has `windows` in its path; when it is Rust that chooses code by the system (`cfg(windows)`, `cfg(unix)`, `target_os = "windows"` or `"linux"`, `target_family`, `windows_sys`, `winapi`), before or after the change; or when its crate is built differently by system (its `Cargo.toml` has a `[target.…]` section for one, or its `build.rs` chooses code by the system). It is a guess from the text: what it misses is found when the pull request is marked ready.

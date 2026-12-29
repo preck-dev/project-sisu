@@ -121,9 +121,23 @@ pub fn broker_refusals_in(log: &str) -> Vec<String> {
         .collect()
 }
 
-/// What `RUST_LOG` is in the runs of the smoke test's pages: warnings, and who closes a web view
-/// (#1882). Without it servoshell logs errors only, and a page that fails says nothing about a
-/// content process that ended.
+/// The lines of [`trouble_in`] of the shells of this program that have ended and that nobody has
+/// taken yet (see [`take_trouble`]).
+static TROUBLE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// What [`trouble_in`] found in the logs of the shells that have ended since the last call, and
+/// forget it. A shell reads its log before it is asked to end, or when it is dropped. The smoke
+/// test asks after each check, and says it if the check failed (issue #1882).
+pub fn take_trouble() -> Vec<String> {
+    TROUBLE
+        .lock()
+        .map(|mut lines| std::mem::take(&mut *lines))
+        .unwrap_or_default()
+}
+
+/// What `RUST_LOG` is in the runs of the smoke test: warnings, and who closes a web view and how
+/// a process ended (#1882). Without it servoshell logs errors only, and a check that fails says
+/// nothing about a content process that ended.
 pub const PAGE_LOG: &str = "warn,preck::window=info";
 
 /// How many lines of [`trouble_in`] a report has at most: the last ones.
@@ -166,9 +180,12 @@ pub fn trouble_in(log: &str) -> Vec<String> {
                 }
                 stacks.remove(writer);
             }
-            [" WARN ", " ERROR ", " preck::window]", "panicked at"]
-                .iter()
-                .any(|sign| line.contains(sign))
+            // A window that keeps drawing repeats this one, and it would push out the rest.
+            !line.contains("] Cropping texture upload ") &&
+                // servoshell writes a panic as `message (thread x, at file:line)`.
+                [" WARN ", " ERROR ", " preck::window]", "panicked at", " (thread "]
+                    .iter()
+                    .any(|sign| line.contains(sign))
         })
         .map(str::to_owned)
         .collect();
@@ -261,6 +278,8 @@ pub struct Shell {
     multiprocess: bool,
     sandbox: bool,
     log_path: PathBuf,
+    /// Whether the lines for [`take_trouble`] have been read from the log.
+    trouble_kept: bool,
     _scratch: TempDir,
 }
 
@@ -369,6 +388,7 @@ impl Shell {
             multiprocess: options.multiprocess,
             sandbox: options.sandbox,
             log_path,
+            trouble_kept: false,
             _scratch: scratch,
         };
         shell.wait_until_ready(options.start_timeout)?;
@@ -454,9 +474,16 @@ impl Shell {
             .collect()
     }
 
-    /// The lines of the log so far that can say why a page was lost; see [`trouble_in`].
-    pub fn trouble(&self) -> Vec<String> {
-        trouble_in(&fs::read_to_string(&self.log_path).unwrap_or_default())
+    /// Puts the lines of the log that can say why a page was lost where [`take_trouble`] finds
+    /// them; see [`trouble_in`]. Only the first call does.
+    fn keep_trouble(&mut self) {
+        if std::mem::replace(&mut self.trouble_kept, true) {
+            return;
+        }
+        let lines = trouble_in(&fs::read_to_string(&self.log_path).unwrap_or_default());
+        if let Ok(mut trouble) = TROUBLE.lock() {
+            trouble.extend(lines);
+        }
     }
 
     /// What servoshell has written to its output so far (the last 4000 characters).
@@ -525,6 +552,9 @@ impl Shell {
 
     /// Stops servoshell: asks it to exit through WebDriver, and kills it if it does not.
     pub fn stop(mut self, client: &mut Client) {
+        // Before the engine is asked to end: what it says while it ends must not push out what
+        // happened before.
+        self.keep_trouble();
         let asked = client.shutdown_server().is_ok();
         if !asked || !self.wait_for_exit(Duration::from_secs(10)) {
             self.kill();
@@ -563,6 +593,7 @@ impl Shell {
 
 impl Drop for Shell {
     fn drop(&mut self) {
+        self.keep_trouble();
         self.kill();
         self.report_refusals();
     }
@@ -813,7 +844,24 @@ pub fn end_content_processes(pids: &[u32]) {
     }
 }
 
-/// Ends a process at once. Only called for content processes found by [`content_processes_of`].
+/// The engine whose first process is `engine`: that process and its content processes.
+#[cfg(target_os = "linux")]
+pub fn processes_of_engine(engine: u32) -> Vec<u32> {
+    let mut pids = vec![engine];
+    pids.extend(content_processes_of(engine).unwrap_or_default());
+    pids
+}
+
+/// Ends an engine that does not answer, at once: its content processes are looked up first, as in
+/// [`Shell::kill`]. The [`Shell`] that started it still collects it.
+#[cfg(target_os = "linux")]
+pub fn end_engine(engine: u32) {
+    for pid in processes_of_engine(engine) {
+        end_process(pid);
+    }
+}
+
+/// Ends a process at once. Only called for the processes of an engine that this program started.
 #[cfg(unix)]
 fn end_process(pid: u32) {
     // SAFETY: `kill` only sends a signal; it touches no memory of this program.
@@ -1278,7 +1326,9 @@ mod tests {
             "Caught signal 11",
         ];
         let others = "preck-broker: content process 1: released page Pipeline(1,1)\n\
-                      [2026-01-01T00:00:00Z INFO  servo_constellation] WARN\n";
+                      [2026-01-01T00:00:00Z INFO  servo_constellation] WARN\n\
+                      [2026-01-01T00:00:00Z WARN  webrender::device::gl] Cropping texture upload \
+                      Box2D((0, 0), (0, 1)) to None\n";
         assert_eq!(
             trouble_in(&format!("{others}{}\n{others}", kept.join("\n"))),
             kept
@@ -1290,6 +1340,32 @@ mod tests {
         let lines = trouble_in(&many);
         assert_eq!(lines.len(), TROUBLE_LINES);
         assert_eq!(lines[0], "x WARN 5");
+    }
+
+    #[test]
+    fn a_shell_that_is_dropped_keeps_what_its_log_says_of_trouble() {
+        let scratch = tempfile::tempdir().unwrap();
+        let log_path = scratch.path().join("servoshell.log");
+        fs::write(&log_path, "x WARN lost\nfine\n").unwrap();
+        drop(Shell {
+            child: None,
+            port: 0,
+            listen: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            multiprocess: false,
+            sandbox: false,
+            log_path,
+            trouble_kept: false,
+            _scratch: scratch,
+        });
+        assert_eq!(take_trouble(), ["x WARN lost"]);
+        assert!(take_trouble().is_empty());
+    }
+
+    #[test]
+    fn the_place_of_a_panic_is_kept() {
+        let line = "[content 7] called `Result::unwrap()` on an `Err` value: Disconnected \
+                    (thread Script#1, at components/script/lib.rs:1)";
+        assert_eq!(trouble_in(&format!("fine\n{line}\n")), [line]);
     }
 
     #[test]

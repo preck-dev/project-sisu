@@ -24,6 +24,8 @@
   var load = query.get("load");
   var fetched = 0;
   var failed = 0;
+  // Which request failed first, and how: the smoke test's report shows it (issue #1656).
+  var first = "";
   // When each fetch ended, in milliseconds from the start, for the report below (issue #1067).
   var started = performance.now();
   var ended = [];
@@ -37,14 +39,19 @@
       return;
     }
     document.getElementById("out").textContent =
-      "Gallery: " + fetched + " of " + total + " fetched, " + failed + " failed";
+      "Gallery: " + fetched + " of " + total + " fetched, " + failed + " failed" + first;
     // In a frame, the page that framed it shows the same (`broker/gallery-frames.html`).
     if (window.parent !== window && fetched + failed === total) {
       window.parent.postMessage(document.getElementById("out").textContent, "*");
     }
   }
   function arrived(index) { end(index); fetched++; show(); }
-  function lost(index, error) { end(index, error || "failed"); failed++; show(); }
+  function lost(index, error) {
+    end(index, error || "failed");
+    first = first || "; first failure: " + index + ", " + (error || "failed");
+    failed++;
+    show();
+  }
   for (let index = 0; index < total; index++) {
     if (load === "images") {
       var image = new Image();

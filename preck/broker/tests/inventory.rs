@@ -22,8 +22,6 @@
 //! - On Windows, the control pipe over which a child asks the first process for channels and hands
 //!   it handles: requests of the `ipc-channel` fork itself, not a type of this repository
 //!   (`docs/decisions/0004-windows-transport.md`).
-//! - `ToBackend`, on a connection to client storage: `NewClientStorageConnection`, which would give
-//!   one, is refused (2, 3).
 //! - `opaque_body`, the handle to the body of an opaque answer: it comes with a kept answer, and the
 //!   mark that asks for one is always cleared (F43, section 6.0a).
 
@@ -104,7 +102,7 @@ inventory! {
     Checked("13, 15") => [BroadcastStorageEvent, NavigatedToFragment, PushHistoryState, ReplaceHistoryState, SetDocumentOriginDetails],
     Checked("13, 16") => [SetFinalUrl],
     Checked("13, 61") => [FinishJavaScriptEvaluation],
-    Refused("2, 3") => [NewClientStorageConnection],
+    Checked("2, 13, 69") => [NewClientStorageConnection],
     Checked("13") => [RegisterInterest, UnregisterInterest, ChangeRunningAnimationsState, LoadFinished, AbortLoadUrl, Stopped, JointSessionHistoryLength, ActivateDocument, TopLevelHeadParsed, PostRedirectedToGet, ResendForm, DiscardDocument, DiscardLeftPage, LeftScrolledAt, FireBeforeUnloadInFrames, PipelineExited, ReportMemory, RespondToScreenshotReadinessRequest, TriggerGarbageCollection, AcquireWakeLock, ReleaseWakeLock, AddTupleToUpgradeInsecureNavigationsSet, SetDocumentTreeChildren],
     Checked("13, 33") => [CreateCanvasPaintThread],
     Partly("13", "F35") => [#[cfg(feature = "webgpu")] RequestAdapter, #[cfg(feature = "webgpu")] GetWebGPUChan],
@@ -204,6 +202,17 @@ inventory! {
     Refused("6") => [EndPrivateSession, NewConnection, Exit],
 }
 
+// On a connection to client storage.
+inventory! {
+    storage_connection: storage_traits::client_storage::connection::ToBackend;
+    Checked("69") => [Request, Close],
+}
+
+inventory! {
+    storage_manager: storage_traits::client_storage::connection::StorageManagerRequest;
+    Checked("2, 69") => [Persisted, Persist, Estimate],
+}
+
 inventory! {
     cache_storage: storage_traits::cache_storage::CacheStorageThreadMessage;
     Checked("2, 3") => [HasCache, DeleteCache],
@@ -225,7 +234,7 @@ inventory! {
     Refused("18") => [ChangeRunningAnimationsState, SetFrameTreeForWebView, SetThrottled, NewWebRenderFrameReady, CollectMemoryReport, ScreenshotReadinessReponse, GenerateFontKeys, AddSystemFont, DisplayListReceived, FontsOfEndedProcess],
     Checked("18, 44, 59") => [SendDisplayList],
     Checked("18, 44") => [SendInitialTransaction, ScrollNodeByDelta, ScrollNodeByKey, SmoothScrollNode, StopScrollGlide, ScrollViewportByKey, GenerateFrame],
-    Checked("18") => [PipelineExited, UpdateEpoch, GenerateImageKey, GenerateImageKeysForPipeline, UpdateImages, DelayNewFrameForCanvas, AddFont, AddFontInstance, RemoveFonts, Viewport],
+    Checked("18") => [PipelineExited, UpdateEpoch, UpdateProperties, GenerateImageKey, GenerateImageKeysForPipeline, UpdateImages, DelayNewFrameForCanvas, AddFont, AddFontInstance, RemoveFonts, Viewport],
 }
 
 // Fonts.
@@ -367,6 +376,8 @@ const INVENTORY: &[(&str, &[(&str, Stands)])] = &[
     ("indexed_db", indexed_db::ROWS),
     ("indexed_db_sync", indexed_db_sync::ROWS),
     ("client_storage", client_storage::ROWS),
+    ("storage_connection", storage_connection::ROWS),
+    ("storage_manager", storage_manager::ROWS),
     ("cache_storage", cache_storage::ROWS),
     ("cache_handle", cache_handle::ROWS),
     ("painting", painting::ROWS),

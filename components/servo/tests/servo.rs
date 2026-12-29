@@ -9,10 +9,7 @@
 //! of `assert!` for test assertions. `ensure!` will produce a `Result::Err` in
 //! place of panicking.
 
-#[expect(dead_code)]
-mod common;
-
-use common::ServoTest;
+use crate::common::ServoTest;
 
 #[test]
 fn test_simple_start_and_stop_servo() {

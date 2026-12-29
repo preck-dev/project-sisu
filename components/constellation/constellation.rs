@@ -2756,11 +2756,13 @@ where
             ScriptToConstellationMessage::LoadFinished {
                 aborted,
                 initial_about_blank,
+                iframe_told,
             } => self.handle_load_finished_message(
                 webview_id,
                 source_pipeline_id,
                 aborted,
                 initial_about_blank,
+                iframe_told,
             ),
             // Handle navigating to a fragment
             ScriptToConstellationMessage::NavigatedToFragment(
@@ -3073,10 +3075,8 @@ where
                     source_pipeline_id,
                     ScriptToConstellationMessage::GetWebGPUChan(response_sender),
                 ),
-            ScriptToConstellationMessage::TitleChanged(pipeline, title) => {
-                if let Some(pipeline) = self.pipelines.get_mut(&pipeline) {
-                    pipeline.title = title;
-                }
+            ScriptToConstellationMessage::TitleChanged(pipeline_id, title) => {
+                self.handle_title_changed(pipeline_id, title);
             },
             ScriptToConstellationMessage::IFrameSizes(iframe_sizes) => {
                 self.handle_iframe_size_msg(webview_id, iframe_sizes)
@@ -5048,6 +5048,11 @@ where
         let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {
             return;
         };
+        self.doubt_title_of_page(
+            pipeline.webview_id,
+            pipeline.browsing_context_id,
+            pipeline.id,
+        );
 
         self.fail_javascript_evaluations(pipeline_id);
         self.stop_waiting_for_pending_service_worker_state_update(&pipeline_id);
@@ -5093,6 +5098,88 @@ where
             pipeline.id,
             exit_source,
         ));
+    }
+
+    /// A page says that it has sent the embedder a title or an icon. One that was left, and is
+    /// kept in the history, may have been busy and not have heard of it yet (issue #2316). A
+    /// page on its way to the tab hears of it when it gets there, and says both again. What a
+    /// left page in another content process than the page shown sends is not passed on to the
+    /// embedder, so the page shown is not asked then, however often that page sets its title.
+    fn handle_title_changed(&mut self, pipeline_id: PipelineId, title: String) {
+        let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) else {
+            return;
+        };
+        pipeline.title = title;
+        let (webview_id, browsing_context_id) = (pipeline.webview_id, pipeline.browsing_context_id);
+        let own_process = pipeline
+            .event_loop
+            .is_in_own_process()
+            .then(|| pipeline.event_loop.id());
+        let unheard = own_process.is_some_and(|event_loop_id| {
+            self.browsing_contexts
+                .get(&BrowsingContextId::from(webview_id))
+                .and_then(|shown| self.pipelines.get(&shown.pipeline_id))
+                .is_some_and(|shown| shown.event_loop.id() != event_loop_id)
+        });
+        let pending = self.webviews.get(&webview_id).is_some_and(|webview| {
+            webview
+                .pending_changes
+                .iter()
+                .any(|change| change.new_pipeline_id == pipeline_id)
+        });
+        if !pending && !unheard {
+            self.doubt_title_of_page(webview_id, browsing_context_id, pipeline_id);
+        }
+    }
+
+    /// A title and an icon go from their document to the embedder directly, also from a page
+    /// that is not the one shown: the `about:blank` of a new tab, made after the address given
+    /// to the tab has loaded (issue #2308), or a page that was left (issue #2316). The embedder
+    /// keeps the last one, so the page shown is asked for its own.
+    fn doubt_title_of_page(
+        &mut self,
+        webview_id: WebViewId,
+        browsing_context_id: BrowsingContextId,
+        pipeline_id: PipelineId,
+    ) {
+        let top_level = BrowsingContextId::from(webview_id);
+        let shown = self.browsing_contexts.get(&top_level);
+        if browsing_context_id != top_level ||
+            shown.is_some_and(|shown| shown.pipeline_id == pipeline_id)
+        {
+            return;
+        }
+        if let Some(webview) = self.webviews.get_mut(&webview_id) {
+            webview.title_in_doubt = true;
+        }
+        self.ask_for_doubted_title(webview_id);
+    }
+
+    /// Has the page shown say its title and icon again, if the embedder may have another page's.
+    /// With a page still on its way to the tab this waits for it: its title may be out already.
+    fn ask_for_doubted_title(&mut self, webview_id: WebViewId) {
+        let top_level = BrowsingContextId::from(webview_id);
+        let Some(shown) = self.browsing_contexts.get(&top_level) else {
+            return;
+        };
+        let shown = shown.pipeline_id;
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
+        if !webview.title_in_doubt ||
+            webview
+                .pending_changes
+                .iter()
+                .any(|change| change.browsing_context_id == top_level)
+        {
+            return;
+        }
+        webview.title_in_doubt = false;
+        self.send_message_to_pipeline(
+            shown,
+            ScriptThreadMessage::GetTitle(shown),
+            "Title asked of a closed pipeline",
+        );
     }
 
     #[servo_tracing::instrument(skip_all)]
@@ -8267,6 +8354,7 @@ where
         pipeline_id: PipelineId,
         aborted: bool,
         initial_about_blank: bool,
+        iframe_told: bool,
     ) {
         debug!("Load finished in {pipeline_id:?} aborted={aborted}");
         if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
@@ -8306,7 +8394,7 @@ where
                 return;
             }
             self.finish_webview_navigation_if_idle(webview_id, aborted);
-        } else {
+        } else if !iframe_told {
             self.handle_subframe_load_finished(pipeline_id, aborted, initial_about_blank);
         }
     }
@@ -11066,6 +11154,7 @@ where
         }
 
         self.change_session_history(change);
+        self.ask_for_doubted_title(webview_id);
 
         // After the new address, which an embedder takes for the end of an earlier crash.
         if let Some((_, reason, backtrace)) =

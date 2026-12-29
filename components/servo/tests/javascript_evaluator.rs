@@ -3,8 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Javascript Evaluator API unit tests.
-mod common;
-
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 

@@ -6,8 +6,10 @@
 mod devtools;
 pub(crate) mod document_collection;
 pub(crate) mod document_loader;
+pub(crate) mod gathering;
 pub(crate) mod held_responses;
 mod last_handler_limit;
+pub(crate) mod picture_due;
 mod script_mutation_observers;
 #[expect(unsafe_code)]
 pub(crate) mod script_thread;

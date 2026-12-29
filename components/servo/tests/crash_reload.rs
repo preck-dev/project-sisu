@@ -7,8 +7,6 @@
 //! A reload of the page shown for a crash (issue #1030): the page that crashed comes back with
 //! its scripts and with the limits that it had, whether the embedder or the button asks.
 
-mod common;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};

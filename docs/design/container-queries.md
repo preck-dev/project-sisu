@@ -17,14 +17,14 @@ State: the inline size is built and the pref is on by default. Section 7 lists w
 The model is Firefox's (`nsPresContext`, the update of the container query styles): whole passes, not style from inside layout.
 
 1. Style, build boxes and lay out as now. A container that has no size yet answers "unknown": its queries do not match.
-2. Walk the flat tree from the root, outer before inner. For each size container, take the content box of its box. If it differs from the size stored on the element, store the new one, mark the element's whole subtree to be styled again, mark its ancestors as having dirty descendants, and do not go below it in this walk.
+2. Walk the flat tree from the root, outer before inner. For each size container, take the content box of its box. If it differs from the size stored on the element, store the new one and mark what it can change under the container (section 4). If anything was marked, mark its ancestors as having dirty descendants, and do not go below it in this walk.
 3. If something was marked, run another pass of style, boxes and layout, then walk again.
 
-Stylo is made for this. Our fork needed one change: `@container` and the `container` shorthand were parsed for Gecko only, and are now parsed here behind the same pref. `TElement::query_container_size` is the hook, its cascade already flags what depends on a size container, it does not share styles between containers, and it restyles a subtree itself when an element stops being a size container.
+Stylo is made for this. Our fork needed one change: `@container` and the `container` shorthand were parsed for Gecko only, and are now parsed here behind the same pref. `TElement::query_container_size` is the hook, its cascade already flags what uses container units (our fork also what a size query was asked about), it does not share styles between containers, and it restyles a subtree itself when an element stops being a size container.
 
 **What is kept:** the box and fragment trees, their caches, and the styles outside the marked subtrees; the usual restyle damage says what is built again. **The stored size** is one field in `StyleData` (in `layout_api`, so that `script` can read it). Only layout writes it, between two traversals.
 
-**How it ends:** an element gets a new size at most once for each reflow (a set of the elements done, as in Firefox). Nested containers take one pass for each level, so a reflow is also limited to 16 passes. At the limit it stops before the walk marks anything, tells script, and the next reflow goes on from there. If a later pass changes the size of a container that is already done, it keeps the styles of the first answer until the next layout.
+**How it ends:** a container gets a new size at most four times for each reflow. Once is not enough: a later sibling can change the size of a container that was done before it. Containers that size each other would go on for ever, so there is a limit; at it, the container keeps the styles of its last answer until the next layout. Nested containers take one pass for each level, so a reflow is also limited to 16 passes. At that limit it stops before the walk marks anything, tells script, and the next reflow goes on from there.
 
 **Why not at each container, in the middle of layout:** our layout runs over a box tree, in parallel, and caches by constraints. Styling a subtree from inside it would need the style system, the box builder and the caches to be entered again there. That is a rewrite of how the three meet, for a saving on nested containers only.
 
@@ -39,9 +39,20 @@ A container's size must not depend on its contents, or the passes could flip for
 
 ## 4. When a container changes its size
 
-Every layout ends with the walk, whatever caused it: a resized window, a changed style, new content, a script. So there is no invalidation of its own to keep up to date: the comparison with the stored size is the invalidation. The whole subtree is styled again, also where no query changes its answer. For a container near the root that is nearly the whole document, on each step of a window resize. Firefox does the same and notes it as something to refine; we measure before we refine.
+Every layout ends with the walk, whatever caused it: a resized window, a changed style, new content, a script. So there is no invalidation of its own to keep up to date: the comparison with the stored size is the invalidation.
 
-**The first style.** An element that a reflow styles for the first time may get its final style only in a later pass. When a container gets a new size, what under it was first styled in this reflow (or in the reflows that go on with it after the limit of passes) loses that style, and the next pass styles it as new. So no transition starts from a style that was never shown. Each element keeps the number of the reflow that first styled it.
+Not the whole subtree is styled again, only what the size can change:
+
+- **An element that a size query was asked about**, also when the answer was no, and also for a pseudo-element that the answer keeps away. Our Stylo fork notes it in the style (`DEPENDS_ON_CONTAINER_SIZE_QUERY`). The element is matched and cascaded again by itself. Which limit of a query was crossed is not looked at: where no answer changed, the new style is the old one and nothing below follows.
+- **An element with container units** (`cqw` and the others).
+- **An element with animations that was first styled in this reflow**: its keyframes may have been computed before the container had its size, so the animation starts anew. A running animation keeps the values of its keyframes, also where they are in container units.
+- **An element first styled in this reflow that can have a `::marker` or a `::backdrop` box**: a list item (also as `::before` or `::after`), or an element in the top layer. The styles of these boxes are computed when the box is built and leave no flag on the element, so the first pass would stay. A later new size does not rebuild these boxes.
+
+**`font-size` and `font`** take the container units only with the pref on (issue #2292). The container is the nearest one above the element, never the element itself. Such an element is marked by the rule for container units above, and what inherits from it, or counts in `em` or `lh` of it, follows as after any change of a font size. Until `container-type: size` is built (section 9, step 3), a font size that needs an axis of such a container is inherited: layout has no size for it, and one from further out or from the window could be many times too large. Other properties do take that one.
+
+What inherits from these follows in the style traversal, as after any change. A container under which nothing is marked passes the walk on at once to the containers inside it.
+
+**The first style.** An element that a reflow styles for the first time may get its final style only in a later pass. When a container gets a new size, each element that is marked, and each one under a marked one, loses that style if it got it in this reflow (or in the reflows that go on with it after the limit of passes), and the next pass styles it as new. So no transition starts from a style that was never shown. Each element keeps the number of the reflow that first styled it.
 
 **Time of nesting** (release build on a GitHub Linux runner, headless, 28 December 2026). A page of nested `inline-size` containers, one paragraph in each, timed by forcing layout from script. The first time is measured until the innermost query has its
 answer. After the body got narrower only the first reflow is timed (the innermost answer does not
@@ -66,9 +77,8 @@ With the pref off `container-type` is not parsed: nothing runs. With the pref on
 ## 7. Open points
 
 1. **Loads from the first pass.** A resource that only the first style of an element names can be asked for. Transitions do not start from that style (section 4).
-2. **A later sibling.** A container whose size changes because of a sibling that was done after it keeps the styles of the first answer until the next layout.
-3. **Vertical writing modes** are stored by the container's writing mode but not tested.
-4. **A changed `container-name`** alone, with the size unchanged, does not style the descendants again: a script that takes a name away leaves the answers of the name until something else restyles them (one subtest of `query-container-name-dynamic.html`).
+2. **Vertical writing modes** are stored by the container's writing mode but not tested.
+3. **A changed `container-name`** alone, with the size unchanged, does not style the descendants again: a script that takes a name away leaves the answers of the name until something else restyles them (one subtest of `query-container-name-dynamic.html`).
 
 ## 8. Upstream (read only)
 
@@ -78,4 +88,4 @@ Servo has an open request to implement size queries and an open, unmerged pull r
 
 1. Pull request: `inline-size`, the passes, the flag, tests, behind the pref.
 2. The pref on: an independent formatting context, tables, transitions, the web platform tests of `css/css-conditional/container-queries`.
-3. `container-type: size`.
+3. `container-type: size`. With it goes the rule in Stylo that a `font-size` under such a container of unknown size is inherited (section 4).

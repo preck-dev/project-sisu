@@ -58,16 +58,24 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `next_day.py` | How much of the time comes before the first script whose text changed between the two recordings, from the two frozen lists and `visits.tsv` |
 | `pixels.js` | Four loops over the pixels of a picture, printed like the six kernels of `../../design/boa-swap/probe/bench/kernels.js` and apart from their total |
 | `sites-1991.js` | The causes on four sites that are much later on Boa (issue 1991): a style sheet compiled at run time, two `switch` statements, many short-lived objects and a search in a growing list (script `consent`) |
+| `walk.html` | A walk over the whole tree in script, then its parts one by one (issue 2257, [below](#a-handler-of-several-seconds-issue-2257)) |
 | `replay/` | A visit recorded once and repeated without a network, with the processor's counters: instructions within 0.2 % at position 57 ([its README](replay/README.md)) |
-| `pages/` | Where the script threads' time goes on a real page in the browser (Linux, x86-64, needs root for the kernel's perf events). `pages.py` loads sites and uses them for a minute, `sampler.py` takes the samples, `report.py` adds them up by kind of work and by function |
+| `pages/` | Where the script threads' time goes on a real page in the browser (Linux, x86-64, needs root for the kernel's perf events). `pages.py` loads sites and uses them for a minute, `sampler.py` takes the samples, `report.py` adds them up by kind of work and by function. `until_usable.py` visits sites with both engines only until they can be used, and `causes.py` splits that time by cause, with the waiting |
 | `pages-20261226.tsv` | What they gave on 26 December 2026: milliseconds of processor time by engine, site, phase and kind of work, one visit each. On SpiderMonkey the kind `bindings` holds the whole engine |
 | `collector-visits.tsv` | The collector that looks at new objects first (issue 1942), one row for each visit to a real page: seconds of processor time of the script threads and of the collector in it (from samples), full and young collections, the longest of them on the clock, what the young ones looked at and what survived, and the peak memory of the largest content process. `pages`, `memory` and `pauses` are the three runs of the design document; an empty field was not measured in that run |
 | `collector-scripts.tsv` | The same collector on 14 scripts that make garbage of different kinds, 11 rounds in turns: seconds of processor time, peak memory in MiB, full and young collections, seconds in them, the longest in milliseconds, MiB that the young ones looked at and MiB that survived. `before again` is the same program as `before` |
 | `collector-scripts-plain.tsv` | The same 14 scripts and commits on 27 December 2026, with the engine in a small program built without the feature `trace`, as in the browser: seconds of processor time and peak memory in MiB. `with 162` has `gc-unwind-and-revival` too |
+| `until-usable-20261228.tsv` | What `until_usable.py` and `causes.py` gave on 28 December 2026 for the 17 sites that were over 3 seconds later on Boa (issue 2237): seconds by position, engine and round. `nojit` is SpiderMonkey with `js_disable_jit`. Read in [late-sites.md](../../design/boa-swap/late-sites.md) |
+| `collector-limits.tsv` | Replays with the limits that start a full collection as they are (1) and four times as high (4), on the same day: script time, instructions, full collections, their seconds and the longest |
+| `late-modules-visits.tsv` | The same measurement at five sites on the evening of that day, with the fork before and after the functions of modules wait (issue 2249): seconds by position, build and round. At position 26 all visits, and at 78 the first with `before`, ended on a page with hardly any script |
+| `collector-waits.tsv` | Replays with the rule that lets the next full collection wait (issue 2250), 28 and 29 December 2026, in three series: processor time and instructions of the page's thread, full and young collections and their milliseconds (full ones with their slices), the longest stop, and the peak memory. Builds: `before`, `topic` (the rule, and strings that count until they are freed), `strings only`, `1.5` (the topic with 1.5 times instead of twice) and `unheld first`. Read in [collector-waits.md](../../design/boa-swap/collector-waits.md) |
+| `late-prototype.tsv` | Replays with a function's `prototype` object made when it is first asked for (issue 2284), 29 December 2026, three rounds: processor time (`s`) and instructions of the page's thread, young collections and their milliseconds, the milliseconds of all collections, the longest stop, the peak memory and the load of the machine. `before again` is the same program as `before`. Read in [late-prototype.md](../../design/boa-swap/late-prototype.md) |
+| `added-properties-late-sites.tsv` | Replays with the cache for added properties and with the one for members further up the prototypes, each against the fork without it (issue 2298), 29 December 2026: processor time (`s`) and instructions of the script threads, and the load of the machine. Read in [boa-speed.md](../../design/boa-speed.md) |
 | `obfuscated.py` | Writes three small functions the way an obfuscator leaves them, and the same with plain numbers (issue 2019): `python3 obfuscated.py > bench.js`, then `boa -O bench.js`. Without `-O` Boa's command line leaves the optimiser off, which the browser has on |
 | `human-check-bench.tsv` | Its times on 27 December 2026, five rounds in turn, in milliseconds: `before`, `fold` (with `fold-parentheses`), `sm` (SpiderMonkey's shell) and `sm-interpreter` (the shell without its compilers). Boa was the engine in a small program without the feature `trace`, not the command line, which leaves out the short loop that the browser runs |
 | `human-check-visits.tsv` | Visits to positions 38, 57, 64 and 82 on 27 December 2026, five with each build in turn: `before`, `both` (`fold-parentheses` and `switch-table`) and `sm` (SpiderMonkey). Seconds from the start of the load to the first picture and to the first one after which no picture stalled, seconds until the consent dialogue was answered, the longest of the questions asked after the picture and how many of them failed. `-`: not within the visit |
 | `human-check-visits-2.tsv` | More visits to positions 38, 57 and 64 on that day (issue 2079). Runs: `quiet` on the machine of `human-check-visits.tsv` with little else on it; `shared-0` to `shared-2` on another, shared one. Builds: `dev-0650` is `dev` at `6903570f2`, `dev-0820` at `ced7bf9d4`; `known` has the fork's `known-constants` on top of the first, `text` a change to how the browser reads texts on top of the second, `both` that with `known-constants` and `straight-into-variables`. Seconds to the first picture and to the first one after which none stalled, and seconds of processor time of the content process that ran the first check (for `sm` of the busiest one). `-`: not within the visit, or not measured |
+| `opcodes-2297.md` | The opcodes at positions 14, 100, 26, 36 and 89 (issue 2297): how often each runs, its instructions, the pairs that follow each other, and replays before and after [operators that hold a written whole number](opcodes-2297.md#what-the-built-change-does) |
 
 A site is named by its position in [`compatibility-target-sites.csv`](../compatibility-target-sites.csv).
 
@@ -115,3 +123,50 @@ Instructions are counted with Callgrind (`VALGRIND` names the program). That tak
 - `bench.py` fails, and prints `CHANGED`, if a step that counts ends in another way than when the list was frozen. A program that stops early looks fast.
 - Compare builds that ran in turns, in one command. The same build can differ by 7% from one run to the next, and by more from one hour to the next.
 - Compare processor time. The clock also counts what other programs did.
+
+## A handler of several seconds (issue 2257)
+
+At position 28 one task stood out: the page's `DOMContentLoaded` handler, 9 s on Boa and 2.1 s on SpiderMonkey with its compilers in the visits of issue 2255. It is a script of the page that walks the whole tree, shadow roots included, in a `querySelectorAll` of its own, once for each kind of component. No layout is asked for.
+
+**Where the time goes**, from samples of one replay (`replay/`) on 28 December 2026, as shares of 8 s within the task, callees included:
+
+| What | Share |
+| --- | --- |
+| `Array.from(element.children)` | 24 % |
+| `element.matches` | 11 % |
+| Young collections | 10 % |
+| `String.prototype.split` | 9 % |
+| `instanceof` | 7 % |
+| `Array(n)` | 7 % |
+
+By function, own time: the machine's loop (`Context::run`) 8 %, the lookup of a property in a shape's table 6 %, `native_function_call` 3 %. Within `Array.from`, 54 % of the samples (13 % of the task) are reads of `length` and of the items from the `HTMLCollection`, each through the general `get` of an object of the DOM.
+
+**The small script** is [`walk.html`](walk.html): such a walk over a tree of 1,365 elements, then its parts one by one.
+
+```sh
+python3 replay/counted_visit.py live - "file://$PWD/walk.html" walk.json .../servoshell
+grep "part " walk.json.log
+```
+
+Milliseconds. Before and after are the median of five runs in turns of `dev` with the pin at `263aa912` (before) and with the fork's topic `array-of-length` on it (after). SpiderMonkey is the median of three runs with its compilers and of three, made later, without them (`--pref=js_disable_jit=true`, load about 5). All on 28 December 2026:
+
+| Part | Boa before | Boa after | SpiderMonkey with compilers | SpiderMonkey without compilers |
+| --- | --- | --- | --- | --- |
+| whole walk | 169 | 151 | 27 | 193 |
+| `Array.from(children)` | 41 | 40 | 8 | 98 |
+| `children`, by index | 29 | 28 | 6 | 37 |
+| `Array.from` of an array of 4 | 112 | 114 | 7 | 688 |
+| `matches` | 66 | 63 | 19 | 127 |
+| `instanceof` | 56 | 54 | 24 | 132 |
+| `shadowRoot` | 39 | 38 | 2 | 120 |
+| `split` | 76 | 76 | 6 | 174 |
+| `push.apply` of an empty array | 33 | 34 | 4 | 122 |
+| copy of an empty array with `Array(n)` | 111 | 64 | 2 | 140 |
+
+**What the topic does:** `Array(n)` made an empty array, looked up `Array.prototype` and then wrote `length`; now the array is made with its length.
+
+**The task before and after**, seven replays each in turns, from the first to the last sample of the task, on a machine with other work (load 4 to 9 on 16 cores): median 7.45 s before (7.05 to 9.86) and 7.35 s after (6.84 to 8.13). The clock does not tell them apart. The share of the `Array` constructor in the task did fall, from 7.9 % to 1.8 % (medians of the seven). The instructions of the busiest script thread over the whole visit fell from 135.5 to 129.7 thousand million (4 %).
+
+**Without compilers:** the same task, replayed twice with SpiderMonkey and `js_disable_jit`, under the same load, took 6.52 and 7.14 s, against 7.35 s on Boa with the topic. So nothing in the task is unusually expensive on Boa: it is about as fast here as SpiderMonkey without its compilers, and the far shorter 2.1 s come from the compilers.
+
+**Still open:** reading `length` and the items of a list of the DOM without the general `get`. It can gain at most the 13 % of the task named above.

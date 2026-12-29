@@ -32,6 +32,8 @@ engine-makes-no-machine-code = []
 base64 = { workspace = true }
 image = { workspace = true }
 serde_json = { workspace = true }
+# A port on which nothing answers is bound and never listens (issue #2295).
+socket2 = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]

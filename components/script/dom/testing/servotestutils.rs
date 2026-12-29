@@ -58,6 +58,9 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         if phases_run.contains(ReflowPhasesRun::BuiltStackingContextTree) {
             phases.push(DOMString::from_static("BuiltStackingContextTree"))
         }
+        if phases_run.contains(ReflowPhasesRun::UpdatedProperties) {
+            phases.push(DOMString::from_static("UpdatedProperties"))
+        }
         if phases_run.contains(ReflowPhasesRun::BuiltDisplayList) {
             phases.push(DOMString::from_static("BuiltDisplayList"))
         }
@@ -67,6 +70,9 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         if phases_run.contains(ReflowPhasesRun::UpdatedImageData) {
             phases.push(DOMString::from_static("UpdatedImageData"))
         }
+        if phases_run.contains(ReflowPhasesRun::UpdatedAccessibilityTree) {
+            phases.push(DOMString::from_static("UpdatedAccessibilityTree"))
+        }
 
         LayoutResult::new(
             cx,
@@ -75,6 +81,7 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
             statistics.rebuilt_fragment_count,
             statistics.restyle_fragment_count,
             statistics.only_descendants_changed_count,
+            statistics.styled_element_count,
         )
     }
 
