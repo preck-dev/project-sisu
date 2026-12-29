@@ -27,6 +27,7 @@ use accesskit::{NodeId, Role, TreeId, TreeUpdate};
 use accesskit_consumer::{FilterResult, NodeRef, Tree, TreeChangeHandler, common_filter};
 
 use crate::access::PAGE;
+use crate::tree_gate::Gate;
 
 /// The characters of the password on the test page. Compared without regard to case.
 pub const PASSWORD: &str = "secret";
@@ -75,19 +76,26 @@ impl TreeChangeHandler for NoChanges {
 /// AccessKit's reader of trees, fed what the window hands to the system's adapter.
 pub struct Reader {
     tree: Tree,
+    gate: Gate,
 }
 
 impl Reader {
     /// Starts with the window's own tree, as the adapter does.
     pub fn new(window: TreeUpdate) -> Reader {
+        let mut gate = Gate::default();
+        gate.admit(&window);
         Reader {
             tree: Tree::new(window, true),
+            gate,
         }
     }
 
-    /// Takes one more tree, the window's again or one of the page's.
+    /// Takes one more tree, the window's again or one of the page's. One that does not fit is
+    /// left out, as the window does before its adapter.
     pub fn apply(&mut self, update: TreeUpdate) {
-        self.tree.update_and_process_changes(update, &mut NoChanges);
+        if self.gate.admit(&update) {
+            self.tree.update_and_process_changes(update, &mut NoChanges);
+        }
     }
 
     /// What there is of the page now.
