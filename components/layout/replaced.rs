@@ -175,6 +175,8 @@ pub(crate) struct SVGHtmlContent {
     pub html: std::sync::Arc<SVGHtml>,
     /// The picture above each of the boxes of `html`.
     pub pictures_above: Vec<Option<VectorImage>>,
+    /// The one before each of these, to show while it is not ready.
+    pub previous_pictures_above: Vec<Option<VectorImage>>,
     /// The content of each of the boxes of `html`. They are made after the replaced contents, and
     /// one is `None` if its element is gone.
     pub boxes: Vec<Option<ArcRefCell<IndependentFormattingContext>>>,
@@ -385,9 +387,20 @@ impl ReplacedContents {
                         .map(to_vector_image)
                 })
                 .collect();
+            let previous_pictures_above = html
+                .boxes
+                .iter()
+                .map(|html_box| {
+                    context
+                        .image_resolver
+                        .get_loaded_image_for_url(html_box.previous_picture_above.clone()?)
+                        .map(to_vector_image)
+                })
+                .collect();
             Box::new(SVGHtmlContent {
                 html,
                 pictures_above,
+                previous_pictures_above,
                 boxes: Vec::new(),
             })
         });
@@ -785,14 +798,18 @@ impl ReplacedContents {
                 let [a, b, c, d, e, f] = content.html.root_transform;
                 let to_content_box = to_content_box.then(&Transform2D::new(a, b, c, d, e, f));
                 for (index, html_box) in content.html.boxes.iter().enumerate() {
-                    if let Some(context) = content.boxes.get(index).and_then(Option::as_ref) {
-                        let [a, b, c, d, e, f] = html_box.transform;
-                        let transform = Transform2D::translation(
-                            html_box.x.resolve(viewport.0),
-                            html_box.y.resolve(viewport.1),
-                        )
-                        .then(&Transform2D::new(a, b, c, d, e, f))
-                        .then(&to_content_box);
+                    let [a, b, c, d, e, f] = html_box.transform;
+                    let transform = Transform2D::translation(
+                        html_box.x.resolve(viewport.0),
+                        html_box.y.resolve(viewport.1),
+                    )
+                    .then(&Transform2D::new(a, b, c, d, e, f))
+                    .then(&to_content_box);
+                    // Large numbers and small ones can multiply to more than a number can hold.
+                    let is_finite = transform.to_array().iter().all(|value| value.is_finite());
+                    if let Some(context) = content.boxes.get(index).and_then(Option::as_ref) &&
+                        is_finite
+                    {
                         let box_size = PhysicalSize::new(
                             Au::from_f32_px(html_box.width.resolve(viewport.0)),
                             Au::from_f32_px(html_box.height.resolve(viewport.1)),
@@ -807,11 +824,15 @@ impl ReplacedContents {
                             logical_rect(PhysicalRect::new(PhysicalPoint::origin(), box_size)),
                         ));
                     }
-                    if let Some(image) = content.pictures_above.get(index).and_then(Option::as_ref)
-                    {
+                    let previous = content
+                        .previous_pictures_above
+                        .get(index)
+                        .and_then(Option::as_ref);
+                    let current = content.pictures_above.get(index).and_then(Option::as_ref);
+                    if let Some(image) = current.or(previous) {
                         let base =
                             BaseFragment::new(self.base_fragment_info, PhysicalSize::default());
-                        fragments.extend(picture(image, None, base));
+                        fragments.extend(picture(image, previous, base));
                     }
                 }
                 fragments

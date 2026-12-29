@@ -230,7 +230,7 @@ pub struct SVGElementData<'dom> {
 
 /// The content of the `<foreignObject>` elements of an inline SVG that layout can show. The picture
 /// of the SVG ([`SVGElementData::source`]) has only what is painted below the first of them.
-#[derive(Debug, MallocSizeOf, PartialEq)]
+#[derive(Clone, Debug, MallocSizeOf, PartialEq)]
 pub struct SVGHtml {
     /// In the order in which they are painted.
     pub boxes: Vec<SVGHtmlBox>,
@@ -242,7 +242,7 @@ pub struct SVGHtml {
 }
 
 /// One `<foreignObject>`.
-#[derive(Debug, MallocSizeOf, PartialEq)]
+#[derive(Clone, Debug, MallocSizeOf, PartialEq)]
 pub struct SVGHtmlBox {
     pub node: OpaqueNode,
     /// The product of the `transform` attributes of the element and its ancestors, as the `a` to
@@ -254,6 +254,8 @@ pub struct SVGHtmlBox {
     pub height: SVGLength,
     /// The picture of what is painted above this box and below the next one, if there is anything.
     pub picture_above: Option<ServoUrl>,
+    /// The one before it, which is shown until it can be.
+    pub previous_picture_above: Option<ServoUrl>,
 }
 
 /// A length in the user units of an SVG.

@@ -63,18 +63,25 @@ impl HtmlPlan {
         let element = svg.upcast::<Element>();
         let root_transform = match attribute(element, "transform") {
             None => Some(IDENTITY),
-            Some(value) => parse_transform(&value),
+            Some(value) => parse_transform(&value).filter(|transform| is_finite(transform)),
         };
+        let view_box = view_box(element);
+        // A size can be too small or a number too large for the precision that layout uses.
+        let is_view_box_usable = view_box.as_ref().is_none_or(|view_box| {
+            is_finite(&[view_box.x, view_box.y, view_box.width, view_box.height]) &&
+                view_box.width > 0. &&
+                view_box.height > 0.
+        });
         let mut plan = Self {
             indices: Vec::new(),
             html: SVGHtml {
                 boxes: Vec::new(),
-                view_box: view_box(element),
+                view_box,
                 root_transform: root_transform.unwrap_or(IDENTITY),
             },
         };
         // The picture has these, and the HTML would not.
-        if has_group_attribute(element) || root_transform.is_none() {
+        if has_group_attribute(element) || root_transform.is_none() || !is_view_box_usable {
             return plan;
         }
         // The content of a group that a `<use>` shows again cannot be cut apart.
@@ -168,6 +175,10 @@ fn html_box(root: &Node, node: &Node, used: &FxHashSet<Atom>) -> Option<SVGHtmlB
             transform = multiply(transform, parse_transform(&value)?);
         }
     }
+    // With NaN a plan would never be equal to itself, and each reflow would make a new one.
+    if !is_finite(&transform) {
+        return None;
+    }
 
     let style = element.style_without_reflow()?;
     if style.get_box().position != Position::Static ||
@@ -195,7 +206,12 @@ fn html_box(root: &Node, node: &Node, used: &FxHashSet<Atom>) -> Option<SVGHtmlB
         width: size("width")?,
         height: size("height")?,
         picture_above: None,
+        previous_picture_above: None,
     })
+}
+
+fn is_finite(values: &[f32]) -> bool {
+    values.iter().all(|value| value.is_finite())
 }
 
 fn parse_transform(value: &str) -> Option<[f32; 6]> {

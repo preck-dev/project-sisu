@@ -276,30 +276,63 @@ impl SVGSVGElement {
         if let Some(previous) = previous {
             self.evict_picture(&previous);
         }
+        self.evict_previous_pictures_above();
         false
     }
 
     /// Take on new content for layout, and let go of the pictures that are not needed any more.
     /// Returns whether it differs from the old one.
-    fn set_html(&self, html: Option<SVGHtml>) -> bool {
+    fn set_html(&self, mut html: Option<SVGHtml>) -> bool {
+        // As with the first picture, the one before stays until the new one can be shown.
+        if let (Some(new), Some(old)) = (&mut html, self.html.borrow().as_deref()) {
+            for new_box in &mut new.boxes {
+                let Some(old_box) = old.boxes.iter().find(|old| old.node == new_box.node) else {
+                    continue;
+                };
+                new_box.previous_picture_above = match &new_box.picture_above {
+                    // There is nothing to draw any more.
+                    None => None,
+                    url if *url == old_box.picture_above => old_box.previous_picture_above.clone(),
+                    Some(_) => old_box.picture_above.clone(),
+                };
+            }
+        }
         if self.html.borrow().as_deref() == html.as_ref() {
             return false;
         }
         let old = std::mem::replace(&mut *self.html.borrow_mut(), html.map(Arc::new));
-        for url in old.iter().flat_map(|old| old.boxes.iter()) {
-            let Some(url) = &url.picture_above else {
-                continue;
-            };
-            let is_kept = self.html.borrow().as_ref().is_some_and(|html| {
-                html.boxes
-                    .iter()
-                    .any(|new| new.picture_above.as_ref() == Some(url))
-            });
-            if !is_kept {
+        for html_box in old.iter().flat_map(|old| old.boxes.iter()) {
+            let pictures = [&html_box.picture_above, &html_box.previous_picture_above];
+            for url in pictures.into_iter().flatten() {
                 self.evict_picture(url);
             }
         }
         true
+    }
+
+    /// Let go of the pictures that were shown above the `<foreignObject>` elements while the
+    /// current ones were not ready.
+    fn evict_previous_pictures_above(&self) {
+        let Some(html) = self.html.borrow().clone() else {
+            return;
+        };
+        if html
+            .boxes
+            .iter()
+            .all(|html_box| html_box.previous_picture_above.is_none())
+        {
+            return;
+        }
+        let mut html = (*html).clone();
+        let previous: Vec<_> = html
+            .boxes
+            .iter_mut()
+            .filter_map(|html_box| html_box.previous_picture_above.take())
+            .collect();
+        *self.html.borrow_mut() = Some(Arc::new(html));
+        for url in previous {
+            self.evict_picture(&url);
+        }
     }
 
     /// The pictures of the SVG and what layout shows between them. Without a `<foreignObject>`
@@ -573,12 +606,20 @@ impl SVGSVGElement {
         is_elsewhere.then_some(referenced_element)
     }
 
-    /// Let go of a picture of this element. It stays in the caches while another `<svg>` with the
-    /// same source shows it.
+    /// Let go of a picture of this element, unless one of its parts still shows it. It stays in
+    /// the caches while another `<svg>` with the same source shows it.
     fn evict_picture(&self, url: &ServoUrl) {
-        if let Some(Ok(current)) = &*self.cached_serialized_data_url.borrow() &&
-            current == url
-        {
+        let is_first_part = matches!(
+            &*self.cached_serialized_data_url.borrow(),
+            Some(Ok(current)) if current == url
+        ) || self.previous_serialized_data_url.borrow().as_ref() == Some(url);
+        let is_part_above = self.html.borrow().as_ref().is_some_and(|html| {
+            html.boxes.iter().any(|html_box| {
+                html_box.picture_above.as_ref() == Some(url) ||
+                    html_box.previous_picture_above.as_ref() == Some(url)
+            })
+        });
+        if is_first_part || is_part_above {
             return;
         }
         let owner_window = self.owner_window();
