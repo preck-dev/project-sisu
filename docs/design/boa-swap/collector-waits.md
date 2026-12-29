@@ -69,7 +69,7 @@ What is new, by kind, from one run each:
 | Arrays | 18 % | 44 % | 5 % | 25 % |
 | Ordinary functions | 17 % | 22 % | 37 % | 13 % |
 
-- **A function and its `prototype` object hold each other,** so only marking frees them. Making that object when it is first asked for would save at most about a fifth of the young collections at 28 and 100, 0.2 to 0.35 s each. That is an estimate; nothing was tried.
+- **A function and its `prototype` object hold each other,** so only marking frees them. Making that object when it is first asked for would save at most about a fifth of the young collections at 28 and 100, 0.2 to 0.35 s each. That was an estimate; it has been built since, see [late-prototype.md](late-prototype.md).
 - **Tried and left out: dropping first what no handle holds.** At 28 more than half of the dead are such values. For each MiB of new memory it saved 3 % of the time there (5 rounds). In 3 rounds it saved 2 % at 100, 10 at 26 and 19 at 14, and at 78 it took 88 % longer. The cause of that was not looked for. That is too uncertain for new `unsafe`.
 
 ## What was checked
