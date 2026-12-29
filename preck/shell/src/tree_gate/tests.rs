@@ -4,12 +4,23 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use accesskit::{Node, Role, TreeInfo, Uuid};
 use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
 
 use super::*;
+
+mod compared;
+mod whole;
+
+/// What a gate holds, in a form that two can be compared in: each tree's root, focus and nodes,
+/// and which tree holds which.
+type Picture = (
+    BTreeMap<Uuid, (NodeId, NodeId, BTreeMap<u64, (Vec<NodeId>, Option<TreeId>)>)>,
+    BTreeMap<Uuid, Uuid>,
+);
 
 /// The tree of a web view, and the tree of its document, which hangs from it.
 const VIEW: TreeId = TreeId(Uuid::from_bytes([1; 16]));
