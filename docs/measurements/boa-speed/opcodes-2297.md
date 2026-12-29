@@ -16,15 +16,15 @@ Counted in replays of recorded visits, with a patch that only counts (not commit
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | all, millions | 1,376 | 306 | 684 | 407 | 4,639 | |
 | left the loop | 22.2 | 26.6 | 18.1 | 20.3 | 4.1 | |
-| `PushTemporary` | 7.0 | 10.5 | 19.4 | 10.6 | 1.1 | not measured |
-| `PushFromRegister` | 7.0 | 8.4 | 9.8 | 9.6 | 1.6 | not measured |
+| `PushTemporary` | 7.0 | 10.5 | 19.4 | 10.6 | 1.1 | 44 † |
+| `PushFromRegister` | 7.0 | 8.4 | 9.8 | 9.6 | 1.6 | 48 † |
 | `GetName` | 13.0 | 6.6 | 8.3 | 6.2 | 1.5 | 102 |
 | `StoreInt8` | 3.9 | 1.0 | 1.7 | 4.4 | 18.8 | 40 |
 | `GetPropertyByValue` | 12.8 | 1.6* | 5.0 | 3.0 | 4.2 | 44 to 259 |
 | `Move` | 5.1 | 5.6 | 2.5 | 3.5 | 8.6 | 44 |
 | `GetPropertyByName` | 5.3 | 8.5 | 1.7* | 6.4 | 1.3* | 140 |
 | `Call` | 4.0* | 5.5* | 7.2* | 5.6* | 0.9* | about 900 with the return |
-| `GetArgument` | 6.1 | 5.6 | 4.1 | 5.4 | 0.1 | not measured |
+| `GetArgument` | 6.1 | 5.6 | 4.1 | 5.4 | 0.1 | 68 † |
 | `JumpIfFalse` | 1.0 | 5.0 | 1.5 | 4.7 | 1.0 | 42 |
 | `Jump` | 1.2 | 3.0 | 2.5 | 3.2 | 2.2 | not measured |
 | `ShiftLeft` | 2.2 | 0.0 | 0.2 | 0.2 | 8.9 | 53 |
@@ -33,21 +33,23 @@ Counted in replays of recorded visits, with a patch that only counts (not commit
 | `StoreInt16` | 3.7 | 0.2 | 5.4 | 0.5 | 0.7 | 41 |
 | `BitOr` | 2.2 | 0.5 | 0.3 | 0.4 | 6.9 | 53 |
 | `Inc` | 4.1 | 0.4 | 2.0 | 1.3 | 1.9 | 48 |
-| `BitXor` | 0.0 | 0.2 | 0.2 | 0.9 | 6.9 | not measured |
+| `BitXor` | 0.0 | 0.2 | 0.2 | 0.9 | 6.9 | 55 † |
 | `PopIntoRegister` | 0.2 | 2.1 | 2.1 | 2.9 | 0.8 | not measured |
 | `SetPropertyByValue` | 2.5* | 0.4* | 2.4 | 1.1 | 1.4 | 44 |
-| `UnsignedShiftRight` | 0.1 | 0.0 | 0.1 | 0.1 | 7.2 | not measured |
+| `UnsignedShiftRight` | 0.1 | 0.0 | 0.1 | 0.1 | 7.2 | 61 † |
 | `IncrementLoopIteration` | 0.6* | 1.3* | 1.9* | 1.7* | 1.4* | not measured |
 | `LogicalAnd` | 0.7 | 2.1 | 0.9 | 1.8 | 0.7 | not measured |
 | `StoreInt32` | 0.1 | 0.0 | 5.5 | 0.1 | 0.0 | 38 |
-| `StoreZero` | 0.2 | 0.8 | 1.1 | 1.5 | 2.0 | not measured |
-| `Case` | 0.1 | 0.4 | 1.6 | 2.7 | 0.0 | not measured |
+| `StoreZero` | 0.2 | 0.8 | 1.1 | 1.5 | 2.0 | 35 † |
+| `Case` | 0.1 | 0.4 | 1.6 | 2.7 | 0.0 | about 87 †, with the number it compares |
 | `SetPropertyByName` | 2.5* | 1.6* | 0.0* | 0.5* | 0.2* | 328 |
-| `BitAnd` | 0.2 | 0.3 | 0.3 | 0.5 | 3.5 | not measured |
+| `BitAnd` | 0.2 | 0.3 | 0.3 | 0.5 | 3.5 | 55 † |
 | `StoreLiteral` | 0.2* | 1.9* | 1.4* | 1.0* | 0.1* | 118 |
 | `StrictEq` | 0.6 | 1.5 | 0.6 | 1.5 | 0.0 | 110 |
 
-**Instructions each** are callgrind's, in a release build without `trace`: one statement repeated in a loop, less the empty loop. A statement is mostly the one opcode, so read the figure as the cost of that statement, not of the handler alone. Reads and writes by name and by value differ with the object and the cache. The plain ones not measured alone (`PushTemporary`, `PushFromRegister`, `GetArgument`, `Jump`) stay in the loop like `Move` and the stores, which cost 35 to 44.
+**Instructions each** are callgrind's, in a release build without `trace`: one statement repeated in a loop, less the empty loop. A statement is mostly the one opcode, so read the figure as the cost of that statement, not of the handler alone. Reads and writes by name and by value differ with the object and the cache.
+
+† Measured the same way in a second run, with the fork at `d6a839a2`. `Move` is 47 in that run and 44 in the first, so the two differ by a few instructions. `Jump`, `ReturnFrom`, `PopIntoRegister`, `LogicalAnd` and `IncrementLoopIteration` were not measured.
 
 ## The pairs that follow each other most often
 
