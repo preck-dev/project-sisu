@@ -248,7 +248,7 @@ fn check_63_owed_answers_take_their_descriptors_from_the_budget() {
     let record = ProcessRecord::quiet_with_budget(
         "budget",
         AnswerBounds::with_channels(16),
-        DescriptorBudget::for_limit(160),
+        DescriptorBudget::for_limit(181),
     );
     let (threads, origin, storage) = admitted(&record);
     let (held, release) = full_gate_and_held_writer(&record, &threads, &origin, &storage);

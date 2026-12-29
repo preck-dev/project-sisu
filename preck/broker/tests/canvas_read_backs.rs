@@ -7,7 +7,8 @@
 //! Checks 39 and 59: the shared memory of an answer that waits in a process's queue is in that
 //! process's share of the descriptor budget (#532). Here the answers are the pixels that the
 //! canvas gate's `GetImageData` asks for: each is a region of its own, however small the canvas.
-//! The canvas thread is a stand-in that answers as the real one does.
+//! The first of them are in the process's own allowance, so a process that reads is answered also
+//! when others have filled the budget. The canvas thread is a stand-in that answers as the real one does.
 //!
 //! It counts the regions that the whole program holds, so it is the only test that runs in it.
 
@@ -21,7 +22,10 @@ use euclid::default::Size2D;
 use ipc_channel::ipc;
 use pixels::SharedSnapshot;
 use preck_broker::constellation::rule;
-use preck_broker::{AnswerBounds, DESCRIPTORS_OF_A_SENDER, DescriptorBudget, ProcessRecord};
+use preck_broker::{
+    AnswerBounds, DESCRIPTORS_OF_A_SENDER, DescriptorBudget, ProcessRecord,
+    QUEUED_REGIONS_OF_A_PROCESS,
+};
 use servo_base::generic_channel::{
     GenericReceiver, GenericSender, ReceiveError, TryReceiveError, channel, proxy_ipc_sender,
     use_ipc,
@@ -167,12 +171,17 @@ fn check_59_queued_read_backs_of_a_canvas_are_within_the_share() {
         dropped > 0,
         "all {ASKED} are queued: nothing is over the share"
     );
-    assert!(queued > 0, "none is queued");
+    assert!(
+        queued > QUEUED_REGIONS_OF_A_PROCESS,
+        "only {queued} are queued: none is in the budget"
+    );
     assert_eq!(record.refused(), 0, "each request was passed on");
     drop(replies);
     drop(stopper);
+    // The regions over the allowance are in the budget.
     wait_until("the dropped answers to let go of their senders", || {
-        answers.descriptors() == DESCRIPTORS_OF_A_SENDER * (1 + queued) + queued
+        answers.descriptors() ==
+            DESCRIPTORS_OF_A_SENDER * (1 + queued) + queued - QUEUED_REGIONS_OF_A_PROCESS
     });
     assert!(
         answers.descriptors() <= budget.most() / 2,
@@ -215,4 +224,39 @@ fn check_59_queued_read_backs_of_a_canvas_are_within_the_share() {
     wait_until("everything to be given back", || {
         answers.descriptors() == 0 && regions_held() == 0
     });
+
+    // Others fill the whole budget while a read-back of a process that reads is being made: the
+    // answer is in the process's own allowance, and arrives.
+    let pixels = read_back(&gate, 3);
+    let reply = take();
+    let others = fill(&budget);
+    assert!(budget.used() >= budget.most(), "{}", budget.used());
+    let dropped = answers.dropped();
+    answer(&reply);
+    assert!(
+        pixels
+            .try_recv_timeout(Duration::from_secs(20))
+            .ok()
+            .expect("the process is answered")
+            .is_whole()
+    );
+    assert_eq!(answers.dropped(), dropped);
+    drop(others);
+}
+
+/// Processes that have senders answered into until the budget has no room for one more.
+fn fill(budget: &Arc<DescriptorBudget>) -> Vec<(Arc<ProcessRecord>, Vec<ipc::IpcSender<u8>>)> {
+    let mut others = Vec::new();
+    while budget.used() < budget.most() {
+        let record =
+            ProcessRecord::quiet_with_budget("filler", AnswerBounds::default(), Arc::clone(budget));
+        let scope = record.answers().scope_of("test");
+        let senders = std::iter::from_fn(|| {
+            let (theirs, _) = ipc::channel::<u8>().expect("a channel");
+            proxy_ipc_sender(&scope, theirs).ok()
+        })
+        .collect();
+        others.push((record, senders));
+    }
+    others
 }

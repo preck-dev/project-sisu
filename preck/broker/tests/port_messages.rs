@@ -81,12 +81,13 @@ mod queue {
     use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
     use preck_broker::{
         AnswerBounds, DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget,
-        MOST_UNSENT_PORT_BYTES, ProcessRecord, ProcessSender,
+        MOST_UNSENT_PORT_BYTES, ProcessRecord, ProcessSender, QUEUED_REGIONS_OF_A_PROCESS,
     };
     use script_traits::ScriptThreadMessage;
     use serde::{Deserialize, Serialize, Serializer};
     use servo_base::generic_channel::{
-        GenericSharedMemory, SendError, channel, note_port_message, proxy_ipc_sender, use_ipc,
+        GenericReceiver, GenericSharedMemory, SendError, channel, note_port_message,
+        proxy_ipc_sender, use_ipc,
     };
     use servo_base::id::{BrowsingContextId, Index, PipelineId, PipelineNamespaceId};
     use servo_config::opts::{self, Opts};
@@ -168,8 +169,8 @@ mod queue {
         assert_eq!(answers.dropped(), 0);
         assert!(answers.unsent_port_bytes() >= 48 * MIB);
         assert!(answers.unsent_bytes() < 6 * MIB);
-        // Each picture is still a descriptor of the first process.
-        assert_eq!(answers.descriptors(), DESCRIPTORS_OF_A_SENDER + 4);
+        // The four pictures are in the process's own allowance, not in the shared budget.
+        assert_eq!(answers.descriptors(), DESCRIPTORS_OF_A_SENDER);
 
         assert!(matches!(unread.recv(), Ok(Sent::Answer(answer)) if answer.len() == 4 * MIB));
         for place in 0..4 {
@@ -256,54 +257,115 @@ mod queue {
         )
     }
 
-    /// Check 59: what waits for a script port is in the budget as an answer is.
-    #[test]
-    fn check_59_the_shared_memory_of_a_message_for_a_script_port_is_in_the_budget() {
+    /// A script port of a process of its own, under `budget`, and what the process reads.
+    fn script_port(
+        budget: &Arc<DescriptorBudget>,
+    ) -> (
+        Arc<ProcessRecord>,
+        ProcessSender<ScriptThreadMessage>,
+        GenericReceiver<ScriptThreadMessage>,
+    ) {
         ipc_channels();
-        let budget = DescriptorBudget::for_limit(400);
         let record = ProcessRecord::quiet_with_budget(
             "process",
             AnswerBounds::default(),
-            Arc::clone(&budget),
+            Arc::clone(budget),
         );
-        let answers = record.answers();
         let (port, unread) = channel::<ScriptThreadMessage>().expect("a channel");
         let sender = ProcessSender::new(&record, "script-port", port);
-        // The writer stands in a first message that is larger than the socket's buffer.
+        (record, sender, unread)
+    }
+
+    /// Queue a message that is larger than the socket's buffer: the writer stands in it until
+    /// the process reads.
+    fn stop_the_writer(sender: &ProcessSender<ScriptThreadMessage>) {
         let large = vec![("x".repeat(4 * MIB), PrefValue::Bool(true))];
         sender
             .send(ScriptThreadMessage::PreferencesUpdated(large))
             .expect("queued");
-        assert_eq!(answers.descriptors(), 0);
-        sender.send(navigation_with_a_form()).expect("queued");
-        assert_eq!(answers.descriptors(), 1);
-        assert_eq!(budget.used(), DESCRIPTORS_OF_A_PROCESS + 1);
+    }
 
+    fn read_the_large_message_and_forms(
+        unread: &GenericReceiver<ScriptThreadMessage>,
+        forms: usize,
+    ) {
         assert!(matches!(
             unread.recv(),
             Ok(ScriptThreadMessage::PreferencesUpdated(_))
         ));
-        assert!(matches!(
-            unread.recv(),
-            Ok(ScriptThreadMessage::NavigateIframe(..))
-        ));
-        wait_until("what it held to be given back", || {
-            answers.descriptors() == 0
-        });
-        assert_eq!(budget.used(), DESCRIPTORS_OF_A_PROCESS);
+        for _ in 0..forms {
+            assert!(matches!(
+                unread.recv(),
+                Ok(ScriptThreadMessage::NavigateIframe(..))
+            ));
+        }
+    }
 
-        // With no room in the budget the message is not queued, and the sender stops.
+    /// Check 59: a process that reads gets the message with shared memory, however full the
+    /// budget is.
+    #[test]
+    fn check_59_a_script_port_that_is_read_needs_no_room_in_a_full_budget() {
         let full = DescriptorBudget::for_limit(0);
-        let record =
-            ProcessRecord::quiet_with_budget("other", AnswerBounds::default(), Arc::clone(&full));
-        let (port, _unread) = channel::<ScriptThreadMessage>().expect("a channel");
-        let sender = ProcessSender::new(&record, "script-port", port);
+        let (record, sender, unread) = script_port(&full);
+        assert!(full.used() > full.most());
+        for _ in 0..2 * QUEUED_REGIONS_OF_A_PROCESS {
+            sender.send(navigation_with_a_form()).expect("queued");
+            assert!(matches!(
+                unread.recv(),
+                Ok(ScriptThreadMessage::NavigateIframe(..))
+            ));
+            wait_until("it to be written", || sender.unsent() == 0);
+        }
+        assert_eq!(sender.dropped(), 0);
+        assert_eq!(record.answers().descriptors(), 0);
+        assert_eq!(full.used(), DESCRIPTORS_OF_A_PROCESS);
+    }
+
+    /// Check 59: past the allowance and with a full budget, the sender of a process that does not
+    /// read stops.
+    #[test]
+    fn check_59_a_script_port_stops_past_the_allowance_and_a_full_budget() {
+        let full = DescriptorBudget::for_limit(0);
+        let (record, sender, unread) = script_port(&full);
+        stop_the_writer(&sender);
+        for _ in 0..QUEUED_REGIONS_OF_A_PROCESS {
+            sender.send(navigation_with_a_form()).expect("queued");
+        }
         assert!(matches!(
             sender.send(navigation_with_a_form()),
             Err(SendError::Disconnected)
         ));
         assert_eq!(sender.dropped(), 1);
+        read_the_large_message_and_forms(&unread, QUEUED_REGIONS_OF_A_PROCESS);
+        wait_until("all of them to be written", || sender.unsent() == 0);
         assert_eq!(record.answers().descriptors(), 0);
+    }
+
+    /// Check 59: what waits for a script port past the allowance is in the budget, and the
+    /// allowance of a process is in it until the process and its queues are gone.
+    #[test]
+    fn check_59_the_shared_memory_of_a_message_for_a_script_port_is_in_the_budget() {
+        let budget = DescriptorBudget::for_limit(400);
+        let (record, sender, unread) = script_port(&budget);
+        let answers = record.answers();
+        stop_the_writer(&sender);
+        for _ in 0..QUEUED_REGIONS_OF_A_PROCESS {
+            sender.send(navigation_with_a_form()).expect("queued");
+        }
+        assert_eq!(answers.descriptors(), 0);
+        sender.send(navigation_with_a_form()).expect("queued");
+        assert_eq!(answers.descriptors(), 1);
+        assert_eq!(budget.used(), DESCRIPTORS_OF_A_PROCESS + 1);
+
+        read_the_large_message_and_forms(&unread, QUEUED_REGIONS_OF_A_PROCESS + 1);
+        wait_until("what it held to be given back", || {
+            answers.descriptors() == 0
+        });
+        assert_eq!(budget.used(), DESCRIPTORS_OF_A_PROCESS);
+        drop(record);
+        assert_eq!(budget.used(), QUEUED_REGIONS_OF_A_PROCESS);
+        drop(sender);
+        wait_until("the allowance to be given back", || budget.used() == 0);
     }
 
     #[test]
