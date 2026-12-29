@@ -556,7 +556,7 @@ fn test_an_animation_starts_with_the_units_of_its_container() {
 /// `::backdrop` a query narrows to the left edge.
 #[test]
 fn test_markers_and_backdrops_of_the_first_pass() {
-    let page = "<style>body { margin: 0 } %23c { container-type: inline-size; width: 400px }\
+    let page = "<style>body { margin: 0 } %23c { container-type: inline-size; width: 2000px }\
         li { list-style: inside decimal } li::marker { font-size: 10px }\
         %23b::before { content: ''; display: list-item; list-style: inside decimal }\
         @container (min-width: 300px) { %23a::marker { font-size: 100px }\
@@ -564,7 +564,9 @@ fn test_markers_and_backdrops_of_the_first_pass() {
         %23u::marker, %23b::marker { line-height: 20cqw }</style>\
         <div id=c><ul><li id=a></li><li id=u></li></ul><div id=b></div></div>";
     check(page, |_, run| {
-        let tall = "[a, u, b].map(e => e.offsetHeight > 50).join()";
+        // 20cqw of the container is 400px. Without a container size it would be a fifth of the
+        // window, which is less than 300px.
+        let tall = "[a, u, b].map((e, i) => e.offsetHeight > (i ? 300 : 50)).join()";
         assert_eq!(run(tall), "true,true,true");
         // A new container, whose elements all get their first style before it has a size.
         assert_eq!(
