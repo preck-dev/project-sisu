@@ -16,6 +16,9 @@ def figures(line: str) -> dict:
     samples = [(float(at), int(value)) for at, value in (part.split(":") for part in rest.split())]
     # -1: the box was not found in that picture.
     samples = [sample for sample in samples if sample[1] >= 0]
+    if len(samples) < 2:
+        # The window was covered or the row holds no box: there is no figure to give.
+        return {"label": head.split()[0], "seconds": 0}
     seconds = (samples[-1][0] - samples[0][0]) / 1000
     steps = collections.Counter(abs(b[1] - a[1]) for a, b in zip(samples, samples[1:]))
     return {
@@ -33,6 +36,9 @@ def main() -> None:
             for line in log:
                 if " SEEN " in line:
                     f = figures(line)
+                    if not f["seconds"]:
+                        print(f"{f['label']}: no figure, the box was not seen")
+                        continue
                     missed = line.partition(" missed=")[2].split(" ")[0]
                     print(
                         f"{f['label']}: {f['new']:.1f} new a second, {f['pictures']:.1f} pictures "
