@@ -401,6 +401,66 @@ fn test_has_follows_read_only() {
     );
 }
 
+/// A read-only element that is inserted or removed has no state to be found by.
+///
+/// Here and in the two tests below, the anchor is not the parent of what comes and goes:
+/// that parent can be styled again for the change alone, which would hide a missed
+/// invalidation.
+#[test]
+fn test_has_follows_an_inserted_read_only_element() {
+    let (servo_test, webview) = open(
+        ".p:has(> .w > :read-only) { z-index: 1 }",
+        "<div class=p><div class=w><input></div></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.p')", "auto"),
+            ("q('.w').append(el('n')); z('.p')", "1"),
+            ("q('.n').remove(); z('.p')", "auto"),
+        ],
+    );
+}
+
+/// An element gains or loses `:only-child` as its siblings come and go.
+#[test]
+fn test_has_follows_only_child() {
+    let (servo_test, webview) = open(
+        ".p:has(> .w > .x:only-child) { z-index: 1 }",
+        "<div class=p><div class=w><b class=x></b></div></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.p')", "1"),
+            ("q('.w').append(el('n')); z('.p')", "auto"),
+            ("q('.n').remove(); z('.p')", "1"),
+            ("q('.w').prepend(el('n')); z('.p')", "auto"),
+            ("q('.n').remove(); z('.p')", "1"),
+        ],
+    );
+}
+
+/// `:last-child` also follows beside a selector that counts from the end.
+#[test]
+fn test_has_follows_an_end_beside_a_count() {
+    let (servo_test, webview) = open(
+        ".p:has(> .w > .y:last-child) { z-index: 1 } .w i:nth-last-child(5) { color: red }",
+        "<div class=p><div class=w><i class=y></i></div></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.p')", "1"),
+            ("q('.w').append(el('n')); z('.p')", "auto"),
+            ("q('.n').remove(); z('.p')", "1"),
+        ],
+    );
+}
+
 /// `:open` follows the attribute of a dialog, with and without `:has()`.
 #[test]
 fn test_has_follows_the_open_dialog() {
