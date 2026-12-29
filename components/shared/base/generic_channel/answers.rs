@@ -67,7 +67,9 @@ pub trait AnswerOutbox: Send + Sync {
 
     /// The same for what carries messages of a message port ([`note_port_message`]), with
     /// `regions` pieces of shared memory in it. These wait under a bound of their own: what was
-    /// kept for a port is handed over at once, and may be far more than the other answers.
+    /// kept for a port is handed over at once, and may be far more than the other answers. Over
+    /// that bound the job is dropped, which is `false`. Without room for its `regions` only that
+    /// one is dropped, which is `true`: what comes after it is still sent.
     fn submit_port_messages(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool;
 
     /// The same for the end of a stream that lost a message ([`EndOfStream`]): it is queued

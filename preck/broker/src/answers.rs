@@ -264,9 +264,9 @@ struct InUse {
     of_pages: usize,
 }
 
-/// How much of the allowance posted messages (broadcasts too) and messages of ports have together: a page, which
-/// may be another one, chooses what they carry, so the rest is left for a form's body and for
-/// other answers, whose loss stops a port or closes a sender.
+/// How much of the allowance posted messages (broadcasts too) and messages of ports have
+/// together: a page, which may be another one, chooses what they carry, so the rest is left for
+/// a form's body and for other answers, whose loss stops a port or closes a sender.
 const MOST_REGIONS_OF_PAGE_MESSAGES: usize = QUEUED_REGIONS_OF_A_PROCESS / 2;
 
 impl Allowance {
@@ -429,7 +429,7 @@ impl AnswerOutbox for Outbox {
     }
 
     fn submit_port_messages(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool {
-        self.enqueue(job, bytes, regions, true, false)
+        self.enqueue(job, bytes, regions, true, true)
     }
 
     fn submit_end(&self, job: AnswerJob, bytes: usize) -> bool {
@@ -1000,8 +1000,9 @@ impl AnswerScope for ChannelScope {
 /// A message that is an event of its own (a `postMessage` or a broadcast, which says so when it is measured:
 /// `note_lone_message`) and whose shared memory finds room neither in the part of the process's
 /// own allowance that such messages have (half of it, with the messages of ports) nor in its
-/// share of the descriptor budget is dropped alone, and the sender goes on. When the process has
-/// not read what waits for it, or the shared memory of any other message finds no room, the
+/// share of the descriptor budget is dropped alone, and the sender goes on (the answers' queue
+/// does the same with a message of a port). When the process has not read what waits for it, or
+/// the shared memory of any other message finds no room, the
 /// message is not sent and **the sender stops**: this and every later send fails with
 /// [`SendError::Disconnected`](servo_base::generic_channel::SendError::Disconnected), as for a
 /// process that is gone, and a message that was sent after one that was dropped never reaches the

@@ -109,6 +109,11 @@ mod queue {
         Answer(Vec<u8>),
         /// An answer with pictures that is not a port's.
         Pictures(Vec<GenericSharedMemory>),
+        /// A message of a port with any number of pictures.
+        Ports(
+            #[serde(serialize_with = "of_a_port")] usize,
+            Vec<GenericSharedMemory>,
+        ),
         /// A message of a port, with its place in the order and a picture.
         Port(
             #[serde(serialize_with = "of_a_port")] usize,
@@ -641,6 +646,35 @@ mod queue {
             Ok(ScriptThreadMessage::PreferencesUpdated(_))
         ));
         read_posted_messages(&unread, of_each);
+        drop(own);
+    }
+
+    /// Check 59: a message of a port whose pictures find no room is dropped alone, and what is
+    /// sent after it arrives.
+    #[test]
+    fn check_59_a_message_of_a_port_without_room_is_dropped_alone() {
+        // Room for the sender of the answers, and none above the allowance once it is filled.
+        let budget = DescriptorBudget::for_limit(400);
+        let record = ProcessRecord::quiet_with_budget(
+            "process",
+            AnswerBounds::default(),
+            Arc::clone(&budget),
+        );
+        let answers = record.answers();
+        let (ours, unread) = not_reading(&record);
+        // The share of this process is used up too: only the allowance is left.
+        let own: Vec<_> = std::iter::from_fn(|| record.hold_port_message(10, 1)).collect();
+        let picture = GenericSharedMemory::from_byte(1, 4);
+        ours.send(Sent::Ports(0, vec![picture; OF_PAGE_MESSAGES + 1]))
+            .expect("sent");
+        wait_until("it to be dropped", || answers.dropped() == 1);
+        send_port_message(&record, &ours, 1);
+        ours.send(Sent::Answer(vec![1])).expect("sent");
+        wait_until("what comes after it to be queued", || answers.unsent() == 3);
+        assert!(matches!(unread.recv(), Ok(Sent::Answer(answer)) if answer.len() == 4 * MIB));
+        assert!(matches!(unread.recv(), Ok(Sent::Port(1, _))));
+        assert!(matches!(unread.recv(), Ok(Sent::Answer(answer)) if answer == [1]));
+        assert_eq!(answers.dropped(), 1);
         drop(own);
     }
 
