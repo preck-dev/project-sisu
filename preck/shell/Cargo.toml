@@ -135,6 +135,9 @@ rustls = { workspace = true, optional = true, features = ["aws-lc-rs"] }
 # (`src/settings/store.rs`, `src/settings/fixed.rs`).
 serde = { workspace = true }
 serde_json = { workspace = true }
+# A port on which nothing answers is bound and never listens (`src/check_stop.rs`,
+# `tests/failure_pages.rs`, issue #2295). The lock file gains no new package.
+socket2 = { workspace = true }
 # The engine features are close to the ones servoshell turns on in a default build, and are
 # listed in full and not cut down, so that the engine is built in the configuration its own
 # checks (warnings are errors in the automated checks) were written for. They are not quite

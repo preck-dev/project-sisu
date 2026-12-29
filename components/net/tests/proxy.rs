@@ -8,7 +8,7 @@
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -36,6 +36,7 @@ use parking_lot::Mutex;
 use servo_base::generic_channel::lazy_callback;
 use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
 use servo_url::ServoUrl;
+use socket2::{Domain, Socket, Type};
 
 use crate::{
     create_generic_embedder_proxy_and_receiver, fetch_with_context, mock_origin, new_fetch_context,
@@ -369,10 +370,16 @@ fn trap() -> (u16, Arc<AtomicUsize>) {
     (port, count)
 }
 
-/// An address on this computer where nothing listens.
+/// An address on this computer where nothing listens. The port is bound and never listens, to
+/// the end of the program, so that no server of another test is given it (issue #2295).
 fn nothing_listens() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().to_string()
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    socket
+        .bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())
+        .unwrap();
+    let address = socket.local_addr().unwrap().as_socket().unwrap();
+    std::mem::forget(socket);
+    address.to_string()
 }
 
 fn context(config: ProxyConfig) -> FetchContext {
