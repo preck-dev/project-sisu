@@ -180,9 +180,11 @@ pub fn trouble_in(log: &str) -> Vec<String> {
                 }
                 stacks.remove(writer);
             }
-            [" WARN ", " ERROR ", " preck::window]", "panicked at"]
-                .iter()
-                .any(|sign| line.contains(sign))
+            // A window that keeps drawing repeats this one, and it would push out the rest.
+            !line.contains("] Cropping texture upload ") &&
+                [" WARN ", " ERROR ", " preck::window]", "panicked at"]
+                    .iter()
+                    .any(|sign| line.contains(sign))
         })
         .map(str::to_owned)
         .collect();
@@ -1306,7 +1308,9 @@ mod tests {
             "Caught signal 11",
         ];
         let others = "preck-broker: content process 1: released page Pipeline(1,1)\n\
-                      [2026-01-01T00:00:00Z INFO  servo_constellation] WARN\n";
+                      [2026-01-01T00:00:00Z INFO  servo_constellation] WARN\n\
+                      [2026-01-01T00:00:00Z WARN  webrender::device::gl] Cropping texture upload \
+                      Box2D((0, 0), (0, 1)) to None\n";
         assert_eq!(
             trouble_in(&format!("{others}{}\n{others}", kept.join("\n"))),
             kept
