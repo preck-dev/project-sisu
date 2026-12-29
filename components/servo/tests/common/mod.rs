@@ -110,6 +110,10 @@ impl ServoTest {
 #[derive(Default)]
 pub(crate) struct WebViewDelegateImpl {
     pub(crate) url_changed: Cell<bool>,
+    /// Every page title reported, in order.
+    pub(crate) titles: RefCell<Vec<Option<String>>>,
+    /// How often a new icon was reported.
+    pub(crate) favicon_changes: Cell<usize>,
     pub(crate) cursor_changed: Cell<bool>,
     pub(crate) new_frame_ready: Cell<bool>,
     pub(crate) new_frames: Cell<usize>,
@@ -141,6 +145,8 @@ pub(crate) struct WebViewDelegateImpl {
 impl WebViewDelegateImpl {
     pub(crate) fn reset(&self) {
         self.url_changed.set(false);
+        self.titles.borrow_mut().clear();
+        self.favicon_changes.set(0);
         self.cursor_changed.set(false);
         self.new_frame_ready.set(false);
         self.new_frames.set(0);
@@ -210,6 +216,14 @@ impl WebViewDelegate for WebViewDelegateImpl {
 
     fn notify_url_changed(&self, _webview: servo::WebView, _url: url::Url) {
         self.url_changed.set(true);
+    }
+
+    fn notify_page_title_changed(&self, _webview: WebView, title: Option<String>) {
+        self.titles.borrow_mut().push(title);
+    }
+
+    fn notify_favicon_changed(&self, _webview: WebView) {
+        self.favicon_changes.set(self.favicon_changes.get() + 1);
     }
 
     fn notify_cursor_changed(&self, _webview: WebView, _: servo::Cursor) {

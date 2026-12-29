@@ -3988,6 +3988,7 @@ impl ScriptThread {
             return warn!("Message sent to closed pipeline {pipeline_id}.");
         };
         document.send_title_to_embedder();
+        document.notify_embedder_favicon();
     }
 
     /// Handles a request to exit a pipeline and shut down layout.
