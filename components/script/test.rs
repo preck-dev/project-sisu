@@ -8,6 +8,10 @@
 pub use crate::dom::bindings::str::{ByteString, DOMString};
 // pub use crate::dom::node::Node;
 
+pub mod gathering {
+    pub use crate::event_loop::gathering::{gather, put_behind_older};
+}
+
 pub mod picture_due {
     pub use crate::event_loop::picture_due::{HELD_BACK_LIMIT, INPUT_INTERVAL, picture_is_due};
 }
