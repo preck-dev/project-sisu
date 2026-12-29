@@ -91,11 +91,13 @@ impl Reader {
     }
 
     /// Takes one more tree, the window's again or one of the page's. One that does not fit is
-    /// left out, as the window does before its adapter.
-    pub fn apply(&mut self, update: TreeUpdate) {
-        if self.gate.admit(&update) {
+    /// left out, as the window does before its adapter. Says whether it was taken.
+    pub fn apply(&mut self, update: TreeUpdate) -> bool {
+        let fits = self.gate.admit(&update);
+        if fits {
             self.tree.update_and_process_changes(update, &mut NoChanges);
         }
+        fits
     }
 
     /// What there is of the page now.
@@ -262,6 +264,15 @@ mod tests {
         reader.apply(window(joined()));
         reader.apply(page);
         reader
+    }
+
+    #[test]
+    fn the_reader_says_whether_it_took_an_update() {
+        let mut reader = Reader::new(window(None));
+        // No node holds the page's tree yet.
+        assert!(!reader.apply(page(Vec::new(), 1)));
+        assert!(reader.apply(window(joined())));
+        assert!(reader.apply(page(Vec::new(), 1)));
     }
 
     #[test]

@@ -137,7 +137,12 @@ mod platform {
         let fits = match checked {
             Ok(fits) => fits,
             Err(why) => {
-                tree_gate::left_out(&why);
+                // An adapter that holds no tree yet is most likely asleep, and misses nothing.
+                // In the self-check the window's tree can then point at a page that only the
+                // reader has; that is not worth a line at every change.
+                if started(id) {
+                    tree_gate::left_out(&why);
+                }
                 return false;
             },
         };
