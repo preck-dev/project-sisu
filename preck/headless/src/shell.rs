@@ -182,7 +182,8 @@ pub fn trouble_in(log: &str) -> Vec<String> {
             }
             // A window that keeps drawing repeats this one, and it would push out the rest.
             !line.contains("] Cropping texture upload ") &&
-                [" WARN ", " ERROR ", " preck::window]", "panicked at"]
+                // servoshell writes a panic as `message (thread x, at file:line)`.
+                [" WARN ", " ERROR ", " preck::window]", "panicked at", " (thread "]
                     .iter()
                     .any(|sign| line.contains(sign))
         })
@@ -1358,6 +1359,13 @@ mod tests {
         });
         assert_eq!(take_trouble(), ["x WARN lost"]);
         assert!(take_trouble().is_empty());
+    }
+
+    #[test]
+    fn the_place_of_a_panic_is_kept() {
+        let line = "[content 7] called `Result::unwrap()` on an `Err` value: Disconnected \
+                    (thread Script#1, at components/script/lib.rs:1)";
+        assert_eq!(trouble_in(&format!("fine\n{line}\n")), [line]);
     }
 
     #[test]
