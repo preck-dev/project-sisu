@@ -70,6 +70,18 @@ fn service_workers_are_on(message: &'static str) -> Result<(), Refused> {
     ))
 }
 
+/// **Check 69.** As check 62: no honest page asks for a connection to client storage while
+/// `navigator.storage` is off (`StorageManager.webidl`).
+fn the_storage_manager_is_on(message: &'static str) -> Result<(), Refused> {
+    if servo_config::pref!(dom_storage_manager_api_enabled) {
+        return Ok(());
+    }
+    Err(Refused::new(
+        message,
+        "the storage manager is switched off".to_owned(),
+    ))
+}
+
 fn own_pipeline(
     record: &ProcessRecord,
     message: &'static str,
@@ -833,6 +845,7 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         // A connection to client storage is for one origin. The rule puts a gate of its own on
         // it (check 69, `storage::gate_connection`).
         M::NewClientStorageConnection(origin, _) => {
+            the_storage_manager_is_on("NewClientStorageConnection")?;
             origin_of_a_held_site(record, "NewClientStorageConnection", origin)
         },
 

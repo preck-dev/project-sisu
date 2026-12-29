@@ -584,7 +584,8 @@ pub fn check_connection_message(
 /// What a connection holds of the first process until its gate ends.
 struct ConnectionPlace {
     _slot: Slot,
-    /// Those of the gate's channel and of the one that the storage thread answers into.
+    /// Those of three channels: the one that the storage thread answers into, the gate's, and the
+    /// one that the storage thread makes for the requests, whose sender the gate keeps.
     _descriptors: HeldDescriptors,
 }
 
@@ -666,7 +667,7 @@ pub(crate) fn gate_connection(
         .ok_or_else(|| refused(format!("it has {MOST_STORAGE_CONNECTIONS} already")))?;
     let descriptors = record
         .answers()
-        .hold_descriptors(2 * DESCRIPTORS_OF_A_CHANNEL)
+        .hold_descriptors(3 * DESCRIPTORS_OF_A_CHANNEL)
         .map_err(refused)?;
     let (unanswered, answered) = bounded::<()>(MOST_UNANSWERED_STORAGE_REQUESTS);
     // Taken by the gate, once the storage thread has accepted the connection.

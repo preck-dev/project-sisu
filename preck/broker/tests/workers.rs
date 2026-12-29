@@ -47,7 +47,11 @@ fn in_several_processes() {
         opts::initialize_options(Opts {
             multiprocess: true,
             ..Opts::default()
-        })
+        });
+        // A worker asks for a connection to client storage only while this is on (check 69).
+        let mut preferences = servo_config::prefs::get().clone();
+        preferences.dom_storage_manager_api_enabled = true;
+        servo_config::prefs::set(preferences);
     });
 }
 

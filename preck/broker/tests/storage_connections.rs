@@ -73,6 +73,9 @@ fn world() -> World {
             multiprocess: true,
             ..Opts::default()
         });
+        let mut preferences = servo_config::prefs::get().clone();
+        preferences.dom_storage_manager_api_enabled = true;
+        servo_config::prefs::set(preferences);
     });
     assert!(use_ipc(), "the channels are between processes");
     PipelineNamespace::install(PipelineNamespaceId(9));
