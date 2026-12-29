@@ -448,6 +448,20 @@ fn test_has_among_the_children_of_a_shadow_root() {
             ("root.querySelector('.x').remove(); s()", "001"),
         ],
     );
+    // A count from the end changes for the children before the one that comes or goes.
+    check(
+        &servo_test,
+        &webview,
+        &[
+            (
+                "root.innerHTML = '<style>i:nth-last-child(2) { z-index: 1 }</style><i></i><b></b>'; \
+                 window.n = () => getComputedStyle(root.querySelector('i')).zIndex; n()",
+                "1",
+            ),
+            ("root.append(el('x')); n()", "auto"),
+            ("root.querySelector('.x').remove(); n()", "1"),
+        ],
+    );
 }
 
 #[test]
