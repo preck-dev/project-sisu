@@ -31,11 +31,10 @@ use servo_config::opts::{self, Opts};
 use servo_url::ServoUrl;
 use webrender_api::{IdNamespace, ImageKey};
 
-const LONG: Duration = Duration::from_secs(30);
+#[path = "support/descriptor_limit.rs"]
+mod descriptor_limit;
 
-/// The limit under which the test runs out of descriptors. Not 0: an ordinary user cannot send a
-/// descriptor while more of them are on their way than the soft limit (`ETOOMANYREFS`).
-const LIMIT: libc::rlim_t = 200;
+const LONG: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 struct NoWaker;
@@ -46,23 +45,6 @@ impl EventLoopWaker for NoWaker {
     }
 
     fn wake(&self) {}
-}
-
-/// Sets the soft limit on open descriptors, and returns the one before.
-fn set_limit(soft: libc::rlim_t) -> libc::rlim_t {
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: a valid place for the answer, and a valid limit.
-    #[allow(unsafe_code)]
-    unsafe {
-        assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit), 0);
-        let before = limit.rlim_cur;
-        limit.rlim_cur = soft;
-        assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &limit), 0);
-        before
-    }
 }
 
 /// The process's way to painting as the sending end, so that a failed send is seen.
@@ -80,6 +62,8 @@ fn raw(api: &CrossProcessPaintApi) -> GenericCallback<PaintMessage> {
 
 #[test]
 fn a_message_that_the_first_process_cannot_take_is_not_counted() {
+    // Before anything sends a descriptor.
+    descriptor_limit::raise_to(descriptor_limit::ABOVE_THE_NEIGHBOURS);
     opts::initialize_options(Opts {
         multiprocess: true,
         ..Opts::default()
@@ -110,7 +94,6 @@ fn a_message_that_the_first_process_cannot_take_is_not_counted() {
     let (reply, _answer) = generic_channel::channel::<ImageKey>().expect("a channel");
     // No new descriptor from here on: every number under the limit is taken. What is open
     // stays usable.
-    let before = set_limit(LIMIT);
     let mut taken = Vec::new();
     while let Ok(file) = File::open("/dev/null") {
         taken.push(file);
@@ -128,7 +111,6 @@ fn a_message_that_the_first_process_cannot_take_is_not_counted() {
         }
     }
     drop(taken);
-    set_limit(before);
 
     assert_eq!(record.refused(), 1000);
     let refusal = &record.refusals()[0];
