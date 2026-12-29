@@ -5528,6 +5528,18 @@ impl VirtualMethods for Element {
                     },
                 }
             },
+            // The language is inherited, also into shadow trees, so each element under this one
+            // may now match another `:lang()`.
+            local_name!("lang")
+                if (*attr.namespace() == ns!() || *attr.namespace() == ns!(xml)) &&
+                    node.is_connected() =>
+            {
+                node.dirty(cx.no_gc(), NodeDamage::Style);
+                node.owner_document()
+                    .ensure_pending_restyle(self)
+                    .hint
+                    .insert(RestyleHint::restyle_subtree());
+            },
             local_name!("style") => self.update_style_attribute(cx, attr, mutation),
             local_name!("id") => {
                 // https://dom.spec.whatwg.org/#ref-for-concept-element-attributes-change-ext%E2%91%A2

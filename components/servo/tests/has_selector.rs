@@ -471,3 +471,40 @@ fn test_has_in_a_shadow_tree() {
         ],
     );
 }
+
+/// The language is inherited: a changed `lang` or `xml:lang` also restyles what is under the
+/// element, down into shadow trees (#2239).
+#[test]
+fn test_lang_of_an_ancestor() {
+    let (servo_test, webview) = open(
+        ".t:lang(en) { z-index: 1 }",
+        "<div class=a><p><b class=t></b></p></div><div class=host></div>",
+    );
+    let xml = "http://www.w3.org/XML/1998/namespace";
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.t')", "0"),
+            ("q('.a').lang = 'en'; z('.t')", "1"),
+            ("q('.a').lang = 'fr'; z('.t')", "0"),
+            (
+                &format!("q('.a').setAttributeNS('{xml}', 'xml:lang', 'en'); z('.t')"),
+                "1",
+            ),
+            (
+                &format!("q('.a').removeAttributeNS('{xml}', 'lang'); z('.t')"),
+                "0",
+            ),
+            (
+                "window.root = q('.host').attachShadow({mode: 'open'}); \
+                 root.innerHTML = '<style>.t { z-index: 0 } .t:lang(en) { z-index: 1 }</style>\
+                 <p><b class=t></b></p>'; \
+                 window.s = () => getComputedStyle(root.querySelector('.t')).zIndex; s()",
+                "0",
+            ),
+            ("q('.host').lang = 'en'; s()", "1"),
+            ("q('.host').removeAttribute('lang'); s()", "0"),
+        ],
+    );
+}
