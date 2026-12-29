@@ -23,7 +23,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use log::{debug, error, warn};
+use log::{debug, error, info, warn};
 use preck_process::ChildProcess;
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{GenericReceiver, ReceiveError, TryReceiveError};
@@ -307,7 +307,15 @@ fn end_with_lifeline<L, R>(
                 );
             }
             release();
-            process.wait();
+            // Why a page was lost (issue #1882): the signal or the code that the process ended
+            // with. An end as it should be is no warning.
+            if let Some(status) = process.wait() {
+                if status.success() {
+                    info!(target: "preck::window", "Process {pid} ended ({status})");
+                } else {
+                    warn!("Process {pid} ended ({status})");
+                }
+            }
         },
     }
 }
