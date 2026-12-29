@@ -264,7 +264,7 @@ struct InUse {
     of_pages: usize,
 }
 
-/// How much of the allowance posted messages and messages of ports have together: a page, which
+/// How much of the allowance posted messages (broadcasts too) and messages of ports have together: a page, which
 /// may be another one, chooses what they carry, so the rest is left for a form's body and for
 /// other answers, whose loss stops a port or closes a sender.
 const MOST_REGIONS_OF_PAGE_MESSAGES: usize = QUEUED_REGIONS_OF_A_PROCESS / 2;
@@ -424,8 +424,8 @@ impl Outbox {
 }
 
 impl AnswerOutbox for Outbox {
-    fn submit(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool {
-        self.enqueue(job, bytes, regions, false, false)
+    fn submit(&self, job: AnswerJob, bytes: usize, regions: usize, lone: bool) -> bool {
+        self.enqueue(job, bytes, regions, false, lone)
     }
 
     fn submit_port_messages(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool {
@@ -784,7 +784,8 @@ impl Answers {
 
     /// Answers that were dropped, because the process had not read the ones before them.
     pub fn dropped(&self) -> usize {
-        self.counters.dropped.load(Ordering::Relaxed)
+        self.counters.dropped.load(Ordering::Relaxed) +
+            self.counters.dropped_alone.load(Ordering::Relaxed)
     }
 
     /// Senders that were turned away because the process had too many already. The message that
@@ -802,7 +803,7 @@ impl Answers {
     /// process wrote by the thread that serves this process only. `bytes` is what it holds.
     /// `false` if the process holds too much already.
     pub fn submit(&self, job: AnswerJob, bytes: usize) -> bool {
-        self.outbox.submit(job, bytes, 0)
+        self.outbox.submit(job, bytes, 0, false)
     }
 }
 
@@ -996,7 +997,7 @@ impl AnswerScope for ChannelScope {
 /// (a page whose script runs for seconds while an animation ticks) stops its own writer, and the
 /// answer that the script is waiting for, written by the answers' writer, still arrives; with one
 /// writer for both, the writer would wait for the script and the script for the answer, for ever.
-/// A message that is an event of its own (a `postMessage`, which says so when it is measured:
+/// A message that is an event of its own (a `postMessage` or a broadcast, which says so when it is measured:
 /// `note_lone_message`) and whose shared memory finds room neither in the part of the process's
 /// own allowance that such messages have (half of it, with the messages of ports) nor in its
 /// share of the descriptor budget is dropped alone, and the sender goes on. When the process has

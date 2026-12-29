@@ -60,8 +60,10 @@ pub trait AnswerOutbox: Send + Sync {
     /// Put `job` into the queue, **without waiting**; `bytes` is what it holds in memory (the
     /// answer's size, and [`ANSWER_OVERHEAD`]). `false` if the queue holds too much already or has
     /// ended, or the first process has no descriptor for the `regions` pieces of shared memory
-    /// that the answer keeps until it is written; the job is then dropped.
-    fn submit(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool;
+    /// that the answer keeps until it is written; the job is then dropped. Without room for the
+    /// `regions` of a `lone` answer ([`note_lone_message`]) only that one is dropped, which is
+    /// `true`: what comes after it is still sent.
+    fn submit(&self, job: AnswerJob, bytes: usize, regions: usize, lone: bool) -> bool;
 
     /// The same for what carries messages of a message port ([`note_port_message`]), with
     /// `regions` pieces of shared memory in it. These wait under a bound of their own: what was
@@ -165,7 +167,7 @@ pub fn note_held_region() {
 }
 
 /// What this thread is measuring is an event of its own, which nothing that is sent later builds
-/// on (a `postMessage`): if the first process has no room for its shared memory, it may be dropped
+/// on (a `postMessage`, a broadcast): if the first process has no room for its shared memory, it may be dropped
 /// alone, and what comes after it is still sent. Does nothing when the thread is not measuring.
 pub fn note_lone_message() {
     note(|noted| noted.lone = true);
@@ -597,7 +599,7 @@ where
             });
             let queued = match measured.port_regions {
                 Some(regions) => outbox.submit_port_messages(job, measured.bytes, regions),
-                None => outbox.submit(job, measured.bytes, measured.regions),
+                None => outbox.submit(job, measured.bytes, measured.regions, measured.lone),
             };
             if !queued {
                 // The answers already queued are written, and then the channel closes: the

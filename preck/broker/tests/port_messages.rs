@@ -98,8 +98,8 @@ mod queue {
     use servo_config::opts::{self, Opts};
     use servo_config::prefs::PrefValue;
     use servo_constellation_traits::{
-        FormPost, LoadData, LoadOrigin, NavigationHistoryBehavior, SerializableImageBitmap,
-        StructuredSerializedData,
+        BroadcastChannelMsg, FormPost, LoadData, LoadOrigin, NavigationHistoryBehavior,
+        SerializableImageBitmap, StructuredSerializedData,
     };
     use servo_url::ServoUrl;
 
@@ -349,8 +349,8 @@ mod queue {
         assert_eq!(record.answers().descriptors(), 0);
     }
 
-    /// A `postMessage` with `pictures` pictures, which share one region.
-    fn posted_message(pictures: usize) -> ScriptThreadMessage {
+    /// The data of a message with `pictures` pictures, which share one region.
+    fn with_pictures(pictures: usize) -> StructuredSerializedData {
         // For the pictures' ids, once on each thread.
         thread_local! {
             static NAMESPACE: () = PipelineNamespace::install(PipelineNamespaceId(77));
@@ -365,6 +365,14 @@ mod queue {
                 (ImageBitmapId::new(), bitmap)
             })
             .collect();
+        StructuredSerializedData {
+            image_bitmaps: Some(bitmaps),
+            ..Default::default()
+        }
+    }
+
+    /// A `postMessage` with `pictures` pictures.
+    fn posted_message(pictures: usize) -> ScriptThreadMessage {
         ScriptThreadMessage::PostMessage {
             target: PipelineId {
                 namespace_id: PipelineNamespaceId(1),
@@ -376,10 +384,7 @@ mod queue {
             source_origin: ServoUrl::parse("http://www.other.example/")
                 .expect("an address")
                 .origin(),
-            data: Box::new(StructuredSerializedData {
-                image_bitmaps: Some(bitmaps),
-                ..Default::default()
-            }),
+            data: Box::new(with_pictures(pictures)),
         }
     }
 
@@ -636,6 +641,57 @@ mod queue {
             Ok(ScriptThreadMessage::PreferencesUpdated(_))
         ));
         read_posted_messages(&unread, of_each);
+        drop(own);
+    }
+
+    /// A message of a broadcast channel with `pictures` pictures.
+    fn broadcast(pictures: usize) -> BroadcastChannelMsg {
+        BroadcastChannelMsg {
+            origin: ServoUrl::parse("http://www.example/")
+                .expect("an address")
+                .origin(),
+            channel_name: "channel".to_owned(),
+            data: with_pictures(pictures),
+        }
+    }
+
+    /// Check 59: broadcasts are dropped alone past their half of the allowance, their sender goes
+    /// on, and a form still has room.
+    #[test]
+    fn check_59_a_broadcast_without_room_is_dropped_alone() {
+        let budget = DescriptorBudget::for_limit(400);
+        let (record, sender, unread) = script_port(&budget);
+        let answers = record.answers();
+        // The answers' writer stands in a first answer.
+        let (_ours, unread_answers) = not_reading(&record);
+        let (theirs, received) = ipc::channel::<BroadcastChannelMsg>().expect("a channel");
+        let broadcasts =
+            proxy_ipc_sender(&answers.scope_of("broadcast"), theirs).expect("admitted");
+        stop_the_writer(&sender);
+        // The share of this process is used up too: only the allowance is left.
+        let own: Vec<_> = std::iter::from_fn(|| record.hold_port_message(10, 1)).collect();
+        broadcasts
+            .send(broadcast(OF_PAGE_MESSAGES + 1))
+            .expect("sent");
+        wait_until("it to be dropped", || answers.dropped() == 1);
+        for _ in 0..OF_PAGE_MESSAGES {
+            broadcasts.send(broadcast(1)).expect("sent");
+        }
+        broadcasts.send(broadcast(1)).expect("sent");
+        wait_until("the one past the half to be dropped", || {
+            answers.dropped() == 2
+        });
+        assert_eq!(answers.unsent(), 1 + OF_PAGE_MESSAGES);
+        sender.send(navigation_with_a_form()).expect("queued");
+        assert!(matches!(unread_answers.recv(), Ok(Sent::Answer(_))));
+        for _ in 0..OF_PAGE_MESSAGES {
+            let message = received.recv().expect("the sender goes on");
+            assert_eq!(
+                message.data.image_bitmaps.map(|bitmaps| bitmaps.len()),
+                Some(1)
+            );
+        }
+        read_the_large_message_and_forms(&unread, 1);
         drop(own);
     }
 

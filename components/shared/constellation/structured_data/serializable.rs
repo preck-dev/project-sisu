@@ -131,7 +131,18 @@ pub struct BroadcastChannelMsg {
     /// The name of the channel.
     pub channel_name: String,
     /// A data-holder for serialized data.
+    #[serde(serialize_with = "broadcast")]
     pub data: StructuredSerializedData,
+}
+
+/// The data of a broadcast, written as it is. The message is an event of its own, so it says that
+/// it may be dropped alone (`note_lone_message`).
+fn broadcast<S: serde::Serializer>(
+    data: &StructuredSerializedData,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    servo_base::generic_channel::note_lone_message();
+    data.serialize(serializer)
 }
 
 impl Clone for BroadcastChannelMsg {
