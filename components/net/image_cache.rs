@@ -249,7 +249,15 @@ type ParsedSvg = (
 
 /// What has something in it, with strokes and filters.
 fn content_of_svg_tree(svg_tree: &usvg::Tree) -> VectorImageContent {
-    let bounds = svg_tree.root().abs_layer_bounding_box();
+    // There are no bounds for a tree that draws nothing.
+    let Some(bounds) = svg_tree.root().abs_layer_bounding_box() else {
+        return VectorImageContent {
+            left: 0.,
+            top: 0.,
+            right: 0.,
+            bottom: 0.,
+        };
+    };
     // The rasterization scales from this size.
     let size = svg_tree.size().to_int_size();
     let (width, height) = (size.width() as f32, size.height() as f32);
