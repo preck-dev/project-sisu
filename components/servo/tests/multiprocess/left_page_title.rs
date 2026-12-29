@@ -58,7 +58,8 @@ fn test_a_left_page_in_another_process_does_not_have_the_page_shown_asked() {
         },
     );
     // Two sites by the two names of one server, so two processes.
-    let shown = url.url().into_url().join("shown").unwrap();
+    let mut shown = url.url().into_url().join("shown").unwrap();
+    shown.set_host(Some("127.0.0.1")).unwrap();
     let mut left = url.url().into_url().join("left").unwrap();
     left.set_host(Some("localhost")).unwrap();
 
