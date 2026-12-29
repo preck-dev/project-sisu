@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fmt::Debug;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use accesskit::{ActionRequest, Node};
@@ -1347,6 +1347,7 @@ impl LayoutThread {
                     root_element,
                     &image_resolver,
                     accessibility_damage.as_mut(),
+                    &mut reflow_statistics,
                 );
             let mut iframe_sizes = iframe_sizes;
 
@@ -1386,6 +1387,7 @@ impl LayoutThread {
                         root_element,
                         &image_resolver,
                         accessibility_damage.as_mut(),
+                        &mut reflow_statistics,
                     );
                     reflow_phases_run.insert(phases);
                     iframe_sizes.extend(sizes);
@@ -1569,6 +1571,7 @@ impl LayoutThread {
         root_element: ServoLayoutElement<'dom>,
         image_resolver: &Arc<ImageResolver>,
         mut accessibility_damage: Option<&mut AccessibilityDamageMap<'dom>>,
+        reflow_statistics: &mut ReflowStatistics,
     ) -> (ReflowPhasesRun, IFrameSizes, WebFontSetDifference) {
         let mut snapshot_map = SnapshotMap::new();
         let snapshot_setter = match reflow_request.restyle.as_mut() {
@@ -1653,6 +1656,7 @@ impl LayoutThread {
             parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
             device_size: reflow_request.viewport_details.device_size.cast_unit(),
             met_size_container: AtomicBool::new(false),
+            styled_element_count: AtomicU32::new(0),
             reflow_number: self.reflow_number.get(),
         };
 
@@ -1704,6 +1708,8 @@ impl LayoutThread {
             }
 
             dirty_root = driver::traverse_dom(&recalc_style_traversal, token, rayon_pool).as_node();
+            reflow_statistics.styled_element_count +=
+                layout_context.styled_element_count.load(Ordering::Relaxed);
             if layout_context.met_size_container.load(Ordering::Relaxed) {
                 self.has_size_containers.set(true);
             }

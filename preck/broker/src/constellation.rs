@@ -44,7 +44,7 @@ use servo_constellation_traits::{
 use servo_url::{ImmutableOrigin, ServoUrl};
 
 use crate::record::{ProcessRecord, Shown, WRITE_WINDOW};
-use crate::{Refused, canvas, resource};
+use crate::{Refused, canvas, resource, storage};
 
 /// The channel's name in the log.
 pub const CHANNEL: &str = "script-to-constellation";
@@ -67,6 +67,18 @@ fn service_workers_are_on(message: &'static str) -> Result<(), Refused> {
     Err(Refused::new(
         message,
         "service workers are switched off".to_owned(),
+    ))
+}
+
+/// **Check 69.** As check 62: no honest page asks for a connection to client storage while
+/// `navigator.storage` is off (`StorageManager.webidl`).
+fn the_storage_manager_is_on(message: &'static str) -> Result<(), Refused> {
+    if servo_config::pref!(dom_storage_manager_api_enabled) {
+        return Ok(());
+    }
+    Err(Refused::new(
+        message,
+        "the storage manager is switched off".to_owned(),
     ))
 }
 
@@ -830,14 +842,12 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
             origin_of_a_held_site(record, "ScheduleBroadcast", &broadcast.origin)
         },
 
-        // Upstream's new way to storage: the constellation hands the process's end to the
-        // client-storage thread, and what goes over the connection afterwards does not come past
-        // the gate of the client-storage channel (checks 2 and 3). Nothing sends it yet, so it is
-        // refused, whatever its origin. The end that is dropped with it closes the connection.
-        M::NewClientStorageConnection(..) => Err(Refused::new(
-            "NewClientStorageConnection",
-            "it asked for a connection to storage that does not go through its gate".to_owned(),
-        )),
+        // A connection to client storage is for one origin. The rule puts a gate of its own on
+        // it (check 69, `storage::gate_connection`).
+        M::NewClientStorageConnection(origin, _) => {
+            the_storage_manager_is_on("NewClientStorageConnection")?;
+            origin_of_a_held_site(record, "NewClientStorageConnection", origin)
+        },
 
         // F10: the address that a page says it was redirected to is not the process's to say.
         // It is the address that the constellation put the page at, or one that the network's
@@ -1229,8 +1239,9 @@ pub fn worker_may_send(message: &ScriptToConstellationMessage) -> bool {
         M::UnregisterWorkerAnimationFrameProvider(_) |
         M::ChangeWorkerAnimationFrameProviderState(..) |
         M::CreateCanvasPaintThread(..) |
-        M::LogEntry(..) => true,
+        // `navigator.storage` is in workers too (check 69).
         M::NewClientStorageConnection(..) |
+        M::LogEntry(..) => true,
         M::ConnectSharedWorker(_) |
         M::ServiceWorkerStateUpdateDone(..) |
         M::ServiceWorkerAlgorithm(_) |
@@ -1386,6 +1397,17 @@ fn rule_as(
                 .2
                 .for_each_carried_port(&mut |port| record.pass_port_on(port));
             the_act_is_the_persons(record, &mut message);
+            // The storage thread is given a callback of the first process, never the process's
+            // own end (check 69).
+            if let M::NewClientStorageConnection(origin, client) = &mut message.2 {
+                match storage::gate_connection(record, origin, client.clone()) {
+                    Ok(gated) => *client = gated,
+                    Err(refused) => {
+                        record.turn_away(CHANNEL, &refused);
+                        return None;
+                    },
+                }
+            }
             // The page is at the address of its history entry from now on.
             if let (_, pipeline, M::PushHistoryState(_, url, _) | M::ReplaceHistoryState(_, url)) =
                 &message
