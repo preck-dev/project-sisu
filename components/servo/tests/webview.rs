@@ -2157,12 +2157,24 @@ fn test_a_new_tab_given_an_address_keeps_the_title_of_its_page() {
 }
 
 /// A page that was busy while it was left has not heard of it yet: the title and the icon that
-/// it sets then must not stay in place of those of the page shown (issue #2316). The page is
-/// kept busy by `alert`, which lasts until the test answers it.
+/// it sets then must not stay in place of those of the page shown (issue #2316).
 #[test]
 fn test_a_page_that_was_left_does_not_change_the_title_of_the_page_shown() {
+    a_left_page_sets_late(Some("Late"));
+}
+
+/// The same for a page that sets only its icon late: no title of its comes to be noticed.
+#[test]
+fn test_a_page_that_was_left_does_not_change_the_icon_of_the_page_shown() {
+    a_left_page_sets_late(None);
+}
+
+/// Leaves a page while `alert` keeps it busy, which lasts until the test answers it. The page
+/// then sets its icon, and `late_title` if there is one.
+fn a_left_page_sets_late(late_title: Option<&str>) {
     let servo_test = ServoTest::new();
-    servo_test.set_deadline(Duration::from_secs(60));
+    // Before nextest ends the test, so that the wait that failed is printed.
+    servo_test.set_deadline(Duration::from_secs(15));
     let left = Url::parse(
         "data:text/html,<title>Left</title>\
          <link rel=icon href=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVQIW2P8z8AARAwMjDAGACwBA/+8RVWvAAAAAElFTkSuQmCC\">",
@@ -2178,11 +2190,16 @@ fn test_a_page_that_was_left_does_not_change_the_title_of_the_page_shown() {
     servo_test.spin(|| webview.favicon().is_none());
 
     // The icon comes from the image cache the second time, so it is sent at once.
-    let script = "setTimeout(() => {
-        alert('busy');
-        document.head.append(document.querySelector('link').cloneNode());
-        document.title = 'Late';
-    }, 0)";
+    let set_title = late_title
+        .map(|title| format!("document.title = '{title}';"))
+        .unwrap_or_default();
+    let script = format!(
+        "setTimeout(() => {{
+            alert('busy');
+            document.head.append(document.querySelector('link').cloneNode());
+            {set_title}
+        }}, 0)"
+    );
     evaluate_javascript(&servo_test, webview.clone(), script).expect("Should start the timer");
     servo_test.spin(|| delegate.active_dialog.borrow().is_none());
 
@@ -2192,13 +2209,19 @@ fn test_a_page_that_was_left_does_not_change_the_title_of_the_page_shown() {
         .spin(|| webview.page_title().as_deref() != Some("Shown") || webview.favicon().is_some());
 
     delegate.titles.borrow_mut().clear();
+    delegate.favicon_changes.set(0);
     let Some(SimpleDialog::Alert(dialog)) = delegate.active_dialog.borrow_mut().take() else {
         panic!("Expected the alert of the page that was left");
     };
     dialog.confirm();
     servo_test.spin_for(
-        || "the late title of the page that was left".to_owned(),
-        || !delegate.titles.borrow().contains(&Some("Late".to_owned())),
+        || "the late icon and title of the page that was left".to_owned(),
+        || {
+            delegate.favicon_changes.get() == 0 ||
+                late_title.is_some_and(|title| {
+                    !delegate.titles.borrow().contains(&Some(title.to_owned()))
+                })
+        },
     );
     servo_test.spin_for(
         || "the title and the icon of the page shown".to_owned(),
@@ -2210,10 +2233,10 @@ fn test_a_page_that_was_left_does_not_change_the_title_of_the_page_shown() {
 
     webview.go_back(1);
     servo_test.spin_for(
-        || "the newest title of the page gone back to".to_owned(),
+        || "the newest title and icon of the page gone back to".to_owned(),
         || {
             webview.url().as_ref() != Some(&left) ||
-                webview.page_title().as_deref() != Some("Late") ||
+                webview.page_title().as_deref() != Some(late_title.unwrap_or("Left")) ||
                 webview.favicon().is_none()
         },
     );

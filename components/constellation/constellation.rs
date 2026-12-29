@@ -5100,20 +5100,32 @@ where
 
     /// A page says that it has sent the embedder a title or an icon. One that was left, and is
     /// kept in the history, may have been busy and not have heard of it yet (issue #2316). A
-    /// page on its way to the tab hears of it when it gets there, and says both again.
+    /// page on its way to the tab hears of it when it gets there, and says both again. What a
+    /// left page in another content process than the page shown sends is not passed on to the
+    /// embedder, so the page shown is not asked then, however often that page sets its title.
     fn handle_title_changed(&mut self, pipeline_id: PipelineId, title: String) {
         let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) else {
             return;
         };
         pipeline.title = title;
         let (webview_id, browsing_context_id) = (pipeline.webview_id, pipeline.browsing_context_id);
+        let own_process = pipeline
+            .event_loop
+            .is_in_own_process()
+            .then(|| pipeline.event_loop.id());
+        let unheard = own_process.is_some_and(|event_loop_id| {
+            self.browsing_contexts
+                .get(&BrowsingContextId::from(webview_id))
+                .and_then(|shown| self.pipelines.get(&shown.pipeline_id))
+                .is_some_and(|shown| shown.event_loop.id() != event_loop_id)
+        });
         let pending = self.webviews.get(&webview_id).is_some_and(|webview| {
             webview
                 .pending_changes
                 .iter()
                 .any(|change| change.new_pipeline_id == pipeline_id)
         });
-        if !pending {
+        if !pending && !unheard {
             self.doubt_title_of_page(webview_id, browsing_context_id, pipeline_id);
         }
     }
