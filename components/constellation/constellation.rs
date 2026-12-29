@@ -2756,11 +2756,13 @@ where
             ScriptToConstellationMessage::LoadFinished {
                 aborted,
                 initial_about_blank,
+                iframe_told,
             } => self.handle_load_finished_message(
                 webview_id,
                 source_pipeline_id,
                 aborted,
                 initial_about_blank,
+                iframe_told,
             ),
             // Handle navigating to a fragment
             ScriptToConstellationMessage::NavigatedToFragment(
@@ -8312,6 +8314,7 @@ where
         pipeline_id: PipelineId,
         aborted: bool,
         initial_about_blank: bool,
+        iframe_told: bool,
     ) {
         debug!("Load finished in {pipeline_id:?} aborted={aborted}");
         if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
@@ -8351,7 +8354,7 @@ where
                 return;
             }
             self.finish_webview_navigation_if_idle(webview_id, aborted);
-        } else {
+        } else if !iframe_told {
             self.handle_subframe_load_finished(pipeline_id, aborted, initial_about_blank);
         }
     }

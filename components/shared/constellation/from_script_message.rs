@@ -959,6 +959,9 @@ pub enum ScriptToConstellationMessage {
     LoadFinished {
         aborted: bool,
         initial_about_blank: bool,
+        /// The page's own script thread has queued the task that tells the `<iframe>` around it,
+        /// so the constellation tells nobody (issue #2289).
+        iframe_told: bool,
     },
     /// A new load has been requested, with an option to replace the current entry once loaded
     /// instead of adding a new entry.

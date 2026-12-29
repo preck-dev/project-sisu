@@ -1047,6 +1047,12 @@ impl HTMLIFrameElement {
         self.pending_navigation.set(true);
     }
 
+    /// Whether the element asked for this page itself and has not asked for another since.
+    pub(crate) fn waits_for_load_of(&self, pipeline_id: PipelineId) -> bool {
+        self.pending_pipeline_id.get() == Some(pipeline_id) &&
+            self.asked_pipeline_id.get().is_none()
+    }
+
     /// The load for this `<iframe>` has finished. This may or may not trigger the
     /// `<iframe>` load event steps depending on whether or not the load was aborted
     /// or if it's an initial `about:blank` load.
