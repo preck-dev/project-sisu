@@ -1806,12 +1806,8 @@ impl Document {
     pub(crate) fn title_changed(&self) {
         if self.browsing_context().is_some() {
             self.send_title_to_embedder();
-            let title = String::from(self.Title());
-            self.window
-                .send_to_constellation(ScriptToConstellationMessage::TitleChanged(
-                    self.window.pipeline_id(),
-                    title.clone(),
-                ));
+            #[cfg_attr(not(feature = "devtools"), expect(unused_variables))]
+            let title = self.send_title_to_constellation();
             #[cfg(feature = "devtools")]
             if let Some(chan) = self.window.as_global_scope().devtools_chan() {
                 let _ = chan.send(ScriptToDevtoolsControlMsg::TitleChanged(
@@ -1820,6 +1816,18 @@ impl Document {
                 ));
             }
         }
+    }
+
+    /// The constellation hears of each title and icon that is sent to the embedder, and has the
+    /// page shown say its own again if this one is not it (issue #2316).
+    fn send_title_to_constellation(&self) -> String {
+        let title = String::from(self.Title());
+        self.window
+            .send_to_constellation(ScriptToConstellationMessage::TitleChanged(
+                self.window.pipeline_id(),
+                title.clone(),
+            ));
+        title
     }
 
     /// Determine the title of the [`Document`] according to the specification at:
@@ -6287,6 +6295,9 @@ impl Document {
     pub(crate) fn set_favicon(&self, favicon: Image) {
         *self.favicon.borrow_mut() = Some(favicon);
         self.notify_embedder_favicon();
+        if self.window.is_top_level() && self.browsing_context().is_some() {
+            self.send_title_to_constellation();
+        }
     }
 
     pub(crate) fn favicon(&self) -> Option<Image> {

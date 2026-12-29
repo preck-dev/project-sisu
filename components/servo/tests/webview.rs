@@ -2156,6 +2156,69 @@ fn test_a_new_tab_given_an_address_keeps_the_title_of_its_page() {
     assert_eq!(titles, vec![Some("Given".to_owned()); 40]);
 }
 
+/// A page that was busy while it was left has not heard of it yet: the title and the icon that
+/// it sets then must not stay in place of those of the page shown (issue #2316). The page is
+/// kept busy by `alert`, which lasts until the test answers it.
+#[test]
+fn test_a_page_that_was_left_does_not_change_the_title_of_the_page_shown() {
+    let servo_test = ServoTest::new();
+    servo_test.set_deadline(Duration::from_secs(60));
+    let left = Url::parse(
+        "data:text/html,<title>Left</title>\
+         <link rel=icon href=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVQIW2P8z8AARAwMjDAGACwBA/+8RVWvAAAAAElFTkSuQmCC\">",
+    )
+    .unwrap();
+    let shown = Url::parse("data:text/html,<title>Shown</title>").unwrap();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(left.clone())
+        .build();
+    wait_for_page(&servo_test, &webview, &left);
+    servo_test.spin(|| webview.favicon().is_none());
+
+    // The icon comes from the image cache the second time, so it is sent at once.
+    let script = "setTimeout(() => {
+        alert('busy');
+        document.head.append(document.querySelector('link').cloneNode());
+        document.title = 'Late';
+    }, 0)";
+    evaluate_javascript(&servo_test, webview.clone(), script).expect("Should start the timer");
+    servo_test.spin(|| delegate.active_dialog.borrow().is_none());
+
+    webview.load(shown.clone());
+    wait_for_page(&servo_test, &webview, &shown);
+    servo_test
+        .spin(|| webview.page_title().as_deref() != Some("Shown") || webview.favicon().is_some());
+
+    delegate.titles.borrow_mut().clear();
+    let Some(SimpleDialog::Alert(dialog)) = delegate.active_dialog.borrow_mut().take() else {
+        panic!("Expected the alert of the page that was left");
+    };
+    dialog.confirm();
+    servo_test.spin_for(
+        || "the late title of the page that was left".to_owned(),
+        || !delegate.titles.borrow().contains(&Some("Late".to_owned())),
+    );
+    servo_test.spin_for(
+        || "the title and the icon of the page shown".to_owned(),
+        || webview.page_title().as_deref() != Some("Shown") || webview.favicon().is_some(),
+    );
+    spin_a_while(&servo_test);
+    assert_eq!(webview.page_title().as_deref(), Some("Shown"));
+    assert!(webview.favicon().is_none());
+
+    webview.go_back(1);
+    servo_test.spin_for(
+        || "the newest title of the page gone back to".to_owned(),
+        || {
+            webview.url().as_ref() != Some(&left) ||
+                webview.page_title().as_deref() != Some("Late") ||
+                webview.favicon().is_none()
+        },
+    );
+}
+
 /// The path of the address shown, and the length of the history.
 fn shown_and_history_length(servo_test: &ServoTest, webview: &WebView) -> (String, f64) {
     let path = webview
