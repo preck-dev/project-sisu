@@ -242,7 +242,11 @@ impl<'dom> LayoutDom<'dom, Attr> {
 /// A helper function to check if attribute is relevant.
 pub(crate) fn is_relevant_attribute(namespace: &Namespace, local_name: &LocalName) -> bool {
     // <https://svgwg.org/svg2-draft/linking.html#XLinkHrefAttribute>
-    namespace == &ns!() || (namespace == &ns!(xlink) && local_name == &local_name!("href"))
+    // `xml:lang` gives the language of an element and of what is under it.
+    // <https://html.spec.whatwg.org/multipage/#language>
+    namespace == &ns!() ||
+        (namespace == &ns!(xlink) && local_name == &local_name!("href")) ||
+        (namespace == &ns!(xml) && local_name == &local_name!("lang"))
 }
 
 /// A help function to check if an attribute is a boolean attribute.
