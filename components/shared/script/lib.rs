@@ -266,7 +266,8 @@ pub enum ScriptThreadMessage {
     /// recently hovered cursor position and resetting the cursor. This happens after a
     /// display list update is rendered.
     RefreshCursor(PipelineId),
-    /// Requests that the script thread immediately send the constellation the title of a pipeline.
+    /// Requests that the script thread immediately send the embedder the title and the icon of a
+    /// pipeline.
     GetTitle(PipelineId),
     /// Notifies script thread of a change to one of its document's activity
     SetDocumentActivity(PipelineId, DocumentActivity),

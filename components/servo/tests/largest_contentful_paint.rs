@@ -3,8 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Largest Contententful Paint JS API unit tests.
-mod common;
-
 use std::rc::Rc;
 use std::thread::sleep;
 use std::time::Duration;

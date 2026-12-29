@@ -134,10 +134,10 @@ cargo test -p preck-js --no-default-features --features boa -- --nocapture
 **Run it yourself**, after a build (`./mach build`), on Linux:
 
 ```sh
-./mach test-unit -p servo -- -E 'binary(accessibility_census)'               # the check
-./mach test-unit -p servo -- -E 'binary(accessibility_census)' --no-capture  # and print what it found
-CENSUS_UPDATE=1 ./mach test-unit -p servo -- -E 'binary(accessibility_census)'   # write the expected file, then read git diff
-CENSUS_OUT=/tmp/census.txt ./mach test-unit -p servo -- -E 'binary(accessibility_census)'   # the whole census to a file
+./mach test-unit -p servo -- -E 'test(/^engine::accessibility_census::/)'               # the check
+./mach test-unit -p servo -- -E 'test(/^engine::accessibility_census::/)' --no-capture  # and print what it found
+CENSUS_UPDATE=1 ./mach test-unit -p servo -- -E 'test(/^engine::accessibility_census::/)'   # write the expected file, then read git diff
+CENSUS_OUT=/tmp/census.txt ./mach test-unit -p servo -- -E 'test(/^engine::accessibility_census::/)'   # the whole census to a file
 ```
 
 The page and the expected file are in `design/accessibility-page-content/census/`, beside the program that measured the page (the record of the measurement in `design/accessibility-page-content.md`). The page is therefore not to be edited without reading the rule above. The first run of the servo tests is a build of the engine with the features the tests need, and takes as long as a full build.

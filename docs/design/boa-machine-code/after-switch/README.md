@@ -24,7 +24,7 @@ Nothing here is used by the browser. Sites are named by their position in [the l
 | `results/by-kind.txt` | The replays by kind of work, Boa and V8 ([`by_kind.py`](../../../measurements/boa-speed/replay/by_kind.py)) |
 | `results/opcodes.txt` | The share of each opcode with everything it calls ([`by_opcode.py`](../../../measurements/boa-speed/replay/by_opcode.py), without counts) |
 | `results/calls.md` | The counted replays of topic 2, calls ([after-switch.md](../after-switch.md), section 5), with the same tools |
-| `results/replays.tsv` | Every counted replay. `boa` is the build of the visits; `boa-base`, `boa-numbers` and `boa-names` are the trial |
+| `results/replays.tsv` | The counted replays of the visits' build (`boa`) and of the trial (`boa-base`, `boa-numbers`, `boa-names`). Those of topic 2 are in `results/calls.md` |
 
 ## The programs
 

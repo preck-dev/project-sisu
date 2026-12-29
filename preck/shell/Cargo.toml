@@ -277,6 +277,12 @@ required-features = ["window"]
 name = "crash_page"
 required-features = ["window"]
 
+# The page test of what an assistive tool is given when a tab is closed, crashes or moves
+# (issue #2304).
+[[test]]
+name = "tree_updates_page"
+required-features = ["window"]
+
 # The page test of `--sandbox` where the system has neither a user namespace nor Landlock: no
 # content process starts, nothing is asked of the site, and the window's page says why. Linux.
 [[test]]

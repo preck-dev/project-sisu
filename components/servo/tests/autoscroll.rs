@@ -7,8 +7,6 @@
 //! What the engine gives an embedder that scrolls with the middle button (issue #1227): which
 //! presses the page leaves to it, the links clicked with that button, and the scrolling.
 
-mod common;
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

@@ -822,7 +822,7 @@ jobs:
           # Starts the window on an address, runs uia-dump on it, and ends the window and everything
           # it started, whatever happened. The exit code of uia-dump goes to $script:codes.
           $script:codes = @{}
-          function Read-Window([string]$Label, [string[]]$Address, [string[]]$Commands, [string[]]$Keys = @(), [string[]]$Then = @(), [string]$Ready = '') {
+          function Read-Window([string]$Label, [string[]]$Address, [string[]]$Commands, [string[]]$Keys = @(), [string[]]$Then = @(), [string]$Ready = '', [scriptblock]$Between = $null) {
             $log = Join-Path $env:RUNNER_TEMP "uia-shell-$Label.out"
             $err = Join-Path $env:RUNNER_TEMP "uia-shell-$Label.err"
             # A window that is not given a folder keeps nothing: no read touches the account's.
@@ -840,14 +840,16 @@ jobs:
               }
               & target\debug\uia-dump.exe --pid $shell.Id --wait 120 @Commands
               $script:codes[$Label] = $LASTEXITCODE
-              # Keys, as a person presses them (SendKeys notation), and then a second reading of
-              # the same window. The first run has put the window in front.
-              if ($Keys.Count -gt 0) {
+              # Keys, as a person presses them (SendKeys notation), or something done to the
+              # program from outside, and then a second reading of the same window. The first run
+              # has put the window in front.
+              if ($Keys.Count -gt 0 -or $Between) {
                 Add-Type -AssemblyName System.Windows.Forms
                 foreach ($key in $Keys) {
                   [System.Windows.Forms.SendKeys]::SendWait($key)
                   Start-Sleep -Milliseconds 1200
                 }
+                if ($Between) { & $Between $shell }
                 & target\debug\uia-dump.exe --pid $shell.Id --wait 120 @Then
                 if ($LASTEXITCODE -ne 0) { $script:codes[$Label] = $LASTEXITCODE }
               }
@@ -1136,6 +1138,42 @@ jobs:
             'focus', 'Open a new tab', 'expect-focused', 'Button', 'Open a new tab',
             'select', 'Tab two', 'sleep', '1500',
             'check-tree', 'preck\shell\uia-expected-tree-tabs-chosen.txt',
+            'dump'
+          )
+
+          # A tab is closed while UI Automation reads its page (issue #2304): the same three tabs,
+          # the first closed with Ctrl+W, as a person closes it. The window must go on to hand
+          # over its trees: the page of the tab that is shown then is found, and after it that
+          # of the other.
+          Read-Window 'closed' @('--profile', $tabsProfile) @(
+            'select', 'Tab one', 'sleep', '1500',
+            'expect-heading', 'Tab one',
+            'focus', 'Address'
+          ) -Keys @('^w') -Then @(
+            'expect-heading', 'Tab three',
+            'select', 'Tab two', 'sleep', '1500',
+            'expect-heading', 'Tab two',
+            'dump'
+          )
+
+          # A page crashes while UI Automation reads it (issue #2304): the pages run in content
+          # processes, and the one of the census page is ended from outside. The window shows its
+          # own page for it, and the census page again after a press of Reload.
+          $censusPage = ([System.Uri](Join-Path $PWD 'docs\design\accessibility-page-content\census\page.html')).AbsoluteUri
+          Read-Window 'crashed' @('--multiprocess', $censusPage) @(
+            'expect-heading', 'Census heading one'
+          ) -Between {
+            param($shell)
+            $found = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($shell.Id)" |
+              Where-Object { $_.Name -eq 'preck-shell.exe' -and $_.CommandLine -like '*--content-process*' })
+            "ending $($found.Count) content process(es)"
+            if ($found.Count -eq 0) { $script:codes['crashed'] = 1 }
+            $found | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            Start-Sleep -Seconds 3
+          } -Then @(
+            'expect', 'Document', 'This page stopped working',
+            'invoke', 'Reload', 'sleep', '3000',
+            'expect-heading', 'Census heading one',
             'dump'
           )
 

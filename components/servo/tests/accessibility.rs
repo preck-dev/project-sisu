@@ -3,8 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! WebView API unit tests.
-mod common;
-
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fmt::Write as _;

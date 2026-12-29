@@ -7,14 +7,13 @@
 //! Links whose address a new tab cannot have (issue #1344), with one process. The same with
 //! several is in `multiprocess/unopenable_link.rs`.
 
-mod common;
 #[path = "unopenable_link/scenario.rs"]
 mod scenario;
 
 #[test]
 fn test_links_that_a_new_tab_cannot_have() {
     scenario::links_that_a_new_tab_cannot_have(
-        common::ServoTest::new(),
+        crate::common::ServoTest::new(),
         std::time::Duration::from_secs(16),
     );
 }

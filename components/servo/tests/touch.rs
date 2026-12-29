@@ -3,8 +3,6 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 //! Touch event unit tests.
-mod common;
-
 use std::rc::Rc;
 
 use servo::{

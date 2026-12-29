@@ -26,8 +26,6 @@
 //!
 //! This file is the only addition to Servo's own directories. It changes nothing of Servo's.
 
-mod common;
-
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;

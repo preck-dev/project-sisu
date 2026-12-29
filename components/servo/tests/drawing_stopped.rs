@@ -8,8 +8,6 @@
 //! screenshots that wait and the ones asked for afterwards end with an error, and Servo still
 //! shuts down.
 
-mod common;
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;

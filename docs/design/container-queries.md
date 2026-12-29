@@ -48,6 +48,8 @@ Not the whole subtree is styled again, only what the size can change:
 - **An element with animations that was first styled in this reflow**: its keyframes may have been computed before the container had its size, so the animation starts anew. A running animation keeps the values of its keyframes, also where they are in container units.
 - **An element first styled in this reflow that can have a `::marker` or a `::backdrop` box**: a list item (also as `::before` or `::after`), or an element in the top layer. The styles of these boxes are computed when the box is built and leave no flag on the element, so the first pass would stay. A later new size does not rebuild these boxes.
 
+**`font-size` and `font`** take the container units only with the pref on (issue #2292). The container is the nearest one above the element, never the element itself. Such an element is marked by the rule for container units above, and what inherits from it, or counts in `em` or `lh` of it, follows as after any change of a font size. Until `container-type: size` is built (section 9, step 3), a font size that needs an axis of such a container is inherited: layout has no size for it, and one from further out or from the window could be many times too large. Other properties do take that one.
+
 What inherits from these follows in the style traversal, as after any change. A container under which nothing is marked passes the walk on at once to the containers inside it.
 
 **The first style.** An element that a reflow styles for the first time may get its final style only in a later pass. When a container gets a new size, each element that is marked, and each one under a marked one, loses that style if it got it in this reflow (or in the reflows that go on with it after the limit of passes), and the next pass styles it as new. So no transition starts from a style that was never shown. Each element keeps the number of the reflow that first styled it.
@@ -86,4 +88,4 @@ Servo has an open request to implement size queries and an open, unmerged pull r
 
 1. Pull request: `inline-size`, the passes, the flag, tests, behind the pref.
 2. The pref on: an independent formatting context, tables, transitions, the web platform tests of `css/css-conditional/container-queries`.
-3. `container-type: size`.
+3. `container-type: size`. With it goes the rule in Stylo that a `font-size` under such a container of unknown size is inherited (section 4).

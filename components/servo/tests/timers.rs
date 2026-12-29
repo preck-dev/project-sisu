@@ -5,8 +5,6 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! How often the timers of a page run.
-mod common;
-
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
