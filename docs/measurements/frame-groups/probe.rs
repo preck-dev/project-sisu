@@ -5,7 +5,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Measures the time of a picture while a page is scrolled (issue #1568). Not a test of the suite:
-//! copy it to `components/servo/tests/` and run it with `PROBE_URL` set, see `README.md`.
+//! copy it to `components/servo/tests/`, give it a `[[test]]` in `components/servo/Cargo.toml` (as
+//! `job.sh` does) and run it with `PROBE_URL` set, see `README.md`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
