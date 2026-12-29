@@ -507,6 +507,10 @@ fn with_a_crashed_notice() -> Tab {
     // The panic reaches the constellation through the log. The hook goes back to what it was,
     // so that a failure after the crash is printed.
     std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+    // The script thread that crashes reads this program's symbols for its backtrace before it
+    // tells of the crash. The first read of them from the disk can take longer than the time for
+    // the crash, so they are read here, before that time starts.
+    drop(std::backtrace::Backtrace::force_capture().to_string());
     tab.webview
         .evaluate_javascript("ServoTestUtils.panic()", |_| {});
     spin_for(&tab.servo_test, "the crash", || {
