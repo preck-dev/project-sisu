@@ -180,6 +180,22 @@ What an attacker gains is as #2110 has it, step by step: by taking over the comp
 | 2 | What a frame borrows can be reached from a root that the collector follows, wherever a collection or a slice of one can run: also while a generator or an async function is put aside, and when a getter or a proxy runs script in the middle of a call | Of the `unsafe` code **and of the collector** | As topic 1, and the engine's tests with a collection at every allocation and again with collections in slices; `vm-implied` with a collection at every allocation too |
 | 3 | **The collector clears an entry whose shape has died, before that memory can be used again.** The other safe way, an entry that keeps its shape alive, is simpler, but could keep objects of closed pages alive with it. It is the way back if the clearing costs too much | As topic 2 | As topic 2, and a test that lets a cached shape die, has its address used by another shape, and runs the same place again: it must miss |
 
+**Topic 2, as tried (29 December 2026).** A call of a script function costs Boa about 1,100 instructions more than the same code written in place. Frames that borrow their code, realm, script and environments instead of counting them save about 40 of these; a spike of it (fork branch `spike/lean-call-2245`) made calls 1 to 6 % slower, because the larger frame is then copied instead of built in place, and replays of 14 and 26 showed no gain in time. At position 26, 5 % needs 127 instructions less for every call. The frame struct as a whole is about 250 of the 1,100; only a frame without a struct, written in place on the value stack, could win most of that, and it is one large change of every user of `CallFrame` and of the collector's rules, not a series of small steps. Three quarters of a call are the protocol around the frame: 12 more opcodes to dispatch, values pushed and popped with a count each, the generic call path. The next step for calls is there, without `unsafe`: fewer opcodes for passing the result and for returning (an estimated 3 to 4 % at 26), then `this` and the reads that the cache answers within the loop. The step by step table is in section 1 of `spike-2245/README.md` on that branch.
+
+That next step is fork pull request 199, and it meets the rule of this section: 3 % fewer instructions at 26 and 57, and no more time beyond the spread of the runs. Script thread, medians of replays of the browser at `72e9cc0f2` with Boa exchanged, `7675faca53` (three runs) against `64474164ca`, which adds pull request 199 (six runs):
+
+| Position | Instructions, billions | | Seconds | |
+| ---: | ---: | ---: | ---: | ---: |
+| 14 | 253.6 to 250.8 | -1.1 % | 25.8 to 24.6 | -4.5 % |
+| 26 | 111.8 to 108.0 | **-3.4 %** | 10.0 to 9.5 | -5.7 % |
+| 57 | 120.6 to 115.2 | **-4.5 %** | 13.3 to 12.8 | -3.9 % |
+| 89 | 335.0 to 334.4 | -0.2 % | 26.6 to 27.5 | +3.3 % |
+
+- **The times spread by several per cent,** so those at 14, 26 and 57 say "no more time" and not that time was gained.
+- **A small loss of time at 89 is not ruled out.** A second series of eight runs of each, in the order A B B A, gave medians of 27.12 and 27.10 s and means 0.8 % apart (standard error 2.4). All 25 runs of both series together give +1.8 % (standard error 1.9). One run before the change had 28 missing answers; without it the figure is +2.7 %. That is within the noise, and the rule is taken as met.
+- **With pull request 200 on top** (`31f981152`, cheaper reads that the cache answers; not merged when this was written), three runs: instructions 245.8, 106.5, 113.8 and 330.6 billion at 14, 26, 57 and 89, that is 1 to 2 % fewer than with 199 alone; seconds 24.0, 9.7, 13.0 and 27.3.
+- Position 14 ran in one process with the three preferences of `-window`. Every run is in [`results/calls.tsv`](after-switch/results/calls.tsv).
+
 Together about 1,000 to 2,000 lines, all in the fork, each step of use by itself. The note's compiler is 6,000 to 10,000 lines for x86-64 and the lockdown's part of 1,000 to 1,500, of use only at the end, and a third more for aarch64.
 
 **What it should reach:** half of the way to V8 in section 3 would be about 16 s at 14, 7 s at 26 and 11 s at 57. That is a goal and no forecast.
