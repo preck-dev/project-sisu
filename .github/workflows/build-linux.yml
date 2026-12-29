@@ -775,6 +775,13 @@ jobs:
         if: ${{ !cancelled() && github.job == 'unit' }}
         run: python3 etc/ci/flaky_tests.py target/nextest/ci/junit.xml
 
+      # The test programs of the step above take most of the disk, and no later step runs them: without this the
+      # steps below, and the packing of the store, fill the disk (docs/checks/build-cache.md, "Disk on Linux").
+      # Before it deletes, the script says what fills `target`, which is where the part's use is highest.
+      - name: Say what fills target, and delete the test programs (etc/ci/disk_report.py)
+        if: ${{ !cancelled() && github.job == 'unit' }}
+        run: python3 etc/ci/disk_report.py --delete-test-programs
+
       # One step for each `cargo test` command, in alphabetical order of the command (the
       # arguments after `--locked`), so that a new one lands in a place of its own and does not
       # touch its neighbours. docs/checks.md has one row for each, in the same order, and
@@ -1654,6 +1661,7 @@ jobs:
         run: |
           df -h / | tail -n 1
           du -sh target || true
+          python3 etc/ci/disk_report.py || true
           echo "Peak memory in use, MiB: $(sort -n "$RUNNER_TEMP/memory-used-mib.txt" | tail -n 1)"
 
       # Only a push to dev uploads a part's own store (issue #592). sccache has stopped by now
@@ -1665,6 +1673,7 @@ jobs:
         run: |
           tar -C "$SCCACHE_DIR" -cf "$RUNNER_TEMP/store.tar" .
           ls -l "$RUNNER_TEMP/store.tar"
+          df -h / | tail -n 1
 
       - name: Upload the part's own store
         if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.pack.outcome == 'success' }}
