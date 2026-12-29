@@ -14,28 +14,35 @@ div { width: 50px; height: 50px; background: green }
 .red { background: red }
 </style>
 <title>A foreignObject whose place is not a number is left out, and the page comes to rest</title>
-<!-- The numbers are finite as written and not finite in the precision that layout uses. -->
+<!-- The numbers are finite as written and not finite in the precision that layout uses. An empty div
+     can go into the picture as a rectangle and one with a child cannot, so a red one is only shown if
+     layout places it. A viewBox that layout cannot use leaves its box to the picture, which ignores
+     that viewBox. -->
 <svg width="200" height="50">
   <g transform="scale(1e39)">
-    <foreignObject x="50" width="50" height="50"><div class="red"></div></foreignObject>
+    <foreignObject x="50" width="50" height="50"><div class="red"><span></span></div></foreignObject>
   </g>
   <g transform="scale(1e30)">
     <g transform="scale(1e30)">
-      <foreignObject x="100" width="50" height="50"><div class="red"></div></foreignObject>
+      <foreignObject x="100" width="50" height="50"><div class="red"><span></span></div></foreignObject>
     </g>
   </g>
   <foreignObject width="50" height="50"><div></div></foreignObject>
 </svg>
 <svg width="200" height="50" transform="scale(1e39)">
-  <foreignObject width="50" height="50"><div class="red"></div></foreignObject>
+  <foreignObject width="50" height="50"><div class="red"><span></span></div></foreignObject>
 </svg>
 <svg width="200" height="50" viewBox="0 0 1e-50 50">
-  <foreignObject width="50" height="50"><div class="red"></div></foreignObject>
+  <foreignObject width="50" height="50"><div></div></foreignObject>
 </svg>
 <svg width="200" height="50" viewBox="0 0 1e39 50">
-  <foreignObject width="50" height="50"><div class="red"></div></foreignObject>
+  <foreignObject width="50" height="50"><div></div></foreignObject>
 </svg>
 <svg width="200" height="50" viewBox="0 0 1e-30 1e-30">
-  <foreignObject x="1e20" width="50" height="50"><div class="red"></div></foreignObject>
+  <foreignObject x="1e20" width="50" height="50"><div class="red"><span></span></div></foreignObject>
+</svg>
+<!-- Here the matrix has no numbers already as written, from infinity times 0. -->
+<svg width="200" height="50" transform="scale(1e200) scale(1e200) scale(0)">
+  <foreignObject width="50" height="50"><div class="red"><span></span></div></foreignObject>
 </svg>
 </html>
