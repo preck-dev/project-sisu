@@ -52,8 +52,8 @@ A step builds the list as before when any of these holds:
 - the matrix cannot be inverted (the box is then not drawn) or holds no number;
 - the box has several fragments, or no binding yet;
 - a scroll container could no longer reach the offset that it is at;
-- the values that wait for one message are more than it may carry;
-- the last list is more than five seconds old.
+- the values that wait for one message, or all that the last list was given, are more than one
+  message may carry.
 
 An assistive tool makes no difference: such a step goes by value, and the accessibility tree is not
 touched by it. The tree has no opacity, and its bounds are those without transforms. **Whoever puts
@@ -63,9 +63,18 @@ of what is in them, and not of the whole page (#2302).
 An animation or transition can end or be paused without any style changing. So each reflow
 asks the animations: a box that is not being ticked any more loses its binding, and a list is
 built. That list also says the last values again. This matters because `Paint` may have refused or
-lost the list that the values were for (#2183), and then dropped them. While the steps go on, the
-list that is at most five seconds old does the same. It is not built more often because a list
-of a heavy page takes long enough to make a picture late.
+lost the list that the values were for (#2183), and then dropped them.
+
+## The list again, without building it
+
+While the steps go on, the same loss is made good every five seconds (#2326). Layout keeps a copy
+of the last list that it sent, if that list binds a value, and sends it again with its number,
+followed by every value that it was given. A `Paint` that has the list takes only the values, and
+builds nothing from the list. One that does not have it installs it and then has the values. A list
+that `Paint` takes out of the scene itself, of a page in a frame that is left out, is taken again.
+
+The list used to be built anew every five seconds, which took 17 to 35 ms on a page with 4,000
+rows. The copy is written over the last one, in the same memory.
 
 ## What the first process does with the message
 
