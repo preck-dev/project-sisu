@@ -53,6 +53,7 @@ fn picture(gate: &Gate) -> Picture {
 struct Both {
     new: Gate,
     old: whole::Gate,
+    library: Library,
     taken: Vec<TreeUpdate>,
     refused: usize,
 }
@@ -67,6 +68,13 @@ impl Both {
                     picture(&self.new),
                     self.old.picture(),
                     "after {update:#?}, which followed {:#?}",
+                    self.taken
+                );
+                // The library is the judge of what may be taken, not the other check.
+                let lives = catch_unwind(AssertUnwindSafe(|| self.library.take(&update)));
+                assert!(
+                    lives.is_ok(),
+                    "the library ended on {update:#?}, which followed {:#?}",
                     self.taken
                 );
                 self.taken.push(update);
@@ -319,12 +327,19 @@ fn some_change(random: &mut Random, both: &Both, id: TreeId, next: &mut u64) -> 
     update(id, named_root, sent, focus)
 }
 
+/// How many cases a random comparison runs: `PRECK_TREE_ROUNDS` times as many, for a long run by
+/// hand.
+fn rounds(cases: usize) -> usize {
+    let times = std::env::var("PRECK_TREE_ROUNDS").ok();
+    cases * times.map_or(1, |times| times.parse().expect("a number"))
+}
+
 #[test]
 fn right_and_wrong_changes_get_the_same_verdict_from_both_checks() {
     let mut random = Random(0x2304);
     let trees = [TreeId::ROOT, VIEW, DOCUMENT, OTHER];
     let (mut taken, mut refused) = (0, 0);
-    for _ in 0..600 {
+    for _ in 0..rounds(600) {
         let mut both = Both::default();
         assert!(both.hand_over(window(false, 2)));
         assert!(both.hand_over(window(true, 2)));
@@ -344,6 +359,7 @@ fn right_and_wrong_changes_get_the_same_verdict_from_both_checks() {
         taken += both.taken.len();
         refused += both.refused;
     }
+    eprintln!("edited trees: {taken} taken, {refused} refused");
     assert!(taken > 15_000, "{taken}");
     assert!(refused > 10_000, "{refused}");
 }
@@ -355,7 +371,7 @@ fn updates_of_any_shape_get_the_same_verdict_from_both_checks() {
     let mut random = Random(0x2275);
     let trees = [TreeId::ROOT, VIEW, DOCUMENT];
     let mut taken = 0;
-    for _ in 0..3000 {
+    for _ in 0..rounds(3000) {
         let mut both = Both::default();
         assert!(both.hand_over(window(false, 2)));
         for _ in 0..60 {
@@ -374,6 +390,7 @@ fn updates_of_any_shape_get_the_same_verdict_from_both_checks() {
             taken += usize::from(both.hand_over(next));
         }
     }
+    eprintln!("updates of any shape: {taken} taken");
     assert!(taken > 2_000, "{taken}");
 }
 
@@ -382,7 +399,7 @@ fn updates_of_any_shape_get_the_same_verdict_from_both_checks() {
 fn long_lists_of_children_get_the_same_verdict_from_both_checks() {
     let mut random = Random(0x9);
     let (mut taken, mut refused) = (0, 0);
-    for _ in 0..3000 {
+    for _ in 0..rounds(3000) {
         // Few numbers, so that a child often comes back, or comes twice.
         let mut list: Vec<u64> = (10..50).collect();
         let mut both = Both::default();
@@ -425,6 +442,7 @@ fn long_lists_of_children_get_the_same_verdict_from_both_checks() {
             }
         }
     }
+    eprintln!("long lists: {taken} taken, {refused} refused");
     assert!(taken > 5_000, "{taken}");
     assert!(refused > 1_000, "{refused}");
 }
