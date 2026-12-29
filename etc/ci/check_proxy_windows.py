@@ -975,6 +975,15 @@ def self_test() -> int:
                 "the name up cannot be known"
             ],
         ),
+        (
+            "a service in a program of another name has an unknown caller too",
+            "cannot be known" in asked_by(with_(queries=[Query(7, "a.example")], services={7: "Spooler"}), "a.example"),
+        ),
+        (
+            "the proxy's own lookup is not named beside another's",
+            asked_by(with_(queries=[Query(1, "a.example"), Query(7, "a.example")], programs=seen), "a.example")
+            == ": asked by other.exe",
+        ),
         ("the services are read", read_services(listed) == {5: "CryptSvc,Dnscache"}),
         (
             "a run that asks past the proxy is red",
