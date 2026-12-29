@@ -1356,7 +1356,7 @@ V8 without any compiler needs 2.2 times less time than Boa at position 57 and ab
 
 ### A script that is read again (issue 2140), 27 December 2026
 
-**What was there already:** section 8. A function of a script is checked, and parsed when it is called, so "compile only what is called" is in the pinned Boa. `eval`, `Function` and modules are still parsed whole.
+**What was there already:** section 8. A function of a script is checked, and parsed when it is called, so "compile only what is called" is in the pinned Boa. `eval`, `Function` and modules were still parsed whole then; the fork has changed that since, but for a direct `eval` ("Modules, `eval` and `Function` wait too", below).
 
 **What two target sites read**, one visit each with a Boa that prints every text it reads (the fork at `b66d35d5`, `dev` at `bdfceccb08`; a release build, a shared Linux machine). "Again" means the same text in the same script thread:
 
@@ -1432,6 +1432,59 @@ The browser has this since the pin `2e919639`, with fork pull requests 193 (abov
 | 14 | 6 | 117.7 and 107.4 G, 8.8 % fewer | 10.6 s (10.4 to 11.0) and 9.4 s (9.1 to 10.0), 11 % less |
 | 57 | 5 | 122.6 and 121.1 G, 1.2 % fewer | 13.2 s (13.0 to 13.4) and 13.2 s (13.1 to 15.0), no difference |
 | 26 | 14 | 124.7 and 124.6 G, no difference | 10.6 s (10.2 to 13.0) and 10.6 s (10.2 to 14.0), no difference |
+
+### Modules, `eval` and `Function` wait too (issue 2249), 28 December 2026
+
+**What changed** (the fork's topic `late-modules`, fork pull request 197): the check of section 8 reads a module and the body given to `Function` too, not only a script. So the functions of a module, of the text of an indirect `eval` and of what `Function` makes are parsed at their first call. `read-before` keeps modules as well. The texts of `eval` and `Function` are not kept, and are checked only if a `{` follows a `)` or a `>` in them: most of what pages give to `eval` is data.
+
+**A direct `eval` is still parsed whole.** What a name in its functions means depends on what later `eval`s add around them. It would not be worth much: on the six sites below there were at most five such texts, 1 ms in all.
+
+**Reading, in a replay without a network**, milliseconds in all script threads, one run with each build. Both builds have a clock around each step, only to measure (the fork at `263aa912` and with the change):
+
+| Position | All reading | Modules | Functions at their first call | Indirect `eval` |
+| --- | ---: | ---: | ---: | ---: |
+| 94 | 1,337 and 492 | 1,308 and 286 | 14 and 191 | none |
+| 28 | 1,299 and 778 | 842 and 176 | 333 and 459 | none |
+| 78 | 3,927 and 4,016 | 56 and 12 | 2,608 and 2,613 | none |
+| 14 | 1,183 and 1,174 | none | 890 and 886 | none |
+| 26 | 883 and 879 | none | 717 and 709 | none |
+| 57 | 589 and 660 | none | 185 and 184 | 338 and 404 |
+
+- **94 and 28 gain, 78 does not:** it has two small modules. What it reads are classic scripts and functions at their first call.
+- **57 lost at first.** It gives one text of 1.3 million code units to `eval` again and again, nearly all of it data, and the search for a function went through it unit by unit. Since then the search goes by blocks of 32 units. The two tables below have that build, this one does not.
+
+**The whole visit, replayed three times with each build in turns**, the fork at `b5e514ce` without and with the change, the settings of the window; medians of the busiest script thread, and the peak of the resident memory of all processes (series 13 of [`replays.tsv`](../measurements/boa-speed/replay/replays.tsv), which has no memory):
+
+| Position | Instructions before and after | Script time | Peak memory |
+| --- | ---: | ---: | ---: |
+| 94 | 17.5 and 14.0 G, **20 % fewer** | 3.5 and 2.9 s | 1,173 and 878 MiB, **25 % less** |
+| 78 | 54.2 and 53.6 G, 1 % fewer | 10.4 and 9.3 s (9.1 to 12.8 and 9.2 to 11.3) | 1,881 and 1,878 MiB |
+| 28 | never at rest, ends at the limit of 120 s | the same | 1,079 (928 to 1,133) and 1,043 MiB (1,004 to 1,080) |
+| 57 | 124.2 and 124.3 G, no difference | 14.5 and 13.5 s (13.3 to 14.8 and 13.3 to 16.3) | 611 and 616 MiB |
+| 14 | 158.3 and 157.9 G, no difference | 14.4 and 14.6 s | 877 and 860 MiB |
+| 26 | 144.3 and 144.9 G, no difference | 15.6 and 15.1 s | 778 and 774 MiB |
+
+One of the three runs with the change at 14 took 204.9 G; the machine was busy then (load 16), and the other two took 157.9 and 157.5.
+
+**Live visits until the page can be used**, three with each build in turns, means in seconds ([`late-modules-visits.tsv`](../measurements/boa-speed/late-modules-visits.tsv)):
+
+| Position | Reading scripts, before and after | Usable, before and after |
+| --- | ---: | ---: |
+| 94 | 1.46 and 0.53 | 12.0 and 11.1 |
+| 28 | 1.42 and 0.81 | 23.3 and 22.6 |
+| 78 | 3.60 (two visits) and 3.59 | 14.7 (two visits) and 14.1 |
+| 14 | 1.28 and 1.37 | 32.9 and 24.0 |
+
+- **The time until usable proves nothing here:** the visits differ by more than the reading. At 14 the page has two kinds of visits, of about 20 and about 32 s: all three before the change were long, one of the three with it. Three visits cannot say whether that is chance; the replays, which show no difference, speak for it.
+- **26 cannot be judged live:** that evening it was usable after half a second with hardly any script. One visit to 78 before the change was like that too and is left out.
+
+**Correctness.** Test262 with `-O`, `7675faca` against the change (`38afe7e9`): 44,974 passed, 7,127 failed and 1,477 ignored on both sides, and none of the 53,578 results differs (the features that Boa calls experimental are off). 100,000 random programs of each of six kinds gave no panic, and did the same with and without late functions; so did 300,000 of each on the build of the replays (`2db828ef`). Of 38 mutants 37 are caught; the one left takes away a check that `export { if }` fails without it too, because nothing can declare such a name.
+
+The review found two faults in the build of the replays, both in `Function` and both mended since. A function in the *parameters* took its text from the body, so `toString` gave a wrong text or ended the process; now the body is parsed whole if the parameters could hold a function. And the text of the body was kept when no function was in it; 20,000 functions of 5,000 letters now take the 427 MiB that they took before the change. The replays and visits were not repeated after these mends.
+
+**What makes the first call of a function dear.** The clock gives, for parse, scopes, optimiser and compiling: 1,250, 283, 70 and 588 ms at 78; 506, 100, 30 and 250 ms at 14. So the parser is the largest step, 57 % at both. Samples below the first call (77 at 14, 80 at 26 and 421 in three runs at 78) show no single cause in it: the parser's own functions 27 to 36 %, the lexer 21 to 25 %, the buffer of tokens 17 to 21 %, the table of names 8 to 17 %, the checks on the finished tree 6 to 10 %, allocation 4 to 10 %.
+
+**What a cheaper parser would bring (an estimate, nothing of it is built):** without the buffer of tokens at all, at most about 0.25 s at 78 and 0.1 s at 14; a parser twice as fast, 0.6 s at 78 and 0.25 s at 14. That is under 5 % of the time until 78 can be used and about 1 % at 14, for a rewrite of the parser that every merge from upstream would have to carry.
 
 ### Tried and not merged
 

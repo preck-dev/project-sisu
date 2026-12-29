@@ -27,13 +27,13 @@
 
 #![cfg(all(feature = "boa", target_pointer_width = "64"))]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr::{self, NonNull};
 use std::sync::{Mutex, OnceLock, mpsc};
 
 use boa_engine::object::{FunctionObjectBuilder, JsObject, ObjectInitializer};
 use boa_engine::prelude::{Finalize, Trace};
-use boa_engine::property::Attribute;
+use boa_engine::property::{Attribute, PropertyDescriptor};
 use boa_engine::{
     Context, JsArgs, JsNativeError, JsResult, JsString, JsValue, NativeFunction, Source, js_string,
 };
@@ -272,8 +272,19 @@ fn add_name(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<Js
     Ok(JsValue::undefined())
 }
 
-/// `length` of the prototype, the getter.
+thread_local! {
+    /// How often the getter of `size` and `length` was called as a function.
+    static GETTER_CALLS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// `getterCalls()`: what [`GETTER_CALLS`] counts.
+fn getter_calls(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    Ok(GETTER_CALLS.get().into())
+}
+
+/// `size` of the prototype, and `length` of an interface with an indexed getter: the getter.
 fn length_getter(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    GETTER_CALLS.set(GETTER_CALLS.get() + 1);
     let Some(collection) = unwrap_dom_value::<Collection>(this) else {
         return Err(JsNativeError::typ().with_message("not a Collection").into());
     };
@@ -358,6 +369,18 @@ fn set_up_world(context: &mut Context, number: u32) -> JsResult<()> {
                 Attribute::CONFIGURABLE,
             )
             .build();
+        if operations.length.is_some() {
+            let getter = FunctionObjectBuilder::new(
+                context.realm(),
+                NativeFunction::from_fn_ptr(length_getter),
+            )
+            .build();
+            prototype.define_property_or_throw(
+                js_string!("length"),
+                PropertyDescriptor::builder().get(getter).configurable(true),
+                context,
+            )?;
+        }
         set_world_prototype(context, id, &prototype);
         context.register_global_property(
             JsString::from(format!("Prototype{id}")),
@@ -375,6 +398,7 @@ fn set_up_world(context: &mut Context, number: u32) -> JsResult<()> {
         ("makeBoth", make_both),
         ("makeOverride", make_override),
         ("addName", add_name),
+        ("getterCalls", getter_calls),
     ] {
         context.register_global_builtin_callable(
             JsString::from(name),
@@ -508,8 +532,76 @@ fn an_index_reads_the_indexed_getter_and_an_index_out_of_range_is_undefined() {
         "const l = makeList('a', 'b', 'c'); l[0] === 'a' && l[2] === 'c'",
         "const l = makeList('a'); l[1] === undefined && l[4294967294] === undefined",
         "const l = makeList('a', 'b'); l['1'] === 'b' && l[1.0] === 'b' && l['01'] === undefined",
-        "const l = makeList('a', 'b'); l.size === 2 && l.length === undefined",
+        "const l = makeList('a', 'b'); l.size === 2 && l.length === 2",
     ]);
+}
+
+#[test]
+fn length_is_read_from_the_operation_while_the_getter_is_the_one_of_the_interface() {
+    all_true(&[
+        "var list = makeList('a', 'b'); var calls = getterCalls(); list.length === 2 && \
+         (list[5] = 'f', list.length === 6) && getterCalls() === calls",
+        // A list with names too.
+        "var both = makeBoth('a', 'length=name'); var calls = getterCalls(); both.length === 1 && \
+         getterCalls() === calls",
+    ]);
+}
+
+#[test]
+fn length_is_what_script_made_it() {
+    all_true(&[
+        // The object's own property, which goes again.
+        "var list = makeList('a'); Object.defineProperty(list, 'length', { value: 7, configurable: true }); \
+         var own = list.length; delete list.length; own === 7 && list.length === 1",
+        // Another prototype: one with a property, one with none, a `Proxy` whose trap sees the read once.
+        "var list = makeList('a'); Object.setPrototypeOf(list, { length: 8 }); list.length === 8",
+        "var list = makeList('a'); Object.setPrototypeOf(list, null); list.length === undefined",
+        "var seen = 0; var list = makeList('a'); Object.setPrototypeOf(list, new Proxy({}, \
+         { get(t, k, r) { seen++; return r === list ? 9 : 0; } })); list.length === 9 && seen === 1",
+        // A prototype that inherits the property: the general way calls the getter.
+        "var list = makeList('a', 'b'); Object.setPrototypeOf(list, Object.create(Prototype1)); \
+         var calls = getterCalls(); list.length === 2 && getterCalls() === calls + 1",
+        // Another receiver gets the getter's answer about itself.
+        "var list = makeList('a'); var other = makeList('a', 'b', 'c'); \
+         Reflect.get(list, 'length', other) === 3",
+        "var list = makeList('a'); try { Reflect.get(list, 'length', {}); false } catch (e) { e instanceof TypeError }",
+        // The property of the prototype: changed, another accessor, gone, and put back.
+        "var list = makeList('a'); var made = Object.getOwnPropertyDescriptor(Prototype1, 'length'); \
+         var seen = []; \
+         Object.defineProperty(Prototype1, 'length', { value: 4, configurable: true }); seen.push(list.length); \
+         Object.defineProperty(Prototype1, 'length', { get() { return this === list ? 5 : 0; } }); \
+         seen.push(list.length); delete Prototype1.length; seen.push(list.length); \
+         Object.defineProperty(Prototype1, 'length', made); \
+         var calls = getterCalls(); seen.push(list.length, getterCalls() - calls); \
+         String(seen) === '4,5,,1,0'",
+    ]);
+}
+
+#[test]
+fn length_of_a_list_of_another_realm_is_the_getter_s() {
+    let report = testing::on_a_thread_of_its_own(|| {
+        let mut runtime = Runtime::new(engine_handle());
+        let cx = runtime.cx();
+        let worlds = Worlds::new(cx, 2);
+        let list = worlds.run(cx, 0, |context| {
+            let object = new_collection(LIST_ID, &["a", "b"], &[]);
+            wrap_object(&*object, context)
+        });
+        worlds.run(cx, 1, |context| {
+            context
+                .register_global_property(js_string!("theirs"), list, Attribute::all())
+                .expect("a global");
+        });
+        let check = "var calls = getterCalls(); theirs.length === 2 && getterCalls() === calls + 1";
+        assert!(worlds.check(cx, 1, check), "false: {check}");
+        drop(worlds);
+        drop(runtime);
+    });
+    assert_eq!(
+        report.live_wrappers,
+        Some(0),
+        "the test leaves a wrapper alive"
+    );
 }
 
 #[test]
