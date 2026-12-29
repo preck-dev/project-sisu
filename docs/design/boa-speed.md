@@ -1318,7 +1318,7 @@ Issue 2298. The two caches that were not merged ([added properties](#adding-a-pr
 - **Added properties:** 3.6% fewer instructions at 100, where each round with the change is below each round without it (90.8 to 93.1 against 94.8 to 97.2). At 14 the instructions of one build differ by up to 7% between rounds, so nothing is shown there. **No time difference is shown at any of the four:** two runs of one build differ by more than the medians do.
 - **Members further up:** no position gains 3%. It stays out.
 
-So added properties go into the fork (fork pull request 209, on `preck-0.22` at `d6a839a2`); the browser gets the cache with the next move of its pin. Tests of the engine, the parser, the syntax tree, the runtime and the collector pass (2,927), Clippy of the engine is clean, five rules of the cache taken out in turn each make a test fail, and Test262 with `-O` passes the same 44,974 tests before and after. The figures above were measured on `0ed6a42e`, before the two topics that `preck-0.22` gained since.
+So added properties go into the fork (fork pull request 209, on `preck-0.22` at `d6a839a2`); in the browser since the pin to `52c01cd1` (29 December). Tests of the engine, the parser, the syntax tree, the runtime and the collector pass (2,927), Clippy of the engine is clean, five rules of the cache taken out in turn each make a test fail, and Test262 with `-O` passes the same 44,974 tests before and after. The figures above were measured on `0ed6a42e`, before the two topics that `preck-0.22` gained since.
 
 **Not done:** computed keys, the largest kind at 14 and 26.
 
