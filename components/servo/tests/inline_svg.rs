@@ -107,6 +107,24 @@ fn test_transition_of_a_symbol_to_another_color_does_not_show_where_it_is_used()
     );
 }
 
+/// What is drawn above a `<foreignObject>` is a picture of its own. A change there keeps the old
+/// one until the new one is ready, too.
+#[test]
+fn test_old_picture_above_a_foreign_object_stays_until_the_new_one_is_ready() {
+    check_old_picture_stays_in(
+        "<svg width='300' height='300'>\
+           <foreignObject x='200' y='250' width='10' height='10'><div></div></foreignObject>\
+           <rect class='mark' width='100' height='300'/>\
+           <filter id='noise' x='0' y='0' width='1' height='1'>\
+             <feTurbulence baseFrequency='0.05' numOctaves='10'/>\
+           </filter>\
+           <rect x='100' width='200' height='200' filter='url(%23noise)'/>\
+         </svg>",
+        ".mark { fill: red }",
+        ADD_BLUE_RULE,
+    );
+}
+
 /// Turns what has the class `mark` blue, after rules that make it red.
 const ADD_BLUE_RULE: &str = "document.styleSheets[0].insertRule('.mark { fill: blue }', document.styleSheets[0].cssRules.length)";
 
@@ -116,6 +134,22 @@ const CHANGE_CLASS: &str = "document.documentElement.className = 'changed'";
 /// shows its old picture until the new one is ready, which takes many frames here because of the
 /// noise, and never nothing.
 fn check_old_picture_stays(styles: &str, script: &str) {
+    check_old_picture_stays_in(
+        "<svg width='0' height='0' style='position: absolute'><symbol id='mark'>\
+           <rect class='mark' width='100' height='300'/>\
+           <filter id='noise' x='0' y='0' width='1' height='1'>\
+             <feTurbulence baseFrequency='0.05' numOctaves='10'/>\
+           </filter>\
+           <rect x='100' width='200' height='200' filter='url(%23noise)'/>\
+         </symbol></svg>\
+         <svg width='300' height='300'><use href='%23mark'/></svg>",
+        styles,
+        script,
+    );
+}
+
+/// The same with `svgs` as the SVGs of the page, which draw in red at the place that is looked at.
+fn check_old_picture_stays_in(svgs: &str, styles: &str, script: &str) {
     let servo_test = ServoTest::new();
     // The box that moves makes a new frame each time.
     let url = Url::parse(&format!(
@@ -124,14 +158,7 @@ fn check_old_picture_stays(styles: &str, script: &str) {
            body {{ margin: 0 }} {styles}\
            div {{ position: absolute; top: 400px; height: 10px; background: green }}\
          </style>\
-         <svg width='0' height='0' style='position: absolute'><symbol id='mark'>\
-           <rect class='mark' width='100' height='300'/>\
-           <filter id='noise' x='0' y='0' width='1' height='1'>\
-             <feTurbulence baseFrequency='0.05' numOctaves='10'/>\
-           </filter>\
-           <rect x='100' width='200' height='200' filter='url(%23noise)'/>\
-         </symbol></svg>\
-         <svg width='300' height='300'><use href='%23mark'/></svg>\
+         {svgs}\
          <div></div>\
          <script>\
            let frames = 0;\

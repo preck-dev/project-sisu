@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use app_units::{Au, MAX_AU, MIN_AU};
 use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use euclid::Rect;
+use euclid::default::Transform2D;
 use itertools::Itertools;
 use malloc_size_of_derive::MallocSizeOf;
 use once_cell::race::OnceBox;
@@ -95,6 +96,11 @@ pub(crate) struct BoxFragmentRareData {
     /// If the associated [`BoxFragment`] establishes a spatial node via CSS this holds the
     /// [`ScrollTreeNodeId`] for the generated node set during stacking context tree construction.
     pub generated_scroll_tree_node_id: Option<ScrollTreeNodeId>,
+
+    /// For the box of a `<foreignObject>`: what takes it to its place in the `<svg>`, from the
+    /// origin of the `<svg>`'s content box.
+    #[ignore_malloc_size_of = "Does not allocate"]
+    pub svg_transform: Option<Transform2D<f32>>,
 }
 
 impl BoxFragmentRareData {
@@ -108,6 +114,7 @@ impl BoxFragmentRareData {
                     specific_layout_info: Some(info),
                     generated_clip_id: None,
                     generated_scroll_tree_node_id: None,
+                    svg_transform: None,
                 })))
             })
             .unwrap_or_default()
@@ -356,6 +363,14 @@ impl BoxFragment {
 
     pub(crate) fn set_does_not_paint_background(&mut self) {
         self.background_mode = BackgroundMode::None;
+    }
+
+    pub(crate) fn set_svg_transform(&mut self, transform: Transform2D<f32>) {
+        self.ensure_rare_data().svg_transform = Some(transform);
+    }
+
+    pub(crate) fn svg_transform(&self) -> Option<Transform2D<f32>> {
+        self.rare_data.get()?.borrow().svg_transform
     }
 
     pub(crate) fn ensure_rare_data(&self) -> AtomicRefMut<'_, BoxFragmentRareData> {
@@ -685,6 +700,14 @@ impl<'a> BoxFragmentWithStyle<'a> {
     }
 
     pub(crate) fn scrollable_overflow_for_parent(&self) -> PhysicalRect<Au> {
+        // The `<svg>` cuts it off at its edges.
+        if self
+            .base
+            .flags
+            .contains(FragmentFlags::IS_SVG_FOREIGN_OBJECT)
+        {
+            return PhysicalRect::zero();
+        }
         let style = self.style();
         let mut overflow = self.border_rect();
         if !style.establishes_scroll_container(self.base.flags) {

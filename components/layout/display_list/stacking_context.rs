@@ -495,6 +495,10 @@ pub struct StackingContext {
     /// Child [`StackingContext`]s of this [`StackingContext`].
     pub(crate) children: Vec<StackingContext>,
 
+    /// The stacking contexts of `<foreignObject>` boxes in the `<svg>` elements that are painted
+    /// with this one. They are painted where their `<svg>` paints them.
+    pub(crate) foreign_objects: Vec<StackingContext>,
+
     /// The offset of the containing block, used to properly paint child fragments of this
     /// stacking context or stacking container.
     pub(crate) containing_block_origin: PhysicalPoint<Au>,
@@ -537,6 +541,7 @@ impl StackingContext {
             fragment: StackingContextFragments::Root,
             context_type: StackingContextType::StackingContext,
             children: Default::default(),
+            foreign_objects: Default::default(),
             containing_block_origin: Default::default(),
             scroll_tree_node_id,
             clip_id: ClipId::INVALID,
@@ -568,6 +573,7 @@ impl StackingContext {
             context_type,
             containing_block_origin: containing_block_offset,
             children: Default::default(),
+            foreign_objects: Default::default(),
             scroll_tree_node_id: spatial_id,
             clip_id,
             z_index,
@@ -846,7 +852,11 @@ impl BoxFragment {
             reference_frame_data.transform,
             reference_frame_data.kind,
         );
-        stacking_context_tree.bind_transform(self, new_spatial_id, &containing_block.rect);
+        // The transform of the box of a `<foreignObject>` does not come from its style, so no
+        // animation of the style can change it.
+        if self.svg_transform().is_none() {
+            stacking_context_tree.bind_transform(self, new_spatial_id, &containing_block.rect);
+        }
 
         // WebRender reference frames establish a new coordinate system at their
         // origin (the border box of the fragment). We need to ensure that any
@@ -983,9 +993,18 @@ impl BoxFragment {
             child_stacking_context.sort();
         }
 
-        parent_stacking_context
-            .children
-            .push(child_stacking_context);
+        // The box of a `<foreignObject>` is painted between two pictures of its `<svg>`, and not
+        // with the positioned boxes.
+        let siblings = if self
+            .base
+            .flags
+            .contains(FragmentFlags::IS_SVG_FOREIGN_OBJECT)
+        {
+            &mut parent_stacking_context.foreign_objects
+        } else {
+            &mut parent_stacking_context.children
+        };
+        siblings.push(child_stacking_context);
         parent_stacking_context
             .children
             .append(&mut stolen_children);
@@ -1483,6 +1502,28 @@ impl BoxFragment {
         &self,
         containing_block_rect: &PhysicalRect<Au>,
     ) -> Option<ReferenceFrameData> {
+        if let Some(transform) = self.svg_transform() {
+            return Some(ReferenceFrameData {
+                origin: self
+                    .border_rect()
+                    .translate(containing_block_rect.origin.to_vector())
+                    .origin,
+                transform: LayoutTransform::new_2d(
+                    transform.m11,
+                    transform.m12,
+                    transform.m21,
+                    transform.m22,
+                    transform.m31,
+                    transform.m32,
+                ),
+                kind: wr::ReferenceFrameKind::Transform {
+                    is_2d_scale_translation: false,
+                    should_snap: false,
+                    paired_with_perspective: false,
+                },
+            });
+        }
+
         if !self.style().has_effective_transform(self.base.flags) {
             return None;
         }
