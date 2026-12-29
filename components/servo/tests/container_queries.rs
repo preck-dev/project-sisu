@@ -567,7 +567,8 @@ fn test_an_animation_starts_with_the_units_of_its_container() {
 /// The styles of `::marker` and `::backdrop` are computed when their box is built, and leave no
 /// flag on their element. The first pass, which does not know the size of the container, must
 /// not be what they keep. The markers are inside their boxes, so they give them their height:
-/// one asks a query, one has a container unit, one belongs to the `::before` of an element that
+/// one asks a query, one has a container unit (in `line-height`: `font-size` takes none here),
+/// one belongs to the `::before` of an element that
 /// is no list item itself (`#b::marker` matches that marker too). `#d` is a modal dialog whose
 /// `::backdrop` a query narrows to the left edge.
 #[test]
@@ -577,7 +578,7 @@ fn test_markers_and_backdrops_of_the_first_pass() {
         %23b::before { content: ''; display: list-item; list-style: inside decimal }\
         @container (min-width: 300px) { %23a::marker { font-size: 100px }\
         %23d::backdrop { right: auto; width: 5px } }\
-        %23u::marker, %23b::marker { font-size: 20cqw }</style>\
+        %23u::marker, %23b::marker { line-height: 20cqw }</style>\
         <div id=c><ul><li id=a></li><li id=u></li></ul><div id=b></div></div>";
     check(page, |_, run| {
         let tall = "[a, u, b].map(e => e.offsetHeight > 50).join()";
