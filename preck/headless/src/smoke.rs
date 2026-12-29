@@ -2683,9 +2683,13 @@ fn collect_heavy_text(
     finished: impl Fn(&str) -> bool,
 ) -> Result<String> {
     let engine = run.engine_process();
+    // What the page said last: the report of a page that stands needs it, and it cannot be read
+    // any more once the engine is ended.
+    let seen = std::sync::Mutex::new(String::new());
+    let said = &seen;
     let (page, ended) = watched(
         HEAVY_WATCH,
-        progress,
+        move || with_page_text(progress(), &said.lock().unwrap()),
         move || engine.map_or_else(String::new, |pid| threads_of(&processes_of_engine(pid))),
         |line| println!("        {name}: {line}"),
         move || {
@@ -2693,7 +2697,12 @@ fn collect_heavy_text(
                 end_engine(pid);
             }
         },
-        || collect_text_when(run, url, HEAVY_PATIENCE, finished),
+        || {
+            collect_text_when(run, url, HEAVY_PATIENCE, |text| {
+                *seen.lock().unwrap() = text.to_owned();
+                finished(text)
+            })
+        },
     );
     if ended {
         return Err(Error::new(format!(
@@ -2702,6 +2711,14 @@ fn collect_heavy_text(
         )));
     }
     page
+}
+
+/// `progress` of a heavy page with the start of what the page said last: its count of what
+/// arrived stands near the top.
+#[cfg(target_os = "linux")]
+fn with_page_text(progress: String, text: &str) -> String {
+    let says: String = text.chars().take(300).collect();
+    format!("{progress}; the page said {says:?}")
 }
 
 /// How far a heavy page that did not get everything came (issue #1656): what it says now (a load
@@ -3424,6 +3441,15 @@ mod tests {
             ["media-reclaim", "media-reclaim-waits"]
         );
         assert!(named_pages(&pages, &["media-reclai".to_owned()]).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_report_of_a_heavy_page_has_the_start_of_what_it_said() {
+        let text = format!("Gallery: 1400 of 1500 fetched{}", "x".repeat(1000));
+        let says = super::with_page_text("counts".to_owned(), &text);
+        assert!(says.starts_with("counts; the page said \"Gallery: 1400 of 1500 fetched"));
+        assert!(says.len() < 350, "{}", says.len());
     }
 
     #[cfg(target_os = "linux")]
