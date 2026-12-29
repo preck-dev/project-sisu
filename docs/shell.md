@@ -322,6 +322,8 @@ The automated checks run it, in the Linux job in a virtual display.
 
 ### How smooth it is (issue #1220)
 
+A change that is meant to make movement smoother is also judged by what the screen shows, with [`etc/screen-reading`](../etc/screen-reading/README.md): the program's own counts do not say how many pictures were new.
+
 On your own computer, from the folder of a download or build, run `.\preck-shell.exe --check-smooth` (on Linux `preck-shell --check-smooth`; an address after it scrolls that page instead) and leave the window in front for half a minute.
 It scrolls a page for ten seconds with the wheel's steps, opens and closes a tab and the menu twenty times each, prints a report and ends.
 Send the lines from `=== smoothness report` to `=== to here ===`: they hold the version, what draws (with the name of the graphics card, or of the system's stand-in for one), the number of processor cores, the sizes, the screen's rate and the figures, and no address and nothing about you.
