@@ -53,8 +53,12 @@ A step builds the list as before when any of these holds:
 - the box has several fragments, or no binding yet;
 - a scroll container could no longer reach the offset that it is at;
 - the values that wait for one message are more than it may carry;
-- the accessibility tree is kept up to date;
 - the last list is more than five seconds old.
+
+An assistive tool makes no difference: such a step goes by value, and the accessibility tree is not
+touched by it. The tree has no opacity, and its bounds are those without transforms. **Whoever puts
+transforms into the bounds** must have these steps update the bounds of the boxes that moved, and
+of what is in them, and not of the whole page (#2302).
 
 An animation or transition can end or be paused without any style changing. So each reflow
 asks the animations: a box that is not being ticked any more loses its binding, and a list is

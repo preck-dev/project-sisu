@@ -70,6 +70,9 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         if phases_run.contains(ReflowPhasesRun::UpdatedImageData) {
             phases.push(DOMString::from_static("UpdatedImageData"))
         }
+        if phases_run.contains(ReflowPhasesRun::UpdatedAccessibilityTree) {
+            phases.push(DOMString::from_static("UpdatedAccessibilityTree"))
+        }
 
         LayoutResult::new(
             cx,

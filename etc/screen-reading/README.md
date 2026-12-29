@@ -22,6 +22,6 @@ The figure to compare is "new a second". Compare two programs built the same way
 B, A), and write down the computer, its screen's rate and its load beside the figures.
 
 With `-Assistive` the window is read with UI Automation first, as a screen reader does. The engine
-then builds a new list for every step, so those figures are of another way of drawing. Without the
-switch, close screen readers and other programs that use UI Automation; the script warns when one
-has read the window.
+then keeps the page's accessibility tree. Say beside such figures that they were taken with it.
+Without the switch, close screen readers and other programs that use UI Automation; the script
+warns when one has read the window.
