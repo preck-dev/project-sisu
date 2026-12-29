@@ -78,7 +78,9 @@ mod queue {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use euclid::default::Size2D;
     use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
+    use pixels::SharedSnapshot;
     use preck_broker::{
         AnswerBounds, DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget,
         MOST_UNSENT_PORT_BYTES, ProcessRecord, ProcessSender, QUEUED_REGIONS_OF_A_PROCESS,
@@ -89,10 +91,16 @@ mod queue {
         GenericReceiver, GenericSharedMemory, SendError, channel, note_port_message,
         proxy_ipc_sender, use_ipc,
     };
-    use servo_base::id::{BrowsingContextId, Index, PipelineId, PipelineNamespaceId};
+    use servo_base::id::{
+        BrowsingContextId, ImageBitmapId, Index, PipelineId, PipelineNamespace,
+        PipelineNamespaceId, TEST_WEBVIEW_ID,
+    };
     use servo_config::opts::{self, Opts};
     use servo_config::prefs::PrefValue;
-    use servo_constellation_traits::{FormPost, LoadData, LoadOrigin, NavigationHistoryBehavior};
+    use servo_constellation_traits::{
+        FormPost, LoadData, LoadOrigin, NavigationHistoryBehavior, SerializableImageBitmap,
+        StructuredSerializedData,
+    };
     use servo_url::ServoUrl;
 
     /// What the first process sends into a port router, as the queue sees it.
@@ -337,6 +345,89 @@ mod queue {
         ));
         assert_eq!(sender.dropped(), 1);
         read_the_large_message_and_forms(&unread, QUEUED_REGIONS_OF_A_PROCESS);
+        wait_until("all of them to be written", || sender.unsent() == 0);
+        assert_eq!(record.answers().descriptors(), 0);
+    }
+
+    /// A `postMessage` with `pictures` pictures, which share one region.
+    fn posted_message(pictures: usize) -> ScriptThreadMessage {
+        // For the pictures' ids, once on each thread.
+        thread_local! {
+            static NAMESPACE: () = PipelineNamespace::install(PipelineNamespaceId(77));
+        }
+        NAMESPACE.with(|_| ());
+        let picture = SharedSnapshot::cleared(Size2D::new(1, 1));
+        let bitmaps = (0..pictures)
+            .map(|_| {
+                let bitmap = SerializableImageBitmap {
+                    bitmap_data: picture.clone(),
+                };
+                (ImageBitmapId::new(), bitmap)
+            })
+            .collect();
+        ScriptThreadMessage::PostMessage {
+            target: PipelineId {
+                namespace_id: PipelineNamespaceId(1),
+                index: Index::new(1).expect("an index"),
+            },
+            source_webview: TEST_WEBVIEW_ID,
+            source_with_ancestry: Vec::new(),
+            target_origin: None,
+            source_origin: ServoUrl::parse("http://www.other.example/")
+                .expect("an address")
+                .origin(),
+            data: Box::new(StructuredSerializedData {
+                image_bitmaps: Some(bitmaps),
+                ..Default::default()
+            }),
+        }
+    }
+
+    /// Check 59: a posted message whose pictures find no room is dropped alone, and what is sent
+    /// after it arrives.
+    #[test]
+    fn check_59_a_posted_message_without_room_is_dropped_alone() {
+        let full = DescriptorBudget::for_limit(0);
+        let (record, sender, unread) = script_port(&full);
+        sender
+            .send(posted_message(QUEUED_REGIONS_OF_A_PROCESS + 1))
+            .expect("taken");
+        assert_eq!(sender.dropped(), 1);
+        sender
+            .send(posted_message(QUEUED_REGIONS_OF_A_PROCESS))
+            .expect("queued");
+        assert!(matches!(
+            unread.recv(),
+            Ok(ScriptThreadMessage::PostMessage { data, .. })
+                if data.image_bitmaps.as_ref().map(|bitmaps| bitmaps.len()) ==
+                    Some(QUEUED_REGIONS_OF_A_PROCESS)
+        ));
+        wait_until("it to be written", || sender.unsent() == 0);
+        assert_eq!(sender.dropped(), 1);
+        assert_eq!(record.answers().descriptors(), 0);
+    }
+
+    /// The same while the writer stands in a large message: what was queued before and what
+    /// comes after arrive, in order.
+    #[test]
+    fn check_59_a_posted_message_is_dropped_alone_behind_a_large_message() {
+        let full = DescriptorBudget::for_limit(0);
+        let (record, sender, unread) = script_port(&full);
+        stop_the_writer(&sender);
+        sender.send(navigation_with_a_form()).expect("queued");
+        // The form holds one of the allowance, so these do not fit in what is left.
+        sender
+            .send(posted_message(QUEUED_REGIONS_OF_A_PROCESS))
+            .expect("taken");
+        assert_eq!(sender.dropped(), 1);
+        sender
+            .send(ScriptThreadMessage::TriggerGarbageCollection)
+            .expect("queued");
+        read_the_large_message_and_forms(&unread, 1);
+        assert!(matches!(
+            unread.recv(),
+            Ok(ScriptThreadMessage::TriggerGarbageCollection)
+        ));
         wait_until("all of them to be written", || sender.unsent() == 0);
         assert_eq!(record.answers().descriptors(), 0);
     }

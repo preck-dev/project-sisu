@@ -164,6 +164,13 @@ pub fn note_held_region() {
     note(|noted| noted.regions += 1);
 }
 
+/// What this thread is measuring is an event of its own, which nothing that is sent later builds
+/// on (a `postMessage`): if the first process has no room for its shared memory, it may be dropped
+/// alone, and what comes after it is still sent. Does nothing when the thread is not measuring.
+pub fn note_lone_message() {
+    note(|noted| noted.lone = true);
+}
+
 /// A message of a message port is in what this thread is measuring. Does nothing when the thread
 /// is not measuring.
 pub fn note_port_message() {
@@ -185,6 +192,7 @@ struct Noted {
     bytes: usize,
     regions: usize,
     port_message: bool,
+    lone: bool,
 }
 
 /// Ends the measure of [`answer_size`], also when a `Serialize` panics.
@@ -413,6 +421,8 @@ pub struct MeasuredAnswer {
     pub port_regions: Option<usize>,
     /// The regions of shared memory that the first process holds for the answer.
     pub regions: usize,
+    /// Whether it may be dropped alone ([`note_lone_message`]).
+    pub lone: bool,
 }
 
 /// [`answer_size`], and whether the answer is one for [`AnswerOutbox::submit_port_messages`].
@@ -439,6 +449,7 @@ pub fn measure_answer<T: Serialize>(answer: &T) -> MeasuredAnswer {
             .saturating_add(ANSWER_OVERHEAD),
         port_regions: noted.port_message.then_some(noted.regions),
         regions: noted.regions,
+        lone: noted.lone,
     }
 }
 
@@ -540,6 +551,7 @@ where
                             bytes: stream.bytes.saturating_add(ANSWER_OVERHEAD),
                             port_regions: None,
                             regions: 0,
+                            lone: false,
                         },
                     ),
                     Err(reason) => {

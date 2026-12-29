@@ -190,6 +190,8 @@ struct Counters {
     site: OnceLock<Host>,
     /// Answers dropped because the queue was full.
     dropped: AtomicUsize,
+    /// Messages dropped alone, for lack of room for their shared memory.
+    dropped_alone: AtomicUsize,
     /// Answers that the writer has written (or found nobody to read).
     written: AtomicUsize,
     /// Senders that were not admitted, because the process had too many already (the message
@@ -261,13 +263,22 @@ impl Allowance {
         })
     }
 
-    /// `regions` of the allowance, if it has them left.
+    /// `regions` of the allowance, if it has them left. What does not fit never changes the
+    /// count: the queues share the allowance, each with a lock of its own, and one that asks for
+    /// too many must not make another's request look too large.
     fn take(self: &Arc<Self>, regions: usize) -> Option<Allowed> {
-        // Count first, and undo if it is too many: the queues share the allowance, and each has
-        // a lock of its own.
-        if self.used.fetch_add(regions, Ordering::Relaxed) + regions > QUEUED_REGIONS_OF_A_PROCESS {
-            self.used.fetch_sub(regions, Ordering::Relaxed);
-            return None;
+        let mut used = self.used.load(Ordering::Relaxed);
+        loop {
+            let after = used
+                .checked_add(regions)
+                .filter(|after| *after <= QUEUED_REGIONS_OF_A_PROCESS)?;
+            match self
+                .used
+                .compare_exchange_weak(used, after, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => break,
+                Err(now) => used = now,
+            }
         }
         Some(Allowed {
             allowance: Arc::clone(self),
@@ -392,11 +403,11 @@ impl Outbox {
 
 impl AnswerOutbox for Outbox {
     fn submit(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool {
-        self.enqueue(job, bytes, regions, false)
+        self.enqueue(job, bytes, regions, false, false)
     }
 
     fn submit_port_messages(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool {
-        self.enqueue(job, bytes, regions, true)
+        self.enqueue(job, bytes, regions, true, false)
     }
 
     fn submit_end(&self, job: AnswerJob, bytes: usize) -> bool {
@@ -418,7 +429,17 @@ impl AnswerOutbox for Outbox {
 
 impl Outbox {
     /// Put `job` into the queue; it keeps `regions` pieces of shared memory until it is written.
-    fn enqueue(&self, job: AnswerJob, bytes: usize, regions: usize, port_messages: bool) -> bool {
+    ///
+    /// `lone`: without room for its `regions` the job is dropped alone and the queue goes on,
+    /// which is `true` here: the caller has nothing to close.
+    fn enqueue(
+        &self,
+        job: AnswerJob,
+        bytes: usize,
+        regions: usize,
+        port_messages: bool,
+        lone: bool,
+    ) -> bool {
         // The writer thread is started by the first answer, and not before: a process that is
         // never answered into a sender of its own costs nothing.
         if let Some(receiver) = self
@@ -486,6 +507,11 @@ impl Outbox {
         };
         let held = match self.hold_regions(regions) {
             Ok(held) => held,
+            // The job is dropped here, and the queue takes what comes after it.
+            Err(reason) if lone => {
+                self.note_dropped_alone(&reason);
+                return true;
+            },
             Err(reason) => {
                 self.note_dropped(format_args!("{reason}"));
                 return false;
@@ -512,6 +538,16 @@ impl Outbox {
             held._descriptors = Some(budget.take(&self.process.descriptors, left, regions)?);
         }
         Ok(held)
+    }
+
+    /// Count a message that is dropped alone: the queue goes on.
+    fn note_dropped_alone(&self, reason: &str) {
+        self.counters.dropped_alone.fetch_add(1, Ordering::Relaxed);
+        log::warn!(
+            "content process {}: one of its {} is dropped, and only that one: {reason}",
+            self.label,
+            self.what
+        );
     }
 
     /// Put `job` into the queue, which has been found to have room for it.
@@ -935,8 +971,11 @@ impl AnswerScope for ChannelScope {
 /// (a page whose script runs for seconds while an animation ticks) stops its own writer, and the
 /// answer that the script is waiting for, written by the answers' writer, still arrives; with one
 /// writer for both, the writer would wait for the script and the script for the answer, for ever.
-/// When the process has not read what waits for it, or the shared memory of a message finds room
-/// neither in the process's own allowance nor in its share of the descriptor budget, the message
+/// A message that is an event of its own (a `postMessage`, which says so when it is measured:
+/// `note_lone_message`) and whose shared memory finds room neither in the process's own allowance
+/// nor in its share of the descriptor budget is dropped alone, and the sender goes on. When the
+/// process has not read what waits for it, or the
+/// shared memory of any other message finds no room, the message
 /// is not sent and **the sender stops**: this and every later send fails with
 /// [`SendError::Disconnected`](servo_base::generic_channel::SendError::Disconnected), as for a
 /// process that is gone, and a message that was sent after one that was dropped never reaches the
@@ -988,7 +1027,7 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
         let measured = servo_base::generic_channel::measure_answer(&message);
         let sender = self.sender.clone();
         let failed = Arc::clone(&self.failed);
-        let queued = self.outbox.submit(
+        let queued = self.outbox.enqueue(
             Box::new(move || {
                 // A process that is gone, that closed its port, or that did not take a large
                 // message in time: the stream ends here.
@@ -998,6 +1037,8 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
             }),
             measured.bytes,
             measured.regions,
+            false,
+            measured.lone,
         );
         if queued {
             Ok(())
@@ -1013,9 +1054,10 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
         self.outbox.counters.unsent.load(Ordering::Relaxed)
     }
 
-    /// Messages that were dropped, because the process had not read the ones before them.
+    /// Messages that were dropped, alone or with what came after them.
     pub fn dropped(&self) -> usize {
-        self.outbox.counters.dropped.load(Ordering::Relaxed)
+        self.outbox.counters.dropped.load(Ordering::Relaxed) +
+            self.outbox.counters.dropped_alone.load(Ordering::Relaxed)
     }
 
     /// Messages that the writer has written, or found nobody to read.
