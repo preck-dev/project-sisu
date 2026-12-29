@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html>
+<meta charset="utf-8">
+<link rel="match" href="foreign-object-aspect-ratio-ref.html">
+<style>
+body { margin: 0 }
+svg { display: block }
+</style>
+<title>preserveAspectRatio places the HTML like the picture</title>
+<svg width="200" height="100" viewBox="0 0 10 10">
+  <foreignObject width="10" height="10"><div style="height: 10px; background: green"></div></foreignObject>
+</svg>
+<svg width="200" height="100" viewBox="0 0 10 10" preserveAspectRatio="none">
+  <foreignObject width="10" height="10"><div style="height: 10px; background: blue"></div></foreignObject>
+</svg>
+</html>
