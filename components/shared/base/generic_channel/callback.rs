@@ -180,9 +180,25 @@ where
         scope: std::sync::Arc<dyn crate::generic_channel::AnswerScope>,
         mut callback: F,
     ) -> Result<Self, SendError> {
+        Self::new_read_on_thread_sized(name, scope, move |received| {
+            callback(received.map(|(message, _)| message))
+        })
+    }
+
+    /// [`new_read_on_thread`](Self::new_read_on_thread), with what each message took of this
+    /// process's memory beside it: the bytes of its data and of its shared memory, for a reader
+    /// that bounds the size of a message. In single-process mode nothing is read, and the size
+    /// is 0.
+    pub fn new_read_on_thread_sized<F: FnMut(Result<(T, usize), SendError>) + Send + 'static>(
+        name: String,
+        scope: std::sync::Arc<dyn crate::generic_channel::AnswerScope>,
+        mut callback: F,
+    ) -> Result<Self, SendError> {
         if !use_ipc() {
             let _ = (&name, &scope);
-            return Self::new(callback);
+            return Self::new(move |received: Result<T, SendError>| {
+                callback(received.map(|message| (message, 0)))
+            });
         }
         let (ipc_sender, ipc_receiver) =
             ipc_channel::ipc::channel::<T>().map_err(SendError::from)?;
@@ -192,7 +208,7 @@ where
                 loop {
                     let (received, turned_away) = {
                         let guard = crate::generic_channel::read_answers_through(&scope);
-                        let received = ipc_receiver.recv();
+                        let received = ipc_receiver.recv_sized();
                         (received, guard.turned_away())
                     };
                     if let (Ok(_), Some(why)) = (&received, turned_away) {
