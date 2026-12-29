@@ -7,7 +7,7 @@
 # Boa: fewer full collections while a page loads
 
 - **Issue:** [#2250](https://github.com/preck-dev/project-sisu/issues/2250).
-- **State, 29 December 2026:** built and measured in our fork ([pull request 201](https://github.com/Preckster/boa/pull/201)). Not merged, not in the browser.
+- **State, 29 December 2026:** built and measured in our fork ([pull request 201](https://github.com/Preckster/boa/pull/201)). Merged into the fork as `ee938e1e95`, not in the browser yet.
 
 **In short.**
 
@@ -76,6 +76,7 @@ What is new, by kind, from one run each:
 
 - Tests of `boa_gc`, `boa_string` and the engine pass, and 14 of 14 mutants were caught. With a slice at every allocation one test of the engine's library fails, `new_memory_is_reported_once`, which expects no collection and failed before.
 - Test262 with `-O`: 44,974 passed, 7,127 failed, no panic, also with a slice at every allocation.
-- **Not run:** Windows, live visits, several processes, the address sanitizer, the browser's own tests with this change. So the gain until a page can be used is not measured.
+- The address sanitizer found nothing in the tests of `boa_gc` and `boa_string` and in the engine's `gc_outside`. The engine's other tests were not run under it.
+- **Not run:** Windows, live visits, several processes, the browser's own tests with this change. So the gain until a page can be used is not measured.
 
 **Figures:** [`collector-waits.tsv`](../../measurements/boa-speed/collector-waits.tsv), every replay of the last three series.
