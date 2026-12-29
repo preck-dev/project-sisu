@@ -1,0 +1,21 @@
+# What the screen shows of an animation
+
+The window counts the pictures that it takes from the engine. That count does not say how many of
+them a person saw as new: a picture can show the old place of a box again. Use this tool for every
+change that is meant to make movement smoother (issue #2258). It runs on Windows only and reads
+each picture that the screen gets, with DXGI's desktop duplication.
+
+1. Write the pages: `python etc/screen-reading/pages.py <folder>`
+2. From a folder that may be written to, with the window on the screen and nothing else running:
+
+       powershell -ExecutionPolicy Bypass -File read-screen.ps1 -Program <preck-shell.exe> -Page <folder>\moving.html -Label before-1 > before-1.log
+
+3. Say what was seen: `python etc/screen-reading/summarise.py before-1.log`
+
+The figure to compare is "new a second". Compare two programs built the same way, in turns (A, B,
+B, A), and write down the computer, its screen's rate and its load beside the figures.
+
+With `-Assistive` the window is read with UI Automation first, as a screen reader does. The engine
+then builds a new list for every step, so those figures are of another way of drawing. Without the
+switch, close screen readers and other programs that use UI Automation; the script warns when one
+has read the window.
