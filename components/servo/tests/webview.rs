@@ -2130,6 +2130,32 @@ fn wait_for_page(servo_test: &ServoTest, webview: &WebView, url: &Url) {
     });
 }
 
+/// The `about:blank` that a new tab begins with may be made after the page of an address
+/// given to the tab at once; its empty title must not stay (issue #2308).
+#[test]
+fn test_a_new_tab_given_an_address_keeps_the_title_of_its_page() {
+    let servo_test = ServoTest::new();
+    let url = Url::parse("data:text/html,<title>Given</title>").unwrap();
+    let webviews: Vec<WebView> = (0..40)
+        .map(|_| {
+            let webview =
+                WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+                    .build();
+            webview.load(url.clone());
+            webview
+        })
+        .collect();
+    for webview in &webviews {
+        wait_for_page(&servo_test, webview, &url);
+    }
+    spin_a_while(&servo_test);
+    let titles: Vec<_> = webviews
+        .iter()
+        .map(|webview| webview.page_title())
+        .collect();
+    assert_eq!(titles, vec![Some("Given".to_owned()); 40]);
+}
+
 /// The path of the address shown, and the length of the history.
 fn shown_and_history_length(servo_test: &ServoTest, webview: &WebView) -> (String, f64) {
     let path = webview
