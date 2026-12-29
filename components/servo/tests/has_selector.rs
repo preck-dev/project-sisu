@@ -401,22 +401,21 @@ fn test_has_follows_read_only() {
     );
 }
 
-/// A read-only element that is inserted or removed has no state to be found by.
+/// A read-only element that is inserted or removed has no state to be found by. The rule
+/// stands alone: another `:has()` rule filed by the element's type would restyle the page too.
 #[test]
 fn test_has_follows_an_inserted_read_only_element() {
     let (servo_test, webview) = open(
-        ".p:has(> :read-only), .q:has(> div:read-only) { z-index: 1 }",
-        "<div class=p><input></div><div class=q><input></div>",
+        ".p:has(> :read-only) { z-index: 1 }",
+        "<div class=p><input></div>",
     );
     check(
         &servo_test,
         &webview,
         &[
-            ("z('.p', '.q')", "autoauto"),
+            ("z('.p')", "auto"),
             ("q('.p').append(el('n')); z('.p')", "1"),
             ("q('.n').remove(); z('.p')", "auto"),
-            ("q('.q').append(el('m')); z('.q')", "1"),
-            ("q('.m').remove(); z('.q')", "auto"),
         ],
     );
 }
