@@ -968,10 +968,7 @@ impl Layout for LayoutThread {
     }
 
     fn set_accessibility_active(&self, active: bool, embedder_epoch: Option<Epoch>) {
-        if self.accessibility_active.replace(active) != active && self.animated.has_bindings() {
-            self.need_new_stacking_context_tree.set(true);
-            self.need_new_display_list.set(true);
-        }
+        self.accessibility_active.set(active);
         if !active {
             self.accessibility_tree.replace(None);
             self.pending_accessibility_actions.borrow_mut().clear();
@@ -1910,7 +1907,7 @@ impl LayoutThread {
         // applicable spatial and clip nodes.
         let mut new_stacking_context_tree = StackingContextTree::new(
             fragment_tree,
-            self.animated.boxes_to_bind(self.accessibility_active()),
+            self.animated.boxes_to_bind(),
             viewport_details,
             self.id.into(),
             TopLayerContents::new(&self.top_layer.borrow()),
