@@ -250,39 +250,54 @@ struct HeldRegions {
 /// its queues have together. It is in the budget from the start of the process until the last
 /// queue and the last queued answer that uses it are gone.
 struct Allowance {
-    used: AtomicUsize,
+    /// One lock for both counts: the queues share the allowance, each with a lock of its own.
+    used: Mutex<InUse>,
     budget: Arc<DescriptorBudget>,
 }
+
+/// What is taken of an [`Allowance`].
+#[derive(Clone, Copy, Default)]
+struct InUse {
+    all: usize,
+    /// The part of `all` that messages hold which may be dropped alone: at most
+    /// [`MOST_REGIONS_OF_LONE_MESSAGES`].
+    lone: usize,
+}
+
+/// How much of the allowance the messages that may be dropped alone (posted messages) have
+/// together: a page chooses what they carry, so the rest is left for a form's body and for
+/// answers, whose loss stops a port or closes a sender.
+const MOST_REGIONS_OF_LONE_MESSAGES: usize = QUEUED_REGIONS_OF_A_PROCESS / 2;
 
 impl Allowance {
     fn new(budget: Arc<DescriptorBudget>) -> Arc<Allowance> {
         budget.charge(QUEUED_REGIONS_OF_A_PROCESS);
         Arc::new(Allowance {
-            used: AtomicUsize::new(0),
+            used: Mutex::default(),
             budget,
         })
     }
 
-    /// `regions` of the allowance, if it has them left. What does not fit never changes the
-    /// count: the queues share the allowance, each with a lock of its own, and one that asks for
-    /// too many must not make another's request look too large.
-    fn take(self: &Arc<Self>, regions: usize) -> Option<Allowed> {
-        let mut used = self.used.load(Ordering::Relaxed);
-        loop {
-            let after = used
+    /// `regions` of the allowance for a message, `lone` as in [`Outbox::enqueue`], if it has
+    /// them left. What does not fit changes neither count.
+    fn take(self: &Arc<Self>, regions: usize, lone: bool) -> Option<Allowed> {
+        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut after = *used;
+        after.all = after
+            .all
+            .checked_add(regions)
+            .filter(|all| *all <= QUEUED_REGIONS_OF_A_PROCESS)?;
+        if lone {
+            after.lone = after
+                .lone
                 .checked_add(regions)
-                .filter(|after| *after <= QUEUED_REGIONS_OF_A_PROCESS)?;
-            match self
-                .used
-                .compare_exchange_weak(used, after, Ordering::Relaxed, Ordering::Relaxed)
-            {
-                Ok(_) => break,
-                Err(now) => used = now,
-            }
+                .filter(|lone| *lone <= MOST_REGIONS_OF_LONE_MESSAGES)?;
         }
+        *used = after;
         Some(Allowed {
             allowance: Arc::clone(self),
             regions,
+            lone,
         })
     }
 }
@@ -297,13 +312,20 @@ impl Drop for Allowance {
 struct Allowed {
     allowance: Arc<Allowance>,
     regions: usize,
+    lone: bool,
 }
 
 impl Drop for Allowed {
     fn drop(&mut self) {
-        self.allowance
+        let mut used = self
+            .allowance
             .used
-            .fetch_sub(self.regions, Ordering::Relaxed);
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        used.all -= self.regions;
+        if self.lone {
+            used.lone -= self.regions;
+        }
     }
 }
 
@@ -505,7 +527,7 @@ impl Outbox {
             ));
             return false;
         };
-        let held = match self.hold_regions(regions) {
+        let held = match self.hold_regions(regions, lone) {
             Ok(held) => held,
             // The job is dropped here, and the queue takes what comes after it.
             Err(reason) if lone => {
@@ -521,13 +543,13 @@ impl Outbox {
     }
 
     /// Count `regions` pieces of shared memory that are about to be queued: in the process's
-    /// allowance, or over it in the shared budget; or why neither takes them.
-    fn hold_regions(&self, regions: usize) -> Result<HeldRegions, String> {
+    /// allowance, or else in the shared budget; or why neither takes them.
+    fn hold_regions(&self, regions: usize, lone: bool) -> Result<HeldRegions, String> {
         let mut held = HeldRegions::default();
         if regions == 0 {
             return Ok(held);
         }
-        held._allowed = self.allowance.take(regions);
+        held._allowed = self.allowance.take(regions, lone);
         if held._allowed.is_none() {
             let budget = &self.allowance.budget;
             let left = self
@@ -540,14 +562,16 @@ impl Outbox {
         Ok(held)
     }
 
-    /// Count a message that is dropped alone: the queue goes on.
+    /// Count a message that is dropped alone: the queue goes on. Only the first is logged: a
+    /// page chooses how many there are.
     fn note_dropped_alone(&self, reason: &str) {
-        self.counters.dropped_alone.fetch_add(1, Ordering::Relaxed);
-        log::warn!(
-            "content process {}: one of its {} is dropped, and only that one: {reason}",
-            self.label,
-            self.what
-        );
+        if self.counters.dropped_alone.fetch_add(1, Ordering::Relaxed) == 0 && self.log {
+            eprintln!(
+                "preck-broker: content process {}: one of its {} is dropped, and only that one \
+                 (later ones are not logged): {reason}",
+                self.label, self.what
+            );
+        }
     }
 
     /// Put `job` into the queue, which has been found to have room for it.
@@ -972,11 +996,11 @@ impl AnswerScope for ChannelScope {
 /// answer that the script is waiting for, written by the answers' writer, still arrives; with one
 /// writer for both, the writer would wait for the script and the script for the answer, for ever.
 /// A message that is an event of its own (a `postMessage`, which says so when it is measured:
-/// `note_lone_message`) and whose shared memory finds room neither in the process's own allowance
-/// nor in its share of the descriptor budget is dropped alone, and the sender goes on. When the
-/// process has not read what waits for it, or the
-/// shared memory of any other message finds no room, the message
-/// is not sent and **the sender stops**: this and every later send fails with
+/// `note_lone_message`) and whose shared memory finds room neither in the part of the process's
+/// own allowance that such messages have (half of it) nor in its share of the descriptor budget
+/// is dropped alone, and the sender goes on. When the process has not read what waits for it, or
+/// the shared memory of any other message finds no room, the message is not sent and **the sender
+/// stops**: this and every later send fails with
 /// [`SendError::Disconnected`](servo_base::generic_channel::SendError::Disconnected), as for a
 /// process that is gone, and a message that was sent after one that was dropped never reaches the
 /// process (a stream with a piece missing is worse than one that ends). A write that fails stops
