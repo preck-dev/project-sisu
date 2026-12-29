@@ -1,0 +1,209 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# What the screen itself shows of a moving or fading box: every picture that Windows puts on the
+# screen, taken with DXGI's desktop duplication. A program's own count says how often it took a
+# picture, not whether a person saw a new one. See README.md.
+#
+# usage: read-screen.ps1 -Program <preck-shell.exe> -Page <page.html> [-Label name] [-Seconds 6] [-Assistive]
+
+param(
+    [Parameter(Mandatory = $true)][string]$Program,
+    [Parameter(Mandatory = $true)][string]$Page,
+    [string]$Label = 'run',
+    [int]$Seconds = 6,
+    [int]$SettleSeconds = 9,
+    # Pixels from the window's top to the row that is read, at 100 % scaling.
+    [int]$PageRow = 100,
+    # Read the window with UI Automation before the screen is read, as a screen reader does.
+    [switch]$Assistive
+)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class Screen {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    delegate bool Each(IntPtr h, IntPtr p);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr p);
+
+    /// The first visible window of the process with a title that is not its console.
+    public static IntPtr WindowOf(int process) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, p) => {
+            uint id; GetWindowThreadProcessId(h, out id);
+            var title = new StringBuilder(400); GetWindowText(h, title, 400);
+            var kind = new StringBuilder(200); GetClassName(h, kind, 200);
+            if (IsWindowVisible(h) && id == process && title.Length > 0 && kind.ToString().IndexOf("Console") < 0) found = h;
+            return found == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    [DllImport("dxgi.dll")] static extern int CreateDXGIFactory1(ref Guid id, out IntPtr factory);
+    [DllImport("d3d11.dll")] static extern int D3D11CreateDevice(IntPtr adapter, int type, IntPtr software, uint flags,
+        IntPtr levels, uint count, uint sdk, out IntPtr device, IntPtr level, out IntPtr context);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct OutputDesc {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        public Rect Where; public int Attached, Rotation; public IntPtr Monitor;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct FrameInfo {
+        public long Presented, Mouse; public uint Accumulated; public int Coalesced, Protected, X, Y, Visible;
+        public uint Metadata, Shape;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct TextureDesc {
+        public uint Width, Height, Mips, Array, Format, Count, Quality, Usage, Bind, Cpu, Misc;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Box { public uint Left, Top, Front, Right, Bottom, Back; }
+    [StructLayout(LayoutKind.Sequential)] struct Mapped { public IntPtr Data; public uint RowPitch, DepthPitch; }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Query(IntPtr self, ref Guid id, out IntPtr o);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Nth(IntPtr self, uint n, out IntPtr o);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Describe(IntPtr self, out OutputDesc d);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Duplicate(IntPtr self, IntPtr device, out IntPtr o);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Acquire(IntPtr self, uint ms, out FrameInfo info, out IntPtr resource);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Release0(IntPtr self);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int MakeTexture(IntPtr self, ref TextureDesc d, IntPtr data, out IntPtr o);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void CopyPart(IntPtr self, IntPtr to, uint toSub,
+        uint x, uint y, uint z, IntPtr from, uint fromSub, ref Box box);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Map(IntPtr self, IntPtr what, uint sub, int type, uint flags, out Mapped m);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void Unmap(IntPtr self, IntPtr what, uint sub);
+
+    static T Method<T>(IntPtr o, int slot) {
+        IntPtr entry = Marshal.ReadIntPtr(Marshal.ReadIntPtr(o), slot * IntPtr.Size);
+        return (T)(object)Marshal.GetDelegateForFunctionPointer(entry, typeof(T));
+    }
+    static void Check(int result, string what) {
+        if (result < 0) throw new Exception(what + " failed: 0x" + result.ToString("X8"));
+    }
+
+    /// Reads the row of `width` pixels at (left, row) of the screen for `seconds`, once for each
+    /// picture that the screen gets. With `blue`, a sample is where the first blue pixel is (-1:
+    /// none); without, it is the brightness of the pixel in the middle. Each entry: "ms:sample".
+    public static string Read(int left, int row, int width, bool blue, double seconds, out int missed) {
+        missed = 0;
+        Guid factoryId = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+        IntPtr factory; Check(CreateDXGIFactory1(ref factoryId, out factory), "CreateDXGIFactory1");
+        IntPtr adapter = IntPtr.Zero, output = IntPtr.Zero;
+        var desc = new OutputDesc();
+        for (uint a = 0; output == IntPtr.Zero; a++) {
+            Check(Method<Nth>(factory, 12)(factory, a, out adapter), "no screen holds the row");
+            for (uint n = 0; ; n++) {
+                IntPtr o; if (Method<Nth>(adapter, 7)(adapter, n, out o) < 0) break;
+                Check(Method<Describe>(o, 7)(o, out desc), "GetDesc");
+                if (left >= desc.Where.L && left + width <= desc.Where.R && row >= desc.Where.T && row < desc.Where.B) { output = o; break; }
+            }
+        }
+        IntPtr device, context;
+        Check(D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, 7, out device, IntPtr.Zero, out context), "D3D11CreateDevice");
+        Guid outputId = new Guid("00cddea8-939b-4b83-a340-a685226666cc");
+        IntPtr output1; Check(Method<Query>(output, 0)(output, ref outputId, out output1), "IDXGIOutput1");
+        IntPtr copies; Check(Method<Duplicate>(output1, 22)(output1, device, out copies), "DuplicateOutput");
+        var shape = new TextureDesc { Width = (uint)width, Height = 1, Mips = 1, Array = 1, Format = 87, Count = 1, Usage = 3, Cpu = 0x20000 };
+        IntPtr staging; Check(Method<MakeTexture>(device, 5)(device, ref shape, IntPtr.Zero, out staging), "CreateTexture2D");
+        var box = new Box {
+            Left = (uint)(left - desc.Where.L), Top = (uint)(row - desc.Where.T), Front = 0,
+            Right = (uint)(left - desc.Where.L + width), Bottom = (uint)(row - desc.Where.T + 1), Back = 1 };
+        Guid textureId = new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+        var acquire = Method<Acquire>(copies, 8);
+        var done = Method<Release0>(copies, 14);
+        var copy = Method<CopyPart>(context, 46);
+        var map = Method<Map>(context, 14);
+        var unmap = Method<Unmap>(context, 15);
+        var bytes = new byte[width * 4];
+        var samples = new List<string>();
+        var clock = Stopwatch.StartNew();
+        long first = 0;
+        while (clock.Elapsed.TotalSeconds < seconds) {
+            FrameInfo info; IntPtr resource;
+            int result = acquire(copies, 100, out info, out resource);
+            if (result == unchecked((int)0x887A0027)) continue; // nothing new within the wait
+            Check(result, "AcquireNextFrame");
+            // A time of zero: only the pointer moved.
+            if (info.Presented != 0) {
+                IntPtr texture; Check(Method<Query>(resource, 0)(resource, ref textureId, out texture), "ID3D11Texture2D");
+                copy(context, staging, 0, 0, 0, 0, texture, 0, ref box);
+                Marshal.Release(texture);
+            }
+            Marshal.Release(resource);
+            Check(done(copies), "ReleaseFrame");
+            if (info.Presented == 0) continue;
+            Mapped m; Check(map(context, staging, 0, 1, 0, out m), "Map");
+            Marshal.Copy(m.Data, bytes, 0, bytes.Length);
+            unmap(context, staging, 0);
+            int value = -1;
+            if (blue) {
+                for (int i = 0; i < bytes.Length; i += 4)
+                    if (bytes[i] > 200 && bytes[i + 2] < 60) { value = i / 4; break; }
+            } else {
+                int middle = width / 2 * 4;
+                value = bytes[middle] + bytes[middle + 1] + bytes[middle + 2];
+            }
+            if (first == 0) first = info.Presented; else missed += (int)info.Accumulated - 1;
+            samples.Add(((info.Presented - first) * 1000.0 / Stopwatch.Frequency).ToString("F1",
+                System.Globalization.CultureInfo.InvariantCulture) + ":" + value);
+        }
+        return string.Join(" ", samples.ToArray());
+    }
+}
+'@
+[void][Screen]::SetProcessDPIAware()
+
+$here = (Get-Location).Path
+$profileDir = Join-Path $here "prof-$Label"
+if (Test-Path $profileDir) { Remove-Item -Recurse -Force $profileDir }
+$p = Start-Process -FilePath $Program -ArgumentList @('--stats', '--profile', "`"$profileDir`"", ([Uri](Resolve-Path $Page).Path).AbsoluteUri) `
+    -PassThru -RedirectStandardError "$here\$Label.err.txt" -RedirectStandardOutput "$here\$Label.out.txt"
+$null = $p.Handle
+try {
+    $until = (Get-Date).AddSeconds(5)
+    do { Start-Sleep -Milliseconds 100; $h = [Screen]::WindowOf($p.Id) } while ($h -eq [IntPtr]::Zero -and (Get-Date) -lt $until)
+    if ($h -eq [IntPtr]::Zero) { throw 'the program opened no window' }
+    [void][Screen]::SetWindowPos($h, [IntPtr](-1), 100, 50, 1100, 850, 0x40)
+    [void][Screen]::SetForegroundWindow($h)
+    [void][Screen]::SetCursorPos(1900, 500)
+    Start-Sleep $SettleSeconds
+    $r = New-Object Screen+Rect; [void][Screen]::GetWindowRect($h, [ref]$r)
+    # A row of the first box, from the window's top. Not asked of UI Automation: a program that
+    # an assistive tool reads builds a new list at every step, which is another thing to measure.
+    $y = $r.T + $PageRow
+    if ($Assistive) {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $all = [System.Windows.Automation.Condition]::TrueCondition
+        [void][System.Windows.Automation.AutomationElement]::FromHandle($h).FindFirst('Descendants', $all)
+        Start-Sleep 2
+    }
+    $missed = 0
+    # A fading box stands still at the left, a moving one goes to the right.
+    if ((Split-Path $Page -Leaf) -like 'fading*') {
+        $seen = [Screen]::Read($r.L + 20, $y, 9, $false, $Seconds, [ref]$missed)
+    } else {
+        $seen = [Screen]::Read($r.L, $y, 760, $true, $Seconds, [ref]$missed)
+    }
+    "$Label y=$y missed=$missed SEEN $seen"
+} finally {
+    [void]$p.CloseMainWindow()
+    if (-not $p.WaitForExit(15000)) { "$Label : DID NOT CLOSE"; $p.Kill() }
+}
+if (-not $Assistive -and (Select-String -Path "$here\$Label.err.txt" -Pattern 'an assistive tool asked' -Quiet)) {
+    "$Label WARNING: an assistive tool read the window; these figures are of that way of drawing"
+}
+Get-Content "$here\$Label.out.txt" | Where-Object { $_ -match 'pictures of the page' } | ForEach-Object { "$Label $_" }

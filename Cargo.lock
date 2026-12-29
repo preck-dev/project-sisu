@@ -8365,6 +8365,7 @@ dependencies = [
  "image",
  "libc",
  "serde_json",
+ "socket2",
  "tempfile",
  "windows-sys 0.101.0",
 ]
@@ -8445,7 +8446,7 @@ dependencies = [
 
 [[package]]
 name = "preck-shell"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -8473,6 +8474,7 @@ dependencies = [
  "serde",
  "serde_json",
  "servo",
+ "socket2",
  "tempfile",
  "tiny-skia 0.11.4",
  "unicode-segmentation",
@@ -9595,7 +9597,7 @@ dependencies = [
 [[package]]
 name = "selectors"
 version = "0.44.0"
-source = "git+https://github.com/Preckster/stylo?rev=3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58#3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58"
+source = "git+https://github.com/Preckster/stylo?rev=dc4a2864b2e539bb0dbdade991681b1159bd4e9f#dc4a2864b2e539bb0dbdade991681b1159bd4e9f"
 dependencies = [
  "bitflags 2.13.2",
  "cssparser",
@@ -10881,6 +10883,7 @@ dependencies = [
  "sha2 0.11.3",
  "simplecss",
  "smallvec",
+ "socket2",
  "tempfile",
  "time",
  "tokio",
@@ -11618,7 +11621,7 @@ dependencies = [
 [[package]]
 name = "servo_arc"
 version = "0.7.0"
-source = "git+https://github.com/Preckster/stylo?rev=3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58#3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58"
+source = "git+https://github.com/Preckster/stylo?rev=dc4a2864b2e539bb0dbdade991681b1159bd4e9f#dc4a2864b2e539bb0dbdade991681b1159bd4e9f"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -12192,7 +12195,7 @@ dependencies = [
 [[package]]
 name = "stylo"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58#3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58"
+source = "git+https://github.com/Preckster/stylo?rev=dc4a2864b2e539bb0dbdade991681b1159bd4e9f#dc4a2864b2e539bb0dbdade991681b1159bd4e9f"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -12251,7 +12254,7 @@ dependencies = [
 [[package]]
 name = "stylo_atoms"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58#3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58"
+source = "git+https://github.com/Preckster/stylo?rev=dc4a2864b2e539bb0dbdade991681b1159bd4e9f#dc4a2864b2e539bb0dbdade991681b1159bd4e9f"
 dependencies = [
  "string_cache",
  "string_cache_codegen",
@@ -12260,7 +12263,7 @@ dependencies = [
 [[package]]
 name = "stylo_derive"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58#3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58"
+source = "git+https://github.com/Preckster/stylo?rev=dc4a2864b2e539bb0dbdade991681b1159bd4e9f#dc4a2864b2e539bb0dbdade991681b1159bd4e9f"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -12272,7 +12275,7 @@ dependencies = [
 [[package]]
 name = "stylo_dom"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58#3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58"
+source = "git+https://github.com/Preckster/stylo?rev=dc4a2864b2e539bb0dbdade991681b1159bd4e9f#dc4a2864b2e539bb0dbdade991681b1159bd4e9f"
 dependencies = [
  "bitflags 2.13.2",
  "stylo_malloc_size_of",
@@ -12281,7 +12284,7 @@ dependencies = [
 [[package]]
 name = "stylo_malloc_size_of"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58#3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58"
+source = "git+https://github.com/Preckster/stylo?rev=dc4a2864b2e539bb0dbdade991681b1159bd4e9f#dc4a2864b2e539bb0dbdade991681b1159bd4e9f"
 dependencies = [
  "app_units",
  "cssparser",
@@ -12300,7 +12303,7 @@ dependencies = [
 [[package]]
 name = "stylo_static_prefs"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58#3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58"
+source = "git+https://github.com/Preckster/stylo?rev=dc4a2864b2e539bb0dbdade991681b1159bd4e9f#dc4a2864b2e539bb0dbdade991681b1159bd4e9f"
 dependencies = [
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -12308,7 +12311,7 @@ dependencies = [
 [[package]]
 name = "stylo_traits"
 version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58#3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58"
+source = "git+https://github.com/Preckster/stylo?rev=dc4a2864b2e539bb0dbdade991681b1159bd4e9f#dc4a2864b2e539bb0dbdade991681b1159bd4e9f"
 dependencies = [
  "app_units",
  "bitflags 2.13.2",
@@ -12783,7 +12786,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 [[package]]
 name = "to_shmem"
 version = "0.9.0"
-source = "git+https://github.com/Preckster/stylo?rev=3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58#3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58"
+source = "git+https://github.com/Preckster/stylo?rev=dc4a2864b2e539bb0dbdade991681b1159bd4e9f#dc4a2864b2e539bb0dbdade991681b1159bd4e9f"
 dependencies = [
  "cssparser",
  "hashbrown 0.17.2",
@@ -12797,7 +12800,7 @@ dependencies = [
 [[package]]
 name = "to_shmem_derive"
 version = "0.3.0"
-source = "git+https://github.com/Preckster/stylo?rev=3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58#3e24ec6dabf0b1c4cb0d847924e95ea49a1c9d58"
+source = "git+https://github.com/Preckster/stylo?rev=dc4a2864b2e539bb0dbdade991681b1159bd4e9f#dc4a2864b2e539bb0dbdade991681b1159bd4e9f"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",

@@ -58,6 +58,10 @@ pub(crate) enum MixedMessage {
 }
 
 impl MixedMessage {
+    pub(crate) fn is_from_constellation(&self) -> bool {
+        matches!(self, MixedMessage::FromConstellation(_))
+    }
+
     pub(crate) fn pipeline_id(&self) -> Option<PipelineId> {
         match self {
             MixedMessage::FromConstellation(inner_msg) => match inner_msg {

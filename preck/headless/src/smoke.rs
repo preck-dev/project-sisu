@@ -23,10 +23,12 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
+
+use socket2::{Domain, Socket, Type};
 
 use crate::error::{Error, Result, ResultExt};
 use crate::expect::Expectation;
@@ -2285,6 +2287,16 @@ fn check_taken_port(options: &LoadOptions) -> CheckResult {
     result
 }
 
+/// A port on the loopback address where nothing listens, for as long as the socket lives. It is
+/// bound, so that no server that asks for a free port is given it (issue #2295).
+fn nobody_there() -> std::io::Result<(Socket, u16)> {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
+    socket.bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())?;
+    let address = socket.local_addr()?.as_socket();
+    let port = address.ok_or_else(|| std::io::Error::other("not an internet address"))?;
+    Ok((socket, port.port()))
+}
+
 /// A page that cannot be loaded must be reported as an error, not as a page: nothing listens on
 /// the address, and the engine's own "could not load" page must not pass for a result.
 fn check_unreachable(options: &LoadOptions) -> CheckResult {
@@ -2292,10 +2304,8 @@ fn check_unreachable(options: &LoadOptions) -> CheckResult {
         name: "a page that cannot be loaded is reported as an error".to_owned(),
         problems: Vec::new(),
     };
-    let port = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .and_then(|listener| listener.local_addr())
-    {
-        Ok(address) => address.port(),
+    let (_held, port) = match nobody_there() {
+        Ok(held) => held,
         Err(error) => {
             result.problems.push(format!(
                 "cannot find a port that nothing listens on: {error}"
@@ -2317,7 +2327,7 @@ fn check_unreachable(options: &LoadOptions) -> CheckResult {
             return result;
         },
     };
-    // The listener is closed again: the port is free, so the connection is refused.
+    // Nothing listens on the port, so the connection is refused.
     let page = collect_page(&mut run, &format!("http://127.0.0.1:{port}/"));
     let log = run.log_tail();
     run.finish();
