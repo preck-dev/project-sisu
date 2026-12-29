@@ -39,6 +39,22 @@ use std::ptr::NonNull;
 
 use boa_engine::{Context, JsError, JsResult};
 
+thread_local! {
+    /// How many slots of pending exceptions of this thread hold one (never fewer: a context that is dropped with
+    /// one stays counted). A context does not leave its thread. While this is zero nothing is pending, and no slot
+    /// has to be looked for in a context's host data: every native function of the DOM takes the pending
+    /// exception twice, a read of an item or of the `length` of a list too (issue #2267).
+    static PENDING: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Puts `error` in `slot`, and keeps [`PENDING`] right.
+fn fill(slot: &Cell<Option<JsError>>, error: Option<JsError>) -> Option<JsError> {
+    let filled = usize::from(error.is_some());
+    let old = slot.replace(error);
+    PENDING.set(PENDING.get() + filled - usize::from(old.is_some()));
+    old
+}
+
 /// What `*mut js::jsapi::JSContext` points at on Boa: Boa's context itself.
 ///
 /// It is `#[repr(transparent)]`, so a `&mut Context` and a pointer to a `RawJSContext` cover the
@@ -232,29 +248,35 @@ impl JSContext {
 
     /// Leaves `error` pending on the context, in place of any that was.
     pub(crate) fn set_pending(&mut self, error: JsError) {
-        self.state().pending_slot().set(Some(error));
+        fill(self.state().pending_slot(), Some(error));
     }
 
     /// Takes the pending exception off the context.
     pub(crate) fn take_pending(&mut self) -> Option<JsError> {
-        self.state().pending().and_then(Cell::take)
+        let state = self.state();
+        if PENDING.get() == 0 {
+            return None;
+        }
+        state.pending().and_then(|slot| fill(slot, None))
     }
 
     /// Whether an exception is pending.
     pub(crate) fn is_pending(&self) -> bool {
-        self.state_ref().pending().is_some_and(|slot| {
-            // A `Cell` of a value that is not `Copy` is read by taking it and putting it back.
-            let error = slot.take();
-            let pending = error.is_some();
-            slot.set(error);
-            pending
-        })
+        let state = self.state_ref();
+        PENDING.get() != 0 &&
+            state.pending().is_some_and(|slot| {
+                // A `Cell` of a value that is not `Copy` is read by taking it and putting it back.
+                let error = slot.take();
+                let pending = error.is_some();
+                slot.set(error);
+                pending
+            })
     }
 
     /// Drops the pending exception, if there is one.
     pub(crate) fn clear_pending(&self) {
         if let Some(slot) = self.state_ref().pending() {
-            slot.set(None);
+            fill(slot, None);
         }
     }
 }

@@ -6,6 +6,14 @@
 
 //! The `preck-shell` command line.
 
+// On Windows the program that people get is one for the desktop: Windows opens no console window
+// beside it, which could hold the keyboard in the browser's place (issue #2256). A debug build
+// stays a console program, so that a shell waits for a check and has its exit code.
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -116,6 +124,18 @@ fn run() -> ExitCode {
     if let Some(code) = drawing::run_probe_if_asked() {
         return code;
     }
+
+    // A program for the desktop is given no console: what it writes goes to the one that it was
+    // started from, if there is one. Output that was sent to a file or a pipe stays there. Not
+    // for a content process, which is to have no console.
+    #[cfg(target_os = "windows")]
+    // SAFETY: the call takes a number; it fails where there is no console to join, or where the
+    // program has one already, and nothing depends on it.
+    let _ = unsafe {
+        windows::Win32::System::Console::AttachConsole(
+            windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
+        )
+    };
 
     // Before any child is started. Pages run in this process unless asked otherwise, and a
     // library may then start one itself, such as the file window (issue #1269).

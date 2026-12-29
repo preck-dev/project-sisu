@@ -128,6 +128,17 @@ slow-timeout = { period = "20s", terminate-after = 4 }
 filter = 'package(servo) & binary(=crash) & test(=test_a_request_right_after_a_crash_is_not_lost)'
 slow-timeout = { period = "20s", terminate-after = 4 }
 
+# The broker's tests in the Linux unit test part (issue #2232): nextest runs the test programs side by
+# side. `cargo test`, which ran them before, ends no test, and some send 100 MiB through debug
+# builds, so a test is ended only after 10 minutes, to say which one stood still.
+[profile.broker]
+fail-fast = false
+status-level = "slow"
+
+[[profile.broker.overrides]]
+filter = "all()"
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 [profile.ci.junit]
 path = "junit.xml"
 
