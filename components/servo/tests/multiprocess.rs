@@ -199,9 +199,14 @@ fn reported_bytes(servo_test: &ServoTest, path: [&str; 2]) -> usize {
 /// that started it keeps, so that the test can tell which process is which.
 fn write_down_content_process() {
     if let Some(list) = std::env::var_os(CONTENT_PROCESS_LIST_VARIABLE) {
-        std::fs::write(Path::new(&list).join(std::process::id().to_string()), "")
-            .expect("A content process should be able to write down its process id");
+        write_down(Path::new(&list), std::process::id());
     }
+}
+
+/// Adds `pid` to the list of content processes.
+fn write_down(list: &Path, pid: u32) {
+    std::fs::write(list.join(pid.to_string()), "")
+        .expect("A content process should be able to write down its process id");
 }
 
 /// All tests of all files, in the order of their names.
