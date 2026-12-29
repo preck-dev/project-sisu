@@ -5048,6 +5048,7 @@ where
         let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {
             return;
         };
+        self.doubt_title_after_exit(&pipeline);
 
         self.fail_javascript_evaluations(pipeline_id);
         self.stop_waiting_for_pending_service_worker_state_update(&pipeline_id);
@@ -5093,6 +5094,50 @@ where
             pipeline.id,
             exit_source,
         ));
+    }
+
+    /// A title goes from its document to the embedder directly, also from a page that is not the
+    /// one shown: the `about:blank` of a new tab, made after the address given to the tab has
+    /// loaded (issue #2308). Such a page has sent all that it sends once it has exited.
+    fn doubt_title_after_exit(&mut self, exited: &Pipeline) {
+        let top_level = BrowsingContextId::from(exited.webview_id);
+        let shown = self.browsing_contexts.get(&top_level);
+        if exited.browsing_context_id != top_level ||
+            shown.is_some_and(|shown| shown.pipeline_id == exited.id)
+        {
+            return;
+        }
+        if let Some(webview) = self.webviews.get_mut(&exited.webview_id) {
+            webview.title_in_doubt = true;
+        }
+        self.ask_for_doubted_title(exited.webview_id);
+    }
+
+    /// Has the page shown say its title again, if the embedder may have another page's. With a
+    /// page still on its way to the tab this waits for it: its title may be out already.
+    fn ask_for_doubted_title(&mut self, webview_id: WebViewId) {
+        let top_level = BrowsingContextId::from(webview_id);
+        let Some(shown) = self.browsing_contexts.get(&top_level) else {
+            return;
+        };
+        let shown = shown.pipeline_id;
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
+        if !webview.title_in_doubt ||
+            webview
+                .pending_changes
+                .iter()
+                .any(|change| change.browsing_context_id == top_level)
+        {
+            return;
+        }
+        webview.title_in_doubt = false;
+        self.send_message_to_pipeline(
+            shown,
+            ScriptThreadMessage::GetTitle(shown),
+            "Title asked of a closed pipeline",
+        );
     }
 
     #[servo_tracing::instrument(skip_all)]
@@ -11066,6 +11111,7 @@ where
         }
 
         self.change_session_history(change);
+        self.ask_for_doubted_title(webview_id);
 
         // After the new address, which an embedder takes for the end of an earlier crash.
         if let Some((_, reason, backtrace)) =
