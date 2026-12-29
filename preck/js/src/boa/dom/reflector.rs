@@ -107,7 +107,9 @@ pub struct ReflectorBase {
 /// have a `Drop` (the derive writes one), and a field of a type with no handles in it can.
 struct Counted(Cell<usize>);
 
-impl Finalize for Counted {}
+impl Finalize for Counted {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: a number of bytes holds no handle of the collector.
 unsafe impl Trace for Counted {
@@ -196,7 +198,9 @@ pub struct Reflector<T = ()> {
     size: T,
 }
 
-impl<T> Finalize for Reflector<T> {}
+impl<T> Finalize for Reflector<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one thing in a reflector that holds handles is its base, and each method hands
 // the call on to it. `size` is a number of bytes.
@@ -212,7 +216,7 @@ unsafe impl<T: 'static> Trace for Reflector<T> {
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         Trace::run_finalizer(&self.base);
     }
 }

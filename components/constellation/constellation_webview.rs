@@ -5,6 +5,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use embedder_traits::user_contents::UserContentManagerId;
 use embedder_traits::{InputEvent, LoadStatus, MouseLeftViewportEvent, Theme, ViewportDetails};
@@ -31,6 +33,9 @@ use crate::session_history::{
     JointSessionHistory, LoadAskedBy, NeedsToReload, SessionHistoryChange, SessionHistoryDiff,
 };
 
+/// The next share of the WebAssembly compilers. 0 is the first process.
+static NEXT_COMPILE_SHARE: AtomicU64 = AtomicU64::new(1);
+
 /// The `Constellation`'s view of a `WebView` in the embedding layer. This tracks all of the
 /// `Constellation` state for this `WebView`.
 pub(crate) struct ConstellationWebView {
@@ -39,6 +44,13 @@ pub(crate) struct ConstellationWebView {
 
     /// Whether this is a private web view. The last one to close ends the private session.
     pub is_private: bool,
+
+    /// Whose turn the WebAssembly compiles of its pages are (issue #2070): its own for a
+    /// window that the person opened, and its opener's for one that a page opened.
+    pub compile_share: u64,
+
+    /// A page opened this window: its compile share is its opener's.
+    pub opened_by_page: bool,
 
     /// The last load status sent to the embedder. This is initialized to `LoadStatus::Started` to
     /// match the embedder.
@@ -176,6 +188,60 @@ pub(crate) struct LostPage {
     pub history_state: Option<(HistoryStateId, ImmutableOrigin)>,
 }
 
+/// Whose tab a worker manager's compiles count for, from weakest to strongest.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub(crate) enum ManagerClaim {
+    /// The tab that the manager was started for, whatever its site.
+    Starter,
+    /// A tab of the manager's own site that a page opened.
+    OpenedTabOfItsSite,
+    /// A tab of the manager's own site that the person opened.
+    PersonsTabOfItsSite,
+}
+
+/// Whose turn the WebAssembly compiles of a shared or service worker manager are (issue #2070).
+/// The manager serves every tab of its origin, and the page of another site that started it must
+/// not hold up the compiles of its own site's tab, so it moves to the share of such a tab.
+pub(crate) struct ManagerShare {
+    /// Read by the manager's gate at each compile.
+    pub share: Arc<AtomicU64>,
+    claim: ManagerClaim,
+    /// The tab whose claim it is. None while the share is the starter's.
+    holder: Option<WebViewId>,
+}
+
+impl ManagerShare {
+    pub(crate) fn new(starter: u64) -> Self {
+        Self {
+            share: Arc::new(AtomicU64::new(starter)),
+            claim: ManagerClaim::Starter,
+            holder: None,
+        }
+    }
+
+    pub(crate) fn holder(&self) -> Option<WebViewId> {
+        self.holder
+    }
+
+    /// While the holder's page is of the manager's site, only a stronger claim moves the share: a
+    /// window that another page opened on the site cannot take it from the person's tab. A holder
+    /// that has left, to another site or by being closed, also gives way to a claim as strong as
+    /// its own, never to a weaker one.
+    pub(crate) fn claim(
+        &mut self,
+        claim: ManagerClaim,
+        tab: WebViewId,
+        share: u64,
+        holder_left: bool,
+    ) {
+        if claim > self.claim || (holder_left && claim >= self.claim) {
+            self.claim = claim;
+            self.holder = Some(tab);
+            self.share.store(share, Ordering::Relaxed);
+        }
+    }
+}
+
 impl ConstellationWebView {
     pub(crate) fn new(
         webview_id: WebViewId,
@@ -187,6 +253,8 @@ impl ConstellationWebView {
         Self {
             webview_id,
             is_private,
+            compile_share: NEXT_COMPILE_SHARE.fetch_add(1, Ordering::Relaxed),
+            opened_by_page: false,
             load_status: LoadStatus::Started,
             user_content_manager_id,
             active_top_level_pipeline_id: None,
@@ -775,6 +843,50 @@ pub(crate) struct OngoingHistoryTraversalRequest {
     /// `<iframe>`s / browsing contexts. The traversal is only done when all of
     /// the pipelines are ready or have failed to load.
     pub pipelines_awaiting_activation: FxHashSet<PipelineId>,
+}
+
+#[cfg(test)]
+mod manager_share_tests {
+    use std::sync::atomic::Ordering;
+
+    use servo_base::id::{BrowsingContextId, Index, PipelineNamespaceId, WebViewId};
+
+    use super::{ManagerClaim, ManagerShare};
+
+    fn tab(index: u32) -> WebViewId {
+        WebViewId::mock_for_testing(BrowsingContextId {
+            namespace_id: PipelineNamespaceId(1),
+            index: Index::new(index).expect("an index"),
+        })
+    }
+
+    #[test]
+    fn a_holder_that_has_left_gives_way() {
+        use ManagerClaim::{OpenedTabOfItsSite as Opened, PersonsTabOfItsSite as Persons};
+
+        let mut share = ManagerShare::new(7);
+        let now = |share: &ManagerShare| (share.share.load(Ordering::Relaxed), share.holder());
+        share.claim(Persons, tab(1), 1, false);
+        assert_eq!(now(&share), (1, Some(tab(1))));
+        // While the holder shows the site, neither an equal claim nor a weaker one moves it.
+        share.claim(Persons, tab(2), 2, false);
+        share.claim(Opened, tab(3), 3, false);
+        assert_eq!(now(&share), (1, Some(tab(1))));
+        // It has left the site, or is closed.
+        share.claim(Persons, tab(2), 2, true);
+        assert_eq!(now(&share), (2, Some(tab(2))));
+        // A window that a page opened takes nothing from a person's tab, also one that has left.
+        share.claim(Opened, tab(3), 3, true);
+        assert_eq!(now(&share), (2, Some(tab(2))));
+
+        // A holder that a page opened gives way to another such window once it has left.
+        let mut share = ManagerShare::new(7);
+        share.claim(Opened, tab(3), 3, false);
+        share.claim(Opened, tab(5), 5, false);
+        assert_eq!(now(&share), (3, Some(tab(3))));
+        share.claim(Opened, tab(5), 5, true);
+        assert_eq!(now(&share), (5, Some(tab(5))));
+    }
 }
 
 #[cfg(all(test, feature = "multiprocess"))]

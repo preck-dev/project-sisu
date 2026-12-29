@@ -9,10 +9,11 @@
 //! Servo's scripting crates name this crate `js` in their manifests, so every `use js::…` in
 //! their files resolves here.
 //!
-//! - With the feature `spidermonkey`, which is on by default, this crate passes SpiderMonkey
-//!   through unchanged: it re-exports `mozjs` whole, macros included.
-//! - With the feature `boa` and without `spidermonkey`, it offers the same paths and names on top
-//!   of Boa, as far as the first slice of the stand-in goes (see the `boa` module).
+//! - With the feature `spidermonkey`, this crate passes SpiderMonkey through unchanged: it
+//!   re-exports `mozjs` whole, macros included.
+//! - With the feature `boa`, which is on by default, and without `spidermonkey`, it offers the
+//!   same paths and names on top of Boa, as far as the first slice of the stand-in goes (see the
+//!   `boa` module).
 //!
 //! If both features are on, `spidermonkey` wins and the Boa side is not compiled in, because the
 //! two sides use the same names. Cargo features add up, and a build of the whole workspace with
@@ -324,9 +325,9 @@ macro_rules! custom_trace {
 ///
 /// A type with generics or a `where` clause gives them in brackets before the type, as
 /// `#[derive(JSTraceable)]` does: `js::impl_finalize!([<T: Traceable>] [where T: Clone] Pair<T>);`
-/// (each bracket may be empty). The `Finalize` of Boa has a default method that does nothing, so
-/// the impl is empty; a type that has something to do when it is collected writes the `Finalize`
-/// by hand on Boa and leaves this out.
+/// (each bracket may be empty). The impl says that the finalizer is empty
+/// (`boa_gc::empty_finalize!`), so Boa's collector need not count again for it; a type that has
+/// something to do when it is collected writes the `Finalize` by hand on Boa and leaves this out.
 #[cfg(not(all(feature = "boa", not(feature = "spidermonkey"))))]
 #[macro_export]
 macro_rules! impl_finalize {
@@ -338,10 +339,14 @@ macro_rules! impl_finalize {
 #[macro_export]
 macro_rules! impl_finalize {
     ([$($generics:tt)*] [$($where_clause:tt)*] $ty:ty) => {
-        impl $($generics)* $crate::gc::Finalize for $ty $($where_clause)* {}
+        impl $($generics)* $crate::gc::Finalize for $ty $($where_clause)* {
+            $crate::gc::__boa_empty_finalize!();
+        }
     };
     ($ty:ty) => {
-        impl $crate::gc::Finalize for $ty {}
+        impl $crate::gc::Finalize for $ty {
+            $crate::gc::__boa_empty_finalize!();
+        }
     };
 }
 

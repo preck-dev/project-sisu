@@ -100,7 +100,8 @@ use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWor
 use inline_box::{InlineBox, InlineBoxContainerState, InlineBoxIdentifier, InlineBoxes};
 use layout_api::LayoutNode;
 use line::{
-    AbsolutelyPositionedLineItem, AtomicLineItem, FloatLineItem, LineItem, TextRunLineItem,
+    AbsolutelyPositionedLineItem, AtomicLineItem, FloatLineItem, LineItem, TextOverflowEllipsis,
+    TextRunLineItem,
 };
 use malloc_size_of_derive::MallocSizeOf;
 use script::layout_dom::ServoLayoutNode;
@@ -114,11 +115,11 @@ use style::computed_values::word_break::T as WordBreak;
 use style::context::{QuirksMode, SharedStyleContext};
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
-use style::values::computed::BaselineShift;
+use style::values::computed::{BaselineShift, Overflow};
 use style::values::generics::box_::BaselineShiftKeyword;
 use style::values::generics::font::LineHeight;
 use style::values::specified::box_::BaselineSource;
-use style::values::specified::text::TextAlignKeyword;
+use style::values::specified::text::{TextAlignKeyword, TextOverflowSide};
 use style::values::specified::{AlignmentBaseline, DominantBaseline, TextAlignLast, TextJustify};
 use text_run::{TextRun, get_font_for_first_font_for_style};
 use unicode_bidi::{BidiInfo, Level};
@@ -229,7 +230,8 @@ impl SharedInlineStyles {
     }
 }
 
-/// The text that ends the last line of a box that `-webkit-line-clamp` cuts off.
+/// The text that ends a line that `text-overflow: ellipsis` cuts off, and the last line of
+/// a box that `-webkit-line-clamp` cuts off.
 const ELLIPSIS: &str = "\u{2026}";
 
 impl BlockLevelBox {
@@ -1377,6 +1379,16 @@ impl InlineFormattingContextLayout<'_> {
             self.containing_block().style.writing_mode,
         );
 
+        // The ellipsis of `-webkit-line-clamp` has already made this line fit.
+        let text_overflow = if line_fate == LineFate::Kept &&
+            !is_phantom_line &&
+            !line_to_layout.for_block_level
+        {
+            self.text_overflow_ellipsis(&line_to_layout, inline_start_position, hanging_white_space)
+        } else {
+            None
+        };
+
         let fragments = LineItemLayout::layout_line_items(
             self,
             line_to_layout.line_items,
@@ -1385,6 +1397,7 @@ impl InlineFormattingContextLayout<'_> {
             justification_adjustment,
             is_phantom_line,
             line_to_layout.for_block_level,
+            text_overflow,
         );
 
         if !is_phantom_line {
@@ -1492,22 +1505,7 @@ impl InlineFormattingContextLayout<'_> {
     /// End the line under construction with the ellipsis of `-webkit-line-clamp`, taking
     /// characters and atomic boxes off its end until the ellipsis fits.
     fn add_line_clamp_ellipsis(&mut self, hanging_white_space: Au) {
-        let Some(font) = self.ifc.default_font.clone() else {
-            return;
-        };
-        let mut info = FontAndScriptInfo::simple_for_font(font);
-        if !self.containing_block().style.writing_mode.is_bidi_ltr() {
-            Arc::make_mut(&mut info.font_info).bidi_level = Level::rtl();
-        }
-        let shaped_text = info
-            .font_info
-            .font
-            .shape_text(ELLIPSIS, &ShapingOptions::from(&info));
-        let Some(ellipsis) = ShapedTextSlicer::new(shaped_text).slice_until_character_offset(
-            Utf32CodeUnits(1),
-            TrailingWhiteSpace::default(),
-            false, /* all_white_space */
-        ) else {
+        let Some((info, ellipsis)) = self.shape_ellipsis() else {
             return;
         };
 
@@ -1556,6 +1554,49 @@ impl InlineFormattingContextLayout<'_> {
             removed += freed;
         }
 
+        self.current_line.inline_position += ellipsis.total_advance() - removed;
+        let item = self.ellipsis_line_item(info, ellipsis);
+        self.current_line
+            .line_items
+            .push(LineItem::TextRun(None, item));
+    }
+
+    /// Shape the ellipsis in the font and direction of the block.
+    fn shape_ellipsis(&self) -> Option<(FontAndScriptInfo, Arc<ShapedTextSlice>)> {
+        // The first font of the block may have no ellipsis, as a web font that holds only
+        // some characters.
+        let font_style = self.ifc.shared_inline_styles.style.borrow().clone_font();
+        let language = LanguageIdentifier::try_from_locale_bytes(font_style._x_lang.0.as_bytes())
+            .unwrap_or(LanguageIdentifier::UNKNOWN)
+            .language;
+        let font_context = &self.layout_context.font_context;
+        let font = font_context
+            .font_group(font_style)
+            .find_by_codepoint(font_context, '\u{2026}', None, language)
+            .or_else(|| self.ifc.default_font.clone())?;
+        let mut info = FontAndScriptInfo::simple_for_font(font);
+        if !self.containing_block().style.writing_mode.is_bidi_ltr() {
+            Arc::make_mut(&mut info.font_info).bidi_level = Level::rtl();
+        }
+        let shaped_text = info
+            .font_info
+            .font
+            .shape_text(ELLIPSIS, &ShapingOptions::from(&info));
+        let ellipsis = ShapedTextSlicer::new(shaped_text).slice_until_character_offset(
+            Utf32CodeUnits(1),
+            TrailingWhiteSpace::default(),
+            false, /* all_white_space */
+        )?;
+        Some((info, ellipsis))
+    }
+
+    /// An ellipsis as an item of a line. It belongs to no node, so that scripts, selections
+    /// and searches do not see it.
+    fn ellipsis_line_item(
+        &self,
+        info: FontAndScriptInfo,
+        ellipsis: Arc<ShapedTextSlice>,
+    ) -> TextRunLineItem {
         let text_content = OnceLock::new();
         let _ = text_content.set(ELLIPSIS.to_owned());
         let run_data = Arc::new(SharedTextRunData {
@@ -1568,18 +1609,66 @@ impl InlineFormattingContextLayout<'_> {
             needs_caret_placeholder: false,
             offset_map: Default::default(),
         });
-        self.current_line.inline_position += ellipsis.total_advance() - removed;
-        self.current_line.line_items.push(LineItem::TextRun(
-            None,
-            TextRunLineItem {
-                text_fragment_run_data: run_data,
-                info,
-                base_fragment_info: BaseFragmentInfo::anonymous(),
-                shaped_text_slice: Some(ellipsis),
-                character_range_in_dom_node: Utf32CodeUnits(0)..Utf32CodeUnits(0),
-                is_empty_for_text_cursor: false,
-            },
-        ));
+        TextRunLineItem {
+            text_fragment_run_data: run_data,
+            info,
+            base_fragment_info: BaseFragmentInfo::anonymous(),
+            shaped_text_slice: Some(ellipsis),
+            character_range_in_dom_node: Utf32CodeUnits(0)..Utf32CodeUnits(0),
+            is_empty_for_text_cursor: false,
+        }
+    }
+
+    /// Where `text-overflow` cuts the line under construction, if its block asks for an
+    /// ellipsis and the line does not fit in it. Two values, a string and vertical writing
+    /// modes are not supported, and clip like `text-overflow: clip`.
+    fn text_overflow_ellipsis(
+        &self,
+        line: &LineUnderConstruction,
+        inline_start_position: Au,
+        hanging_white_space: Au,
+    ) -> Option<TextOverflowEllipsis> {
+        let containing_block = self.containing_block();
+        let writing_mode = containing_block.style.writing_mode;
+        if !writing_mode.is_horizontal() {
+            return None;
+        }
+        {
+            // The style of the element, also where this context is in an anonymous block.
+            let style = self.ifc.shared_inline_styles.style.borrow();
+            let text_overflow = &style.get_text().text_overflow;
+            // The cut is made at layout, which scrolling does not run again. So a box that the
+            // user can scroll gets no ellipsis: what is scrolled into view must be drawn.
+            if !text_overflow.sides_are_logical ||
+                text_overflow.second != TextOverflowSide::Ellipsis ||
+                !matches!(
+                    style.get_box().overflow_x,
+                    Overflow::Hidden | Overflow::Clip
+                )
+            {
+                return None;
+            }
+        }
+
+        // The end of the line box, which floats may move in.
+        let edge = match line.placement_among_floats.get() {
+            Some(placement) => (placement.start_corner.inline + placement.size.inline)
+                .min(containing_block.inline_size()),
+            None => containing_block.inline_size(),
+        };
+        let line_end = inline_start_position + line.inline_position -
+            hanging_white_space -
+            line.start_position.inline;
+        if line_end <= edge {
+            return None;
+        }
+        let (_, ellipsis) = self.shape_ellipsis()?;
+        Some(TextOverflowEllipsis {
+            limit: edge - ellipsis.total_advance(),
+            cut: None,
+            content_end: None,
+            from_right: !writing_mode.is_bidi_ltr(),
+        })
     }
 
     fn available_line_space(&self) -> Au {

@@ -38,7 +38,7 @@ Claims taken from another project's pages carry a number in square brackets that
 | Our changes | One topic per change, each its own commits on the branch `preck-0.22`, listed in a file in the fork. Eight are known: the range of ICU4X versions (needed now), the private functions for the stand-in, the plan's four, and the two that milestone 2 added. | None. Needing one means a human author or a fork ([section 3](#3-wasmtime)). |
 | Offered upstream | Nothing, until the owner decides ([questions 2 and 3](#8-questions-for-the-owner)). Boa has no written rule on AI-written contributions; a maintainer has closed issues for being AI-generated. Workers never open, or comment on, anything in Boa's repositories. | Nothing. Wasmtime's repository forbids AI agents to open pull requests or to comment, and its project requires a human who answers for every contribution. |
 | Cargo features | `annex-b`, `float16`, `xsum`; default features off. `temporal` cannot be switched on while SpiderMonkey is in the tree; `intl_bundled` is on since 21 December 2026 ([section 10](#10-how-the-boa-build-gets-intl-issue-516-21-december-2026)). | `cranelift`, `pulley`, `runtime`, `std`; default features off |
-| Who moves the pin | Anyone, by a pull request into `dev` that does nothing else, with the evidence of [section 4](#4-who-may-move-a-pin-and-how). A move to another release line of either engine is decided in an issue first. | The same. A patch release that fixes a security advisory is moved at once. |
+| Who moves the pin | Anyone, by a pull request into `dev` that does nothing else, with the evidence of [section 4](#4-who-may-move-a-pin-and-how). A move to another release line of either engine is decided in an issue first. | The same. Every patch release of the line is taken, within days ([section 4](#4-who-may-move-a-pin-and-how), "When"). |
 | `deny.toml` | The fork's address in `allow-git`; `synstructure` in `skip` | `gimli`, `object` and `mach2` in `skip` |
 
 In the root `Cargo.toml`, under `[workspace.dependencies]`, where every other dependency of the tree is declared:
@@ -192,7 +192,7 @@ Wasmtime is not forked. If a later milestone finds that it needs a change in Was
 
 The plan runs all WebAssembly in content processes on Pulley (4.8). Wasmtime's project says: "Bugs must affect a tier 1 platform or feature to be considered a security vulnerability",[20] and promises "CVEs and security releases" for tier 1.[21] Pulley is tier 2 at 48.0.11 and at 51.0.1.[21] A fault in Pulley that lets a module out of its sandbox is therefore, by Wasmtime's own rules, an ordinary bug: no advisory has to be published for it, and the `Dependencies` check, which reads advisories, would not turn red.
 
-This record does not change the plan's choice of Pulley; the ban on new machine code leaves no other. It records the consequence: for WebAssembly, the process sandbox of the roadmap is the line of defence that counts, and whoever moves the Wasmtime pin reads the release notes for Pulley fixes and does not rely on advisories alone.
+This record does not change the plan's choice of Pulley; the ban on new machine code leaves no other. It records the consequence: for WebAssembly, the process sandbox of the roadmap is the line of defence that counts, and whoever moves the Wasmtime pin reads the release notes and the changed code for Pulley fixes and does not rely on advisories alone.
 
 ## 4. Who may move a pin, and how
 
@@ -210,7 +210,7 @@ This record does not change the plan's choice of Pulley; the ban on new machine 
 | Move | Evidence |
 | --- | --- |
 | Boa, to a newer commit of the same branch | The pull request in the fork that made the commit. The Test262 totals before and after, from the command of #38, with any difference explained. The both-engines tests of #39 passing under each feature. |
-| Wasmtime, to a patch release of the same line | The release notes read, with the fixes that touch Pulley, Cranelift's Pulley back end or the runtime named. The no-new-machine-code test of #40 passing. |
+| Wasmtime, to a patch release of the same line | The release notes and the changed code read, with the fixes that touch Pulley, Cranelift's Pulley back end or the runtime named. The no-new-machine-code test of #40 passing. |
 | Either, to another release line (Boa 0.23, Wasmtime 60) | An issue first, in which a maintainer agrees to the move. For Boa: the topics applied again on a new branch, the changelog read for what the stand-in uses, the kernels of #37 run again. For Wasmtime: the rows of the plan's table 2.3 checked again. |
 | Boa, to a release with another collector | Not by this procedure; see [section 2](#boas-collector-is-to-be-replaced-and-that-touches-the-plan). |
 
@@ -218,7 +218,7 @@ This record does not change the plan's choice of Pulley; the ban on new machine 
 
 - **A security advisory against the pinned version.** The `Dependencies` check reads the advisory database afresh at each run (`docs/checks.md`), so it turns red on every pull request until the pin has moved. The move comes before other work.
 - **A security fix on Boa's `main`.** It is picked onto our branch as a commit of its own, with `git cherry-pick -x`, and the pin moves.
-- **A new patch release of Wasmtime 48** without an advisory: with the next monthly merge of Servo, so that the tree takes its upstream changes on one day.
+- **A new patch release of Wasmtime 48,** with or without an advisory: always taken, in a pull request of its own, and not kept for the monthly merge of Servo. The maintainer who merges Servo, or whoever stands in for them, reads the notes and the changed code within a day of the release. If it mends a fault in Pulley, or in another part that a page's module can reach, the pin moves within 2 days of the release; otherwise within 7. [Security releases](../security-releases.md#a-patch-release-of-wasmtime) has the rule in full, with the time for our own release. (Changed on 28 December 2026, issue [#2123](https://github.com/preck-dev/project-sisu/issues/2123). Before, a release without an advisory waited for the merge of Servo.)
 - **A new Boa release:** an issue is opened to weigh it. Nothing follows a release by itself.
 - **The monthly merge of Servo:** whoever makes it checks whether `icu_capi` moved ([section 1](#1-what-the-scratch-branch-found-boa-as-published-does-not-fit-into-this-lock-file)).
 

@@ -24,7 +24,7 @@
 //! Not matched: the classes (`NonCallbackInterfaceObjectClass`, `InterfaceConstructorBehavior`, `JSClass`, the
 //! `funToString` hook, which gives an interface object the text `function Node() { [native code] }` on
 //! SpiderMonkey; Boa gives a native function its own), the global object (`create_global_object`,
-//! `select_compartment`: [`create_global_object`] makes a realm instead), and the named properties object of a global (6e).
+//! `select_compartment`: [`create_global_object`] makes a realm instead), and the named properties object of a global (`js::dom`'s).
 
 use std::cell::Cell;
 use std::ptr::NonNull;
@@ -40,11 +40,12 @@ use js::dom::interface::{
 };
 use js::dom::proxy::{ProxyOperations, create_proxy_handler as create_proxy_handler_object};
 use js::dom::{
-    ContextAccess, DomObject, DomRoot, HasPrototype, MaybeUnreflectedDom, PrototypeInitializer,
+    DomObject, DomRoot, HasPrototype, MaybeUnreflectedDom, PrototypeInitializer,
     create_window_checked_handler as create_window_checked_handler_object, world_exposure,
     world_interface_object, world_prototype,
 };
 use js::interop::{object_to_pointer, pointer_to_object};
+use js::realm::AutoRealm;
 use js::rust::{HandleObject, MutableHandleObject};
 
 use crate::codegen::Globals::Globals;
@@ -180,12 +181,10 @@ pub fn is_exposed_in(cx: &mut JSContext, _global: HandleObject, globals: Globals
 /// What `new` makes the object with: the prototype for the object of a constructor, `new_target.prototype`
 /// (`GetPrototypeFromConstructor`, which is step 3 of [creating a new object implementing the
 /// interface](https://heycam.github.io/webidl/#internally-create-a-new-object-implementing-the-interface)), or, if
-/// that is not an object, the world's prototype of the interface `proto_id`. SpiderMonkey's `get_desired_proto`,
-/// less the fast path for a DOM constructor (a read of `prototype` of an interface object, which is not writable and
-/// not configurable, is as safe as the table) and less the realm of `new_target`: `GetFunctionRealm` has no
-/// counterpart in the stand-in, so the fallback is the world of the current realm, which is the realm of the
-/// interface object that is running (the same realm as `new_target` unless a function of another realm that is a
-/// subclass of this one has a `prototype` that is not an object).
+/// that is not an object, the prototype of the interface `proto_id` in the world of `new_target`'s realm
+/// (`GetFunctionRealm`, which follows bound functions and proxies). SpiderMonkey's `get_desired_proto`, less the fast
+/// path for a DOM constructor (a read of `prototype` of an interface object, which is not writable and not
+/// configurable, is as safe as the table).
 ///
 /// `this` of the native constructor is `new_target` (`js::dom::interface::interface_object` makes the function a
 /// constructor, and Boa passes `new.target` as `this` to a native constructor called with `new`).
@@ -204,13 +203,14 @@ pub fn get_desired_proto(
         desired_proto.set(object_to_pointer(cx, &prototype));
         return Ok(());
     }
-    let global_object = cx.boa_context().global_object();
-    let global_pointer = object_to_pointer(cx, &global_object);
-    js::rooted!(&in(cx) let global = global_pointer);
+    let new_target = new_target.as_object().expect("`new.target` is an object");
+    let new_target = NonNull::new(object_to_pointer(cx, &new_target)).expect("an object");
     js::rooted!(&in(cx) let mut found = std::ptr::null_mut::<js::jsapi::JSObject>());
+    let mut realm = AutoRealm::new(cx, new_target);
+    let (global, realm) = realm.global_and_reborrow();
     get_per_interface_object_handle(
-        cx,
-        global.handle(),
+        realm,
+        global,
         ProtoOrIfaceIndex::ID(proto_id),
         creator,
         found.handle_mut(),
@@ -354,7 +354,7 @@ pub fn create_window_checked_handler(
 /// What it leaves to the generated `Wrap`, which enters the new realm after it: the interface objects
 /// ([`define_all_exposed_interfaces`]), the prototype ([`set_global_prototype`]) and the global's own properties
 /// ([`define_global_properties`]). The `origin` of SpiderMonkey's version, which becomes the realm's principals, is not
-/// kept: Boa has no principals, and the checks that read them are 6e's (`docs/design/boa-swap/global-interfaces.md`).
+/// kept: Boa has no principals, and the checks of origin read the realm's principals (`window_access.rs`; `docs/design/boa-swap/global-interfaces.md`).
 ///
 /// # Panics
 /// If the context is not a runtime's (`js::rust::Runtime`).

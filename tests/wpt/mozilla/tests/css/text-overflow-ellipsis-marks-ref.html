@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html class="reftest-wait">
+<meta charset="utf-8">
+<title>Reference: text-overflow: ellipsis keeps marks with their letter</title>
+<link rel="stylesheet" href="/fonts/ahem.css">
+<style>
+  @font-face { font-family: Deva; src: url(/fonts/noto/NotoSansDevanagari-Regular.ttf); }
+  body { margin: 0; font: 40px/60px Deva, Ahem; }
+  .b { width: 0; white-space: nowrap; overflow: hidden; }
+  span { display: inline-block; }
+  .right { text-align: right; }
+</style>
+<div class="b" data-kept="केके" data-next="के"><span>केके</span><span>…</span></div>
+<div class="b right" data-kept="केके" data-next="के"><span>…</span><span>केके</span></div>
+<div class="b" data-kept="किकि" data-next="कि"><span>किकि</span><span>…</span></div>
+<div class="b right" data-kept="किकि" data-next="कि"><span>…</span><span>किकि</span></div>
+<script>
+document.fonts.load("40px Deva", "क").then(() => document.fonts.ready).then(() => {
+  const width = text => {
+    const span = document.body.appendChild(document.createElement("span"));
+    span.textContent = text;
+    const result = span.getBoundingClientRect().width;
+    span.remove();
+    return result;
+  };
+  for (const box of document.querySelectorAll(".b")) {
+    box.style.width =
+      `${width(box.dataset.kept) + width("…") + 0.6 * width(box.dataset.next)}px`;
+  }
+  document.documentElement.classList.remove("reftest-wait");
+});
+</script>
+</html>

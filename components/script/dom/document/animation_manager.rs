@@ -121,9 +121,9 @@ impl AnimationManager {
         self.pending_events.borrow_mut().clear();
     }
 
-    // Mark all animations dirty, if they haven't been marked dirty since the
-    // specified `current_timeline_value`. Returns true if animations were marked
-    // dirty or false otherwise.
+    // Mark the nodes whose animations or transitions may look different now as dirty, if
+    // this hasn't been done since the specified `current_timeline_value`. Returns true if
+    // the timeline has moved since then or false otherwise.
     pub(crate) fn mark_animating_nodes_as_dirty(
         &self,
         no_gc: &NoGC,
@@ -137,9 +137,12 @@ impl AnimationManager {
 
         let sets = self.sets.sets.read();
         let rooted_nodes = self.rooted_animation_nodes.borrow();
+        // Ended and paused animations stay in their sets, but their values only change
+        // when something marks the set, so their nodes need no restyle at each tick.
         for node in sets
-            .keys()
-            .filter_map(|key| rooted_nodes.get(&NoTrace(key.node)))
+            .iter()
+            .filter(|(_, set)| set.needs_animation_ticks() || set.dirty)
+            .filter_map(|(key, _)| rooted_nodes.get(&NoTrace(key.node)))
         {
             node.dirty(no_gc, NodeDamage::Style);
         }
@@ -375,6 +378,11 @@ impl AnimationManager {
         self.script_animations_present.get()
     }
 
+    /// Whether events wait for the next "update the rendering" to be sent.
+    pub(crate) fn has_pending_events(&self) -> bool {
+        !self.pending_events.borrow().is_empty()
+    }
+
     /// The node that a CSS animation or transition is on.
     pub(crate) fn animating_node(&self, node: OpaqueNode) -> Option<DomRoot<Node>> {
         self.rooted_animation_nodes
@@ -440,6 +448,8 @@ impl AnimationManager {
         for animation in set.animations.iter_mut() {
             if animation.state == AnimationState::Running && animation.has_ended(now) {
                 animation.state = AnimationState::Finished;
+                // One more restyle, for the values that it has after its end.
+                set.dirty = true;
                 self.add_animation_event(
                     key,
                     animation,
@@ -453,6 +463,7 @@ impl AnimationManager {
         for transition in set.transitions.iter_mut() {
             if transition.state == AnimationState::Running && transition.has_ended(now) {
                 transition.state = AnimationState::Finished;
+                set.dirty = true;
                 self.add_transition_event(
                     key,
                     transition,
@@ -511,7 +522,7 @@ impl AnimationManager {
         }
 
         for animation in &set.animations {
-            if animation.state == AnimationState::Canceled {
+            if animation.state == AnimationState::Canceled && !animation.canceled_after_end {
                 self.add_animation_event(
                     key,
                     animation,

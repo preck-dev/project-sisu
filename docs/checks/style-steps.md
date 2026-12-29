@@ -23,6 +23,7 @@ Each step of `.github/workflows/style.yml` has one item here, under the name it 
 - `Tests of the runner of a job started by hand (etc/ci/job_run.py)`: see [Jobs by hand](../checks.md#jobs-by-hand).
 - `Tests of the clean-up of the branches of jobs (etc/ci/job_branches.py)`: which branches of jobs are deleted, see [Jobs by hand](../checks.md#jobs-by-hand).
 - `Tests of the check of a release's tag (etc/ci/check_release_version.py)`: the tag against the version of the program, see [Releases](../checks.md#releases).
+- `The engine of a release (etc/ci/release_engine.py)`: the self-test of what gives the release workflow the features of its named engine and checks that a program holds that engine alone, see [Releases](../checks.md#releases).
 - `Tests of the check of the legal texts (etc/ci/check_legal_texts.py)`: what a release build runs so that no build shows the first-run screen by default while its legal wording is still to be written, see [Releases](../checks.md#releases) and [the first-run screen](../design/first-run.md#52-the-rules) (rule FN9). The screen is off by default until a lawyer and the owner have approved the texts (#172).
 - `Tests of the list of retried tests (etc/ci/flaky_tests.py)`: what names the tests that passed only on a retry in the two build workflows.
 - `Tests of the runs of the smoke test side by side (etc/ci/smoke_runs.py)`: what runs the runs of the headless smoke test at the same time (below): that they do run at the same time, that a failed run and one that does not end fail the step, and that no output is lost.

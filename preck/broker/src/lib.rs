@@ -39,6 +39,7 @@ mod record;
 
 pub mod answers;
 pub mod canvas;
+pub mod compiler;
 pub mod constellation;
 pub mod display_list;
 pub mod embedder;
@@ -73,6 +74,7 @@ pub use crate::budget::{
     DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget,
     GUARANTEED_DESCRIPTORS, HeldDescriptors, LEAST_DESCRIPTORS, MOST_PREFETCHES, MOST_WEBSOCKETS,
 };
+pub use crate::compiler::admit as admit_wasm_compiler;
 pub use crate::gate::{
     Owed, TurnedAway, gate, gate_answering, gate_direct, gate_direct_notify, gate_direct_then,
 };
@@ -90,12 +92,12 @@ pub use crate::media::admit as admit_media_process;
 pub use crate::page::PageAddress;
 pub use crate::ports::{HeldPortMessage, MOST_WAITING_PORT_BYTES, MOST_WAITING_PORT_MESSAGES};
 pub use crate::record::{
-    ANNOUNCE_PASSES_VARIABLE, Allowed, HANG_ALERT_WINDOW, KEEPALIVE_AFTER_CLOSE, MOST_BLANK_PAGES,
-    MOST_BOTTLES, MOST_FILE_TOKENS, MOST_FONT_INSTANCES, MOST_FONT_KEYS, MOST_FONT_VARIATIONS,
-    MOST_HANG_ALERTS, MOST_KEPT_ANSWERS, MOST_OPEN_QUESTIONS, MOST_PENDING_BOTTLE_REQUESTS,
-    MOST_REFUSALS_IN_WINDOW, MOST_REFUSALS_LOGGED, MOST_REPORTERS, MOST_REQUESTS, NAMESPACE_RATE,
-    NamespaceRate, PASTE_WINDOW, ProcessRecord, READ_WINDOW, REFUSAL_WINDOW, RELEASED_GRACE,
-    Refusal, Shown, UserInput, WRITE_WINDOW,
+    ADDRESSES_VARIABLE, ANNOUNCE_PASSES_VARIABLE, Allowed, HANG_ALERT_WINDOW,
+    KEEPALIVE_AFTER_CLOSE, MOST_BLANK_PAGES, MOST_BOTTLES, MOST_FILE_TOKENS, MOST_FONT_INSTANCES,
+    MOST_FONT_KEYS, MOST_FONT_VARIATIONS, MOST_HANG_ALERTS, MOST_KEPT_ANSWERS, MOST_OPEN_QUESTIONS,
+    MOST_PENDING_BOTTLE_REQUESTS, MOST_REFUSALS_IN_WINDOW, MOST_REFUSALS_LOGGED, MOST_REPORTERS,
+    MOST_REQUESTS, NAMESPACE_RATE, NamespaceRate, PASTE_WINDOW, ProcessRecord, READ_WINDOW,
+    REFUSAL_WINDOW, RELEASED_GRACE, Refusal, Shown, UserInput, WRITE_WINDOW, worker_manager_label,
 };
 pub use crate::webgl::admit as admit_webgl;
 pub use crate::webxr::{

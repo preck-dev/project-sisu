@@ -270,13 +270,16 @@ jobs:
       # published build is: the download is built the way the tests build. `.\mach build` copies
       # the GStreamer DLLs next to the programs unless it is given this flag, so every
       # `.\mach build` of this job has it.
-      - name: Build (.\mach build --media-stack dummy)
+      # The default engine is Boa, and the other parts build it. This part builds servoshell with SpiderMonkey,
+      # by name (issue #2209): it must compile and pass the smoke test and the window's page tests. The download
+      # that a push to dev offers is made of this part's programs, and stays on SpiderMonkey.
+      - name: Build (.\mach build --media-stack dummy --features spidermonkey)
         id: build
         if: ${{ github.job == 'build' }}
         env:
           RUSTFLAGS: -D warnings
         run: |
-          .\mach build --media-stack dummy --use-crown --locked
+          .\mach build --media-stack dummy --use-crown --locked --features spidermonkey
           if ($LASTEXITCODE -ne 0) { throw 'mach build failed' }
 
       # A content process is servoshell.exe started with --content-process, and it is to run
@@ -323,7 +326,7 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: |
-          .\mach build --media-stack dummy --use-crown --locked -p preck-headless
+          .\mach build --media-stack dummy --locked -p preck-headless
           if ($LASTEXITCODE -ne 0) { throw 'mach build -p preck-headless failed' }
 
       # The headless smoke test of issue #5 (docs/headless.md). Page content
@@ -471,12 +474,24 @@ jobs:
 
       - name: Build the browser window (.\mach build --media-stack dummy -p preck-shell)
         id: build-shell
-        if: ${{ !cancelled() && (github.job == 'window' || (github.job == 'build' && env.PUBLISH == 'true' && steps.build.conclusion == 'success')) }}
+        if: ${{ !cancelled() && (github.job == 'window' || (github.job == 'build' && steps.build.conclusion == 'success')) }}
         env:
           RUSTFLAGS: -D warnings
         run: |
-          .\mach build --media-stack dummy --locked -p preck-shell
+          # The default engine in the part "window", SpiderMonkey in the part "build" (issue #2209).
+          $engine = @(if ($env:GITHUB_JOB -eq 'build') { '--no-default-features', '--features', 'window,spidermonkey' })
+          .\mach build --media-stack dummy --locked -p preck-shell @engine
           if ($LASTEXITCODE -ne 0) { throw 'mach build -p preck-shell failed' }
+
+      # What a release build asks of its program (release-build.yml), tried on every pull request,
+      # so that a text that the check looks for is not missed first at a release (issue #2209). Not in
+      # the part "window": its Boa program holds the checked-in licence page, which is SpiderMonkey's and
+      # names its crate. The part "boa" asks this of a Boa program with its own licence page.
+      - name: The browser window holds SpiderMonkey and not Boa (etc\ci\release_engine.py)
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        run: |
+          python etc\ci\release_engine.py holds spidermonkey target\debug\preck-shell.exe
+          if ($LASTEXITCODE -ne 0) { throw 'the check of the engine of a release would not pass on this build' }
 
       # Issue #701: the program has now and then hung at its start. Until the job ends, the call
       # stacks of each preck-shell that runs for more than 150 seconds are kept as text; where the
@@ -1411,6 +1426,25 @@ jobs:
           .\mach build --media-stack dummy --features boa --locked
           if ($LASTEXITCODE -ne 0) { throw 'mach build --features boa failed' }
 
+      # The smoke tests on Boa and the import table of the Boa program (issue #2209): the part "build" runs them
+      # on SpiderMonkey.
+      - name: Smoke tests on the Boa build (.\mach smoketest, preck-headless smoke)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        timeout-minutes: 30
+        run: |
+          $word = '\b(Nt|Zw)?OpenProcess\b'
+          $listing = @(llvm-objdump -p target\debug\servoshell.exe)
+          if ($LASTEXITCODE -ne 0) { throw 'llvm-objdump could not read target\debug\servoshell.exe' }
+          # A function that every program imports, to show that the listing names functions.
+          if (-not ($listing | Select-String -Pattern '\bCloseHandle\b' -CaseSensitive)) { throw 'the import table of servoshell.exe could not be read' }
+          if ($listing | Select-String -Pattern $word -CaseSensitive) { throw 'servoshell.exe imports OpenProcess: see docs/checks.md' }
+          .\mach smoketest
+          if ($LASTEXITCODE -ne 0) { throw 'mach smoketest failed' }
+          .\mach build --media-stack dummy --locked -p preck-headless --features engine-makes-no-machine-code
+          if ($LASTEXITCODE -ne 0) { throw 'mach build -p preck-headless failed' }
+          python etc/ci/smoke_runs.py target\debug\preck-headless.exe default single-process sandbox
+          if ($LASTEXITCODE -ne 0) { throw 'a run of preck-headless smoke failed' }
+
       # The pages of docs/design/boa-swap/pictures/, as the Linux part renders them: the build-check
       # page with its script, a page of classic scripts, and a page with slots. Each is loaded in
       # one process and in a content process (`--multiprocess --sandbox`: on Windows that is the
@@ -1460,6 +1494,38 @@ jobs:
             tzutil /s $before
           }
 
+      # Issue #2070: the windows that a page opens have no share of the WebAssembly compilers of their own.
+      - name: Whose turn a WebAssembly compile is, on the Boa build with content processes (tests/boa/wasm-shares)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tests/boa/wasm-shares/run.py target/debug/servoshell.exe
+          if ($LASTEXITCODE -ne 0) { throw 'the share of a WebAssembly compile is wrong' }
+
+      # Issues #1890, #1953 and #1990, as on Linux: `WebAssembly`, on by default, with the content security
+      # policy and the compiler process, in one process, with content processes and with locked-down ones.
+      - name: WebAssembly on the Boa build (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: |
+          python tests/boa/wasm-compile/run.py target/debug/servoshell.exe
+          if ($LASTEXITCODE -ne 0) { throw 'wasm-compile failed in one process' }
+
+      - name: WebAssembly on the Boa build with content processes (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: |
+          python tests/boa/wasm-compile/run.py target/debug/servoshell.exe --multiprocess
+          if ($LASTEXITCODE -ne 0) { throw 'wasm-compile failed with content processes and no lockdown' }
+
+      - name: WebAssembly on the Boa build with content processes and the lockdown (tests/boa/wasm-compile)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        timeout-minutes: 15
+        run: |
+          python tests/boa/wasm-compile/run.py target/debug/servoshell.exe --multiprocess --sandbox
+          if ($LASTEXITCODE -ne 0) { throw 'wasm-compile failed with content processes' }
+
       # The browser window on Boa (issue #1829), as on Linux, and a build of it that a person can try:
       # it holds the licence page of its own build (etc/ci/licence_pages.py boa), which is written over
       # the checked-in one before the program is built. servoshell.exe
@@ -1468,34 +1534,21 @@ jobs:
         id: build-boa-shell
         if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
         timeout-minutes: 45
-        env:
-          CARGO_ABOUT_VERSION: 0.9.3
-          CARGO_ABOUT_SHA256: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
         run: |
           $ErrorActionPreference = 'Stop'
           $packages = cargo tree --locked -p preck-shell --no-default-features --features window,boa -e normal,build --prefix none
           if ($LASTEXITCODE -ne 0) { throw 'cargo tree failed' }
           if ($packages -match '^mozjs') { throw 'the Boa build of preck-shell brings SpiderMonkey' }
-          $name = "cargo-about-$env:CARGO_ABOUT_VERSION-x86_64-pc-windows-msvc"
-          $archive = Join-Path $env:RUNNER_TEMP "$name.tar.gz"
-          curl.exe --proto '=https' --tlsv1.2 -fsSL -o $archive "https://github.com/EmbarkStudios/cargo-about/releases/download/$env:CARGO_ABOUT_VERSION/$name.tar.gz"
-          if ($LASTEXITCODE -ne 0) { throw 'cargo-about could not be downloaded' }
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:CARGO_ABOUT_SHA256) { throw 'cargo-about is not the file of the checksum' }
-          tar -xzf $archive -C $env:RUNNER_TEMP
-          if ($LASTEXITCODE -ne 0) { throw 'cargo-about could not be unpacked' }
-          $env:PATH = "$(Join-Path $env:RUNNER_TEMP $name);$env:PATH"
-          cargo fetch --locked
-          if ($LASTEXITCODE -ne 0) { throw 'cargo fetch failed' }
-          # cargo-about reads the licence of a Git dependency from Cargo's checkout, which has Windows
-          # line ends here, and about.toml holds the checksum of the file as the repository has it.
-          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
-          foreach ($file in Get-ChildItem "$cargoHome\git\checkouts\boa-*\*\LICENSE-MIT") {
-            [IO.File]::WriteAllText($file.FullName, [IO.File]::ReadAllText($file.FullName).Replace("`r`n", "`n"))
-          }
-          python etc\ci\licence_pages.py boa
-          if ($LASTEXITCODE -ne 0) { throw 'the licence page of the Boa build could not be written' }
+          & .\etc\ci\write-boa-licence-pages.ps1 -CompilerPage "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html"
           .\mach build --media-stack dummy --locked -p preck-shell --no-default-features --features window,boa
           if ($LASTEXITCODE -ne 0) { throw 'mach build -p preck-shell on Boa failed' }
+
+      # As for the window on SpiderMonkey, in the window part.
+      - name: The browser window on Boa holds Boa and not SpiderMonkey (etc\ci\release_engine.py)
+        if: ${{ !cancelled() && steps.build-boa-shell.conclusion == 'success' && github.job == 'boa' }}
+        run: |
+          python etc\ci\release_engine.py holds boa target\debug\preck-shell.exe
+          if ($LASTEXITCODE -ne 0) { throw 'the check of the engine of a release would not pass on this build' }
 
       - name: The browser window's self-check on Boa (preck-shell --check)
         if: ${{ !cancelled() && steps.build-boa-shell.conclusion == 'success' && github.job == 'boa' }}
@@ -1526,21 +1579,22 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $stage = Join-Path $env:RUNNER_TEMP 'windows-try-boa'
           & .\etc\ci\collect-windows-build.ps1 -Stage $stage -TargetDir debug -Programs 'preck-shell.exe' `
-            -Commit $env:GITHUB_SHA -Origin "run $env:GITHUB_RUN_ID of the Windows build and test workflow"
+            -Commit $env:GITHUB_SHA -Origin "run $env:GITHUB_RUN_ID of the Windows build and test workflow" `
+            -BoaCompilerPage "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html"
           @"
           Try build of the browser's window on Boa, the new JavaScript engine (not for everyday use)
 
           Built from commit $env:GITHUB_SHA. Start preck-shell.exe, and keep all the files together.
           The program is unsigned: in "Windows protected your PC" choose "More info", then "Run anyway".
           It is a debug build and slow, and many sites do not work yet on Boa (see "Building
-          with Boa" in the repository), and it plays no audio or video. The licences: LICENCES.html and the folder licences.
+          with Boa" in the repository), and it plays no audio or video.
+          WebAssembly is on. With the process split off, as it is by default, the pages, with the WebAssembly
+          that they compile, run in one process without isolation from each other or from the browser.
+          The licences: LICENCES.html, LICENCES-preck-wasm-compiler.html (the compiler of WebAssembly) and the folder licences.
           "@ | Set-Content -Encoding utf8 "$stage\README.txt"
-          $away = Join-Path $env:RUNNER_TEMP 'windows-try-boa-run'
-          Copy-Item $stage $away -Recurse
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          Set-Location $away
-          .\preck-shell.exe --multiprocess --sandbox --check | Out-Host
-          if ($LASTEXITCODE -ne 0) { throw 'preck-shell --check failed in the collected copy' }
+          # A module compiled from a copy of the folder, with and without the lockdown, and the
+          # refusal of a folder without its compiler (issue #2119).
+          & .\etc\ci\check-boa-folder.ps1 -Folder $stage
 
       # As the SpiderMonkey download: a pull request builds it and uploads nothing.
       - name: Upload the window on Boa (kept for 14 days)
@@ -1610,6 +1664,17 @@ jobs:
           cargo test --locked -p preck-broker -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-broker failed' }
 
+      # The limits of a page's memories, tables and modules on Boa (issues #1953 and #1990,
+      # docs/design/boa-swap/milestone-8.md, section 7).
+      - name: The limits of WebAssembly on Boa (cargo test)
+        if: ${{ !cancelled() && steps.build-boa.conclusion == 'success' && github.job == 'boa' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 20
+        run: |
+          cargo test --locked -p preck-js --no-default-features --features boa --test wasm_limits
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-js --test wasm_limits failed' }
+
       # The crate through which every child process is started (issue #90,
       # docs/design/process-launch.md). Its tests start a real child, so this is also a test of
       # the transport that starts content processes on Windows. Among them are the tests of the
@@ -1677,6 +1742,24 @@ jobs:
           $said = '^\[content (\d+)\] preck-lockdown: content process \1: new machine code is banned'
           if (-not (Select-String -Path $log -Pattern $said -Quiet)) { throw 'no content process said that new machine code is banned' }
 
+      # Issue #2209: the page tests of the window on SpiderMonkey, in one process and then with the pages in
+      # content processes under the lockdown. The other page tests run on Boa, the default engine.
+      - name: The page tests of preck-shell on SpiderMonkey (cargo test)
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 60
+        run: |
+          $failed = @()
+          foreach ($mode in 'one-process', 'content-processes') {
+            if ($mode -eq 'content-processes') { $env:PRECK_SHELL_TEST_MULTIPROCESS = '1'; $env:PRECK_SHELL_TEST_SANDBOX = '1' }
+            "::group::The page tests on SpiderMonkey, $mode"
+            cargo test --locked -p preck-shell --no-default-features --features window,spidermonkey --tests --no-fail-fast
+            if ($LASTEXITCODE -ne 0) { $failed += $mode }
+            '::endgroup::'
+          }
+          if ($failed) { throw "the page tests of preck-shell failed on SpiderMonkey: $($failed -join ', ')" }
+
       # Issue #934: every page test of the window with the pages in content processes
       # (preck/shell/tests/support/processes.rs). It includes crash_page, which ends one.
       - name: The page tests of preck-shell with pages in content processes (cargo test)
@@ -1710,6 +1793,24 @@ jobs:
         run: |
           cargo test --locked -p preck-uia-check
           if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-uia-check failed' }
+
+      - name: Unit tests of preck-wasm-compiler (cargo test)
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 20
+        run: |
+          cargo test --locked -p preck-wasm-compiler --features compile
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-wasm-compiler failed' }
+
+      - name: Unit tests of preck-wasm-requests (cargo test)
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 20
+        run: |
+          cargo test --locked -p preck-wasm-requests --features service
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-wasm-requests failed' }
 
       # The test build that a person can download (issue #122, docs/shell.md). It is made only
       # for a push to dev. This part collects the programs, runs them from the collected copy and

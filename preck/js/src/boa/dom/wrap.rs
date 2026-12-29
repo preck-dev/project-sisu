@@ -95,7 +95,9 @@ impl RealmSlot {
     }
 }
 
-impl Finalize for RealmSlot {}
+impl Finalize for RealmSlot {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the only thing in the slot that the collector must know of is the realm, and each method hands the call
 // on to it, as the derived implementation of a struct with one field does.
@@ -132,7 +134,9 @@ impl CountedWrapper {
     }
 }
 
-impl Finalize for CountedWrapper {}
+impl Finalize for CountedWrapper {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: it holds nothing.
 unsafe impl Trace for CountedWrapper {
@@ -203,7 +207,7 @@ fn wrapper_in<T: DomObject>(
     // `from_proto_and_data` makes a shape for each object, with a table that costs about 320 bytes once the
     // first property is defined (`docs/design/boa-swap/unforgeable-members.md`).
     let object = ObjectInitializer::with_native_data_and_proto(
-        WrapperData::new(base_handle, realm.clone(), number),
+        WrapperData::new(base_handle, realm, number),
         prototype,
         ctx,
     )

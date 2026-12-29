@@ -20,6 +20,7 @@ use rustc_hash::FxHashMap;
 use script_bindings::error::Error;
 use script_bindings::interfaces::ThreadTrustedPromiseHelpers;
 pub(crate) use script_bindings::refcounted::Trusted;
+#[cfg(feature = "spidermonkey")]
 use script_bindings::reflector::DomObject;
 
 use crate::dom::promise::{Promise, RootedPromise, TracedPromise};

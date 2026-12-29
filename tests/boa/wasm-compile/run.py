@@ -4,19 +4,24 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-"""WebAssembly is compiled off the page's thread (issue #1890), also from a `Response` (issue #1953). For a
-build on Boa.
+"""WebAssembly is compiled off the page's thread (issue #1890), in a process of its own (issue #1990), also from a
+`Response` (issue #1953). For a build on Boa, with `preck-wasm-compiler` beside it, as `./mach build --features boa`
+leaves them.
 
-    python3 tests/boa/wasm-compile/run.py target/debug/servoshell
+    python3 tests/boa/wasm-compile/run.py target/debug/servoshell [--multiprocess --sandbox]
+
+Options after the program are the browser's. No preference is set: `WebAssembly` is on by default (issue #1953).
 
 The page compiles a module that takes long, and its timer must fire meanwhile. It also sees the ways a compile can
 end through the promise forms, the streaming forms and `new WebAssembly.Module`, asks a page whose content
-security policy forbids WebAssembly, and leaves a frame and closes a tab while they
-compile.
+security policy forbids WebAssembly, and leaves a frame and closes a tab while they compile. At last a tab whose
+workers compile without end stays open, and the other tab's module must get its turn. On Linux the browser is then
+killed, and no compiler may live on.
 """
 
 import http.server
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -59,6 +64,17 @@ const table = count => {
     body.push(0x1a);
     return module(count, body);
 };
+// `count` times `i32.eqz`: a compiler reaches its limit of memory on it within seconds.
+const chain = count => {
+    const code = count + 5;
+    const head = [0, 97, 115, 109, 1, 0, 0, 0, ...section(1, [1, 0x60, 1, 0x7f, 0]), ...section(3, [1, 0]),
+        10, ...number(1 + number(code).length + code), 1, ...number(code), 0, 0x20, 0];
+    const bytes = new Uint8Array(head.length + count + 2);
+    bytes.set(head);
+    bytes.fill(0x45, head.length, head.length + count);
+    bytes.set([0x1a, 0x0b], head.length + count);
+    return bytes;
+};
 """
 
 PAGE = (
@@ -89,10 +105,24 @@ const rejects = async (promise, type) => {
     new WebAssembly.Module(small);
     await rejects(WebAssembly.instantiate(small), TypeError);
 
+    // Memories, tables, globals and references need no compiler in this process (issue #1990).
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    memory.grow(1);
+    if (memory.buffer.byteLength !== 131072) fail("Memory");
+    const functions = new WebAssembly.Table({ element: "anyfunc", initial: 1 });
+    functions.set(0, source.instance.exports.g);
+    functions.get(0)();
+    if (called !== 2) fail("Table");
+    const held = {};
+    const references = new WebAssembly.Table({ element: "externref", initial: 1 }, held);
+    const global = new WebAssembly.Global({ value: "externref", mutable: true }, held);
+    if (references.get(0) !== held || global.value !== held) fail("externref");
+    called = 1;
+
     const bad = new Uint8Array([1, 2, 3]);
     await rejects(WebAssembly.compile(bad), WebAssembly.CompileError);
     await rejects(WebAssembly.instantiate(bad), WebAssembly.CompileError);
-    const tooComplex = table(5000);
+    const tooComplex = chain(7000000);
     await rejects(WebAssembly.compile(tooComplex), RangeError);
     await rejects(WebAssembly.instantiate(tooComplex), RangeError);
     try { new WebAssembly.Module(tooComplex); fail("the constructor took it"); } catch (error) {
@@ -135,6 +165,47 @@ const rejects = async (promise, type) => {
         }
     }
 
+    // Tags and exceptions. `(module (import "m" "t" (tag (param i32))) (import "m" "f" (func))
+    // (func (export "run") (result i32) …))`: the value that `f` threw with the tag, else -1.
+    const catching = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 12, 3, 0x60, 1, 0x7f, 0, 0x60, 0, 0,
+        0x60, 0, 1, 0x7f, 2, 14, 2, 1, 109, 1, 116, 4, 0, 0, 1, 109, 1, 102, 0, 1, 3, 2, 1, 2,
+        7, 7, 1, 3, 114, 117, 110, 0, 1, 10, 18, 1, 16, 0, 0x02, 0x7f, 0x1f, 0x40, 1, 0, 0, 0, 0x10, 0, 0x0b,
+        0x41, 0x7f, 0x0b, 0x0b]);
+    const tag = new WebAssembly.Tag({ parameters: ["i32"] });
+    let thrown = new WebAssembly.Exception(tag, [7]);
+    const handled = await WebAssembly.instantiate(catching, { m: { t: tag, f: () => { throw thrown; } } });
+    if (handled.instance.exports.run() !== 7) fail("Wasm did not catch the exception");
+    thrown = new WebAssembly.Exception(new WebAssembly.Tag({ parameters: [] }), []);
+    try { handled.instance.exports.run(); fail("caught by another tag"); } catch (error) {
+        if (error !== thrown) fail("another object came out: " + error);
+    }
+    if (String(thrown) !== "[object WebAssembly.Exception]" || thrown.is(tag) || thrown.stack !== undefined)
+        fail("the exception of another tag");
+    // `(module (tag (export "t") (param i32)) (func (export "throw") i32.const 9 throw 0))`
+    const throwing = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 8, 2, 0x60, 1, 0x7f, 0, 0x60, 0, 0,
+        3, 2, 1, 1, 13, 3, 1, 0, 0, 7, 13, 2, 1, 116, 4, 0, 5, 116, 104, 114, 111, 119, 0, 0,
+        10, 8, 1, 6, 0, 0x41, 9, 0x08, 0, 0x0b]);
+    const thrower = (await WebAssembly.instantiate(throwing)).instance.exports;
+    try { thrower.throw(); fail("nothing was thrown"); } catch (error) {
+        if (!(error instanceof WebAssembly.Exception) || !error.is(thrower.t) || error.getArg(thrower.t, 0) !== 9)
+            fail("not the exception of Wasm: " + error);
+    }
+    if (!(thrower.t instanceof WebAssembly.Tag)) fail("the exported tag");
+    const jsTag = WebAssembly.JSTag;
+    if (!(jsTag instanceof WebAssembly.Tag) || jsTag !== WebAssembly.JSTag) fail("JSTag");
+
+    // A `new.target` of another realm whose `prototype` is no object: the prototype is that realm's.
+    const other = document.body.appendChild(document.createElement("iframe"));
+    const foreign = new other.contentWindow.Function();
+    foreign.prototype = 1;
+    for (const [name, args] of [["Module", [small]], ["CompileError", []], ["LinkError", []], ["RuntimeError", []]]) {
+        const made = Reflect.construct(WebAssembly[name], args, foreign.bind());
+        if (Object.getPrototypeOf(made) !== other.contentWindow.WebAssembly[name].prototype)
+            fail("not the prototype of the other realm: " + name);
+    }
+    other.remove();
+    if (Object.getPrototypeOf(WebAssembly) !== Object.prototype) fail("the prototype of the namespace");
+
     // A frame that is removed while its module is compiled: nothing comes of its promise, and nothing breaks.
     const frame = document.body.appendChild(document.createElement("iframe"));
     frame.contentWindow.WebAssembly.compile(table(300)).then(() => fail("the removed frame was told"));
@@ -174,6 +245,39 @@ setTimeout(() => {
 </script>
 """
 ).encode()
+
+# A tab with workers that each compile without end. It stays open.
+BUSY = (
+    """<!doctype html>
+<title>busy</title>
+<script>
+const source = `"""
+    + SHAPES.replace("`", "\\`")
+    + """
+const slow = table(400);
+postMessage("started");
+for (;;) new WebAssembly.Module(slow);
+`;
+const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+let started = 0;
+for (let i = 0; i < 4; i++) {
+    new Worker(url).onmessage = () => { if (++started === 4) navigator.sendBeacon("/started"); };
+}
+</script>
+"""
+).encode()
+
+# One small module, while the tab above compiles.
+QUICK = b"""<!doctype html>
+<title>running</title>
+<script>
+const started = performance.now();
+WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(() => {
+    console.log(`B1890 turn: a small module beside four busy workers took ${performance.now() - started} ms`);
+    document.title = "PASS";
+}, error => { document.title = "FAIL " + error; });
+</script>
+"""
 
 # Its content security policy does not let it compile.
 FORBIDDEN = b"""<!doctype html>
@@ -223,14 +327,14 @@ RESPONSES = {
     "bad": (200, "application/wasm", b"\x01\x02\x03"),
 }
 
-# Set when the page above has begun to compile.
+# Set when a page above has begun to compile.
 STARTED = threading.Event()
 
 
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         status, kind = 200, "text/html"
-        body = {"/waiting": WAITING, "/forbidden": FORBIDDEN}.get(self.path, PAGE)
+        body = {"/waiting": WAITING, "/forbidden": FORBIDDEN, "/busy": BUSY, "/quick": QUICK}.get(self.path, PAGE)
         if self.path.startswith("/wasm/"):
             status, kind, body = RESPONSES[self.path.removeprefix("/wasm/")]
         self.send_response(status)
@@ -263,6 +367,47 @@ def title_of(base: str) -> str:
     while (title := str(call(f"{base}/title", "GET"))) in ("running", "") and time.monotonic() < deadline:
         time.sleep(0.2)
     return title
+
+
+def compilers_of(parent: int) -> list[int]:
+    """The compiler processes that `parent` has started and that run. Linux only."""
+    found = []
+    for entry in os.listdir("/proc"):
+        try:
+            with open(f"/proc/{int(entry)}/stat") as file:
+                name, rest = file.read().split("(", 1)[1].rsplit(")", 1)
+        except (ValueError, OSError):
+            continue
+        state, ppid = rest.split()[:2]
+        # The kernel keeps 15 bytes of a name.
+        if name == "preck-wasm-compiler"[:15] and int(ppid) == parent and state != "Z":
+            found.append(int(entry))
+    return found
+
+
+def runs(pid: int) -> bool:
+    try:
+        with open(f"/proc/{pid}/stat") as file:
+            return file.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def left_behind(program: subprocess.Popen) -> str:
+    """Kills the browser while the busy tab compiles. Gives what is wrong, or an empty text."""
+    deadline = time.monotonic() + TIMEOUT
+    while not (compilers := compilers_of(program.pid)):
+        if time.monotonic() > deadline:
+            return "no compiler runs beside the busy tab"
+        time.sleep(0.05)
+    program.kill()
+    program.wait()
+    deadline = time.monotonic() + 1
+    while any(map(runs, compilers)):
+        if time.monotonic() > deadline:
+            return "a compiler lived on after the browser was killed"
+        time.sleep(0.05)
+    return ""
 
 
 def check(driver: str, page: str) -> str:
@@ -300,6 +445,18 @@ def check(driver: str, page: str) -> str:
     title = title_of(base)
     if title != "PASS":
         return f"after a tab was closed while it compiled, the page says {title!r}"
+
+    STARTED.clear()
+    busy = call(f"{base}/window/new", "POST", {"type": "tab"})["handle"]
+    call(f"{base}/window", "POST", {"handle": busy})
+    call(f"{base}/url", "POST", {"url": f"{page}busy"})
+    if not STARTED.wait(TIMEOUT):
+        return "the workers did not start to compile"
+    call(f"{base}/window", "POST", {"handle": first})
+    call(f"{base}/url", "POST", {"url": f"{page}quick"})
+    title = title_of(base)
+    if title != "PASS":
+        return f"beside a tab whose workers compile, the page says {title!r}"
     return ""
 
 
@@ -315,8 +472,7 @@ def main() -> int:
                 sys.argv[1],
                 "--headless",
                 f"--webdriver={port}",
-                "--pref",
-                "dom_webassembly_boa_enabled=true",
+                *sys.argv[2:],
                 "about:blank",
             ],
             stdout=log,
@@ -326,6 +482,8 @@ def main() -> int:
             problem = check(f"http://127.0.0.1:{port}", f"http://127.0.0.1:{server.server_port}/")
             if not problem and program.poll() is not None:
                 problem = f"servoshell ended with status {program.returncode}"
+            if not problem and sys.platform == "linux":
+                problem = left_behind(program)
         except (OSError, urllib.error.URLError) as error:
             problem = f"WebDriver: {error}"
         finally:

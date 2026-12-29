@@ -314,7 +314,10 @@ impl Shell {
             .arg("dom_intersection_observer_enabled")
             // Sites do not show dialogues and menus without it (issue #663).
             .arg("--pref")
-            .arg("dom_web_animations_enabled");
+            .arg("dom_web_animations_enabled")
+            // Without `document.fonts.load` a site's page stays empty (issue #2078).
+            .arg("--pref")
+            .arg("dom_fontface_enabled");
         for preference in &options.preferences {
             command.arg("--pref").arg(preference);
         }
@@ -338,6 +341,9 @@ impl Shell {
             // The first process says which channel of each content process passed a message
             // (`preck_broker::ANNOUNCE_PASSES_VARIABLE`); the smoke test looks for the lines.
             .env("PRECK_BROKER_ANNOUNCE", "1")
+            // The smoke test reads which origin a worker's manager is for and why a message was
+            // refused, which the first process writes only when asked (issue #2018).
+            .env("PRECK_BROKER_ADDRESSES", "1")
             .env(ANNOUNCE_WEBDRIVER_VARIABLE, "1")
             .env("HOME", dir_of("home"))
             .env("USERPROFILE", dir_of("home"))

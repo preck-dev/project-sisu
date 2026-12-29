@@ -55,8 +55,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "2eae9432131aff3e8969e59a2fd37622d5e5d70a", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "2eae9432131aff3e8969e59a2fd37622d5e5d70a", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "2e919639e2d0cda135fe50b5ac6e0554f7492195", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "2e919639e2d0cda135fe50b5ac6e0554f7492195", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -230,6 +230,8 @@ preck-broker = { version = "=0.1.0", path = "preck/broker" }
 preck-media = { version = "=0.1.0", path = "preck/media" }
 # The one crate through which Servo's constellation starts child processes (issue #90).
 preck-process = { version = "=0.1.0", path = "preck/process" }
+preck-wasm-compiler = { version = "=0.1.0", path = "preck/wasm-compiler", default-features = false }
+preck-wasm-requests = { version = "=0.1.0", path = "preck/wasm-requests" }
 precis-profiles = "0.2.0"
 prettyplease = "0.2.32"
 proc-macro2 = "1"
@@ -258,14 +260,14 @@ rustls-webpki = { version = "0.103", default-features = false, features = ["std"
 schannel = "0.1"
 sea-query = { version = "1.0.1", default-features = false, features = ["backend-sqlite", "derive"] }
 seccompiler = { version = "0.5.0", default-features = false }
-selectors = { git = "https://github.com/Preckster/stylo", rev = "afbb9bd9cb0fea421de0bc21c310e0411c33d8e3" }
+selectors = { git = "https://github.com/Preckster/stylo", rev = "4eefea844e774fe4423874d5a69e339e9ee64965" }
 serde = "1.0.228"
 serde_bytes = "0.11"
 serde_core = "1.0.226"
 serde_json = "1.0"
 serde_test = "1.0"
 serde_with = "3.13"
-servo_arc = { git = "https://github.com/Preckster/stylo", rev = "afbb9bd9cb0fea421de0bc21c310e0411c33d8e3" }
+servo_arc = { git = "https://github.com/Preckster/stylo", rev = "4eefea844e774fe4423874d5a69e339e9ee64965" }
 sha1 = "0.11"
 sha2 = "0.11"
 sha3 = "0.12"
@@ -278,12 +280,12 @@ sponge-cursor = "0.1"
 stacker = "0.1"
 string_cache = "0.11"
 strum = { version = "0.28", features = ["derive"] }
-stylo = { git = "https://github.com/Preckster/stylo", rev = "afbb9bd9cb0fea421de0bc21c310e0411c33d8e3" }
-stylo_atoms = { git = "https://github.com/Preckster/stylo", rev = "afbb9bd9cb0fea421de0bc21c310e0411c33d8e3" }
-stylo_dom = { git = "https://github.com/Preckster/stylo", rev = "afbb9bd9cb0fea421de0bc21c310e0411c33d8e3" }
-stylo_malloc_size_of = { git = "https://github.com/Preckster/stylo", rev = "afbb9bd9cb0fea421de0bc21c310e0411c33d8e3" }
-stylo_static_prefs = { git = "https://github.com/Preckster/stylo", rev = "afbb9bd9cb0fea421de0bc21c310e0411c33d8e3" }
-stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "afbb9bd9cb0fea421de0bc21c310e0411c33d8e3" }
+stylo = { git = "https://github.com/Preckster/stylo", rev = "4eefea844e774fe4423874d5a69e339e9ee64965" }
+stylo_atoms = { git = "https://github.com/Preckster/stylo", rev = "4eefea844e774fe4423874d5a69e339e9ee64965" }
+stylo_dom = { git = "https://github.com/Preckster/stylo", rev = "4eefea844e774fe4423874d5a69e339e9ee64965" }
+stylo_malloc_size_of = { git = "https://github.com/Preckster/stylo", rev = "4eefea844e774fe4423874d5a69e339e9ee64965" }
+stylo_static_prefs = { git = "https://github.com/Preckster/stylo", rev = "4eefea844e774fe4423874d5a69e339e9ee64965" }
+stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "4eefea844e774fe4423874d5a69e339e9ee64965" }
 surfman = "0.14.0"
 svgtypes = "0.16"
 swapper = "0.1"
@@ -320,7 +322,7 @@ walkdir = "2.5"
 warp = "0.4.2"
 # The version that `wasmtime` uses: `preck-js` validates with its parser.
 wasmparser = { version = "=0.254.2", default-features = false, features = ["features", "std", "validate"] }
-wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "gc", "gc-drc", "pulley", "runtime", "std"] }
+wasmtime = { version = "=48.0.12", default-features = false, features = ["gc", "gc-drc", "pulley", "runtime", "std"] }
 web_atoms = "0.3.0"
 webdriver = "0.54.0"
 webpki-roots = "1.0"

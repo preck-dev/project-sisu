@@ -132,8 +132,8 @@ fn common_calls() -> Vec<c_long> {
         libc::SYS_getsockname,
         libc::SYS_getpeername,
         // glibc's `pthread_create`. Which `clone` is let through is for the filter of
-        // [`threads_only`] to say; `clone3` is answered with `ENOSYS` by a filter of its own,
-        // and is listed because a trap would win over that answer.
+        // [`threads_only`] or [`no_new_threads`] to say; `clone3` is answered with `ENOSYS`
+        // by a filter of its own, and is listed because a trap would win over that answer.
         libc::SYS_clone,
         libc::SYS_clone3,
     ];
@@ -376,6 +376,23 @@ fn media_rules_for(knows_noexec_seal: bool) -> std::io::Result<Rules> {
     Ok(rules)
 }
 
+/// The list of a compiler process (issue #1990): the common base, which opens no file, and
+/// memory that is never mapped as code, nor made code once it is mapped.
+pub(crate) fn compiler_rules() -> std::io::Result<Rules> {
+    let mut rules = common_rules(kernel_knows_noexec_seal())?;
+    // The base lets memory that is not writable be made executable. A compiler has no use for
+    // that, and a kernel before Linux 6.3 has no ban on new machine code to refuse it.
+    rules.insert(
+        libc::SYS_mprotect,
+        vec![rule(vec![masked(2, libc::PROT_EXEC as u64, 0)?])?],
+    );
+    rules.insert(
+        libc::SYS_mmap,
+        vec![rule(vec![masked(2, libc::PROT_EXEC as u64, 0)?])?],
+    );
+    Ok(rules)
+}
+
 /// The list of a content or worker process: the common base, and
 ///
 /// * `open` and `openat` to read, of what the rule over paths leaves it (issue #938);
@@ -455,6 +472,20 @@ pub(crate) fn threads_only() -> std::io::Result<BpfProgram> {
     .map_err(linux::invalid)
 }
 
+/// No new thread and no new process, for the compiler, which runs on the one thread that it has:
+/// every `clone` is answered with `EPERM` (and `clone3`, as everywhere, with `ENOSYS`).
+pub(crate) fn no_new_threads() -> std::io::Result<BpfProgram> {
+    SeccompFilter::new(
+        BTreeMap::from([(libc::SYS_clone, Vec::new())]),
+        SeccompAction::Allow,
+        SeccompAction::Errno(libc::EPERM as u32),
+        linux::ARCHITECTURE,
+    )
+    .map_err(linux::invalid)?
+    .try_into()
+    .map_err(linux::invalid)
+}
+
 /// The filter of a list: what is on it is let through, a number above [`NEWEST_CALL`] is answered
 /// with `ENOSYS`, and everything else is trapped, so that the handler can say what was asked for.
 ///
@@ -503,7 +534,7 @@ mod tests {
 
     use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, apply_filter};
 
-    use super::{Rules, content_rules_for, media_rules_for};
+    use super::{Rules, compiler_rules, content_rules_for, media_rules_for};
     use crate::linux;
 
     /// Whether `rules` let through `memfd_create` with `flags`, as the kernel reads them: in a
@@ -555,5 +586,55 @@ mod tests {
             assert!(!lets_memory_be_made(&new, 0));
             assert!(lets_memory_be_made(&old, libc::MFD_CLOEXEC));
         }
+    }
+
+    /// Whether `rules` let a page of memory be made `protection`, asked as above.
+    fn lets_memory_be_protected(rules: &Rules, protection: libc::c_int) -> bool {
+        let filter: BpfProgram = SeccompFilter::new(
+            BTreeMap::from([(libc::SYS_mprotect, rules[&libc::SYS_mprotect].clone())]),
+            SeccompAction::Allow,
+            SeccompAction::Errno(libc::EPERM as u32),
+            linux::ARCHITECTURE,
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+        std::thread::spawn(move || {
+            // SAFETY: a new mapping of one page, which nothing else holds.
+            let page = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    4096,
+                    libc::PROT_READ,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            assert_ne!(page, libc::MAP_FAILED);
+            apply_filter(&filter).unwrap();
+            // SAFETY: the page that was just mapped, which is not read or written.
+            let done = unsafe { libc::mprotect(page, 4096, protection) };
+            let refused = std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+            // SAFETY: as above.
+            unsafe { libc::munmap(page, 4096) };
+            done < 0 && refused
+        })
+        .join()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_compiler_makes_no_memory_executable() {
+        let rules = compiler_rules().unwrap();
+        assert!(lets_memory_be_protected(&rules, libc::PROT_READ));
+        assert!(lets_memory_be_protected(
+            &rules,
+            libc::PROT_READ | libc::PROT_WRITE
+        ));
+        assert!(!lets_memory_be_protected(
+            &rules,
+            libc::PROT_READ | libc::PROT_EXEC
+        ));
     }
 }

@@ -111,7 +111,7 @@ What stops tests, from the panics and messages (a panic is counted each time it 
 
 **D3. Until 6e, the `WindowProxy` is an object of the stand-in that forwards to the global of the current `Window`, for the same origin only.** It is built on Boa's proxy with the proxy's target an empty object, so that navigation can change where it forwards. It is the realm's `this` and `globalThis`, and what `window`, `self`, `contentWindow` and an event's `target` give. For a `Window` that the running script may not reach, every operation throws a `SecurityError`; the list of members that another origin may reach stays 6e's. Known difference: `Object.getOwnPropertyDescriptor(window, "document")` says `configurable: true` (ended by issue #1582: the proxy copies such an accessor to its target and reports `false`). **This is not tried.** If Boa's invariants refuse it, issue 2 stops and reports, and the change to Boa for internal methods (`host-objects`, the first step of 6e) comes forward.
 
-**D4. Named access is a proxy on the prototype chain,** between `Window.prototype` and `EventTarget.prototype`, as WebIDL's named properties object is. It needs no change to Boa.
+**D4. Named access is a proxy on the prototype chain,** between `Window.prototype` and `EventTarget.prototype`, as WebIDL's named properties object is. It needs no change to Boa. (Since issue #2030 it is a host object of our fork and no `Proxy`, so that a circle of prototypes through it is refused.)
 
 **D5. A frame of another script thread gets an empty object as its `WindowProxy`** until 6e: nothing can be read from it. It comes first and alone (issue 9): it needs no script, and the 54 tests with it are part of the milestone's check.
 

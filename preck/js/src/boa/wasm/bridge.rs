@@ -26,10 +26,11 @@
 //! [`export_object`] reads two words of a function's `VMFuncRef`, and `objects` makes buffers over
 //! a memory; each says why that is sound.
 
+mod exceptions;
 mod objects;
 mod values;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr;
@@ -38,21 +39,26 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use boa_engine::error::RuntimeLimitError;
 use boa_engine::object::FunctionObjectBuilder;
+use boa_engine::object::builtins::JsWeakMap;
 use boa_engine::vm::RuntimeLimits;
 use boa_engine::{
-    Context, JsBigInt, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue,
-    NativeFunction, Source,
+    Context, JsArgs, JsBigInt, JsData, JsError, JsNativeError, JsObject, JsResult, JsString,
+    JsValue, NativeFunction, Source,
 };
 use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc};
+pub use exceptions::{
+    exception_bind, exception_get_arg, exception_is, exception_new, js_tag, tag_new,
+};
 pub use objects::*;
 use wasmtime::{
-    AsContext, AsContextMut, Caller, Extern, ExternType, Func, FuncType, GlobalType, HeapType,
-    Instance, Mutability, RootScope, Store, StoreContextMut, Trap, UpdateDeadline, Val, ValType,
+    AsContext, AsContextMut, Caller, Extern, ExternType, Func, FuncType, GcHeapOutOfMemory,
+    GlobalType, HeapType, Instance, Mutability, RootScope, Store, StoreContextMut, ThrownException,
+    Trap, UpdateDeadline, Val, ValType,
 };
 
 use self::objects::{Buffer, Item, type_error};
 use self::values::{Crossing, Externals, to_crossing};
-use super::limits::Limits;
+use super::limits::{Limits, met};
 use super::{Kind, Module, engine, key};
 use crate::boa::object::object_to_raw;
 
@@ -75,13 +81,20 @@ pub(super) enum ErrorKind {
 
 /// Makes the error types, and takes the two intrinsics that the bridge uses, before script of
 /// the realm can have changed them. An error type is called with and without `new`, as
-/// JavaScript's own `TypeError` is.
-const PRELUDE: &str = r#"(() => {
+/// JavaScript's own `TypeError` is. It is called with [`error_prototype`], for a `new.target`
+/// whose `prototype` is no object.
+const PRELUDE: &str = r#"(fallback => {
     const construct = Reflect.construct, setPrototypeOf = Object.setPrototypeOf,
-        create = Object.create, defineProperty = Object.defineProperty, Base = Error;
-    const errorType = name => {
+        create = Object.create, defineProperty = Object.defineProperty, Base = Error,
+        object = Object;
+    const errorType = (name, kind) => {
         const type = { [name]: function (message) {
-            return construct(Base, arguments, new.target ?? type);
+            const target = new.target ?? type;
+            let prototype = target.prototype;
+            if (object(prototype) !== prototype) prototype = fallback(target, kind);
+            const error = construct(Base, arguments, type);
+            setPrototypeOf(error, prototype);
+            return error;
         } }[name];
         setPrototypeOf(type, Base);
         const prototype = create(Base.prototype, {
@@ -92,9 +105,24 @@ const PRELUDE: &str = r#"(() => {
         defineProperty(type, "prototype", { value: prototype, writable: false });
         return type;
     };
-    return [errorType("CompileError"), errorType("LinkError"), errorType("RuntimeError"),
+    return [errorType("CompileError", 0), errorType("LinkError", 1), errorType("RuntimeError", 2),
         values => [...values], Object.freeze];
-})()"#;
+})"#;
+
+/// The prototype of an error type in the realm of `new_target` (`GetFunctionRealm`): what
+/// `(new_target, kind)` gives the prelude, `kind` as in [`ERRORS`].
+fn error_prototype(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let target = args
+        .get_or_undefined(0)
+        .as_object()
+        .expect("the prelude passes `new.target`");
+    let kind = args.get_or_undefined(1).to_u32(context)? as usize;
+    let realm = target.get_function_realm(context)?;
+    let asking = context.enter_realm(realm);
+    let constructor = State::of(context).errors[kind].clone();
+    context.enter_realm(asking);
+    constructor.get(JsString::from("prototype"), context)
+}
 
 /// What a realm has of WebAssembly. It is in the realm's host data and owns the store: nothing
 /// drops the store while something holds the state.
@@ -126,6 +154,12 @@ pub(super) struct State {
     buffers: GcRefCell<Vec<Buffer>>,
     /// The values that Wasm holds references to.
     externals: Externals,
+    /// From the object of each exception that script has to its handle.
+    exceptions: JsWeakMap,
+    /// The place of `JSTag` in `items`, once it is made.
+    #[unsafe_ignore_trace]
+    js_tag: Cell<Option<usize>>,
+    js_tag_object: GcRefCell<Option<JsObject>>,
     errors: Vec<JsObject>,
     to_list: JsObject,
     freeze: JsObject,
@@ -189,8 +223,10 @@ struct Frame {
     state: Gc<State>,
     /// The `Caller` of the host function that is running script for this entry, or null.
     caller: *mut c_void,
-    /// The exception of an imported function, on its way through Wasm.
+    /// What an imported function threw that no Wasm may catch, on its way through Wasm.
     thrown: Option<JsError>,
+    /// What imported functions threw that Wasm may catch.
+    carried: Vec<exceptions::Carried>,
 }
 
 thread_local! {
@@ -214,6 +250,7 @@ impl Entry {
                 state,
                 caller: ptr::null_mut(),
                 thrown: None,
+                carried: Vec::new(),
             });
             Ok(Entry)
         })
@@ -276,6 +313,7 @@ fn stack_is_short() -> bool {
 }
 
 fn too_deep() -> JsError {
+    met("depth of calls");
     JsNativeError::range()
         .with_message("Maximum call stack size exceeded")
         .into()
@@ -316,10 +354,19 @@ impl State {
     }
 
     fn new(context: &mut Context) -> Gc<State> {
-        let made = Unstopped::new(context)
-            .context
-            .eval(Source::from_bytes(PRELUDE))
-            .expect("the prelude of WebAssembly runs in a new realm");
+        let fallback = NativeFunction::from_fn_ptr(error_prototype).to_js_function(context.realm());
+        let made = {
+            let unstopped = Unstopped::new(context);
+            let prelude = unstopped
+                .context
+                .eval(Source::from_bytes(PRELUDE))
+                .expect("the prelude of WebAssembly runs in a new realm");
+            prelude
+                .as_callable()
+                .expect("the prelude is a function")
+                .call(&JsValue::undefined(), &[fallback.into()], unstopped.context)
+                .expect("the prelude of WebAssembly runs in a new realm")
+        };
         let made = made.as_object().expect("the prelude gives an array");
         let mut item = |index: u32| {
             made.get(index, context)
@@ -329,6 +376,7 @@ impl State {
         };
         let errors = vec![item(0), item(1), item(2)];
         let (to_list, freeze) = (item(3), item(4));
+        let exceptions = JsWeakMap::new(context);
 
         let interrupt = context.interrupt_flag();
         let mut store = Store::new(engine(), Limits::default());
@@ -353,6 +401,9 @@ impl State {
             by_wrapper: RefCell::default(),
             buffers: GcRefCell::new(Vec::new()),
             externals: Externals::default(),
+            exceptions,
+            js_tag: Cell::default(),
+            js_tag_object: GcRefCell::new(None),
             errors,
             to_list,
             freeze,
@@ -415,20 +466,24 @@ impl State {
         body: impl FnOnce(StoreContextMut<'_, Limits>) -> wasmtime::Result<R>,
     ) -> JsResult<R> {
         let interrupt = context.interrupt_flag();
-        let (result, thrown) = State::with_store(this, |mut store| {
+        let (result, thrown, left) = State::with_store(this, |mut store| {
             let entry = Entry::new(context, this.clone())?;
             store.set_epoch_deadline(1);
             // Looked at after the deadline is set, so that no request is missed between them.
             let result = if interrupt.load(Ordering::Acquire) {
                 Err(Trap::Interrupt.into())
             } else {
-                body(store)
+                body(store.as_context_mut())
             };
-            JsResult::Ok((result, entry.thrown()))
+            let left = match &result {
+                Err(error) if error.is::<ThrownException>() => exceptions::take(this, store),
+                _ => None,
+            };
+            JsResult::Ok((result, entry.thrown(), left))
         })??;
         if !this.buffers.borrow().is_empty() {
             State::with_store(this, |store| {
-                objects::detach_grown(this, store.as_context());
+                objects::refresh_grown(this, store.as_context());
             })?;
         }
         match result {
@@ -436,6 +491,9 @@ impl State {
             Err(error) => Err(match (thrown, error.downcast_ref::<Trap>()) {
                 // The imported function's own error, the interrupt included, as it was thrown.
                 (Some(thrown), _) => thrown,
+                (None, _) if left.is_some() => {
+                    left.expect("looked at above").into_error(this, context)
+                },
                 (None, Some(Trap::Interrupt)) => RuntimeLimitError::Interrupted.into(),
                 (None, Some(Trap::StackOverflow)) => too_deep(),
                 (None, Some(trap)) => this.error(ErrorKind::Runtime, &trap.to_string(), context),
@@ -519,7 +577,7 @@ fn host_function(
         (frame.context, frame.state.clone())
     });
     let function = state.imports.borrow()[number].clone();
-    objects::detach_grown(&state, caller.as_context());
+    objects::refresh_grown(&state, caller.as_context());
     let arguments = params
         .iter()
         .map(|value| Crossing::of(&state, caller.as_context(), value))
@@ -559,6 +617,15 @@ fn host_function(
     // would look to `instantiate` as if Wasmtime had refused the instance, which the store
     // keeps.
     outcome.map_err(|error| {
+        // What script can catch, Wasm can too. The interrupt and Boa's limits are neither.
+        if error.as_engine().is_none() &&
+            // SAFETY: the script that used the context has returned.
+            let Some(thrown) = exceptions::throw(&state, &mut caller, &error, unsafe {
+                &mut *context
+            })
+        {
+            return thrown;
+        }
         // Kept as the `JsError`, not as a value: the interrupt is none and stays uncatchable.
         FRAMES.with_borrow_mut(|frames| {
             if let Some(frame) = frames.last_mut() {
@@ -715,7 +782,7 @@ enum Found {
     Wasm(Func, JsObject),
     /// A JavaScript function.
     Script(JsObject, FuncType),
-    /// A memory, table or global of this store, and its object.
+    /// A memory, table, global or tag of this store, and its object.
     Item(Item, JsObject),
     /// The value of an immutable global, for which a global is made.
     Value(GlobalType, Crossing),
@@ -789,7 +856,7 @@ fn read_imports(
         }
         let ExternType::Global(ty) = wanted else {
             return Err(link(
-                "is not a memory, table or global of this realm, as it must be",
+                "is not a memory, table, global or tag of this realm, as it must be",
                 context,
             ));
         };
@@ -869,8 +936,17 @@ pub(super) fn instantiate(
             refused = Some("too many instances, tables or memories".to_owned());
             return Ok(None);
         }
+        // An instantiation that traps leaves its instance in the store.
+        store.data_mut().keep(&module.code);
         match Instance::new(&mut store, &module.inner, &externs) {
-            Err(error) if !error.is::<Trap>() && !error.is::<Thrown>() => {
+            // These end a start function that ran, and the store keeps its instance. The last
+            // is a `throw` of Wasm's own that the heap of references had no room for.
+            Err(error)
+                if !error.is::<Trap>() &&
+                    !error.is::<Thrown>() &&
+                    !error.is::<ThrownException>() &&
+                    !error.is::<GcHeapOutOfMemory<()>>() =>
+            {
                 store.data_mut().give_back(before);
                 refused = Some(format!("{error:#}"));
                 Ok(None)
@@ -905,7 +981,8 @@ pub(super) fn instantiate(
                             Extern::Memory(memory) => Item::Memory(memory),
                             Extern::Table(table) => Item::Table(table),
                             Extern::Global(global) => Item::Global(global),
-                            // A tag is not exported yet, and there are no shared memories.
+                            Extern::Tag(tag) => Item::Tag(tag),
+                            // There are no shared memories.
                             _ => continue,
                         };
                         objects::wrap(&objects::add(&state, item), context)?

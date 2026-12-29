@@ -37,6 +37,8 @@ use pixels::{DefaultImageCodec, ImageCodec};
 use preck_media::{Channels, MediaProcessRequest, RemoteBackend, Starter, Timeouts};
 #[cfg(feature = "multiprocess")]
 use preck_process::{ChildKind, Lockdown};
+#[cfg(feature = "multiprocess")]
+use preck_wasm_requests::CompilerRequest;
 use profile::{mem as profile_mem, time as profile_time};
 use profile_traits::mem::MemoryReportResult;
 #[cfg(feature = "multiprocess")]
@@ -1618,6 +1620,44 @@ fn create_paint_channel(
     (paint_proxy, receiver)
 }
 
+/// Starts what starts the compilers of WebAssembly modules (issue #1990), if this build has
+/// WebAssembly of its own. The compiler's program is the one beside the program that the embedder
+/// names for its children, which is the program that is running now if it names none.
+#[cfg(feature = "multiprocess")]
+fn start_wasm_compilers() -> Option<GenericSender<CompilerRequest>> {
+    use preck_wasm_requests::service;
+
+    if !cfg!(all(feature = "boa", not(feature = "spidermonkey"))) {
+        return None;
+    }
+    let program = opts::get()
+        .content_process_program
+        .clone()
+        .or_else(|| std::env::current_exe().ok())?
+        .with_file_name(service::PROGRAM);
+    service::start(service::Setup::new(program))
+}
+
+/// Has the WebAssembly modules of this process compiled by the first process's compilers.
+/// Without it none is compiled.
+#[cfg(feature = "multiprocess")]
+fn install_wasm_compiler(requests: Option<GenericSender<CompilerRequest>>) {
+    #[cfg(all(
+        feature = "boa",
+        not(feature = "spidermonkey"),
+        target_pointer_width = "64"
+    ))]
+    if let Some(requests) = requests {
+        script::set_wasm_compiler(preck_wasm_requests::Client::new(requests));
+    }
+    #[cfg(not(all(
+        feature = "boa",
+        not(feature = "spidermonkey"),
+        target_pointer_width = "64"
+    )))]
+    drop(requests);
+}
+
 #[expect(clippy::too_many_arguments)]
 fn create_constellation(
     embedder_to_constellation_receiver: Receiver<EmbedderToConstellationMessage>,
@@ -1655,6 +1695,14 @@ fn create_constellation(
         mem_profiler_chan.clone(),
     ));
 
+    #[cfg(feature = "multiprocess")]
+    let wasm_compiler = start_wasm_compilers();
+    // With the process split off, this process runs the pages and asks for itself.
+    #[cfg(feature = "multiprocess")]
+    if !opts.multiprocess {
+        install_wasm_compiler(wasm_compiler.clone());
+    }
+
     let initial_state = InitialConstellationState {
         paint_proxy,
         embedder_proxy,
@@ -1688,6 +1736,8 @@ fn create_constellation(
         image_codec,
         #[cfg(feature = "multiprocess")]
         media_process: media_process_setup(),
+        #[cfg(feature = "multiprocess")]
+        wasm_compiler,
     };
 
     let layout_factory = Arc::new(LayoutFactoryImpl());
@@ -1937,6 +1987,7 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
 
     match unprivileged_content {
         UnprivilegedContent::ScriptEventLoop(mut new_event_loop_info) => {
+            install_wasm_compiler(new_event_loop_info.wasm_compiler.take());
             init_media_in_content_process(new_event_loop_info.media.take());
 
             set_logger(
@@ -1979,6 +2030,7 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
             FetchThread::exit();
         },
         UnprivilegedContent::ServiceWorker(content) => {
+            install_wasm_compiler(content.wasm_compiler.clone());
             // As for shared workers below.
             init_env_logger();
             // Without the join, this process would end as soon as the manager's thread started.
@@ -1992,6 +2044,7 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
             FetchThread::exit();
         },
         UnprivilegedContent::SharedWorker(content) => {
+            install_wasm_compiler(content.wasm_compiler.clone());
             // What the workers log goes to the error output of this process. No page's script
             // thread is here, through which it could go to the first process.
             init_env_logger();

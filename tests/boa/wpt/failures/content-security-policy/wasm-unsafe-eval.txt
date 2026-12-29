@@ -1,0 +1,15 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The web platform tests and subtests that fail on the Boa build (issue #627). Read and written by
+# etc/ci/boa_wpt.py, which says what a line means; docs/checks.md, "Web platform tests on Boa".
+
+ERROR /content-security-policy/wasm-unsafe-eval/postMessage-wasm-module.html
+TIMEOUT /content-security-policy/wasm-unsafe-eval/postMessage-wasm-module.html "Got the expected securitypolicyviolation in the iframe"
+FAIL /content-security-policy/wasm-unsafe-eval/script-src-spv-asynch.any.html "Securitypolicyviolation event looks like it should"
+FAIL /content-security-policy/wasm-unsafe-eval/script-src-spv-asynch.any.serviceworker.html "Securitypolicyviolation event looks like it should"
+FAIL /content-security-policy/wasm-unsafe-eval/script-src-spv-asynch.any.sharedworker.html "Securitypolicyviolation event looks like it should"
+FAIL /content-security-policy/wasm-unsafe-eval/script-src-spv-asynch.any.worker.html "Securitypolicyviolation event looks like it should"

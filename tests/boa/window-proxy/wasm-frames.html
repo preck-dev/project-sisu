@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>The WebAssembly memories of a removed frame are given back (issue #2120)</title>
+<!-- Needs the preferences dom_testutils_enabled and, on Boa, dom_webassembly_boa_enabled. -->
+<body>
+<script>
+const COUNT = 100;
+// Up to two removed frames that the browser may still hold, as in formatted-date.html (issue #1889).
+const MAY_STAY = 3;
+// Each frame makes this many memories, one of them of 256 MiB: all of them together are five times the memories and
+// six times the bytes that Boa allows the process (docs/design/boa-swap/milestone-8.md, section 7). So the last
+// frames get theirs only if those of earlier frames were given back.
+const MEMORIES = 50;
+
+// (module (import "m" "mem" (memory 1)) (import "m" "f" (func (param i32)))
+//   (func (export "g") i32.const 0 i32.const 42 i32.store i32.const 0 i32.load call 0))
+const inside = `<script>
+const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0,
+    1, 8, 2, 0x60, 1, 0x7f, 0, 0x60, 0, 0,
+    2, 16, 2, 1, 109, 3, 109, 101, 109, 2, 0, 1, 1, 109, 1, 102, 0, 0,
+    3, 2, 1, 1,
+    7, 5, 1, 1, 103, 0, 1,
+    10, 18, 1, 16, 0, 0x41, 0, 0x41, 42, 0x36, 2, 0, 0x41, 0, 0x28, 2, 0, 0x10, 0, 0x0b]);
+window.marker = {};
+window.done = (async () => {
+    const memories = [new WebAssembly.Memory({ initial: 4096 })];
+    while (memories.length < ${MEMORIES}) memories.push(new WebAssembly.Memory({ initial: 1 }));
+    // Some of it is written to, so that a memory that stays is seen in the size of the process too.
+    new Uint8Array(memories[0].buffer).fill(1, 0, 4 << 20);
+    for (const memory of memories) new Uint8Array(memory.buffer)[100] = 1;
+    let got;
+    const imports = { m: { mem: memories[0], f: value => got = value } };
+    const { instance } = await WebAssembly.instantiate(bytes, imports);
+    instance.exports.g();
+    window.held = { memories, instance };
+    // Not waited for: the frame is removed while this is on its way.
+    WebAssembly.instantiate(bytes, imports);
+    return got;
+})();
+<\/script>`;
+
+function report(name, passed) {
+    console.log(`W2120 ${passed ? "PASS" : "FAIL"} ${name}`);
+}
+
+const turn = () => new Promise(resolve => setTimeout(resolve, 100));
+const markers = [];
+const alive = () => markers.filter(marker => marker.deref() !== undefined).length;
+
+async function run() {
+    let worked = 0;
+    // No collection is asked for here: a site cannot ask for one either.
+    for (let i = 0; i < COUNT; i++) {
+        const frame = document.createElement("iframe");
+        frame.srcdoc = `<p>${i}</p>${inside}`;
+        await new Promise(resolve => {
+            frame.onload = resolve;
+            document.body.append(frame);
+        });
+        markers.push(new WeakRef(frame.contentWindow.marker));
+        worked += await frame.contentWindow.done === 42;
+        frame.remove();
+        if ((i + 1) % 10 === 0) {
+            await new Promise(resolve => setTimeout(resolve, 0));
+            console.log(`W2120 after ${i + 1} frames: ${alive()} windows are alive`);
+        }
+    }
+    report(`${worked} of ${COUNT} frames made their memories and used them`, worked === COUNT);
+
+    let left = COUNT;
+    for (let i = 0; i < 50 && left > MAY_STAY; i++) {
+        // A turn of its own: what `deref` gave is kept until the end of the turn.
+        await turn();
+        await TestUtils.gc();
+        left = alive();
+    }
+    report(`${left} of ${COUNT} removed frames are alive, at most ${MAY_STAY} may be`, left <= MAY_STAY);
+}
+
+run().catch(error => report(`after ${markers.length} frames: ${error}`, false)).then(() => console.log("W2120 DONE"));
+</script>

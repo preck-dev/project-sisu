@@ -24,6 +24,8 @@ use net_traits::response::PendingRedirect;
 #[cfg(feature = "multiprocess")]
 use preck_broker::trail::Step;
 #[cfg(feature = "multiprocess")]
+use preck_wasm_requests::CompilerRequest;
+#[cfg(feature = "multiprocess")]
 use script_traits::DocumentActivity;
 use script_traits::{InitialScriptState, ScriptThreadMessage};
 use serde::{Deserialize, Serialize};
@@ -94,6 +96,8 @@ impl EventLoop {
     pub(crate) fn spawn<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory>(
         constellation: &mut Constellation<STF, SWF>,
         is_private: bool,
+        // Whose turn the WebAssembly compiles of its pages are (issue #2070).
+        #[cfg_attr(not(feature = "multiprocess"), expect(unused_variables))] compile_share: u64,
     ) -> Result<Rc<Self>, SendError> {
         let (script_chan, script_port) =
             servo_base::generic_channel::channel().ok_or_else(|| {
@@ -314,6 +318,7 @@ impl EventLoop {
                 constellation,
                 initial_script_state,
                 is_private,
+                compile_share,
                 process_record,
             )
             // Whatever failed: the record holds its own gates, and only closing it ends them
@@ -376,6 +381,7 @@ impl EventLoop {
         constellation: &mut Constellation<STF, SWF>,
         initial_script_state: InitialScriptState,
         is_private: bool,
+        compile_share: u64,
         process_record: Option<Arc<preck_broker::ProcessRecord>>,
     ) -> Result<Self, SendError> {
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
@@ -408,6 +414,18 @@ impl EventLoop {
             opts: opts::get().for_content_process(),
             prefs,
             broken_image_icon_data: constellation.broken_image_icon_data.clone(),
+            // And a compiler of WebAssembly (check 68).
+            wasm_compiler: constellation
+                .wasm_compiler
+                .clone()
+                .zip(process_record.as_ref())
+                .map(|(target, record)| {
+                    preck_broker::admit_wasm_compiler(
+                        record,
+                        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(compile_share)),
+                        target,
+                    )
+                }),
             // Only a process that a gate watches can be given a media process (check 19).
             media: constellation
                 .media_process
@@ -745,6 +763,30 @@ impl EventLoop {
         let _ = webview;
     }
 
+    /// Whether a change that a page of this event loop made in the storage of `origin` is told to
+    /// a page of that origin in the event loop `told`. The event carries the key and the values,
+    /// so both processes must be ones that the storage would answer (docs/design/
+    /// process-broker.md, check 2): a blank page has the origin of the page that started its
+    /// load, and can be in a process that does not hold the site of that origin. Private and
+    /// ordinary pages have separate storage areas.
+    pub(crate) fn may_tell_of_storage(&self, told: &EventLoop, origin: &ImmutableOrigin) -> bool {
+        self.is_private == told.is_private &&
+            self.may_use_storage_of(origin) &&
+            told.may_use_storage_of(origin)
+    }
+
+    /// Whether the process of this event loop holds the site of `origin`, and so may use its
+    /// storage. A thread of the first process has no record, and may.
+    fn may_use_storage_of(&self, origin: &ImmutableOrigin) -> bool {
+        #[cfg(feature = "multiprocess")]
+        if let Some(record) = &self.process_record {
+            return record.holds_site_of_origin(origin);
+        }
+        #[cfg(not(feature = "multiprocess"))]
+        let _ = origin;
+        true
+    }
+
     /// The record of the process of this event loop, if it runs in a process of its own.
     #[cfg(feature = "multiprocess")]
     pub(crate) fn process_record(&self) -> Option<&Arc<preck_broker::ProcessRecord>> {
@@ -1002,6 +1044,8 @@ pub struct NewScriptEventLoopProcessInfo {
     pub prefs: Box<Preferences>,
     /// The broken image icon data that is used to create an image to show in place of broken images.
     pub broken_image_icon_data: ResourceBytes,
+    /// With it, the process has WebAssembly modules compiled (issue #1990).
+    pub wasm_compiler: Option<GenericSender<CompilerRequest>>,
     /// With it, the process plays media in a media process of its own (issue #460).
     pub media: Option<MediaProcessInfo>,
 }
@@ -1094,6 +1138,40 @@ pub(crate) mod tests {
         // At the top of a tab.
         place_page(&event_loops, None, framed);
         assert!(!records[1].holds_frame(page(2), framed));
+    }
+
+    /// A `storage` event carries the key and the values, so it goes only from a process that could
+    /// have changed the storage to one that could ask the storage for them.
+    #[test]
+    fn check_2_a_storage_event_goes_between_processes_that_hold_the_site_only() {
+        let address = |url| ServoUrl::parse(url).expect("an address");
+        let own = address("http://127.0.0.1/");
+        let origin = own.origin();
+        let records = ["one", "two", "other", "none"].map(ProcessRecord::quiet);
+        records[0].hold_url(&own);
+        records[1].hold_url(&own);
+        records[2].hold_url(&address("http://127.0.0.2/"));
+        // A process that has a blank page only holds no site.
+        records[3].hold_url(&address("about:blank"));
+        let [
+            (one, _script_one, _hang_one),
+            (two, _script_two, _hang_two),
+            (other, _script_other, _hang_other),
+            (none, _script_none, _hang_none),
+        ] = records.map(event_loop_of);
+
+        assert!(one.may_tell_of_storage(&two, &origin));
+        assert!(two.may_tell_of_storage(&one, &origin));
+        for without in [&other, &none] {
+            assert!(
+                !without.may_tell_of_storage(&one, &origin),
+                "a page whose process does not hold the site told of a change"
+            );
+            assert!(
+                !one.may_tell_of_storage(without, &origin),
+                "a page whose process does not hold the site was told of a change"
+            );
+        }
     }
 
     /// What the constellation does to a process that has stopped reading both of its ports: 100

@@ -340,6 +340,7 @@ The gain of each step is measured on its own, before and after in turns. The dis
 - Steps 1 and 2, on the first recording (its baseline is `baseline-20261222.tsv`): `step1-ten-sites.tsv` (instructions in `step1-ten-sites-counted.tsv`), `steps-108-sites.tsv` and `step2-loops.tsv`.
 - Step 3, on the second recording (its baseline is `baseline.tsv`): `step3-all-sites.tsv` (instructions in `step3-counted.tsv`).
 - Step 5, the collector, on the second recording: `step5-rules.tsv` (the seven rules), `step5-all-sites.tsv` (before and after) and `step5-kernels.tsv` (hot loops).
+- The collector that looks at new objects first: `collector-visits.tsv` (visits to real pages) and `collector-scripts.tsv` (14 scripts). `bench.py` did not write these two.
 - Step 5, calls and variables, on the second recording: `step5-ten-sites.tsv` (instructions in `step5-counted.tsv`), and with step 3 the files `step5-late-*`, `step5-text-*`, `step5-topics-counted.tsv`, `step5-release-counted.tsv`, `step5-reading-counted.tsv` and `step5-reads-counted.tsv`.
 
 ### Step 1: the scope search and the parser, four topics of the fork
@@ -573,11 +574,122 @@ The last row and the strings of 200 characters are the price of the later start:
 - **The six new rules are close in time** (1.07 to 1.11 times less than before), so memory decides. A bound on the garbage keeps the long page small while it holds much; a rule that can come down keeps it small afterwards. Without the second, the page ends at 1,002 MiB.
 - **Less than the plan's numbers promised.** Section 6 measured 0.72 to 0.84 of the running time before step 3. Here the time without parse went to 0.88 without the reports, and reporting memory outside the heap takes part of that gain again: more collections find what was dropped.
 
-**What one collection costs**, profiled once on the site at position 175 (step 3 off): about 35% of its instructions trace the live values, 23% are jemalloc freeing the garbage, and 14.5% are in `mark_heap`. A collection that finds garbage marks the heap a second time after the finalizers, because a finalizer may bring a value back to life. Skipping that safely is not a small change, and it is not made here.
+**What one collection costs**, profiled once on the site at position 175 (step 3 off): about 35% of its instructions trace the live values, 23% are jemalloc freeing the garbage, and 14.5% are in `mark_heap`. A collection that finds garbage marks the heap a second time after the finalizers, because a finalizer may bring a value back to life. Skipping that safely is not a small change, and it is not made here (it is in the next section).
 
 **Tests.** Test262 before and after: 45,041 pass and 6,991 fail, both. The fork's tests of the collector, the strings and the engine pass. The browser's tests of the DOM objects were run against the rule without the reports, with and without a collection at every step, and passed with one change: the test that expects 10 MiB of outside memory to start a collection needs 20 MiB, which goes in with the new revision of Boa.
 
 The gain is not yet in the table below: the distance is measured again when the browser has this Boa.
+
+### The collector looks at new objects first (issue 1942), 26 December 2026
+
+Three topics of the fork, `gc-second-marking`, `gc-young` (fork pull request 158) and `gc-unwind-and-revival` (162). Every collection went over the whole heap, and one that found garbage did it twice. On the seven sites where Boa was late, that was 13 % of the time of scripts in load and 19 % in a minute of use.
+
+**The rule.** After 8 MiB of new memory a *young* collection counts handles in, marks and frees only what was allocated since the last collection. What survives is old, and only a full collection frees it. A full collection runs by the rule of `gc-growth`, as before.
+
+- **How an old object that points to a new one is noticed: by the count of references, and no write is noted down.** Each allocation knows how many handles to it there are. A young collection counts the handles that it finds inside the new objects. A handle in an old object is not among them, so its target has more handles than were found and is a root, as if the stack held it. CPython's collector [does the same](https://github.com/python/cpython/blob/main/InternalDocs/garbage_collector.md). So a write costs nothing more, neither in script nor through the browser's own handles, and nothing moves.
+- **What this rests on:** the three functions that report the handles of a value (`trace`, `trace_non_roots`, `run_finalizer`) report the same ones, each at most once. An owner that is shared (`Rc`, `Arc`, `ServoArc`) reports what it holds only while it is the sole owner; for `ServoArc` that was a change in the browser (pull request 2020). A build with debug assertions checks this at every collection, with one gap: a handle that two owners report is noticed only if its target has fewer handles than reports.
+- **Weak maps and weak references:** an entry whose key is freed is emptied in the same collection. An old entry has an old key, so a young collection need not look at it.
+- **Finalizers:** what a finalizer keeps alive stays. The handles in the dead values are counted once more after the finalizers, and only if something came back is there a second marking.
+- **Memory outside the heap** is charged to what survives, by its share, and blocks of 16 KiB and more whole. After 256 MiB of reports the next collection is a full one. **Since 27 December (fork pull request 182):** a text of 16 KiB or more is taken out again when it is freed, and the bound holds for smaller blocks only and is 64 MiB; it is 128 MiB since fork pull request 191 (in the browser since the pin to `554f5a71`, 28 December; [collector-slices.md](boa-swap/collector-slices.md)).
+- When more than three quarters survive a young collection, there is no other before the next full one. Since 182 not after a collection that had less than 2 MiB of new objects to look at.
+
+**Real pages.** `servoshell`, release build, load and a minute of use as in "Real pages in the browser" and on the same machine, which did other work too; both builds in turns, three visits each to the first five sites, five to position 36 and two to the last three. Before is the fork at `c4a14b6d`, after is `gc-young` on it (`58f33b91`), so without `gc-unwind-and-revival`. The share is the collector's part of the processor time of scripts, median. The last column is worked out from the two shares: how much less script time the same work takes. It is not the time of the visits, which do not do the same work twice.
+
+| Position | Before | After | Less script time for the same work |
+| --- | ---: | ---: | ---: |
+| 12 | 18.5 % | 10.8 % | 8.6 % |
+| 40 | 29.4 % | 20.9 % | 10.7 % |
+| 44 | 31.7 % | 29.4 % | 3.2 % |
+| 13 | 5.1 % | 3.3 % | 1.9 % |
+| 26 | 11.4 % | 5.1 % | 6.7 % |
+| 36 | 39.2 % | 36.8 % | 3.9 % |
+| 88 | 17.0 % | 13.1 % | 4.5 % |
+| 95 | 9.7 % | 6.4 % | 3.5 % |
+| 100 | 28.2 % | 16.5 % | 14.0 % |
+
+- **The bar was 5 % on positions 12, 40 and 44. Position 44 does not reach it;** the mean of the three is 7.5 %, and it was built for that.
+- **Loading is not slower.** Position 36 looked so at first. 25 loads with each build in turns: median 7.0 s before and 7.1 s after.
+- **What is left on position 36:** a full collection still follows after every four young ones. It looks as if the page makes blocks of many MiB outside the heap again and again, which the rule above charges whole. This is read from the log and the code, not measured.
+
+**The longest pause** is a full collection, and that one is not shorter for being rarer. On the clock, milliseconds, the median of the visits' longest:
+
+| Position | 12 | 40 | 44 | 13 | 26 | 36 | 88 | 95 | 100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before | 391 | 773 | 1,317 | 98 | 130 | 399 | 390 | 178 | 382 |
+| After | 200 | 879 | 391 | 114 | 79 | 412 | 282 | 84 | **642** |
+
+On positions 44 and 95 every visit after was shorter than every one before; each was measured in one run only. On position 26 that was so in this run, but not in the second one (the run of the peak memory below, four visits with each build): there the median went from 147 to 173 ms (134 to 296 before, 118 to 291 after). On position 12 it went from 344 to 208 ms in the second run (167 to 449 before, 187 to 473 after). So neither of these two is clearly shorter or longer. On positions 13, 36, 40 and 88 the visits of the two builds overlap as well.
+
+On position 100 both visits were **longer** (631 and 653 ms, before 379 and 384); why was not looked into. In all, the page stands still for less time there: 8 and 7 full collections instead of 42 and 40, together 1.5 and 1.6 s instead of 8.7 and 8.2 s.
+
+On ten lighter sites (1, 9, 10, 11, 13, 19, 30, 31, 43, 50), two visits each, first one build and then the other, the longest pause went from 44 to 22 ms (the median of each site's visits as in the table, then the median of the ten sites); on position 50 it went from 85 to 108. There the build before had neither this change nor `swept-handles`. Full collections in slices are issue [#2013](https://github.com/preck-dev/project-sisu/issues/2013).
+
+**Peak memory** of the largest content process, a second run (the fork at `fc12c650` before, `70958882` after), four visits with each build in turns, median (smallest to largest) in MiB:
+
+| Position | Before | After 8 MiB (the rule) | After 4 MiB |
+| --- | ---: | ---: | ---: |
+| 12 | 482 (394 to 570) | 531 (524 to 535) | 545 (388 to 558) |
+| 26 | 400 (398 to 404) | 403 (338 to 412) | 390 (363 to 423) |
+
+On position 12 the median is 10 % higher, within what the build before does from visit to visit. A smaller limit does not help. The first run, with three visits, had larger differences on these two (458 to 537 MiB on 12, 345 to 399 on 26), and there too the visits of the builds overlap. On the other sites its median is 3 % higher (95) or lower than before (13, 36, 40, 44, 88, 100).
+
+**Scripts.** 14 of them, 11 rounds in turns on one of GitHub's machines (Linux, four processors), `boa` in a release build. Processor time against the fork before (`2eae9432`), middle of the pairs. `gc-young` is `5aaacbf0`; the last build is `86c7a955`, with `gc-unwind-and-revival` too, which is what the browser gets. (`intl-scientific`, `host-prototype-circle` and a lint are in both as well.)
+
+| Script | `gc-young` | With `gc-unwind-and-revival` |
+| --- | ---: | ---: |
+| much alive, much garbage | -40.4 % | -38.4 % |
+| small arrays | -26.2 % | -23.4 % |
+| strings | -24.5 % | -21.9 % |
+| garbage only | -22.8 % | -20.6 % |
+| buffers of 4 KiB | -18.6 % | -16.4 % |
+| promises | -16.2 % | -12.4 % |
+| closures | -22.1 % | -14.9 % |
+| buffers that are kept | -11.2 % | -8.7 % |
+| named properties | -5.7 % | -2.5 % |
+| the hot loops (`kernels.js`) | -4.3 % | -4.4 % |
+| buffers of 1 MiB | -3.7 % | -3.7 % |
+| weak map | -3.7 % | +0.5 % |
+| everything lives for a while, then dies | -2.9 % | +2.7 % |
+| a large old tree that gets new children | +0.1 % | +2.6 % |
+| **all, geometric mean** | **-15.3 %** | **-12.3 %** |
+
+- The same program against itself: -0.2 % over all, -1.6 to +0.7 % for one script.
+- **`gc-unwind-and-revival` costs 3.3 % of the time of these scripts, and closures 9 %.** It counts the handles in the dead values once more after the finalizers. The hot loops do not pay for it (+0.1 %). It mends faults of memory (issue 1992), so it stays. What it costs on real pages was not measured: the table of pages above is without it.
+- **The longest pause** of the 11 rounds got shorter on most scripts, for example from 35 to 6 ms (garbage only) and from 120 to 67 ms (much alive). It got longer on three, with the last build: on the tree from 128 to 144 ms, on the script where everything lives for a while from 56 to 61 ms, and on the hot loops from 15 to 17 ms.
+- **Peak memory**, median, falls where nearly all is garbage (closures 102 to 35 MiB, promises 121 to 49, garbage only 87 to 40) and changes by 5 MiB at most in the scripts where much lives (much alive, tree, weak map, everything for a while).
+
+**Tests, on `86c7a955`:**
+
+- Test262 with the optimiser on, as in the browser: 44,958 pass before and 44,969 after, no panic. The 11 tests that differ are all of `Intl.NumberFormat`, pass now, and come from `intl-scientific`.
+- The browser's own types in a debug build, so with the collector's checks on: 453 tests of `preck-js`, `preck-js-check` and `preck-dom-check`, and 258 of the generated bindings, which also pass with a collection at every allocation.
+- Before that, on `gc-young` alone, all of Test262 in a build with the checks on passed without one of them stopping, with young collections at random intervals and after every 128 KiB.
+
+**The same scripts again without the feature `trace`,** 27 December 2026. The table above is of Boa's command line, which is built with `trace` and so without the short loop that the browser runs (`Context::run_simple`). This run has the engine in a small program built as the browser has it, on the same commits: 11 rounds in turns, on a shared and loaded Linux machine with an Intel Xeon Platinum 8581C (a load of 24 to 35 on 32 cores). Processor time against the fork before, middle of the pairs; the last column is the same program as before, so it shows the noise:
+
+| Script | `gc-young` | With `gc-unwind-and-revival` | Before, again |
+| --- | ---: | ---: | ---: |
+| much alive, much garbage | -38.3 % | -34.1 % | +2.5 % |
+| buffers of 1 MiB | -16.4 % | -17.2 % | -0.6 % |
+| strings | -7.0 % | -2.5 % | -1.6 % |
+| garbage only | -6.3 % | -7.2 % | -0.7 % |
+| named properties | -5.2 % | -2.4 % | -1.4 % |
+| promises | -5.1 % | +2.6 % | -0.1 % |
+| buffers that are kept | -5.1 % | -7.3 % | -6.8 % |
+| buffers of 4 KiB | -4.8 % | -2.7 % | +0.9 % |
+| a large old tree that gets new children | -4.2 % | +7.4 % | -0.5 % |
+| closures | -4.0 % | +10.1 % | +0.8 % |
+| small arrays | -2.0 % | +4.4 % | +6.6 % |
+| the hot loops (`kernels.js`) | -0.6 % | -4.3 % | -7.0 % |
+| everything lives for a while, then dies | +7.0 % | +9.5 % | -2.0 % |
+| weak map | +9.1 % | +17.0 % | +2.0 % |
+| **all, geometric mean** | **-6.6 %** | **-2.8 %** | **-0.6 %** |
+
+- **The gain is about half of what the first table says,** and most of it is one script, the one with much alive and much garbage. The sum of the 14 medians goes from 15.8 to 14.4 s, and to 15.2 s with `gc-unwind-and-revival`.
+- The two runs differ in the machine and in the program around the engine as well, not only in `trace`, so the difference is not put down to `trace` alone. A single script moves by up to 7 % with nothing changed.
+- This program does not report its collections, so there are no pauses in this run.
+- The table of real pages above is of the browser itself and does not change.
+
+The visits are in `collector-visits.tsv`, the scripts in `collector-scripts.tsv` and, without `trace`, in `collector-scripts-plain.tsv`.
 
 ### Step 5, calls and variables: the first four topics
 
@@ -868,7 +980,21 @@ The three largest things, with what mending each gives:
 
 1. **The search for a text in a text: 40 s, all on position 50.** The page makes about 515,000 calls of `indexOf`, and Boa compared the whole text searched for at every place. The page stood still for a minute. Mended in the fork (`text-search`, fork pull request 141): the recorded calls take 1.7 to 1.8 s, 42.4 to 43.1 s before.
 2. **Layout and painting lists, on both engines alike: 113 s of the use.** On most sites this is the largest part of the use. The two engines are alike in the sum (113.5 and 109.3 s) and not on each site: position 1 has 7.0 s on Boa and 0.4 s on SpiderMonkey, position 12 has 14.1 and 24.5 s. It has nothing to do with Boa, and is issue [#1925](https://github.com/preck-dev/project-sisu/issues/1925).
-3. **The interpreter and the collector on the sites where Boa is late: 12, 13, 23, 26, 40.** In the load of the seven sites JavaScript takes 40.0 s on Boa and 16.9 s on SpiderMonkey. (Position 40 is slower in its use only, 18.7 and 5.0 s; in its load JavaScript takes 2.2 s on Boa and 3.2 s on SpiderMonkey.) No single function stands out: the loop of the machine is the largest, at 15 % of the load on position 12. The collector takes 9 % of the load of all 16 sites and up to 15 % of the use (position 12), and it always goes over the whole heap. A collector that looks at new objects first is the next thing to weigh.
+3. **The interpreter and the collector on the sites where Boa is late: 12, 13, 23, 26, 40.** In the load of the seven sites JavaScript takes 40.0 s on Boa and 16.9 s on SpiderMonkey. (Position 40 is slower in its use only, 18.7 and 5.0 s; in its load JavaScript takes 2.2 s on Boa and 3.2 s on SpiderMonkey.) No single function stands out: the loop of the machine is the largest, at 15 % of the load on position 12. The collector takes 9 % of the load of all 16 sites and up to 15 % of the use (position 12), and it always goes over the whole heap. A collector that looks at new objects first came next (section 5, "The collector looks at new objects first").
+
+#### The interpreter's three largest costs
+
+The seven sites where Boa was late (12, 13, 21, 23, 26, 40, 44), from the samples above. Each sample goes to the innermost opcode or call, so a script that is called does not count for its caller. The gains are estimates from reading the code, made before anything was tried.
+
+| | Load | Use | What would help | Estimate, of the script time | Tried since |
+| --- | ---: | ---: | --- | ---: | --- |
+| **The loop itself** | 16.1 % | 15.0 % | Frequent pairs of opcodes as one; the frame, the code and the registers not looked up again after each handler | 2 to 3 % | No |
+| **Reads and writes of properties** | 11.4 % | 13.2 % | Inline caches that compare an address without a weak handle and a borrow flag; a small shared table for computed keys | 1 to 2 % | Two other rules of the caches, no gain of 1 % shown ("Reads and writes of properties: two rules of the inline caches, not merged") |
+| **Calls and returns** | 8.1 % | 8.2 % | A plain function is entered from the loop: no copies of realm, script and environments for the frame | 2 to 4 % | Cheaper frames and arguments, below 1 % ("Calls and returns, step by step") |
+
+- **The loop:** of its own time in load, choosing the next opcode is 28 %, going to a handler and coming back 14 %, and the rest is the work of the opcodes (`Move` 12 %, `GetName` 9 %). On position 26 the loop is 32.5 % of the load.
+- **The estimates were too high** where something was tried, here and with `simple-opcodes-2` (5 % estimated, 0.3 % found). So the 2 to 3 % for the loop needs a trial on a page before it is built.
+- **The collector was larger than any of the three** (12.8 % in load, 19.3 % in use), and came first for that reason (section 5, "The collector looks at new objects first").
 
 #### Loops over pixels
 
@@ -885,6 +1011,50 @@ The slow WebGL conformance tests of issue #1893 stand in the interpreter, in loo
 - **About 4 times as fast**, and the four together now take less than in SpiderMonkey's interpreter. The change is fork pull request 148, merged on 26 December 2026: elements are read and written within the loop of the machine, with the bounds checked at each access.
 - **SpiderMonkey with its compilers takes 12 to 17 ms.** No interpreter comes near that.
 - **The WebGL tests gain little.** Their loop is `check`: it calls `Math.abs` for each byte, and the call is most of it. `multisample-corruption` will still not end within its time.
+
+#### Four sites that are much later on Boa (issue 1991), 27 December 2026
+
+Positions 36, 88, 95 and 100 took much longer until usable in the third run over 100 sites. [`sites-1991.js`](../measurements/boa-speed/sites-1991.js) holds the causes as small scripts.
+
+**The four again**, five visits of each on each engine, in the browser built from `dev` with the young collections (pull request 2049) and the fork at `ed08f584`, which has fork pull request 166. Seconds until usable, the median of five. The machine of 32 processors was not quite quiet: a load average of 9.8 in the mean over the visits, at most 23.
+
+| Position | SpiderMonkey | Boa | Boa / SpiderMonkey |
+| --- | ---: | ---: | ---: |
+| 36 | 7.2 | 19.6 | 2.7 |
+| 88 (see below) | 0.5 | 2.2 | 4.4 |
+| 95 | 10.4 | 14.7 | 1.4 |
+| 100 | 6.0 | 19.2 | 3.2 |
+
+**Position 88 has two kinds of visit, and 4.4 holds for one only.**
+
+- **With an empty first page before the site:** SpiderMonkey was usable after 7.8 s in one visit and never in the other; Boa after 6.6 and 7.4 s. Boa was not later.
+- **Without it:** SpiderMonkey 0.5 s three times; Boa 1.7, 2.1 and 2.2 s.
+
+So SpiderMonkey's 0.5 in the table is not a median of five: one of its five visits never became usable.
+
+**Where the time goes on Boa.** One visit of each, with a sampler in Boa that is not kept, on `dev` at `2053890563`, which did not have the young collections yet. The machine was very busy, and 36, 95 and 100 did not become usable in these visits: their shares are of the first minute.
+
+- **95:** a loop with one large `switch` over numbers is the largest cost of its own, 23%. Boa compared the value with one case after the other. Script `machine`, and `tags` for a small `switch`. Mended in the fork (`switch-table`, fork pull request 166): a `switch` whose cases are numbers jumps by a table.
+- **36:** no function takes a tenth. Which cause is the largest depends on what is measured:
+  - In this profile, CSS that a CSS-in-JS library compiles while the page runs: its tokenizer, hash and serializer together are about 12% of the samples of the script threads. Script `css`; the script that builds CSS is issue [#2071](https://github.com/preck-dev/project-sisu/issues/2071). There is no single thing to mend in it: it is the loop of the machine and calls.
+  - The collector has 6.3% of the samples of this profile in the first minute and 13.5% in the whole visit.
+  - With the young collections, over the load and a minute of use, the collector had 36.8% of the processor time of scripts (above, "The collector looks at new objects first"). That is far more than the CSS. Script `churn`; issues [#1942](https://github.com/preck-dev/project-sisu/issues/1942) and [#2013](https://github.com/preck-dev/project-sisu/issues/2013).
+- **88: the cause of the 4.4 is not known.** The profiled visit is of the first kind (empty page first, usable after 43.9 s), in which Boa was not later. Two things in it take over a tenth:
+  - A consent banner notes a choice for each of many vendors. For each it calls `findIndex` on a growing list of texts, with a function that makes the text anew up to twice and calls `includes`: the time grows with the square of the number of vendors. These calls, from 20 s on, take about 30% of the samples of the script threads. Script `consent`; issue [#2082](https://github.com/preck-dev/project-sisu/issues/2082).
+  - A script that looks like a check for a human is on the stack in 19% of the samples until usable; issue [#2079](https://github.com/preck-dev/project-sisu/issues/2079).
+- **100:** React, spread over many functions. The largest single part is the collector, 14.7% of the samples. Script `churn`; the collector is issues [#1942](https://github.com/preck-dev/project-sisu/issues/1942) and [#2013](https://github.com/preck-dev/project-sisu/issues/2013).
+
+**The small scripts**, with Boa built without `trace` as the browser has it (`boa_cli` has `trace`, which leaves out the loop that the browser uses). `before` is the fork at `7d4a2199`, without the table, and `after` at `97096dd49a`, the pin of `dev`. Milliseconds, the best of five, on a machine of GitHub with 4 processors:
+
+| Script | Boa before | Boa after | SpiderMonkey without compilers | SpiderMonkey |
+| --- | ---: | ---: | ---: | ---: |
+| `css` | 79 | 79 | 21 | 1 |
+| `machine` | 234 | 28 | 22 | 6 |
+| `tags` | 118 | 99 | 31 | 1 |
+| `churn` | 409 | 397 | 56 | 3 |
+| `consent` | 495 | 487 | 89 | 10 |
+
+SpiderMonkey's compilers may remove the objects of `churn` altogether, so its 3 ms says little about its collector.
 
 ### Reads and writes of properties: two rules of the inline caches, not merged
 
@@ -931,6 +1101,337 @@ Issue 1983, 26 December 2026. On the seven sites where Boa is late, reads and wr
 With both rules Boa's unit tests passed, Test262 passed the same 45,158 tests before and after, and the collector's stress mode (a collection at every allocation) found nothing in the tests of `preck-js` with the first form of the second rule. The final form, which also adds where a writable property of that name stands further up, did not have that run: it has only its own test with a collection at every allocation (`additions_under_a_collection_at_every_allocation`). Each of the second rule's checks that was taken out in turn made a test fail.
 
 The files are `properties-kernels.tsv`, `properties-scripts.tsv`, `properties-visits.tsv` and `properties-load.tsv`. The counts came from a build of the fork with counters, which is not kept.
+
+### The script of a human check (issue 2019), 27 December 2026
+
+On three target sites the page is, or was, a human check whose script kept Boa busy for 12 to 27 s before the picture (positions 38, 57 and 64). At position 82 the page answered late after the picture.
+
+**How.** The tools of "Real pages in the browser" above, on the same machine: a release build of `dev` at `0f8a8051c`, one visit with each engine, loaded and then used for about a minute. A second build notes the running JavaScript function every two milliseconds. The script itself is not in the repository, nor what it is called.
+
+Seconds of processor time of the script threads:
+
+| Position | What | Boa | SpiderMonkey | Boa: interpreter | collector | parser and scopes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 57 | whole visit | 71.1 | 4.1 | 67 % | 26 % | 2 % |
+| 64 | whole visit | 43.5 | 3.2 | 66 % | 24 % | 5 % |
+| 82 | the three to four seconds after the consent dialogue is closed | 3.8 to 4.5 | 1.1 | 34 to 36 % | 15 % | 17 to 19 % |
+
+"Collector" holds the counting of handles too, about half of it at 57 and 64.
+
+- **57 and 64, the check.** No function of the script is over a tenth at 57 (the largest has 9.8 %); at 64 one has 10 %, and the script's nameless functions 23 % together. What they share is the way they are written. Every number is a sum in parentheses, `7 ^ (5 ^ (3 | 0))`, also the cases of a `switch`. Calls go through small functions that pick one of several equal ways by such a number. The order of the steps stands in a text that a `switch` reads letter by letter. **Boa's optimiser stopped at parentheses, so it computed all these numbers again on every pass.**
+- **82, after the picture.** Closing the consent dialogue lets the page load the scripts that waited for it. They are parsed, compiled and run in one go, and an answer waits for the script that is running. The time is spread out: no function of the page or of the engine has a tenth of it by itself. Two kinds of work are over a tenth beside the interpreter: parsing with the scopes, and the collector.
+- **38.** The site showed no check to this machine, so its script is not in the profile. It did show one to the machine of the visits below. The page's own time goes to a cookie library that looks through a list of companies again and again, spread over many small functions.
+
+**The small script.** [`obfuscated.py`](../measurements/boa-speed/obfuscated.py) writes three functions of our own the way an obfuscator leaves them ("hidden"), and the same with plain numbers. A shared and loaded Linux machine with an Intel Xeon Platinum 8581C (a load of 24 to 35 on 32 cores). Boa's engine is in a small program built without the feature `trace`, so with the short loop that the browser runs, and with the optimiser on; before at `3c8099a5` of the fork. Milliseconds, the best of five in each of five rounds in turn, median (lowest to highest):
+
+| Function | Boa before | Boa with `fold-parentheses` | SpiderMonkey, interpreter only | SpiderMonkey |
+| --- | ---: | ---: | ---: | ---: |
+| Calls through a `switch`, hidden | 111 (107 to 121) | 86 (81 to 98) | 91 (87 to 96) | 1 (1 to 2) |
+| the same, plain | 88 (83 to 94) | 94 (84 to 122) | 59 (57 to 63) | 0 |
+| Steps through a `switch`, hidden | 191 (183 to 200) | 135 (118 to 185) | 152 (144 to 158) | 2 (1 to 2) |
+| the same, plain | 126 (123 to 136) | 132 (126 to 185) | 49 (45 to 63) | 2 |
+| Masks and shifts, hidden | 68 (65 to 74) | 26 (22 to 33) | 84 (80 to 87) | 1 (0 to 1) |
+| the same, plain | 24 (23 to 27) | 27 (22 to 34) | 29 (27 to 34) | 0 |
+
+SpiderMonkey is the nightly shell of that day. Every round is in [`human-check-bench.tsv`](../measurements/boa-speed/human-check-bench.tsv). The mend does not touch the plain rows; that they differ too, and single rounds by up to half, is most likely other work on the machine.
+
+**The mend** is fork pull request 165 (`fold-parentheses`), in the browser since 27 December 2026 (pull request 2068). A constant is computed through parentheses, once, when the script is compiled. The hidden form now takes the time of the plain one. Test262 with the optimiser on: 45,157 tests passed before and 45,158 after, none newly failing. An older fault of the optimiser, `x ** 2` for a BigInt or an object, now also reaches `x ** (2)`: issue [#2044](https://github.com/preck-dev/project-sisu/issues/2044).
+
+**On the sites the mend shows no clear gain.** Five visits with each build in turn on one shared machine, built as released: Boa at the pin `2eae9432` ("before"), the same with `fold-parentheses` and `switch-table` (fork pull request 166) together, and SpiderMonkey. So the two changes are not told apart, and the collector that looks at new objects first is in neither. Positions 38, 57 and 64 ended at the check itself; nobody ticked its box.
+
+The probe asks for a picture again and again for 45 s; a picture that is not there after ten seconds counts as failed. The first picture depends on whether it is asked for before the check's script begins, so it says little at 38, 57 and 64. The second table is the better measure: the end of the first good picture after which none failed or took over two seconds. Seconds from the start of the load, median (lowest to highest); "none" is a visit without such a picture and counts as the highest:
+
+| First picture: position | Boa before | Boa with both changes | SpiderMonkey |
+| ---: | ---: | ---: | ---: |
+| 38 | 3.3 (2.7 to 31.3) | 4.7 (2.7 to 17.2) | 3.0 (1.8 to 3.8) |
+| 57 | 3.1 (3.0 to none, in 1 of 5) | 22.3 (2.9 to 29.6) | 2.5 (1.8 to 2.8) |
+| 64 | 7.6 (2.9 to 27.7) | 3.7 (2.4 to 24.4) | 2.8 (1.9 to 5.3) |
+| 82 | 6.2 (5.9 to 9.1) | 6.5 (5.8 to 8.8) | 5.9 (5.3 to 8.3) |
+
+| Picture without a later stall: position | Boa before | Boa with both changes | SpiderMonkey |
+| ---: | ---: | ---: | ---: |
+| 38 | 31.3 (26.7 to none, in 1 of 5) | 30.9 (26.2 to 50.8) | 3.0 (1.8 to 3.8) |
+| 57 | 34.1 (31.6 to none, in 2 of 5) | 32.4 (27.8 to 50.3) | 2.5 (1.8 to 6.4) |
+| 64 | 34.0 (28.8 to 51.3) | 35.0 (28.1 to 46.8) | 2.8 (1.9 to 5.3) |
+| 82 | 6.2 (5.9 to 9.1) | 6.5 (5.8 to 8.8) | 5.9 (5.3 to 43.2) |
+
+The check keeps Boa busy for about half a minute, before and after; SpiderMonkey is through in about three seconds. The medians of the two builds of Boa differ by less than 2 s, in both directions, and single visits with one build by 20 s and more. The machine was heavily loaded in the first round (a load of 72 on 32 cores at the start, 14 at the end), and Boa's slowest visits are from the first two rounds. A gain of a few seconds could hide in this.
+
+At position 82 the longest of the ten answers after the consent dialogue took 0.3 s before (0.2 to 2.6), 0.2 s after (0.1 to 2.1), and 0.0 s on SpiderMonkey (up to 1.0). The five seconds that the issue names did not come again, before the mend either.
+
+Every visit is in [`human-check-visits.tsv`](../measurements/boa-speed/human-check-visits.tsv).
+
+**What is left, and where it stands:**
+
+- The wait of about half a minute at positions 38, 57 and 64: the next section (issue [#2079](https://github.com/preck-dev/project-sisu/issues/2079)).
+- The collector, 15 to 26 %: issue [#1942](https://github.com/preck-dev/project-sisu/issues/1942), a collector that looks at new objects first. It is in the browser now; the next section has the check with it.
+- Parsing and scopes, 17 to 19 % at position 82: issue [#561](https://github.com/preck-dev/project-sisu/issues/561), whose steps are in this document.
+- The interpreter's own work on plain numbers, calls and environments. Calls were looked at in issue 1961 (below); the slowest sites are issue [#1991](https://github.com/preck-dev/project-sisu/issues/1991).
+
+**Two traps for the next measurement.** Boa's command line is built with the feature `trace`, which leaves out the short loop that the browser runs for simple opcodes (`Context::run_simple`). The small script above was timed without `trace`. The 14 scripts of "The collector looks at new objects first" were timed with it, so their milliseconds are those of the command line, not of the browser: what a change gains there may be a different share in the browser. Without it the gain is about half (the second table there). The profiles and the visits to sites are of the browser itself and are not touched by this.
+
+And Boa's command line and its Test262 runner leave the optimiser off unless they are given `-O`; the browser has it on. The first run of the small script was without it and showed no gain.
+
+### The same check again, down to what stays (issue 2079), 27 December 2026
+
+The check of positions 38, 57 and 64, on `dev` with the constants, the table and the collector of the last sections in it. **It still keeps Boa busy for 24 to 25 s. Two topics of the fork take 12 and 21 % off its processor time. No interpreter gets near SpiderMonkey with its compilers here; against SpiderMonkey without them, which is what the gate asks for, Boa needs 1.2 to 1.4 times as long, and about 1.1 times with the two topics.**
+
+**Five visits with each engine, the machine quiet** (Intel Xeon Platinum 8581C, 32 cores, a load of 8 at the start and 1 at the end). Seconds to the first picture after which none stalled, median (lowest to highest):
+
+| Position | Boa, `dev` at `6903570f2` | with `known-constants` | SpiderMonkey |
+| ---: | ---: | ---: | ---: |
+| 38 | 25.2 (23.4 to 27.4) | 21.2 (20.4 to 27.6) | 2.0 (1.7 to 3.6) |
+| 57 | 23.9 (21.8 to 28.0) | 21.7 (21.3 to 25.0) | 3.0 (2.0 to 3.4) |
+| 64 | 24.9 (19.9 to 26.0) | 22.4 (19.4 to 27.1) | 2.5 (2.4 to 3.1) |
+
+Before the last sections it was 31 to 34 s, in another run on a loaded machine. Fork pull request 172 (variables beside an `eval`) had one visit to each position at the end of that run: 28.8, 27.9 and 26.2 s. Nothing suggests that it helps, and it cannot help much: the check's own scripts hold no direct `eval`, `Function` or `with`. `eval` runs in a small worker (0.04 s) and, at 64, on large texts that come from outside.
+
+**Processor time of one check** is the steadier measure. Five visits with each build in turn on another, shared machine (AMD Ryzen 7 5800X, 16 threads, a load of 3 to 11); `dev` at `ced7bf9d4`, which has 172 in it. The build with both topics also holds the change under "Tried and left out", which shows no gain by itself. At 57 the page often runs the check twice; this is the first one. Seconds, median (lowest to highest):
+
+| Position | Boa, `dev` | with both topics | SpiderMonkey without compilers (three visits, earlier) | SpiderMonkey (five visits, earlier) |
+| ---: | ---: | ---: | ---: | ---: |
+| 57 | 22.1 (19.6 to 24.2) | 19.4 (16.5 to 21.4) | 18.3 (15.5 to 19.9) | 2.8 (2.0 to 6.7) |
+| 64 | 23.9 (23.0 to 25.4) | 18.9 (17.2 to 20.4) | 17.5 (17.0 to 19.6) | 3.0 (2.0 to 3.4) |
+
+At 64 the steady picture comes after 18.5 s (14.1 to 21.3) in place of 24.2 (22.1 to 25.1). Position 38 shows no check to this machine. An earlier run there, `known-constants` alone, showed no gain in processor time (24.4 to 24.1 and 23.5 to 24.4 s): the few percent of that topic are smaller than what single visits differ by.
+
+**Where the time goes.** Samples of the script threads, one visit to 57 and one to 64 with each build, share of all samples:
+
+| Part | `dev` at `6903570f2` | with both topics |
+| --- | ---: | ---: |
+| The interpreter's loop itself | 33 % | 33 % |
+| in it: copies from register to register (`Move`) | 8.5 % | 2.6 % |
+| in it: from one opcode to the next | 6.7 % | 6.8 % |
+| Looking up captured variables (`unchanged_binding`) | 5.3 % | 3.1 % |
+| The collector | 11 % | 10 % |
+| Calls and returns | 11 % | not divided again |
+| Parsing and scopes | 3 % | 6 % |
+
+**What was mended,** both in the fork:
+
+- **`known-constants` (pull request 179).** The script hides its numbers as `5 ^ k`, with `k` a `const` at the start of the outermost function and its value as `(a => a).length + 7`: at about 7,400 places, each looked up at run time. The compiler now knows such a `const`. A small page of the same shape went from 62 to 14 ms.
+- **`straight-into-variables` (pull request 180).** `x = a ^ b` computed into a new register and copied it into that of `x`. Now it computes straight into it, unless the old value can still be read.
+
+**Tried and left out:** before each `eval` the browser makes Rust strings of the text for the content security policy and Trusted Types, one character after the other. In the profile of one build that was 6 to 7 % of the samples. Converting whole pieces takes the work away, but on `dev` at `ced7bf9d4` the visits show no gain (57: 23.4 s, 64: 24.1 s), and the profile there has only about 0.2 s of it.
+
+**What stays.** The loop, the calls and the collector are over a tenth each, together a little more than half. Were all three free, which they cannot be, some 9 s of the 19 would stay, about three times SpiderMonkey with its compilers. The gate ([`boa-swap/gate.md`](boa-swap/gate.md), issue [#2069](https://github.com/preck-dev/project-sisu/issues/2069)) asks for 1.5 times SpiderMonkey *without* them; the check is inside that. A person still waits about 20 s where they waited 2 to 3. Only a compiler would change that, and Boa has none.
+
+Every visit is in [`human-check-visits-2.tsv`](../measurements/boa-speed/human-check-visits-2.tsv).
+
+### Members found further up the prototypes, without a walk (issue 2130), 27 December 2026
+
+An element of a page has most of its methods and accessors two to five prototypes up (`Element`, `Node`, `EventTarget`), and our inline caches stop at the first prototype, so each such read is searched for by hash. **A cache for these places was written and measured. No target site gains the 3% of script time that was set as the limit, so it is not merged.** The fork's branch `topic/cached-further-up` keeps it, to be measured again together with other changes of the inline caches.
+
+**How far up.** A build that counts every read by name from an object that has `addEventListener`, itself or on its prototypes; one load of each of three target sites, one script thread in each row, counted to the last full thousand reads. "Up" is the number of prototypes between the object and the one that has the member.
+
+| Site and thread | Reads | Own | 1 up | 2 up | 3 up | 4 up | 5 or more up | Not found |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 26 | 49,000 | 0.1% | 12.1% | 2.2% | 35.3% | 46.3% | 3.0% | 1.1% |
+| 57, first | 10,000 | 0.0% | 99.8% | 0.2% | 0.0% | 0.0% | 0.0% | 0.0% |
+| 57, second | 1,000 | 0.0% | 14.6% | 14.1% | 24.2% | 47.1% | 0.0% | 0.0% |
+| 64, first | 10,000 | 0.0% | 100.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| 64, second | 2,000 | 0.0% | 10.3% | 10.9% | 29.0% | 49.7% | 0.2% | 0.0% |
+
+**The cache.** Each object between the one that is read and the one that has the member gets a shape of its own with a note. When such a shape is replaced (a property is added or removed, a data property becomes an accessor, the prototype changes), a count of the thread goes up. An entry keeps the object that has the member and the count, so a hit does not walk the prototypes. A hit also compares the object's internal methods, and no entry is made if an object on the way finds names by other means than its shape, as a proxy does, or a typed array for a name like `NaN`.
+
+**The sites.** `servoshell`, release builds of `dev` without a window, on the fork before the change (`73e486c6`) and with it (`330d9b78`), visited in turns on one Linux machine. Processor time of the script thread, in seconds, median; for positions 57 and 64, a check for a human, of its first busy stretch. Two series, one after the other, with the same two builds; the changes are from the medians before rounding:
+
+| Position | 5 visits: before | after | change | 10 visits: before | after | change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 26 | 18.3 | 17.3 | -5.5% | 18.6 | 19.1 | +2.1% |
+| 57 | 25.8 | 24.6 | -4.7% | 26.2 | 26.1 | -0.6% |
+| 64 | 25.0 | 24.4 | -2.4% | 25.8 | 25.4 | -1.6% |
+| 89 | 32.1 | 33.0 | +2.8% | 32.8 | 33.1 | +0.9% |
+
+**The first series looked like a gain on two sites, and the second does not repeat it.** Visits of one build differ by more than 3%, so read a single series of five with care. These times alone cannot show or rule out a gain of 1%, but the count above says more. On 26 about 42,500 of the counted reads are two or more prototypes up, in about 18 s of script time. Even if the cache saved 1 µs on each (assumed, not measured), that is 0.04 s, or 0.2%; on 57 and 64 the reads are far fewer. **So reads of DOM members cannot bring 1% here.** The count has limits: one load of each site, and no writes, no `o[key]` and no plain objects. Instructions were not counted, and the 14 scripts, which have no DOM, were not run with this form. The visits are in [`further-up-visits.tsv`](../measurements/boa-speed/further-up-visits.tsv).
+
+**Correctness.** With `preck-0.22` at `b66d35d5` merged in (`e42dfaef`), the tests of `boa_engine` and `boa_gc` pass and Clippy of `boa_engine` is clean. Test262 with `-O`, run before that merge and the last check on the way (`65996ee6` against `4531a822`), gave the same counts with and without the change: 44,973 passed, 7,128 failed, no panic. There are no tests with objects of the DOM, since the change is not in the browser.
+
+### Adding a property is cached: small loops up to 3.4 times as fast, no gain on the sites, not merged
+
+Issue 2132, 27 December 2026. In a loop that makes, reads and writes small objects, 28.8% of the time was in adding properties ([weighed-again.md](boa-machine-code/weighed-again.md), section 2). An inline cache for such writes, and object literals that start with their last shape, were written and measured. **None of the target sites 26, 57, 64 and 89 gains the 3% of script time that was set before, so it is not merged.** The fork's branch `topic/added-properties` (`57cf38f0`) keeps it. `cached-additions` (above) was an earlier form of the same idea, measured on other sites.
+
+**What it does.** An entry leads from the shape before the write to the shape after it. It is made only if no object further up can have a say (a setter, a read-only property, a proxy, an object of the browser that answers for itself). When an object that serves as a prototype changes, the objects further up are looked at again. Whether the object may be extended is asked at each write. A literal with fixed names takes its last shape at once and only fills in the values.
+
+**Small scripts**, 100,000 rounds each, `once` 5,000 (`added-properties.py` writes them): median of seven runs in turns on a runner of GitHub, and one run counted with Callgrind. Built with the settings of the release and without the feature `trace`; the fork at `4531a822` against `dfab2bdb`, a first form of the branch.
+
+| Script | Before, ms | After, ms | Before, million instructions | After |
+| --- | ---: | ---: | ---: | ---: |
+| `literal10`: a literal with ten names | 55 | 16 | 1,001 | 296 |
+| `constructor8`: a constructor that sets eight | 112 | 44 | 1,936 | 828 |
+| `changing`: the prototype gets a new property each round | 217 | 95 | 3,270 | 1,689 |
+| `literals`: a literal with four names | 28 | 13 | 486 | 221 |
+| `objects`: the loop named above | 65 | 48 | 1,119 | 847 |
+| `ownwrites`: only writes to properties that are there | 8 | 5 | 172 | 126 |
+| `manykinds`: more shapes than a place has entries for | 41 | 38 | 692 | 613 |
+| `ownparent`: each object has a prototype of its own | 172 | 168 | 1,991 | 1,933 |
+| `once`: literals that run once | 43 | 43 | 431 | 424 |
+
+**The four sites in the browser.** Eight visits with each build in turns, loading only, `visits.py` of [boa-machine-code/again](boa-machine-code/again/README.md), on a shared machine (Ryzen 7 5800X, 16 threads, Linux). Processor time of the script threads and workers in seconds; the fork at `4531a822` against `93c63722`:
+
+| Position | Before, median | After, median | After / before | Each round's ratio: median (smallest to largest) | Where that median lies, 95% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 26 | 15.66 | 15.83 | 1.010 | 1.033 (0.93 to 1.29) | 1.00 to 1.16 |
+| 57 | 43.26 | 43.61 | 1.008 | 1.006 (0.94 to 1.13) | 0.95 to 1.09 |
+| 64 | 24.22 | 24.49 | 1.011 | 1.053 (0.89 to 1.25) | 0.96 to 1.11 |
+| 89 (six rounds) | 27.60 | 27.95 | 1.012 | 0.995 (0.93 to 1.08) | 0.96 to 1.04 |
+
+- **No site shows a gain, but the visits are too rough to rule out 3% on 57, 64 and 89.** The last column draws the rounds again 20,000 times. On 26 a gain of 3% lies outside it, and the rounds lean towards a small loss.
+- Position 89 is without its first two rounds: the page did not start its check there, with either build (5.1 to 5.2 s). With them its medians are 26.36 and 27.18 s.
+- The later build also has the mend for proxies (issue 2139), which is merged on its own. The two cannot be told apart here.
+- Why so little: not measured. The additions on these four sites were not counted. On positions 12, 13 and 23 they were, and the estimate was 0.75% (above).
+
+**Correctness.** The engine's tests, Clippy and all 21 mutants (each check taken out in turn makes a test fail) are clean on `57cf38f0`. Of 1,000 random programs run on `a90f64a3`, an earlier commit of the branch, all give V8's values, apart from how deep an endless recursion goes. Test262 with the optimiser on passed the same 44,973 tests before and after, on `93c63722`; it was not run again after the last merges. **The random programs also found a wrong value that the engine had before:** a proxy shared the shape of `{}`, so an inline cache answered for it without asking its handler. That is mended and merged (fork pull request 185).
+
+**When to take it up again:** a page that spends its time in making small objects, or a compiler, for which such an entry is one comparison and one write. Before a merge the branch needs the newest `preck-0.22` and Test262 again.
+
+The files are `added-properties-scripts.tsv` and `added-properties-visits.tsv`.
+
+### Small arrays made by one opcode: loops up to 26% shorter; the opcode is merged, the storage inside the object is not
+
+Issue 2133, 27 December 2026. In a loop that calls through small arrays, 28% of the time was in making and filling them ([weighed-again.md](boa-machine-code/weighed-again.md), section 2). Two changes were written and measured. **Visits showed the 3% of script time on a target site that the issue asks for with neither of them, so neither was merged at first.** With visits repeated without a network, the first, `small-arrays`, then took 2.9% off the instructions of position 57 and 4% off its time ([boa-speed-against-v8.md](boa-speed-against-v8.md), section 2). **It is merged** (fork pull request 186, `734588b1`), and the browser has it since the pin to `554f5a71` (28 December). The second is not merged; the fork keeps it as `topic/small-storage` (`e470a119`). The figures below are from before the merge.
+
+**What one array of two to four elements needs today:** three blocks of memory. The object takes 104 bytes, its `length` 8, its elements 32. If the elements are of different kinds, as in `[1, {}]`, a fourth block of 48 bytes comes when they change from integers to values. The shape is shared by all arrays, and the collector's list takes no block for each object.
+
+- **"Opcode":** a literal of one to four elements, without holes and spreads, is made by one opcode that gets all its elements at once. They take one block of just their size, also when they are mixed. No new `unsafe`.
+- **"Inside":** two named properties are stored in the object itself, which stays 104 bytes large. So `length` needs no block, and neither do the `value` and `done` of an iterator's result. The object of `arguments` has more than two and gains nothing. One new `unsafe impl Trace`, which has had no second review, because it is not merged.
+
+**Small loops** (`small-arrays.js`, 2,000,000 rounds, `entries` 200,000; the last row is `calls` of [`shapes.js`](boa-machine-code/again/shapes.js)): median of nine runs in turns, of five for `calls`; instructions with Callgrind, a tenth of the rounds, start of the engine included. Settings of the release, without the feature `trace`, on the fork at `4531a822`.
+
+| Loop | Before, ms | Opcode | Opcode and inside | Instructions, opcode | Opcode and inside |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `four`: four integers | 418 | -17.0% | -26.3% | -22.0% | -28.7% |
+| `mixed`: an integer and an object | 424 | -13.2% | -21.2% | -17.6% | -24.0% |
+| `pair`: two integers | 348 | +1.4% | -1.7% | -12.3% | -20.2% |
+| `box`: one function | 482 | -0.6% | -4.6% | -7.6% | -12.9% |
+| `entries`: the entries of a `Map` | 1,364 | -0.4% | -4.1% | 0.0% | -3.8% |
+| `argumentsStrict`: reads `arguments` | 689 | -1.9% | -2.0% | 0.0% | +1.8% |
+| `five`: an object with five properties | 935 | +1.4% | +6.3% | 0.0% | +2.7% |
+| `reads`: only reads of properties | 164 | +1.8% | +1.2% | 0.0% | +2.7% |
+| `calls` | 44 | -2.3% | -9.1% | not counted | not counted |
+
+The machine did other work. Times of loops whose instructions stay the same differ by up to 6%, so smaller differences in the times say nothing.
+
+**With both changes, four other loops of `shapes.js` take longer** (medians of five runs): `loop` 37 ms in place of 35 (+5.7%; 37 in each run, against 34 to 35 before), `mixing` 14 in place of 13 (+7.7%), `sha256` 32 in place of 30 (+6.7%) and `steps` 51 in place of 50 (+2.0%). The other two take less: `decode` 67 in place of 69, `objects` 96 in place of 99. With the opcode alone the medians of the first four stay the same. These times are whole milliseconds and the instructions of these loops were not counted, so the cause is open.
+
+**Which sites could gain.** Share of the samples in scripts, from a profile of one visit each. Giving the memory back is not in it:
+
+| Position | Array literals | Arrays of built-ins, `arguments` and results of iterators |
+| --- | ---: | ---: |
+| 26 | 0.1% | 2.2% |
+| 57 | 9.6% | 0.3% |
+| 64 | 10.8% | 0.2% |
+| 89 | 0.5% | 1.9% |
+
+At 26 and 89 the two columns together are 2.3% and 2.4%. Giving the memory back comes on top, so the whole cost may reach 3%. But the changes take away only a part of it: some of the blocks go, the object itself stays. So a gain of 3% is out of reach there in practice, and they were not visited. At 57 and 64 a change has to take away about a third of what the literals cost.
+
+**The two sites in the browser.** 15 visits with each build in turns, `visits.py` of [boa-machine-code/again](boa-machine-code/again/README.md), on a shared machine (Ryzen 7 5800X, 16 threads, Linux, a load of 2 to 10). Processor time of the first human check in seconds. The rule was written before the first visit: kept if the median of the rounds' ratios is 0.97 or less at 57 or 64, and the 90% range of that median ends below 1.
+
+| Position | Build | Median, s | Each round's ratio: median (smallest to largest) | Where that median lies, 90% | Highest private memory, MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 57 | before | 17.9 | | | 598 |
+| 57 | opcode | 17.4 | 1.006 (0.84 to 1.20) | 0.93 to 1.01 | 601 |
+| 57 | opcode and inside | 18.0 | 1.028 (0.71 to 1.24) | 0.96 to 1.04 | 598 |
+| 64 | before | 18.0 | | | 398 |
+| 64 | opcode | 17.4 | 0.975 (0.72 to 1.14) | 0.93 to 1.05 | 400 |
+| 64 | opcode and inside | 18.4 | 1.002 (0.69 to 1.27) | 0.96 to 1.08 | 395 |
+
+- **No gain shows, but the visits are too rough to rule out 3%.** Every range goes from below 0.97 to above 1. No rounds were added after the result was known.
+- The first change may cost a little memory at 57: its peak is 0.6% higher in the middle of the rounds (90%: 0.3 to 1.1%).
+- Why the gain of the loops does not show was not measured.
+
+**Correctness.** The browsers of the visits are built on the fork at `4531a822`. The tests, Test262, the address sanitizer and the mutants ran after `c7ab233d` of `preck-0.22` was merged into both branches. The engine's tests pass with both, and Test262 with the optimiser on gives the same result for each of its 53,578 tests before and after (45,174 passed). The address sanitizer finds nothing in 1,564 tests of the library; one test of deeply nested regular expressions was left out, because it overflows the stack under the sanitizer. With a collection at every allocation 241 of 243 tests of arrays, spreads, iterators and `arguments` pass; the other two did not end within the limit of 15 minutes, with either change. Nine of nine mutants of the first change are caught; the second has had none. Clippy is clean for the first; for the second it named one unused import, which is gone, and was not run again.
+
+**When to take it up again:** a page that makes most of its small arrays from four elements or of mixed kinds, or a quieter way to measure these two sites. The first change stands alone and is the one to begin with. Before a merge the branches need the newest `preck-0.22` and the tests again.
+
+The files are `small-arrays.js`, `small-arrays-scripts.tsv` and `small-arrays-visits.tsv`.
+
+### Where the distance to V8's interpreter comes from (issue 2161), 27 December 2026
+
+V8 without any compiler needs 2.2 times less time than Boa at position 57 and about 4 times less at 26. [boa-speed-against-v8.md](boa-speed-against-v8.md) says where that is, with visits that are repeated without a network and counted in instructions:
+
+- **Three forms of code are named and priced:** texts and names in backticks, calls of functions that are one operator, and small arrays that never leave their function. By calculation 16 to 17% of the script time at 57 and 12% at 26. All three are built since (below).
+- **All topics of issues 2099, 2130, 2132 and 2133 together** take 3.6% off the instructions at 57 and nothing at 26. `small-arrays` alone gives 2.9% of it and is merged; the others stay out.
+- **Since the pin to `554f5a71`** (28 December) the browser has `small-arrays`, the constant texts ([#2167](https://github.com/preck-dev/project-sisu/issues/2167)), the calls of one operator ([#2168](https://github.com/preck-dev/project-sisu/issues/2168)) and small arrays that never leave their function, kept in registers ([#2169](https://github.com/preck-dev/project-sisu/issues/2169), fork pull request 190). What the whole pin gives at 57 and 26: [boa-speed-against-v8.md](boa-speed-against-v8.md), "With the pin".
+
+### A script that is read again (issue 2140), 27 December 2026
+
+**What was there already:** section 8. A function of a script is checked, and parsed when it is called, so "compile only what is called" is in the pinned Boa. `eval`, `Function` and modules are still parsed whole.
+
+**What two target sites read**, one visit each with a Boa that prints every text it reads (the fork at `b66d35d5`, `dev` at `bdfceccb08`; a release build, a shared Linux machine). "Again" means the same text in the same script thread:
+
+| | Position 78 | Position 89 |
+| --- | ---: | ---: |
+| Scripts read (of them again) | 595 (348) | 201 (84) |
+| Code units of scripts (again) | 39.8 million (15.3) | 10.3 million (0.3) |
+| Functions parsed at a call (again) | 62,333 (53,796) | 13,076 (1,791) |
+| Code units of them (again) | 29.8 million (22.7) | 10.0 million (0.3) |
+| Functions compiled, never called | 3,637 of 82,596 | 5,936 of 22,639 |
+| Check, ms (again) | 695 (247) | 152 (7) |
+| Parse of scripts, ms (again) | 842 (259) | 141 (11) |
+| Parse at a call, ms (again) | 2,034 (1,666) | 534 (46) |
+| Analysis of scopes, ms | 551 | 118 |
+
+So the functions that are never called are mostly not compiled any more, and the analysis of scopes is the small part. On 78 the large part is that the frames of a page run the same scripts, and each realm checked and parsed them again.
+
+**What changed** (the fork's topic `read-before`): a context keeps the table of the check of a script and, from the second reading on, the parsed body of each function that it compiles. Scope analysis and the compiler work on a copy. The check and the parse are the same as before, so an early error is reported at the same time. Scripts only. What is kept is bounded: 32 Mi code units of scripts and 4 Mi of function bodies for a context. The parser still reads each script again for what is outside its functions. The browser has the change since the pin to `554f5a71` (fork pull request 189, 28 December).
+
+**Read again with the change**, one visit each in the same way, with a first limit of 8 Mi for scripts (the time of a parse at a call now includes looking up and copying a kept body):
+
+| Milliseconds, all (of them again) | Position 78 before | with it | Position 89 before | with it |
+| --- | ---: | ---: | ---: | ---: |
+| Check | 695 (247) | 535 (59) | 152 (7) | 160 (7) |
+| Parse of scripts | 842 (259) | 785 (256) | 141 (11) | 129 (10) |
+| Parse at a call | 2,034 (1,666) | 1,704 (1,355) | 534 (46) | 508 (46) |
+
+**The limits.** The heaviest script thread on 78 reads 23 million code units of different scripts. With a limit of 8 Mi everything kept was dropped two or three times in a visit, so the limit is 32 Mi now. Counted with a Boa that prints each parse at a call, on the same two sites (medians, smallest to largest in brackets; 16 visits of each site with 8 Mi, 4 with each of the others, on the same machine at another hour):
+
+| Limits for scripts / bodies | 8 Mi / 4 Mi | 32 Mi / 4 Mi | 32 Mi / 16 Mi |
+| --- | ---: | ---: | ---: |
+| 78: times everything was dropped | 2 to 3 | 0 | 0 |
+| 78: kept body used, of about 62,500 calls | 10,400 (9,100 to 16,000) | 20,000 (18,400 to 20,100) | 20,100 (20,065 to 20,083) |
+| 78: parse or copy at a call, ms | 1,612 (1,373 to 1,807) | 1,491 (1,430 to 1,562) | 1,528 (1,413 to 1,616) |
+| 78: `rss`, MiB | 2,948 | 3,059 | 3,058 |
+| 89: kept body used, of about 15,200 calls | 42 | 817 | 817 |
+| 89: parse or copy at a call, ms | 591 (541 to 647) | 592 (558 to 613) | 566 (545 to 615) |
+| 89: `rss`, MiB | 1,882 | 1,912 | 1,904 |
+
+- A copy of a kept body takes about 8 ns for each code unit of the function, a parse about 70 ns.
+- 32 Mi costs about 110 MiB on 78 and 30 MiB on 89. On 78 the kept body is used about twice as often as with 8 Mi; the time saved is small against the spread of the visits.
+- More room for bodies changes nothing that shows, so it stays 4 Mi.
+- With 32 Mi about two thirds of the calls on 78 still parse. A body is kept only from the second reading of its script on, so a script that is read twice gains nothing. How much of the rest this explains is **not measured**.
+
+**The two sites**, with the limit of 8 Mi, five visits with each build in turns (`visit.py` of [boa-sites](../measurements/boa-sites/visit.py)); seconds until usable, median (smallest to largest), and the memory of all processes as the median of `rss`:
+
+| Position | Before | With `read-before` | `rss` before, MiB | with it |
+| --- | ---: | ---: | ---: | ---: |
+| 78 | 18.4 (16.8 to 19.6) | 17.1 (15.7 to 18.8) | 2,924 | 2,942 |
+| 89 | 13.2 (5.8 to 19.6) | 14.7 (9.1 to 20.9) | 1,885 | 1,886 |
+
+**No gain in the time until usable shows.** The visits differ by far more than the parsing that is saved, the pages come from the network, and the machine was busy.
+
+**Correctness.** Test262 with the optimiser on: 45,173 passed, 6,928 failed and 1,477 ignored, before and after. The random programs give the same lines before and after, and now run each program with late functions again in other realms. Four mutants are caught (kept at the first reading, a tagged template kept, strictness not part of the key, nothing kept). These runs were with the limit of 8 Mi. The drop at the limit has a test of its own since, which catches two more mutants (the bodies not cleared, the list of scripts read twice not cleared).
+
+**The text is not held twice any more** (issue 2198, fork pull request 193): what is kept shares the text with the source of the script that was read first. Sites 78 and 89, the browser with the fork at `e9779dc741` and with the change, six visits of each in turns, median (smallest to largest) of the `rss` of all processes: 78: 3,050 MiB (3,047 to 3,090) before, 3,002 MiB (2,983 to 3,024) after; 89: 1,898 (1,880 to 1,925) and 1,889 (1,870 to 1,904), inside the spread. A counting build shows 47 MiB of shared text on 78 and 19 to 20 MiB on 89. The time until usable shows no difference: 15.0 s and 15.0 s on 78, 12.6 s and 11.5 s on 89. Test262 with `-O` (variant `ours`, without `Intl`): 43,947 passed before and 43,948 after; the one difference is `Atomics/notify/bigint/notify-all-on-loc.js`, which passed 12 of 12 times alone with the old engine.
+
+**The same function in another script is parsed again, and stays so.** Counted on the same builds, two visits of each site: on 78 about 26,700 of the parses at a call are of a function whose text the same content process had parsed as part of a *different* script (8.8 million code units, about 680 ms in all script threads together); on 89 about 400 (10 to 20 ms). A kept body cannot be used there as it is: it holds positions in its own script (for errors and `toString`) and the numbers of its inner functions in that script's table. Each would have to be rewritten in the copy, and the syntax tree has no way to change them, so the fork would need a walk over every kind of node, carried through each merge from upstream, where a mistake shows only as a wrong line or text in some scripts. The gain would be at most about 0.6 s of the script threads on one of the two sites (the parse less a copy of about 8 ns a code unit), and these bodies would need more room than the 4 Mi. Not built.
+
+### A property read with a computed key is remembered (issue 2086), 28 December 2026
+
+Position 14 ships two interpreters of its own, which make 88 % of all calls while the page loads. One of them keeps the names of its properties in an array and reads each as `a[names[5]]`. An inline cache belongs to one name, so `o[k]` had none: each use hashed the text and compared it. Both interpreters also ask for the `length` of a typed array at every step, which walked two prototypes and called the getter. Fork pull request 192 keeps one table of 256 entries for each context, found by the shape of the object and the address of the text, and reads that `length` without a call.
+
+**What stays at position 14 is no single fault.** With the settings of the window, SpiderMonkey takes 3.8 s, without its compilers about 15 s, and Boa before the table 25.4 s: about two thirds of the distance is what the compilers save, the rest is the price of calls and of each step (one and two runs of SpiderMonkey, on the pin before this one).
+
+The browser has this since the pin `2e919639`, with fork pull requests 193 (above) and 194 (tests, and the table is emptied through a counter of the collector). Test262 with `-O`, `554f5a71` against `2e919639`: 45,173 passed on both sides, and none of the 53,578 results differs.
+
+**The whole pin, replayed** (192, 193 and 194 together; the two builds differ in the pin only). Builds of GitHub's machines, run in turns on the machine of [boa-speed-against-v8.md](boa-speed-against-v8.md) with other work on it, medians of the busiest script thread (smallest to largest), series 10 of [`replays.tsv`](../measurements/boa-speed/replay/replays.tsv). "Window" is position 14 with the settings of the window.
+
+| Position | Runs of each | Instructions before and after | Time before and after |
+| --- | ---: | ---: | ---: |
+| 14, window | 6 | 270.0 and 252.6 G, 6.4 % fewer | 26.0 s (25.6 to 27.6) and 23.7 s (23.3 to 25.3), 9 % less |
+| 14 | 6 | 117.7 and 107.4 G, 8.8 % fewer | 10.6 s (10.4 to 11.0) and 9.4 s (9.1 to 10.0), 11 % less |
+| 57 | 5 | 122.6 and 121.1 G, 1.2 % fewer | 13.2 s (13.0 to 13.4) and 13.2 s (13.1 to 15.0), no difference |
+| 26 | 14 | 124.7 and 124.6 G, no difference | 10.6 s (10.2 to 13.0) and 10.6 s (10.2 to 14.0), no difference |
 
 ### Tried and not merged
 
@@ -1013,6 +1514,142 @@ The kernels, 30 runs of each build in turns, milliseconds on the clock, median (
 **Not merged: every site gains less than 1 %.** So Test262, the fork's tests, the limit of depth and the stopping of a script were not run on the branch; `preck-0.22` and the pin are as they were. Position 012 makes about 331,000 calls of script functions and 649,000 of functions of the engine, position 021 about 368,000 and 316,000. For 1 %, another 18.5 and 23.5 million instructions would have to go: 19 and 34 for each call of either kind, or 56 and 64 if only the script calls got cheaper. That is not shown to be impossible. Position 023 makes too few calls to gain 1 % this way. The estimate of 2 to 4 % does not hold for these mends.
 
 Before the branch could be merged: a function of the engine that enters another realm and does not leave it is no longer put back, if its own realm is the caller's. And the inlining may make each nested call take more of the machine's stack, which the limit of depth would have to be measured against.
+
+### Calls, methods of texts and outer variables (issue 2099), 27 December 2026, not merged
+
+The script that builds style sheets in the page (issue #2071) left three costs: calls of the page's own functions, methods of a string and variables of an outer scope. Two changes were written and measured. **Neither shows what was asked for (1% on the 14 scripts or 3% on a target site), so `preck-0.22` and the pin are as they were.** The fork's `preck-0.22` at `b01426dc`; `preck-js-measure` without the feature `trace`, on a shared Linux virtual machine.
+
+**The three costs alone.** Each case of the script below, the best of five times within a run, median of five runs (smallest to largest), in milliseconds. SpiderMonkey runs without its compilers.
+
+| Case | Boa | SpiderMonkey | Boa, texts changed | Boa, outer changed |
+| --- | ---: | ---: | ---: | ---: |
+| calls | 122 (118 to 122) | 130 (127 to 145) | 120 (119 to 122) | 123 (120 to 124) |
+| strings | 62 (61 to 65) | 105 (105 to 112) | 55 (54 to 55) | 59 (58 to 60) |
+| outer | 80 (78 to 82) | 58 (57 to 60) | 81 (79 to 84) | 65 (64 to 72) |
+
+Calls and methods of texts already take Boa less time than SpiderMonkey's interpreter. Only the variables of an outer scope take more.
+
+<details>
+<summary>The script (run with <code>--prelude ../boa-vs-spidermonkey/print.js --after "__flush()"</code>)</summary>
+
+```js
+function time(name, f) {
+    let best = Infinity, result;
+    for (let round = 0; round < 5; round++) {
+        const start = Date.now();
+        result = f();
+        best = Math.min(best, Date.now() - start);
+    }
+    print(name + " " + best + " ms " + result);
+}
+
+(function () {
+    function add(a, b) {
+        return a + b | 0;
+    }
+    function twice(a) {
+        return add(a, a);
+    }
+    const object = { get(a) { return a; } };
+    time("calls", () => {
+        let sum = 0;
+        for (let i = 0; i < 300000; i++) sum = add(sum, object.get(twice(i)));
+        return sum;
+    });
+})();
+
+(function () {
+    const text = ".button .label { font-weight: 600; padding: 4px 8px; }";
+    time("strings", () => {
+        let sum = 0;
+        for (let i = 0; i < 100000; i++) {
+            const at = i % 40;
+            sum += text.charCodeAt(at) + text.charAt(at).length;
+            sum += text.slice(at, at + 3).length + text.indexOf("{", at);
+        }
+        return sum;
+    });
+})();
+
+(function () {
+    var position = 0, total = 0, step = 3;
+    let kept = 1;
+    function inner() {
+        return function () {
+            position++;
+            total += step + kept;
+            step = step ^ (position & 1);
+            return total;
+        };
+    }
+    const next = inner();
+    time("outer", () => {
+        position = 0;
+        total = 0;
+        step = 3;
+        let last = 0;
+        for (let i = 0; i < 300000; i++) last = next();
+        return last + " " + position;
+    });
+})();
+```
+
+</details>
+
+**Methods of texts** (`charCodeAt`, `charAt`, `slice`, `indexOf`). The lookup goes through an inline cache already: `get_by_name` starts at `String.prototype` and keys the entry by its shape, as for an object, so a changed prototype is seen. What was missing is only the short way within the loop of the machine, which answered objects alone. Branch `topic/string-methods` of the fork adds texts to it, with a test of a changed `String.prototype`.
+
+**Variables of an outer scope.** The compiler knows the place of a variable; what is left is to follow the parents of the environments up to it. A count of those steps over the recorded scripts of 20 sites (at `55bc4bb2`): of 115 million reads, 81.7% take no step, 17.8% take one and 0.4% take two or more. The sites differ widely: position 100 alone has 78% of the reads, and at position 95 25% of them take two steps or more. **The walk was left as it is:** where it is one step, it follows one pointer, and a cache would have to load and check a place of its own, which is not less. What the small script shows is another cost: `x += y` and `x++` on an outer `var` make a locator (a copy of the binding with its name) and look the scopes through with it. Branch `topic/outer-variables` leaves it out where no `with` and no `eval` can bring another variable of the name in between.
+
+**Calls.** Nothing new was tried. "Calls and returns, step by step" (issue 1961, above) has what a call does; its two mends gave less than 1% on every site. A call from a built-in back into the page (issue #2082) is another place: it starts the function from outside the loop of the machine, and has its own change, which is in the base measured here.
+
+**The 14 scripts**, instructions of the whole process under Callgrind (a plain runner without `trace`):
+
+| Script | Boa, millions | Texts changed | Outer changed |
+| --- | ---: | ---: | ---: |
+| garbage | 16,381 | +0.81% | -0.07% |
+| held | 18,615 | +0.73% | -0.06% |
+| tree | 8,223 | +0.84% | -0.03% |
+| queue | 12,393 | +0.37% | +0.05% |
+| closures | 15,161 | 0.00% | +0.07% |
+| weak | 8,637 | +0.93% | +0.04% |
+| buffers 1 MiB | 3,216 | 0.00% | 0.00% |
+| buffers 4 KiB | 4,067 | 0.00% | +0.02% |
+| kept buffers | 4,690 | +0.67% | -0.10% |
+| strings | 4,967 | -3.22% | +0.02% |
+| named properties | 8,850 | 0.00% | 0.00% |
+| promises | 9,639 | +0.09% | +0.01% |
+| small arrays | 7,507 | +0.42% | 0.00% |
+| kernels | 21,111 | +0.45% | -0.06% |
+| All 14 | 143,458 | +0.33% | -0.01% |
+
+The change for texts gains 3.2% on the one script that calls a method of a text, and costs up to 0.9% on scripts that do not (probably because the loop of the machine holds more code).
+
+**Sites**, instructions of the recorded scripts under Callgrind:
+
+| Sites | Texts changed | Outer changed |
+| --- | ---: | ---: |
+| 20 sites in one sum (82,294 million) | -0.05% | -0.06% |
+| the best of the 20 | -1.6% (position 95) | -0.2% (position 106) |
+| the worst of the 20 | +1.1% (position 106); +1.0% at position 47 | +0.2% (position 150) |
+| position 57 | -0.03% | 0.00% |
+| position 64 | 0.00% | +0.04% |
+| position 89 | -0.51% | -0.14% |
+
+Position 26, the fourth target site named for this, did not end under Callgrind within 29 minutes and was not counted.
+
+The 20 are positions 1, 2, 3, 9, 12, 21, 29, 36, 47, 53, 95, 96, 100, 106, 116, 135, 136, 150, 173 and 175. At 57 and 64 some scripts throw, in every build alike; their instructions are counted like the others. **These counts say nothing about the time of the check at 57 and 64:** the recorded scripts of both stop before the human check (about 0.34 billion instructions each, where a visit's script runs for 17 to 22 seconds).
+
+**Position 57 with the check.** The measurement of issue [#2161](https://github.com/preck-dev/project-sisu/issues/2161), of the same day, repeats a visit without a network and counts the script thread. Both changes together against their base, three runs each in turn:
+
+| Position 57, medians | Without | With both changes |
+| --- | ---: | ---: |
+| Instructions, billions | 173.2 | 172.9 (-0.2%) |
+| Processor seconds (smallest to largest) | 18.17 (17.97 to 18.37) | 18.48 (18.33 to 19.09), +1.7% |
+| Jumps guessed wrong, billions | 0.473 | 0.563 (+19%) |
+
+So **measured and not merged: no gain is shown.** Position 26, the other site named for visits, was not replayed with these two changes alone, and no visits were made to compare them.
+
+**Not run**, since nothing is merged: Test262 and Clippy on the two branches, and mutants of their tests. The tests of `boa_engine` and `boa_ast` passed with both changes together.
 
 ## 6. The plan
 

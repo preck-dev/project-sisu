@@ -31,6 +31,7 @@ use webgpu_traits::WebGPUMsg;
 
 use crate::dom::WorkletExecutor;
 use crate::dom::abstractworker::WorkerScriptMsg;
+#[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::trace::CustomTraceable;
 use crate::dom::csp::Violation;
 use crate::dom::dedicatedworkerglobalscope::DedicatedWorkerScriptMsg;
@@ -81,6 +82,7 @@ impl MixedMessage {
                 ScriptThreadMessage::FireBeforeUnload(id) => Some(*id),
                 ScriptThreadMessage::ExitPipeline(_webview_id, id, ..) => Some(*id),
                 ScriptThreadMessage::SeverBrowsingContext(..) => None,
+                ScriptThreadMessage::BrowsingContextClosed(..) => None,
                 ScriptThreadMessage::ExitScriptThread => None,
                 ScriptThreadMessage::SendInputEvent(_, id, _) => Some(*id),
                 ScriptThreadMessage::RefreshCursor(id, ..) => Some(*id),

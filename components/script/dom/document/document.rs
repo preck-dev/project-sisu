@@ -67,6 +67,7 @@ use script_bindings::domstring::TracedDOMString;
 use script_bindings::interfaces::DocumentHelpers;
 use script_bindings::reflector::reflect_dom_object_with_proto;
 use script_bindings::tasks::NonSendTaskBox;
+#[cfg(feature = "spidermonkey")]
 use script_bindings::trace::CustomTraceable;
 use script_traits::{DocumentActivity, LeftPage, ProgressiveWebMetricType};
 use servo_arc::Arc;
@@ -668,6 +669,8 @@ pub(crate) struct Document {
     dirty_canvases: DomRefCell<Vec<Dom<HTMLCanvasElement>>>,
     /// Whether or not animated images need to have their contents updated.
     has_pending_animated_image_update: Cell<bool>,
+    /// Whether a video has a new picture that needs no layout, only a new frame.
+    has_pending_video_frame: Cell<bool>,
     /// <https://w3c.github.io/slection-api/#dfn-selection>
     selection: MutNullableDom<Selection>,
     /// A timeline for animations which is used for synchronizing animations.
@@ -1293,6 +1296,11 @@ impl Document {
         // The same for a stop of a smooth scroll: until its answer comes, the page takes in
         // no offset of that node.
         self.window().forget_scroll_stops();
+        // And for the display list: the next one is sent, also if it shows what the last one
+        // did. A page without a root element has no node that `dirty_all_nodes` could mark:
+        // only the second call makes it due for a rendering update.
+        self.window().layout().forget_last_display_list();
+        self.window().layout().set_needs_new_display_list();
         self.window().resume(cx);
         if let Some(media) = ServoMedia::try_get() {
             media.resume(&client_context_id);
@@ -3677,6 +3685,9 @@ impl Document {
         {
             return true;
         }
+        if self.has_pending_video_frame.get() {
+            return true;
+        }
         if self.window().has_pending_media_query_evaluation() {
             return true;
         }
@@ -3724,6 +3735,11 @@ impl Document {
                 self.current_animation_timeline_value(),
             );
             self.has_pending_animated_image_update.set(false);
+            phases.insert(ReflowPhasesRun::UpdatedImageData);
+        }
+
+        // Painting has the new pixels already, but draws them only when asked for a frame.
+        if self.has_pending_video_frame.take() {
             phases.insert(ReflowPhasesRun::UpdatedImageData);
         }
 
@@ -4932,6 +4948,7 @@ impl Document {
             media_controls: DomRefCell::new(HashMap::new()),
             dirty_canvases: DomRefCell::new(Default::default()),
             has_pending_animated_image_update: Cell::new(false),
+            has_pending_video_frame: Cell::new(false),
             selection: MutNullableDom::new(None),
             timeline: Dom::from_ref(timeline),
             animation_manager: AnimationManager::new(),
@@ -5452,6 +5469,11 @@ impl Document {
         self.id_map.get(no_gc, self.upcast(), id)
     }
 
+    /// How many elements have a restyle waiting for the next reflow.
+    pub(crate) fn pending_restyle_count(&self) -> usize {
+        self.pending_restyles.borrow().len()
+    }
+
     pub(crate) fn ensure_pending_restyle(&self, el: &Element) -> RefMut<'_, PendingRestyle> {
         let map = self.pending_restyles.borrow_mut();
         RefMut::map(map, |m| {
@@ -5901,6 +5923,10 @@ impl Document {
 
     pub(crate) fn set_has_pending_animated_image_update(&self) {
         self.has_pending_animated_image_update.set(true);
+    }
+
+    pub(crate) fn set_has_pending_video_frame(&self) {
+        self.has_pending_video_frame.set(true);
     }
 
     /// <https://html.spec.whatwg.org/multipage/#shared-declarative-refresh-steps>

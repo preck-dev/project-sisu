@@ -25,6 +25,7 @@ use crate::dom::globalscope::GlobalScope;
 use crate::dom::layoutresult::LayoutResult;
 use crate::dom::node::Node;
 use crate::dom::types::{AccessibilityUpdateResult, WorkerGlobalScope};
+use crate::event_loop::script_thread::ScriptThread;
 use crate::navigation::state_no_sandboxing_flags;
 
 pub(crate) struct ServoTestUtils;
@@ -34,6 +35,10 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         global
             .as_window()
             .advance_animation_clock(no_gc, Duration::milliseconds(ms as i64));
+    }
+
+    fn PendingRestyleCount(global: &GlobalScope) -> u32 {
+        global.as_window().Document().pending_restyle_count() as u32
     }
 
     #[expect(unsafe_code)]
@@ -91,6 +96,16 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         let mut preferences = prefs::get().clone();
         preferences.dom_serviceworker_enabled = true;
         prefs::set(preferences);
+    }
+
+    fn CollectAtEveryAllocation(_: &GlobalScope, on: bool) -> bool {
+        #[cfg(not(feature = "spidermonkey"))]
+        js::dom::collect_at_every_allocation(on);
+        cfg!(not(feature = "spidermonkey")) && on
+    }
+
+    fn WindowProxyCount(_: &GlobalScope) -> u32 {
+        ScriptThread::window_proxies().count() as u32
     }
 
     fn Panic(_: &GlobalScope) {

@@ -4,8 +4,8 @@
 
 use script::test::size_of;
 
-// Each size is given twice: `$sm_size` for SpiderMonkey (the default build) and `$boa_size` for Boa
-// (`--no-default-features --features boa`). A DOM struct begins with the `Reflector`, which is 16 bytes on
+// Each size is given twice: `$sm_size` for SpiderMonkey (`--no-default-features --features spidermonkey`) and
+// `$boa_size` for Boa (the default build). A DOM struct begins with the `Reflector`, which is 16 bytes on
 // SpiderMonkey and 80 on Boa (the page world's slot, the table for the other worlds, the prototype id and the
 // count of associated memory), so every DOM struct is 64 bytes larger on Boa. `Dom<T>` and `Option<Dom<T>>` are
 // one word on both. `docs/design/boa-swap/measure/dom_nodes_real.rs` prints these sizes and measures what a tree
@@ -51,9 +51,7 @@ sizeof_checker!(size_div, HTMLDivElement, 304, 368);
 sizeof_checker!(size_span, HTMLSpanElement, 304, 368);
 sizeof_checker!(size_htmlscript, HTMLScriptElement, 456, 520);
 sizeof_checker!(size_htmlimage, HTMLImageElement, 552, 616);
-// HTMLVideoElement has a 16-byte `planar_texture` under the `webgpu` feature. `./mach test-unit` builds with
-// it (1208 on SpiderMonkey); the Boa figure was measured with `--no-default-features --features boa`, without it
-// (with `webgpu` on Boa it would be 1272).
+// HTMLVideoElement has a 16-byte `planar_texture` under the `webgpu` feature, which this crate asks of `script`.
 // On Windows it is 16 bytes larger: the element's fetch controller holds the sending end of a channel, and our
 // fork of `ipc-channel` keeps with each end which child reads there (issue #772), 8 bytes, and whether the
 // handle is an overlapped pipe, which `discard` needs (issue #1285), another 8, and the queue of what waits
@@ -63,7 +61,7 @@ sizeof_checker!(
     size_htmlvideo,
     HTMLVideoElement,
     1208 + CHANNEL_END,
-    1256 + CHANNEL_END
+    1272 + CHANNEL_END
 );
 sizeof_checker!(size_text, Text, 168, 232);
 sizeof_checker!(size_characterdata, CharacterData, 168, 232);

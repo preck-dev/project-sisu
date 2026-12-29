@@ -279,6 +279,7 @@ fn a_dead_reference_does_not_come_back_to_life() {
         }
 
         // A clone of a dead reference is dead as well.
+        #[allow(clippy::redundant_clone, reason = "the clone is what is tested")]
         let clone = weak.clone();
         assert!(!clone.is_alive() && clone.root().is_none());
         eprintln!("the address of the dead object was reused: {reused}");
@@ -373,7 +374,7 @@ fn equality_and_hash_follow_the_object() {
         assert!(a != c);
         assert!(a == *one && a != *other);
 
-        let set: HashSet<WeakRef<Node>> = [a.clone(), b.clone(), c.clone()].into_iter().collect();
+        let set: HashSet<WeakRef<Node>> = [a, b, c].into_iter().collect();
         assert_eq!(set.len(), 2, "a and b are one element");
     });
 }

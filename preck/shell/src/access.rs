@@ -277,6 +277,9 @@ const MENU_STOP: u64 = 850_000;
 /// [`TAB_MENU_STOP`] on.
 pub const TAB_MENU: NodeId = NodeId(37);
 const TAB_MENU_STOP: u64 = 860_000;
+/// "Move to window" in that menu, `TAB_MENU_WINDOW + the number of the window`: windows are
+/// numbered without end, so theirs lie above all other nodes.
+const TAB_MENU_WINDOW: u64 = 1 << 32;
 /// The menu of a group, and its controls from [`GROUP_MENU_STOP`] on.
 pub const GROUP_MENU: NodeId = NodeId(38);
 const GROUP_MENU_STOP: u64 = 870_000;

@@ -11,9 +11,10 @@
                 document.body.style.zIndex = null;
             });
 
+            // The body is not positioned, so the new list is the same and the old one stays.
             assert_array_equals(
               ServoTestUtils.forceLayout().phases,
-              ["BuiltStackingContextTree", "BuiltDisplayList"]
+              ["BuiltStackingContextTree"]
             )
         }, "Updating body's z-index skips layout and overflow calculation");
 

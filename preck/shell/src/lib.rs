@@ -106,6 +106,7 @@ pub mod broken;
 pub mod card_list;
 pub mod check;
 pub mod check_downloads;
+mod check_end;
 pub mod check_place;
 pub mod check_stop;
 pub mod check_tabs;

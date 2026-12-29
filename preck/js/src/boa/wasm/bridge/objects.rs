@@ -4,7 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Memories, tables and globals (`docs/design/boa-swap/milestone-8.md`, sections 3 and 6).
+//! Memories, tables, globals and the handles of tags (`docs/design/boa-swap/milestone-8.md`, sections 3 and 6).
 //!
 //! Script reaches each through a **handle**, an object of the engine that names the state of a
 //! realm and a place in its list. `script` keeps the handle in its DOM object and tells the
@@ -19,6 +19,9 @@
 //! alive as long as the buffer; and because there is one buffer of a memory at a time, which is
 //! detached before another is made. Wasm runs only when script calls it, and a built-in of Boa
 //! holds no borrow of a buffer while it runs script.
+//!
+//! A buffer of `toResizableBuffer` stays when the memory grows and gets the new length instead.
+//! A memory never gets smaller, so a length that was not yet brought up to date is inside it.
 
 use std::ptr::NonNull;
 use std::sync::OnceLock;
@@ -28,7 +31,7 @@ use boa_engine::{Context, JsData, JsError, JsNativeError, JsObject, JsResult, Js
 use boa_gc::{Finalize, Gc, Trace};
 use wasmtime::{
     Extern, ExternType, Func, Global, GlobalType, Memory, MemoryType, Mutability, Ref, RefType,
-    RootScope, StoreContext, Table, TableType, Val, ValType,
+    RootScope, StoreContext, Table, TableType, Tag, Val, ValType,
 };
 
 use super::values::{Crossing, no_room, to_crossing};
@@ -52,9 +55,17 @@ pub type Wrap = fn(&mut JSContext, Kind, *mut JSObject) -> *mut JSObject;
 
 static WRAP: OnceLock<Wrap> = OnceLock::new();
 
-/// Sets how `script` makes its objects. Without it, an export is the handle itself.
-pub fn set_wrapper(wrap: Wrap) {
+/// Makes the `Exception` object of a handle, binds it with
+/// [`exception_bind`](super::exception_bind), and gives it.
+pub type WrapException = fn(&mut JSContext, *mut JSObject) -> *mut JSObject;
+
+pub(super) static EXCEPTION_WRAP: OnceLock<WrapException> = OnceLock::new();
+
+/// Sets how `script` makes its objects. Without it, an export or an exception is the handle
+/// itself.
+pub fn set_wrapper(wrap: Wrap, exception: WrapException) {
     let _ = WRAP.set(wrap);
+    let _ = EXCEPTION_WRAP.set(exception);
 }
 
 /// The type of a global or of a table's elements, as the JavaScript interface names it.
@@ -82,6 +93,7 @@ pub(super) enum Item {
     Memory(Memory),
     Table(Table),
     Global(Global),
+    Tag(Tag),
 }
 
 impl Item {
@@ -90,6 +102,7 @@ impl Item {
             Item::Memory(_) => Kind::Memory,
             Item::Table(_) => Kind::Table,
             Item::Global(_) => Kind::Global,
+            Item::Tag(_) => Kind::Tag,
         }
     }
 }
@@ -112,6 +125,8 @@ pub(super) struct Buffer {
     key: JsValue,
     /// The bytes that the buffer has.
     length: usize,
+    /// Whether it is a buffer of `toResizableBuffer`, which follows the memory.
+    resizable: bool,
 }
 
 pub(super) fn type_error(message: &str) -> JsError {
@@ -125,18 +140,18 @@ pub(super) fn range_error(message: &str) -> JsError {
 }
 
 /// Leaves the error of `result` pending.
-fn pend<T>(cx: &mut JSContext, result: JsResult<T>) -> Result<T, ()> {
+pub(super) fn pend<T>(cx: &mut JSContext, result: JsResult<T>) -> Result<T, ()> {
     result.map_err(|error| cx.set_pending(error))
 }
 
 /// The object that `pointer`, which the caller holds rooted, points at.
-fn object_at(pointer: *mut JSObject) -> JsResult<JsObject> {
+pub(super) fn object_at(pointer: *mut JSObject) -> JsResult<JsObject> {
     let pointer = NonNull::new(pointer).ok_or_else(|| type_error("not an object"))?;
     // SAFETY: the caller of the public function holds the object rooted.
     Ok(unsafe { object_from_raw(pointer) })
 }
 
-fn resolve(handle: *mut JSObject) -> JsResult<(Gc<State>, usize, JsObject)> {
+pub(super) fn resolve(handle: *mut JSObject) -> JsResult<(Gc<State>, usize, JsObject)> {
     let object = object_at(handle)?;
     let (state, index) = {
         let handle = object
@@ -179,6 +194,11 @@ fn global_of(handle: *mut JSObject) -> JsResult<(Gc<State>, Global)> {
 pub(super) fn add(state: &Gc<State>, item: Item) -> JsObject {
     let index = state.items.borrow().len();
     state.items.borrow_mut().push(item);
+    handle_of(state, index)
+}
+
+/// A new handle for the item at `index`.
+pub(super) fn handle_of(state: &Gc<State>, index: usize) -> JsObject {
     let handle = JsObject::from_proto_and_data(
         None,
         Handle {
@@ -219,7 +239,7 @@ pub fn bind(handle: *mut JSObject, wrapper: *mut JSObject) {
     }
 }
 
-/// What `value` is, if it is a memory, table or global of `state`.
+/// What `value` is, if it is a memory, table, global or tag of `state`.
 pub(super) fn item_for(state: &State, value: &JsValue) -> Option<(Item, JsObject)> {
     let object = value.as_object()?;
     let index = *state
@@ -229,16 +249,29 @@ pub(super) fn item_for(state: &State, value: &JsValue) -> Option<(Item, JsObject
     Some((item_of(state, index), object))
 }
 
-/// Detaches the buffers of the memories that have another size than their buffer. Called at
-/// each crossing from Wasm to script: `memory.grow` runs inside Wasm and tells nobody.
-pub(super) fn detach_grown<T: 'static>(state: &State, store: StoreContext<'_, T>) {
-    state.buffers.borrow_mut().retain(|buffer| {
-        if buffer.memory.data_size(&store) == buffer.length {
-            return true;
-        }
-        discard(buffer);
-        false
+/// Brings the buffers of the memories up to date that have another size than their buffer: a
+/// buffer of a fixed length is detached, a resizable one gets the new length. Called at each
+/// crossing from Wasm to script: `memory.grow` runs inside Wasm and tells nobody.
+pub(super) fn refresh_grown<T: 'static>(state: &State, store: StoreContext<'_, T>) {
+    state.buffers.borrow_mut().retain_mut(|buffer| {
+        let length = buffer.memory.data_size(&store);
+        length == buffer.length || grown(buffer, length)
     });
+}
+
+/// What the growth of its memory to `length` bytes does to `buffer`. `false` if it was detached.
+fn grown(buffer: &mut Buffer, length: usize) -> bool {
+    if !buffer.resizable {
+        discard(buffer);
+        return false;
+    }
+    let object = JsArrayBuffer::from_object(buffer.object.clone()).expect("an ArrayBuffer");
+    // SAFETY: `length` is the size of the memory, whose bytes are where they were (the module's
+    // comment).
+    unsafe { object.set_foreign_len(length, &buffer.key) }
+        .expect("a resizable buffer, its key and at most its maximum");
+    buffer.length = length;
+    true
 }
 
 fn discard(buffer: &Buffer) {
@@ -292,7 +325,7 @@ fn val_type(kind: ValueKind) -> JsResult<ValType> {
 }
 
 /// Creates in the store what `make` makes, after its share of the limits is taken.
-fn create<T>(
+pub(super) fn create<T>(
     state: &Gc<State>,
     (memories, tables, globals): (usize, usize, usize),
     make: impl FnOnce(&mut wasmtime::StoreContextMut<'_, super::Limits>) -> wasmtime::Result<T>,
@@ -345,7 +378,7 @@ fn element_of(
     to_crossing(state, &value, &ty, context)
 }
 
-fn give(cx: &mut JSContext, value: JsResult<JsValue>) -> Result<JSVal, ()> {
+pub(super) fn give(cx: &mut JSContext, value: JsResult<JsValue>) -> Result<JSVal, ()> {
     let value = pend(cx, value)?;
     Ok(to_jsval(cx, &value).expect("every value has a `JSVal`"))
 }
@@ -380,7 +413,8 @@ pub fn memory_new(
     pend(cx, made)
 }
 
-/// `memory.buffer`: the same `ArrayBuffer` until the memory grows.
+/// `memory.buffer`: the same `ArrayBuffer` until the memory grows, or, after
+/// [`memory_resizable_buffer`], until [`memory_fixed_buffer`].
 ///
 /// # Errors
 /// If `handle` is no memory's, or the buffer cannot be made.
@@ -389,44 +423,147 @@ pub fn memory_new(
     reason = "the exception is pending on the context"
 )]
 pub fn memory_buffer(cx: &mut JSContext, handle: *mut JSObject) -> Result<*mut JSObject, ()> {
-    let context = cx.boa_context();
-    let buffer = (|| {
-        let (state, index, memory, handle) = memory_of(handle)?;
-        let (start, length) = State::with_store(&state, |store| {
-            detach_grown(&state, wasmtime::AsContext::as_context(&store));
-            (memory.data_ptr(&store), memory.data_size(&store))
-        })?;
-        let held = state
-            .buffers
-            .borrow()
-            .iter()
-            .find(|buffer| buffer.index == index)
-            .map(|buffer| object_to_raw(&buffer.object));
-        if let Some(held) = held {
-            return Ok(held);
-        }
-        let key = JsValue::from(handle);
-        let start = NonNull::new(start).unwrap_or(NonNull::dangling());
-        // SAFETY: the module's comment. The bytes are good while the store lives, which the key
-        // sees to; there is nothing to give back to anyone; and no other buffer of this memory
-        // is attached, since the one in the list, if any, was returned above.
-        let object =
-            unsafe { JsArrayBuffer::from_foreign(start, length, || {}, key.clone(), context)? };
-        let object = JsObject::from(object);
-        let pointer = object_to_raw(&object);
-        state.buffers.borrow_mut().push(Buffer {
-            index,
-            memory,
-            object,
-            key,
-            length,
-        });
-        Ok::<_, JsError>(pointer)
-    })();
+    let buffer = buffer_of(handle, None, cx.boa_context());
     pend(cx, buffer)
 }
 
-/// `memory.grow`: the size in pages before. The buffer is detached, also for 0 pages.
+/// `memory.toFixedLengthBuffer()`: `buffer` if it has a fixed length, and else a new one that
+/// has, in place of the resizable one, which is detached.
+///
+/// # Errors
+/// As [`memory_buffer`].
+#[expect(
+    clippy::result_unit_err,
+    reason = "the exception is pending on the context"
+)]
+pub fn memory_fixed_buffer(cx: &mut JSContext, handle: *mut JSObject) -> Result<*mut JSObject, ()> {
+    let buffer = buffer_of(handle, Some(false), cx.boa_context());
+    pend(cx, buffer)
+}
+
+/// `memory.toResizableBuffer()`: `buffer` if it is resizable, and else a new resizable one, in
+/// place of the one of a fixed length, which is detached.
+///
+/// # Errors
+/// A `TypeError` for a memory with no maximum, and else as [`memory_buffer`].
+#[expect(
+    clippy::result_unit_err,
+    reason = "the exception is pending on the context"
+)]
+pub fn memory_resizable_buffer(
+    cx: &mut JSContext,
+    handle: *mut JSObject,
+) -> Result<*mut JSObject, ()> {
+    let buffer = buffer_of(handle, Some(true), cx.boa_context());
+    pend(cx, buffer)
+}
+
+/// The buffer of the memory of `handle`: the one that there is, if it is as `resizable` asks,
+/// and else a new one. With `None` any will do, and a new one has a fixed length.
+fn buffer_of(
+    handle: *mut JSObject,
+    resizable: Option<bool>,
+    context: &mut Context,
+) -> JsResult<*mut JSObject> {
+    let (state, index, memory, handle) = memory_of(handle)?;
+    let (start, length, maximum) = State::with_store(&state, |store| {
+        refresh_grown(&state, wasmtime::AsContext::as_context(&store));
+        (
+            memory.data_ptr(&store),
+            memory.data_size(&store),
+            memory.ty(&store).maximum(),
+        )
+    })?;
+    let held = state
+        .buffers
+        .borrow()
+        .iter()
+        .find(|buffer| buffer.index == index)
+        .map(|buffer| (object_to_raw(&buffer.object), buffer.resizable));
+    let fitting =
+        held.filter(|&(_, is_resizable)| resizable.is_none_or(|wanted| wanted == is_resizable));
+    if let Some((held, _)) = fitting {
+        return Ok(held);
+    }
+    let resizable = resizable.unwrap_or(false);
+    // Before the old buffer is detached: a refusal leaves it as it is.
+    let maximum = if resizable {
+        Some(maximum.ok_or_else(|| type_error("the memory has no maximum"))? * PAGE)
+    } else {
+        None
+    };
+    detach(&state, index);
+    let key = JsValue::from(handle);
+    let start = NonNull::new(start).unwrap_or(NonNull::dangling());
+    // SAFETY: the module's comment. The bytes are good while the store lives, which the key sees
+    // to; there is nothing to give back to anyone; and no other buffer of this memory is
+    // attached: the one in the list, if any, was detached above.
+    let object = unsafe {
+        match maximum {
+            Some(maximum) => JsArrayBuffer::from_foreign_resizable(
+                start,
+                length,
+                maximum,
+                || {},
+                resize_memory,
+                key.clone(),
+                context,
+            )?,
+            None => JsArrayBuffer::from_foreign(start, length, || {}, key.clone(), context)?,
+        }
+    };
+    let object = JsObject::from(object);
+    let pointer = object_to_raw(&object);
+    state.buffers.borrow_mut().push(Buffer {
+        index,
+        memory,
+        object,
+        key,
+        length,
+        resizable,
+    });
+    Ok(pointer)
+}
+
+/// Detaches the buffer of the memory at `index`, if there is one.
+fn detach(state: &State, index: usize) {
+    state.buffers.borrow_mut().retain(|buffer| {
+        if buffer.index != index {
+            return true;
+        }
+        discard(buffer);
+        false
+    });
+}
+
+/// `resize` of a resizable buffer, whose key is the memory's handle: the memory grows.
+///
+/// <https://webassembly.github.io/spec/js-api/#abstract-opdef-hostresizearraybuffer>
+fn resize_memory(key: &JsValue, length: u64, _: &mut Context) -> JsResult<()> {
+    let handle = key.as_object().expect("the key is a handle");
+    let (state, index, memory, _) = memory_of(object_to_raw(&handle))?;
+    State::with_store(&state, |mut store| {
+        let size = memory.data_size(&store) as u64;
+        if length < size || !length.is_multiple_of(PAGE) {
+            return Err(range_error("a memory only grows, by whole pages"));
+        }
+        memory
+            .grow(&mut store, (length - size) / PAGE)
+            .map_err(|error| range_error(&format!("{error:#}")))?;
+        Ok(())
+    })??;
+    state.buffers.borrow_mut().retain_mut(|buffer| {
+        buffer.index != index ||
+            grown(
+                buffer,
+                usize::try_from(length).expect("the memory has that size"),
+            )
+    });
+    Ok(())
+}
+
+/// `memory.grow`: the size in pages before. A buffer of a fixed length is detached, also for 0
+/// pages; a resizable one gets the new length.
 ///
 /// # Errors
 /// A `RangeError` if the memory cannot have that size.
@@ -437,17 +574,15 @@ pub fn memory_buffer(cx: &mut JSContext, handle: *mut JSObject) -> Result<*mut J
 pub fn memory_grow(cx: &mut JSContext, handle: *mut JSObject, delta: u32) -> Result<u32, ()> {
     let grown = (|| {
         let (state, index, memory, _) = memory_of(handle)?;
-        let before = State::with_store(&state, |mut store| {
-            memory.grow(&mut store, u64::from(delta))
-        })?
-        .map_err(|error| range_error(&format!("{error:#}")))?;
-        state.buffers.borrow_mut().retain(|buffer| {
-            if buffer.index != index {
-                return true;
-            }
-            discard(buffer);
-            false
-        });
+        let (before, length) = State::with_store(&state, |mut store| {
+            let before = memory.grow(&mut store, u64::from(delta));
+            (before, memory.data_size(&store))
+        })?;
+        let before = before.map_err(|error| range_error(&format!("{error:#}")))?;
+        state
+            .buffers
+            .borrow_mut()
+            .retain_mut(|buffer| buffer.index != index || grown(buffer, length));
         Ok::<_, JsError>(u32::try_from(before).expect("at most 65536 pages"))
     })();
     pend(cx, grown)
@@ -747,7 +882,15 @@ pub(super) fn matches<T: 'static>(
         },
         (Item::Global(global), ExternType::Global(wanted)) => {
             let has = global.ty(&store);
-            has.mutability() == wanted.mutability() && ValType::eq(has.content(), wanted.content())
+            // A constant may be of a narrower type than the import asks for.
+            has.mutability() == wanted.mutability() &&
+                has.content().matches(wanted.content()) &&
+                (has.mutability() == Mutability::Const ||
+                    wanted.content().matches(has.content()))
+        },
+        (Item::Tag(tag), ExternType::Tag(wanted)) => {
+            let has = tag.ty(&store);
+            super::same_signature(has.ty(), wanted.ty())
         },
         _ => false,
     }
@@ -759,6 +902,7 @@ impl From<Item> for Extern {
             Item::Memory(memory) => memory.into(),
             Item::Table(table) => table.into(),
             Item::Global(global) => global.into(),
+            Item::Tag(tag) => tag.into(),
         }
     }
 }

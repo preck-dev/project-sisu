@@ -251,8 +251,6 @@ def glue_not_written(descriptor: Descriptor) -> list[tuple[str, str]]:
         *CROSS_ORIGIN_PROPERTIES,
     ):
         pieces.append(("members that other origins reach", "6e"))
-    if descriptor.proxy and descriptor.isMaybeCrossOriginObject() and descriptor.name != "Location":
-        pieces.append(("proxy handler", "6e"))
     return pieces
 
 
@@ -606,7 +604,7 @@ def unforgeable_issue(descriptor: Descriptor) -> int | None:
     (or, for a proxy, issue 20) does: an interface of ordinary objects, which `js::dom`'s `wrap` copies the holder's
     properties to, and an interface of proxies (`Document`), whose target is such an ordinary object and holds
     them, which is where script's own properties go as well. The other places that the members would go are not
-    those issues': what other origins can reach (`DissimilarOriginWindow`: milestone 6e; `Location` has a holder
+    those issues': what other origins can reach (`DissimilarOriginWindow`; `Location` has a holder
     since issue 3 of milestone 5), which has no
     holder at all, as `CGPrototypeJSClass` says. The global object of a `Window` is the exception (issue 18 of
     milestone 4): its own `Wrap` defines the members on it with `define_global_properties` and copies nothing from
@@ -1776,8 +1774,8 @@ def has_interface_objects(descriptor: Descriptor) -> bool:
 
 def has_proxy_glue(descriptor: Descriptor) -> bool:
     """Whether the Boa back end writes the traps of an interface: it is a proxy (it declares an indexed or a named
-    getter, setter or deleter, or inherits them) and what its traps need is not other origins' (`Location`, which
-    waits for milestone 6e)."""
+    getter, setter or deleter, or inherits them) and what its traps need is not other origins' (`Location`, whose
+    traps are `js::dom`'s own)."""
     return bool(descriptor.proxy) and not descriptor.isMaybeCrossOriginObject()
 
 
@@ -2619,7 +2617,7 @@ class CGBoaWrapGlobal(CGThing):
     (`define_all_exposed_interfaces`: the eager definition that replaces the resolve hook, D7), the global's
     prototype is its interface's prototype object, and the global's own properties are defined on it: the members
     of the interface, its constants and its `[LegacyUnforgeable]` members, which are not on the prototype object of
-    a global and not in a holder. `origin` is not kept (Boa has no principals; the checks that read them are 6e's)."""
+    a global and not in a holder. `origin` is not kept (Boa has no principals)."""
 
     def __init__(self, descriptor: Descriptor) -> None:
         CGThing.__init__(self)

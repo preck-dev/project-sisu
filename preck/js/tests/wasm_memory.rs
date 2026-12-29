@@ -72,6 +72,20 @@ fn buffer(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsVa
     })
 }
 
+fn resizable(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    native(context, |cx| {
+        let handle = handle(cx, args, 0);
+        wasm::memory_resizable_buffer(cx, handle).map(object)
+    })
+}
+
+fn fixed(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    native(context, |cx| {
+        let handle = handle(cx, args, 0);
+        wasm::memory_fixed_buffer(cx, handle).map(object)
+    })
+}
+
 fn grow(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let delta = size(args, 1, context)?.unwrap_or(0);
     native(context, |cx| {
@@ -151,9 +165,11 @@ fn set_value(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<J
 type Native = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
 
 fn set_up_objects(context: &mut Context) {
-    let functions: [(_, Native); 9] = [
+    let functions: [(_, Native); 11] = [
         (js_string!("Memory"), memory),
         (js_string!("buffer"), buffer),
+        (js_string!("resizable"), resizable),
+        (js_string!("fixed"), fixed),
         (js_string!("grow"), grow),
         (js_string!("Table"), table),
         (js_string!("get"), get),
@@ -270,6 +286,23 @@ fn global_module(mutable: u8) -> Vec<u8> {
     ])
 }
 
+/// Exports `g`, a global of type `(ref func)`.
+fn reference_exporter(mutable: u8) -> Vec<u8> {
+    module(&[
+        (1, &[&[0x60, 0, 0]]),
+        (3, &[&[0]]),
+        (6, &[&[0x64, 0x70, mutable, 0xd2, 0, 0x0b]]),
+        (7, &[b"\x01g\x03\x00"]),
+        (10, &[&[2, 0, 0x0b]]),
+    ])
+}
+
+/// Imports `env.g`, a global of the type that `ty` encodes.
+fn reference_importer(ty: &[u8], mutable: u8) -> Vec<u8> {
+    let import = [b"\x03env\x01g\x03".as_slice(), ty, &[mutable]].concat();
+    module(&[(2, &[&import])])
+}
+
 fn with_memory_module() -> Context {
     let mut context = with_objects();
     declare_bytes(&mut context, "MEMORY", &memory_module());
@@ -328,6 +361,89 @@ fn a_memory_grows_from_script() {
               three.byteLength, buffer(m) === three].join()"
         ),
         "1,0,0,1,196608,RangeError,196608,true"
+    );
+}
+
+#[test]
+fn a_resizable_buffer_follows_the_memory() {
+    let mut context = with_memory_module();
+    eval(&mut context, "var fixed0 = buffer(m); var seen");
+    assert_eq!(
+        eval(
+            &mut context,
+            "var b = resizable(m); var bytes = new Uint8Array(b);
+             [b.resizable, b.maxByteLength, b.byteLength, fixed0.byteLength, b === buffer(m),
+              b === resizable(m)].join()"
+        ),
+        "true,262144,65536,0,true,true"
+    );
+    // Wasm grows the memory: before the imported function runs, the same buffer is longer.
+    assert_eq!(
+        eval(
+            &mut context,
+            "var a = use(() => { seen = [b.byteLength, bytes.length]; });
+             a.store(0, 5); a.grow(); a.store(65536, 6);
+             [seen, b.byteLength, bytes[0], bytes[65536], buffer(m) === b].join()"
+        ),
+        "131072,131072,131072,5,6,true"
+    );
+    // And when a call ends in a trap.
+    assert_eq!(
+        eval(
+            &mut context,
+            "[thrown(() => a.growTrap()), b.byteLength].join()"
+        ),
+        "RuntimeError,196608"
+    );
+}
+
+#[test]
+fn a_resizable_buffer_grows_the_memory_by_whole_pages() {
+    let mut context = with_objects();
+    assert_eq!(
+        eval(
+            &mut context,
+            "var m = Memory(0, 4); var b = resizable(m); var bytes = new Uint8Array(b);
+             b.resize(131072); bytes[131071] = 3;
+             var errors = [thrown(() => b.resize(131073)), thrown(() => b.resize(65536)),
+                           thrown(() => b.resize(327680)), thrown(() => b.transfer())];
+             b.resize(131072);
+             var before = grow(m, 1);
+             [errors, before, b.byteLength, bytes.length, bytes[131071], buffer(m) === b].join()"
+        ),
+        "RangeError,RangeError,RangeError,TypeError,2,196608,196608,3,true"
+    );
+}
+
+#[test]
+fn a_resizable_buffer_and_a_fixed_one_replace_each_other() {
+    let mut context = with_objects();
+    assert_eq!(
+        eval(
+            &mut context,
+            "var m = Memory(1, 2); var one = buffer(m); new Uint8Array(one)[0] = 8;
+             var same = fixed(m) === one; var two = resizable(m); var three = fixed(m);
+             [same, one.byteLength, two.byteLength, three.resizable, new Uint8Array(three)[0],
+              buffer(m) === three].join()"
+        ),
+        "true,0,0,false,8,true"
+    );
+    // With no maximum there is no resizable buffer, and the fixed one stays.
+    assert_eq!(
+        eval(
+            &mut context,
+            "var n = Memory(1); var held = buffer(n);
+             [thrown(() => resizable(n)), held.byteLength, buffer(n) === held].join()"
+        ),
+        "TypeError,65536,true"
+    );
+    // A memory of no pages at most.
+    assert_eq!(
+        eval(
+            &mut context,
+            "var z = resizable(Memory(0, 0)); [z.resizable, z.byteLength, z.maxByteLength].join()"
+        ),
+        "true,0,0"
     );
 }
 
@@ -526,6 +642,34 @@ fn a_table_is_set_and_read() {
 }
 
 // --- Globals -----------------------------------------------------------------------------------
+
+#[test]
+fn a_constant_global_of_a_narrower_type_links() {
+    let mut context = with_objects();
+    for (name, mutable) in [("CONST", 0), ("MUTABLE", 1)] {
+        declare_bytes(&mut context, name, &reference_exporter(mutable));
+        declare_bytes(
+            &mut context,
+            &format!("{name}_WIDE"),
+            &reference_importer(&[0x70], mutable),
+        );
+        declare_bytes(
+            &mut context,
+            &format!("{name}_SAME"),
+            &reference_importer(&[0x64, 0x70], mutable),
+        );
+    }
+    assert_eq!(
+        eval(
+            &mut context,
+            "var c = instantiate(CONST), m = instantiate(MUTABLE);
+             var link = (bytes, from) => thrown(() => instantiate(bytes, { env: { g: from.g } }));
+             [link(CONST_WIDE, c), link(CONST_SAME, c), link(MUTABLE_WIDE, m),
+              link(MUTABLE_SAME, m)].join()"
+        ),
+        "nothing,nothing,LinkError,nothing"
+    );
+}
 
 #[test]
 fn a_global_of_the_page_and_of_an_instance() {

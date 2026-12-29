@@ -27,7 +27,8 @@ use js::rust::HandleObject;
 use keyboard_types::Modifiers;
 use layout_api::{
     AccessibilityDamage, AxesOverflow, BoxAreaType, CSSPixelRectVec, GenericLayoutData,
-    NodeRenderingType, PhysicalSides, QueryMsg, TrustedNodeAddress, with_layout_state,
+    NodeRenderingType, PhysicalSides, QueryMsg, RelativeSelectorMutation, TrustedNodeAddress,
+    with_layout_state,
 };
 use libc::{self, uintptr_t};
 use script_bindings::cell::{DomRefCell, Ref, RefMut};
@@ -44,6 +45,7 @@ use script_bindings::reflector::{
 };
 use script_bindings::trace::{RootedTraceableBox, TraceableSmallVec};
 use script_traits::{DocumentActivity, MouseButtons};
+use selectors::matching::ElementSelectorFlags;
 use servo_base::id::PipelineId;
 use smallvec::SmallVec;
 use style::Atom;
@@ -415,6 +417,75 @@ impl Node {
                 MoveOrInsert::Insert => vtable_for(&node).bind_to_tree(cx, &context),
             }
         }
+
+        if parent_is_connected {
+            new_child
+                .invalidate_relative_selectors(cx.no_gc(), RelativeSelectorMutation::Insertion);
+        }
+    }
+
+    #[expect(unsafe_code)]
+    pub(crate) fn invalidate_relative_selectors(
+        &self,
+        no_gc: &NoGC,
+        mutation: RelativeSelectorMutation,
+    ) {
+        let Some(element) = self.downcast::<Element>() else {
+            return;
+        };
+        if !self.is_connected() || !self.may_affect_relative_selectors(element, mutation) {
+            return;
+        }
+        let document = self.owner_doc_unrooted(no_gc);
+        if !document.has_browsing_context() {
+            return;
+        }
+        let invalidated = document
+            .window()
+            .layout()
+            .invalidate_relative_selectors(self.to_trusted_node_address(), mutation);
+        for address in invalidated {
+            let node = unsafe { Node::from_untrusted_node_address(address) };
+            node.set_flag(NodeFlags::HAS_DIRTY_DESCENDANTS, false);
+            if let Some(element) = node.downcast::<Element>() {
+                document.note_dirty_element(no_gc, element);
+            }
+        }
+    }
+
+    /// Matching `:has()` leaves a mark on every element that it visits. Without one near the
+    /// change no answer can differ, and layout need not be asked: a page without `:has()`
+    /// pays only for reading the marks.
+    fn may_affect_relative_selectors(
+        &self,
+        element: &Element,
+        mutation: RelativeSelectorMutation,
+    ) -> bool {
+        let marked = |element: &Element, marks: ElementSelectorFlags| {
+            element.get_selector_flags().intersects(marks)
+        };
+        let either = ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING;
+        let parent = self
+            .parent_node
+            .get()
+            .and_then(DomRoot::downcast::<Element>);
+        match mutation {
+            RelativeSelectorMutation::Insertion => {
+                parent.is_some_and(|parent| {
+                    marked(
+                        &parent,
+                        ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR,
+                    )
+                }) || self
+                    .preceding_siblings()
+                    .find_map(DomRoot::downcast::<Element>)
+                    .is_some_and(|sibling| marked(&sibling, either))
+            },
+            RelativeSelectorMutation::Removal => marked(element, either),
+            RelativeSelectorMutation::TreeStructuralChange(_) => {
+                marked(element, either) || parent.is_some_and(|parent| marked(&parent, either))
+            },
+        }
     }
 
     /// Clean up flags and runs steps 11-14 of remove a node.
@@ -564,6 +635,7 @@ impl Node {
     /// Fails unless `child` is a child of this node.
     fn remove_child(&self, cx: &mut JSContext, child: &Node) {
         assert!(child.parent_node.get().as_deref() == Some(self));
+        child.invalidate_relative_selectors(cx.no_gc(), RelativeSelectorMutation::Removal);
 
         if let Some(element) = self.downcast::<Element>() {
             element.note_dirty_descendants(cx.no_gc());
@@ -605,6 +677,7 @@ impl Node {
 
     fn move_child(&self, cx: &mut JSContext, child: &Node) {
         assert!(child.parent_node.get().as_deref() == Some(self));
+        child.invalidate_relative_selectors(cx.no_gc(), RelativeSelectorMutation::Removal);
         self.dirty(cx.no_gc(), NodeDamage::ContentOrHeritage);
         if let Some(element) = self.downcast::<Element>() {
             element.note_dirty_descendants(cx.no_gc());
@@ -3170,7 +3243,7 @@ impl Node {
                     let Some(custom_element_registry) = shadow_root.custom_element_registry() &&
                     custom_element_registry.is_scoped()
                 {
-                    custom_element_registry.add_scoped_document(shadow_root.owner_doc());
+                    custom_element_registry.add_scoped_document(&shadow_root.owner_document());
                 }
 
                 // Step 11.1 For each shadow-including inclusive descendant inclusiveDescendant of node,

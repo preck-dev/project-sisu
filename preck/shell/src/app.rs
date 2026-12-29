@@ -54,7 +54,7 @@ use crate::bookmarks::store::Store as BookmarkStore;
 use crate::bridge::{self, FromPlatform};
 use crate::broken::line;
 use crate::broken::report::{self as report_rules, Problem, Tick};
-use crate::check::{Action, Observed, PAGE_ONE, PAGE_TWO, Script};
+use crate::check::{Action, BOA, Observed, PAGE_TWO, Script, compiles_wasm, page_one};
 use crate::cli::Options;
 use crate::commands::{Command, Key, Shortcut};
 use crate::download_manager::Manager as Downloads;
@@ -125,6 +125,7 @@ mod kept_tests;
 mod location;
 mod menu;
 mod motion;
+mod moved;
 mod notices;
 mod open_tabs;
 mod page_area;
@@ -628,6 +629,9 @@ enum Message {
     /// The left button was let go, wherever the pointer is (or over the row of tabs, which says
     /// so in the order of the press): a drag of a tab ends.
     PointerReleased,
+    /// Where the pointer is in the window, listened for while the button is held that was
+    /// pressed on the row of tabs.
+    PointerAt(Point),
     /// The row of tabs scrolled, this far.
     TabsScrolled(f32),
     /// The button on the tab with this number was pressed.
@@ -709,6 +713,8 @@ struct App {
     kind: WindowKind,
     /// The question before closing, while it is open, and which answer has the keyboard.
     close_question: Option<crate::close_question::Stop>,
+    /// The window has asked to be closed, and has not yet been told that it was.
+    closing: bool,
     options: Options,
     engine: Option<Engine>,
     /// Why there is no engine, if there is none.
@@ -915,6 +921,11 @@ struct App {
     shown: bool,
     /// Set by the command "New window" until the window has been opened (`app/windows.rs`).
     wants_window: Option<WindowKind>,
+    /// What the tab's menu or a drag asked for, until `app/windows.rs` has done it.
+    tab_move: Option<moved::Request>,
+    /// The windows that a tab of this one may move to: the number of each and the name of its
+    /// shown tab, for the tab's menu.
+    other_windows: Vec<(u64, String)>,
     /// The settings that this window last did what they say with (`app/settings_page.rs`).
     applied: crate::settings::profile::Profile,
 }
@@ -1233,7 +1244,11 @@ impl App {
             },
             Message::Chrome(message) => self.chrome_message(message),
             Message::PointerReleased => {
-                self.hand.release();
+                self.let_go_outside();
+                Task::none()
+            },
+            Message::PointerAt(at) => {
+                self.pointer_at(at);
                 Task::none()
             },
             Message::TabsScrolled(offset) => {
@@ -1705,7 +1720,7 @@ impl Drop for App {
 
 /// Writes the two test pages to a new temporary directory. Returns the directory (it is deleted
 /// when dropped) and the address of each page.
-fn write_test_pages() -> std::io::Result<(TempDir, Url, Url)> {
+fn write_test_pages(wasm: bool) -> std::io::Result<(TempDir, Url, Url)> {
     let directory = tempfile::Builder::new()
         .prefix("preck-shell-check")
         .tempdir()?;
@@ -1715,7 +1730,7 @@ fn write_test_pages() -> std::io::Result<(TempDir, Url, Url)> {
         Url::from_file_path(&path)
             .map_err(|()| std::io::Error::other("no file address for the path"))
     };
-    let one = write("one.html", PAGE_ONE)?;
+    let one = write("one.html", &page_one(wasm))?;
     let two = write("two.html", PAGE_TWO)?;
     Ok((directory, one, two))
 }

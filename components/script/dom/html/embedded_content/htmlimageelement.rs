@@ -305,12 +305,12 @@ impl HTMLImageElement {
             ImageCacheResult::Available(ImageOrMetadataAvailable::ImageAvailable {
                 image,
                 url,
-            }) => self.process_image_response(cx, ImageResponse::Loaded(image, url)),
+            }) => self.queue_image_response(ImageResponse::Loaded(image, url)),
             ImageCacheResult::Available(ImageOrMetadataAvailable::MetadataAvailable(
                 metadata,
                 id,
             )) => {
-                self.process_image_response(cx, ImageResponse::MetadataLoaded(metadata));
+                self.queue_image_response(ImageResponse::MetadataLoaded(metadata));
                 self.register_image_cache_callback(id, ChangeType::Element);
             },
             ImageCacheResult::Pending(id) => {
@@ -321,9 +321,30 @@ impl HTMLImageElement {
                 self.register_image_cache_callback(id, ChangeType::Element);
             },
             ImageCacheResult::FailedToLoadOrDecode => {
-                self.process_image_response(cx, ImageResponse::FailedToLoadOrDecode)
+                self.queue_image_response(ImageResponse::FailedToLoadOrDecode)
             },
         };
+    }
+
+    /// Handles an answer that the image cache had at once. The specification queues a task for every
+    /// response, also for one that is already there. Handling it at once would fire `load` or
+    /// `error` from inside the microtask that asked for the image: a listener that sets the source
+    /// again then adds the next microtask to the checkpoint that is running, which never ends.
+    fn queue_image_response(&self, response: ImageResponse) {
+        let trusted_node = Trusted::new(self);
+        let generation = self.generation_id();
+
+        self.owner_global()
+            .task_manager()
+            .networking_task_source()
+            .queue(task!(process_available_image_response: move |cx| {
+                let element = trusted_node.root();
+
+                // Ignore the response for a request that has been discarded since.
+                if generation == element.generation_id() {
+                    element.process_image_response(cx, response);
+                }
+            }));
     }
 
     fn register_image_cache_callback(&self, id: PendingImageId, change_type: ChangeType) {

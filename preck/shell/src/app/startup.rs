@@ -174,6 +174,15 @@ impl App {
         (app, Task::none())
     }
 
+    /// The window that a tab moves to from this one, with one new tab, which the caller closes
+    /// once the moved one is there (rule WN5).
+    pub(super) fn for_moved_tab(&self) -> App {
+        self.window_beside(
+            Url::parse("about:blank").expect("a fixed address"),
+            self.kind,
+        )
+    }
+
     /// One more window of this window's size, over the same profile and the same Servo, whose
     /// first page loads `url`. The caller says what its one tab is.
     fn window_beside(&self, url: Url, kind: WindowKind) -> App {
@@ -266,10 +275,13 @@ impl App {
         let mut app = App {
             kind,
             close_question: None,
+            closing: false,
             number,
             focused: true,
             shown: false,
             wants_window: None,
+            tab_move: None,
+            other_windows: Vec::new(),
             applied,
             bookmarks,
             bookmarks_items: Vec::new(),
@@ -452,12 +464,18 @@ impl App {
             EXIT_CODE.store(1, Ordering::Relaxed);
         }
         if self.options.check {
-            match write_test_pages() {
+            let wasm = compiles_wasm(
+                BOA,
+                option_env!("PRECK_RELEASE_TAG").is_some(),
+                self.options.sandbox,
+            );
+            match write_test_pages(wasm) {
                 Ok((directory, one, two)) => {
                     self.script = Some(Script::check(
                         one.to_string(),
                         two.to_string(),
                         self.options.screenshot.clone(),
+                        wasm,
                     ));
                     self._pages = Some(directory);
                     let tab = self.tabs.active_mut();

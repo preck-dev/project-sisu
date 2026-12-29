@@ -18,11 +18,11 @@ crate-type = ["rlib"]
 [features]
 # Note: Servoshell does not use the default features of servo, so you also
 # need to add feature-groups that should be default to ports/servoshell/Cargo.toml
-default = ["aws-lc-rs", "bundled", "clipboard", "default_tooling", "js_jit", "multiprocess", "spidermonkey"]
+default = ["aws-lc-rs", "bundled", "clipboard", "default_tooling", "multiprocess", "boa"]
 
 ## The engine, handed on to `layout` and `script` (docs/design/boa-swap/milestone-4.md, D1): exactly one of the
-#  two. The build on Boa is `--no-default-features` with `boa` and without `js_jit`; `./mach build --features
-#  boa` writes it so. With both on, the engine is SpiderMonkey's only.
+#  two, and `boa` is the default. The build on SpiderMonkey is `--no-default-features` with `spidermonkey` and
+#  `js_jit`; `./mach build --features spidermonkey` writes it so. With both on, the engine is SpiderMonkey's only.
 spidermonkey = ["layout/spidermonkey", "script/spidermonkey"]
 boa = ["layout/boa", "script/boa"]
 
@@ -97,7 +97,13 @@ js_jit = ["spidermonkey", "script/js_jit", "preck-process?/engine-makes-machine-
 media-gstreamer = ["dep:servo-media-gstreamer", "dep:gstreamer"]
 
 # Allows multiprocess and ipc mode. If enabled this still needs the correct preference flags to use multi process mode.
-multiprocess = ["dep:preck-process", "dep:preck-media", "servo-base/multiprocess", "servo-constellation/multiprocess"]
+multiprocess = [
+    "dep:preck-process",
+    "dep:preck-media",
+    "dep:preck-wasm-requests",
+    "servo-base/multiprocess",
+    "servo-constellation/multiprocess",
+]
 
 native-bluetooth = ["servo-bluetooth/native-bluetooth"]
 no-wgl = ["dep:mozangle", "mozangle/egl", "mozangle/build_dlls", "surfman/sm-angle-default", "paint_api/no-wgl"]
@@ -177,6 +183,7 @@ parking_lot = { workspace = true }
 pixels = { workspace = true }
 preck-media = { workspace = true, optional = true }
 preck-process = { workspace = true, optional = true }
+preck-wasm-requests = { workspace = true, features = ["service"], optional = true }
 profile = { workspace = true }
 profile_traits = { workspace = true }
 rustc-hash = { workspace = true }

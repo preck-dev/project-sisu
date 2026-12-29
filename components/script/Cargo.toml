@@ -16,10 +16,10 @@ path = "lib.rs"
 
 [features]
 # The engine, handed on to `preck-js`, `script_bindings`, `malloc_size_of` and the scripting crates below this one:
-# exactly one of the two (docs/design/boa-swap/milestone-4.md, D1). `spidermonkey` is the default, and
-# `cargo check -p servo-script --no-default-features --features boa,...` is the build on Boa. With both on,
-# `preck-js` offers SpiderMonkey only.
-default = ["spidermonkey"]
+# exactly one of the two (docs/design/boa-swap/milestone-4.md, D1). `boa` is the default, and
+# `cargo check -p servo-script --no-default-features --features spidermonkey,...` is the build on
+# SpiderMonkey. With both on, `preck-js` offers SpiderMonkey only.
+default = ["boa"]
 spidermonkey = [
     "preck-js/spidermonkey",
     "script_bindings/spidermonkey",

@@ -21,13 +21,15 @@ out=$(realpath -m "${1:?usage: run.sh OUT_DIR [options of visit.py]}")
 shift
 mkdir -p "${out}/bin"
 
-./mach build --release --locked
+./mach build --release --locked --features spidermonkey
 cp target/release/servoshell "${out}/bin/servoshell-sm"
 # After servoshell: `mach build` ends with an error while there is no servoshell to be found.
 ./mach build --release --locked -p preck-headless
 cp target/release/preck-headless "${out}/bin/preck-headless"
 ./mach build --release --locked --features boa
 cp target/release/servoshell "${out}/bin/servoshell-boa"
+# Boa's build compiles WebAssembly in a program of its own, which it looks for beside itself.
+cp target/release/preck-wasm-compiler "${out}/bin/preck-wasm-compiler"
 
 export PRECK_HEADLESS="${out}/bin/preck-headless"
 export SERVOSHELL_SM="${out}/bin/servoshell-sm"

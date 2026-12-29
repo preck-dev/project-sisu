@@ -102,7 +102,9 @@ where
     }
 }
 
-impl<T: TypedArrayElement + 'static> Finalize for TypedArray<T, Box<Heap<*mut JSObject>>> {}
+impl<T: TypedArrayElement + 'static> Finalize for TypedArray<T, Box<Heap<*mut JSObject>>> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: the one thing that it holds is the `Heap`, which reports its counted handle. A typed array outside
 // Boa's collector is traced by nothing, and the handle is a root there; in an object of the collector it is
@@ -119,7 +121,7 @@ unsafe impl<T: TypedArrayElement + 'static> Trace for TypedArray<T, Box<Heap<*mu
     }
 
     fn run_finalizer(&self) {
-        Finalize::finalize(self);
+        boa_gc::finalize_one(self);
         Trace::run_finalizer(&*self.object);
     }
 }

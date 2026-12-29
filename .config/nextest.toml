@@ -64,6 +64,11 @@ slow-timeout = { period = "40s", terminate-after = 4 }
 filter = 'package(servo) & binary(=multiprocess) & test(=test_no_service_worker_is_started_while_they_are_off)'
 slow-timeout = { period = "20s", terminate-after = 4 }
 
+# Waits for a service worker, which nothing on the page tells of (issue #2018).
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=multiprocess) & test(=test_the_lines_about_workers_name_no_address)'
+slow-timeout = { period = "20s", terminate-after = 4 }
+
 # Each quits a browser that a page holds up, and waits out the time that a quit allows (issue #1140).
 [[profile.default.overrides]]
 filter = 'test(does_not_hold_the_browser_open)'
@@ -90,6 +95,12 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 filter = 'test(test_a_port_that_another_site_keeps_on_its_way) | test(test_a_port_that_another_site_takes_and_later)'
 slow-timeout = { period = "20s", terminate-after = 4 }
 
+# It reads a few million texels in script, which Boa, an interpreter, takes much longer for than
+# SpiderMonkey (issue #2209).
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=webgl_copy)'
+slow-timeout = { period = "30s", terminate-after = 4 }
+
 # It waits for the cancel of late `keepalive` requests, 30 seconds (issue #1061).
 [[profile.default.overrides]]
 filter = 'test(late_keepalive_fetches_are_cancelled)'
@@ -104,6 +115,12 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 # Windows.
 [[profile.default.overrides]]
 filter = 'test(test_a_panic_with_an_unfinished_object)'
+slow-timeout = { period = "20s", terminate-after = 4 }
+
+# Makes a page again in a new content process after a crash: over 15 seconds on a busy Linux runner,
+# and once over the 20 of the default.
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=private_pages) & test(=test_crashed_page_from_history)'
 slow-timeout = { period = "20s", terminate-after = 4 }
 
 [profile.ci.junit]
@@ -125,7 +142,7 @@ slow-timeout = { period = "20s", terminate-after = 12 }
 # (issue #1808): a new one, or a new test in one of them, is added in both places.
 [[profile.ci.overrides]]
 platform = 'cfg(windows)'
-filter = '(package(servo) & binary(=multiprocess) & (test(=test_a_content_process_of_a_removed_frame_is_ended_and_no_tab_crashes) | test(=test_a_page_that_is_refused_all_the_time_does_not_end_its_process) | test(=test_a_content_process_that_breaks_the_rules_is_ended_and_its_tab_loads_again) | test(/_is_loaded_again$/) | test(=test_back_before_the_left_page_is_discarded_in_several_processes) | test(=test_address_while_the_page_is_loaded_again_in_several_processes) | test(=test_address_before_the_left_page_is_discarded_in_several_processes) | test(=test_a_window_that_closes_does_not_load_its_page_again_in_several_processes) | test(=test_a_process_cannot_state_fewer_sandboxing_flags) | test(=test_no_service_worker_is_started_while_they_are_off))) | test(test_indexeddb_many_requests_at_once) | test(test_a_port_that_another_site_keeps_on_its_way) | test(test_a_port_that_another_site_takes_and_later) | test(test_a_panic_with_an_unfinished_object)'
+filter = '(package(servo) & binary(=multiprocess) & (test(=test_a_content_process_of_a_removed_frame_is_ended_and_no_tab_crashes) | test(=test_a_page_that_is_refused_all_the_time_does_not_end_its_process) | test(=test_a_content_process_that_breaks_the_rules_is_ended_and_its_tab_loads_again) | test(/_is_loaded_again$/) | test(=test_back_before_the_left_page_is_discarded_in_several_processes) | test(=test_address_while_the_page_is_loaded_again_in_several_processes) | test(=test_address_before_the_left_page_is_discarded_in_several_processes) | test(=test_a_window_that_closes_does_not_load_its_page_again_in_several_processes) | test(=test_a_process_cannot_state_fewer_sandboxing_flags) | test(=test_no_service_worker_is_started_while_they_are_off))) | test(test_indexeddb_many_requests_at_once) | test(test_a_port_that_another_site_keeps_on_its_way) | test(test_a_port_that_another_site_takes_and_later) | test(test_a_panic_with_an_unfinished_object) | (package(servo) & binary(=private_pages) & test(=test_crashed_page_from_history))'
 slow-timeout = { period = "20s", terminate-after = 4 }
 
 [[profile.ci.overrides]]
@@ -135,7 +152,7 @@ slow-timeout = { period = "40s", terminate-after = 4 }
 
 [[profile.ci.overrides]]
 platform = 'cfg(windows)'
-filter = 'package(servo) & binary(=multiprocess) & (test(test_link_upgrade) | test(/^test_removed_history_states_are_deleted_/))'
+filter = '(package(servo) & binary(=multiprocess) & (test(test_link_upgrade) | test(/^test_removed_history_states_are_deleted_/))) | (package(servo) & binary(=webgl_copy))'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
 [[profile.ci.overrides]]

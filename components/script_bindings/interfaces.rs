@@ -9,7 +9,7 @@ use std::thread::LocalKey;
 use js::context::JSContext;
 use js::conversions::{FromJSValConvertible, ToJSValConvertible};
 use js::gc::Traceable;
-// not yet ported: 6e
+// SpiderMonkey's: Boa has no engine callback for principals (see `principals.rs`).
 #[cfg(feature = "spidermonkey")]
 use js::glue::JSPrincipalsCallbacks;
 // SpiderMonkey's: the arguments of a call. Boa's `call_html_constructor` takes `new.target` and a handle for the result.
@@ -83,7 +83,6 @@ pub trait DomHelpers<D: DomTypes> {
 
     fn settings_stack() -> &'static LocalKey<RefCell<Vec<StackEntry<D>>>>;
 
-    // not yet ported: 6e
     #[cfg(feature = "spidermonkey")]
     fn principals_callbacks() -> &'static JSPrincipalsCallbacks;
 

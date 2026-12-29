@@ -21,7 +21,7 @@
 | How does a call cross with `Send + Sync`? | A host function holds only a number and types. What it needs of script is in a thread-local stack of entered calls. There is no `unsafe impl Send` |
 | What does a trap become? | `WebAssembly.RuntimeError`; a full stack, `RangeError` |
 | What does an interrupt become? | The same end as a script's: Boa's interrupt error, which no `catch` sees |
-| Is it on? | No: the preference `dom_webassembly_boa_enabled` is off until `Memory`, `Table` and `Global` are there (section 7) |
+| Is it on? | Yes, since issue 1953: the preference `dom_webassembly_boa_enabled` is on by default. A release of the window has it only with content processes and the lockdown (`--sandbox`) (issue 2131, [download.md](download.md)). What is accepted with that is at the end of section 7 |
 
 ## 1. What is built in which part
 
@@ -31,11 +31,9 @@
 | 8-3 | `Memory`, `Table`, `Global`, `externref` |
 | 8-4, 8-5 | `Tag`, `Exception`; the streaming forms, `Module` in a message |
 
-Until 8-4, an instance's `exports` does not have its tags.
-
 ## 2. The interfaces
 
-**Off by default:** the namespace and both interfaces are behind the preference `dom_webassembly_boa_enabled`, until `Memory`, `Table` and `Global` are there (section 7). `js_wasm_enabled` stays SpiderMonkey's alone.
+**On by default:** the namespace and its interfaces are behind the preference `dom_webassembly_boa_enabled`, which is on since issue 1953. `js_wasm_enabled` stays SpiderMonkey's alone.
 
 They are written as WebIDL and go through the generator, in a file that begins `skip-unless ENGINE_BOA`. `run.py` sets `ENGINE_BOA` from its `--engine`, not from the Cargo features: with both features on, SpiderMonkey wins, and its build must not get a second `WebAssembly`. SpiderMonkey's generated code does not change.
 
@@ -45,9 +43,9 @@ The WebIDL parser does not know `[LegacyNamespace]`, and `Module` and `Instance`
 
 - **One `Engine` for the process,** with the target `pulley64`. Cranelift runs, and writes bytecode only. `signals_based_traps` is off: Pulley checks its bounds itself, and Wasmtime then installs no signal handler in a process that has its own. There is no `WebAssembly` where pointers are 32 bits: Boa's DOM is not built there.
 - **The engine names every feature, on or off,** and leaves none to Wasmtime's defaults: they turn on more than the switches suggest and change between versions.
-  - On: mutable globals that are imported or exported, sign extension, saturating conversion from floating point, multi-value, bulk memory, reference types, `externref` (which Wasmtime calls the GC types, and takes only with its `gc` feature), typed function references (`call_ref`, `(ref $t)`), multiple memories, tail calls, extended constant expressions, SIMD and relaxed SIMD (`v128` cannot cross into script).
-  - Off: the garbage collection proposal (struct, array and `i31` types), exceptions (the legacy ones too), threads and shared memory, `memory64`, custom page sizes, and the proposals beyond them (stack switching, wide arithmetic, memory control, custom descriptors, compact imports, shared-everything threads, the component model). Branch hints are not read.
-  - **What `gc` adds.** The features `gc` and `gc-drc` of Wasmtime: no new crate, and 242 KB (2.1 %) on a release program that holds Wasmtime 48.0.12 alone and little of its own (11,528,568 to 11,770,216 bytes, stripped, Linux x86-64). The collector is deferred reference counting: the objects in its heap are references to values of script, which refer to nothing in that heap, so there are no cycles for it to miss.
+  - On: mutable globals that are imported or exported, sign extension, saturating conversion from floating point, multi-value, bulk memory, reference types, `externref` (which Wasmtime calls the GC types, and takes only with its `gc` feature), typed function references (`call_ref`, `(ref $t)`), multiple memories, exceptions (`try_table`, not the legacy instructions), tail calls, extended constant expressions, SIMD and relaxed SIMD (`v128` cannot cross into script).
+  - Off: the garbage collection proposal (struct, array and `i31` types), the legacy instructions for exceptions, threads and shared memory, `memory64`, custom page sizes, and the proposals beyond them (stack switching, wide arithmetic, memory control, custom descriptors, compact imports, shared-everything threads, the component model). Branch hints are not read.
+  - **What `gc` adds.** The features `gc` and `gc-drc` of Wasmtime: no new crate, and 242 KB (2.1 %) on a release program that holds Wasmtime 48.0.12 alone and little of its own (11,528,568 to 11,770,216 bytes, stripped, Linux x86-64). The collector is deferred reference counting: the objects in its heap are references to values of script, which refer to nothing in that heap, and exceptions (section 6a), which cannot be changed and so refer only to older objects. So there are no cycles for it to miss.
   - Test: `preck/js/tests/wasm_bridge.rs`, `the_features_are_the_ones_written_down`, one small module for each: those for features that are off are refused by `validate` and by `compile`, those for features that are on pass `validate`, and in `validate_agrees_with_compile` also compile. `validate` checks against the same list itself: Wasmtime's `Module::validate` accepts compact imports, which compiling refuses. A feature that an update of Wasmtime adds fails `every_feature_is_on_or_off` until it is put on one of the two lists.
 - **One `Store` for each realm,** made at the first use. The realm's host data holds a counted handle to the realm's state, and the state **owns** the store. Nothing drops a store while something holds its state: not the teardown of its global, not the removal of its frame. It is freed by the collector when the last holder is gone. A buffer of another realm therefore keeps a whole store alive, which is accepted. **A limit:** Wasmtime frees no instance before its store, so a page that instantiates again and again grows until it is left or reaches the limits of section 7. The same holds for a `Memory`, `Table` or `Global` that script makes and drops.
 - **The store holds no JavaScript value.** The functions that are imported, and the function objects of exports, are in the realm's state, which Boa's collector traces; the store knows them by their index.
@@ -103,15 +101,29 @@ Tests, `wasm_bridge.rs`: `an_interrupt_ends_a_loop`, and `an_interrupt_passes_ev
 - **Detaching by growth.** `memory.grow` inside Wasm tells nobody. The state lists the buffers that are attached, with the length each has. When a host function is entered and when a call ends in any way, a buffer whose memory has another size is detached. `Memory.prototype.grow` detaches always, for `grow(0)` too. **A known difference:** `memory.grow 0` inside Wasm does not detach.
 - **Detaching by script is refused.** The buffer's detach key is the handle: `transfer` and a transfer by `postMessage` or `structuredClone` throw a `TypeError`.
 - **A buffer keeps the state, and so the store, alive,** through that same key, which Boa's collector follows.
-- **Not there yet:** `toResizableBuffer`. A resizable `ArrayBuffer` over memory of the host needs a change to Boa. `toFixedLengthBuffer` gives `buffer`.
+- **Resizable.** `toResizableBuffer` gives a resizable buffer over the same bytes (a `TypeError` with no maximum); `toFixedLengthBuffer` goes back. Each detaches the buffer it replaces. A resizable buffer is not detached by growth: it gets the new length at the same crossings. Its `resize` grows the memory, by whole pages and never smaller (a `RangeError`).
 - **Missing and `undefined`.** `set(0)` and `grow(1)` take the type's default, `set(0, undefined)` takes `undefined`: two operations in the WebIDL.
 
 Tests, `preck/js/tests/wasm_memory.rs` unless said:
 
+- `a_constant_global_of_a_narrower_type_links`: an immutable global may be of a narrower type than the import asks for, a mutable one may not.
 - `a_memory_does_not_move_when_it_grows`: the address is the same up to the maximum, and beyond it `grow` gives -1.
 - `a_buffer_of_a_memory_cannot_be_detached_by_script`: each of the ways above.
 - `a_buffer_outlives_the_frame_of_its_memory`, a page test: the parent keeps an iframe's `memory.buffer`, removes the frame, collects, and reads and writes.
 - `a_memory_grows_under_a_sort_of_its_bytes`: the comparator of `sort` of a `Uint8Array` over the memory calls an export that grows it. It ends without a panic.
+
+## 6a. Tags and exceptions
+
+- **A `Tag`** is one of Wasmtime's, in the store of its realm, and counts as a global: it stays until the store goes. Imported and exported, it is the same object.
+- **An `Exception` of script's** holds its tag and its values as JavaScript values. Nothing of it is in the store, so script can keep none of the heap of references alive. It is made there each time it is thrown into Wasm, and read back when it leaves.
+- **What a host function throws** goes into Wasm as an exception: an `Exception` of the realm's with its own tag, anything else with `WebAssembly.JSTag` and the value as an `externref`. The interrupt and Boa's limits are no values: they unwind as before, and no `catch_all` sees them. A trap is no exception either. If the heap of references has no room, the error unwinds without Wasm catching it.
+- **It comes out as it went in:** an entry remembers the last 16 that its host functions threw. **A known difference:** an exception that Wasm keeps beyond that, or beyond the call, and throws again is a new `Exception` object (one of `JSTag` is still the same value). An `Exception` or `Tag` of another realm is a value like any other to Wasm. **A known difference:** an `Exception` with a `v128` or `exnref` value cannot be made again from script's side, so one that passes through script comes back into Wasm under `JSTag`, and its own tag no longer catches it.
+- **A `Tag` of script's has at most 1,000 values,** as a type of a module has.
+- **A `throw` of Wasm's own that the heap of references has no room for** is a `RangeError`, and ends a start function as a trap does: the instance stays and stays counted.
+- **`stack` is `undefined`,** with `traceStack` too.
+- **Compiling:** what a tag of many values and many handlers cost to compile falls on the compiler process and its limits (section 7).
+
+Tests: `preck/js/tests/wasm_exceptions.rs`; the DOM objects in `tests/boa/wasm-compile/run.py`.
 
 ## 7. What a page may make it take
 
@@ -133,63 +145,60 @@ A `ResourceLimiter` on every store counts, and the counts of a process are share
 - **A cycle that runs through a reference** (a value that holds the instance that holds it) is collected only with the realm: risk R7.
 - **The counts of the process are given back.** Wasmtime does not tell a `ResourceLimiter` that a memory or a store was freed. So the limiter is the store's data: when a realm's state is collected, its store drops it, and it takes the realm's bytes and memories off the process's counts. An instantiation that is refused gives back what it took: its instance, memories and tables. Wasmtime counts those three itself and never takes them back, so its own limits on them are out of reach, and the counts are ours. An instantiation that traps, or whose import throws in the start function, keeps them: the store holds the instance. A growth that was allowed and then failed (`memory_grow_failed`) gives its bytes back; Wasmtime calls that also for a growth over the limits of the memory's type, which it never asked about, and then nothing is given back. The counts are atomic: workers have stores on other threads.
 - **When the counts come back.** A realm that nothing uses is freed while its context lives, so its counts can come back then; the rest come back when the context goes, with its thread. The test makes a context each round.
+- **In the browser, the memories of a removed frame are given back** (issue 2120). [`wasm-frames.html`](../../../tests/boa/window-proxy/wasm-frames.html) makes and removes 100 frames one after the other. Each makes 50 memories, one of them of 256 MiB, uses them and an instance, and is removed while another `instantiate` is on its way: all together five times the memories and six times the bytes that the process may have. Measured on 27 December 2026 (`dev` at `9a7ea3168c`, Linux, debug builds, one process): all 100 frames made their memories on both engines. With no collection asked for, 2 to 5 removed windows were alive on Boa at each tenth frame and 2 on SpiderMonkey; after asking for one, 1 and 0. The resident memory of the Boa process, read each second, was 1.66 GB at the first reading, 1.75 GB at most and 1.68 GB at the last (SpiderMonkey's run lasted two readings, 0.36 GB). Nothing that holds a removed realm was found. The page runs in the Linux checks on both engines.
+- **Every limit that is met is written to the log**, once per process, as the error `WebAssembly limit: …`, also where the page catches the `RangeError` or gets -1: the counts of the table above, the depth of calls (section 4), the compiler's limits and the heap of references. The line names the limit and nothing of the page. It is an error so that a content process of a release build, which logs nothing below that, writes it too. A page that meets a limit again and again writes one line. The run of the target sites ([`visit.py`](../../measurements/boa-sites/visit.py)) lists each limit with the sites that met it. Test: `preck/js/tests/wasm_limits_log.rs`.
 - **What compiling may take** is below. A module of more than 16 MiB is refused with a `RangeError` before Cranelift sees it (`validate` still answers). The limits of the JavaScript interface on what is inside a module (a function body of 7,654,321 bytes, 1,000 parameters, 50,000 locals) are wasmparser's and are part of validation.
 
 Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_limit` (the `RangeError`, and a smaller module then works), `a_module_over_the_size_limit_is_a_range_error`, and `the_counts_of_the_process_are_given_back` (1,100 rounds of a new context with a 64 MiB memory, dropped and collected: every round succeeds, and the counts end where they began). In `wasm/limits.rs`, on the limiter itself: `a_growth_that_failed_gives_its_bytes_back`, `a_growth_over_the_type_gives_nothing_back`, `what_a_refused_instantiation_took_is_given_back`. In `wasm_limits.rs` too: `a_refused_instantiation_takes_no_instance_and_no_table` and `a_start_function_whose_import_throws_keeps_the_instance`.
 
-**Compile time and memory.** Wasmtime cannot cancel a compile, and an allocation that fails in it ends the process: with the process split off, which is the default, the whole browser. So compiling has its own threads and a limit on what it may be given (issue 1890).
+**Compile time and memory.** Wasmtime cannot cancel a compile, and an allocation that fails in it ends the process. So no module is compiled in a process that runs pages: each is compiled in a **process of its own** (issue 1990), which the system holds to limits and which is ended at one. The page's compile threads (issue 1890) ask for that process and wait.
 
 **Threads** (`wasm/compile.rs`). A process has two, and no more; the script's thread only waits.
 
 - `compile` and `instantiate` of bytes resolve their promise by a task of the networking task source. The page goes on meanwhile. `instantiate` reads the imports when the module is there, as the standard orders it.
 - `new WebAssembly.Module` waits where it stands, and looks at the interrupt flag every 10 ms. Set (the thread is told to end, a worker is terminated, the last handlers of a closed tab have had their time), the wait ends with Boa's interrupt, which no `catch` sees. The flag is looked at before a compile starts, too.
-- A compile that nobody waits for is not started: after an interrupt, and when the global's tasks are cancelled (the page is left, the worker closed). One that has started runs to its end on its thread, within the limits below.
+- A compile that nobody waits for is not started: after an interrupt, and when the global's tasks are cancelled (the page is left, the worker closed). For one that has started, the first process is told to stop it, and its compiler is ended.
 - The copies of the modules that wait or are compiled are at most 128 MiB for the process, 64 MiB for one tab, with its frames and workers (a shared worker counts for the tab that started it); over that, a `RangeError`. A tab that has nothing waiting is given one module even when the 128 MiB are taken. The threads that compile take from each tab in turn.
 - The streaming forms compile here too. They read the whole body first, then check the policy and compile: nothing is compiled while the response still arrives. `tests/boa/wasm-compile/run.py` holds what they refuse.
 
-**Limits** (`wasm/cost.rs`). Before Cranelift sees a module, its sections are read, each function once, and what was measured to be large is added up, in bytes:
+**The compiler process.** `preck-wasm-compiler` is a small program of its own, with Cranelift; the browser is built without it. `./mach build --features boa` builds it and puts it beside the browser. The first process starts one for each module, at the asker's request (a locked-down content process may not start a program; [check 68](../process-broker/1990-compiler.md)). The module goes to it and the compiled code comes back over two channels of the asker's own; the first process keeps neither end.
 
-- **What meets at branches:** `150 · b · v + 680 · min(b, v)²`, with the branches `b` (`br`, `br_if`, `if`, each target of a `br_table`) and the values `v` (the locals that are written and the most on the operand stack).
-- **What blocks pass on:** `5 · N · J`, over the `block`s, `if`s and `loop`s that take or give values: `N` counts them and `J` their values, an `if` twice and a `loop` three times. It grows with the square.
-- **`externref`:** 64,000 for each read or write of an `externref` in a table or a global (the collector's barrier), and `80 · s · r`, with the places `s` where the collector may run (calls, `loop`s, those reads and writes, calls into the runtime) and the `externref`s `r` that may be alive there (parameters, locals that are written and, where one is on the operand stack, its whole height). Without these, 10,000 alive across 20,000 calls took 14 GiB.
-- **What each operator takes by itself:** from 200 for an `i32.add`, over 3,000 for a load or store and 14,000 for a `loop`, to 128,000 for `table.copy`; 6,000 for what is not named. A call: 4,000, and 1,000 for each value that it passes or returns (`call_indirect`: 24,000).
-- 400 for each declared local, 1,500 for each block and branch, 25 for each byte, 10,000 for the function.
-- **What stays until the module is compiled:** a 32nd part of what each function's operators take, for its code; a trampoline for each function type and each function that can be reached from outside (6,000, and 200 for each value); and images of memories and tables (twice the bytes that data segments span, 16 for each element of a table).
-- **The function that starts an instance,** which counts as a function: 10,500 for each element of an element segment that it applies, 5,000 for a passive one, 36,000 for each data segment that it copies, and its constant expressions.
+**Why the asker can trust the code.** `Module::deserialize` runs what it is given. The code is that of a process which was locked down before it received anything, which was given the bytes of the one module of the one asker and nothing else, and which ends afterwards. A compiler that such bytes took over can do to the asker only what those bytes could do with Cranelift inside the asker. The asker also checks that the reply is of its bytes (SHA-256), is compiled code for the same settings of the engine, and has the module's imports and exports: guards against faults of our own, not against a taken-over compiler.
 
-| | Limit | What it bounds |
+**With the process split off** (today's default) the asker is the first process. The compiler then gives limits on time and memory, and **no isolation**.
+
+| | Limit | Held by |
 | --- | --- | --- |
-| One function | 512 MiB | The memory of compiling one function |
-| All functions of a module | 12 GiB | The time of one compile |
-| The first term of all functions, less 128 KiB for each | 2 GiB | The same, for the shapes that are slowest |
-| What stays of all of them | 256 MiB | The memory beside the function that is compiled |
-| Functions of a module | 50,000 | What stays behind for each function |
+| Memory of one compiler | 2 GiB | Linux: `RLIMIT_DATA`; Windows: the job of the process |
+| Processor time of one compiler | 60 s | Linux: `RLIMIT_CPU`; Windows: the job of the process |
+| Wall time of one compiler | 180 s | The first process |
+| Threads of one compiler | Linux: 1 | Linux: its system call filter refuses a new one. Windows: no limit beside the job's memory |
+| Compiled code that is sent and loaded | 256 MiB | The compiler, which sends no more, and the asker |
+| Compilers at once | 2 in the browser; 2 of one process running or waiting | The first process |
 
-The largest modules that were measured near these limits took 90 s and 800 MiB to compile (32 cores, a busy machine). A process has two threads, so about 1.6 GiB at the most.
+At a limit the compiler is gone and the page gets a `RangeError`; nothing else ends. There is no other way to compile: on a system where no compiler can be locked down (macOS among them) every module is a `RangeError`.
 
-A module over a limit is a `RangeError`; `validate` answers as for any other. **It is an estimate,** fitted to the shapes that were measured (the table below and the shapes of `wasm_common/shapes.rs`), not a proof: a shape that nobody has found may take more than it says. Holding a compile to a limit takes a process of its own (issue 1990), which is a condition for switching `WebAssembly` on. It also refuses some code that would compile: of the large programs looked at, one has such a function (the SIMD build of onnxruntime-web, with 4,548 branches and 1,067 locals in one function).
+`preck/wasm-compiler/tests/process.rs` compiles the slow and large shapes of the reviews of issue 1890 (`tests/shapes/`), each in a compiler process under these limits: every one is compiled or ends at a limit. It runs in a release build on Linux and Windows for a release pull request (the workflow `Release checks`, issue #2121; [the times](../../measurements/wasm-module-shapes.md)).
 
-`preck/js/tests/wasm_compile_time.rs`, run by hand in a release build on Linux, compiles the shapes, each in a process of its own: an accepted one within 1 s (near the limit, 60 s) and a peak of 512 MiB for the whole process, a refused one with a `RangeError`. None of the shapes is at two limits at once, so the 800 MiB above are more than the test holds them to.
+**Times,** on a shared Linux x86-64 build machine, release build, one run each. Before: the same compile in the asking process. After: from the start of a compiler process to the loaded module.
 
-Before the limits, measured on the CI runner (Linux, release build, `OptLevel::None`, cap of 16 MiB):
-
-| Module | Time | Peak memory | Now |
+| Module | Before | After | Of which the start |
 | --- | --- | --- | --- |
-| One body of 7,654,300 bytes | 0.34 s | 177 MiB | Compiled |
-| 49,999 locals live at once | 0.03 s | 30 MiB | Compiled |
-| 100,000 nested blocks | 0.36 s | 277 MiB | Compiled |
-| Many functions of sums | 0.60 s | 68 MiB | Compiled |
-| One function with a `br_table` across 10,000 live locals (130 KB) | **3.2 s** | **907 MiB** | Refused |
-| One function with a `br_table` of 50,000 targets (485 KB) | **29 s** | **681 MiB** | Refused |
-| A module at the cap made only of the function above | **976 s** | **1,005 MiB** | Refused |
-| 1,000 targets across 1,000 locals | 3.1 s | 821 MiB | Refused |
-| 4,000 nested loops across 1,000 locals | 2.9 s | 427 MiB | Refused |
+| Small (under 1 KiB), first start | 1.2 ms | 10.9 ms | 9.1 ms |
+| Small (under 1 KiB) | 0.8 ms | 55.6 ms | 53.7 ms |
+| Large (11.4 MiB) | 4.3 s | 5.4 s | 16 ms |
 
 Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a real program has take over 1 s on a 32-core machine.
 
 - **What one page can still do:** keep the threads busy. The tabs whose compiles wait are served in turn and one has at most half of the 128 MiB, so another tab waits for the compiles that run, up to a minute and a half, not for all that are queued. Each tab has its turn, so many tabs that all compile make the wait longer. A `new WebAssembly.Module` of a closed tab whose thread another page shares (`window.open`) is not interrupted and waits until the compile ends.
 
-**`WebAssembly` stays off by default.** `Memory`, `Table` and `Global` are there (8-3); whether it is switched on is decided with these limits in view.
+**`WebAssembly` is on by default** (issue 1953). Accepted with that:
+
+- **With the process split off, today's default, the compiler gives limits on time and memory and no isolation:** the compiled code is loaded into the one process that runs the pages.
+- **With the process split off the shares of issue 2070 do not apply:** a compile waits in turn by window, so every window that a page opens has a turn of its own, and its own half of the 128 MiB of waiting modules.
+- **With content processes, a worker manager's share can lag:** a shared or service worker manager moves to the share of a tab of its own site only when such a tab's pages connect to it or ask for a job or match; until then its compiles wait in the share of the tab that started it. Likewise, when the tab whose share it has is closed or leaves the site, it keeps that share until a page of another tab of the site does one of these; if the person had opened that tab, only another tab that the person opened counts.
+
+A window that a page opened counts towards its opener's share of the compilers (done, issue 2070; [check 68](../process-broker/1990-compiler.md)).
 
 ## 8. Compiling, and what a page may run
 
@@ -204,6 +213,29 @@ Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a rea
 
 - `preck-js`: the tests named above, and the check of the ban (`tests/no_new_machine_code.rs`) runs the same API under `PR_SET_MDWE`.
 - `wasm/jsapi/` on both builds, with the Boa run under the ban and the preference on; the figures are in the pull request. SpiderMonkey's run has its compilers ([`boa-swap.md`](../boa-swap.md), 4.5: without them it has no WebAssembly).
+- Since `WebAssembly` is on by default (issue 1953): `tests/boa/wasm-compile/run.py` in one process, with `--multiprocess` and with `--multiprocess --sandbox`, on Linux and Windows; `content-security-policy/wasm-unsafe-eval/` against the list of failures on the Boa build, on Linux; `wasm_limits.rs` and the tests of `preck-wasm-compiler` on Linux and Windows.
+
+**What the gate counts** (decided on 27 December 2026): 95% of what SpiderMonkey's default build passes in `wasm/jsapi/`, `wasm/webapi/` and `wasm/serialization/`. Measured that day, with the preference on:
+
+| Directory | Boa passes, of SpiderMonkey's passes |
+| --- | --- |
+| `wasm/jsapi/` | 2,294 of 2,517 |
+| `wasm/webapi/` | 1,117 of 1,119 |
+| `wasm/serialization/` | 52 of 52 |
+| All three | 3,463 of 3,688 (93.9%) |
+
+`serialization/` was run on `dev` (8d1d0b29b85), the other two with the realm of `new.target` on top of it. The 225 that do not pass:
+
+| Why | Number |
+| --- | --- |
+| Off: the garbage collection proposal (`jsapi/gc/`) | 76 |
+| Off: JavaScript promise integration (`jsapi/jspi/`) | 40 |
+| Off: the legacy instructions for exceptions | 9 |
+| Missing: the JavaScript string built-ins (`jsapi/js-string/`) | 86 |
+| `Error.isError`, which Boa has behind its `experimental` feature | 12 |
+| Wasm as an ES module (source phase, under a content security policy) | 2 |
+
+Without the 125 that are off it is 3,463 of 3,563 (97.2%). `wasm/core/` is not in the figure: its harness first makes a `memory64` table, and checks results with modules that use garbage collection types. With a harness that needs neither ([#2092](https://github.com/preck-dev/project-sisu/issues/2092)), Boa passes 99.89% of what SpiderMonkey's build passes in `wasm/core/` with the features that are on, and none of those that are off has to come before the switch: [the features that are off](wasm-features.md).
 
 ## 10. What can go wrong
 
@@ -212,8 +244,7 @@ Cranelift's optimisations are off (`OptLevel::None`): with them the shapes a rea
 | A cycle through both collectors is never freed (R7): an imported function that holds the instance that imports it. Both are of one realm, so it goes with the global | Memory of a page that instantiates often |
 | The limits of section 7 are too low for a site | A `RangeError` on the target sites |
 | With the process split off, all sites are one process and share its 4 GiB and 1,000 memories: one page can leave none for the others | A `RangeError` while another tab holds much |
-| Boa frees no realm (section 7): a page that makes many frames with memories reaches the process's limit | A `RangeError` after much navigation in frames |
+| Something keeps the realm of a removed frame (section 7 found nothing that does): a page that makes many frames with memories reaches the process's limit | `wasm-frames.html` fails; a `WebAssembly limit:` line in the log after much navigation in frames |
 | Tables and instances have a limit for a realm and none for the process | Memory of a page with many frames |
 | Pulley is too slow for a site | The runs of the target sites |
-| A module that the estimate of section 7 lets through takes much more than it says | The browser ends for lack of memory while a module is compiled |
-| The estimate refuses a module that a site needs | A `RangeError` on the target sites |
+| A module takes more to compile than a compiler process is given (section 7) | A `RangeError` on the target sites |

@@ -77,6 +77,7 @@ use style::context::QuirksMode;
 use style::data::ElementDataWrapper;
 use style::device::Device;
 use style::dom::OpaqueNode;
+use style::invalidation::element::invalidation_map::TSStateForInvalidation;
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::logical_geometry::WritingMode;
 use style::properties::style_structs::Font;
@@ -316,7 +317,7 @@ pub struct LayoutConfig {
 }
 
 bitflags! {
-    #[derive(Copy, Clone)]
+    #[derive(Copy, Clone, PartialEq)]
     pub struct HitTestFlags: u8 {
         /// Whether to populate [`HitTestResult::dom_position_for_selection`]
         const IncludeDomPosition = 0b0000_0001;
@@ -376,6 +377,14 @@ pub trait Layout {
     /// Requests a reflow.
     fn reflow(&mut self, reflow_request: ReflowRequest) -> Option<ReflowResult>;
 
+    /// Invalidate the style of any element whose relative selectors may be affected by the given
+    /// change to `element`. Returns the elements that should be marked as dirty.
+    fn invalidate_relative_selectors(
+        &self,
+        element: TrustedNodeAddress,
+        mutation: RelativeSelectorMutation,
+    ) -> Vec<UntrustedNodeAddress>;
+
     /// Do not request a reflow, but ensure that any previous reflow completes building a stacking
     /// context tree so that it is ready to query the final size of any elements in script.
     fn ensure_stacking_context_tree(&self, viewport_details: ViewportDetails);
@@ -411,6 +420,11 @@ pub trait Layout {
 
     /// Marks that this layout needs to produce a new display list for rendering updates.
     fn set_needs_new_display_list(&self);
+
+    /// Marks that the next display list has to be sent to `Paint` even if it is the same as the
+    /// last one, because what it names is drawn differently now, or `Paint` may not have the
+    /// last one.
+    fn forget_last_display_list(&self);
 
     /// Returns the [`NodeRenderingType`] for this node and pseudo. This is used to determine
     /// if a node is being rendered, delegating its rendering, or not being rendered at all.
@@ -832,6 +846,17 @@ pub struct ReflowStatistics {
     pub nodes_in_tree_update: u32,
 }
 
+/// A change to an element that may affect the result of relative selectors.
+#[derive(Clone, Copy, Debug)]
+pub enum RelativeSelectorMutation {
+    /// The element was inserted into the tree.
+    Insertion,
+    /// The element is about to be removed from the tree.
+    Removal,
+    /// The tree-structural pseudo-classes that the element matches may have changed.
+    TreeStructuralChange(TSStateForInvalidation),
+}
+
 /// Information needed for a script-initiated reflow that requires a restyle
 /// and reconstruction of box and fragment trees.
 #[derive(Debug)]
@@ -1084,14 +1109,14 @@ impl ImageAnimationState {
 }
 
 /// The result of a hit test query.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct HitTestResult {
     pub items: Vec<HitTestResultItem>,
     pub dom_position_for_selection: Option<(OpaqueNode, Utf32CodeUnitsOrNodeOffset)>,
 }
 
 /// Describe an item that matched a hit-test query.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct HitTestResultItem {
     /// An [`OpaqueNode`] that contains a pointer to the node hit by
     /// this hit test result.

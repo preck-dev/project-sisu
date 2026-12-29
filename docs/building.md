@@ -77,7 +77,7 @@ The commands are for Debian and Ubuntu. On another distribution, only step 1 dif
    ./mach build
    ```
 
-   The build ends with `Succeeded` and the time it took. The program is `target/debug/servoshell`.
+   The build ends with `Succeeded` and the time it took. The program is `target/debug/servoshell`. Its JavaScript engine is Boa ([Building with SpiderMonkey](#building-with-spidermonkey) for the other one).
 
 8. Check the result: render a small page to an image, without opening a window.
 
@@ -94,7 +94,7 @@ The commands are for Debian and Ubuntu. On another distribution, only step 1 dif
 - **Step 5** gives you the repository's default branch.
 - **Step 6** does three things: it installs the system packages listed in [`python/servo/platform/linux_packages/`](../python/servo/platform/linux_packages) with the distribution's package manager, it installs the pinned Rust toolchain, and it installs the tools `cargo-binstall`, `cargo-nextest`, `taplo`, `cargo-deny`, `cargo-about` (at the exact version that [`python/servo/platform/base.py`](../python/servo/platform/base.py) names) and Servo's linter `crown` into `~/.cargo/bin`. `cargo-about` writes the licence pages; you need it only to change them, not to build ([How the licence pages are made](#how-the-licence-pages-are-made)).
 - On Debian 13, step 6 says that it is skipping `libgstreamer-plugins-good1.0-dev`, "as it doesn't exist in this OS version". The build succeeds all the same. The build does not use FreeType (it was taken out of the tree in issue #108): the list names no FreeType package, and a machine without the FreeType headers builds as well as one with them. Debian's `libfontconfig-dev` pulls the headers in anyway, because its pkg-config file lists FreeType as a requirement, but nothing in the build reads them: it was built here, and its tests were run, with the headers' directory hidden (a mount namespace with nothing in `/usr/include/freetype2`).
-- **Step 7** makes a debug build, which is `mach`'s choice when no other is named: not optimised, with debug information. It runs as many compiler jobs at once as the machine has processor threads. It does not compile SpiderMonkey, the JavaScript engine; the build downloads it ready-made.
+- **Step 7** makes a debug build, which is `mach`'s choice when no other is named: not optimised, with debug information. It runs as many compiler jobs at once as the machine has processor threads. Boa, the JavaScript engine, and Wasmtime are compiled from source.
 - **Step 8** uses `./mach run -d`, which starts the debug build. Everything after the lone `--` goes to servoshell. `--headless` draws without a window, `--output` writes the page to an image file, and `--exit` ends the program once the page has loaded. In the check of this page, which was not run from a desktop session, it also printed `error: XDG_RUNTIME_DIR is invalid or not set in the environment.` The image was written correctly all the same.
 
 ### If the build runs out of memory
@@ -274,44 +274,34 @@ target/debug/preck-headless load docs/media-probe/media-probe.html --text -
 
 Without GStreamer every `canPlayType` line ends in `""`, and the output is the file `docs/media-probe/media-probe.expected.txt`; the checks compare it with that file. With it, most types answer `"probably"` or `"maybe"`: in the team's build container (Debian 13, GStreamer 1.26 from the system, 11 December 2026) eleven answered `"probably"`, four (`audio/mpeg`, `audio/wav`, `audio/flac` and the HLS list) `"maybe"`, and H.265 `""`. `MediaSource`, `MediaKeySystemAccess`, `VideoDecoder` and `RTCPeerConnection` are not defined either way.
 
-## Building with Boa, the experimental engine
+## Building with SpiderMonkey
 
-**What it is.** The plan in [design/boa-swap.md](design/boa-swap.md) moves the browser's JavaScript engine from SpiderMonkey to Boa, a JavaScript engine written in Rust. SpiderMonkey stays the default until milestone 10 of that plan. Since issue 14 of milestone 4 ([design/boa-swap/milestone-4.md](design/boa-swap/milestone-4.md)) the whole of `servoshell` builds on Boa.
+**Boa is the engine of a build.** Since milestone 10 of [design/boa-swap.md](design/boa-swap.md) ([#2209](https://github.com/preck-dev/project-sisu/issues/2209)), `./mach build` builds with Boa, a JavaScript engine written in Rust, and Wasmtime for WebAssembly. SpiderMonkey's build stays one switch away until one monthly merge of Servo has been taken on the new default. **Releases and the download are built with SpiderMonkey:** the release workflow names its engine itself ([Releases](checks/releases.md)).
 
 **How to make it.** Do steps 1 to 6 above, then:
 
 ```sh
-./mach build --features boa
+./mach build --features spidermonkey
 ```
 
-The program is `target/debug/servoshell`, as in step 7. `./mach build --release --features boa` makes an optimised one in `target/release`. Nothing else is needed: the build downloads no SpiderMonkey, and compiles Boa and Wasmtime (the engine's WebAssembly, run by an interpreter) from source. A Boa build and a SpiderMonkey build share the same `target` folder, and Cargo keeps what each compiled: switching between them rebuilds the crates that differ (the engine's, `script`, `layout`, `servo` and `servoshell`), not the rest. Check it without building with `cargo check -p servoshell --no-default-features --features boa,default_engine,media-gstreamer`, which is what the automated checks run.
+The program is `target/debug/servoshell`, as in step 7; the build downloads SpiderMonkey ready-made. Both builds share the same `target` folder, and switching between them rebuilds the crates that differ. `mach` passes `--no-default-features` and the default features with `spidermonkey` and `js_jit` in place of `boa`. `--features js_jit`, `--features crown`, `--use-crown` and `--debug-mozjs` need `--features spidermonkey`: `js_jit` lifts the ban on new machine code that content processes keep on Boa, and `crown` lints SpiderMonkey's garbage collection. `--features boa` can still be named, and changes nothing.
 
-**What `mach` does with `--features boa`.** The Boa build is the default build with the engine swapped, so `mach` passes `--no-default-features` and the default features without `js_jit` and `spidermonkey` (which `servoshell`'s `default_base` holds), as it does for `--media-stack dummy`. `--features js_jit`, `--features spidermonkey` and `--use-crown` are refused with a message: `js_jit` lifts the ban on new machine code that content processes keep on Boa, with both engines on the build is SpiderMonkey's only, and `crown` lints SpiderMonkey's garbage collection and is not run on Boa. A debug build also asserts that a handle to a DOM object is cloned and dropped only on the thread that owns its heap (risk R10 of the plan: the count of a handle is not atomic, and layout reads the DOM through `LayoutDom`, which holds no count); a release build checks nothing and pays nothing for it.
-
-**The browser window** (`preck-shell`, [#1829](https://github.com/preck-dev/project-sisu/issues/1829)) has the two features of `servoshell`, `spidermonkey` (the default) and `boa`. Name the package and leave its default features out; with both engines on, the build is SpiderMonkey's:
+**One package.** With `-p`, leave the default features out; with both engines on, the build is SpiderMonkey's:
 
 ```sh
-./mach build -p preck-shell --no-default-features --features window,boa
+./mach build -p preck-shell --no-default-features --features window,spidermonkey
 ```
 
-The automated checks build it so on Linux and Windows, find no `mozjs` crate in it (`cargo tree`), and run its self-check (`--check`), the two checks of tabs and the check of downloads, in one process and with content processes, and the self-check once under `--multiprocess --sandbox`. **Left out:**
+**What the checks do with it.** On Linux and Windows the part "build, smoke tests" builds `servoshell` with SpiderMonkey and `crown`, runs its smoke tests, and runs the unit and page tests of the window. Everything else runs on Boa. SpiderMonkey's build is compiled with warnings as errors and is not linted by Clippy.
 
-- **The page tests of `preck-shell` run on Boa only on Windows,** in content processes under the ban on new machine code (issue #1870). `zlib_names` has no test on Windows; when the tests were run once on Linux, with pages in one process, it failed, as its control looks for the zlib that SpiderMonkey brings.
-- **The window's other checks are not run on Boa,** among them the title bar and UI Automation checks on Windows.
-- **No release package.** The release zip and the download are SpiderMonkey's. For a try on Windows, a push to `dev` keeps a debug build of the window on Boa for 14 days (the artifact `windows-try-build-boa-<sha>` of `Windows build and test`), with the licence page of its own build.
+**What Boa's build does not do** (the SpiderMonkey build does):
 
-**What it does not do yet.** It builds (issue 14 of milestone 4), shows pages without script (issue 15) and runs classic scripts ([#614](https://github.com/Preckster/project-sisu/issues/614), the first issue of milestone 5); do not expect more.
-
-- **Classic scripts only.** The build-check page of step 8 and a page of inline and external scripts (`docs/design/boa-swap/pictures/build-check-scripts.html`) load on the Boa build, in one process and in a content process under `--multiprocess --sandbox`, and render the same PNG, byte for byte, as a page that shows the expected text without a script (`docs/design/boa-swap/pictures/check-page.sh` renders and checks them; the Linux job runs it, and the Windows job since issue #633; both check the ban on new machine code, Windows since issue #1870). The page is told nothing of rejections in code that a script with muted errors made from a string (`build-check-muted.html`, [#767](https://github.com/preck-dev/project-sisu/issues/767)); it also hears none from a function that is `eval` itself with a text bound to it and that the browser calls, except as a timer. An error in a string that such a script gives to `setTimeout` is muted too, where SpiderMonkey and the specification tell the page of it: Boa goes by the file, and the string shares it with the script that set the timer. A content security policy and Trusted Types decide what `eval` and the function constructors compile, as on SpiderMonkey (`build-check-eval.html`, `build-check-trusted-eval.html`; [#630](https://github.com/Preckster/project-sisu/issues/630)).
-- **Much of script is still a stub,** marked with the milestone of the plan that ports it. A stub that script can reach throws a `NotSupportedError` that names the milestone, and the page goes on ([#631](https://github.com/Preckster/project-sisu/issues/631)). `docs/design/boa-swap/pictures/build-check-stubs.html` tries each. These throw it and start no thread (7):
-  - `CSS.paintWorklet`
-
-  A page has no `SharedArrayBuffer` and no `Atomics`, as in the SpiderMonkey build, until workers are ported. The callbacks of a `FinalizationRegistry` run, each registry's in a task of its page after a collection ([#705](https://github.com/preck-dev/project-sisu/issues/705)); in the SpiderMonkey build they never do, which the language allows. Any other stub panics with its file and line (`js::boa_stub!`). `python3 docs/design/boa-swap/measure/stub_count.py --scripting` counts both kinds: 1 when this was written, not for milestone 5: it is for workers (7).
-- **No debugger.** The developer tools lose the debugger panel, evaluating in the console, the parameter names of a function in a console preview and the stack of `console.trace()`; they keep the inspector, the style sheets, the console's messages and the timeline (decision D7 of the milestone's document).
+- **Some of script is still a stub,** marked with the milestone of the plan that ports it. A stub that script can reach throws a `NotSupportedError`, and the page goes on ([#631](https://github.com/preck-dev/project-sisu/issues/631)). `python3 docs/design/boa-swap/measure/stub_count.py --scripting` counts them.
+- **No debugger.** The developer tools lose the debugger panel, evaluating in the console, the parameter names of a function in a console preview and the stack of `console.trace()`; they keep the inspector, the style sheets, the console's messages and the timeline (decision D7 of [milestone 4](design/boa-swap/milestone-4.md)).
 - **No memory figure for the engine.** `about:memory` reports the Rust side of the DOM and not Boa's heap.
-- **No packages.** The release zip and the download are built with SpiderMonkey (the try build of the window, above, is no release).
+- **It is slower:** no script is compiled to machine code ([the figures](design/boa-speed-against-v8.md), and [the gate for the switch](design/boa-swap/gate.md)).
 
-**What it costs.** Compared with the SpiderMonkey build, in the team's build container with 4 compiler jobs: see the pull request of issue #443 (time, peak memory and the size of the two programs, debug and release).
+A window on Boa that is built as a release is (`PRECK_RELEASE_TAG` set) has `WebAssembly` only with content processes and the lockdown (`--sandbox`) ([#2131](https://github.com/preck-dev/project-sisu/issues/2131)). What must come before a download on Boa: [download.md](design/boa-swap/download.md). For a try on Windows, a push to `dev` keeps a debug build of the window on Boa for 14 days (the artifact `windows-try-build-boa-<sha>` of `Windows build and test`).
 
 ## Sources
 

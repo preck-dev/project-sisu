@@ -40,7 +40,14 @@ impl App {
     pub(super) fn tab_menu_data(&self) -> Option<TabMenu> {
         let open = self.tab_menu?;
         match open.about {
-            About::Tab(tab) if open.shown == self.tabs.active().id => TabMenu::new(&self.tabs, tab),
+            About::Tab(tab) if open.shown == self.tabs.active().id => {
+                let menu = TabMenu::new(&self.tabs, tab)?;
+                Some(if moved::BETWEEN_WINDOWS {
+                    menu.with_windows(&self.other_windows)
+                } else {
+                    menu.without_moving()
+                })
+            },
             _ => None,
         }
     }
@@ -140,6 +147,16 @@ impl App {
         let follow = matches!(self.focus, Focus::TabMenu(Some(_))) ||
             matches!(open.back, Focus::Tab(_) | Focus::Group(_));
         self.tab_menu = None;
+        let to = match stop {
+            Stop::MoveToNew => Some(moved::To::New),
+            Stop::MoveTo(window) => Some(moved::To::Window(window)),
+            _ => None,
+        };
+        if let Some(to) = to {
+            self.tab_move = Some(moved::Request::Menu { tab, to });
+            let back = self.before_tab_menu(open);
+            return self.set_focus(back);
+        }
         if stop == Stop::Close {
             self.focus = self.before_tab_menu(open);
             let was_shown = index == self.tabs.active_index();

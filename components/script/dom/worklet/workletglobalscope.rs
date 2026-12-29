@@ -32,7 +32,9 @@ use stylo_atoms::Atom;
 use crate::dom::Window;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::DomRoot;
-use crate::dom::bindings::trace::{CustomTraceable, HashMapTracedValues};
+#[cfg(feature = "spidermonkey")]
+use crate::dom::bindings::trace::CustomTraceable;
+use crate::dom::bindings::trace::HashMapTracedValues;
 use crate::dom::bindings::utils::define_all_exposed_interfaces;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::paintworkletglobalscope::PaintWorkletGlobalScope;

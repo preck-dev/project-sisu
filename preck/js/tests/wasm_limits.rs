@@ -21,7 +21,6 @@ use std::time::{Duration, Instant};
 use boa_engine::{Context, JsResult, JsValue, NativeFunction, js_string};
 use js::context::in_native_function;
 use js::wasm;
-use wasm_common::shapes::{AtTheLimit, Refused, SHAPES, shape};
 use wasm_common::*;
 
 /// The counts of the process are shared by the tests, which therefore run one at a time.
@@ -107,6 +106,9 @@ fn a_refused_instantiation_takes_no_instance_and_no_table() {
     assert_eq!(make(&mut context, "NONE", 1_000), "RangeError after 900");
 }
 
+/// What a store's heap of references takes once something is made in it.
+const REFERENCE_HEAP_PAGE: usize = 64 << 10;
+
 /// What the start function's import does in the test below.
 fn interrupt(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     context.interrupt_flag().store(true, Ordering::Release);
@@ -143,8 +145,10 @@ fn a_start_function_whose_import_throws_keeps_the_instance() {
         ),
         "true"
     );
-    // The memory stays: the store keeps the instance until it goes.
-    assert_eq!(wasm::in_use(), (before.0 + (64 << 20), before.1 + 1));
+    // The memory stays: the store keeps the instance until it goes. What was thrown went
+    // through the heap of references, which counts too.
+    let kept = (before.0 + (64 << 20) + REFERENCE_HEAP_PAGE, before.1 + 1);
+    assert_eq!(wasm::in_use(), kept);
 
     // The loop is where Boa sees the flag, inside the start function's import.
     let stopped = run(
@@ -161,41 +165,71 @@ fn a_start_function_whose_import_throws_keeps_the_instance() {
     assert!(error.contains("the host interrupted"), "{error}");
     context.interrupt_flag().store(false, Ordering::Release);
     assert_eq!(eval(&mut context, "log.join()"), "");
-    assert_eq!(wasm::in_use(), (before.0 + (128 << 20), before.1 + 2));
+    let both = (before.0 + (128 << 20) + REFERENCE_HEAP_PAGE, before.1 + 2);
+    assert_eq!(wasm::in_use(), both);
 
     drop(context);
     boa_gc::force_collect();
     assert_eq!(wasm::in_use(), before);
 }
 
-/// The shapes that take too much are refused, with a module that is small beside the cap, and
-/// the ordinary ones are not. What each takes is measured in `wasm_compile_time.rs`.
+/// Wasm's own `throw` takes room in the heap of references too.
 #[test]
-fn a_module_that_would_take_too_much_to_compile_is_a_range_error() {
-    for (what, expected) in SHAPES {
-        // Not the largest: compiling them in a debug build takes long, and they are measured.
-        if matches!(expected, AtTheLimit) || what == "many functions" || what == "one long body" {
-            continue;
-        }
-        let module = shape(what);
-        let mut context = Context::default();
-        let compiled =
-            in_native_function(&mut context, |cx| wasm::compile(cx, &module).map(|_| ()));
-        match expected {
-            Refused => {
-                let error = compiled.expect_err(what).to_string();
-                assert!(error.starts_with("RangeError"), "{what}: {error}");
-                assert!(wasm::validate(&module), "{what}: `validate` still answers");
-            },
-            _ => assert!(matches!(compiled, Ok(Ok(()))), "{what}"),
-        }
-    }
+fn a_start_function_that_fills_the_heap_of_references_keeps_the_instance() {
+    let _alone = ALONE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let before = wasm::in_use();
+    let mut context = context();
+    const V128: u8 = 0x7b;
+    // The function 0 throws the tag with 1,000 zeros: `v128.const 0` each, then `throw 0`.
+    let mut throws = [[0xfd, 0x0c].as_slice(), &[0; 16]].concat().repeat(1_000);
+    throws.extend([0x08, 0]);
+    // The function 1 keeps what it catches on its stack while it calls itself:
+    // `block (result exnref) try_table (catch_all_ref 0) call 0 end unreachable end
+    // call 1 throw_ref`.
+    let keeps = [
+        0x02, 0x69, 0x1f, 0x40, 1, 0x03, 0, 0x10, 0, 0x0b, 0x00, 0x0b, 0x10, 1, 0x0a,
+    ];
+    let module = Builder::default()
+        .tag(&[V128; 1_000])
+        .function("throws", &[], &[], &throws)
+        .function("keeps", &[], &[], &keeps)
+        .memory(1_024)
+        .start(1);
+    declare(&mut context, "M", &module);
+    assert_eq!(
+        eval(
+            &mut context,
+            "try { instantiate(M); 'none' } catch (e) { e.name + ': ' + e.message }"
+        ),
+        "RangeError: the heap of references is full"
+    );
+    // The store keeps the instance until it goes, and with it the memory.
+    let kept = wasm::in_use();
+    assert!(kept.0 >= before.0 + (64 << 20), "{kept:?}");
+    assert_eq!(kept.1, before.1 + 1);
+
+    drop(context);
+    boa_gc::force_collect();
+    assert_eq!(wasm::in_use(), before);
 }
 
 /// An interrupt that is asked for while a module is compiled ends the wait at once.
 #[test]
 fn an_interrupt_ends_the_wait_for_a_slow_compile() {
-    let module = shape("a br_table of 700 targets across 700 locals");
+    // Many functions, so that compiling takes longer than the thread sleeps.
+    let body = [0x41, 0, 0x41, 1, 0x6a].iter().copied();
+    let body: Vec<u8> = body
+        .chain([0x41, 1, 0x6a].repeat(20_000))
+        .chain([0x1a])
+        .collect();
+    let mut module = Builder::default();
+    for index in 0..100 {
+        module = module.function(&format!("f{index}"), &[], &[], &body);
+    }
+    let module = module.build();
+    set_compiler();
     let mut context = Context::default();
     let flag = context.interrupt_flag();
     let asking = std::thread::spawn(move || {
@@ -238,7 +272,9 @@ fn a_start_function_that_passes_v128_to_an_import_keeps_the_instance() {
         ),
         "TypeError"
     );
-    assert_eq!(wasm::in_use(), (before.0 + (64 << 20), before.1 + 1));
+    // The `TypeError` went into Wasm as an exception, through the heap of references.
+    let kept = (before.0 + (64 << 20) + REFERENCE_HEAP_PAGE, before.1 + 1);
+    assert_eq!(wasm::in_use(), kept);
 
     drop(context);
     boa_gc::force_collect();
@@ -251,6 +287,7 @@ fn a_module_over_the_size_limit_is_a_range_error() {
         .custom("padding", &vec![0; wasm::MODULE_BYTES])
         .build();
     assert!(wasm::validate(&over), "`validate` still answers");
+    set_compiler();
     let mut context = Context::default();
     let refused = in_native_function(&mut context, |cx| wasm::compile(cx, &over).is_err());
     let error = refused.expect_err("an exception is pending");

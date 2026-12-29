@@ -16,7 +16,7 @@ How a release is cut and merged is in [`CONTRIBUTING.md`](../CONTRIBUTING.md#bra
 
 ## How to use it
 
-1. **Before the release pull request is merged** (from `dev` into `main`): run the commands that the steps give for "before the tag". They read the tip of the release branch (`$release`, set below), which is what the tag will hold, so a fault is found before anything is public. Only step 16 reads `dev`.
+1. **Before the release pull request is merged** (from `dev` into `main`): run the commands that the steps give for "before the tag". They read the tip of the release branch (`$release`, set below), which is what the tag will hold, so a fault is found before anything is public. Only step 16 reads `dev`. If the pull request is a draft, take it out of draft some hours before the release: that starts the Linux and Windows builds again on the same commit, and the merge waits for them (about 50 minutes for 0.6.0).
 2. **After the tag is cut and the release is published:** wait for the three files (the zip, its `.sha256` file and the recorded profile, `.profdata`, about 90 MB) and for the run to end (about two hours, once it has begun), download them, and go through every step. Do this before the release is announced anywhere.
 3. **Write down what was found,** in a comment on the release pull request: [the list](#the-list-to-copy) with its ticks, and under each step the lines that its commands printed. Each step is written down as met, or as not met with what it waits for, or, for steps 10 to 13, as not applying because no program in the package has the blocker. None is left out.
 4. **A release passes when every step that applies is met.** This page does not decide what is done with a release that does not pass. Whoever merges the release pull request has the list in front of them, and to publish with a step that is not met is a decision for the owner of the repository, written on that pull request.
@@ -59,6 +59,7 @@ Release checklist (docs/releasing.md) for <tag>
 - [ ] 15. The program calls itself by the number of the tag
 - [ ] 16. `SECURITY.md` is right for this release
 - [ ] 17. Windows: a packet capture shows that with a proxy set nothing goes past it
+- [ ] 18. Every shape of WebAssembly module ends within the compiler's limits, on Linux and Windows
 ```
 
 ## The licence steps
@@ -108,7 +109,7 @@ The last line prints what stands where the tag belongs, to be read: a count of t
 
 **That the page is the one for this build, and not an older one,** is shown by the check that issue #189 added: the pages stay checked in, and `python3 etc/ci/licence_pages.py check`, which the `Dependencies` check runs on every pull request, fails when a page is not what `cargo-about` writes for the current `Cargo.lock`, manifests, `about.toml` and `etc/about.hbs` ([how the pages are made](building.md#how-the-licence-pages-are-made)). There is one page for each program (`resources/resource_protocol/license.html` for servoshell, `preck/shell/LICENCES.html`, `preck/headless/LICENCES.html`), each made from the packages and features of that program. Before the tag, run that check on the tip of the release branch (`git switch --detach "$release" && python3 etc/ci/licence_pages.py check`, which needs `cargo-about`), and `git show "$release:preck/shell/LICENCES.html" | grep -c 'Servo Project</a>'` must print `0`.
 
-**Today.** Met, once a release build has filled in the tag: the template has the paragraph (issue #188), the pages are written for each program and held to `Cargo.lock` by a check (issue #189), and the release build puts its tag in before it compiles. The pages of servoshell and `preck-shell` are made from the default features, so the page of servoshell may list a few packages that the published build does not hold (the Windows download builds it with `--media-stack dummy`): too many, never too few.
+**Today.** Met, once a release build has filled in the tag: the template has the paragraph (issue #188), the pages are written for each program and held to `Cargo.lock` by a check (issue #189), and the release build puts its tag in before it compiles. The pages of servoshell and `preck-shell` are made with SpiderMonkey, the engine of a release, named by its features (`etc/ci/licence_pages.py`), so the page of servoshell may list a few packages that the published build does not hold (the Windows download builds it with `--media-stack dummy`): too many, never too few.
 
 ### 3. Each program in the package can show the page, and a file beside the program holds it
 
@@ -224,6 +225,8 @@ gh api "repos/$repo/actions/jobs/$job/logs" | grep 'Licence check passed'      #
 unzip -p "$zip" SOURCE.txt | grep -c -F "release $tag,"                        # must print: 1
 unzip -Z1 "$zip" | grep -c -i '\.dll$'                                         # must print: 5, the DLLs of docs/licences-native.md section 1.1
 unzip -Z1 "$zip" | grep -i -E '(^|/)(gst|avcodec|avformat|swresample)'                  # must print nothing: no GStreamer, no FFmpeg
+gh api "repos/$repo/actions/jobs/$job/logs" | grep 'and not the other engine'     # one line: preck-shell.exe and the engine of the release (issue #2209)
+unzip -Z1 "$zip" | grep -c 'preck-wasm-compiler'                               # must print: 0 for a release on SpiderMonkey
 ```
 
 The check itself fails the build, and nothing is attached, if a DLL has no line in the index, if a text that the index names is missing, or if anything of GStreamer is in the zip or imported by the program (`etc/ci/collect-windows-build.ps1`, [checks/windows-download.md](checks/windows-download.md#the-windows-download)). A zip made before issue #269 (such as the one of `v0.2.0-rc.1`) has 91 DLLs and a `gstreamer-version:` line in its index, and does not pass this step.
@@ -332,7 +335,22 @@ If the statement itself has been revised since the last release, the note follow
 
 **Rule.** The leak test of the proxy does not run on Windows ([the design of proxy settings](design/proxy.md), section 7). Before a release whose Windows window has proxy settings, the build is run on Windows with a proxy set while the computer's network traffic is captured, and the capture holds no connection and no name lookup of the browser but those to the proxy. The pages tried are those of the rows of `etc/ci/check_proxy_leaks.py`, a download, a real HTTPS page for the certificate checks, a start with no page, and a start at a `file:` address of another computer (XP16), where Windows may look nothing up and may open no connection of file sharing (TCP 445 or 139).
 
-**Shown by.** The script `etc/ci/check-proxy-windows.ps1` on the commit of the release, as a [job started by hand](checks.md#jobs-by-hand) with `system=windows`: it builds the window and runs `etc/ci/check_proxy_windows.py`, which records the firewall's log, the log of the DNS client and a packet capture (`pktmon`), without a proxy as the control, with an HTTP proxy and with SOCKS5. The job is green and its `report.txt` ends with `every run is ok`; write the run down with the tick. A job's log and results are public: for a change that may open a way past the proxy, run the script on a Windows of your own, as an administrator. The job builds the debug build, so it shows what the code does, not what the package holds. It also has the dummy media player, so the rows `video.invalid` and `audio.invalid` may not reach the proxy and nothing is required of them; a lookup or a direct connection for them still fails the run. Windows' logs can miss a connection or a lookup of the runner's own programs: what the capture holds and no log of that run names passes only if a log of another run of the same job names it for one of a fixed list of those programs (`RUNNER_PROGRAMS` and `provjobd` in the script; never `svchost.exe` or `system`), as an outbound connection or a lookup, and never for a name of the pages, an address that the browser or the proxy used, ports 139 and 445 or UDP to 443; the report shows each as `passed:`, with the program and the run. Not covered: the system's location service, which is not asked while a proxy is set (XP15) but which the job does not drive through a site's question.
+**Shown by.** The script `etc/ci/check-proxy-windows.ps1` on the commit of the release, as a [job started by hand](checks.md#jobs-by-hand) with `system=windows`: it builds the window with the engine of a release (`RELEASE_ENGINE` in `release-build.yml`) and runs `etc/ci/check_proxy_windows.py`, which records the firewall's log, the log of the DNS client, a packet capture (`pktmon`) and Windows' trace of calls between processes, without a proxy as the control, with an HTTP proxy and with SOCKS5. The job is green and its `report.txt` ends with `every run is ok`; write the run down with the tick. A job's log and results are public: for a change that may open a way past the proxy, run the script on a Windows of your own, as an administrator. The job builds the debug build, so it shows what the code does, not what the package holds. It also has the dummy media player, so the rows `video.invalid` and `audio.invalid` may not reach the proxy and nothing is required of them; a lookup or a direct connection for them still fails the run. Windows' logs can miss a connection or a lookup of the runner's own programs: what the capture holds and no log of that run names passes only if a log of another run of the same job names it for one of a fixed list of those programs (`RUNNER_PROGRAMS` and `provjobd` in the script; never `svchost.exe` or `system`), as an outbound connection or a lookup, and never for a name of the pages, an address that the browser or the proxy used, ports 139 and 445 or UDP to 443; the report shows each as `passed:`, with the program and the run. Windows also searches for a proxy by itself now and then (it looks up the name `wpad`), with no browser running too. A service makes that lookup, so the script goes by the programs that had it search, which the trace of calls names: if the browser is one of them in a run with a proxy, the run fails, with a lookup or without. It also fails if the trace lost events, does not say whether it did, or holds no call of the browser. A lookup of `wpad`, in the log of the DNS client or in the capture, passes only if no program but the runner's own had Windows search in that run, and is shown as `passed:` too. The control must show the browser having it search, or the trace proves nothing. Not covered: the system's location service, which is not asked while a proxy is set (XP15) but which the job does not drive through a site's question.
+
+## The compiler of WebAssembly
+
+### 18. Every shape of module ends within the limits
+
+**Rule.** The builds on Boa compile a WebAssembly module in a process of its own, which has limits on its memory and its time. Every shape of module that is known to be slow or large (`preck/wasm-compiler/tests/shapes/`) is compiled, or ends at a limit, in a release build on Linux and on Windows (issue #2121). The step applies to every release, so that the test cannot rot before a release is built on Boa.
+
+**Shown by.** The two jobs of the workflow [`Release checks`](../.github/workflows/release-checks.yml) on the release pull request, which starts them. Each prints a line for every shape: its name, the time and how it ended. Run this before the release pull request is merged:
+
+```sh
+run=$(gh run list --repo "$repo" --workflow release-checks.yml --commit "$(git rev-parse "$release")" --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run view "$run" --repo "$repo" --json jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'   # must print: two jobs, each success
+```
+
+A run takes about 20 minutes, once it has begun. The times of the first run are in [measurements/wasm-module-shapes.md](measurements/wasm-module-shapes.md).
 
 ## What cannot be ticked today
 
@@ -344,7 +362,7 @@ As of 11 December 2026; step 6 as of 25 December 2026.
 | 7 | The files that came with Servo and travel in the package have not been gone through one by one | A person's reading |
 | 10 to 13 | The browser window has the blocker, and there is no list that may be shipped, no lists file, no job that builds one, no release check, no store and no component list | The follow-ups of the lists' specification, and the component list that the roadmap asks for |
 
-Steps 1 to 5, 8, 9, 14, 15, 16 and 17 can be ticked today (step 3 for `preck-shell`, the only program in a package; step 2 once the release build has filled in the tag, which it does by itself).
+Steps 1 to 5, 8, 9, 14, 15, 16, 17 and 18 can be ticked today (step 3 for `preck-shell`, the only program in a package; step 2 once the release build has filled in the tag, which it does by itself).
 
 ## Tried
 

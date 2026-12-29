@@ -77,7 +77,6 @@ pub(crate) struct ShadowRoot {
     /// The [`DocumentFragment`] that this [`ShadowRoot`] inherits from.
     document_fragment: DocumentFragment,
     document_or_shadow_root: DocumentOrShadowRoot,
-    document: Dom<Document>,
     /// List of author styles associated with nodes in this shadow tree.
     #[custom_trace]
     author_styles: DomRefCell<AuthorStyles<ServoStylesheetInDocument>>,
@@ -137,7 +136,6 @@ impl ShadowRoot {
         ShadowRoot {
             document_fragment,
             document_or_shadow_root: DocumentOrShadowRoot::new(document.window()),
-            document: Dom::from_ref(document),
             author_styles: DomRefCell::new(AuthorStyles::new()),
             stylesheet_list: MutNullableDom::new(None),
             window: Dom::from_ref(document.window()),
@@ -184,10 +182,6 @@ impl ShadowRoot {
             .expect("ShadowRoot always has an element as host")
     }
 
-    pub(crate) fn owner_doc(&self) -> &Document {
-        &self.document
-    }
-
     pub(crate) fn stylesheet_count(&self) -> usize {
         self.author_styles.borrow().stylesheets.len()
     }
@@ -216,30 +210,34 @@ impl ShadowRoot {
         owner_node: &Element,
         sheet: Arc<Stylesheet>,
     ) {
-        let stylesheets = &mut self.author_styles.borrow_mut().stylesheets;
+        {
+            let stylesheets = &mut self.author_styles.borrow_mut().stylesheets;
 
-        // FIXME(stevennovaryo): This is almost identical with the one in Document::add_stylesheet.
-        let insertion_point = stylesheets
-            .iter()
-            .find(|sheet_in_shadow| {
-                match &sheet_in_shadow.owner {
-                    StylesheetSource::Element(other_node) => owner_node
-                        .upcast::<Node>()
-                        .is_before(no_gc, other_node.upcast()),
-                    // Non-constructed stylesheet should be ordered before the
-                    // constructed ones.
-                    StylesheetSource::Constructed(_) => true,
-                }
-            })
-            .cloned();
+            // FIXME(stevennovaryo): This is almost identical with the one in Document::add_stylesheet.
+            let insertion_point = stylesheets
+                .iter()
+                .find(|sheet_in_shadow| {
+                    match &sheet_in_shadow.owner {
+                        StylesheetSource::Element(other_node) => owner_node
+                            .upcast::<Node>()
+                            .is_before(no_gc, other_node.upcast()),
+                        // Non-constructed stylesheet should be ordered before the
+                        // constructed ones.
+                        StylesheetSource::Constructed(_) => true,
+                    }
+                })
+                .cloned();
 
-        DocumentOrShadowRoot::add_stylesheet(
-            StylesheetSource::Element(Dom::from_ref(owner_node)),
-            StylesheetSetRef::Author(stylesheets),
-            sheet,
-            insertion_point,
-            self.document.style_shared_author_lock(),
-        );
+            DocumentOrShadowRoot::add_stylesheet(
+                StylesheetSource::Element(Dom::from_ref(owner_node)),
+                StylesheetSetRef::Author(stylesheets),
+                sheet,
+                insertion_point,
+                self.owner_document().style_shared_author_lock(),
+            );
+        }
+        // Layout only reads the sheets of a shadow root again when it is told to.
+        self.invalidate_stylesheets(no_gc);
     }
 
     /// Append a constructed stylesheet to the back of shadow root stylesheet set.
@@ -254,7 +252,7 @@ impl ShadowRoot {
             StylesheetSetRef::Author(stylesheets),
             sheet,
             None,
-            self.document.style_shared_author_lock(),
+            self.owner_document().style_shared_author_lock(),
         );
     }
 
@@ -269,14 +267,16 @@ impl ShadowRoot {
     }
 
     pub(crate) fn invalidate_stylesheets(&self, no_gc: &NoGC) {
-        self.document.invalidate_shadow_roots_stylesheets();
+        // The node document, which is another one after the host was adopted.
+        let document = self.owner_document();
+        document.invalidate_shadow_roots_stylesheets();
         self.author_styles.borrow_mut().stylesheets.force_dirty();
         // Mark the host element dirty so a reflow will be performed.
         self.Host().upcast::<Node>().dirty(no_gc, NodeDamage::Style);
 
         // Also mark the host element with `RestyleHint::restyle_subtree` so a reflow
         // can traverse into the shadow tree.
-        let mut restyle = self.document.ensure_pending_restyle(&self.Host());
+        let mut restyle = document.ensure_pending_restyle(&self.Host());
         restyle.hint.insert(RestyleHint::restyle_subtree());
     }
 
@@ -412,7 +412,7 @@ impl ShadowRootMethods<crate::DomTypeHolder> for ShadowRoot {
             x,
             y,
             None,
-            self.document.has_browsing_context(),
+            self.owner_document().has_browsing_context(),
         ) {
             Some(e) => {
                 let retargeted_node = e.upcast::<EventTarget>().retarget(self.upcast());
@@ -440,7 +440,7 @@ impl ShadowRootMethods<crate::DomTypeHolder> for ShadowRoot {
                 x,
                 y,
                 None,
-                self.document.has_browsing_context(),
+                self.owner_document().has_browsing_context(),
             )
             .iter()
         {
@@ -654,7 +654,7 @@ impl ShadowRootMethods<crate::DomTypeHolder> for ShadowRoot {
     fn GetFullscreenElement(&self) -> Option<DomRoot<Element>> {
         DocumentOrShadowRoot::get_fullscreen_element(
             self.upcast::<Node>(),
-            self.document.overlay_handler().fullscreen_element(),
+            self.owner_document().overlay_handler().fullscreen_element(),
         )
     }
 }

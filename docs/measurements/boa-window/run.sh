@@ -40,7 +40,7 @@ python=(uv run --frozen python)
 
 build() {
     local engine=$1
-    local features=()
+    local features=(--no-default-features --features "window,spidermonkey")
     mkdir -p "${out}/bin" target/release
     # "mach build" ends with an error while there is no servoshell to be found.
     [[ -e "target/release/servoshell${exe}" ]] || : >"target/release/servoshell${exe}"

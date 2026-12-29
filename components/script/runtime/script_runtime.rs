@@ -110,7 +110,7 @@ use crate::ScriptThread;
 // the file lists one by one with what replaces each.
 #[cfg(not(feature = "spidermonkey"))]
 pub(crate) use crate::boa::runtime::script_runtime::{
-    ParentOfWorker, PerGlobalInterfaceSizes, Runtime, StreamConsumer, compute_size, get_reports,
+    ParentOfWorker, Runtime, StreamConsumer, compute_size, get_reports,
 };
 #[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::codegen::Bindings::ResponseBinding::Response_Binding::ResponseMethods;

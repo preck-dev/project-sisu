@@ -1,0 +1,266 @@
+/* Copyright (c) Preck.Dev
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! The selector `:has()`, and that the page follows its changes.
+//! <https://drafts.csswg.org/selectors-4/#relational>
+//!
+//! Every target has `z-index: 0` until the rule with `:has()` of its group matches, and then 1.
+mod common;
+
+use std::rc::Rc;
+
+use servo::{InputEvent, JSValue, MouseMoveEvent, WebView, WebViewBuilder};
+use url::Url;
+use webrender_api::units::DevicePoint;
+
+use crate::common::{
+    ServoTest, WebViewDelegateImpl, evaluate_javascript,
+    show_webview_and_wait_for_rendering_to_be_ready,
+};
+
+/// Puts `body` with `style` into a page and returns a function that runs a script in it.
+/// Neither may hold a `#` or a `%`.
+fn open(style: &str, body: &str) -> (ServoTest, WebView) {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let page = format!(
+        "data:text/html,<!DOCTYPE html><style>.t {{ z-index: 0 }} {style}</style>\
+         <body>{body}<script>\
+         function q(s) {{ return document.querySelector(s) }} \
+         function z(...s) {{ return s.map(s => getComputedStyle(q(s)).zIndex).join('') }} \
+         function el(c) {{ const e = document.createElement('div'); e.className = c; return e }}\
+         </script>"
+    );
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse(&page).unwrap())
+        .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    (servo_test, webview)
+}
+
+/// Runs each script in turn. It must return the string beside it.
+fn check(servo_test: &ServoTest, webview: &WebView, steps: &[(&str, &str)]) {
+    for (script, expected) in steps {
+        assert_eq!(
+            evaluate_javascript(servo_test, webview.clone(), script),
+            Ok(JSValue::String((*expected).into())),
+            "{script}"
+        );
+    }
+}
+
+#[test]
+fn test_has_in_scripts() {
+    let (servo_test, webview) = open("", "<div class=a><p class=b><i class=c></i></p></div>");
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("String(CSS.supports('selector(:has(a))'))", "true"),
+            ("q('div:has(.c)').className", "a"),
+            ("String(q('.a').matches(':has(> .b)'))", "true"),
+            ("String(q('.a').matches(':has(> .c)'))", "false"),
+            ("q('.c').closest(':has(> .c)').className", "b"),
+            (
+                "String(document.querySelectorAll(':not(:has(*))').length > 0)",
+                "true",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn test_has_follows_attributes_and_classes() {
+    let (servo_test, webview) = open(
+        ".attr:has([data-x]) .t, .cls:has(.on) .t, .id:has([id=k]) .t { z-index: 1 } \
+         .not:not(:has(.y)) .t, .is:is(:has(.y), .none) .t { z-index: 1 }",
+        "<div class=attr><i></i><b class=t></b></div>\
+         <div class=cls><i></i><b class=t></b></div>\
+         <div class=id><i></i><b class=t></b></div>\
+         <div class=not><i></i><b class=t></b></div>\
+         <div class=is><i></i><b class=t></b></div>",
+    );
+    let all = "z('.attr .t', '.cls .t', '.id .t', '.not .t', '.is .t')";
+    check(
+        &servo_test,
+        &webview,
+        &[
+            (all, "00010"),
+            (
+                &format!("q('.attr i').setAttribute('data-x', ''); {all}"),
+                "10010",
+            ),
+            (&format!("q('.cls i').className = 'on'; {all}"), "11010"),
+            (&format!("q('.id i').id = 'k'; {all}"), "11110"),
+            (&format!("q('.not i').className = 'y'; {all}"), "11100"),
+            (&format!("q('.is i').className = 'y'; {all}"), "11101"),
+            (
+                &format!(
+                    "q('.attr i').removeAttribute('data-x'); q('.cls i').className = ''; \
+                     q('.id i').id = ''; q('.not i').className = ''; q('.is i').className = ''; \
+                     {all}"
+                ),
+                "00010",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn test_has_follows_the_tree() {
+    let (servo_test, webview) = open(
+        ".child:has(> .new) .t, .deep:has(.new) .t, .next:has(+ .new), .later:has(~ .new) \
+         { z-index: 1 } \
+         .from:has(.m) .t, .to:has(.m) .t { z-index: 1 } \
+         .empty:has(> i:empty) .t, .nth:has(> i:nth-child(2)) .t { z-index: 1 } \
+         .last:has(> .n:last-child) .t { z-index: 1 }",
+        "<div class=child><b class=t></b></div>\
+         <div class=deep><i></i><b class=t></b></div>\
+         <div class=sibs><b class='next t'></b></div>\
+         <div class=sibs2><b class='later t'></b><i></i></div>\
+         <div class=from><i class=m></i><b class=t></b></div><div class=to><b class=t></b></div>\
+         <div class=empty><i></i><b class=t></b></div>\
+         <div class=nth><b class=t></b><i></i></div>\
+         <div class=last><b class=t></b><u class=n></u></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            // Added and removed.
+            ("z('.child .t', '.deep .t')", "00"),
+            (
+                "q('.child').append(el('new')); q('.deep i').append(el('new')); \
+                 z('.child .t', '.deep .t')",
+                "11",
+            ),
+            (
+                "q('.child .new').remove(); q('.deep .new').remove(); z('.child .t', '.deep .t')",
+                "00",
+            ),
+            // Siblings.
+            ("z('.next', '.later')", "00"),
+            (
+                "q('.sibs').append(el('new')); q('.sibs2').append(el('new')); z('.next', '.later')",
+                "11",
+            ),
+            (
+                "q('.next').after(el('between')); z('.next', '.later')",
+                "01",
+            ),
+            ("q('.between').remove(); z('.next', '.later')", "11"),
+            (
+                "q('.sibs .new').remove(); q('.sibs2 .new').remove(); z('.next', '.later')",
+                "00",
+            ),
+            // Moved, with and without a new start of its life in the tree.
+            ("z('.from .t', '.to .t')", "10"),
+            ("q('.to').append(q('.m')); z('.from .t', '.to .t')", "01"),
+            (
+                "q('.from').moveBefore(q('.m'), null); z('.from .t', '.to .t')",
+                "10",
+            ),
+            // Pseudo-classes of the tree and of the contents.
+            ("z('.empty .t', '.nth .t', '.last .t')", "111"),
+            ("q('.empty i').append('text'); z('.empty .t')", "0"),
+            ("q('.empty i').textContent = ''; z('.empty .t')", "1"),
+            ("q('.nth').prepend(el('first')); z('.nth .t')", "0"),
+            ("q('.first').remove(); z('.nth .t')", "1"),
+            ("q('.last').append(el('after')); z('.last .t')", "0"),
+            ("q('.after').remove(); z('.last .t')", "1"),
+        ],
+    );
+}
+
+#[test]
+fn test_has_follows_states() {
+    let (servo_test, webview) = open(
+        ".chk:has(:checked) .t, .foc:has(:focus) .t, .hidden:has(:checked) .t, \
+         .hidden:has([data-x]) .u { z-index: 1 } \
+         .hov:has(i:hover) .t { z-index: 1 } \
+         .hov i { position: fixed; left: 0; top: 0; width: 50px; height: 50px }",
+        "<div class=hov><i></i><b class=t></b></div>\
+         <div class=chk><input type=checkbox><b class=t></b></div>\
+         <div class=foc><input><b class=t></b></div>\
+         <div class=hidden><div style='display: none'><input type=checkbox></div>\
+         <b class=t></b><b class='u t'></b></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            (
+                "z('.chk .t', '.foc .t', '.hidden .t', '.hidden .u')",
+                "0000",
+            ),
+            ("q('.chk input').checked = true; z('.chk .t')", "1"),
+            ("q('.chk input').checked = false; z('.chk .t')", "0"),
+            ("q('.foc input').focus(); z('.foc .t')", "1"),
+            ("q('.foc input').blur(); z('.foc .t')", "0"),
+            // What changes is not styled itself.
+            ("q('.hidden input').checked = true; z('.hidden .t')", "1"),
+            ("q('.hidden input').checked = false; z('.hidden .t')", "0"),
+            (
+                "q('.hidden input').setAttribute('data-x', ''); z('.hidden .u')",
+                "1",
+            ),
+            ("z('.hov .t')", "0"),
+        ],
+    );
+
+    let hovered = |expected: &str| {
+        let value = evaluate_javascript(&servo_test, webview.clone(), "z('.hov .t')");
+        value != Ok(JSValue::String(expected.into()))
+    };
+    for (x, expected) in [(10., "1"), (200., "0")] {
+        webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
+            DevicePoint::new(x, x).into(),
+        )));
+        servo_test.spin(|| hovered(expected));
+    }
+}
+
+/// The page of the issue: a rule for what has nothing of a kind.
+#[test]
+fn test_has_in_not_behind_a_sibling_combinator() {
+    let (servo_test, webview) = open(
+        ".a ~ .a .t:not(:has(.y)) { z-index: 1 }",
+        "<div class=a><div class=t><p class=y>one</p></div></div>\
+         <div class=a><div class=t>two</div></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.a .t', '.a ~ .a .t')", "01"),
+            ("q('.a ~ .a .t').append(el('y')); z('.a ~ .a .t')", "0"),
+            ("q('.a ~ .a .y').remove(); z('.a ~ .a .t')", "1"),
+        ],
+    );
+}
+
+#[test]
+fn test_has_in_a_shadow_tree() {
+    let (servo_test, webview) = open("", "<div class=host></div>");
+    check(
+        &servo_test,
+        &webview,
+        &[
+            (
+                "window.root = q('.host').attachShadow({mode: 'open'}); \
+                 root.innerHTML = '<style>.t { z-index: 0 } .p:has(.q) .t { z-index: 1 }</style>\
+                 <div class=p><i></i><b class=t></b></div>'; \
+                 window.s = () => getComputedStyle(root.querySelector('.t')).zIndex; s()",
+                "0",
+            ),
+            ("root.querySelector('i').className = 'q'; s()", "1"),
+            ("root.querySelector('i').className = ''; s()", "0"),
+            ("root.querySelector('i').append(el('q')); s()", "1"),
+            ("root.querySelector('.q').remove(); s()", "0"),
+        ],
+    );
+}

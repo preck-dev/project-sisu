@@ -29,8 +29,8 @@ use layout_api::{
     IFrameSizes, LCPCandidate, Layout, LayoutConfig, LayoutDamage, LayoutElement, LayoutFactory,
     LayoutNode, NodeRenderingType, OffsetParentResponse, PhysicalSides, QueryMsg, ReflowGoal,
     ReflowPhasesRun, ReflowRequest, ReflowRequestAccessibility, ReflowRequestRestyle, ReflowResult,
-    ReflowStatistics, ScrollContainerQueryFlags, ScrollContainerResponse, SegmentGranularity,
-    TrustedNodeAddress, node_id_from_scroll_id, with_layout_state,
+    ReflowStatistics, RelativeSelectorMutation, ScrollContainerQueryFlags, ScrollContainerResponse,
+    SegmentGranularity, TrustedNodeAddress, node_id_from_scroll_id, with_layout_state,
 };
 use log::{debug, warn};
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
@@ -89,14 +89,14 @@ use style::{Zero, driver};
 use style_traits::{CSSPixel, SpeculativePainter};
 use stylo_atoms::Atom;
 use url::Url;
-use webrender_api::ExternalScrollId;
-use webrender_api::units::{DevicePixel, LayoutRect, LayoutVector2D};
+use webrender_api::units::{DevicePixel, LayoutPoint, LayoutRect, LayoutVector2D};
+use webrender_api::{BuiltDisplayList, ExternalScrollId};
 
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
 use crate::display_list::{
-    DisplayListBuilder, HitTest, MaskImages, PaintTimingHandler, StackingContextTree,
-    TopLayerContents,
+    DisplayListBuilder, DisplayListHash, HitTest, LastSent, MaskImages, PaintTimingHandler,
+    StackingContextTree, TopLayerContents,
 };
 use crate::dom::NodeExt;
 use crate::query::{
@@ -111,7 +111,7 @@ use crate::query::{
 };
 use crate::selection::PositionInInlineFormattingContext;
 use crate::traversal::{RecalcStyle, compute_damage_and_rebuild_box_tree};
-use crate::{BoxTree, FragmentTree, container_queries};
+use crate::{BoxTree, FragmentTree, container_queries, relative_selectors};
 
 // This mutex is necessary due to syncronisation issues between two different types of thread-local storage
 // which manifest themselves when the layout thread tries to layout iframes in parallel with the main page
@@ -204,6 +204,9 @@ pub struct LayoutThread {
     /// time. See [`StyleData::first_styled_reflow`].
     reflow_number: Cell<u32>,
 
+    /// What the last display list sent to `Paint` was.
+    last_display_list_hash: LastSent,
+
     /// Whether or not cumulative containing blocks offsets have been set into the
     /// [`FragmentTree`]. This typically happens during [`StackingContextTree`]
     /// construction, but if a layout query needs these value beforehand, they are
@@ -224,6 +227,11 @@ pub struct LayoutThread {
 
     /// The [`StackingContextTree`] cached from previous layouts.
     stacking_context_tree: RefCell<Option<StackingContextTree>>,
+
+    /// The latest hit test and its answer. The same point is often asked about several times
+    /// in a row, by one input event after another and by the page's script, and each hit test
+    /// walks the whole tree. Emptied whenever styles, the tree or a scroll offset may have changed.
+    last_hit_test: RefCell<Option<(HitTestFlags, LayoutPoint, HitTestResult)>>,
 
     // A cache that maps image resources specified in CSS (e.g as the `url()` value
     // for `background-image` or `content` properties) to either the final resolved
@@ -421,6 +429,20 @@ impl Layout for LayoutThread {
                 return NodeRenderingType::NotRendered;
             };
             node.rendering_type()
+        })
+    }
+
+    fn invalidate_relative_selectors(
+        &self,
+        element: TrustedNodeAddress,
+        mutation: RelativeSelectorMutation,
+    ) -> Vec<UntrustedNodeAddress> {
+        with_layout_state(|| {
+            let Some(element) = (unsafe { ServoLayoutNode::new(&element) }).as_element() else {
+                return Vec::new();
+            };
+            let element = unsafe { element.dangerous_style_element() };
+            relative_selectors::invalidate_for_mutation(&self.stylist, element, mutation)
         })
     }
 
@@ -756,17 +778,22 @@ impl Layout for LayoutThread {
     }
 
     #[servo_tracing::instrument(skip_all)]
-    fn hit_test(
-        &self,
-        flags: HitTestFlags,
-        point: webrender_api::units::LayoutPoint,
-    ) -> HitTestResult {
+    fn hit_test(&self, flags: HitTestFlags, point: LayoutPoint) -> HitTestResult {
+        if let Some((last_flags, last_point, result)) = &*self.last_hit_test.borrow() &&
+            *last_flags == flags &&
+            *last_point == point
+        {
+            return result.clone();
+        }
         with_layout_state(|| {
-            self.stacking_context_tree
+            let result = self
+                .stacking_context_tree
                 .borrow_mut()
                 .as_mut()
                 .map(|tree| HitTest::run(flags, tree, point))
-                .unwrap_or_default()
+                .unwrap_or_default();
+            *self.last_hit_test.borrow_mut() = Some((flags, point, result.clone()));
+            result
         })
     }
 
@@ -877,6 +904,7 @@ impl Layout for LayoutThread {
             .paint_info
             .scroll_tree
             .set_all_scroll_offsets(scroll_states);
+        self.last_hit_test.take();
 
         // Accessibility node bounds are relative to the viewport origin, so a renderer scroll
         // makes every one of them stale without any reflow occurring. Requesting an accessibility
@@ -922,6 +950,12 @@ impl Layout for LayoutThread {
 
     fn set_needs_new_display_list(&self) {
         self.need_new_display_list.set(true);
+    }
+
+    fn forget_last_display_list(&self) {
+        self.last_display_list_hash.forget();
+        // Nor is it known that `Paint` has an empty one.
+        self.last_display_list_was_empty.set(false);
     }
 
     /// <https://drafts.css-houdini.org/css-properties-values-api-1/#the-registerproperty-function>
@@ -1058,10 +1092,12 @@ impl LayoutThread {
             has_size_containers: Cell::new(false),
             container_queries_pending: Cell::new(false),
             reflow_number: Cell::new(0),
+            last_display_list_hash: Default::default(),
             need_new_stacking_context_tree: Cell::new(false),
             box_tree: Default::default(),
             fragment_tree: Default::default(),
             stacking_context_tree: Default::default(),
+            last_hit_test: Default::default(),
             paint_api: config.paint_api,
             stylist: Stylist::new(device, QuirksMode::NoQuirks),
             resolved_images_cache: Default::default(),
@@ -1522,7 +1558,7 @@ impl LayoutThread {
         mut accessibility_damage: Option<&mut AccessibilityDamageMap<'dom>>,
     ) -> (ReflowPhasesRun, IFrameSizes, WebFontSetDifference) {
         let mut snapshot_map = SnapshotMap::new();
-        let _snapshot_setter = match reflow_request.restyle.as_mut() {
+        let snapshot_setter = match reflow_request.restyle.as_mut() {
             Some(restyle) => SnapshotSetter::new(restyle, &mut snapshot_map),
             None => return Default::default(),
         };
@@ -1561,6 +1597,13 @@ impl LayoutThread {
         stylist_update
             .invalidation_set
             .process_style(dangerous_root_element, Some(&snapshot_map));
+        for element in &snapshot_setter.elements_with_snapshot {
+            relative_selectors::invalidate_for_snapshot(
+                &self.stylist,
+                unsafe { element.dangerous_style_element() },
+                &snapshot_map,
+            );
+        }
 
         if self.previously_highlighted_dom_node.get() != reflow_request.highlighted_dom_node {
             // Need to manually force layout to build a new display list regardless of whether the box tree
@@ -1610,7 +1653,7 @@ impl LayoutThread {
             let _span = profile_traits::trace_span!("Styling").entered();
 
             // Without a dirty root (the passes for container queries) start at the root.
-            let original_dirty_root = match restyle.dirty_root {
+            let mut original_dirty_root = match restyle.dirty_root {
                 Some(address) => unsafe {
                     ServoLayoutNode::new(&address)
                         .as_element()
@@ -1619,6 +1662,16 @@ impl LayoutThread {
                 },
                 None => dangerous_root_element,
             };
+
+            // Relative selector invalidation may have dirtied elements outside of the
+            // subtree of the dirty root, in which case the traversal must start from the
+            // root of the document.
+            if original_dirty_root != dangerous_root_element &&
+                dangerous_root_element.has_dirty_descendants()
+            {
+                relative_selectors::note_dirty_ancestors(original_dirty_root);
+                original_dirty_root = dangerous_root_element;
+            }
 
             recalc_style_traversal = RecalcStyle::new(&layout_context);
             let token = {
@@ -1671,6 +1724,10 @@ impl LayoutThread {
             }
         };
 
+        // Without damage no box or fragment has a new style, so a hit test would answer the same.
+        if !damage.is_empty() {
+            self.last_hit_test.take();
+        }
         if damage.contains(LayoutDamage::RebuildStackingContextTree) {
             self.need_new_stacking_context_tree.set(true);
         }
@@ -1840,6 +1897,7 @@ impl LayoutThread {
         }
 
         *stacking_context_tree = Some(new_stacking_context_tree);
+        self.last_hit_test.take();
 
         // The stacking context tree is up-to-date again.
         self.need_new_stacking_context_tree.set(false);
@@ -1940,12 +1998,25 @@ impl LayoutThread {
             .collect();
         *self.pending_container_timing_records.borrow_mut() = container_timing_records;
 
+        let (payload, descriptor) = built_display_list.into_data();
+        // `Paint` can refuse the list of a page in a frame, or leave it out for lack of room,
+        // and nothing tells layout. So each list of such a page is sent: the next one that
+        // `Paint` can take puts the page there again.
+        let send = self.is_iframe ||
+            self.last_display_list_hash.offer(
+                DisplayListHash::new(&stacking_context_tree.paint_info, &payload),
+                &stacking_context_tree.paint_info,
+            );
         self.send_image_updates(mask_images.take_new_images());
-        self.paint_api.send_display_list(
-            self.webview_id,
-            &stacking_context_tree.paint_info,
-            built_display_list,
-        );
+        if send {
+            self.paint_api.send_display_list(
+                self.webview_id,
+                &stacking_context_tree.paint_info,
+                BuiltDisplayList::from_data(payload, descriptor),
+            );
+        } else {
+            debug!("The display list is not sent: it is the same as the last one");
+        }
         self.send_image_updates(mask_images.remove_unused());
 
         let (keys, instance_keys) = self
@@ -1958,7 +2029,7 @@ impl LayoutThread {
         self.need_new_display_list.set(false);
         self.previously_highlighted_dom_node
             .set(reflow_request.highlighted_dom_node);
-        true
+        send
     }
 
     fn set_scroll_offset_from_script(
@@ -1980,6 +2051,7 @@ impl LayoutThread {
                 ScrollType::Script,
             )
         {
+            self.last_hit_test.take();
             self.paint_api.scroll_node_by_delta(
                 self.webview_id,
                 self.id.into(),
@@ -2028,8 +2100,10 @@ impl LayoutThread {
         self.box_tree.borrow_mut().take();
         self.fragment_tree.borrow_mut().take();
         self.stacking_context_tree.borrow_mut().take();
+        self.last_hit_test.take();
         self.need_new_stacking_context_tree.set(false);
         self.need_new_display_list.set(false);
+        self.last_display_list_hash.forget();
 
         // If the last display list was also empty a new one is not necessary.
         if self.last_display_list_was_empty.get() {
@@ -2326,21 +2400,23 @@ impl SnapshotSetter<'_> {
         for (element, restyle) in restyles {
             let element = unsafe { ServoLayoutNode::new(&element).as_element().unwrap() };
 
+            // Snapshots of unstyled elements are still needed for relative selector
+            // invalidation.
+            if let Some(s) = restyle.snapshot {
+                element.set_has_snapshot();
+                snapshot_map.insert(element.as_node().opaque(), s);
+            }
+
             // If we haven't styled this node yet, we don't need to track a
             // restyle.
             let Some(mut style_data) = element
                 .style_data()
                 .map(|data| data.element_data.borrow_mut())
             else {
-                element.unset_snapshot_flags();
                 continue;
             };
 
             debug!("Noting restyle for {:?}: {:?}", element, style_data);
-            if let Some(s) = restyle.snapshot {
-                element.set_has_snapshot();
-                snapshot_map.insert(element.as_node().opaque(), s);
-            }
 
             // Stash the data on the element for processing by the style system.
             style_data.hint.insert(restyle.hint);

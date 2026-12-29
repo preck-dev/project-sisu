@@ -6,12 +6,12 @@
 
 //! Compiling, on threads of its own (`docs/design/boa-swap/milestone-8.md`, section 7).
 //!
-//! A compile cannot be stopped. So a process has [`THREADS`] threads for it, and no more, and
-//! the script's thread only waits: for `new WebAssembly.Module` where it stands, until the
-//! result or an interrupt, and for the forms with a promise not at all. A compile that nobody
-//! waits for any more is not started; one that has started runs to its end, which
-//! [`cost`](super::cost) bounds. Those whose compiles wait are served in turn: each an [`Owner`],
-//! which the engine takes to be a tab, with its workers.
+//! Each compile is made by a compiler process of its own (issue #1990), which has the limits. A
+//! process has [`THREADS`] threads that wait for one, and no more, and the script's thread only
+//! waits: for `new WebAssembly.Module` where it stands, until the result or an interrupt, and
+//! for the forms with a promise not at all. A compile that nobody waits for any more is not
+//! started, and one that has started is ended. Those whose compiles wait are served in turn:
+//! each an [`Owner`], which the engine takes to be a tab, with its workers.
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -25,6 +25,7 @@ use std::time::Duration;
 use boa_engine::error::RuntimeLimitError;
 use boa_engine::{JsError, JsNativeError};
 
+use super::limits::met;
 use super::{MODULE_BYTES, Module, build, throw_compile_error};
 use crate::boa::context::JSContext;
 use crate::boa::dom::ContextAccess;
@@ -41,7 +42,7 @@ const WAITING_BYTES: usize = 8 * MODULE_BYTES;
 /// another refused.
 const OWNER_BYTES: usize = WAITING_BYTES / 2;
 
-/// Cranelift is given what a script's thread has.
+/// What a script's thread has: a test's compiler compiles on this thread.
 const STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// How often a thread that waits for a compile looks at its interrupt flag.
@@ -171,11 +172,12 @@ impl Drop for Waiting {
 
 /// Compiles `bytes` for `owner` on a thread of its own and gives the result to `done`, on that
 /// thread, or on this one if the module is refused before it gets there. If `wanted` says no
-/// when a thread gets to it, nothing is compiled and `done` is dropped.
+/// when a thread gets to it, nothing is compiled and `done` is dropped. The compiler asks it
+/// again while it compiles.
 pub fn compile_off_thread(
     owner: Owner,
     bytes: Vec<u8>,
-    wanted: impl FnOnce() -> bool + Send + 'static,
+    wanted: impl Fn() -> bool + Send + 'static,
     done: impl FnOnce(Result<Module, Refusal>) + Send + 'static,
 ) {
     if bytes.len() > MODULE_BYTES {
@@ -194,8 +196,8 @@ pub fn compile_off_thread(
         if !wanted() {
             return;
         }
-        // A fault of the compiler must not take the thread along.
-        let result = catch_unwind(AssertUnwindSafe(|| build(&bytes)))
+        // A fault in loading must not take the thread along.
+        let result = catch_unwind(AssertUnwindSafe(|| build(&bytes, &wanted)))
             .unwrap_or_else(|_| Err(Refusal::Invalid("the compiler failed".to_owned())));
         done(result);
     };
@@ -207,6 +209,7 @@ pub fn compile_off_thread(
 pub fn throw_refusal(cx: &mut JSContext, refusal: Refusal) {
     match refusal {
         Refusal::Limit(message) => {
+            met(message);
             cx.set_pending(JsNativeError::range().with_message(message).into());
         },
         Refusal::Invalid(message) => throw_compile_error(cx, &message),
@@ -287,6 +290,7 @@ mod tests {
     /// The threads are the process's, so the tests that hold them run one at a time.
     fn alone() -> MutexGuard<'static, ()> {
         static ALONE: Mutex<()> = Mutex::new(());
+        crate::boa::wasm::set_compiler(preck_wasm_compiler::InThisProcess);
         ALONE.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -462,7 +466,10 @@ mod tests {
         drop(release);
         // The jobs give their bytes back before the next test.
         drop(done);
-        assert!(all_gone.recv_timeout(Duration::from_secs(10)).is_err());
+        assert_eq!(
+            all_gone.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
     }
 
     /// One owner cannot take all that may wait, and its jobs do not all go before another's.

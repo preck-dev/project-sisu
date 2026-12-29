@@ -91,8 +91,16 @@ pub fn set(preferences: Preferences) {
         preferences.mathml_core_enabled
     );
     stylo_static_prefs::set_pref!(
+        "layout.css.has-selector.enabled",
+        preferences.layout_css_has_selector_enabled
+    );
+    stylo_static_prefs::set_pref!(
         "layout.css.webkit-text-fill-color.enabled",
         preferences.layout_css_webkit_text_fill_color_enabled
+    );
+    stylo_static_prefs::set_pref!(
+        "layout.css.text-overflow.enabled",
+        preferences.layout_css_text_overflow_enabled
     );
     stylo_static_prefs::set_pref!(
         "layout.css.text-combine-upright.enabled",
@@ -311,8 +319,9 @@ pub struct Preferences {
     pub dom_transient_activation_duration_ms: i64,
     // feature: Web Animations | #36950 | Web/API/Web_Animations_API
     pub dom_web_animations_enabled: bool,
-    /// `WebAssembly` on a build that runs script on Boa. Off: a compile is held to an estimate
-    /// only (issue 1990). SpiderMonkey's `WebAssembly` is `js_wasm_enabled`.
+    /// `WebAssembly` on a build that runs script on Boa. A module is compiled in a process of its
+    /// own, held to limits; with the process split off that gives no isolation (issue 1990).
+    /// SpiderMonkey's `WebAssembly` is `js_wasm_enabled`.
     pub dom_webassembly_boa_enabled: bool,
     /// Enable WebGL2 APIs.
     // feature: WebGL2 | #41394 | Web/API/WebGL2RenderingContext
@@ -417,10 +426,13 @@ pub struct Preferences {
     pub layout_css_ellipse_corners_enabled: bool,
     // feature: Variable fonts | #38800 | Web/CSS/Guides/Fonts/Variable_fonts
     pub layout_css_font_variations_enabled: bool,
+    // feature: CSS :has() selector | #25133 | Web/CSS/Reference/Selectors/:has
+    pub layout_css_has_selector_enabled: bool,
     /// Enable the `mask-image` property and the properties that go with it.
     pub layout_css_masking_enabled: bool,
     /// Enable the `scroll-behavior` property.
     pub layout_css_scroll_behavior_enabled: bool,
+    pub layout_css_text_overflow_enabled: bool,
     pub layout_css_webkit_text_fill_color_enabled: bool,
     // feature: CSS writing modes | #2560 | Web/CSS/Guides/Writing_modes
     pub layout_css_writing_mode_enabled: bool,
@@ -629,7 +641,7 @@ impl Preferences {
                 cfg!(target_env = "ohos"),
             dom_transient_activation_duration_ms: 5000,
             dom_web_animations_enabled: false,
-            dom_webassembly_boa_enabled: false,
+            dom_webassembly_boa_enabled: true,
             dom_webgl2_enabled: false,
             dom_webgpu_enabled: false,
             dom_webgpu_wgpu_backend: String::new(),
@@ -710,8 +722,10 @@ impl Preferences {
             layout_css_container_queries_enabled: true,
             layout_css_ellipse_corners_enabled: false,
             layout_css_font_variations_enabled: true,
+            layout_css_has_selector_enabled: true,
             layout_css_masking_enabled: true,
             layout_css_scroll_behavior_enabled: true,
+            layout_css_text_overflow_enabled: true,
             layout_css_webkit_text_fill_color_enabled: false,
             layout_css_writing_mode_enabled: false,
             layout_prefers_reduced_motion: false,

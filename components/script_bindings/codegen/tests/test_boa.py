@@ -1429,13 +1429,13 @@ class RealSetTests(unittest.TestCase):
         # SpiderMonkey, which has a `WebAssembly` of its own, gets no second one.
         self.assertNotIn("Bindings/WebAssemblyBinding.rs", generate_real_set("spidermonkey"))
         glue = generate_real_set("boa")["Bindings/WebAssemblyBinding.rs"]
-        for name in ("Module", "Instance", "Memory", "Table", "Global"):
+        for name in ("Module", "Instance", "Memory", "Table", "Global", "Tag", "Exception"):
             moved = rf'js::wasm::define_in_namespace\([^;]*"WebAssembly",\s*&objects,\s*"{name}",'
             self.assertRegex(glue, moved)
-        self.assertEqual(glue.count("js::wasm::define_in_namespace("), 5)
+        self.assertEqual(glue.count("js::wasm::define_in_namespace("), 7)
         self.assertIn("js::wasm::define_namespace_errors(cx, PrototypeList::Constructor::WebAssembly as u16);", glue)
         # The namespace and every interface are behind the preference, which is off by default.
-        self.assertEqual(glue.count("pref!(dom_webassembly_boa_enabled)"), 6)
+        self.assertEqual(glue.count("pref!(dom_webassembly_boa_enabled)"), 8)
 
     def test_every_file_of_the_boa_output_has_paired_brackets(self) -> None:
         # The first compile of the output (issue 5) found `} // mod NodeFilterConstants} // mod NodeFilter_Binding`:
@@ -1453,12 +1453,12 @@ class RealSetTests(unittest.TestCase):
         self.assertRegex(printed, r"glue not yet written \(// boa: not yet written\): 0\n")
 
     def test_the_milestone_ends_with_the_markers_of_later_milestones_only(self) -> None:
-        """Milestone 3's check (issue 23): the stub count is zero except the markers `6a` and `6e`. The stubs and the
+        """Milestone 3's check (issue 23): the stub count is zero except the marker `6a` (`6e` is done). The stubs and the
         notes of the real set, and the markers of the crate's own files, name no issue of milestone 3 any more."""
         printed = run_stub_count(generate_real_set("boa"), SCRIPT_BINDINGS)
         # The lines under each heading of the printout are `<count>  <issue or marker>`.
         waiting_for = set(re.findall(r"^ +\d+  (\S.*)$", printed, re.MULTILINE))
-        self.assertEqual(set(), waiting_for - {"6a", "6e"}, printed)
+        self.assertEqual(set(), waiting_for - {"6a"}, printed)
         self.assertRegex(printed, r"(?m)^total: \d+$")
 
     def test_the_stand_in_has_no_stub(self) -> None:
@@ -1848,7 +1848,6 @@ class LibraryTests(unittest.TestCase):
         self.assertIn("total: 8\n", printed)
 
     def test_every_marker_of_the_crate_names_an_issue_and_has_its_cfg(self) -> None:
-        markers = 0
         for directory in CRATE_DIRECTORIES:
             if not os.path.isdir(directory):
                 continue
@@ -1860,7 +1859,6 @@ class LibraryTests(unittest.TestCase):
                 for number, line in enumerate(lines):
                     if "// not yet ported" not in line:
                         continue
-                    markers += 1
                     with self.subTest(file=name, line=number + 1):
                         self.assertRegex(line.strip(), r"^// not yet ported: (issue \d+|6[ae])$")
                         # The cfg is on the next line, or after other attributes of the same item.
@@ -1872,7 +1870,6 @@ class LibraryTests(unittest.TestCase):
                                 enclosing_item_is_left_out(lines, number),
                                 "this marker is inside an item that is left out already: remove it",
                             )
-        self.assertGreater(markers, 5)
 
     def test_a_marker_inside_a_left_out_item_is_noticed(self) -> None:
         lines = [

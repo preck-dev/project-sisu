@@ -34,7 +34,7 @@ use servo_constellation_traits::{
     LoadData, LoadOrigin, NavigationHistoryBehavior, ScriptToConstellationMessage,
     TargetSnapshotParams,
 };
-use servo_url::{ImmutableOrigin, MutableOrigin, ServoUrl};
+use servo_url::{ImmutableOrigin, ServoUrl};
 use url::Position;
 
 use crate::dom::bindings::codegen::Bindings::HTMLIFrameElementBinding::HTMLIFrameElementMethods;
@@ -170,8 +170,9 @@ pub(crate) struct InProgressLoad {
     /// The [`LoadData`] associated with this load.
     #[no_trace]
     pub(crate) load_data: LoadData,
-    /// A list of URL to keep track of all the redirects that have happened during
-    /// this load.
+    /// The addresses that have answered this load with a redirect, in order: empty until the
+    /// first one. The fetch that follows a redirect adds its `Location` itself, so an address
+    /// here twice is one redirect too many.
     #[no_trace]
     pub(crate) url_list: Vec<UrlWithBlobClaim>,
     #[no_trace]
@@ -199,8 +200,6 @@ impl InProgressLoad {
         new_pipeline_info: NewPipelineInfo,
         webview_state: Rc<WebViewState>,
     ) -> InProgressLoad {
-        let url = new_pipeline_info.load_data.url.clone();
-
         InProgressLoad {
             pipeline_id: new_pipeline_info.new_pipeline_id,
             browsing_context_id: new_pipeline_info.browsing_context_id,
@@ -213,7 +212,7 @@ impl InProgressLoad {
             webview_hidden: new_pipeline_info.webview_hidden,
             navigation_start: CrossProcessInstant::now(),
             load_data: new_pipeline_info.load_data,
-            url_list: vec![UrlWithBlobClaim::from_url_without_having_claimed_blob(url)],
+            url_list: Vec::new(),
             user_content_manager_id: new_pipeline_info.user_content_manager_id,
             target_snapshot_params: new_pipeline_info.target_snapshot_params,
             frame_name: new_pipeline_info.frame_name,
@@ -316,40 +315,6 @@ pub(crate) fn set_up_redirected_request(
         .expect("Must have a client during redirect")
         .origin
         .clone();
-}
-
-/// <https://html.spec.whatwg.org/multipage/#determining-the-origin>
-pub(crate) fn determine_the_origin(
-    url: Option<&ServoUrl>,
-    sandbox_flags: SandboxingFlagSet,
-    source_origin: Option<MutableOrigin>,
-) -> MutableOrigin {
-    // Step 1. If sandboxFlags has its sandboxed origin browsing context flag set, then return a new opaque origin.
-    let is_sandboxed =
-        sandbox_flags.contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG);
-    if is_sandboxed {
-        return MutableOrigin::new(ImmutableOrigin::new_opaque());
-    }
-
-    // Step 2. If url is null, then return a new opaque origin.
-    let Some(url) = url else {
-        return MutableOrigin::new(ImmutableOrigin::new_opaque());
-    };
-
-    // Step 3. If url is about:srcdoc, then:
-    // Step 3.1 Assert: sourceOrigin is non-null.
-    // Step 3.2 Return sourceOrigin
-    // Step 4. If url matches about:blank and sourceOrigin is non-null, then return sourceOrigin.
-    // Note: an about:srcdoc with no sourceOrigin is the error page of a navigation that did not
-    // come from a `srcdoc` attribute, and gets the opaque origin of step 5.
-    if (url.as_str() == "about:srcdoc" || url.as_str() == "about:blank") &&
-        let Some(source_origin) = source_origin
-    {
-        return source_origin;
-    }
-
-    // Step 5. Return url's origin.
-    MutableOrigin::new(url.origin())
 }
 
 /// Whether the page of `source` may open `url`: every address but a `file:` one, which only a

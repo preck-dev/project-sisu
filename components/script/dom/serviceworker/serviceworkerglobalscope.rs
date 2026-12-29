@@ -53,6 +53,7 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::bindings::structuredclone;
+#[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::trace::CustomTraceable;
 use crate::dom::bindings::utils::define_all_exposed_interfaces;
 use crate::dom::client::Client;
@@ -519,7 +520,7 @@ impl ServiceWorkerGlobalScope {
                 .policy_container(global_scope.policy_container())
                 .origin(origin);
 
-                let (url, source) = match load_whole_resource(
+                let (metadata, source) = match load_whole_resource(
                     request,
                     &resource_threads_sender,
                     service_worker_global_scope.upcast(),
@@ -530,8 +531,13 @@ impl ServiceWorkerGlobalScope {
                         error!("error loading script {}", serialized_worker_url);
                         return;
                     },
-                    Ok((metadata, bytes, _)) => (metadata.final_url, bytes),
+                    Ok((metadata, bytes, _)) => (metadata, bytes),
                 };
+                // The content security policy, referrer policy and reporting endpoints that came
+                // with the script hold for the worker, from before any of it runs.
+                worker_global_scope
+                    .process_response_for_workerscope(&metadata, &global_scope.policy_container());
+                let url = metadata.final_url;
 
                 // Handle interrupt requests
                 add_interrupt_callback(cx);

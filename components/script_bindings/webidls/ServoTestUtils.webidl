@@ -12,12 +12,25 @@ namespace ServoTestUtils {
   [Exposed=Window, Pref="layout_animations_test_enabled"]
   undefined advanceClock(long millis);
 
+  // How many elements wait to be styled again, as right after `advanceClock` (issue #2208).
+  [Exposed=Window]
+  unsigned long pendingRestyleCount();
+
+  // Boa: collects at every allocation of this page's script thread while on (issue #2056). Gives whether it is
+  // on, which on SpiderMonkey it never is.
+  [Exposed=Window]
+  boolean collectAtEveryAllocation(boolean on);
+
   undefined crashHard();
 
   [Exposed=Window]
   LayoutResult forceLayout();
 
   undefined js_backtrace();
+
+  // How many WindowProxy objects this page's script thread keeps (issue #2056).
+  [Exposed=Window]
+  unsigned long windowProxyCount();
 
   undefined panic();
   // A panic that leaves a DOM object half made (issue #1816).

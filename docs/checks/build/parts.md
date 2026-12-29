@@ -16,13 +16,14 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 
 ## `Linux part (build, smoke tests, window)`
 
-- Build: `./mach build --use-crown`
+- Build: `./mach build --use-crown --features spidermonkey`
 - `crown`: installed here, and the build runs with it
 - GStreamer: the check that it fetches nothing by itself
 - Headless: `preck-headless` and its three smoke runs
-- Named access: the page of named access on `window` and `document` on the SpiderMonkey build (`python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html open.html`, issues #1012 and #1243, and with it the page of scripts whose results come before or after the document waits for them, issue #1866; it also reads members of `document` often enough for them to be cached and then gives an element their name, issue #1147)
+- Named access: the page of named access on `window` and `document` on the SpiderMonkey build (`python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html dictionaries.html open.html circles.html returning.html third-thread.html wasm-frames.html ports.html`, issues #1012 and #1243, the page of message ports whose state changes while a message is written, issue #1868, the page of 100 removed frames that each held 50 `WebAssembly` memories, which are all given back, issue #2120, the page of circles of prototypes, issue #2030, the page of a frame that goes to another site and back and is one window, in one process and with content processes, issue #2057, the page of a frame of a third script thread and of what its window is after the frame is removed, issue #2056, and with it the page of scripts whose results come before or after the document waits for them, issue #1866; it also reads members of `document` often enough for them to be cached and then gives an element their name, issue #1147)
 - Proxy: the leak test of the proxy
 - Smoke test: Servo's smoke test
+- SpiderMonkey: the window's unit and page tests on it (issue #2209)
 - Tab close: a tab with an endless script is closed (`python3 tests/boa/tab-close/run.py target/debug/servoshell`, issue #855), and before that, in the same run, a tab whose last handlers never end (issue #1391), which also fails unless a tab that opened and then lost a second tab on its own thread still runs script, or if the tab that opened a second one with an endless handler loses its mutation observer's notifications (issue #1243)
 - Time zone: the page of `Date` and `Intl` in the system's time zone on the SpiderMonkey build (`python3 tests/boa/time-zone/run.py target/debug/servoshell`, issue #1932)
 - Window: the browser window (`-p preck-shell`) and every check that runs it
@@ -43,6 +44,8 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - preck-process: its `cargo test`
 - preck-shaping-check: its `cargo test`
 - preck-shell: its `cargo test`
+- preck-wasm-compiler: its `cargo test`
+- preck-wasm-requests: its `cargo test`
 - Script tests: `./mach test-scripts`
 - Unit tests: `./mach test-unit`
 
@@ -66,7 +69,9 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Blobs: a page on blobs whose slices are still in use (issue #1392)
 - Build: `./mach build --features boa`, and the build-check page on that build (issue #443, #444). The build part renders the same page with the SpiderMonkey build; both parts hand their PNGs on as one-day artefacts (`build-check-spidermonkey`, `build-check-boa`), and whichever of the two parts is later compares the bytes
 - Glue: the tests of the glue of the real interfaces on Boa (issue #447)
+- Smoke tests: Servo's, `preck-headless`'s three runs, the leak test of the proxy and the GStreamer check, on the Boa build (issue #2209)
 - Layout deep in a recursion: layout at the bottom of getter and event recursions, with content processes (`python3 tests/boa/stack/run.py target/debug/servoshell --multiprocess`, issue #1872)
+- Message ports: a page of message ports whose state changes while a message is written (`ports.html`, issue #1868)
 - Named access: a page of named access on `window` and `document` (issues #632 and #1012)
 - Names after `delete`: a page on names read through the window's prototypes after a `delete` (issue #1040)
 - Pages of `window-proxy`: each page that `tests/boa/window-proxy/run.py` loads fails unless every line it logs says PASS
@@ -83,9 +88,12 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Time zone: `Date` and `Intl` show the system's time zone, by `TZ` without the zone files, by a `TZ` that names no zone and then by the system's setting (`tests/boa/time-zone`, issue #1932)
 - Two origins: the pages of two origins and a navigation on the Boa build (`python3 tests/boa/window-proxy/run.py target/debug/servoshell`, issue #625, and `Location` on them, issue #626)
 - Web platform tests: the [web platform tests on Boa](../../checks.md#web-platform-tests-on-boa) against the list of what fails (issue #627)
-- WebAssembly: a page compiles a module that takes long (`python3 tests/boa/wasm-compile/run.py target/debug/servoshell`, issue #1890), which fails unless its timer fires meanwhile and each way of compiling ends as it should, or if the program panics when a frame is removed or a tab closed while it compiles
+- Cranelift: servoshell on Boa is built without it (`cargo tree`, issue #1990)
+- WebAssembly, on by default (issue #1953): a page compiles a module that takes long (`python3 tests/boa/wasm-compile/run.py target/debug/servoshell`, issue #1890, and the same with `--multiprocess` and with `--multiprocess --sandbox`), which fails unless its timer fires meanwhile and each way of compiling ends as it should, or if the program panics when a frame is removed or a tab closed while it compiles; and unless a small module of one tab is compiled while the workers of another compile without end (issue #1990)
+- WebAssembly shares: with content processes, the windows that pages open, also over two steps and after the first is closed, compile in the share of the window that the person opened, and that window's other tab has a share of its own and gets its module beside windows that compile without end (`python3 tests/boa/wasm-shares/run.py target/debug/servoshell`, issue #2070)
 - WebGL objects: a page that lets go of many WebGL objects (`freed.html`, issue #1671, with one process and with several; `run.py` counts in the log of the WebGL thread what it is told to delete), which fails unless every line it logs says PASS
-- Window on Boa: the browser window is built on Boa too, with no `mozjs` crate in it ([Building with Boa](../../building.md#building-with-boa-the-experimental-engine), issue #1829)
+- WebAssembly in a release (issue #2131): a page of the window on Boa has `WebAssembly` in a usual build; the window built with `PRECK_RELEASE_TAG` set, as a release is, has none, also with `--multiprocess`, and has it with `--multiprocess --sandbox` (`python3 tests/boa/wasm-release/run.py target/debug/preck-shell`, after the window's other checks)
+- Window on Boa: the browser window is built on Boa too, with no `mozjs` crate in it ([Building with SpiderMonkey](../../building.md#building-with-spidermonkey), issue #1829)
 - Window on Boa check, downloads: the check of downloads
 - Window on Boa check, private window: the two checks of a private window (issue #1874)
 - Window on Boa check, self-check: the window's self-check
@@ -95,7 +103,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 
 ## `Windows part (build, smoke tests, crates)`
 
-- Build: `.\mach build --use-crown`
+- Build: `.\mach build --use-crown --features spidermonkey`
 - `crown`: installed here, and the build runs with it
 - Download, for a push to `dev`: the window build, and the collection and trial run of the download, which is handed on to the job `Windows download` ([The Windows download](../../checks.md#the-windows-download))
 - Headless: `preck-headless` and its four smoke runs
@@ -105,7 +113,10 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - preck-broker: its `cargo test`
 - preck-process: its `cargo test`
 - preck-shaping-check: its `cargo test`
+- preck-wasm-compiler: its `cargo test`
+- preck-wasm-requests: its `cargo test`
 - Smoke test: Servo's smoke test
+- SpiderMonkey: the window's unit and page tests on it (issue #2209)
 
 ## `Windows part (browser window, UI Automation)`
 
@@ -128,9 +139,13 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Build: `.\mach build --media-stack dummy --features boa`
 - Build-check pages: the build-check pages on that build (issue #633); their pictures are kept for 14 days as the artefact `build-check-boa-windows-<sha>`
 - Page tests on Boa: the window's page tests on Boa, in content processes under the ban on new machine code (issue #1870)
+- Smoke tests: Servo's, `preck-headless`'s three runs and the `OpenProcess` check, on the Boa build (issue #2209)
 - Time zone: `Date` and `Intl` show the system's time zone, by `TZ`, by a `TZ` that names no zone and then by the system's setting (`tests/boa/time-zone`, issue #1932)
 - Try build, for a push to `dev`: the collected folder of the window on Boa is kept for 14 days as `windows-try-build-boa-<sha>`
-- Window on Boa: the browser window on Boa (issue #1829): no `mozjs` crate, the licence page of its own build, the build, and a run from the collected folder
+- WebAssembly shares: the check of the Linux part (`python tests/boa/wasm-shares/run.py target/debug/servoshell.exe`, issue #2070)
+- WebAssembly: the page of the Linux part (`tests/boa/wasm-compile`, issues #1890, #1953 and #1990), in one process, with `--multiprocess` and with `--multiprocess --sandbox`
+- WebAssembly limits: `cargo test -p preck-js --test wasm_limits` with Boa
+- Window on Boa: the browser window on Boa (issue #1829): no `mozjs` crate, the licence pages of its own build and of the compiler of WebAssembly, the build, and a run from the collected folder
 - Window on Boa check, downloads: the check of downloads
 - Window on Boa check, private window: the checks of a private window
 - Window on Boa check, self-check: the window's self-check
@@ -154,6 +169,6 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 
 ## Features and tests
 
-`./mach test-unit --features <list>` passes the list on to Cargo, also with `-p`; it does not test the Boa build and says so (issue #848). `./mach check`, `clippy` and `cargo-fix` pass the list on with `-p` as well (issue #907). With `-p` and `boa` they ask for `--no-default-features` too, because the default features stay on otherwise and that would be SpiderMonkey's build. `./mach test-scripts` holds what Cargo is given in these cases, and the filter `size_of::` of the Boa glue step (`python/servo/feature_tests.py`).
+`./mach test-unit --features <list>` passes the list on to Cargo, also with `-p`; without `--features spidermonkey` it tests the Boa build (issue #2209). `./mach check`, `clippy` and `cargo-fix` pass the list on with `-p` as well (issue #907). With `-p` and `spidermonkey` they ask for `--no-default-features` too, because the default features stay on otherwise and both engines would be on. `./mach test-scripts` holds what Cargo is given in these cases, and the filter `size_of::` of the Boa glue step (`python/servo/feature_tests.py`).
 
 A test behind both a system and a feature (for example `cfg(windows)` in a module that a feature compiles) can be missed by every step, and no check looks for this: reading the sources cannot tell, because the two gates can stand in different files, a feature can be on by default or through another package of the same command, and the filter of a step leaves tests out. Telling it for certain means listing the built test programs on both systems with each feature and comparing the lists with what the steps run, which is more builds and a second list to keep, so it is not done. When you add such a test, look for its name in the log of the step on that system.

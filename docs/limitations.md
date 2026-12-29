@@ -24,7 +24,7 @@ What the browser cannot do yet, in full. The short list is in the [README](../RE
 
 ## The engine
 
-- **It is not all Rust yet.** JavaScript still runs on SpiderMonkey (C++), and the list of fonts on Linux, graphics and media still use C and C++ libraries ([the move to Rust](../README.md#the-move-to-rust)).
+- **It is not all Rust yet.** JavaScript in every download still runs on SpiderMonkey (C++), and the list of fonts on Linux, graphics and media still use C and C++ libraries ([the move to Rust](../README.md#the-move-to-rust)).
 - **JavaScript will be slower after the swap.** Boa has no JIT compiler; one is planned for phase 3. The measurements are in [docs/design/boa-speed.md](design/boa-speed.md).
 - **Not every site will work.** Servo cannot carry a daily-driver browser yet, so early versions handle a narrower set of sites and widen as the engine matures ([roadmap](../ROADMAP.md)).
 

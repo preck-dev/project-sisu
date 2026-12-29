@@ -306,7 +306,9 @@ impl<T: DomStruct> Clone for Trusted<T> {
     }
 }
 
-impl<T: DomStruct> Finalize for Trusted<T> {}
+impl<T: DomStruct> Finalize for Trusted<T> {
+    boa_gc::empty_finalize!();
+}
 
 // SAFETY: a `Trusted` holds no handle of the collector: its handle is in the table, which is
 // outside the heap and is not reported by anything. Reporting nothing is what Servo's does too.

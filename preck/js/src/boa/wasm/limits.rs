@@ -8,22 +8,23 @@
 //! The numbers are fixed until a content process has a memory budget of its own.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use wasmtime::ResourceLimiter;
 
-/// Bytes of one module. A compile cannot be stopped; `cost` bounds it further.
+/// Bytes of one module. What compiling it may take is bounded by the compiler's process.
 pub const MODULE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Bytes of all linear memories of a realm, and of the process.
 const REALM_MEMORY: usize = 2 << 30;
 const PROCESS_MEMORY: usize = 4 << 30;
+/// Bytes of the compiled code of all modules of the process. One module's is bounded by
+/// `preck_wasm_compiler::ARTIFACT_BYTES`.
+const PROCESS_CODE: usize = 1 << 30;
 /// Memories of a realm, and of the process. Each reserves 4 GiB of address space.
 const REALM_MEMORIES: usize = 100;
 const PROCESS_MEMORIES: usize = 1_000;
 const TABLES: usize = 100;
-/// Bytes of the heap of references of a store, which is a realm's. Each reference that Wasm
-/// holds to a value of script takes some of it, and it counts as bytes of memory too.
-pub(super) const REFERENCE_HEAP: u64 = 16 << 20;
 const TABLE_ELEMENTS: usize = 10_000_000;
 const INSTANCES: usize = 1_000;
 /// Globals that are not a module's own: each stays in the store.
@@ -31,6 +32,24 @@ const GLOBALS: usize = 100_000;
 
 static MEMORY_IN_USE: AtomicUsize = AtomicUsize::new(0);
 static MEMORIES_IN_USE: AtomicUsize = AtomicUsize::new(0);
+static CODE_IN_USE: AtomicUsize = AtomicUsize::new(0);
+
+/// The share of [`PROCESS_CODE`] of one module's compiled code, given back when this goes: with
+/// the module and every store that has an instance of it.
+pub(super) struct Code(usize);
+
+impl Code {
+    pub(super) fn take(bytes: usize) -> Option<Code> {
+        // Lazily: a `Code` that was never taken would give its bytes back when dropped.
+        take(&CODE_IN_USE, bytes, PROCESS_CODE).then(|| Code(bytes))
+    }
+}
+
+impl Drop for Code {
+    fn drop(&mut self) {
+        CODE_IN_USE.fetch_sub(self.0, Ordering::Relaxed);
+    }
+}
 
 /// What the store of one realm has taken. Wasmtime does not say when a memory or a store is
 /// freed, so the share of the process is given back when this goes, with the store.
@@ -39,6 +58,8 @@ pub(super) struct Limits {
     taken: Taken,
     /// The bytes of the growth that was allowed last and may still fail.
     growing: usize,
+    /// The code of the modules that have an instance in the store, each once.
+    code: Vec<Arc<Code>>,
 }
 
 /// The counts of a realm.
@@ -61,6 +82,24 @@ pub fn in_use() -> (usize, usize) {
     )
 }
 
+/// The limits that [`met`] has written.
+static WRITTEN: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+
+/// Writes to the log that a page met one of the limits, so that a run over real sites finds
+/// every one, also where the page catches the `RangeError` or only sees -1 from `memory.grow`
+/// (issue #2120). `what` names the limit, never anything of the page.
+///
+/// An error, because a content process of a release build logs nothing below that. Each limit
+/// is written once per process: a page can meet one in a loop, and every line is also a
+/// message to the constellation.
+pub(super) fn met(what: &'static str) {
+    let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if !written.contains(&what) {
+        written.push(what);
+        log::error!("WebAssembly limit: {what}");
+    }
+}
+
 /// Adds `more` to `used` if the sum stays within `limit`.
 #[expect(
     clippy::incompatible_msrv,
@@ -80,6 +119,8 @@ impl Limits {
         let fits = self.taken.instances < INSTANCES && self.take_objects(memories, tables, 0);
         if fits {
             self.taken.instances += 1;
+        } else if self.taken.instances >= INSTANCES {
+            met("instances of a realm");
         }
         fits
     }
@@ -96,8 +137,17 @@ impl Limits {
             self.taken.tables += tables;
             self.taken.globals += globals;
             self.taken.memories += memories;
+        } else {
+            met("memories, tables or globals");
         }
         fits
+    }
+
+    /// Counts `code` as held for as long as the store is.
+    pub(super) fn keep(&mut self, code: &Arc<Code>) {
+        if !self.code.iter().any(|held| Arc::ptr_eq(held, code)) {
+            self.code.push(code.clone());
+        }
     }
 
     /// What is taken now, to go back to if an instantiation is refused.
@@ -123,12 +173,17 @@ impl ResourceLimiter for Limits {
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
         let more = desired.saturating_sub(current);
-        let fits = maximum.is_none_or(|maximum| desired <= maximum) &&
-            self.taken.memory.saturating_add(more) <= REALM_MEMORY &&
+        // Over the maximum that the module or script named is no limit of ours.
+        if maximum.is_some_and(|maximum| desired > maximum) {
+            return Ok(false);
+        }
+        let fits = self.taken.memory.saturating_add(more) <= REALM_MEMORY &&
             take(&MEMORY_IN_USE, more, PROCESS_MEMORY);
         if fits {
             self.taken.memory += more;
             self.growing = more;
+        } else {
+            met("bytes of memory");
         }
         Ok(fits)
     }
@@ -151,10 +206,14 @@ impl ResourceLimiter for Limits {
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
         let more = desired.saturating_sub(current);
-        let fits = maximum.is_none_or(|maximum| desired <= maximum) &&
-            self.taken.table_elements.saturating_add(more) <= TABLE_ELEMENTS;
+        if maximum.is_some_and(|maximum| desired > maximum) {
+            return Ok(false);
+        }
+        let fits = self.taken.table_elements.saturating_add(more) <= TABLE_ELEMENTS;
         if fits {
             self.taken.table_elements += more;
+        } else {
+            met("elements of tables");
         }
         Ok(fits)
     }
@@ -185,6 +244,20 @@ impl Drop for Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiled_code_has_a_limit_until_the_last_store_lets_it_go() {
+        let code = Arc::new(Code::take(PROCESS_CODE).expect("all of it"));
+        assert!(Code::take(1).is_none());
+        let mut store = Limits::default();
+        store.keep(&code);
+        store.keep(&code);
+        assert_eq!(store.code.len(), 1);
+        drop(code);
+        assert!(Code::take(1).is_none(), "the store has an instance");
+        drop(store);
+        assert!(Code::take(1).is_some());
+    }
 
     /// The counts of the process are shared, so these look at one realm's.
     #[test]

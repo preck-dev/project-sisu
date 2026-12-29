@@ -1628,7 +1628,7 @@ enum Watching {
 /// A navigation that was passed on, as far as its answers are read.
 struct Navigation {
     pipeline: PipelineId,
-    /// The address list of the request that was passed on.
+    /// The address list of the request that was passed on: what answered with a redirect before.
     url_list: Vec<ServoUrl>,
     /// The redirect led to another site, so the process is told nothing more.
     taken_away: bool,
@@ -1637,10 +1637,7 @@ struct Navigation {
 impl Navigation {
     /// What to watch for in the answers to `builder`: `None` for a request that names no page.
     fn watch(builder: &RequestBuilder) -> Option<Watching> {
-        let mut url_list: Vec<ServoUrl> = builder.url_list.iter().map(|url| url.url()).collect();
-        if url_list.is_empty() {
-            url_list.push(builder.url.url());
-        }
+        let url_list = builder.url_list.iter().map(|url| url.url()).collect();
         Some(Watching::Navigation(Navigation {
             pipeline: builder.pipeline_id?,
             url_list,

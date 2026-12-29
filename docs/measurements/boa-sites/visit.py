@@ -8,8 +8,11 @@
 
 """Opens the target sites in our browser built on SpiderMonkey and built on Boa (issue #1830).
 
-Usage: visit.py OUT_DIR [--positions 1-50] [--rounds N] [--jobs N]
+Usage: visit.py OUT_DIR [--positions 1-50] [--rounds N] [--jobs N] [--times]
        visit.py OUT_DIR --report
+
+`--times` measures the times only: no wait for the memory to settle, no pictures, nothing is
+pressed. It is for a machine without other work, with `--jobs 1`.
 
 PRECK_HEADLESS, SERVOSHELL_SM and SERVOSHELL_BOA name the programs. `run.sh` builds them and runs
 this. The browser is driven over WebDriver as `site-looks/look.py` drives it, whose scripts this
@@ -22,8 +25,10 @@ starts from `about:blank` and asks the page every half second what it holds, for
     usable   first time from which it also answers a question within a second, three times in a row
     load     first time `document.readyState` is "complete"
 
-The first round also takes a picture 12 s after that, closes the consent dialogue, takes another,
-and tries the menu, the search field and a link. Later rounds only take the times.
+Every visit also notes, 12 s after that, what the browser's processes hold in memory. The first round
+takes a picture then, closes the consent dialogue, takes another, and tries the menu, the search
+field and a link, each with a picture; the second engine follows the link that the first one followed,
+where its page has it. A site that was finished in OUT_DIR is not visited again.
 
 Writes, below OUT_DIR, which is never committed (it holds other people's pages and addresses):
 
@@ -47,6 +52,7 @@ import statistics
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -107,8 +113,75 @@ def watch(browser: look.Browser, url: str) -> dict:
     return times
 
 
-def visit(engine: str, position: int, url: str, folder: Path, number: int) -> dict:
-    """One visit of one site in one engine. Every step that fails is written down."""
+def processes(root: int, scratch: str) -> list[int]:
+    """The browser's processes: `root`, what descends from it, and what names a path below `scratch`
+    (a content process names its socket there, also when another process became its parent)."""
+    children: dict[int, list[int]] = {}
+    named = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+            command = (entry / "cmdline").read_bytes()
+        except OSError:  # the process has ended
+            continue
+        children.setdefault(int(stat.rsplit(")", 1)[1].split()[1]), []).append(int(entry.name))
+        if scratch.encode() in command:
+            named.append(int(entry.name))
+    found = {root, *named}
+    todo = list(found)
+    while todo:
+        for child in children.get(todo.pop(), []):
+            if child not in found:
+                found.add(child)
+                todo.append(child)
+    return sorted(found)
+
+
+def memory(root: int, scratch: str) -> dict:
+    """What the browser's processes hold, in MiB. `rss` counts shared pages once in each process;
+    `pss` divides them, and leaves out the processes that may not be read (`unread`)."""
+    page = os.sysconf("SC_PAGE_SIZE")
+    count, rss, pss, unread = 0, 0, 0, 0
+    for pid in processes(root, scratch):
+        try:
+            resident = int(Path(f"/proc/{pid}/statm").read_text(encoding="utf-8").split()[1]) * page
+        except (OSError, IndexError):  # the process has ended
+            continue
+        count += 1
+        rss += resident
+        try:
+            rollup = Path(f"/proc/{pid}/smaps_rollup").read_text(encoding="utf-8")
+            pss += int(re.search(r"^Pss:\s+([0-9]+) kB", rollup, re.MULTILINE).group(1)) * 1024
+        except (OSError, AttributeError):
+            unread += 1
+    mib = 1024 * 1024
+    return {"processes": count, "rss": round(rss / mib), "pss": round(pss / mib), "unread": unread}
+
+
+def same_link(path: str) -> str:
+    """The script that finds the link to `path`, so that both engines follow the same one."""
+    return (
+        look.COMMON
+        + f"""
+const found = all(document, []).find(e => e.tagName === 'A' && e.href && e.target !== '_blank' && seen(e) &&
+  new URL(e.href, location.href).pathname === {json.dumps(path)});
+return found ? [found, name(found).slice(0, 60)] : null;
+"""
+    )
+
+
+def panicked(scratch: str) -> bool:
+    return any(
+        CRASH.search(log.read_text(encoding="utf-8", errors="replace"))
+        for log in Path(scratch).glob("ours-log/*/servoshell.log")
+    )
+
+
+def visit(engine: str, position: int, url: str, folder: Path, number: int, follow: str | None = None) -> dict:
+    """One visit of one site in one engine. Every step that fails is written down. `follow` is the
+    path of the link to press, where the page has it."""
     os.environ["SERVOSHELL"] = os.environ[f"SERVOSHELL_{engine.upper()}"]
     notes: dict = {"asked": url, "steps": {}}
     steps = notes["steps"]
@@ -135,10 +208,14 @@ def visit(engine: str, position: int, url: str, folder: Path, number: int) -> di
             notes[name] = value
             steps[name] = "ok"
 
-    def press(name: str, script: str) -> bool:
+    def press(name: str, script: str, first: str | None = None) -> bool:
         def action() -> Any:
-            found = look.find(browser, script)
-            return [found[1], browser.click(found[0])] if found else "none found"
+            found = (look.find(browser, first) if first else None) or look.find(browser, script)
+            if not found:
+                return "none found"
+            if name == "link":
+                notes["linkHref"] = browser.script("return arguments[0].href;", found[0])
+            return [found[1], browser.click(found[0])]
 
         value = step(name, action)
         step(name + " frame", lambda: browser.frame(None))
@@ -161,9 +238,14 @@ def visit(engine: str, position: int, url: str, folder: Path, number: int) -> di
         browser = look.Browser("ours", scratch)
         notes["times"] = step("watch", lambda: watch(browser, url))
         steps["watch"] = "ok" if notes["times"] else steps["watch"]
-        time.sleep(SETTLE)
+        if not os.environ.get("VISIT_TIMES_ONLY"):
+            time.sleep(SETTLE)
         figures("figures")
-        if number == 1:
+        notes["memory"] = step("memory", lambda: memory(browser.process.pid, scratch))
+        notes["loadavg"] = os.getloadavg()[0]
+        # Before anything is pressed: a later crash says nothing about the time until usable.
+        notes["crashedEarly"] = panicked(scratch)
+        if number == 1 and not os.environ.get("VISIT_TIMES_ONLY"):
             shoot("1-top")
             if press("consent", look.CONSENT):
                 shoot("2-closed")
@@ -173,13 +255,17 @@ def visit(engine: str, position: int, url: str, folder: Path, number: int) -> di
             if isinstance(step("search", search), list):
                 time.sleep(3)
                 shoot("4-search")
+                step("search frame", lambda: browser.frame(None))
+                figures("figuresSearch")
             step("search frame", lambda: browser.frame(None))
             before = step("before link", lambda: browser.script("return location.href;"))
-            if press("link", look.LINK):
+            if press("link", look.LINK, same_link(follow) if follow else None):
                 time.sleep(SETTLE / 2)
                 after = step("after link", lambda: browser.script("return location.href;"))
                 notes["linkWorked"] = bool(after) and after != before
                 shoot("5-link")
+                figures("figuresLink")
+            notes["memoryEnd"] = step("memory at the end", lambda: memory(browser.process.pid, scratch))
     except Exception as error:  # noqa: BLE001 - recorded as the site's result
         steps["browser"] = f"FAILED {type(error).__name__}: {error}"[:300]
     finally:
@@ -195,15 +281,22 @@ def visit(engine: str, position: int, url: str, folder: Path, number: int) -> di
 
 def site(out: Path, position: int, url: str, rounds: int) -> str:
     folder = out / f"{position:03}"
+    # A run that was broken off goes on where it was.
+    if (folder / "done").exists():
+        return f"{position}: done before"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     said = []
+    follow = None
     for number in range(1, rounds + 1):
         # Which engine goes first changes with each round.
         for engine in ENGINES if number % 2 else ENGINES[::-1]:
-            notes = visit(engine, position, url, folder, number)
+            notes = visit(engine, position, url, folder, number, follow)
+            if number == 1 and follow is None and notes.get("linkHref"):
+                follow = urllib.parse.urlsplit(notes["linkHref"]).path
             times = notes.get("times") or {}
             said.append(f"{engine}{number} usable={times.get('usable')} load={times.get('load')}")
+    (folder / "done").touch()
     return f"{position}: " + ", ".join(said)
 
 
@@ -231,9 +324,12 @@ def messages(log: Path) -> dict[str, bool]:
 
 
 def report(out: Path) -> None:
-    columns = "engine\tseen\tusable\tload\ttext\telements\terrors\tlink\tdead\tcrashed"
+    columns = "engine\tseen\tusable\tload\ttext\telements\terrors\tlink\tdead\tcrashed\tprocesses\trss\tpss\tunread\trssEnd\tload1\tsearch\tsearchText\tsearchElements"
+    columns += "\tlinkText\tlinkElements\tlinkPath"
     print(f"position\t{columns}")
     only: dict[str, set[int]] = {}
+    # Each limit of WebAssembly that a visit met on Boa, with the positions (issue #2120).
+    limits: dict[str, set[int]] = {}
     for folder in sorted(path for path in out.iterdir() if path.name.isdigit()):
         position = int(folder.name)
         said: dict[str, dict[str, bool]] = {}
@@ -245,9 +341,10 @@ def report(out: Path) -> None:
                     said[engine][message] = said[engine].get(message, False) or error
             logs = [path.with_suffix(".log") for path in sorted(folder.glob(f"{engine}-?.json"))]
             crashed = [p.exists() and bool(CRASH.search(p.read_text(encoding="utf-8", errors="replace"))) for p in logs]
+            early = [v.get("crashedEarly", c) for v, c in zip(visits, crashed)]
             values = []
             for key in ("seen", "usable", "load"):
-                all_times = [None if c else (v.get("times") or {}).get(key) for v, c in zip(visits, crashed)]
+                all_times = [None if c else (v.get("times") or {}).get(key) for v, c in zip(visits, early)]
                 # The median, with a visit that never got there counted as the slowest.
                 middle = statistics.median_low([LIMIT * 2 if t is None else t for t in all_times] or [LIMIT * 2])
                 values.append("-" if middle > LIMIT else f"{middle:.1f}")
@@ -257,9 +354,28 @@ def report(out: Path) -> None:
             dead = sum(not v.get("alive", False) for v in visits)
             values += [figures.get("text", "-"), figures.get("elements", "-"), errors]
             values += [first.get("linkWorked", "-"), dead, sum(crashed)]
+            for key in ("processes", "rss", "pss", "unread"):
+                held = [v["memory"][key] for v in visits if v.get("memory")]
+                values.append(statistics.median_low(held) if held else "-")
+            values.append((first.get("memoryEnd") or {}).get("rss", "-"))
+            loads = [v["loadavg"] for v in visits if "loadavg" in v]
+            values.append(f"{statistics.median_low(loads):.1f}" if loads else "-")
+            values.append(isinstance((first.get("steps") or {}).get("search"), list))
+            for name in ("figuresSearch", "figuresLink"):
+                after = first.get(name) or {}
+                values += [after.get("text", "-"), after.get("elements", "-")]
+            values.append(urllib.parse.urlsplit(first.get("linkHref") or "").path or "-")
             print("\t".join(str(value) for value in (position, engine, *values)))
+        for message in said["boa"]:
+            if "WebAssembly limit: " in message:
+                limits.setdefault(message.partition("WebAssembly limit: ")[2], set()).add(position)
         for message in said["boa"].keys() - said["sm"].keys():
             only.setdefault(message, set()).add(position)
+    print("\nLimits of WebAssembly that the Boa build met, with the positions:\n")
+    for limit, where in sorted(limits.items()):
+        print(f"{limit}\t{','.join(str(p) for p in sorted(where))}")
+    if not limits:
+        print("none")
     print("\nMessages that only the Boa build had, with the positions:\n")
     for message, where in sorted(only.items(), key=lambda item: (-len(item[1]), item[0])):
         print(f"{len(where)}\t{','.join(str(p) for p in sorted(where))}\t{message}")
@@ -273,6 +389,9 @@ def main() -> None:
             index = args.index(flag)
             options[flag] = args[index + 1]
             del args[index : index + 2]
+    if "--times" in args:
+        args.remove("--times")
+        os.environ["VISIT_TIMES_ONLY"] = "1"  # read by the worker processes
     only_report = "--report" in args
     if only_report:
         args.remove("--report")

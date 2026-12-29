@@ -1,0 +1,84 @@
+<!doctype html>
+<!--
+  Copyright (c) Preck.Dev
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<meta charset="utf-8">
+<title>Animation test: which elements a tick of the animation clock restyles (issue #2208).</title>
+<style>
+  div { width: 50px; height: 10px; }
+  @keyframes wide { from { width: 100px; } to { width: 100px; } }
+</style>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+
+<body></body>
+
+<script>
+// Ticks the clock and says how many elements it marked for a restyle, then does that restyle.
+function tick(millis) {
+  ServoTestUtils.advanceClock(millis);
+  const count = ServoTestUtils.pendingRestyleCount();
+  ServoTestUtils.forceLayout();
+  return count;
+}
+
+function animated(t, animation) {
+  const element = document.body.appendChild(document.createElement("div"));
+  t.add_cleanup(() => element.remove());
+  element.style.animation = animation;
+  ServoTestUtils.forceLayout();
+  return element;
+}
+
+const width = element => getComputedStyle(element).width;
+
+setup({ explicit_done: true });
+onload = () => {
+  test(t => {
+    const element = animated(t, "wide 1s");
+    assert_equals(tick(500), 1, "running");
+    assert_equals(width(element), "100px");
+    assert_equals(tick(1000), 1, "just ended");
+    assert_equals(width(element), "50px");
+    assert_equals(tick(100), 0, "ended and restyled");
+  }, "An ended animation is restyled once more and then no longer");
+
+  test(t => {
+    const element = animated(t, "wide 1s forwards");
+    assert_equals(tick(1500), 1, "just ended");
+    assert_equals(tick(100), 0, "ended and restyled");
+    assert_equals(width(element), "100px");
+  }, "An ended animation that fills forwards keeps its value without restyles");
+
+  test(t => {
+    animated(t, "wide 1s 10s");
+    assert_equals(tick(100), 1);
+  }, "A pending animation is restyled");
+
+  test(t => {
+    const element = animated(t, "wide 10s");
+    element.style.animationPlayState = "paused";
+    ServoTestUtils.forceLayout();
+    assert_equals(tick(100), 0);
+    assert_equals(width(element), "100px");
+  }, "A paused animation is not restyled");
+
+  test(t => {
+    const element = animated(t, "none");
+    element.style.transition = "width 1s linear";
+    element.style.width = "150px";
+    ServoTestUtils.forceLayout();
+    assert_equals(tick(500), 1, "running");
+    assert_equals(width(element), "100px");
+    assert_equals(tick(1000), 1, "just ended");
+    assert_equals(width(element), "150px");
+    assert_equals(tick(100), 0, "ended and restyled");
+  }, "An ended transition is restyled once more and then no longer");
+
+  done();
+};
+</script>

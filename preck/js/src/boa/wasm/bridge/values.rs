@@ -24,6 +24,7 @@ use wasmtime::{AsContext, AsContextMut, ExternRef, Func, HeapType, Val, ValType}
 
 use super::objects::{func_to_js, range_error, to_func, type_error};
 use super::{State, to_js, to_wasm};
+use crate::boa::wasm::limits::met;
 
 /// The fewest references that are made between two collections.
 const COLLECT_AFTER: usize = 128;
@@ -205,9 +206,16 @@ pub(super) fn to_crossing(
 
 /// The error of a reference that the heap of references has no room for.
 pub(super) fn no_room(error: &wasmtime::Error) -> Option<boa_engine::JsError> {
-    error
-        .is::<wasmtime::GcHeapOutOfMemory<Held>>()
-        .then(|| range_error("too many references to values of script"))
+    if error.is::<wasmtime::GcHeapOutOfMemory<Held>>() {
+        met("the heap of references");
+        Some(range_error("too many references to values of script"))
+    } else if error.is::<wasmtime::GcHeapOutOfMemory<()>>() {
+        // Wasm's own `throw`, which may hold no value of script.
+        met("the heap of references");
+        Some(range_error("the heap of references is full"))
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

@@ -177,6 +177,8 @@ impl fmt::Display for Teardown {
 /// It never panics on account of what it found, unless the thread is in the test mode
 /// ([`set_test_mode`]): then, once the teardown is done, it panics if a DOM object was left,
 /// with the report as its message. It does not panic while the thread is already panicking.
+/// A debug build also fails, in the test mode or not, if a finalizer of the thread had brought a
+/// dead object back.
 ///
 /// # Safety
 ///
@@ -212,6 +214,7 @@ pub unsafe fn shut_down_thread(context: Option<Context>) -> Teardown {
     // SAFETY: as for the caller. Everything of the thread that held a handle is gone: the
     // tables and the context above, and the rest is the caller's promise.
     unsafe { boa_gc::control::shutdown() };
+    crate::boa::gc::debug_assert_nothing_brought_back();
 
     if test_mode() && !report.is_clean() && !std::thread::panicking() {
         panic!("js::dom::shut_down_thread: {report}");

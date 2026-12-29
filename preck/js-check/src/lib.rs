@@ -7,7 +7,7 @@
 //! One test suite for both JavaScript engines.
 //!
 //! The tests in `tests/` are built twice from the same source, once with the feature
-//! `spidermonkey` (the default) and once with `boa`, and must pass under both. They use only
+//! `spidermonkey` and once with `boa` (the default), and must pass under both. They use only
 //! names of the crate `js` (package `preck-js`): the paths `mozjs` has and the stand-in on Boa
 //! offers (decision record 0003, the plan in `docs/design/boa-swap.md`, section 3). Nothing in
 //! this crate or in its tests names `mozjs` or `boa_engine`, or asks which engine it runs on.

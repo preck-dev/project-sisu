@@ -57,6 +57,13 @@ mod window_named_properties;
 mod xpath;
 
 pub use event_loop::script_thread::ScriptThread;
+/// Says who compiles the WebAssembly modules of this process (issue #1990).
+#[cfg(all(
+    feature = "boa",
+    not(feature = "spidermonkey"),
+    target_pointer_width = "64"
+))]
+pub use js::wasm::set_compiler as set_wasm_compiler;
 pub(crate) use script_bindings::DomTypes;
 pub(crate) use script_bindings::reflector::{DomObject, MutDomObject, Reflector};
 

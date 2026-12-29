@@ -15,7 +15,7 @@ The `cargo test` steps of this crate in the two build workflows, one row for eac
 
 ## `cargo test -p preck-process`
 
-- `src/`: A unit test of the launcher's own two channels (issue #271): a program of Windows that ends at once is started in a child's place with the three handles inherited, and once it has ended the launcher can no longer write to the channel on which a child is told things, and the channel on which a child reports has closed, each within 5 seconds;
+- `src/`: A unit test of the launcher's own two channels (issue #271): a program of Windows that ends at once is started in a child's place with the three handles inherited, and once it has ended the launcher can no longer write to the channel on which a child is told things, and the channel on which a child reports has closed, each within 5 seconds; the list of a compiler refuses to make memory executable with `mprotect` (issue #2070);
   so the launcher holds neither of the child's ends.
   Another (issue #772): what the launcher sends a child on the first channel is on that child's account, so that shared memory which the child does not take is refused beyond the bound of the `ipc-channel` fork.
 - `tests/child_signal.rs` (Linux, issue #1269): the test program is run again with `SIGCHLD` ignored, and a child of the launcher and a program of `start_program` are still there to be collected when they have ended. A handler that an embedder has set stays, unless it asks the kernel to collect the children (`SA_NOCLDWAIT`).

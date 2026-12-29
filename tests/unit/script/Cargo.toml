@@ -14,7 +14,7 @@ path = "lib.rs"
 [features]
 # The engine, handed on to `script` (docs/design/boa-swap/milestone-4.md, D1): exactly one of the two, which
 # the test crate asks of `script` in a build of its own.
-default = ["spidermonkey"]
+default = ["boa"]
 spidermonkey = ["script/spidermonkey"]
 boa = [
     "script/boa",
@@ -49,7 +49,8 @@ net = { workspace = true, optional = true }
 # The image decoder that the image cache is made with.
 pixels = { workspace = true, optional = true }
 preck-js = { workspace = true, optional = true }
-script = { workspace = true, features = ["webgl"] }
+# With `webgpu` in every build, so that `size_of.rs` has one size for each engine.
+script = { workspace = true, features = ["webgl", "webgpu"] }
 servo-base = { workspace = true }
 servo-url = { workspace = true }
 tempfile = { workspace = true }

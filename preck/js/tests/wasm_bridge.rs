@@ -20,7 +20,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use boa_engine::{Context, JsResult, JsValue, NativeFunction, Script, Source, js_string};
+use boa_engine::{Context, JsResult, JsString, JsValue, NativeFunction, Script, Source, js_string};
 use js::context::in_native_function;
 use js::rust::ThreadSafeJSContext;
 use js::wasm;
@@ -223,6 +223,7 @@ fn features_on() -> Vec<(&'static str, Vec<u8>)> {
             of_sections(&[(6, &[1, I32, 0, 0x41, 1, 0x41, 2, 0x6a, 0x0b])]),
         ),
         ("SIMD", of_code(&[&v128[..], &[0x1a]].concat())),
+        ("try_table", of_code(&[0x1f, 0x40, 0x00, 0x0b])),
         (
             "relaxed SIMD",
             of_code(&[&v128[..], &v128, &[0xfd, 0x80, 0x02, 0x1a]].concat()),
@@ -240,7 +241,6 @@ fn features_off() -> Vec<(&'static str, Vec<u8>)> {
             "a shared global",
             of_sections(&[(6, &[1, I32, 2, 0x41, 0, 0x0b])]),
         ),
-        ("try_table", of_code(&[0x1f, 0x40, 0x00, 0x0b])),
         ("legacy exceptions", of_code(&[0x06, 0x40, 0x19, 0x0b])),
         ("a struct type", of_sections(&[(1, &[1, 0x5f, 0])])),
         ("an i31 reference", of_code(&[0x41, 0, 0xfb, 0x1c, 0x1a])),
@@ -315,6 +315,14 @@ fn validate_agrees_with_compile() {
         ("webidl-bindings", named("webidl-bindings"), false),
         ("wasm-interface-types", named("wasm-interface-types"), false),
         ("a section of another name", named("any other"), true),
+        (
+            "an import of an exact function",
+            of_sections(&[
+                (1, &[1, 0x60, 0, 0]),
+                (2, &[1, 3, b'e', b'n', b'v', 1, b'f', 0x20, 0]),
+            ]),
+            false,
+        ),
     ]);
     let mut context = with_levels();
     for (what, module, accepted) in modules {
@@ -636,4 +644,38 @@ fn an_interrupt_passes_every_level_uncaught() {
          try { outer.call(); } catch { log.push('catch'); } finally { log.push('finally'); }",
     );
     assert_eq!(eval(&mut context, "log.join()"), "");
+}
+
+#[test]
+fn an_error_type_takes_the_prototype_of_the_realm_of_new_target() {
+    let mut context = context();
+    // The types are reached through an error of each realm.
+    let types = "var type = bytes => { try { instantiate(bytes); } catch (error) { return error.constructor; } };
+         var CompileError = type([1]);";
+    let a = context.realm().clone();
+    eval(&mut context, types);
+    let b = context.create_realm().expect("a second realm");
+    context.enter_realm(b);
+    set_up(&mut context);
+    eval(&mut context, types);
+    let theirs = run(&mut context, "CompileError.prototype").expect("an object");
+    let foreign = run(
+        &mut context,
+        "var f = new Function(); f.prototype = 1; f.bind()",
+    )
+    .expect("a function");
+    context.enter_realm(a);
+    for (name, value) in [("theirs", theirs), ("foreign", foreign)] {
+        context
+            .global_object()
+            .set(JsString::from(name), value, true, &mut context)
+            .expect("a property of the global");
+    }
+    assert_eq!(
+        eval(
+            &mut context,
+            "Object.getPrototypeOf(Reflect.construct(CompileError, [], foreign)) === theirs"
+        ),
+        "true"
+    );
 }

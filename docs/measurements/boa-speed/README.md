@@ -57,8 +57,17 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `visit.js`, `visits.py`, `visits.tsv` | The same for the next visit: with what the visit before stored, another size of the window, and all together. In the table 1 stands for the same path with that change. Measured with the branch `probe/path-hash-2`, the same probe on a newer Boa |
 | `next_day.py` | How much of the time comes before the first script whose text changed between the two recordings, from the two frozen lists and `visits.tsv` |
 | `pixels.js` | Four loops over the pixels of a picture, printed like the six kernels of `../../design/boa-swap/probe/bench/kernels.js` and apart from their total |
+| `sites-1991.js` | The causes on four sites that are much later on Boa (issue 1991): a style sheet compiled at run time, two `switch` statements, many short-lived objects and a search in a growing list (script `consent`) |
+| `replay/` | A visit recorded once and repeated without a network, with the processor's counters: instructions within 0.2 % at position 57 ([its README](replay/README.md)) |
 | `pages/` | Where the script threads' time goes on a real page in the browser (Linux, x86-64, needs root for the kernel's perf events). `pages.py` loads sites and uses them for a minute, `sampler.py` takes the samples, `report.py` adds them up by kind of work and by function |
 | `pages-20261226.tsv` | What they gave on 26 December 2026: milliseconds of processor time by engine, site, phase and kind of work, one visit each. On SpiderMonkey the kind `bindings` holds the whole engine |
+| `collector-visits.tsv` | The collector that looks at new objects first (issue 1942), one row for each visit to a real page: seconds of processor time of the script threads and of the collector in it (from samples), full and young collections, the longest of them on the clock, what the young ones looked at and what survived, and the peak memory of the largest content process. `pages`, `memory` and `pauses` are the three runs of the design document; an empty field was not measured in that run |
+| `collector-scripts.tsv` | The same collector on 14 scripts that make garbage of different kinds, 11 rounds in turns: seconds of processor time, peak memory in MiB, full and young collections, seconds in them, the longest in milliseconds, MiB that the young ones looked at and MiB that survived. `before again` is the same program as `before` |
+| `collector-scripts-plain.tsv` | The same 14 scripts and commits on 27 December 2026, with the engine in a small program built without the feature `trace`, as in the browser: seconds of processor time and peak memory in MiB. `with 162` has `gc-unwind-and-revival` too |
+| `obfuscated.py` | Writes three small functions the way an obfuscator leaves them, and the same with plain numbers (issue 2019): `python3 obfuscated.py > bench.js`, then `boa -O bench.js`. Without `-O` Boa's command line leaves the optimiser off, which the browser has on |
+| `human-check-bench.tsv` | Its times on 27 December 2026, five rounds in turn, in milliseconds: `before`, `fold` (with `fold-parentheses`), `sm` (SpiderMonkey's shell) and `sm-interpreter` (the shell without its compilers). Boa was the engine in a small program without the feature `trace`, not the command line, which leaves out the short loop that the browser runs |
+| `human-check-visits.tsv` | Visits to positions 38, 57, 64 and 82 on 27 December 2026, five with each build in turn: `before`, `both` (`fold-parentheses` and `switch-table`) and `sm` (SpiderMonkey). Seconds from the start of the load to the first picture and to the first one after which no picture stalled, seconds until the consent dialogue was answered, the longest of the questions asked after the picture and how many of them failed. `-`: not within the visit |
+| `human-check-visits-2.tsv` | More visits to positions 38, 57 and 64 on that day (issue 2079). Runs: `quiet` on the machine of `human-check-visits.tsv` with little else on it; `shared-0` to `shared-2` on another, shared one. Builds: `dev-0650` is `dev` at `6903570f2`, `dev-0820` at `ced7bf9d4`; `known` has the fork's `known-constants` on top of the first, `text` a change to how the browser reads texts on top of the second, `both` that with `known-constants` and `straight-into-variables`. Seconds to the first picture and to the first one after which none stalled, and seconds of processor time of the content process that ran the first check (for `sm` of the busiest one). `-`: not within the visit, or not measured |
 
 A site is named by its position in [`compatibility-target-sites.csv`](../compatibility-target-sites.csv).
 
@@ -77,7 +86,7 @@ Two builds of `preck-js-measure`, one for each engine:
 ```sh
 cargo build --release -p preck-js-measure --no-default-features --features boa
 cp target/release/preck-js-measure /tmp/pjm-boa
-cargo build --release -p preck-js-measure
+cargo build --release -p preck-js-measure --no-default-features --features spidermonkey
 cp target/release/preck-js-measure /tmp/pjm-spidermonkey
 ```
 
