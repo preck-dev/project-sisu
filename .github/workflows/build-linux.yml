@@ -1047,6 +1047,15 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test check_box
 
+      # The GPU renderer merges its layers before it draws them, and what hangs over the page was
+      # lost in that (issue #2348). No graphics device, no display and no engine.
+      - name: Merged layers of the GPU renderer keep what hangs over the page (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test merged_layers
+
       # The time limit of a run of the window's program (issues #646 and #701, docs/checks.md): a
       # run for a picture prints its steps from the start on. It needs no display, and the
       # program is built by the step that built the window above.
