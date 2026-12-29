@@ -19,6 +19,7 @@ pub(crate) struct LayoutResult {
     rebuilt_fragment_count: u32,
     restyle_fragment_count: u32,
     only_descendants_changed_count: u32,
+    styled_element_count: u32,
 }
 
 impl LayoutResult {
@@ -27,6 +28,7 @@ impl LayoutResult {
         rebuilt_fragment_count: u32,
         restyle_fragment_count: u32,
         only_descendants_changed_count: u32,
+        styled_element_count: u32,
     ) -> Self {
         Self {
             reflector_: Reflector::new(),
@@ -37,6 +39,7 @@ impl LayoutResult {
             rebuilt_fragment_count,
             restyle_fragment_count,
             only_descendants_changed_count,
+            styled_element_count,
         }
     }
 
@@ -47,6 +50,7 @@ impl LayoutResult {
         rebuilt_fragment_count: u32,
         restyle_fragment_count: u32,
         only_descendants_changed_count: u32,
+        styled_element_count: u32,
     ) -> DomRoot<Self> {
         reflect_dom_object(
             cx,
@@ -55,6 +59,7 @@ impl LayoutResult {
                 rebuilt_fragment_count,
                 restyle_fragment_count,
                 only_descendants_changed_count,
+                styled_element_count,
             )),
             global,
         )
@@ -76,5 +81,9 @@ impl LayoutResultMethods<crate::DomTypeHolder> for LayoutResult {
 
     fn OnlyDescendantsChangedCount(&self) -> u32 {
         self.only_descendants_changed_count
+    }
+
+    fn StyledElementCount(&self) -> u32 {
+        self.styled_element_count
     }
 }
