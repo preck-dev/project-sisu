@@ -121,9 +121,23 @@ pub fn broker_refusals_in(log: &str) -> Vec<String> {
         .collect()
 }
 
-/// What `RUST_LOG` is in the runs of the smoke test's pages: warnings, and who closes a web view
-/// (#1882). Without it servoshell logs errors only, and a page that fails says nothing about a
-/// content process that ended.
+/// The lines of [`trouble_in`] of the shells of this program that have ended and that nobody has
+/// taken yet (see [`take_trouble`]).
+static TROUBLE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// What [`trouble_in`] found in the logs of the shells that have ended since the last call, and
+/// forget it. A shell reads its log before it is asked to end, or when it is dropped. The smoke
+/// test asks after each check, and says it if the check failed (issue #1882).
+pub fn take_trouble() -> Vec<String> {
+    TROUBLE
+        .lock()
+        .map(|mut lines| std::mem::take(&mut *lines))
+        .unwrap_or_default()
+}
+
+/// What `RUST_LOG` is in the runs of the smoke test: warnings, and who closes a web view and how
+/// a process ended (#1882). Without it servoshell logs errors only, and a check that fails says
+/// nothing about a content process that ended.
 pub const PAGE_LOG: &str = "warn,preck::window=info";
 
 /// How many lines of [`trouble_in`] a report has at most: the last ones.
@@ -261,6 +275,8 @@ pub struct Shell {
     multiprocess: bool,
     sandbox: bool,
     log_path: PathBuf,
+    /// Whether the lines for [`take_trouble`] have been read from the log.
+    trouble_kept: bool,
     _scratch: TempDir,
 }
 
@@ -369,6 +385,7 @@ impl Shell {
             multiprocess: options.multiprocess,
             sandbox: options.sandbox,
             log_path,
+            trouble_kept: false,
             _scratch: scratch,
         };
         shell.wait_until_ready(options.start_timeout)?;
@@ -454,9 +471,16 @@ impl Shell {
             .collect()
     }
 
-    /// The lines of the log so far that can say why a page was lost; see [`trouble_in`].
-    pub fn trouble(&self) -> Vec<String> {
-        trouble_in(&fs::read_to_string(&self.log_path).unwrap_or_default())
+    /// Puts the lines of the log that can say why a page was lost where [`take_trouble`] finds
+    /// them; see [`trouble_in`]. Only the first call does.
+    fn keep_trouble(&mut self) {
+        if std::mem::replace(&mut self.trouble_kept, true) {
+            return;
+        }
+        let lines = trouble_in(&fs::read_to_string(&self.log_path).unwrap_or_default());
+        if let Ok(mut trouble) = TROUBLE.lock() {
+            trouble.extend(lines);
+        }
     }
 
     /// What servoshell has written to its output so far (the last 4000 characters).
@@ -525,6 +549,9 @@ impl Shell {
 
     /// Stops servoshell: asks it to exit through WebDriver, and kills it if it does not.
     pub fn stop(mut self, client: &mut Client) {
+        // Before the engine is asked to end: what it says while it ends must not push out what
+        // happened before.
+        self.keep_trouble();
         let asked = client.shutdown_server().is_ok();
         if !asked || !self.wait_for_exit(Duration::from_secs(10)) {
             self.kill();
@@ -563,6 +590,7 @@ impl Shell {
 
 impl Drop for Shell {
     fn drop(&mut self) {
+        self.keep_trouble();
         self.kill();
         self.report_refusals();
     }
@@ -1290,6 +1318,25 @@ mod tests {
         let lines = trouble_in(&many);
         assert_eq!(lines.len(), TROUBLE_LINES);
         assert_eq!(lines[0], "x WARN 5");
+    }
+
+    #[test]
+    fn a_shell_that_is_dropped_keeps_what_its_log_says_of_trouble() {
+        let scratch = tempfile::tempdir().unwrap();
+        let log_path = scratch.path().join("servoshell.log");
+        fs::write(&log_path, "x WARN lost\nfine\n").unwrap();
+        drop(Shell {
+            child: None,
+            port: 0,
+            listen: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            multiprocess: false,
+            sandbox: false,
+            log_path,
+            trouble_kept: false,
+            _scratch: scratch,
+        });
+        assert_eq!(take_trouble(), ["x WARN lost"]);
+        assert!(take_trouble().is_empty());
     }
 
     #[test]

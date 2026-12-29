@@ -43,7 +43,7 @@ use crate::shell::handles_held;
 use crate::shell::take_refusals;
 use crate::shell::{
     PAGE_LOG, Shell, end_content_processes, find_servoshell, give_back_broker_refusals,
-    running_content_processes, take_broker_passes, take_broker_refusals,
+    running_content_processes, take_broker_passes, take_broker_refusals, take_trouble,
 };
 use crate::webdriver::Client;
 #[cfg(windows)]
@@ -117,10 +117,13 @@ pub fn run(options: &SmokeOptions) -> Result<Vec<CheckResult>> {
         fs::create_dir_all(out_dir).context(format!("cannot create {}", out_dir.display()))?;
     }
     let server = Server::start(&options.pages_dir)?;
+    // Every engine of the runs below says who closed a window and how a process ended.
+    let options = &with_page_log(options, std::env::var_os("RUST_LOG").is_some());
     let mut results = Vec::new();
     // Each check is run as the argument of `report`, so the time since the line before is its own.
     let mut since = Instant::now();
-    let mut report = |result: CheckResult| {
+    let mut report = |mut result: CheckResult| {
+        add_trouble(&mut result, take_trouble());
         println!("{}", result_line(&result, lap(&mut since, Instant::now())));
         print_problems(&result);
         results.push(result);
@@ -223,9 +226,7 @@ pub fn run(options: &SmokeOptions) -> Result<Vec<CheckResult>> {
             [1500; 3].as_slice(),
         ));
         #[cfg(target_os = "linux")]
-        for result in check_heavy_pages(&server, &options.load) {
-            report(result);
-        }
+        check_heavy_pages(&server, &options.load, &mut report);
         report(check_killed_engine(&server, &pages[0], &options.load));
         report(check_file_request_is_refused(&server, &options.load));
         report(check_shared_worker_is_refused(&server, &options.load));
@@ -2081,6 +2082,33 @@ fn check_frame_below_a_sandboxed_frame(server: &Server, options: &LoadOptions) -
     result
 }
 
+/// The options with [`PAGE_LOG`] as the `RUST_LOG` of every engine, unless the person who runs
+/// the test has set one. A check with a log of its own sets it after this one, and that counts.
+fn with_page_log(options: &SmokeOptions, rust_log_is_set: bool) -> SmokeOptions {
+    let mut options = options.clone();
+    if !rust_log_is_set {
+        options
+            .load
+            .shell
+            .environment
+            .push(("RUST_LOG".to_owned(), PAGE_LOG.to_owned()));
+    }
+    options
+}
+
+/// Adds to a check that failed what the logs of its engines say of trouble (issue #1882): a check
+/// that says "no such window" does not say what closed the window. A check that passed says
+/// nothing.
+fn add_trouble(result: &mut CheckResult, trouble: Vec<String>) {
+    if !result.passed() {
+        result.problems.extend(
+            trouble
+                .into_iter()
+                .map(|line| format!("servoshell log: {line}")),
+        );
+    }
+}
+
 /// The time since `since`, which becomes `now`: the next time is counted from here.
 fn lap(since: &mut Instant, now: Instant) -> Duration {
     now.duration_since(std::mem::replace(since, now))
@@ -2158,25 +2186,12 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
     }
     // A page may finish after its load event (fetch.html does): read it until its rules hold.
     let url = server.url(&format!("/{name}.html"));
-    let mut load = options.load.clone();
-    if std::env::var_os("RUST_LOG").is_none() {
-        load.shell
-            .environment
-            .push(("RUST_LOG".to_owned(), PAGE_LOG.to_owned()));
-    }
-    let mut trouble: Vec<String> = Vec::new();
-    let loaded = Run::start(&load).and_then(|mut run| {
+    let loaded = Run::start(&options.load).and_then(|mut run| {
         let page = collect_page_when(&mut run, &url, PAGE_PATIENCE, |page| {
             expectation
                 .check(&page.text, &page.screenshot_png)
                 .is_empty()
         });
-        // Read before the run is over: the log goes with its profile.
-        trouble = run
-            .trouble()
-            .into_iter()
-            .map(|line| format!("servoshell log: {line}"))
-            .collect();
         run.finish();
         page
     });
@@ -2186,7 +2201,6 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
             result
                 .problems
                 .push(format!("could not load the page: {error}"));
-            result.problems.append(&mut trouble);
             return result;
         },
     };
@@ -2204,10 +2218,6 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
         result
             .problems
             .push(format!("the page text was {:?}", shortened(&page.text)));
-    }
-    // A page can also read wrong because its process ended and the crash page is shown.
-    if !result.problems.is_empty() {
-        result.problems.append(&mut trouble);
     }
     result
 }
@@ -2568,7 +2578,7 @@ fn check_heavy_frames_of_other_sites(
 /// into for one process (1,024): all of it arrives, because the content process has at most 100
 /// requests under way and the others wait in it.
 #[cfg(target_os = "linux")]
-fn check_heavy_pages(server: &Server, options: &LoadOptions) -> Vec<CheckResult> {
+fn check_heavy_pages(server: &Server, options: &LoadOptions, report: &mut impl FnMut(CheckResult)) {
     [
         ("1,500 fetches", "total=1500&delay=500", 1500),
         ("1,500 images", "load=images&total=1500&delay=500", 1500),
@@ -2579,12 +2589,12 @@ fn check_heavy_pages(server: &Server, options: &LoadOptions) -> Vec<CheckResult>
         ),
     ]
     .into_iter()
-    .map(|(what, query, total)| {
+    .for_each(|(what, query, total)| {
         let name = format!("multi-process: a page of {what} at once loads them all");
         let url = server.url(&format!("/gallery.html?{query}"));
-        check_all_arrive(server, options, name, &url, total, 1)
-    })
-    .collect()
+        // Each is reported before the next runs: what the logs say belongs to it.
+        report(check_all_arrive(server, options, name, &url, total, 1));
+    });
 }
 
 /// Load `url` and wait until it says `frames` times that all `total` arrived.
@@ -3306,6 +3316,37 @@ mod tests {
         assert_eq!(result_line(&result, first), "ok    a.html (1.5 s)");
         result.problems.push("broken".to_owned());
         assert_eq!(result_line(&result, second), "FAIL  a.html (0.2 s)");
+    }
+
+    #[test]
+    fn a_failed_check_says_what_the_logs_say_of_trouble() {
+        let trouble = || vec!["WARN lost".to_owned()];
+        let mut result = CheckResult {
+            name: "a".to_owned(),
+            problems: Vec::new(),
+        };
+        add_trouble(&mut result, trouble());
+        assert!(result.passed());
+        result.problems.push("no such window".to_owned());
+        add_trouble(&mut result, trouble());
+        assert_eq!(
+            result.problems,
+            ["no such window", "servoshell log: WARN lost"]
+        );
+    }
+
+    #[test]
+    fn every_engine_logs_who_closes_a_window_unless_a_log_is_asked_for() {
+        let options = SmokeOptions {
+            load: LoadOptions::default(),
+            pages_dir: PathBuf::new(),
+            out_dir: None,
+            only_pages: Vec::new(),
+            skip_isolation: false,
+        };
+        let added = |set| with_page_log(&options, set).load.shell.environment;
+        assert_eq!(added(false), [("RUST_LOG".to_owned(), PAGE_LOG.to_owned())]);
+        assert!(added(true).is_empty());
     }
 
     #[cfg(target_os = "linux")]
