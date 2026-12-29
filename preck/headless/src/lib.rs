@@ -27,6 +27,9 @@ pub mod shell;
 pub mod signal;
 pub mod smoke;
 mod unending;
+// Only the heavy checks watch a load, and they run on Linux.
+#[cfg(any(target_os = "linux", test))]
+mod watch;
 pub mod webdriver;
 // The written list of the handles of a content process, and how a process's handles are asked
 // for: the same files as `preck-process`'s tests use (issue #945).

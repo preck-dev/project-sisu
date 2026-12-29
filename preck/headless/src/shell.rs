@@ -813,7 +813,24 @@ pub fn end_content_processes(pids: &[u32]) {
     }
 }
 
-/// Ends a process at once. Only called for content processes found by [`content_processes_of`].
+/// The engine whose first process is `engine`: that process and its content processes.
+#[cfg(target_os = "linux")]
+pub fn processes_of_engine(engine: u32) -> Vec<u32> {
+    let mut pids = vec![engine];
+    pids.extend(content_processes_of(engine).unwrap_or_default());
+    pids
+}
+
+/// Ends an engine that does not answer, at once: its content processes are looked up first, as in
+/// [`Shell::kill`]. The [`Shell`] that started it still collects it.
+#[cfg(target_os = "linux")]
+pub fn end_engine(engine: u32) {
+    for pid in processes_of_engine(engine) {
+        end_process(pid);
+    }
+}
+
+/// Ends a process at once. Only called for the processes of an engine that this program started.
 #[cfg(unix)]
 fn end_process(pid: u32) {
     // SAFETY: `kill` only sends a signal; it touches no memory of this program.
