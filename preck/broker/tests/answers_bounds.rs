@@ -95,6 +95,25 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Wait until `count` has come to `goal`, however long the machine takes for it: this fails only
+/// when `count` stands still for 30 seconds, and says how far it came.
+fn wait_for_count(what: &str, goal: usize, mut count: impl FnMut() -> usize) {
+    let mut last = count();
+    let mut since = Instant::now();
+    while last < goal {
+        assert!(
+            since.elapsed() < Duration::from_secs(30),
+            "waited for {what}: {last} of {goal}, and no more for 30 seconds"
+        );
+        thread::sleep(Duration::from_millis(5));
+        let now = count();
+        if now != last {
+            last = now;
+            since = Instant::now();
+        }
+    }
+}
+
 /// The number of descriptors once it has stood still for 200 milliseconds.
 fn settled_descriptors() -> usize {
     let start = Instant::now();
@@ -245,8 +264,10 @@ fn check_f31_the_unsent_answers_are_bounded_in_bytes() {
             .send(Ask::Reply(reply.clone(), 1 << 20, 1))
             .expect("the gate takes it");
     }
-    wait_until("the service to have answered them all", || {
-        service.read.load(Ordering::SeqCst) == asks
+    // 250 MiB pass through the service and the router, byte by byte in a debug build: a busy
+    // machine takes more than 30 seconds for them (issue #2282).
+    wait_for_count("the service to have answered them all", asks, || {
+        service.read.load(Ordering::SeqCst)
     });
     let answers = record.answers();
     wait_until("the answers to be queued or dropped", || {
