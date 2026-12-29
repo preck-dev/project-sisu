@@ -487,17 +487,19 @@ const PARTS_PAGE: &str = "<style>body { margin: 0 } div { height: auto }\
     %23i { height: 1px } @container (min-width: 120px) { %23i { height: 2px } }\
     %23u { width: 10cqw; height: 1px }\
     %23v { --w: 20cqw } %23v div { width: var(--w); height: 1px }\
-    %23p::after { content: ''; display: block; width: 30cqw; height: 1px }</style>\
+    %23p::after { content: ''; display: block; width: 30cqw; height: 1px }\
+    %23h { font-size: 10cqw }</style>\
     <div id=c><div id=plain></div><div id=q><p id=qp></p></div><div id=b></div>\
     <div id=n><div id=i></div></div><div id=u></div><div id=v><div id=vd></div></div>\
-    <div id=p></div></div>\
+    <div id=p></div><div id=h><div id=hd></div></div></div>\
     <script>for (let i = 0; i < 50; i++) plain.appendChild(document.createElement('div'));</script>";
 
 /// The colour that `#qp` inherits, the height that `#b::before` gives `#b`, the height of
-/// `#c` above `#plain`, the height of `#i` and the widths of `#u` and `#vd`.
+/// `#c` above `#plain`, the height of `#i`, the widths of `#u` and `#vd`, and the font size
+/// that `#hd` inherits.
 const PARTS: &str = "[getComputedStyle(qp).color, b.offsetHeight,\
     plain.offsetTop - c.offsetTop, i.offsetHeight, u.offsetWidth, vd.offsetWidth,\
-    getComputedStyle(p, '::after').width].join(';')";
+    getComputedStyle(p, '::after').width, getComputedStyle(hd).fontSize].join(';')";
 
 #[test]
 fn test_a_new_size_styles_only_what_it_can_change() {
@@ -529,26 +531,172 @@ fn test_a_new_size_styles_only_what_it_can_change() {
         .unwrap()
     };
 
-    assert_eq!(run(PARTS), "rgb(1, 2, 3);0;0;2;40;80;120px");
+    assert_eq!(run(PARTS), "rgb(1, 2, 3);0;0;2;40;80;120px;40px");
 
     // No limit of a query is crossed: the answers stay, the units follow, and the fifty
     // plain elements are left alone.
     let styled = resize(440);
     assert!((1..20).contains(&styled), "{styled}");
-    assert_eq!(run(PARTS), "rgb(1, 2, 3);0;0;2;44;88;132px");
+    assert_eq!(run(PARTS), "rgb(1, 2, 3);0;0;2;44;88;132px;44px");
 
     // A limit is crossed: also by a pseudo-element that was not there, and by the one of
     // the container itself.
     let styled = resize(600);
     assert!((1..20).contains(&styled), "{styled}");
-    assert_eq!(run(PARTS), "rgb(1, 2, 3);5;3;2;60;120;180px");
+    assert_eq!(run(PARTS), "rgb(1, 2, 3);5;3;2;60;120;180px;60px");
 
     // The inner container gets less than its limit, and the outer one less than the others.
     let styled = resize(200);
     assert!((1..20).contains(&styled), "{styled}");
-    assert_eq!(run(PARTS), "rgb(0, 0, 0);0;0;1;20;40;60px");
+    assert_eq!(run(PARTS), "rgb(0, 0, 0);0;0;1;20;40;60px;20px");
     resize(600);
-    assert_eq!(run(PARTS), "rgb(1, 2, 3);5;3;2;60;120;180px");
+    assert_eq!(run(PARTS), "rgb(1, 2, 3);5;3;2;60;120;180px;60px");
+}
+
+/// `font-size` and `font` take container units, alone and in math functions. They are of the
+/// container above the element, also where the element is a container itself, and of the
+/// small viewport where there is none. The first pass, which does not know the size of the
+/// container, is no style to make a transition from.
+#[test]
+fn test_a_font_size_in_container_units() {
+    let page = "<style>body { margin: 0 } %23outer { container-type: inline-size; width: 400px }\
+        %23alone { font-size: 10cqi } %23calc { font-size: calc(10px + 5cqw) }\
+        %23min { font-size: min(10cqw, 100px) } %23max { font-size: max(10cqw, 10px) }\
+        %23clamp { font-size: clamp(10px, 10cqw, 35px) }\
+        %23short { font: 10cqw/2 serif } %23math { font: italic calc(5cqw + 1px) serif }\
+        %23var { --size: 10cqw; font-size: var(--size) }\
+        %23block { font-size: 10cqh } %23block2 { font-size: 10cqb }\
+        %23least { font-size: 10cqmin } %23most { font: 10cqmax serif }\
+        %23slow { font-size: 10cqw; transition: font-size 100s }\
+        %23self { container-type: inline-size; width: 200px; font-size: 10cqw }\
+        %23self::before { content: 'a'; font-size: 10cqw }\
+        %23under { font-size: 10cqw } %23none { font-size: 10cqw }</style>\
+        <div id=outer><p id=alone></p><p id=calc></p><p id=min></p><p id=max></p><p id=clamp></p>\
+        <p id=short></p><p id=math></p><p id=var></p><p id=block></p><p id=block2></p>\
+        <p id=least></p><p id=most></p><p id=slow></p><div id=self><p id=under></p></div></div>\
+        <p id=none></p>";
+    check(page, |_, run| {
+        let got = run(
+            "['alone', 'calc', 'min', 'max', 'clamp', 'short', 'math', 'var', 'slow',\
+            'self', 'under', 'none'].map(id =>\
+            parseFloat(getComputedStyle(document.getElementById(id)).fontSize)).join()",
+        );
+        assert_eq!(got, "40,30,40,40,35,40,21,40,40,40,20,50");
+        assert_eq!(run("getComputedStyle(short).lineHeight"), "80px");
+        // A pseudo-element has the element that it belongs to among its containers.
+        assert_eq!(
+            run("getComputedStyle(document.getElementById('self'), '::before').fontSize"),
+            "20px"
+        );
+        // No container has a size in the block axis: the height of the window stands in.
+        let got = run("(() => {\
+            const size = id => Math.round(parseFloat(\
+                getComputedStyle(document.getElementById(id)).fontSize));\
+            const h = innerHeight / 10;\
+            const wanted = [h, h, Math.min(40, h), Math.max(40, h)].map(Math.round).join();\
+            const got = ['block', 'block2', 'least', 'most'].map(size).join();\
+            return got === wanted ? 'as wanted' : `got ${got}, wanted ${wanted}`;\
+        })()");
+        assert_eq!(got, "as wanted");
+    });
+}
+
+/// Layout has no size for a `container-type: size` container yet. A font size that needs one
+/// of its axes is inherited, not taken from further out or from the window.
+#[test]
+fn test_a_font_size_under_a_container_of_unknown_size_is_inherited() {
+    let boxed = "<div class=box><p style='font-size: 50cqmin'></p>\
+        <p style='font-size: 50cqh'></p><p style='font-size: 50cqw'></p>\
+        <p style='font-size: calc(10px + 50cqi)'></p><p style='font: 50cqb serif'></p>\
+        <p style='--size: min(50cqmax, 90px); font-size: var(--size)'></p></div>";
+    let page = format!(
+        "<style>body {{ margin: 0; font-size: 14px }}\
+        .box {{ container-type: size; width: 40px; height: 40px }}\
+        %23outer, %23inner {{ container-type: inline-size; width: 400px }}\
+        %23inner {{ width: 200px }}</style>\
+        {boxed}<div id=outer>{boxed}\
+        <div class=box><p id=wide style='width: 10cqw'></p><div id=inner>\
+        <p id=follows style='font-size: 10cqw'></p>\
+        <p id=both style='font-size: 10cqmin'></p></div></div></div>"
+    );
+    check(&page, |_, run| {
+        let got = run("[...document.querySelectorAll('.box > p:not([id])')]\
+            .map(e => parseFloat(getComputedStyle(e).fontSize)).join()");
+        assert_eq!(got, ["14"; 12].join(","));
+        // A nearer container answers for its own axis, not for the other one.
+        assert_eq!(run("getComputedStyle(follows).fontSize"), "20px");
+        assert_eq!(run("getComputedStyle(both).fontSize"), "14px");
+        // Other properties still take the size from further out.
+        assert_eq!(run("getComputedStyle(wide).width"), "40px");
+    });
+}
+
+/// What depends on a font size in container units follows the container: `em`, line heights,
+/// and what the children inherit. `#queried` keeps its width of 400px, but its font size
+/// follows `#c`, and so does the answer to a query in `em` under it.
+#[test]
+fn test_what_depends_on_a_font_size_follows_the_container() {
+    let page = "<style>body { margin: 0 } %23c { container-type: inline-size; width: 400px }\
+        %23t { font-size: 10cqw; line-height: 2; width: 10em }\
+        %23child { height: 1em } %23half { font-size: 0.5em; height: 1em }\
+        %23line { height: 1lh } %23mono { font-family: monospace }\
+        %23queried { container-type: inline-size; width: 400px; font-size: 5cqw }\
+        %23asks { height: 1px } @container (min-width: 20em) { %23asks { height: 2px } }</style>\
+        <div id=c><div id=t><div id=child></div><div id=half></div><div id=line></div>\
+        <div id=mono></div></div><div id=queried><div id=asks></div></div></div>";
+    check(page, |_, run| {
+        let resize = |width: u32| {
+            run(&format!(
+                "c.style.width = '{width}px'; \
+                 [t.offsetWidth, child.offsetHeight, half.offsetHeight, line.offsetHeight,\
+                 parseFloat(getComputedStyle(mono).fontSize), asks.offsetHeight].join()"
+            ))
+        };
+        assert_eq!(resize(400), "400,40,20,80,40,2");
+        assert_eq!(resize(600), "600,60,30,120,60,1");
+        assert_eq!(resize(200), "200,20,10,40,20,2");
+    });
+}
+
+/// Elements that match the same rules under containers of different widths do not share a
+/// font size, also where they are no siblings.
+#[test]
+fn test_font_sizes_are_not_shared_between_containers() {
+    let page = "<style>.c { container-type: inline-size; width: 400px } .n { width: 200px }\
+        h2 { font-size: 10cqw }</style>\
+        <div class=c><h2></h2><div><h2></h2></div></div>\
+        <div class='c n'><h2></h2><div><h2></h2></div></div>";
+    check(page, |_, run| {
+        assert_eq!(
+            run("[...document.querySelectorAll('h2')]\
+                .map(e => getComputedStyle(e).fontSize).join()"),
+            "40px,40px,20px,20px"
+        );
+    });
+}
+
+/// Containers nested deeper than the limit of passes, each with a font size from the one
+/// above and a width from its own font size. The window is 500px wide, so what was styled
+/// before its container had a size has a font size of 25px.
+#[test]
+fn test_font_sizes_of_containers_nested_deeper_than_the_limit_of_passes() {
+    let page = "<style>body { margin: 0 } %23top { container-type: inline-size; width: 400px }\
+        .c { container-type: inline-size; font-size: 5cqw; width: 20em }</style>\
+        <div id=top></div>";
+    check(page, |servo_test, run| {
+        run("(() => {\
+            let at = document.getElementById('top');\
+            for (let i = 0; i < 40; i++) {\
+                at = at.appendChild(document.createElement('div'));\
+                at.className = 'c';\
+            }\
+            window.last = at.appendChild(document.createElement('p'));\
+            return String(last.offsetWidth);\
+        })()");
+        servo_test.spin(|| {
+            run("[getComputedStyle(last).fontSize, last.offsetWidth].join()") != "20px,400"
+        });
+    });
 }
 
 /// An animation in container units that starts with the first style takes them from its
@@ -567,10 +715,9 @@ fn test_an_animation_starts_with_the_units_of_its_container() {
 /// The styles of `::marker` and `::backdrop` are computed when their box is built, and leave no
 /// flag on their element. The first pass, which does not know the size of the container, must
 /// not be what they keep. The markers are inside their boxes, so they give them their height:
-/// one asks a query, one has a container unit (in `line-height`: `font-size` takes none here),
-/// one belongs to the `::before` of an element that
-/// is no list item itself (`#b::marker` matches that marker too). `#d` is a modal dialog whose
-/// `::backdrop` a query narrows to the left edge.
+/// one asks a query, one has a container unit (in `line-height`), one belongs to the `::before`
+/// of an element that is no list item itself (`#b::marker` matches that marker too). `#d` is a
+/// modal dialog whose `::backdrop` a query narrows to the left edge.
 #[test]
 fn test_markers_and_backdrops_of_the_first_pass() {
     let page = "<style>body { margin: 0 } %23c { container-type: inline-size; width: 2000px }\
