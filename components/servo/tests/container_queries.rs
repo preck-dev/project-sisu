@@ -601,6 +601,36 @@ fn test_a_font_size_in_container_units() {
     });
 }
 
+/// Layout has no size for a `container-type: size` container yet. A font size that needs one
+/// of its axes is inherited, not taken from further out or from the window.
+#[test]
+fn test_a_font_size_under_a_container_of_unknown_size_is_inherited() {
+    let boxed = "<div class=box><p style='font-size: 50cqmin'></p>\
+        <p style='font-size: 50cqh'></p><p style='font-size: 50cqw'></p>\
+        <p style='font-size: calc(10px + 50cqi)'></p><p style='font: 50cqb serif'></p>\
+        <p style='--size: min(50cqmax, 90px); font-size: var(--size)'></p></div>";
+    let page = format!(
+        "<style>body {{ margin: 0; font-size: 14px }}\
+        .box {{ container-type: size; width: 40px; height: 40px }}\
+        %23outer, %23inner {{ container-type: inline-size; width: 400px }}\
+        %23inner {{ width: 200px }}</style>\
+        {boxed}<div id=outer>{boxed}\
+        <div class=box><p id=wide style='width: 10cqw'></p><div id=inner>\
+        <p id=follows style='font-size: 10cqw'></p>\
+        <p id=both style='font-size: 10cqmin'></p></div></div></div>"
+    );
+    check(&page, |_, run| {
+        let got = run("[...document.querySelectorAll('.box > p:not([id])')]\
+            .map(e => parseFloat(getComputedStyle(e).fontSize)).join()");
+        assert_eq!(got, ["14"; 12].join(","));
+        // A nearer container answers for its own axis, not for the other one.
+        assert_eq!(run("getComputedStyle(follows).fontSize"), "20px");
+        assert_eq!(run("getComputedStyle(both).fontSize"), "14px");
+        // Other properties still take the size from further out.
+        assert_eq!(run("getComputedStyle(wide).width"), "40px");
+    });
+}
+
 /// What depends on a font size in container units follows the container: `em`, line heights,
 /// and what the children inherit. `#queried` keeps its width of 400px, but its font size
 /// follows `#c`, and so does the answer to a query in `em` under it.
@@ -685,9 +715,9 @@ fn test_an_animation_starts_with_the_units_of_its_container() {
 /// The styles of `::marker` and `::backdrop` are computed when their box is built, and leave no
 /// flag on their element. The first pass, which does not know the size of the container, must
 /// not be what they keep. The markers are inside their boxes, so they give them their height:
-/// one asks a query, one has a container unit (in `line-height`), one belongs to the `::before` of an element that
-/// is no list item itself (`#b::marker` matches that marker too). `#d` is a modal dialog whose
-/// `::backdrop` a query narrows to the left edge.
+/// one asks a query, one has a container unit (in `line-height`), one belongs to the `::before`
+/// of an element that is no list item itself (`#b::marker` matches that marker too). `#d` is a
+/// modal dialog whose `::backdrop` a query narrows to the left edge.
 #[test]
 fn test_markers_and_backdrops_of_the_first_pass() {
     let page = "<style>body { margin: 0 } %23c { container-type: inline-size; width: 2000px }\
