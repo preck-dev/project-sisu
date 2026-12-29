@@ -8,8 +8,6 @@
 //! shows the same picture. After too many losses the embedder is told, and the screenshots
 //! that wait end with an error.
 
-mod common;
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};

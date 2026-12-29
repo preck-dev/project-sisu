@@ -8,8 +8,6 @@
 //! (`docs/design/ux/windows.md`, PV2). Each test sends or stores on one side, finds nothing on
 //! the other, and finds it on the same side, so that a page that does nothing does not pass.
 
-mod common;
-
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::io::{Read, Write};

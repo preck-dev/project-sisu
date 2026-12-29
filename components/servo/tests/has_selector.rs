@@ -8,8 +8,6 @@
 //! <https://drafts.csswg.org/selectors-4/#relational>
 //!
 //! Every target has `z-index: 0` until the rule with `:has()` of its group matches, and then 1.
-mod common;
-
 use std::rc::Rc;
 
 use servo::{InputEvent, JSValue, MouseMoveEvent, WebView, WebViewBuilder};

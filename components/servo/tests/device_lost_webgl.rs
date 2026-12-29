@@ -8,8 +8,6 @@
 //! Windows WebGL is on the software adapter: the contexts and their pictures stay. Elsewhere
 //! WebGL is on the device that is lost, and the page is told that its contexts are.
 
-mod common;
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};

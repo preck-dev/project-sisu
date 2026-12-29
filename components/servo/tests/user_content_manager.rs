@@ -3,8 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! [`UserContentManager`] API unit tests.
-mod common;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 

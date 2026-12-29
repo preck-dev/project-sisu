@@ -7,8 +7,6 @@
 //! Scroll reports from painting: the `scroll` events they send, and the reports that name
 //! no element of the document.
 
-mod common;
-
 use std::rc::Rc;
 
 use dpi::PhysicalSize;

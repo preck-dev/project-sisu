@@ -4,8 +4,6 @@
  * Copyright (c) Preck.Dev */
 
 //! A form is sent once: nothing sends it again without the person asking (issue #926).
-mod common;
-
 use std::cell::Cell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};

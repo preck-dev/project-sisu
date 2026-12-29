@@ -6,8 +6,6 @@
 
 //! WebRTC is off while a proxy is set (rule XP12 of `docs/design/proxy.md`).
 
-mod common;
-
 use std::rc::Rc;
 
 use servo::{JSValue, Preferences, WebViewBuilder};

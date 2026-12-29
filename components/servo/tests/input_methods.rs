@@ -3,8 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! WebView input method tests
-mod common;
-
 use std::rc::Rc;
 
 use embedder_traits::InputMethodType;

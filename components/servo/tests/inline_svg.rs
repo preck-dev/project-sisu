@@ -5,8 +5,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Tests for what an inline SVG shows from one frame to the next.
-mod common;
-
 use std::cell::RefCell;
 use std::io::Cursor;
 use std::rc::Rc;

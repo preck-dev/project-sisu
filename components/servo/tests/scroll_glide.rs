@@ -7,8 +7,6 @@
 //! A step of a mouse wheel or of a key and a smooth scroll of a script glide to their place
 //! (issue #1222).
 
-mod common;
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

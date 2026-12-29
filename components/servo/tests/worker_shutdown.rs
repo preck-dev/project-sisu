@@ -12,8 +12,6 @@
 //! and end. A worker's thread that panics gives up its script runtime (issue #1883): the engine
 //! waits for every runtime that is still there when it shuts down.
 
-mod common;
-
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -1124,12 +1122,11 @@ fn test_a_panic_of_a_worker_does_not_name_an_address() {
         panic_in_each_kind_of_worker();
         return;
     }
+    // The name by which the program knows this test: the path of its module without the crate.
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let test = format!("{module}::test_a_panic_of_a_worker_does_not_name_an_address");
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "test_a_panic_of_a_worker_does_not_name_an_address",
-            "--nocapture",
-        ])
+        .args(["--exact", &test, "--nocapture"])
         .env(PANIC_OUTPUT, "1")
         .output()
         .unwrap();

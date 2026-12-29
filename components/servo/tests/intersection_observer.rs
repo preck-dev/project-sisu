@@ -6,8 +6,6 @@
 
 //! An `IntersectionObserver` with a `delay` holds back the targets that are not due, and
 //! nothing else. It asks them again when they are due, also on a page that stands still.
-mod common;
-
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};

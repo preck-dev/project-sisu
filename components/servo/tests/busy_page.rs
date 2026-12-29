@@ -7,8 +7,6 @@
 //! A page with many short tasks that wait is still drawn, and input goes before them
 //! (issue #2246).
 
-mod common;
-
 use std::rc::Rc;
 
 use servo::{InputEvent, JSValue, Key, KeyState, KeyboardEvent, WebViewBuilder};

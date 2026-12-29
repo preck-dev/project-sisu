@@ -3,8 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Paint Timing JS API unit tests.
-mod common;
-
 use std::rc::Rc;
 
 use servo::{JSValue, WebViewBuilder};

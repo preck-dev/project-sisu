@@ -7,8 +7,6 @@
 //! A page's screen wake lock ends when the page or its tab is hidden, left or closed, and the
 //! system may sleep again.
 
-mod common;
-
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 

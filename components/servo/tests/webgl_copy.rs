@@ -8,8 +8,6 @@
 //! is not wholly in the framebuffer, and images that nothing was drawn to. And copies of an image
 //! into itself (#1142). A program of its own, because it chooses Mesa's renderer for the whole
 //! process.
-mod common;
-
 use std::rc::Rc;
 
 use servo::{JSValue, WebViewBuilder};

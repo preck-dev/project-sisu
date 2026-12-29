@@ -22,7 +22,9 @@ import shutil
 import subprocess
 import sys
 
-LIMIT_GIB = 20
+# At the fullest moment of the part of the unit tests there is to be at least this much (issue #2318), and
+# there is far more: a warning says that something has changed for the worse.
+LIMIT_GIB = 40
 GIB = 1024**3
 
 

@@ -3,8 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Crash handling API unit tests.
-mod common;
-
 use std::panic::PanicHookInfo;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
