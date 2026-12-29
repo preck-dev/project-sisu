@@ -8308,6 +8308,7 @@ dependencies = [
  "servo-pixels",
  "servo-profile",
  "servo-profile-traits",
+ "servo-script-traits",
  "servo-storage",
  "servo-storage-traits",
  "servo-url",

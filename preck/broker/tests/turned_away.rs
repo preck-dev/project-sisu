@@ -174,7 +174,7 @@ fn check_66_without_a_descriptor_left_the_gate_waits_and_every_fetch_is_answered
     let record = ProcessRecord::quiet_with_budget(
         "budget",
         AnswerBounds::with_channels(16),
-        DescriptorBudget::for_limit(160),
+        DescriptorBudget::for_limit(181),
     );
     let full = full_gate(&record);
     assert_eq!(record.answers().descriptors(), 48);
