@@ -3,8 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! WebView API unit tests.
-mod common;
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
@@ -6213,7 +6211,7 @@ fn test_the_web_font_loads_of_a_shared_worker_end_with_it() {
 
 #[test]
 fn test_the_picture_follows_the_page_zoom() {
-    common::assert_the_picture_follows_the_page_zoom(&ServoTest::new());
+    crate::common::assert_the_picture_follows_the_page_zoom(&ServoTest::new());
 }
 
 /// A reload is a new document, though the load status need not say "started" for it, and so

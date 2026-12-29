@@ -6,8 +6,6 @@
 
 //! Tests for how the properties that make a box flat are drawn inside of a box with
 //! `transform-style: preserve-3d`: like in a box without it.
-mod common;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

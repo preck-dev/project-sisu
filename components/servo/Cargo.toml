@@ -9,6 +9,7 @@ rust-version.workspace = true
 repository.workspace = true
 description.workspace = true
 readme = "../../README.md"
+autotests = false
 
 [lib]
 name = "servo"
@@ -277,6 +278,12 @@ libc = { workspace = true }
 
 [lints]
 workspace = true
+
+# One program for the tests of all files of `tests/`, so that the engine is linked into three test
+# programs and not into one for each file (issue #2318). `build.rs` names the files to `engine.rs`;
+# a new program needs a `[[test]]` here and its name in `PROGRAMS` there.
+[[test]]
+name = "engine"
 
 [[test]]
 name = "multiprocess"

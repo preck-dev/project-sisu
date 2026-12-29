@@ -10,8 +10,6 @@
 //! The animation clock is the test's, so each step is taken where the test says. Steps that have
 //! to follow each other before a new list is due are taken in one script.
 
-mod common;
-
 use std::rc::Rc;
 use std::time::Duration;
 

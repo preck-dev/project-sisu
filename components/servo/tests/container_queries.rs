@@ -6,8 +6,6 @@
 
 //! Size container queries for the inline size.
 //! <https://drafts.csswg.org/css-conditional-5/#container-queries>
-mod common;
-
 use std::rc::Rc;
 
 use servo::{JSValue, WebView, WebViewBuilder};

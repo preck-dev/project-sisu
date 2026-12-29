@@ -7,11 +7,10 @@
 //! Who may open a local file (issue #1356), with one process. The same with several is in
 //! `multiprocess/opened_local_files.rs`.
 
-mod common;
 #[path = "local_file_loads/scenario.rs"]
 mod scenario;
 
 #[test]
 fn test_only_a_local_file_opens_a_local_file() {
-    scenario::only_a_local_file_opens_a_local_file(common::ServoTest::new());
+    scenario::only_a_local_file_opens_a_local_file(crate::common::ServoTest::new());
 }

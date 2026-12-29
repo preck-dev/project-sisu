@@ -7,8 +7,6 @@
 //! Issue #1812, from a page in one process: a request body larger than a pipe's buffer arrives
 //! whole and in order, and holds up neither the other requests nor the end of the browser.
 
-mod common;
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::rc::Rc;

@@ -7,8 +7,6 @@
 //! `navigator.sendBeacon` and the CORS protocol (issue #977). Two servers on the loopback
 //! address are two origins: the page comes from one, and the other says what reached it.
 
-mod common;
-
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

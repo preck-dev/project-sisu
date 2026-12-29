@@ -5,8 +5,6 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! DOM changes that take a node from one document to another.
-mod common;
-
 use std::rc::Rc;
 
 use servo::{JSValue, WebViewBuilder};

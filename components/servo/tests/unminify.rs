@@ -13,10 +13,7 @@ use servo::{JSValue, WebViewBuilder};
 use servo_config::opts;
 use tempfile::TempDir;
 
-#[expect(dead_code)]
-mod common;
-
-use common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
+use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
 
 #[test]
 fn test_unminify_script() {

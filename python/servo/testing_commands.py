@@ -111,8 +111,12 @@ def format_with_rustfmt(check_only: bool = True) -> int:
     if result != 0:
         return result
 
-    # `cargo fmt` does not reach these files: `components/servo/build.rs` declares them.
-    test_files = sorted(glob.glob("components/servo/tests/multiprocess/*.rs", root_dir=PROJECT_TOPLEVEL_PATH))
+    # `cargo fmt` does not reach these files: `components/servo/build.rs` declares them. (The programs
+    # `cargo fmt` does reach are among them; formatting them again changes nothing.)
+    test_files = sorted(
+        glob.glob("components/servo/tests/*.rs", root_dir=PROJECT_TOPLEVEL_PATH)
+        + glob.glob("components/servo/tests/multiprocess/*.rs", root_dir=PROJECT_TOPLEVEL_PATH)
+    )
     result = call(
         ["rustfmt", "--edition", "2024", *UNSTABLE_RUSTFMT_ARGUMENTS, *maybe_check_only, *test_files],
         cwd=PROJECT_TOPLEVEL_PATH,

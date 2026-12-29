@@ -5,8 +5,6 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! WebGPU integration tests.
-mod common;
-
 use std::rc::Rc;
 
 use http_body_util::combinators::BoxBody;

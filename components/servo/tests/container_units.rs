@@ -8,8 +8,6 @@
 //! container: they are a hundredth of the small viewport. Without the pref for container
 //! queries the size of a font does not take them.
 //! <https://drafts.csswg.org/css-conditional-5/#container-lengths>
-mod common;
-
 use std::rc::Rc;
 
 use dpi::PhysicalSize;
