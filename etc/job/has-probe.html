@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev -->
+<meta charset=utf-8>
+<title>Probe: the style follows :has() after a change</title>
+<script src=/resources/testharness.js></script>
+<script src=/resources/testharnessreport.js></script>
+<style id=sheet></style>
+<div id=host></div>
+<script>
+// Each row: name, content of the anchor, argument of :has(), the change.
+// The truth is matches(), which looks afresh; the computed style must agree before and after.
+const q = s => document.querySelector(s);
+const q1 = s => q("#w " + s);
+const png = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+const add = (html) => q1("p").insertAdjacentHTML("beforeend", html);
+const rows = [];
+const row = (name, html, arg, change) => rows.push([name, html, arg, change]);
+
+row("insert img", "<p></p>", "img", () => add("<img>"));
+row("insert child img", "<p></p>", "> p > img", () => add("<img>"));
+row("remove img", "<p><img></p>", "img", () => q1("img").remove());
+row("innerHTML", "<p></p>", ".x", () => q1("p").innerHTML = "<i><b class=x></b></i>");
+row("textContent removes", "<p><b class=x></b></p>", ".x", () => q1("p").textContent = "t");
+row("replaceChildren", "<p></p>", ".x", () => { const b = document.createElement("b"); b.className = "x"; q1("p").replaceChildren(b); });
+row("move out", "<p><b class=x></b></p><i></i>", "> p > .x", () => q1("i").append(q1(".x")));
+row("class toggle", "<p><b></b></p>", ".on", () => q1("b").classList.add("on"));
+row("data attribute", "<p><b></b></p>", "[data-open=true]", () => q1("b").dataset.open = "true");
+row("aria-expanded", "<p><b aria-expanded=false></b></p>", "[aria-expanded=true]", () => q1("b").setAttribute("aria-expanded", "true"));
+row("style attribute", "<p><b></b></p>", "[style*=red]", () => q1("b").style.color = "red");
+row("hidden property", "<p><b></b></p>", "[hidden]", () => q1("b").hidden = true);
+row("not has img", "<p></p>", ":not(:empty) > img", () => add("<img>"));
+row("adjacent sibling", "<p><b class=a></b></p>", ".a + .b", () => add("<b class=b></b>"));
+row("general sibling removal", "<p><b class=a></b><b class=b></b></p>", ".a ~ .b", () => q1(".a").remove());
+row("adjacent broken by insert", "<p><b class=a></b><b class=b></b></p>", ".a + .b", () => q1(".a").after(document.createElement("i")));
+row("first-child", "<p><b class=x></b></p>", ".x:first-child", () => q1("p").prepend(document.createElement("i")));
+row("last-child", "<p><b class=x></b></p>", ".x:last-child", () => add("<i></i>"));
+row("only-child", "<p><b class=x></b></p>", ".x:only-child", () => add("<i></i>"));
+row("nth-child", "<p><b></b><b class=x></b></p>", ".x:nth-child(3)", () => q1("p").prepend(document.createElement("i")));
+row("nth-last-child", "<p><b class=x></b></p>", ".x:nth-last-child(2)", () => add("<i></i>"));
+row("first-of-type", "<p><b class=x></b></p>", ".x:first-of-type", () => q1("p").prepend(document.createElement("b")));
+row("empty: text appended", "<p></p>", "p:empty", () => q1("p").append("t"));
+row("empty: text removed", "<p>t</p>", "p:empty", () => q1("p").firstChild.remove());
+row("empty: text data set", "<p></p>", "p:empty", () => { q1("p").append(""); getComputedStyle(q("#w")).zIndex; q1("p").firstChild.data = "t"; });
+row("empty: textContent cleared", "<p>t</p>", "p:empty", () => q1("p").textContent = "");
+row("empty: element inserted", "<p></p>", "p:empty", () => add("<i></i>"));
+row("not empty", "<p></p>", "p:not(:empty)", () => q1("p").append("t"));
+row("checked property", "<input type=checkbox>", "input:checked", () => q1("input").checked = true);
+row("checked click", "<input type=checkbox>", ":checked", () => q1("input").click());
+row("not checked", "<input type=checkbox checked>", "input:not(:checked)", () => q1("input").click());
+row("radio other unchecked", "<input type=radio name=r checked>", "input:checked", () => { const r = document.createElement("input"); r.type = "radio"; r.name = "r"; document.body.append(r); r.checked = true; r.remove(); });
+row("indeterminate", "<input type=checkbox>", ":indeterminate", () => q1("input").indeterminate = true);
+row("select value", "<select><option>a</option><option class=x>b</option></select>", ".x:checked", () => q1("select").selectedIndex = 1);
+row("disabled property", "<input>", "input:disabled", () => q1("input").disabled = true);
+row("enabled removed", "<button disabled></button>", "button:enabled", () => q1("button").disabled = false);
+row("disabled fieldset", "<fieldset><input></fieldset>", "input:disabled", () => q1("fieldset").disabled = true);
+row("required", "<input>", ":required", () => q1("input").required = true);
+row("optional inserted", "<p></p>", ":optional", () => add("<input>"));
+row("invalid by value", "<input required>", ":invalid", () => q1("input").value = "v");
+row("valid by value", "<input required>", "input:valid", () => q1("input").value = "v");
+row("invalid by custom validity", "<input>", "input:invalid", () => q1("input").setCustomValidity("no"));
+row("invalid textarea", "<textarea required></textarea>", "textarea:invalid", () => q1("textarea").value = "v");
+row("invalid select", "<select required><option value=''>-</option><option value=a>a</option></select>", "select:invalid", () => q1("select").value = "a");
+row("invalid inserted", "<p></p>", ":invalid", () => add("<input required>"));
+row("placeholder-shown value", "<input placeholder=a>", "input:placeholder-shown", () => q1("input").value = "v");
+row("placeholder-shown textarea", "<textarea placeholder=a></textarea>", ":placeholder-shown", () => q1("textarea").value = "v");
+row("not placeholder-shown", "<input placeholder=a>", "input:not(:placeholder-shown)", () => q1("input").value = "v");
+row("in-range", "<input type=number min=1 max=5 value=2>", "input:out-of-range", () => q1("input").value = "9");
+row("default button", "<form><p></p></form>", ":default", () => add("<button></button>"));
+row("read-only attribute", "<input>", "input:read-only", () => q1("input").readOnly = true);
+row("read-only inserted", "<p></p>", "> p > :read-only", () => add("<i></i>"));
+row("read-only removed", "<p><i></i></p>", "> p > :read-only", () => q1("i").remove());
+row("read-write contenteditable", "<p><i></i></p>", "i:read-write", () => q1("i").contentEditable = "true");
+row("focus", "<input>", "input:focus", () => q1("input").focus());
+row("focus-visible", "<input>", ":focus-visible", () => q1("input").focus());
+row("focus-within", "<p><input></p>", "p:focus-within", () => q1("input").focus());
+row("blur", "<input autofocus>", ":focus", () => { q1("input").focus(); getComputedStyle(q("#w")).zIndex; q1("input").blur(); });
+row("focused removed", "<input>", ":focus", () => { q1("input").focus(); getComputedStyle(q("#w")).zIndex; q1("input").remove(); });
+row("details open", "<details><summary>s</summary></details>", "details[open]", () => q1("summary").click());
+row("details :open", "<details></details>", "details:open", () => q1("details").open = true);
+row("dialog show", "<dialog></dialog>", "dialog[open]", () => q1("dialog").show());
+row("dialog modal", "<dialog></dialog>", "dialog:modal", () => q1("dialog").showModal());
+row("dialog closed", "<dialog></dialog>", "dialog:open", () => { q1("dialog").show(); getComputedStyle(q("#w")).zIndex; q1("dialog").close(); });
+row("popover open", "<b popover></b>", ":popover-open", () => q1("b").showPopover());
+row("popover closed", "<b popover></b>", ":popover-open", () => { q1("b").showPopover(); getComputedStyle(q("#w")).zIndex; q1("b").hidePopover(); });
+row("link gets href", "<a></a>", "a:any-link", () => q1("a").href = "x");
+row("link loses href", "<a href=x></a>", "a:link", () => q1("a").removeAttribute("href"));
+row("target", "<p id=tgt></p>", ":target", () => location.hash = "tgt");
+row("defined", "<x-probe></x-probe>", "x-probe:defined", () => customElements.define("x-probe", class extends HTMLElement {}));
+row("template clone", "<p></p>", "li.x", () => { const t = document.createElement("template"); t.innerHTML = "<ul><li class=x></li></ul>"; q1("p").append(t.content.cloneNode(true)); });
+row("is list", "<p><b></b></p>", ":is(.on, .off)", () => q1("b").className = "off");
+row("where compound", "<p><b></b></p>", ":where(b.on)", () => q1("b").className = "on");
+
+for (const [name, html, arg, change] of rows) {
+  test(t => {
+    const w = document.createElement("div");
+    w.id = "w";
+    w.innerHTML = html;
+    q("#host").append(w);
+    t.add_cleanup(() => { w.remove(); q("#sheet").textContent = ""; });
+    q("#sheet").textContent = `#w:has(${arg}) { z-index: 1 }`;
+    const check = when => assert_equals(getComputedStyle(w).zIndex, w.matches(`:has(${arg})`) ? "1" : "auto", when);
+    check("before");
+    const was = w.matches(`:has(${arg})`);
+    change();
+    check("after");
+    assert_not_equals(w.matches(`:has(${arg})`), was, "the change changes the answer");
+  }, name);
+}
+
+// The anchor on the root and on the body, as pages lock scrolling under a dialog.
+for (const anchor of ["html", "body"]) {
+  test(t => {
+    const b = document.createElement("b");
+    q("#sheet").textContent = `${anchor}:has(.probe-open) { z-index: 1 }`;
+    t.add_cleanup(() => { b.remove(); q("#sheet").textContent = ""; });
+    const z = () => getComputedStyle(q(anchor)).zIndex;
+    assert_equals(z(), "auto");
+    q("#host").append(b);
+    assert_equals(z(), "auto");
+    b.className = "probe-open";
+    assert_equals(z(), "1", "class set");
+    b.remove();
+    assert_equals(z(), "auto", "removed");
+  }, `anchor on ${anchor}`);
+}
+</script>
