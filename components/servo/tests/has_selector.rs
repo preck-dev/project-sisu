@@ -421,6 +421,30 @@ fn test_has_follows_an_inserted_read_only_element() {
     );
 }
 
+/// An element gains or loses `:only-child` as its siblings come and go, and `:last-child`
+/// also beside a selector that counts from the end.
+#[test]
+fn test_has_follows_the_ends() {
+    let (servo_test, webview) = open(
+        ".p:has(.x:only-child), .q:has(.y:last-child) { z-index: 1 } \
+         .q i:nth-last-child(5) { color: red }",
+        "<div class=p><b class=x></b></div><div class=q><i class=y></i></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            ("z('.p', '.q')", "11"),
+            ("q('.p').append(el('n')); z('.p')", "auto"),
+            ("q('.n').remove(); z('.p')", "1"),
+            ("q('.p').prepend(el('n')); z('.p')", "auto"),
+            ("q('.n').remove(); z('.p')", "1"),
+            ("q('.q').append(el('m')); z('.q')", "auto"),
+            ("q('.m').remove(); z('.q')", "1"),
+        ],
+    );
+}
+
 /// `:open` follows the attribute of a dialog, with and without `:has()`.
 #[test]
 fn test_has_follows_the_open_dialog() {
