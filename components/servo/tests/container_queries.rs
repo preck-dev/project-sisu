@@ -584,7 +584,10 @@ fn test_a_font_size_in_container_units() {
         assert_eq!(got, "40,30,40,40,35,40,21,40,40,40,20,50");
         assert_eq!(run("getComputedStyle(short).lineHeight"), "80px");
         // A pseudo-element has the element that it belongs to among its containers.
-        assert_eq!(run("getComputedStyle(self, '::before').fontSize"), "20px");
+        assert_eq!(
+            run("getComputedStyle(document.getElementById('self'), '::before').fontSize"),
+            "20px"
+        );
         // No container has a size in the block axis: the height of the window stands in.
         let got = run("(() => {\
             const size = id => Math.round(parseFloat(\
