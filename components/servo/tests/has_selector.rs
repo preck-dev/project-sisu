@@ -522,3 +522,33 @@ fn test_lang_of_an_ancestor() {
         ],
     );
 }
+
+/// `::part():lang()` matches by the language that the part inherits from its own host, also
+/// between two hosts that are otherwise alike (#2239).
+#[test]
+fn test_lang_of_a_part() {
+    let (servo_test, webview) = open(
+        ".h::part(p) { z-index: 0 } .h::part(p):lang(en) { z-index: 1 } \
+         .h::part(p):lang(fr) { z-index: 2 }",
+        "<div class=h></div><div class=h lang=fr></div>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            (
+                "const roots = [...document.querySelectorAll('.h')].map(h => { \
+                     const root = h.attachShadow({mode: 'open'}); \
+                     root.innerHTML = '<b part=p></b>'; \
+                     return root }); \
+                 window.p = i => roots[i].querySelector('b'); \
+                 window.s = () => [0, 1].map(i => getComputedStyle(p(i)).zIndex).join(''); s()",
+                "02",
+            ),
+            ("q('.h').lang = 'en'; s()", "12"),
+            ("p(1).lang = 'en'; s()", "11"),
+            ("p(1).removeAttribute('lang'); s()", "12"),
+            ("q('.h').removeAttribute('lang'); s()", "02"),
+        ],
+    );
+}
