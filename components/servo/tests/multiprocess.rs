@@ -67,7 +67,13 @@ fn content_processes(list: &Path) -> Vec<u32> {
         .expect("The list of content processes should be readable")
         .filter_map(|entry| {
             let entry = entry.ok()?;
-            let pid = entry.file_name().to_str()?.split('.').next()?.parse().ok()?;
+            let pid = entry
+                .file_name()
+                .to_str()?
+                .split('.')
+                .next()?
+                .parse()
+                .ok()?;
             Some((entry.metadata().ok()?.modified().ok()?, pid))
         })
         .collect();
