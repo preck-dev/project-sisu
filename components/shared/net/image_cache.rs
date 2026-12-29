@@ -16,7 +16,7 @@ use servo_base::id::{PipelineId, WebViewId};
 use servo_url::{ImmutableOrigin, ServoUrl};
 use uuid::Uuid;
 use webrender_api::ImageKey;
-use webrender_api::units::DeviceIntSize;
+use webrender_api::units::{DeviceIntPoint, DeviceIntRect, DeviceIntSize};
 
 use crate::FetchResponseMsg;
 use crate::request::CorsSettings;
@@ -47,6 +47,50 @@ pub struct VectorImage {
     pub natural_size: VectorImageNaturalSize,
     pub cors_status: CorsStatus,
     pub load_time: Option<CrossProcessInstant>,
+    /// For a part of an inline SVG: what has something in it. Such a picture is rasterized for an
+    /// inline SVG only there, see [`content_region`].
+    pub content: Option<VectorImageContent>,
+}
+
+/// An SVG with this attribute on its root is a part of the picture of an inline SVG.
+pub const SVG_PART_ATTRIBUTE: &str = "data-svg-part";
+
+/// The largest width and height of a rasterized vector image.
+pub const MAX_SVG_PIXMAP_DIMENSION: i32 = 5000;
+
+/// The part of a vector image that has something in it, in fractions of its width and height.
+#[derive(Clone, Copy, Debug, Deserialize, MallocSizeOf, PartialEq, Serialize)]
+pub struct VectorImageContent {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+/// Of a vector image that is asked for at `size`: the size of the whole raster, and the pixels of it
+/// that `content` covers, with one more on each side for smooth edges. These can be none.
+pub fn content_region(
+    content: VectorImageContent,
+    size: DeviceIntSize,
+) -> (DeviceIntSize, DeviceIntRect) {
+    let full = DeviceIntSize::new(
+        size.width.clamp(0, MAX_SVG_PIXMAP_DIMENSION),
+        size.height.clamp(0, MAX_SVG_PIXMAP_DIMENSION),
+    );
+    let span = |start: f32, end: f32, length: i32| {
+        let length_f32 = length as f32;
+        // The casts saturate, and take NaN to 0.
+        let start = ((start * length_f32).floor() as i32).saturating_sub(1);
+        let end = ((end * length_f32).ceil() as i32).saturating_add(1);
+        (start.clamp(0, length), end.clamp(0, length))
+    };
+    let (left, right) = span(content.left, content.right, full.width);
+    let (top, bottom) = span(content.top, content.bottom, full.height);
+    let region = DeviceIntRect::new(
+        DeviceIntPoint::new(left, top),
+        DeviceIntPoint::new(right.max(left), bottom.max(top)),
+    );
+    (full, region)
 }
 
 /// The natural dimensions of a vector image in CSS pixels. Any of them can be missing, for
@@ -225,6 +269,10 @@ pub trait ImageCache: Sync + Send {
     #[cfg(feature = "test-util")]
     /// Returns the number of rasterization tasks
     fn number_of_rasterize_tasks(&self) -> usize;
+
+    /// Lower the bound on the pictures of the inline SVGs of the page.
+    #[cfg(feature = "test-util")]
+    fn set_max_inline_svg_area(&self, area: u64);
 
     #[cfg(feature = "test-util")]
     /// Returns the number of loaded images that wait for a WebRender image key

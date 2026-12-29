@@ -14,6 +14,7 @@ use html5ever::{LocalName, Prefix, local_name, ns};
 use js::context::{JSContext, NoGC};
 use js::rust::HandleObject;
 use layout_api::{SVGElementData, SVGHtml};
+use net_traits::image_cache::SVG_PART_ATTRIBUTE;
 use rustc_hash::FxHashSet;
 use script_bindings::cell::DomRefCell;
 use servo_url::ServoUrl;
@@ -41,7 +42,7 @@ use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{
     ChildrenMutation, CloneChildrenFlag, Node, NodeDamage, NodeTraits, UnbindContext,
 };
-use crate::dom::svg::html_parts::{HtmlPlan, keep_part};
+use crate::dom::svg::html_parts::{HtmlPlan, mark_parts, split_parts};
 use crate::dom::svg::inline_svg_pictures::{UsedElement, UsedId, UsedIds, svgs_around};
 use crate::dom::svg::picture_style::PictureStyle;
 use crate::dom::svg::svg_file::FileDefinitions;
@@ -345,13 +346,16 @@ impl SVGSVGElement {
         plan: HtmlPlan,
     ) -> (Result<ServoUrl, ()>, Option<SVGHtml>) {
         if plan.is_empty() {
-            return (self.serialize_subtree(cx, used_copies, styles, None), None);
+            let mut sources = self.serialize_pictures(cx, used_copies, styles, &[]);
+            return (sources.swap_remove(0).0, None);
         }
-        let first = self.serialize_subtree(cx, used_copies, styles, Some((&plan, 0)));
         let (indices, mut html) = plan.into_parts();
-        for (part, html_box) in (1..).zip(html.boxes.iter_mut()) {
-            html_box.picture_above =
-                self.serialize_part_above(cx, used_copies, styles, &indices, part);
+        let mut sources = self
+            .serialize_pictures(cx, used_copies, styles, &indices)
+            .into_iter();
+        let first = sources.next().map_or(Err(()), |(source, _)| source);
+        for (html_box, (source, has_content)) in html.boxes.iter_mut().zip(sources) {
+            html_box.picture_above = has_content.then_some(source.ok()).flatten();
         }
         (first, Some(html))
     }
@@ -404,42 +408,16 @@ impl SVGSVGElement {
         })
     }
 
-    /// The picture of what is painted above the `<foreignObject>` number `part - 1` and below the
-    /// next one. `None` if there is nothing, or if it cannot be made.
-    fn serialize_part_above(
+    /// Serialize the whole picture, or with `indices`, the places of `<foreignObject>` elements in
+    /// the tree, one picture for each part between them. The tree is written out once. Each also
+    /// tells whether it draws anything.
+    fn serialize_pictures(
         &self,
         cx: &mut js::context::JSContext,
         used_copies: &UsedCopies,
         styles: &PictureStyles,
         indices: &[usize],
-        part: usize,
-    ) -> Option<ServoUrl> {
-        let (source, has_content) =
-            self.serialize_picture(cx, used_copies, styles, Some((indices, part)));
-        has_content.then_some(source.ok()).flatten()
-    }
-
-    fn serialize_subtree(
-        &self,
-        cx: &mut js::context::JSContext,
-        used_copies: &UsedCopies,
-        styles: &PictureStyles,
-        first_part: Option<(&HtmlPlan, usize)>,
-    ) -> Result<ServoUrl, ()> {
-        let part = first_part.map(|(plan, part)| (plan.indices(), part));
-        self.serialize_picture(cx, used_copies, styles, part).0
-    }
-
-    /// Serialize the whole picture, or with `part` the part of it between two of the
-    /// `<foreignObject>` elements at these places of the tree. Also returns whether the part draws
-    /// anything.
-    fn serialize_picture(
-        &self,
-        cx: &mut js::context::JSContext,
-        used_copies: &UsedCopies,
-        styles: &PictureStyles,
-        part: Option<(&[usize], usize)>,
-    ) -> (Result<ServoUrl, ()>, bool) {
+    ) -> Vec<(Result<ServoUrl, ()>, bool)> {
         // The copies are made in a document that is not shown and runs no scripts, like the content
         // of a `<template>`. Otherwise an `<img onload>` in a `<foreignObject>` would call the page
         // again for each new picture, and without end if that changes the drawing.
@@ -464,13 +442,21 @@ impl SVGSVGElement {
             nodes
         };
 
-        let laid_out = part.map_or(&[][..], |(indices, _)| indices);
-        let nodes = copy_into_picture(cx, self.upcast(), &styles.own, &styles.uses, laid_out);
+        let nodes = copy_into_picture(cx, self.upcast(), &styles.own, &styles.uses, indices);
         let cloned_node = &nodes[0];
-        let has_content = part.is_none_or(|(indices, part)| {
+        let nonce = Uuid::new_v4().simple().to_string();
+        if !indices.is_empty() {
             let boxes: Vec<_> = indices.iter().map(|index| &*nodes[*index]).collect();
-            keep_part(cx, &inert_document, cloned_node, &boxes, part)
-        });
+            mark_parts(cx, &inert_document, cloned_node, &boxes, &nonce);
+            // The image cache rasterizes each part only where it has something.
+            if let Some(element) = cloned_node.downcast::<Element>() {
+                element.set_attribute(
+                    cx,
+                    &LocalName::from(SVG_PART_ATTRIBUTE),
+                    AttrValue::String(String::new()),
+                );
+            }
+        }
         let mut definitions_from_files = FileDefinitions::default();
         if !styles.copies.is_empty() {
             // These are shown where they are used and not where they are written.
@@ -505,22 +491,34 @@ impl SVGSVGElement {
         }
         remove_doubled_attributes(cx, cloned_node);
 
+        let count = indices.len() + 1;
         let Ok(xml_source) = cloned_node.xml_serialize(TraversalScope::IncludeNode) else {
-            return (Err(()), has_content);
+            return vec![(Err(()), false); count];
         };
-        let mut xml_source: String = xml_source.into();
+        let xml_source: String = xml_source.into();
         let document = self.owner_document();
         let definitions = definitions_from_files.into_source(|url| document.loaded_svg_file(url));
-        const END: &str = "</svg>";
-        if !definitions.is_empty() && xml_source.ends_with(END) {
-            xml_source.truncate(xml_source.len() - END.len());
-            xml_source.push_str(&format!("<defs>{definitions}</defs>{END}"));
-        }
-        let base64_encoded_source = base64::engine::general_purpose::STANDARD.encode(xml_source);
-        let data_url = format!("data:image/svg+xml;base64,{base64_encoded_source}");
-        let url = ServoUrl::parse(&data_url)
-            .map_err(|error| error!("Unable to parse serialized SVG data url: {error}"));
-        (url, has_content)
+        let parts = if indices.is_empty() {
+            vec![(xml_source, true)]
+        } else {
+            split_parts(&xml_source, &nonce, count)
+        };
+        parts
+            .into_iter()
+            .map(|(mut xml_source, has_content)| {
+                const END: &str = "</svg>";
+                if !definitions.is_empty() && xml_source.ends_with(END) {
+                    xml_source.truncate(xml_source.len() - END.len());
+                    xml_source.push_str(&format!("<defs>{definitions}</defs>{END}"));
+                }
+                let base64_encoded_source =
+                    base64::engine::general_purpose::STANDARD.encode(xml_source);
+                let data_url = format!("data:image/svg+xml;base64,{base64_encoded_source}");
+                let url = ServoUrl::parse(&data_url)
+                    .map_err(|error| error!("Unable to parse serialized SVG data url: {error}"));
+                (url, has_content)
+            })
+            .collect()
     }
 
     /// What the picture is made from now. What a `<use>` in it refers to counts, and what a `<use>`

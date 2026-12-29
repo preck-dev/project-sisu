@@ -1205,6 +1205,11 @@ impl BoxFragmentWithStyle<'_> {
             return None;
         }
 
+        // The picture is cut off where it is painted, so a clip for each icon would do nothing.
+        if self.base.flags.contains(FragmentFlags::IS_SVG_PICTURE_ONLY) {
+            return None;
+        }
+
         // Non-scrollable overflow path
         if overflow.x == ComputedOverflow::Clip || overflow.y == ComputedOverflow::Clip {
             let overflow_clip_margin = style.get_margin().overflow_clip_margin;

@@ -15,7 +15,7 @@ use layout_api::{
     SVGViewBox,
 };
 use malloc_size_of_derive::MallocSizeOf;
-use net_traits::image_cache::{Image, ImageOrMetadataAvailable, VectorImage};
+use net_traits::image_cache::{Image, ImageOrMetadataAvailable, VectorImage, content_region};
 use net_traits::request::InternalRequest;
 use script::layout_dom::ServoLayoutNode;
 use servo_arc::Arc as ServoArc;
@@ -53,6 +53,10 @@ use crate::sizing::{
 };
 use crate::style_ext::{AspectRatio, Clamp, ComputedValuesExt, LayoutStyle};
 use crate::{ArcRefCell, SharedStyle};
+
+/// The most pixels that the parts of the picture of one inline SVG may have together. A page
+/// chooses their size. The parts that do not fit are left out, from the last to be painted on.
+const MAX_INLINE_SVG_AREA: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, MallocSizeOf)]
 pub(crate) struct ReplacedContents {
@@ -740,13 +744,38 @@ impl ReplacedContents {
                     )
                     .into()
                 };
-                let picture =
+                let mut area_left = MAX_INLINE_SVG_AREA;
+                let mut picture =
                     |image: &VectorImage, previous: Option<&VectorImage>, base: BaseFragment| {
-                        let rect: PhysicalRect<Au> = picture_rect(image);
+                        let mut rect: PhysicalRect<Au> = picture_rect(image);
                         let raster_size = Size2D::new(
                             rect.width().scale_by(scale.0).to_px(),
                             rect.height().scale_by(scale.0).to_px(),
                         );
+                        // A part only covers what has something in it.
+                        if let Some(content) = image.content {
+                            let (full, region) = content_region(content, raster_size);
+                            if region.is_empty() {
+                                return None;
+                            }
+                            // Counted whether it is ready or not, so that the same parts are left
+                            // out each time.
+                            area_left = area_left
+                                .checked_sub(region.width() as u64 * region.height() as u64)?;
+                            let along = |length: Au, pixels: i32, full: i32| {
+                                length.scale_by(pixels as f32 / full as f32)
+                            };
+                            rect = PhysicalRect::new(
+                                PhysicalPoint::new(
+                                    rect.origin.x + along(rect.width(), region.min.x, full.width),
+                                    rect.origin.y + along(rect.height(), region.min.y, full.height),
+                                ),
+                                PhysicalSize::new(
+                                    along(rect.width(), region.width(), full.width),
+                                    along(rect.height(), region.height(), full.height),
+                                ),
+                            );
+                        }
                         layout_context
                             .image_resolver
                             .rasterize_vector_image(image.id, raster_size, tag.node, image.svg_id)
@@ -948,6 +977,13 @@ impl ReplacedContents {
             fragments: FragmentChildren(self.make_fragments(layout_context, &base.style, size)),
             specific_layout_info: None,
         }
+    }
+
+    pub(crate) fn is_svg_picture_only(&self) -> bool {
+        matches!(
+            self.kind,
+            ReplacedContentKind::SVGElement { html: None, .. }
+        )
     }
 
     pub(crate) fn svg_html_mut(&mut self) -> Option<&mut SVGHtmlContent> {

@@ -23,7 +23,7 @@ use net_traits::{
     ResourceTimingType,
 };
 use paint_api::{CrossProcessPaintApi, PaintMessage, image_keys_in_a_batch};
-use pixels::{DecodedRasterImage, DefaultImageCodec, ImageCodec};
+use pixels::{DecodedRasterImage, DefaultImageCodec, ImageCodec, RasterImage};
 // For dummy Font Resolver
 use resvg::usvg::Font;
 use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
@@ -31,6 +31,7 @@ use servo_base::threadpool::ThreadPool;
 use servo_url::ServoUrl;
 use uuid::Uuid;
 use webrender_api::ImageKey;
+use webrender_api::units::DeviceIntSize;
 
 use crate::mock_origin;
 
@@ -1975,4 +1976,96 @@ fn test_svg_that_is_too_much_work_to_draw_is_transparent() {
     assert_eq!(rasterize(&cache, image.id, 5_000), (1, false, vec![]));
     assert_eq!(rasterize(&cache, image.id, 200), (200, true, vec![]));
     assert_eq!(cache.number_of_rasterize_tasks(), 0);
+}
+
+/// A part of an inline SVG that draws a rectangle of 32 by 64 at 16, 32 in a picture of 128 by 128.
+const SVG_PART: &str = concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" data-svg-part="">"#,
+    r#"<rect x="16" y="32" width="32" height="64" fill="red"/></svg>"#,
+);
+
+fn wait_for_raster(
+    cache: &Arc<dyn ImageCache>,
+    key_receiver: &Receiver<u32>,
+    image_id: PendingImageId,
+    size: DeviceIntSize,
+    svg_id: Uuid,
+) -> RasterImage {
+    loop {
+        match cache.rasterize_vector_image(image_id, size, Some(svg_id)) {
+            RasterizationResult::Image(image) => return image,
+            RasterizationResult::InvalidSvgParameters => panic!("The picture was refused"),
+            RasterizationResult::PendingRasterization => {},
+        }
+        handle_pending_key_requests(cache, key_receiver);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn test_part_of_inline_svg_is_rasterized_only_where_it_has_something() {
+    let (cache, key_receiver) = create_test_image_cache();
+    let url = ServoUrl::parse("http://example.com/part.svg").unwrap();
+    let image_id = load_svg_source(&cache, &key_receiver, &url, SVG_PART.into());
+    let image = wait_for_raster(
+        &cache,
+        &key_receiver,
+        image_id,
+        DeviceIntSize::new(256, 256),
+        Uuid::from_u128(1),
+    );
+    // Twice the rectangle, and one pixel more on each side.
+    assert_eq!((image.metadata.width, image.metadata.height), (66, 130));
+    let pixel = |x: usize, y: usize| image.bytes[(y * 66 + x) * 4 + 3];
+    assert_eq!(
+        (pixel(0, 0), pixel(1, 1), pixel(64, 128), pixel(65, 129)),
+        (0, 255, 255, 0)
+    );
+}
+
+#[test]
+fn test_inline_svg_pictures_of_a_page_have_a_bound() {
+    let (cache, key_receiver) = create_test_image_cache();
+    let url = ServoUrl::parse("http://example.com/image.svg").unwrap();
+    let image_id = load_svg(&cache, &key_receiver, &url);
+    let (first, second) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let size = |width| DeviceIntSize::new(width, 10);
+    cache.set_max_inline_svg_area(1500);
+
+    wait_for_raster(&cache, &key_receiver, image_id, size(100), first);
+    // There is no room beside what the first one shows.
+    assert!(matches!(
+        cache.rasterize_vector_image(image_id, size(90), Some(second)),
+        RasterizationResult::InvalidSvgParameters
+    ));
+    // The same picture takes no more room.
+    wait_for_raster(&cache, &key_receiver, image_id, size(100), second);
+    // While one of them shows it, it stays.
+    assert!(matches!(
+        cache.rasterize_vector_image(image_id, size(90), Some(second)),
+        RasterizationResult::InvalidSvgParameters
+    ));
+    // Nobody shows the old size any more, so it makes room for the new one.
+    wait_for_raster(&cache, &key_receiver, image_id, size(90), first);
+    wait_for_raster(&cache, &key_receiver, image_id, size(91), first);
+}
+
+#[test]
+fn test_evicted_inline_svg_picture_gives_its_room_back() {
+    let (cache, key_receiver) = create_test_image_cache();
+    let old_url = ServoUrl::parse("http://example.com/old.svg").unwrap();
+    let new_url = ServoUrl::parse("http://example.com/new.svg").unwrap();
+    let size = DeviceIntSize::new(100, 10);
+    let svg_id = Uuid::from_u128(1);
+    cache.set_max_inline_svg_area(1000);
+
+    let old_id = load_svg(&cache, &key_receiver, &old_url);
+    wait_for_raster(&cache, &key_receiver, old_id, size, svg_id);
+    let new_id = load_svg(&cache, &key_receiver, &new_url);
+    assert!(matches!(
+        cache.rasterize_vector_image(new_id, size, Some(svg_id)),
+        RasterizationResult::InvalidSvgParameters
+    ));
+    assert!(cache.evict_inline_svg_picture(&old_url, &mock_origin(), &svg_id));
+    wait_for_raster(&cache, &key_receiver, new_id, size, svg_id);
 }
