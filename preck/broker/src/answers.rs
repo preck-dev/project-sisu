@@ -259,15 +259,15 @@ struct Allowance {
 #[derive(Clone, Copy, Default)]
 struct InUse {
     all: usize,
-    /// The part of `all` that messages hold which may be dropped alone: at most
-    /// [`MOST_REGIONS_OF_LONE_MESSAGES`].
-    lone: usize,
+    /// The part of `all` that posted messages and messages of ports hold: at most
+    /// [`MOST_REGIONS_OF_PAGE_MESSAGES`].
+    of_pages: usize,
 }
 
-/// How much of the allowance the messages that may be dropped alone (posted messages) have
-/// together: a page chooses what they carry, so the rest is left for a form's body and for
-/// answers, whose loss stops a port or closes a sender.
-const MOST_REGIONS_OF_LONE_MESSAGES: usize = QUEUED_REGIONS_OF_A_PROCESS / 2;
+/// How much of the allowance posted messages and messages of ports have together: a page, which
+/// may be another one, chooses what they carry, so the rest is left for a form's body and for
+/// other answers, whose loss stops a port or closes a sender.
+const MOST_REGIONS_OF_PAGE_MESSAGES: usize = QUEUED_REGIONS_OF_A_PROCESS / 2;
 
 impl Allowance {
     fn new(budget: Arc<DescriptorBudget>) -> Arc<Allowance> {
@@ -278,26 +278,26 @@ impl Allowance {
         })
     }
 
-    /// `regions` of the allowance for a message, `lone` as in [`Outbox::enqueue`], if it has
-    /// them left. What does not fit changes neither count.
-    fn take(self: &Arc<Self>, regions: usize, lone: bool) -> Option<Allowed> {
+    /// `regions` of the allowance for a message, if it has them left; `of_a_page` for a posted
+    /// message or a message of a port. What does not fit changes neither count.
+    fn take(self: &Arc<Self>, regions: usize, of_a_page: bool) -> Option<Allowed> {
         let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
         let mut after = *used;
         after.all = after
             .all
             .checked_add(regions)
             .filter(|all| *all <= QUEUED_REGIONS_OF_A_PROCESS)?;
-        if lone {
-            after.lone = after
-                .lone
+        if of_a_page {
+            after.of_pages = after
+                .of_pages
                 .checked_add(regions)
-                .filter(|lone| *lone <= MOST_REGIONS_OF_LONE_MESSAGES)?;
+                .filter(|of_pages| *of_pages <= MOST_REGIONS_OF_PAGE_MESSAGES)?;
         }
         *used = after;
         Some(Allowed {
             allowance: Arc::clone(self),
             regions,
-            lone,
+            of_a_page,
         })
     }
 }
@@ -312,7 +312,7 @@ impl Drop for Allowance {
 struct Allowed {
     allowance: Arc<Allowance>,
     regions: usize,
-    lone: bool,
+    of_a_page: bool,
 }
 
 impl Drop for Allowed {
@@ -323,8 +323,8 @@ impl Drop for Allowed {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         used.all -= self.regions;
-        if self.lone {
-            used.lone -= self.regions;
+        if self.of_a_page {
+            used.of_pages -= self.regions;
         }
     }
 }
@@ -527,7 +527,7 @@ impl Outbox {
             ));
             return false;
         };
-        let held = match self.hold_regions(regions, lone) {
+        let held = match self.hold_regions(regions, lone || port_messages) {
             Ok(held) => held,
             // The job is dropped here, and the queue takes what comes after it.
             Err(reason) if lone => {
@@ -543,13 +543,14 @@ impl Outbox {
     }
 
     /// Count `regions` pieces of shared memory that are about to be queued: in the process's
-    /// allowance, or else in the shared budget; or why neither takes them.
-    fn hold_regions(&self, regions: usize, lone: bool) -> Result<HeldRegions, String> {
+    /// allowance (`of_a_page` as in [`Allowance::take`]), or else in the shared budget; or why
+    /// neither takes them.
+    fn hold_regions(&self, regions: usize, of_a_page: bool) -> Result<HeldRegions, String> {
         let mut held = HeldRegions::default();
         if regions == 0 {
             return Ok(held);
         }
-        held._allowed = self.allowance.take(regions, lone);
+        held._allowed = self.allowance.take(regions, of_a_page);
         if held._allowed.is_none() {
             let budget = &self.allowance.budget;
             let left = self
@@ -997,10 +998,10 @@ impl AnswerScope for ChannelScope {
 /// writer for both, the writer would wait for the script and the script for the answer, for ever.
 /// A message that is an event of its own (a `postMessage`, which says so when it is measured:
 /// `note_lone_message`) and whose shared memory finds room neither in the part of the process's
-/// own allowance that such messages have (half of it) nor in its share of the descriptor budget
-/// is dropped alone, and the sender goes on. When the process has not read what waits for it, or
-/// the shared memory of any other message finds no room, the message is not sent and **the sender
-/// stops**: this and every later send fails with
+/// own allowance that such messages have (half of it, with the messages of ports) nor in its
+/// share of the descriptor budget is dropped alone, and the sender goes on. When the process has
+/// not read what waits for it, or the shared memory of any other message finds no room, the
+/// message is not sent and **the sender stops**: this and every later send fails with
 /// [`SendError::Disconnected`](servo_base::generic_channel::SendError::Disconnected), as for a
 /// process that is gone, and a message that was sent after one that was dropped never reaches the
 /// process (a stream with a piece missing is worse than one that ends). A write that fails stops

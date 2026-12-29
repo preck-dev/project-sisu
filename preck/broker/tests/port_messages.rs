@@ -390,17 +390,17 @@ mod queue {
         let full = DescriptorBudget::for_limit(0);
         let (record, sender, unread) = script_port(&full);
         sender
-            .send(posted_message(OF_POSTED_MESSAGES + 1))
+            .send(posted_message(OF_PAGE_MESSAGES + 1))
             .expect("taken");
         assert_eq!(sender.dropped(), 1);
         sender
-            .send(posted_message(OF_POSTED_MESSAGES))
+            .send(posted_message(OF_PAGE_MESSAGES))
             .expect("queued");
         assert!(matches!(
             unread.recv(),
             Ok(ScriptThreadMessage::PostMessage { data, .. })
                 if data.image_bitmaps.as_ref().map(|bitmaps| bitmaps.len()) ==
-                    Some(OF_POSTED_MESSAGES)
+                    Some(OF_PAGE_MESSAGES)
         ));
         wait_until("it to be written", || sender.unsent() == 0);
         assert_eq!(sender.dropped(), 1);
@@ -415,9 +415,9 @@ mod queue {
         let (record, sender, unread) = script_port(&full);
         stop_the_writer(&sender);
         sender.send(navigation_with_a_form()).expect("queued");
-        // One more than posted messages have of the allowance.
+        // One more than posted messages may have of the allowance.
         sender
-            .send(posted_message(OF_POSTED_MESSAGES + 1))
+            .send(posted_message(OF_PAGE_MESSAGES + 1))
             .expect("taken");
         assert_eq!(sender.dropped(), 1);
         sender
@@ -432,8 +432,8 @@ mod queue {
         assert_eq!(record.answers().descriptors(), 0);
     }
 
-    /// What posted messages have of the allowance together.
-    const OF_POSTED_MESSAGES: usize = QUEUED_REGIONS_OF_A_PROCESS / 2;
+    /// What posted messages and messages of ports have of the allowance together.
+    const OF_PAGE_MESSAGES: usize = QUEUED_REGIONS_OF_A_PROCESS / 2;
 
     /// Post messages with one picture each until one is dropped; returns how many were queued.
     fn post_until_one_is_dropped(sender: &ProcessSender<ScriptThreadMessage>) -> usize {
@@ -462,8 +462,8 @@ mod queue {
         let full = DescriptorBudget::for_limit(0);
         let (record, sender, unread) = script_port(&full);
         stop_the_writer(&sender);
-        assert_eq!(post_until_one_is_dropped(&sender), OF_POSTED_MESSAGES);
-        let forms = QUEUED_REGIONS_OF_A_PROCESS - OF_POSTED_MESSAGES;
+        assert_eq!(post_until_one_is_dropped(&sender), OF_PAGE_MESSAGES);
+        let forms = QUEUED_REGIONS_OF_A_PROCESS - OF_PAGE_MESSAGES;
         for _ in 0..forms {
             sender.send(navigation_with_a_form()).expect("queued");
         }
@@ -472,7 +472,7 @@ mod queue {
             unread.recv(),
             Ok(ScriptThreadMessage::PreferencesUpdated(_))
         ));
-        read_posted_messages(&unread, OF_POSTED_MESSAGES);
+        read_posted_messages(&unread, OF_PAGE_MESSAGES);
         for _ in 0..forms {
             assert!(matches!(
                 unread.recv(),
@@ -482,7 +482,7 @@ mod queue {
         wait_until("all of them to be written", || sender.unsent() == 0);
         // What is written is given back: posted messages have their half again.
         sender
-            .send(posted_message(OF_POSTED_MESSAGES))
+            .send(posted_message(OF_PAGE_MESSAGES))
             .expect("queued");
         assert_eq!(sender.dropped(), 1);
         read_posted_messages(&unread, 1);
@@ -501,9 +501,9 @@ mod queue {
         stop_the_writer(&sender);
         // The share of this process is used up too: only the allowance is left.
         let own: Vec<_> = std::iter::from_fn(|| record.hold_port_message(10, 1)).collect();
-        assert_eq!(post_until_one_is_dropped(&sender), OF_POSTED_MESSAGES);
+        assert_eq!(post_until_one_is_dropped(&sender), OF_PAGE_MESSAGES);
         let picture = GenericSharedMemory::from_byte(1, 4);
-        let pictures = QUEUED_REGIONS_OF_A_PROCESS - OF_POSTED_MESSAGES;
+        let pictures = QUEUED_REGIONS_OF_A_PROCESS - OF_PAGE_MESSAGES;
         ours.send(Sent::Pictures(vec![picture; pictures]))
             .expect("sent");
         wait_until("the answer to be queued or dropped", || {
@@ -516,7 +516,7 @@ mod queue {
             unread.recv(),
             Ok(ScriptThreadMessage::PreferencesUpdated(_))
         ));
-        read_posted_messages(&unread, OF_POSTED_MESSAGES);
+        read_posted_messages(&unread, OF_PAGE_MESSAGES);
         drop(own);
     }
 
@@ -545,6 +545,98 @@ mod queue {
         assert_eq!(budget.used(), QUEUED_REGIONS_OF_A_PROCESS);
         drop(sender);
         wait_until("the allowance to be given back", || budget.used() == 0);
+    }
+
+    /// Send one message of a port with a picture, and wait until it is queued or dropped.
+    fn send_port_message(record: &ProcessRecord, ours: &IpcSender<Sent>, place: usize) {
+        let answers = record.answers();
+        let dropped = answers.dropped();
+        let unsent = answers.unsent();
+        let picture = GenericSharedMemory::from_byte(1, 4);
+        ours.send(Sent::Port(place, picture)).expect("sent");
+        wait_until("the message to be queued or dropped", || {
+            answers.unsent() > unsent || answers.dropped() > dropped
+        });
+    }
+
+    fn read_port_messages(unread: &IpcReceiver<Sent>, messages: usize) {
+        for place in 0..messages {
+            assert!(matches!(unread.recv(), Ok(Sent::Port(got, _)) if got == place));
+        }
+    }
+
+    /// Check 59: messages of ports leave room in the allowance for the bodies of forms and for
+    /// answers.
+    #[test]
+    fn check_59_messages_of_ports_leave_room_for_a_form_and_an_answer() {
+        // Room for the senders of the answers, and none above the allowance once it is filled.
+        let budget = DescriptorBudget::for_limit(400);
+        let (record, sender, unread) = script_port(&budget);
+        let answers = record.answers();
+        let (ours, unread_ports) = not_reading(&record);
+        let (theirs, unread_other) = ipc::channel::<Sent>().expect("a channel");
+        let other = proxy_ipc_sender(&answers.scope_of("other"), theirs).expect("admitted");
+        stop_the_writer(&sender);
+        // The share of this process is used up too: only the allowance is left.
+        let own: Vec<_> = std::iter::from_fn(|| record.hold_port_message(10, 1)).collect();
+        let mut queued = 0;
+        while answers.dropped() == 0 {
+            assert!(queued <= QUEUED_REGIONS_OF_A_PROCESS, "none was dropped");
+            send_port_message(&record, &ours, queued);
+            queued += usize::from(answers.dropped() == 0);
+        }
+        sender.send(navigation_with_a_form()).expect("queued");
+        sender
+            .send(ScriptThreadMessage::TriggerGarbageCollection)
+            .expect("the port goes on");
+        assert_eq!(queued, OF_PAGE_MESSAGES);
+        let unsent = answers.unsent();
+        let picture = GenericSharedMemory::from_byte(1, 4);
+        other.send(Sent::Pictures(vec![picture])).expect("sent");
+        wait_until("the answer to be queued or dropped", || {
+            answers.unsent() > unsent || answers.dropped() > 1
+        });
+        assert_eq!(answers.dropped(), 1);
+        assert!(matches!(unread_ports.recv(), Ok(Sent::Answer(_))));
+        read_port_messages(&unread_ports, OF_PAGE_MESSAGES);
+        assert!(matches!(unread_other.recv(), Ok(Sent::Pictures(_))));
+        read_the_large_message_and_forms(&unread, 1);
+        assert!(matches!(
+            unread.recv(),
+            Ok(ScriptThreadMessage::TriggerGarbageCollection)
+        ));
+        assert_eq!(sender.dropped(), 0);
+        drop(own);
+    }
+
+    /// Check 59: posted messages and messages of ports have their half of the allowance
+    /// together.
+    #[test]
+    fn check_59_posted_messages_and_messages_of_ports_share_their_half() {
+        let budget = DescriptorBudget::for_limit(400);
+        let (record, sender, unread) = script_port(&budget);
+        let answers = record.answers();
+        let (ours, unread_ports) = not_reading(&record);
+        stop_the_writer(&sender);
+        let own: Vec<_> = std::iter::from_fn(|| record.hold_port_message(10, 1)).collect();
+        let of_each = OF_PAGE_MESSAGES / 2;
+        for place in 0..of_each {
+            sender.send(posted_message(1)).expect("queued");
+            send_port_message(&record, &ours, place);
+        }
+        assert_eq!((sender.dropped(), answers.dropped()), (0, 0));
+        sender.send(posted_message(1)).expect("taken");
+        assert_eq!(sender.dropped(), 1);
+        send_port_message(&record, &ours, of_each);
+        assert_eq!(answers.dropped(), 1);
+        assert!(matches!(unread_ports.recv(), Ok(Sent::Answer(_))));
+        read_port_messages(&unread_ports, of_each);
+        assert!(matches!(
+            unread.recv(),
+            Ok(ScriptThreadMessage::PreferencesUpdated(_))
+        ));
+        read_posted_messages(&unread, of_each);
+        drop(own);
     }
 
     #[test]
