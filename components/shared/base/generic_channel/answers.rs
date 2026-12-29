@@ -59,8 +59,9 @@ pub const ANSWER_OVERHEAD: usize = 128;
 pub trait AnswerOutbox: Send + Sync {
     /// Put `job` into the queue, **without waiting**; `bytes` is what it holds in memory (the
     /// answer's size, and [`ANSWER_OVERHEAD`]). `false` if the queue holds too much already or has
-    /// ended, and the job is dropped.
-    fn submit(&self, job: AnswerJob, bytes: usize) -> bool;
+    /// ended, or the first process has no descriptor for the `regions` pieces of shared memory
+    /// that the answer keeps until it is written; the job is then dropped.
+    fn submit(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool;
 
     /// The same for what carries messages of a message port ([`note_port_message`]), with
     /// `regions` pieces of shared memory in it. These wait under a bound of their own: what was
@@ -584,7 +585,7 @@ where
             });
             let queued = match measured.port_regions {
                 Some(regions) => outbox.submit_port_messages(job, measured.bytes, regions),
-                None => outbox.submit(job, measured.bytes),
+                None => outbox.submit(job, measured.bytes, measured.regions),
             };
             if !queued {
                 // The answers already queued are written, and then the channel closes: the

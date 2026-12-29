@@ -79,17 +79,27 @@ mod queue {
     use std::time::{Duration, Instant};
 
     use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
-    use preck_broker::{DESCRIPTORS_OF_A_SENDER, MOST_UNSENT_PORT_BYTES, ProcessRecord};
+    use preck_broker::{
+        AnswerBounds, DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget,
+        MOST_UNSENT_PORT_BYTES, ProcessRecord, ProcessSender,
+    };
+    use script_traits::ScriptThreadMessage;
     use serde::{Deserialize, Serialize, Serializer};
     use servo_base::generic_channel::{
-        GenericSharedMemory, note_port_message, proxy_ipc_sender, use_ipc,
+        GenericSharedMemory, SendError, channel, note_port_message, proxy_ipc_sender, use_ipc,
     };
+    use servo_base::id::{BrowsingContextId, Index, PipelineId, PipelineNamespaceId};
     use servo_config::opts::{self, Opts};
+    use servo_config::prefs::PrefValue;
+    use servo_constellation_traits::{FormPost, LoadData, LoadOrigin, NavigationHistoryBehavior};
+    use servo_url::ServoUrl;
 
     /// What the first process sends into a port router, as the queue sees it.
     #[derive(Debug, Deserialize, Serialize)]
     enum Sent {
         Answer(Vec<u8>),
+        /// An answer with pictures that is not a port's.
+        Pictures(Vec<GenericSharedMemory>),
         /// A message of a port, with its place in the order and a picture.
         Port(
             #[serde(serialize_with = "of_a_port")] usize,
@@ -116,9 +126,7 @@ mod queue {
         }
     }
 
-    /// A sender that the first process answers into, for a process that has not started to read:
-    /// the writer stands in a first answer that is larger than the socket's buffer.
-    fn not_reading(record: &Arc<ProcessRecord>) -> (IpcSender<Sent>, IpcReceiver<Sent>) {
+    fn ipc_channels() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
             opts::initialize_options(Opts {
@@ -127,6 +135,12 @@ mod queue {
             });
         });
         assert!(use_ipc(), "the channels are between processes");
+    }
+
+    /// A sender that the first process answers into, for a process that has not started to read:
+    /// the writer stands in a first answer that is larger than the socket's buffer.
+    fn not_reading(record: &Arc<ProcessRecord>) -> (IpcSender<Sent>, IpcReceiver<Sent>) {
+        ipc_channels();
         let (theirs, unread) = ipc::channel::<Sent>().expect("a channel");
         let ours = proxy_ipc_sender(&record.answers().scope_of("test"), theirs).expect("admitted");
         ours.send(Sent::Answer(vec![0; 4 * MIB])).expect("sent");
@@ -167,6 +181,129 @@ mod queue {
                 answers.unsent_port_bytes() == 0 &&
                 answers.descriptors() == DESCRIPTORS_OF_A_SENDER
         });
+    }
+
+    /// The shared memory of any queued answer is a descriptor of the first process too.
+    #[test]
+    fn the_shared_memory_of_queued_answers_is_in_the_budget() {
+        let budget = DescriptorBudget::for_limit(400);
+        let record = ProcessRecord::quiet_with_budget(
+            "process",
+            AnswerBounds::default(),
+            Arc::clone(&budget),
+        );
+        let answers = record.answers();
+        let (ours, unread) = not_reading(&record);
+        let picture = GenericSharedMemory::from_byte(1, 4);
+        for _ in 0..10 {
+            ours.send(Sent::Pictures(vec![picture.clone(); 30]))
+                .expect("sent");
+        }
+        wait_until("one to be dropped", || answers.dropped() == 1);
+        // Four fit in the share of this process, behind the answer that is being written.
+        assert_eq!(answers.unsent(), 5);
+        assert_eq!(answers.descriptors(), DESCRIPTORS_OF_A_SENDER + 4 * 30);
+
+        assert!(matches!(unread.recv(), Ok(Sent::Answer(_))));
+        for _ in 0..4 {
+            assert!(matches!(unread.recv(), Ok(Sent::Pictures(pictures)) if pictures.len() == 30));
+        }
+        assert!(
+            unread.recv().is_err(),
+            "the sender of the dropped answer is closed"
+        );
+        drop(ours);
+        wait_until("what it held to be given back", || {
+            answers.descriptors() == 0
+        });
+        assert_eq!(budget.used(), DESCRIPTORS_OF_A_PROCESS);
+    }
+
+    /// The navigation of a frame that sends a form again: its body is a region of shared memory.
+    fn navigation_with_a_form() -> ScriptThreadMessage {
+        let address = ServoUrl::parse("http://www.own.example/form").expect("an address");
+        let mut load = LoadData::new(
+            LoadOrigin::Constellation,
+            address.clone(),
+            None,
+            None,
+            net_traits::request::Referrer::NoReferrer,
+            Default::default(),
+            None,
+            None,
+            Default::default(),
+            false,
+            Default::default(),
+        );
+        load.form_post = Some(FormPost {
+            url: address,
+            body: GenericSharedMemory::from_byte(b'a', 4),
+        });
+        let namespace_id = PipelineNamespaceId(1);
+        let index = Index::new(1).expect("an index");
+        ScriptThreadMessage::NavigateIframe(
+            PipelineId {
+                namespace_id,
+                index,
+            },
+            BrowsingContextId {
+                namespace_id,
+                index: Index::new(1).expect("an index"),
+            },
+            load,
+            NavigationHistoryBehavior::Push,
+            None,
+        )
+    }
+
+    /// Check 59: what waits for a script port is in the budget as an answer is.
+    #[test]
+    fn check_59_the_shared_memory_of_a_message_for_a_script_port_is_in_the_budget() {
+        ipc_channels();
+        let budget = DescriptorBudget::for_limit(400);
+        let record = ProcessRecord::quiet_with_budget(
+            "process",
+            AnswerBounds::default(),
+            Arc::clone(&budget),
+        );
+        let answers = record.answers();
+        let (port, unread) = channel::<ScriptThreadMessage>().expect("a channel");
+        let sender = ProcessSender::new(&record, "script-port", port);
+        // The writer stands in a first message that is larger than the socket's buffer.
+        let large = vec![("x".repeat(4 * MIB), PrefValue::Bool(true))];
+        sender
+            .send(ScriptThreadMessage::PreferencesUpdated(large))
+            .expect("queued");
+        assert_eq!(answers.descriptors(), 0);
+        sender.send(navigation_with_a_form()).expect("queued");
+        assert_eq!(answers.descriptors(), 1);
+        assert_eq!(budget.used(), DESCRIPTORS_OF_A_PROCESS + 1);
+
+        assert!(matches!(
+            unread.recv(),
+            Ok(ScriptThreadMessage::PreferencesUpdated(_))
+        ));
+        assert!(matches!(
+            unread.recv(),
+            Ok(ScriptThreadMessage::NavigateIframe(..))
+        ));
+        wait_until("what it held to be given back", || {
+            answers.descriptors() == 0
+        });
+        assert_eq!(budget.used(), DESCRIPTORS_OF_A_PROCESS);
+
+        // With no room in the budget the message is not queued, and the sender stops.
+        let full = DescriptorBudget::for_limit(0);
+        let record =
+            ProcessRecord::quiet_with_budget("other", AnswerBounds::default(), Arc::clone(&full));
+        let (port, _unread) = channel::<ScriptThreadMessage>().expect("a channel");
+        let sender = ProcessSender::new(&record, "script-port", port);
+        assert!(matches!(
+            sender.send(navigation_with_a_form()),
+            Err(SendError::Disconnected)
+        ));
+        assert_eq!(sender.dropped(), 1);
+        assert_eq!(record.answers().descriptors(), 0);
     }
 
     #[test]

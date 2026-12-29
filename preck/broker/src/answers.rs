@@ -223,13 +223,17 @@ impl Drop for Open {
 
 /// What an answer in the queue still holds: its place in the counts, given back when it has been
 /// written or when it is dropped without being written.
+///
+/// A region of shared memory is counted once for **each queued answer** that holds it, also when
+/// several hold the same one (a font's, through its `Arc`) and the first process has one
+/// descriptor for them all: the count is never under what is held, and may be over it.
 struct Charge {
     counters: Arc<Counters>,
     bytes: usize,
     part: Part,
     port_messages: bool,
-    /// The shared memory of port messages, which was in the budget while they waited for their
-    /// port and stays there until they are written.
+    /// The shared memory of the answer, a descriptor of the first process for each piece: in the
+    /// budget until the answer is written.
     _descriptors: Option<HeldDescriptors>,
 }
 
@@ -289,9 +293,11 @@ struct Outbox {
     unsent_bytes_bound: usize,
     /// 0 for a port.
     large_bytes_bound: usize,
-    /// Where the shared memory of queued port messages is counted; `None` for a queue that never
-    /// has any.
-    budget: Option<Arc<DescriptorBudget>>,
+    /// Where the shared memory of what is queued is counted.
+    budget: Arc<DescriptorBudget>,
+    /// The counts of the process's answers, which hold its share of the budget and its site: a
+    /// port's queue counts its shared memory there, and the rest in `counters`.
+    process: Arc<Counters>,
     /// `None` once the process is gone: nothing more is queued.
     queue: Mutex<Option<Sender<AnswerJob>>>,
     /// The writer's end, until the thread that takes it is started.
@@ -305,11 +311,14 @@ impl Outbox {
         log: bool,
         unsent_bytes_bound: usize,
         large_bytes_bound: usize,
-        budget: Option<Arc<DescriptorBudget>>,
+        budget: Arc<DescriptorBudget>,
+        process: Option<Arc<Counters>>,
     ) -> Arc<Outbox> {
         let (queue, writer) = unbounded();
+        let counters = Arc::new(Counters::default());
         Arc::new(Outbox {
-            counters: Arc::new(Counters::default()),
+            process: process.unwrap_or_else(|| Arc::clone(&counters)),
+            counters,
             label: label.to_owned(),
             what,
             log,
@@ -323,12 +332,12 @@ impl Outbox {
 }
 
 impl AnswerOutbox for Outbox {
-    fn submit(&self, job: AnswerJob, bytes: usize) -> bool {
-        self.enqueue(job, bytes, None)
+    fn submit(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool {
+        self.enqueue(job, bytes, regions, false)
     }
 
     fn submit_port_messages(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool {
-        self.enqueue(job, bytes, Some(regions))
+        self.enqueue(job, bytes, regions, true)
     }
 
     fn submit_end(&self, job: AnswerJob, bytes: usize) -> bool {
@@ -342,8 +351,8 @@ impl AnswerOutbox for Outbox {
 }
 
 impl Outbox {
-    /// Put `job` into the queue; `port_regions` is `Some` for port messages.
-    fn enqueue(&self, job: AnswerJob, bytes: usize, port_regions: Option<usize>) -> bool {
+    /// Put `job` into the queue; it keeps `regions` pieces of shared memory until it is written.
+    fn enqueue(&self, job: AnswerJob, bytes: usize, regions: usize, port_messages: bool) -> bool {
         // The writer thread is started by the first answer, and not before: a process that is
         // never answered into a sender of its own costs nothing.
         if let Some(receiver) = self
@@ -388,7 +397,6 @@ impl Outbox {
         //
         // Room is taken only under the lock of the queue, so none is taken between the look and
         // the count. The writer only gives room back.
-        let port_messages = port_regions.is_some();
         let waiting = self.counters.waiting_bytes(port_messages);
         let held = waiting.load(Ordering::Relaxed);
         let fits = |counter: &AtomicUsize, bound: usize| {
@@ -410,22 +418,21 @@ impl Outbox {
             ));
             return false;
         };
-        let descriptors = match (port_regions, &self.budget) {
-            (Some(regions @ 1..), Some(budget)) => {
-                let left = self
-                    .counters
-                    .site
-                    .get()
-                    .map_or(0, |site| budget.left_by(site));
-                match budget.take(&self.counters.descriptors, left, regions) {
-                    Ok(descriptors) => Some(descriptors),
-                    Err(reason) => {
-                        self.note_dropped(format_args!("{reason}"));
-                        return false;
-                    },
-                }
-            },
-            _ => None,
+        let descriptors = if regions == 0 {
+            None
+        } else {
+            let left = self
+                .process
+                .site
+                .get()
+                .map_or(0, |site| self.budget.left_by(site));
+            match self.budget.take(&self.process.descriptors, left, regions) {
+                Ok(descriptors) => Some(descriptors),
+                Err(reason) => {
+                    self.note_dropped(format_args!("{reason}"));
+                    return false;
+                },
+            }
         };
         self.push(queue, job, bytes, part, port_messages, descriptors)
     }
@@ -515,7 +522,8 @@ impl Answers {
             log,
             bounds.unsent_bytes,
             bounds.large_unsent_bytes,
-            Some(Arc::clone(&budget)),
+            Arc::clone(&budget),
+            None,
         );
         Answers {
             counters: Arc::clone(&outbox.counters),
@@ -655,7 +663,7 @@ impl Answers {
     /// process wrote by the thread that serves this process only. `bytes` is what it holds.
     /// `false` if the process holds too much already.
     pub fn submit(&self, job: AnswerJob, bytes: usize) -> bool {
-        self.outbox.submit(job, bytes)
+        self.outbox.submit(job, bytes, 0)
     }
 }
 
@@ -848,7 +856,8 @@ impl AnswerScope for ChannelScope {
 /// (a page whose script runs for seconds while an animation ticks) stops its own writer, and the
 /// answer that the script is waiting for, written by the answers' writer, still arrives; with one
 /// writer for both, the writer would wait for the script and the script for the answer, for ever.
-/// When the process has not read what waits for it, the message is not sent and **the sender
+/// When the process has not read what waits for it, or has no room left in its share of the
+/// descriptor budget for the shared memory of a message, the message is not sent and **the sender
 /// stops**: this and every later send fails with
 /// [`SendError::Disconnected`](servo_base::generic_channel::SendError::Disconnected), as for a
 /// process that is gone, and a message that was sent after one that was dropped never reaches the
@@ -880,7 +889,8 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
                 answers.log,
                 answers.bounds.unsent_bytes,
                 0,
-                None,
+                Arc::clone(&answers.budget),
+                Some(Arc::clone(&answers.counters)),
             ),
             sender,
             stopped: AtomicBool::new(false),
@@ -894,7 +904,9 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
         if self.stopped.load(Ordering::Relaxed) || self.failed.load(Ordering::Relaxed) {
             return Err(SendError::Disconnected);
         }
-        let bytes = servo_base::generic_channel::answer_size(&message);
+        // The shared memory in it (the body of a form that was sent) is in the process's share of
+        // the descriptor budget while the message waits, as an answer's is.
+        let measured = servo_base::generic_channel::measure_answer(&message);
         let sender = self.sender.clone();
         let failed = Arc::clone(&self.failed);
         let queued = self.outbox.submit(
@@ -905,7 +917,8 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
                     failed.store(true, Ordering::Relaxed);
                 }
             }),
-            bytes,
+            measured.bytes,
+            measured.regions,
         );
         if queued {
             Ok(())
