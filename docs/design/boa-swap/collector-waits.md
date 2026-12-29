@@ -7,7 +7,7 @@
 # Boa: fewer full collections while a page loads
 
 - **Issue:** [#2250](https://github.com/preck-dev/project-sisu/issues/2250).
-- **State, 29 December 2026:** built and measured in our fork ([pull request 201](https://github.com/Preckster/boa/pull/201)). Merged into the fork as `ee938e1e95`, not in the browser yet.
+- **State, 29 December 2026:** built and measured in our fork ([pull request 201](https://github.com/Preckster/boa/pull/201)). Merged into the fork as `ee938e1e95`; in the browser since the pin to `bab3e1ad` (29 December).
 
 **In short.**
 

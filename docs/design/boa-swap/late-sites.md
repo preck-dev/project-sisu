@@ -77,7 +77,7 @@ Boa's seconds over all 17 sites, taken apart further. A sample counts for the in
 
 | Order | Cause | Issue | Expected gain over the 17 sites |
 | --- | --- | --- | --- |
-| 1 | **Reading scripts,** 17.8 s against 7.5 | [#2249](https://github.com/preck-dev/project-sisu/issues/2249) | **1 to 2 s** from the first step (an estimate): modules, `eval` and `Function` were parsed whole, which is 2.5 s for sure. 10 s if Boa read as fast as SpiderMonkey. **The first step is built in the fork, not yet in the pin:** 0.9 s less at 94, 0.6 s at 28, nothing at 78 ([boa-speed.md](../boa-speed.md), "Modules, `eval` and `Function` wait too") |
+| 1 | **Reading scripts,** 17.8 s against 7.5 | [#2249](https://github.com/preck-dev/project-sisu/issues/2249) | **1 to 2 s** from the first step (an estimate): modules, `eval` and `Function` were parsed whole, which is 2.5 s for sure. 10 s if Boa read as fast as SpiderMonkey. **The first step is in the browser since the pin to `bab3e1ad`:** 0.9 s less at 94, 0.6 s at 28, nothing at 78 ([boa-speed.md](../boa-speed.md), "Modules, `eval` and `Function` wait too") |
 | 2 | **Calls and returns,** 13.1 s | [#2245](https://github.com/preck-dev/project-sisu/issues/2245) | **About 8 s at most** (calculated): V8 without compilers spends 33 to 41 % of Boa's time on calls at 14, 26 and 57 |
 | 3 | **Collections,** 12.7 s against 1.4 | [#2250](https://github.com/preck-dev/project-sisu/issues/2250) | **About 3 s** (an estimate) from fewer full collections: their time was halved at three of six sites in a trial (below). Built since, with figures for the young ones too: [collector-waits.md](collector-waits.md) |
 
