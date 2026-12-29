@@ -1171,7 +1171,7 @@ jobs:
             $found | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
             Start-Sleep -Seconds 3
           } -Then @(
-            'expect-heading', 'This page stopped working',
+            'expect', 'Document', 'This page stopped working',
             'invoke', 'Reload', 'sleep', '3000',
             'expect-heading', 'Census heading one',
             'dump'
