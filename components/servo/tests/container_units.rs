@@ -5,7 +5,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! The container query length units (`cqw` and the others) where there is no query
-//! container: they are a hundredth of the small viewport, except in the size of a font.
+//! container: they are a hundredth of the small viewport. Without the pref for container
+//! queries the size of a font does not take them.
 //! <https://drafts.csswg.org/css-conditional-5/#container-lengths>
 mod common;
 
@@ -27,6 +28,8 @@ use crate::common::{
 /// element in `#container` has a query container only with the pref for container queries.
 const PAGE: &str = "data:text/html,<!DOCTYPE html>\
 <style>\
+  html { font-size: 2cqw }\
+  %23rem { width: 10rem }\
   body { margin: 0; --rest: 40px }\
   %23sum { inline-size: calc(min(100cqw - var(--rest), 9000px)) }\
   %23units { width: 10cqw; height: 10cqh; margin-left: 10cqi; margin-top: 10cqb;\
@@ -41,6 +44,7 @@ const PAGE: &str = "data:text/html,<!DOCTYPE html>\
 </style>\
 <div id=sum></div>\
 <div id=units></div>\
+<div id=rem></div>\
 <div id=container><div id=inner></div></div>\
 <div id=text><div id=plain></div><div id=computed></div><div id=short></div></div>";
 
@@ -53,13 +57,16 @@ const MEASURE: &str = "\
     px('units', 'marginLeft'), px('units', 'marginTop'), px('units', 'paddingLeft'),\
     px('units', 'paddingRight'), px('inner', 'width'), px('inner', 'height'),\
     px('plain', 'fontSize'), px('computed', 'fontSize'), px('short', 'fontSize'),\
+    px('rem', 'width'),\
     CSS.supports('width', '1cqw')];\
   try {\
     CSS.registerProperty({ name: '--fixed', syntax: '<length>', inherits: false, initialValue: '1cqw' });\
     got.push('registered');\
   } catch (error) { got.push(error.name); }\
   const wanted = [100 * w - 40, 10 * w, 10 * h, 10 * w, 10 * h, 10 * Math.min(w, h),\
-    10 * Math.max(w, h)].map(Math.round).concat([queries ? 50 : Math.round(50 * w), queries ? 2 : 1, 20, 20, 20, true, 'SyntaxError']);\
+    10 * Math.max(w, h)].map(Math.round).concat([queries ? 50 : Math.round(50 * w), queries ? 2 : 1],\
+    (queries ? [100 * h, 100 * Math.min(w, h), 100 * Math.min(w, h), 20 * w] : [20, 20, 20, 160])\
+    .map(Math.round), [true, 'SyntaxError']);\
   return got.join() === wanted.join() ? 'as wanted' : `got ${got}, wanted ${wanted}`;\
 })";
 
