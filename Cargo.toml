@@ -275,6 +275,7 @@ signal-hook-registry = "1.4.8"
 simplecss = "0.2.2"
 skrifa = "0.49.0"
 smallvec = { version = "1.15", features = ["serde", "union"] }
+socket2 = "0.6"
 speexdsp-resampler = "0.1.0"
 sponge-cursor = "0.1"
 stacker = "0.1"
