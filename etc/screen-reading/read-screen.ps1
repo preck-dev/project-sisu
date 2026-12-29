@@ -183,7 +183,7 @@ try {
     Start-Sleep $SettleSeconds
     $r = New-Object Screen+Rect; [void][Screen]::GetWindowRect($h, [ref]$r)
     # A row of the first box, from the window's top. Not asked of UI Automation: a program that
-    # an assistive tool reads builds a new list at every step, which is another thing to measure.
+    # an assistive tool reads keeps an accessibility tree, which is another thing to measure.
     $y = $r.T + $PageRow
     if ($Assistive) {
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -204,6 +204,6 @@ try {
     if (-not $p.WaitForExit(15000)) { "$Label : DID NOT CLOSE"; $p.Kill() }
 }
 if (-not $Assistive -and (Select-String -Path "$here\$Label.err.txt" -Pattern 'an assistive tool asked' -Quiet)) {
-    "$Label WARNING: an assistive tool read the window; these figures are of that way of drawing"
+    "$Label WARNING: an assistive tool read the window; these figures were taken with its accessibility tree"
 }
 Get-Content "$here\$Label.out.txt" | Where-Object { $_ -match 'pictures of the page' } | ForEach-Object { "$Label $_" }
