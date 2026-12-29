@@ -1,3 +1,6 @@
+The counted replays of topic 2, calls ([after-switch.md](../../after-switch.md), section 5). Series 1 ran `64474164ca` twice in each round. Tab separated.
+
+```text
 series	site	boa	round	script_thread_instructions_G	script_thread_s	load	served	missing
 1	14	7675faca53	1	251.64	25.00	5.2	373	0
 1	14	64474164ca	1	238.79	25.84	7.5	371	0
@@ -63,3 +66,4 @@ series	site	boa	round	script_thread_instructions_G	script_thread_s	load	served	m
 2	89	7675faca53	33	335.07	25.56			
 2	89	7675faca53	41	334.90	27.47			
 2	89	7675faca53	44	336.11	29.22			
+```
