@@ -27,6 +27,7 @@ use accesskit::{NodeId, Role, TreeId, TreeUpdate};
 use accesskit_consumer::{FilterResult, NodeRef, Tree, TreeChangeHandler, common_filter};
 
 use crate::access::PAGE;
+use crate::tree_gate::Gate;
 
 /// The characters of the password on the test page. Compared without regard to case.
 pub const PASSWORD: &str = "secret";
@@ -75,19 +76,28 @@ impl TreeChangeHandler for NoChanges {
 /// AccessKit's reader of trees, fed what the window hands to the system's adapter.
 pub struct Reader {
     tree: Tree,
+    gate: Gate,
 }
 
 impl Reader {
     /// Starts with the window's own tree, as the adapter does.
     pub fn new(window: TreeUpdate) -> Reader {
+        let mut gate = Gate::default();
+        gate.admit(&window);
         Reader {
             tree: Tree::new(window, true),
+            gate,
         }
     }
 
-    /// Takes one more tree, the window's again or one of the page's.
-    pub fn apply(&mut self, update: TreeUpdate) {
-        self.tree.update_and_process_changes(update, &mut NoChanges);
+    /// Takes one more tree, the window's again or one of the page's. One that does not fit is
+    /// left out, as the window does before its adapter. Says whether it was taken.
+    pub fn apply(&mut self, update: TreeUpdate) -> bool {
+        let fits = self.gate.admit(&update);
+        if fits {
+            self.tree.update_and_process_changes(update, &mut NoChanges);
+        }
+        fits
     }
 
     /// What there is of the page now.
@@ -254,6 +264,15 @@ mod tests {
         reader.apply(window(joined()));
         reader.apply(page);
         reader
+    }
+
+    #[test]
+    fn the_reader_says_whether_it_took_an_update() {
+        let mut reader = Reader::new(window(None));
+        // No node holds the page's tree yet.
+        assert!(!reader.apply(page(Vec::new(), 1)));
+        assert!(reader.apply(window(joined())));
+        assert!(reader.apply(page(Vec::new(), 1)));
     }
 
     #[test]

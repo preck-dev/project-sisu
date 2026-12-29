@@ -165,6 +165,62 @@ fn test_accessibility_after_navigate_and_back() {
     assert_eq!(text_node.value().as_deref(), Some("page 1"));
 }
 
+/// A page that changes a little later, while the embedder does not look: what it sends of it is
+/// still on the way when the embedder next does something.
+fn page_that_changes_unseen(servo_test: &ServoTest, webview: &WebView) {
+    let _ = evaluate_javascript(
+        servo_test,
+        webview.clone(),
+        "setTimeout(() => { document.querySelector('p').textContent = 'after' }, 100)",
+    );
+    std::thread::sleep(std::time::Duration::from_secs(2));
+}
+
+/// A tab that changes windows is deactivated and activated at once. What its page sent before
+/// is a change of a tree that the embedder no longer has, and AccessKit panics on it (#2275).
+#[test]
+fn test_accessibility_update_sent_before_deactivation_is_not_the_first_of_the_next() {
+    let url = "data:text/html,<!DOCTYPE html><p>before</p><button>b</button>";
+    let (servo_test, delegate, webview, _tree) = build_webview_and_tree(url);
+
+    page_that_changes_unseen(&servo_test, &webview);
+    webview.set_accessibility_active(false);
+    delegate.last_accesskit_tree_updates.borrow_mut().clear();
+    webview.set_accessibility_active(true);
+
+    let updates = wait_for_min_updates(&servo_test, delegate.clone(), 3);
+    let tree = build_tree(updates);
+    let _ = assert_tree_structure_and_get_root_web_area(&tree);
+}
+
+/// The same for a tab that is left before its page's tree was taken, and shown again later:
+/// what arrives in between may leave nothing behind.
+#[test]
+fn test_accessibility_update_arriving_while_inactive_is_ignored() {
+    let servo_test = build_test();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let url = Url::parse("data:text/html,<!DOCTYPE html><p>before</p>").unwrap();
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(url)
+        .build();
+    servo_test.spin(|| webview.load_status() != LoadStatus::Complete);
+
+    webview.set_accessibility_active(true);
+    // The whole tree of the page is sent, and waits to be taken.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    webview.set_accessibility_active(false);
+    // An answer of the page comes after what it sent before.
+    let _ = evaluate_javascript(&servo_test, webview.clone(), "1");
+    assert!(delegate.last_accesskit_tree_updates.borrow().is_empty());
+
+    webview.set_accessibility_active(true);
+
+    let updates = wait_for_min_updates(&servo_test, delegate.clone(), 3);
+    let tree = build_tree(updates);
+    let _ = assert_tree_structure_and_get_root_web_area(&tree);
+}
+
 // TODO(accessibility): write test for resend a11y tree when clicking back or forward
 
 /// How often the engine has logged that it ignored an action for a tree that is gone.
