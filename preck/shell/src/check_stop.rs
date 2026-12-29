@@ -24,6 +24,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use socket2::{Domain, Socket, Type};
+
 use crate::check::Action;
 use crate::check_end;
 use crate::commands::{Command, Key, Shortcut};
@@ -71,11 +73,18 @@ pub struct Server {
 pub fn serve() -> std::io::Result<Server> {
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))?;
     let base = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
-    // A port that was free a moment ago and is closed again.
-    let closed = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))?
+    // A port that is bound and never listens: a connection is refused, and nothing else that asks
+    // for a free port is given it (issue #2295).
+    let held = Socket::new(Domain::IPV4, Type::STREAM, None)?;
+    held.bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())?;
+    let closed = held
         .local_addr()?
+        .as_socket()
+        .ok_or_else(|| std::io::Error::other("not an internet address"))?
         .port();
     thread::spawn(move || {
+        // As long as the server, which is as long as the program.
+        let _held = held;
         let flaky_asked = Arc::new(AtomicBool::new(false));
         for stream in listener.incoming().flatten() {
             let flaky_asked = flaky_asked.clone();

@@ -10,7 +10,7 @@
 use std::sync::atomic::Ordering;
 
 use layout_api::{LayoutElement, LayoutNode};
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 use script::layout_dom::ServoLayoutNode;
 use style::animation::{AnimationSetKey, AnimationState, DocumentAnimationSet};
 use style::computed_value_flags::ComputedValueFlags;
@@ -26,18 +26,23 @@ use crate::style_ext::ComputedValuesExt;
 /// level of nested containers takes one pass, and each pass may lay out the whole page.
 pub(crate) const MAX_PASSES: usize = 16;
 
+/// The most new sizes that one container gets in a reflow. A later sibling can change the
+/// size of a container that was done before it, so one is not always enough. Containers that
+/// size each other would go on for ever without a limit.
+const MAX_SIZES_PER_CONTAINER: u8 = 4;
+
 /// Look at the query containers after a layout, the outer ones first. Each one whose size is
 /// not the one that its descendants were styled with gets the new size, and what that size
 /// concerns under it is marked to be styled again (see `mark_dependents`). A container is
-/// changed at most once for each reflow (it is then in `updated`), so the passes of style
-/// and layout come to an end.
+/// changed at most `MAX_SIZES_PER_CONTAINER` times for each reflow (counted in `updated`),
+/// so the passes of style and layout come to an end.
 ///
 /// Returns whether anything must be styled again.
 pub(crate) fn update_container_sizes(
     node: ServoLayoutNode<'_>,
     reflow_number: u32,
     animations: &DocumentAnimationSet,
-    updated: &mut FxHashSet<OpaqueNode>,
+    updated: &mut FxHashMap<OpaqueNode, u8>,
 ) -> bool {
     let Some(element) = node.as_element() else {
         return false;
@@ -76,7 +81,7 @@ pub(crate) fn update_container_sizes(
         size.filter(|_| horizontal).map(|size| size.width),
         size.filter(|_| !horizontal).map(|size| size.height),
     );
-    if *style_data.container_size.borrow() != size && updated.insert(node.opaque()) {
+    if *style_data.container_size.borrow() != size && count_new_size(node.opaque(), updated) {
         *style_data.container_size.borrow_mut() = size;
         // The container itself too: its `::before` and `::after` ask it.
         if mark_dependents(node, reflow_number, animations, Ancestors::Unmarked) {
@@ -95,6 +100,16 @@ pub(crate) fn update_container_sizes(
         changed |= update_container_sizes(child, reflow_number, animations, updated);
     }
     changed
+}
+
+/// Count a new size for a container. Returns false if it has had as many as it may.
+fn count_new_size(node: OpaqueNode, updated: &mut FxHashMap<OpaqueNode, u8>) -> bool {
+    let count = updated.entry(node).or_insert(0);
+    if *count == MAX_SIZES_PER_CONTAINER {
+        return false;
+    }
+    *count += 1;
+    true
 }
 
 /// Whether an element above, up to the container of the new size, is marked to be styled again.

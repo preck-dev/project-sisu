@@ -45,7 +45,7 @@ use profile_traits::time::{
     self as profile_time, TimerMetadata, TimerMetadataFrameType, TimerMetadataReflowType,
 };
 use profile_traits::{path, time_profile};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use script::HTML_INPUT_TYPE_SUBMIT_DEFAULT_VALUE;
 use script::layout_dom::{
     ServoDangerousStyleDocument, ServoDangerousStyleElement, ServoLayoutElement, ServoLayoutNode,
@@ -1359,7 +1359,7 @@ impl LayoutThread {
                 reflow_request.restyle.is_some() &&
                 (was_pending || reflow_phases_run.contains(ReflowPhasesRun::RanLayout))
             {
-                let mut updated = FxHashSet::default();
+                let mut updated = FxHashMap::default();
                 for pass in 0.. {
                     // Stop before the walk marks anything that no traversal would see.
                     if pass == container_queries::MAX_PASSES {

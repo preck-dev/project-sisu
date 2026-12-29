@@ -18,7 +18,7 @@
 //! loop.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::default::Default;
 use std::ops::ControlFlow;
 use std::option::Option;
@@ -172,6 +172,7 @@ use crate::dom::windowproxy::{CreatorBrowsingContextInfo, WindowProxy};
 use crate::event_loop::devtools::{self, DevtoolsState};
 use crate::event_loop::document_collection::DocumentCollection;
 use crate::event_loop::document_loader::DocumentLoader;
+use crate::event_loop::gathering;
 use crate::event_loop::held_responses::{HELD_TASK_LIMIT, HeldResponses};
 use crate::event_loop::last_handler_limit::LastHandlerLimit;
 use crate::event_loop::picture_due::{INPUT_INTERVAL, picture_is_due};
@@ -1691,56 +1692,49 @@ impl ScriptThread {
 
     /// Handle incoming messages from other tasks and the task queue.
     fn handle_messages(&self, cx: &mut JSContext) -> ControlFlow<()> {
-        // Prioritize rendering tasks and others, and gather all other events as `sequential`.
-        let mut sequential: VecDeque<MixedMessage> = VecDeque::new();
-
         // Notify the background-hang-monitor we are waiting for an event.
         self.background_hang_monitor.notify_wait();
 
         // Receive at least one message so we don't spinloop.
         debug!("Waiting for event.");
         let fully_active = self.get_fully_active_document_ids();
-        let mut event = self.receivers.recv(
+        let event = self.receivers.recv(
             &self.task_queue,
             &self.timer_scheduler.borrow(),
             &fully_active,
         );
 
-        loop {
-            debug!("Handling event: {event:?}");
+        // Gather all that is waiting as `sequential`, what the first process has sent in front.
+        let mut sequential = gathering::gather(
+            event,
+            || self.receivers.try_recv(&self.task_queue, &fully_active),
+            |event| {
+                debug!("Handling event: {event:?}");
 
-            // Dispatch any completed timers, so that their tasks can be run below.
-            self.timer_scheduler
-                .borrow_mut()
-                .dispatch_completed_timers();
+                // Dispatch any completed timers, so that their tasks can be run below.
+                self.timer_scheduler
+                    .borrow_mut()
+                    .dispatch_completed_timers();
 
-            // https://html.spec.whatwg.org/multipage/#event-loop-processing-model step 7
-            match event {
-                // This has to be handled before the ResizeMsg below,
-                // otherwise the page may not have been added to the
-                // child list yet, causing the find() to fail.
-                MixedMessage::FromConstellation(ScriptThreadMessage::SpawnPipeline(
-                    new_pipeline_info,
-                )) => {
-                    self.spawn_pipeline(cx, new_pipeline_info);
-                },
-                MixedMessage::FromScript(MainThreadScriptMsg::Inactive) => {
-                    // An event came-in from a document that is not fully-active, it has been stored by the task-queue.
-                    // Continue without adding it to "sequential".
-                },
-                _ => {
-                    sequential.push_back(event);
-                },
-            }
-
-            // If any of our input sources has an event pending, we'll perform another
-            // iteration and check for events. If there are no events pending, we'll move
-            // on and execute the sequential events.
-            match self.receivers.try_recv(&self.task_queue, &fully_active) {
-                Some(new_event) => event = new_event,
-                None => break,
-            }
-        }
+                // https://html.spec.whatwg.org/multipage/#event-loop-processing-model step 7
+                match event {
+                    // This has to be handled before the ResizeMsg below,
+                    // otherwise the page may not have been added to the
+                    // child list yet, causing the find() to fail.
+                    MixedMessage::FromConstellation(ScriptThreadMessage::SpawnPipeline(
+                        new_pipeline_info,
+                    )) => {
+                        self.spawn_pipeline(cx, new_pipeline_info);
+                        None
+                    },
+                    // An event came-in from a document that is not fully-active, it has been
+                    // stored by the task-queue.
+                    MixedMessage::FromScript(MainThreadScriptMsg::Inactive) => None,
+                    event => Some(event),
+                }
+            },
+            MixedMessage::is_from_constellation,
+        );
 
         debug!("Processing {} messages", sequential.len());
         let batch_start = Instant::now();
@@ -1754,16 +1748,11 @@ impl ScriptThread {
                         MixedMessage::FromConstellation(ScriptThreadMessage::SpawnPipeline(
                             new_pipeline_info,
                         )) => self.spawn_pipeline(cx, new_pipeline_info),
-                        newer => {
-                            // Behind the older ones from there, ahead of the tasks.
-                            let place = sequential
-                                .iter()
-                                .rposition(|queued| {
-                                    matches!(queued, MixedMessage::FromConstellation(_))
-                                })
-                                .map_or(0, |last| last + 1);
-                            sequential.insert(place, newer);
-                        },
+                        newer => gathering::put_behind_older(
+                            &mut sequential,
+                            newer,
+                            MixedMessage::is_from_constellation,
+                        ),
                     }
                     continue;
                 }
