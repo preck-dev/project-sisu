@@ -512,7 +512,7 @@ fn check_location_with(option: &str) -> String {
     let log = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("crash_page{option}.stderr"));
     let mut shell = Command::new(env!("CARGO_BIN_EXE_preck-shell"))
         .args(["--check-location", option])
-        .env("RUST_LOG", "servo_constellation::process_manager=debug")
+        .env("RUST_LOG", "preck::window=info")
         .stdout(Stdio::null())
         .stderr(File::create(&log).expect("a file for what preck-shell writes"))
         .spawn()
@@ -536,7 +536,7 @@ fn check_location_with(option: &str) -> String {
     let written = String::from_utf8_lossy(&written);
     let seen = written
         .lines()
-        .any(|line| line.contains("Adding process pid=") && line.contains("ScriptEventLoop"));
+        .any(|line| line.contains("is started for ScriptEventLoop"));
     let state = match ended {
         Some(status) => format!("had ended ({status})"),
         None => "was still running".to_owned(),

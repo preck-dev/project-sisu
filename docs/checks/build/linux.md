@@ -17,6 +17,7 @@
      The three runs are side by side in one step (issue #592): each starts its own engines and looks only for their content processes, the output of a run is printed as one block when it ends, and the step fails if any run failed or had not ended after 20 minutes.
      Beside the three runs, in the same step (`--beside`), are the leak test of the proxy (next item) and the check that typing in the address field sends nothing (issue #551, `etc/ci/check_typing.sh`). The browser window is therefore built before this step, and the step runs only if both builds succeeded.
      Each line of the test ends with the time that the check took, so when the step gets slower the log says which check did (issue #954).
+     A check that failed also prints the lines of its engines' logs that can say why a page was lost: warnings and errors, who closed a window, which process was started for what and how a content process ended, panics and stacks. Every engine of the run logs for that with `RUST_LOG=warn,preck::window=info`, unless `RUST_LOG` is set (issue [#1882](https://github.com/preck-dev/project-sisu/issues/1882)).
      The test server answers on `127.0.0.1` and on `::1`: the pages of another site are asked for as `localhost`, which the engine looks for at `::1` first, and on Windows a refused connection takes about two seconds before the next address is tried.
      On Linux and other Unix systems it lets 1,024 connections wait to be accepted, not the 128 of Rust's standard library: the page of 400 fetches opens them all at once, and a connection that finds the queue full is tried again only seconds later (issue #1067).
       If the page of 400 fetches fails, the output says when each fetch ended and which never reached the server or got no answer from it; if the page that cannot be loaded fails, it ends with servoshell's log of the load.
@@ -81,7 +82,7 @@
    Without the variable those two tests do nothing.
    Other tests of `servo-net` read Microsoft's downloaded list of distrusted certificates from the runner and trust lists made for them, one of them written below a key of the user's registry that the test deletes again (issue #875).
 7. **Tests of each crate: the `cargo test` commands of the tables under [Tests of each crate](../../checks.md#tests-of-each-crate)**, one step each, in alphabetical order of the command. `./mach test-unit` covers none of them. The table says what each is and which of them run on Linux only.
-8. **Report.** The disk and memory used (see [Runner usage](../history/times.md#runner-usage)).
+8. **Report.** What fills `target` ([Disk on Linux](../build-cache.md)), and the disk and memory used (see [Runner usage](../history/times.md#runner-usage)).
 
 Every step after the build runs even if an earlier test step failed, as long as the build succeeded, so one failing test step does not hide another.
 

@@ -35,7 +35,7 @@
 //! order.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
@@ -54,6 +54,7 @@ use preck_shell::site::{Connection, Tls};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, Stream};
+use socket2::{Domain, Socket, Type};
 use url::Url;
 
 /// How long one step may take. The whole test has to finish within about a minute.
@@ -269,6 +270,18 @@ fn resetting_address(resets: usize, served: &Arc<AtomicUsize>) -> String {
     format!("https://127.0.0.1:{port}/")
 }
 
+/// A port on the loopback address where nobody is, for as long as the socket lives: it is bound
+/// and never listens, so a connection is refused, and no server that asks for a free port is
+/// given it (issue #2295).
+fn nobody_there() -> (Socket, u16) {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).expect("a socket");
+    socket
+        .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .expect("a port on the loopback address");
+    let address = socket.local_addr().expect("an address").as_socket();
+    (socket, address.expect("an internet address").port())
+}
+
 /// A server that closes every connection without an answer until `up` is set. From then on it
 /// sends the head of an answer and the start of a page, with no `<body>` yet, and holds the rest
 /// back until `finish` is set.
@@ -421,11 +434,8 @@ fn what_the_window_learns_of_a_load_that_failed_and_of_an_address_it_cannot_open
         Connection::Failed
     );
 
-    // 3. A connection that is refused: a port that was free a moment ago and has nobody on it.
-    let closed = {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-        listener.local_addr().unwrap().port()
-    };
+    // 3. A connection that is refused: a port that has nobody on it, to the end of the test.
+    let (_held, closed) = nobody_there();
     let address = format!("http://127.0.0.1:{closed}/");
     let page = fails(&engine, &address, LoadFailureKind::Error);
     let failure = page.failure.unwrap();

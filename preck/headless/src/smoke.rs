@@ -23,10 +23,12 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
+
+use socket2::{Domain, Socket, Type};
 
 use crate::error::{Error, Result, ResultExt};
 use crate::expect::Expectation;
@@ -39,12 +41,14 @@ use crate::server::Hit;
 use crate::server::{Server, THIRD_SITE};
 #[cfg(windows)]
 use crate::shell::handles_held;
-#[cfg(target_os = "linux")]
-use crate::shell::take_refusals;
 use crate::shell::{
     PAGE_LOG, Shell, end_content_processes, find_servoshell, give_back_broker_refusals,
-    running_content_processes, take_broker_passes, take_broker_refusals,
+    running_content_processes, take_broker_passes, take_broker_refusals, take_trouble,
 };
+#[cfg(target_os = "linux")]
+use crate::shell::{end_engine, processes_of_engine, take_refusals};
+#[cfg(target_os = "linux")]
+use crate::watch::{Bounds, threads_of, watched};
 use crate::webdriver::Client;
 #[cfg(windows)]
 use crate::windows_handle_list::{
@@ -58,10 +62,22 @@ use crate::windows_handles::{Held, PipeEnd};
 /// `media-reclaim-waits.html`, which gives each of its steps up to 60 seconds (#797).
 const PAGE_PATIENCE: Duration = Duration::from_secs(70);
 
-/// The same for the heavy pages of issue #532, and the bound of their load event: they need many
-/// rounds of answers, and the work of a debug build.
+/// The same for the heavy pages of issue #532, from the navigation to the last word of the page:
+/// they need many rounds of answers, and the work of a debug build. The longest takes about 40 s.
+/// The limit has to end well before the limit of the whole run does (`etc/ci/smoke_runs.py`, 1,200 s,
+/// of which the checks before these take about 520), or a page that stands is never told of
+/// (issue #1656).
 #[cfg(target_os = "linux")]
-const HEAVY_PATIENCE: Duration = Duration::from_secs(600);
+const HEAVY_WATCH: Bounds = Bounds {
+    step: Duration::from_secs(5),
+    stall: Duration::from_secs(60),
+    limit: Duration::from_secs(240),
+};
+
+/// The bound that the engine is given for the load event of a heavy page. Behind the watch's
+/// limit, so that it is the watch that ends the wait and says what stands.
+#[cfg(target_os = "linux")]
+const HEAVY_PATIENCE: Duration = Duration::from_secs(HEAVY_WATCH.limit.as_secs() + 30);
 
 /// What servoshell logs in the check of a page that cannot be loaded, so that a failure says how
 /// far the load got (issue #1067).
@@ -117,10 +133,13 @@ pub fn run(options: &SmokeOptions) -> Result<Vec<CheckResult>> {
         fs::create_dir_all(out_dir).context(format!("cannot create {}", out_dir.display()))?;
     }
     let server = Server::start(&options.pages_dir)?;
+    // Every engine of the runs below says who closed a window and how a process ended.
+    let options = &with_page_log(options, std::env::var_os("RUST_LOG").is_some());
     let mut results = Vec::new();
     // Each check is run as the argument of `report`, so the time since the line before is its own.
     let mut since = Instant::now();
-    let mut report = |result: CheckResult| {
+    let mut report = |mut result: CheckResult| {
+        add_trouble(&mut result, take_trouble());
         println!("{}", result_line(&result, lap(&mut since, Instant::now())));
         print_problems(&result);
         results.push(result);
@@ -223,9 +242,7 @@ pub fn run(options: &SmokeOptions) -> Result<Vec<CheckResult>> {
             [1500; 3].as_slice(),
         ));
         #[cfg(target_os = "linux")]
-        for result in check_heavy_pages(&server, &options.load) {
-            report(result);
-        }
+        check_heavy_pages(&server, &options.load, &mut report);
         report(check_killed_engine(&server, &pages[0], &options.load));
         report(check_file_request_is_refused(&server, &options.load));
         report(check_shared_worker_is_refused(&server, &options.load));
@@ -2081,6 +2098,33 @@ fn check_frame_below_a_sandboxed_frame(server: &Server, options: &LoadOptions) -
     result
 }
 
+/// The options with [`PAGE_LOG`] as the `RUST_LOG` of every engine, unless the person who runs
+/// the test has set one. A check with a log of its own sets it after this one, and that counts.
+fn with_page_log(options: &SmokeOptions, rust_log_is_set: bool) -> SmokeOptions {
+    let mut options = options.clone();
+    if !rust_log_is_set {
+        options
+            .load
+            .shell
+            .environment
+            .push(("RUST_LOG".to_owned(), PAGE_LOG.to_owned()));
+    }
+    options
+}
+
+/// Adds to a check that failed what the logs of its engines say of trouble (issue #1882): a check
+/// that says "no such window" does not say what closed the window. A check that passed says
+/// nothing.
+fn add_trouble(result: &mut CheckResult, trouble: Vec<String>) {
+    if !result.passed() {
+        result.problems.extend(
+            trouble
+                .into_iter()
+                .map(|line| format!("servoshell log: {line}")),
+        );
+    }
+}
+
 /// The time since `since`, which becomes `now`: the next time is counted from here.
 fn lap(since: &mut Instant, now: Instant) -> Duration {
     now.duration_since(std::mem::replace(since, now))
@@ -2158,25 +2202,12 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
     }
     // A page may finish after its load event (fetch.html does): read it until its rules hold.
     let url = server.url(&format!("/{name}.html"));
-    let mut load = options.load.clone();
-    if std::env::var_os("RUST_LOG").is_none() {
-        load.shell
-            .environment
-            .push(("RUST_LOG".to_owned(), PAGE_LOG.to_owned()));
-    }
-    let mut trouble: Vec<String> = Vec::new();
-    let loaded = Run::start(&load).and_then(|mut run| {
+    let loaded = Run::start(&options.load).and_then(|mut run| {
         let page = collect_page_when(&mut run, &url, PAGE_PATIENCE, |page| {
             expectation
                 .check(&page.text, &page.screenshot_png)
                 .is_empty()
         });
-        // Read before the run is over: the log goes with its profile.
-        trouble = run
-            .trouble()
-            .into_iter()
-            .map(|line| format!("servoshell log: {line}"))
-            .collect();
         run.finish();
         page
     });
@@ -2186,7 +2217,6 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
             result
                 .problems
                 .push(format!("could not load the page: {error}"));
-            result.problems.append(&mut trouble);
             return result;
         },
     };
@@ -2204,10 +2234,6 @@ fn check_page(server: &Server, name: &str, options: &SmokeOptions) -> CheckResul
         result
             .problems
             .push(format!("the page text was {:?}", shortened(&page.text)));
-    }
-    // A page can also read wrong because its process ended and the crash page is shown.
-    if !result.problems.is_empty() {
-        result.problems.append(&mut trouble);
     }
     result
 }
@@ -2261,6 +2287,16 @@ fn check_taken_port(options: &LoadOptions) -> CheckResult {
     result
 }
 
+/// A port on the loopback address where nothing listens, for as long as the socket lives. It is
+/// bound, so that no server that asks for a free port is given it (issue #2295).
+fn nobody_there() -> std::io::Result<(Socket, u16)> {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
+    socket.bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())?;
+    let address = socket.local_addr()?.as_socket();
+    let port = address.ok_or_else(|| std::io::Error::other("not an internet address"))?;
+    Ok((socket, port.port()))
+}
+
 /// A page that cannot be loaded must be reported as an error, not as a page: nothing listens on
 /// the address, and the engine's own "could not load" page must not pass for a result.
 fn check_unreachable(options: &LoadOptions) -> CheckResult {
@@ -2268,10 +2304,8 @@ fn check_unreachable(options: &LoadOptions) -> CheckResult {
         name: "a page that cannot be loaded is reported as an error".to_owned(),
         problems: Vec::new(),
     };
-    let port = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .and_then(|listener| listener.local_addr())
-    {
-        Ok(address) => address.port(),
+    let (_held, port) = match nobody_there() {
+        Ok(held) => held,
         Err(error) => {
             result.problems.push(format!(
                 "cannot find a port that nothing listens on: {error}"
@@ -2293,7 +2327,7 @@ fn check_unreachable(options: &LoadOptions) -> CheckResult {
             return result;
         },
     };
-    // The listener is closed again: the port is free, so the connection is refused.
+    // Nothing listens on the port, so the connection is refused.
     let page = collect_page(&mut run, &format!("http://127.0.0.1:{port}/"));
     let log = run.log_tail();
     run.finish();
@@ -2530,8 +2564,27 @@ fn check_heavy_frames_of_other_sites(
     };
     let all = format!("{0} of {0} fetched, 0 failed", totals[0]);
     let all_say = |text: &str| text.matches(&all).count() == totals.len();
+    let done = |text: &str| galleries_ended(text, totals[0]) == totals.len();
     // (The load event has a bound of its own, `page_load_timeout`, set above.)
-    let page = collect_text_when(&mut run, &url, HEAVY_PATIENCE, all_say);
+    let progress = || {
+        let frames: Vec<String> = sites
+            .iter()
+            .zip(totals)
+            .enumerate()
+            .map(|(index, (site, total))| {
+                let hits = site.hits();
+                let asked = hits.iter().any(|hit| hit.path == "/gallery.html");
+                format!(
+                    "frame {} ({}asked for): {}",
+                    index + 1,
+                    if asked { "" } else { "not " },
+                    request_counts(&hits, *total)
+                )
+            })
+            .collect();
+        frames.join("; ")
+    };
+    let page = collect_heavy_text(&mut run, &url, &result.name, progress, done);
     if !page.as_ref().is_ok_and(|text| all_say(text)) {
         let hits: Vec<Hit> = sites.iter().flat_map(Server::hits).collect();
         result
@@ -2540,6 +2593,7 @@ fn check_heavy_frames_of_other_sites(
     }
     let content = run.content_processes();
     run.finish();
+    let loaded = page.is_ok();
     match page {
         Ok(text) if all_say(&text) => {},
         Ok(text) => result.problems.push(format!(
@@ -2552,7 +2606,7 @@ fn check_heavy_frames_of_other_sites(
     }
     // The page's own process and one for each of the four sites.
     match content {
-        Ok(content) if content.len() > totals.len() => {},
+        Ok(content) if content.len() > totals.len() || !loaded => {},
         Ok(content) => result.problems.push(format!(
             "the page and its frames ran in only {} content processes",
             content.len()
@@ -2568,7 +2622,7 @@ fn check_heavy_frames_of_other_sites(
 /// into for one process (1,024): all of it arrives, because the content process has at most 100
 /// requests under way and the others wait in it.
 #[cfg(target_os = "linux")]
-fn check_heavy_pages(server: &Server, options: &LoadOptions) -> Vec<CheckResult> {
+fn check_heavy_pages(server: &Server, options: &LoadOptions, report: &mut impl FnMut(CheckResult)) {
     [
         ("1,500 fetches", "total=1500&delay=500", 1500),
         ("1,500 images", "load=images&total=1500&delay=500", 1500),
@@ -2579,12 +2633,12 @@ fn check_heavy_pages(server: &Server, options: &LoadOptions) -> Vec<CheckResult>
         ),
     ]
     .into_iter()
-    .map(|(what, query, total)| {
+    .for_each(|(what, query, total)| {
         let name = format!("multi-process: a page of {what} at once loads them all");
         let url = server.url(&format!("/gallery.html?{query}"));
-        check_all_arrive(server, options, name, &url, total, 1)
-    })
-    .collect()
+        // Each is reported before the next runs: what the logs say belongs to it.
+        report(check_all_arrive(server, options, name, &url, total, 1));
+    });
 }
 
 /// Load `url` and wait until it says `frames` times that all `total` arrived.
@@ -2615,7 +2669,9 @@ fn check_all_arrive(
     // Up to 100 rounds, and the work of a debug build.
     let before = server.hits().len();
     let started = Instant::now();
-    let page = collect_text_when(&mut run, url, HEAVY_PATIENCE, all_say);
+    let progress = || request_counts(&server.hits().split_off(before), total * frames);
+    let done = |text: &str| galleries_ended(text, total) == frames;
+    let page = collect_heavy_text(&mut run, url, &result.name, progress, done);
     println!("        {}: {} s", result.name, started.elapsed().as_secs());
     if !page.as_ref().is_ok_and(|text| all_say(text)) {
         let hits = server.hits().split_off(before);
@@ -2635,6 +2691,79 @@ fn check_all_arrive(
             .push(format!("could not load the page: {error}")),
     }
     result
+}
+
+/// How many galleries of `total` say in `text` that every request has ended, arrived or failed.
+/// A heavy check waits for this and no longer: a page where one request failed never says that
+/// all arrived, and the check would stand until its limit without saying so (issue #1656).
+#[cfg(target_os = "linux")]
+fn galleries_ended(text: &str, total: usize) -> usize {
+    text.split("Gallery: ")
+        .skip(1)
+        .filter(|says| {
+            // "N of T fetched, M failed"
+            let words: Vec<&str> = says
+                .split([' ', ',', ';', '\n'])
+                .filter(|word| !word.is_empty())
+                .take(5)
+                .collect();
+            let number = |at: usize| words.get(at).and_then(|word| word.parse::<usize>().ok());
+            matches!(
+                (number(0), number(4)),
+                (Some(fetched), Some(failed)) if fetched + failed == total
+            )
+        })
+        .count()
+}
+
+/// [`collect_text_when`] for a heavy page, watched: when `progress` stands still, and at the
+/// limit, the check `name` says how far the page came and what the engine's threads do, and at
+/// the limit the engine is ended (issue #1656).
+#[cfg(target_os = "linux")]
+fn collect_heavy_text(
+    run: &mut Run,
+    url: &str,
+    name: &str,
+    progress: impl Fn() -> String + Send,
+    finished: impl Fn(&str) -> bool,
+) -> Result<String> {
+    let engine = run.engine_process();
+    // What the page said last: the report of a page that stands needs it, and it cannot be read
+    // any more once the engine is ended.
+    let seen = std::sync::Mutex::new(String::new());
+    let said = &seen;
+    let (page, ended) = watched(
+        HEAVY_WATCH,
+        move || with_page_text(progress(), &said.lock().unwrap()),
+        move || engine.map_or_else(String::new, |pid| threads_of(&processes_of_engine(pid))),
+        |line| println!("        {name}: {line}"),
+        move || {
+            if let Some(pid) = engine {
+                end_engine(pid);
+            }
+        },
+        || {
+            collect_text_when(run, url, HEAVY_PATIENCE, |text| {
+                *seen.lock().unwrap() = text.to_owned();
+                finished(text)
+            })
+        },
+    );
+    if ended {
+        return Err(Error::new(format!(
+            "the page had not finished after {} s, and the engine was ended",
+            HEAVY_WATCH.limit.as_secs()
+        )));
+    }
+    page
+}
+
+/// `progress` of a heavy page with the start of what the page said last: its count of what
+/// arrived stands near the top.
+#[cfg(target_os = "linux")]
+fn with_page_text(progress: String, text: &str) -> String {
+    let says: String = text.chars().take(300).collect();
+    format!("{progress}; the page said {says:?}")
 }
 
 /// How far a heavy page that did not get everything came (issue #1656): what it says now (a load
@@ -3308,6 +3437,37 @@ mod tests {
         assert_eq!(result_line(&result, second), "FAIL  a.html (0.2 s)");
     }
 
+    #[test]
+    fn a_failed_check_says_what_the_logs_say_of_trouble() {
+        let trouble = || vec!["WARN lost".to_owned()];
+        let mut result = CheckResult {
+            name: "a".to_owned(),
+            problems: Vec::new(),
+        };
+        add_trouble(&mut result, trouble());
+        assert!(result.passed());
+        result.problems.push("no such window".to_owned());
+        add_trouble(&mut result, trouble());
+        assert_eq!(
+            result.problems,
+            ["no such window", "servoshell log: WARN lost"]
+        );
+    }
+
+    #[test]
+    fn every_engine_logs_who_closes_a_window_unless_a_log_is_asked_for() {
+        let options = SmokeOptions {
+            load: LoadOptions::default(),
+            pages_dir: PathBuf::new(),
+            out_dir: None,
+            only_pages: Vec::new(),
+            skip_isolation: false,
+        };
+        let added = |set| with_page_log(&options, set).load.shell.environment;
+        assert_eq!(added(false), [("RUST_LOG".to_owned(), PAGE_LOG.to_owned())]);
+        assert!(added(true).is_empty());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_missing_fetch_of_the_gallery_is_named() {
@@ -3357,6 +3517,35 @@ mod tests {
             ["media-reclaim", "media-reclaim-waits"]
         );
         assert!(named_pages(&pages, &["media-reclai".to_owned()]).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_report_of_a_heavy_page_has_the_start_of_what_it_said() {
+        let text = format!("Gallery: 1400 of 1500 fetched{}", "x".repeat(1000));
+        let says = super::with_page_text("counts".to_owned(), &text);
+        assert!(says.starts_with("counts; the page said \"Gallery: 1400 of 1500 fetched"));
+        assert!(says.len() < 350, "{}", says.len());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_gallery_with_a_failed_request_has_ended() {
+        let ended = |text| super::galleries_ended(text, 1500);
+        assert_eq!(ended("Gallery: waiting"), 0);
+        assert_eq!(ended("Gallery: 1400 of 1500 fetched, 0 failed"), 0);
+        assert_eq!(ended("Gallery: 1500 of 1500 fetched, 0 failed"), 1);
+        assert_eq!(
+            ended("Gallery: 1499 of 1500 fetched, 1 failed; first failure: 7, TypeError"),
+            1
+        );
+        assert_eq!(
+            ended(
+                "frame 1: Gallery: 1500 of 1500 fetched, 0 failed\n\
+                 frame 2: Gallery: 1498 of 1500 fetched, 2 failed; first failure: 3, failed"
+            ),
+            2
+        );
     }
 
     #[cfg(target_os = "linux")]

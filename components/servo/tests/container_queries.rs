@@ -231,8 +231,8 @@ fn test_computed_style_follows_the_container() {
     });
 }
 
-/// The query of one container changes the width of the one beside it. The reflow ends, and
-/// reading again without a change gives the same answer.
+/// The query of one container changes the width of the one beside it, which was looked at
+/// in the same pass. It gets its new size in the same reflow.
 #[test]
 fn test_sibling_containers_that_size_each_other() {
     let page = "<style>body { margin: 0; width: 500px }\
@@ -244,9 +244,26 @@ fn test_sibling_containers_that_size_each_other() {
     check(page, |_, run| {
         let read = "[a1.getBoundingClientRect().height, b.getBoundingClientRect().width,\
             b1.getBoundingClientRect().height].join()";
-        let first = run(read);
-        assert!(first.starts_with("50,400,"), "{first}");
-        assert_eq!(run(read), first);
+        assert_eq!(run(read), "50,400,7");
+    });
+}
+
+/// Two containers that size each other for ever: in one column both are 500px wide, so their
+/// contents get so tall that they need two columns of 250px, where the contents are low again.
+/// The reflow still ends.
+#[test]
+fn test_containers_that_size_each_other_for_ever_end() {
+    let page = "<style>body { margin: 0 }\
+        %23f { display: flex; flex-flow: column wrap; width: 500px; height: 100px }\
+        %23a, %23b { container-type: inline-size }\
+        %23a1, %23b1 { height: 10px }\
+        @container (min-width: 400px) { %23a1, %23b1 { height: 80px } }</style>\
+        <div id=f><div id=a><div id=a1></div></div><div id=b><div id=b1></div></div></div>";
+    check(page, |_, run| {
+        // Which of the two answers is left over is not fixed; that there is one is.
+        let width = run("String(a.offsetWidth)");
+        assert!(width == "250" || width == "500", "{width}");
+        assert_eq!(run("String(b.offsetWidth)"), width);
     });
 }
 

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Select};
-use log::debug;
+use log::{debug, info};
 use preck_broker::{LifelineTimes, ProcessRecord};
 pub(crate) use preck_process::ChildProcess as Process;
 use profile_traits::mem::ProfilerChan;
@@ -60,7 +60,8 @@ impl ProcessManager {
         record: Arc<ProcessRecord>,
     ) {
         let pid = process.pid();
-        debug!("Adding process pid={pid} for {owner:?}");
+        // Whose process a later line about `pid` speaks of (issue #1882).
+        info!(target: "preck::window", "Process {pid} is started for {owner:?}");
         let (ended_sender, ended_receiver) = crossbeam_channel::bounded(1);
         let profiler = self.mem_profiler_chan.clone();
         let released = record.clone();
