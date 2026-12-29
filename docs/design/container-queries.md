@@ -24,7 +24,7 @@ Stylo is made for this. Our fork needed one change: `@container` and the `contai
 
 **What is kept:** the box and fragment trees, their caches, and the styles outside the marked subtrees; the usual restyle damage says what is built again. **The stored size** is one field in `StyleData` (in `layout_api`, so that `script` can read it). Only layout writes it, between two traversals.
 
-**How it ends:** an element gets a new size at most once for each reflow (a set of the elements done, as in Firefox). Nested containers take one pass for each level, so a reflow is also limited to 16 passes. At the limit it stops before the walk marks anything, tells script, and the next reflow goes on from there. If a later pass changes the size of a container that is already done, it keeps the styles of the first answer until the next layout.
+**How it ends:** a container gets a new size at most four times for each reflow. Once is not enough: a later sibling can change the size of a container that was done before it. Containers that size each other would go on for ever, so there is a limit; at it, the container keeps the styles of its last answer until the next layout. Nested containers take one pass for each level, so a reflow is also limited to 16 passes. At that limit it stops before the walk marks anything, tells script, and the next reflow goes on from there.
 
 **Why not at each container, in the middle of layout:** our layout runs over a box tree, in parallel, and caches by constraints. Styling a subtree from inside it would need the style system, the box builder and the caches to be entered again there. That is a rewrite of how the three meet, for a saving on nested containers only.
 
@@ -75,9 +75,8 @@ With the pref off `container-type` is not parsed: nothing runs. With the pref on
 ## 7. Open points
 
 1. **Loads from the first pass.** A resource that only the first style of an element names can be asked for. Transitions do not start from that style (section 4).
-2. **A later sibling.** A container whose size changes because of a sibling that was done after it keeps the styles of the first answer until the next layout.
-3. **Vertical writing modes** are stored by the container's writing mode but not tested.
-4. **A changed `container-name`** alone, with the size unchanged, does not style the descendants again: a script that takes a name away leaves the answers of the name until something else restyles them (one subtest of `query-container-name-dynamic.html`).
+2. **Vertical writing modes** are stored by the container's writing mode but not tested.
+3. **A changed `container-name`** alone, with the size unchanged, does not style the descendants again: a script that takes a name away leaves the answers of the name until something else restyles them (one subtest of `query-container-name-dynamic.html`).
 
 ## 8. Upstream (read only)
 
