@@ -371,7 +371,7 @@ Until levels 3 and 4 hold, "screen-reader ready", "accessible" or "works with NV
 | Path under `docs/design/accessibility-page-content/` | What it is |
 | --- | --- |
 | `census/page.html` | The census page |
-| `census/accessibility_census.rs` | The program that reads Servo's tree. It is run as an integration test of the `servo` crate, copied in for the run; its first lines say how |
+| `census/accessibility_census.rs` | The program that reads Servo's tree. It was run as an integration test of the `servo` crate, copied in for the run; its first lines say how |
 | `probe/servo-probe.patch` | The throwaway change to Servo, as a record. It applies to `71d2d19` |
 | `trial/census-step.yml` | The step that was added to the Windows build job on the trial branches, as a record. It is not under `.github/workflows/`, so it does not run |
 | `results/` | The output of each run, and `environment.txt`, which says which commit, run and job each came from |
@@ -390,15 +390,14 @@ The failure in the second run was the trial's doing. Its step stops servoshell w
 
 Logs of runs are kept by GitHub for a limited time, which is why the output is copied into `results/`.
 
-**To run it again.** On Linux, in a checkout that builds:
+**To run it again.** On Linux, in a checkout that builds. The census is a test of the tree now ([`docs/checks.md`](../checks.md), "The page census"), and with `CENSUS_OUT` it writes the whole census:
 
 ```text
-cp docs/design/accessibility-page-content/census/accessibility_census.rs components/servo/tests/
-CENSUS_OUT=/tmp/census.txt ./mach test-unit -p servo --nocapture --test accessibility_census
+CENSUS_OUT=/tmp/census.txt ./mach test-unit -p servo -- -E 'test(/^engine::accessibility_census::/)'
 ./mach test-wpt --log-wptreport report.json accname html-aam wai-aria core-aam svg-aam
 ```
 
-With the probe: `git apply docs/design/accessibility-page-content/probe/servo-probe.patch` on `71d2d19`, then the first two lines with `PRECK_A11Y_PROBE=roles,label` or `PRECK_A11Y_PROBE=roles,runs` in front of the second. On a Windows runner: add the step of `trial/census-step.yml` to `.github/workflows/build-windows.yml` after the smoke test, on a branch that will not be merged.
+Do not copy `census/accessibility_census.rs` over the test of the same name. It is the program of the runs above, for a checkout from before the test files became one program (issue #2318). With the probe: on `71d2d19`, `git apply docs/design/accessibility-page-content/probe/servo-probe.patch`, copy that program into `components/servo/tests/`, and run `CENSUS_OUT=/tmp/census.txt ./mach test-unit -p servo --nocapture --test accessibility_census` with `PRECK_A11Y_PROBE=roles,label` or `PRECK_A11Y_PROBE=roles,runs` in front. On a Windows runner: add the step of `trial/census-step.yml` to `.github/workflows/build-windows.yml` after the smoke test, on a branch that will not be merged.
 
 The figures for how much upstream's file changed are from `git log --since=2026-11-09 --numstat --format= 71d2d19 -- components/layout/accessibility/accessibility_node.rs`. Those about upstream's issues and pull requests are in [`results/upstream-state.txt`](accessibility-page-content/results/upstream-state.txt), with the queries named in `environment.txt`.
 
