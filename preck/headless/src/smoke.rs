@@ -2544,6 +2544,7 @@ fn check_heavy_frames_of_other_sites(
     };
     let all = format!("{0} of {0} fetched, 0 failed", totals[0]);
     let all_say = |text: &str| text.matches(&all).count() == totals.len();
+    let done = |text: &str| galleries_ended(text, totals[0]) == totals.len();
     // (The load event has a bound of its own, `page_load_timeout`, set above.)
     let progress = || {
         let frames: Vec<String> = sites
@@ -2563,7 +2564,7 @@ fn check_heavy_frames_of_other_sites(
             .collect();
         frames.join("; ")
     };
-    let page = collect_heavy_text(&mut run, &url, &result.name, progress, all_say);
+    let page = collect_heavy_text(&mut run, &url, &result.name, progress, done);
     if !page.as_ref().is_ok_and(|text| all_say(text)) {
         let hits: Vec<Hit> = sites.iter().flat_map(Server::hits).collect();
         result
@@ -2649,7 +2650,8 @@ fn check_all_arrive(
     let before = server.hits().len();
     let started = Instant::now();
     let progress = || request_counts(&server.hits().split_off(before), total * frames);
-    let page = collect_heavy_text(&mut run, url, &result.name, progress, all_say);
+    let done = |text: &str| galleries_ended(text, total) == frames;
+    let page = collect_heavy_text(&mut run, url, &result.name, progress, done);
     println!("        {}: {} s", result.name, started.elapsed().as_secs());
     if !page.as_ref().is_ok_and(|text| all_say(text)) {
         let hits = server.hits().split_off(before);
@@ -2669,6 +2671,29 @@ fn check_all_arrive(
             .push(format!("could not load the page: {error}")),
     }
     result
+}
+
+/// How many galleries of `total` say in `text` that every request has ended, arrived or failed.
+/// A heavy check waits for this and no longer: a page where one request failed never says that
+/// all arrived, and the check would stand until its limit without saying so (issue #1656).
+#[cfg(target_os = "linux")]
+fn galleries_ended(text: &str, total: usize) -> usize {
+    text.split("Gallery: ")
+        .skip(1)
+        .filter(|says| {
+            // "N of T fetched, M failed"
+            let words: Vec<&str> = says
+                .split([' ', ',', ';', '\n'])
+                .filter(|word| !word.is_empty())
+                .take(5)
+                .collect();
+            let number = |at: usize| words.get(at).and_then(|word| word.parse::<usize>().ok());
+            matches!(
+                (number(0), number(4)),
+                (Some(fetched), Some(failed)) if fetched + failed == total
+            )
+        })
+        .count()
 }
 
 /// [`collect_text_when`] for a heavy page, watched: when `progress` stands still, and at the
@@ -3450,6 +3475,26 @@ mod tests {
         let says = super::with_page_text("counts".to_owned(), &text);
         assert!(says.starts_with("counts; the page said \"Gallery: 1400 of 1500 fetched"));
         assert!(says.len() < 350, "{}", says.len());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_gallery_with_a_failed_request_has_ended() {
+        let ended = |text| super::galleries_ended(text, 1500);
+        assert_eq!(ended("Gallery: waiting"), 0);
+        assert_eq!(ended("Gallery: 1400 of 1500 fetched, 0 failed"), 0);
+        assert_eq!(ended("Gallery: 1500 of 1500 fetched, 0 failed"), 1);
+        assert_eq!(
+            ended("Gallery: 1499 of 1500 fetched, 1 failed; first failure: 7, TypeError"),
+            1
+        );
+        assert_eq!(
+            ended(
+                "frame 1: Gallery: 1500 of 1500 fetched, 0 failed\n\
+                 frame 2: Gallery: 1498 of 1500 fetched, 2 failed; first failure: 3, failed"
+            ),
+            2
+        );
     }
 
     #[cfg(target_os = "linux")]
