@@ -10,6 +10,7 @@ use layout_api::{
 };
 use script::layout_dom::ServoLayoutNode;
 use style::context::{SharedStyleContext, StyleContext};
+use style::data::ElementData;
 use style::dom::{NodeInfo, TElement, TNode};
 use style::selector_parser::RestyleDamage;
 use style::traversal::{DomTraversal, recalc_style_at};
@@ -69,6 +70,13 @@ where
                 .store(self.context.reflow_number, Ordering::Relaxed);
         }
 
+        // The old style lives until the new one is made, so the addresses differ.
+        let style_address = |data: &ElementData| {
+            data.styles
+                .get_primary()
+                .map(|style| std::ptr::from_ref(&**style))
+        };
+        let style_before = style_address(&element_data);
         recalc_style_at(
             self,
             context,
@@ -76,6 +84,11 @@ where
             &mut element_data,
             note_child,
         );
+        if style_address(&element_data) != style_before {
+            self.context
+                .styled_element_count
+                .fetch_add(1, Ordering::Relaxed);
+        }
 
         if element_data.styles.get_primary().is_some_and(|style| {
             style

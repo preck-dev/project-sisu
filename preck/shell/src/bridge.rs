@@ -118,6 +118,7 @@ mod platform {
     use iced::window::{self, Window};
 
     use super::{FromPlatform, Published, channel};
+    use crate::tree_gate::{self, Gate};
 
     thread_local! {
         static ADAPTERS: RefCell<HashMap<window::Id, SubclassingAdapter>> = RefCell::default();
@@ -125,6 +126,44 @@ mod platform {
         static LATEST: RefCell<HashMap<window::Id, Vec<TreeUpdate>>> = RefCell::default();
         /// The windows whose adapter has been given the window's own tree.
         static STARTED: RefCell<HashSet<window::Id>> = RefCell::default();
+        /// The shape of the trees that each window's adapter holds (`tree_gate.rs`).
+        static GATES: RefCell<HashMap<window::Id, Gate>> = RefCell::default();
+    }
+
+    /// Gives the adapter one update, if it fits what the adapter holds (issue #2275). Says
+    /// whether the adapter took it.
+    fn hand_over(id: window::Id, update: TreeUpdate) -> bool {
+        let checked = GATES.with_borrow_mut(|gates| gates.entry(id).or_default().check(&update));
+        let fits = match checked {
+            Ok(fits) => fits,
+            Err(why) => {
+                // An adapter that holds no tree yet is most likely asleep, and misses nothing.
+                // In the self-check the window's tree can then point at a page that only the
+                // reader has; that is not worth a line at every change.
+                if started(id) {
+                    tree_gate::left_out(&why);
+                }
+                return false;
+            },
+        };
+        let mut used = false;
+        let events = ADAPTERS.with_borrow_mut(|adapters| {
+            adapters.get_mut(&id).and_then(|adapter| {
+                adapter.update_if_active(|| {
+                    used = true;
+                    update
+                })
+            })
+        });
+        if used {
+            GATES.with_borrow_mut(|gates| gates.entry(id).or_default().note(fits));
+        }
+        // Outside the borrow: telling the system can make it ask the window something at once,
+        // on this same thread.
+        if let Some(events) = events {
+            events.raise();
+        }
+        used
     }
 
     fn started(id: window::Id) -> bool {
@@ -153,6 +192,15 @@ mod platform {
                 latest
                     .get(&self.0)
                     .and_then(|updates| updates.first().cloned())
+            });
+            // The adapter's trees begin with this one.
+            let first = first.filter(|update| {
+                let mut gate = Gate::default();
+                let fits = gate.admit(update);
+                if fits {
+                    GATES.with_borrow_mut(|gates| gates.insert(self.0, gate));
+                }
+                fits
             });
             if first.is_some() {
                 start(self.0);
@@ -187,6 +235,7 @@ mod platform {
     pub fn remove(id: window::Id) {
         LATEST.with_borrow_mut(|latest| latest.remove(&id));
         STARTED.with_borrow_mut(|started| started.remove(&id));
+        GATES.with_borrow_mut(|gates| gates.remove(&id));
         // Dropped outside the borrow: taking an adapter away can call back into the program.
         let adapter = ADAPTERS.with_borrow_mut(|adapters| adapters.remove(&id));
         drop(adapter);
@@ -205,24 +254,11 @@ mod platform {
             if index > 0 && !started(id) {
                 break;
             }
-            let mut used = false;
-            let events = ADAPTERS.with_borrow_mut(|adapters| {
-                adapters.get_mut(&id).and_then(|adapter| {
-                    adapter.update_if_active(|| {
-                        used = true;
-                        update
-                    })
-                })
-            });
+            let used = hand_over(id, update);
             if used && index == 0 {
                 start(id);
             }
             sent |= used;
-            // Outside the borrow: telling the system can make it ask the window something at
-            // once, on this same thread.
-            if let Some(events) = events {
-                events.raise();
-            }
         }
         if sent {
             Published::Sent
@@ -243,19 +279,7 @@ mod platform {
         }
         let mut sent = false;
         for update in updates {
-            let mut used = false;
-            let events = ADAPTERS.with_borrow_mut(|adapters| {
-                adapters.get_mut(&id).and_then(|adapter| {
-                    adapter.update_if_active(|| {
-                        used = true;
-                        update
-                    })
-                })
-            });
-            sent |= used;
-            if let Some(events) = events {
-                events.raise();
-            }
+            sent |= hand_over(id, update);
         }
         if sent {
             Published::Sent

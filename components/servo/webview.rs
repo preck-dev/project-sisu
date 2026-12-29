@@ -25,6 +25,7 @@ use image::RgbaImage;
 use log::{debug, warn};
 use paint_api::WebViewTrait;
 use paint_api::rendering_context::RenderingContext;
+use rustc_hash::FxHashSet;
 use servo_base::Epoch;
 use servo_base::generic_channel::GenericSender;
 use servo_base::id::{CursorId, WebViewId};
@@ -1117,6 +1118,7 @@ impl WebView {
             self.inner_mut().accesskit_tree_id = None;
             self.inner_mut().grafted_accesskit_tree_id = None;
             self.inner_mut().grafted_accesskit_tree_epoch = None;
+            self.inner_mut().grafted_accesskit_tree_sent = false;
         }
 
         self.send_accessibility_root_node();
@@ -1251,6 +1253,12 @@ impl WebView {
     }
 
     pub(crate) fn process_accessibility_tree_update(&self, tree_update: TreeUpdate, epoch: Epoch) {
+        // Deactivating is asynchronous: what the document sent before it heard of it may
+        // still be on its way.
+        if self.inner().accesskit_tree_id.is_none() {
+            debug!("Ignoring tree update for {:?}", tree_update.tree_id);
+            return;
+        }
         if self
             .inner()
             .grafted_accesskit_tree_epoch
@@ -1267,6 +1275,16 @@ impl WebView {
             .grafted_accesskit_tree_epoch
             .is_none_or(|current| epoch > current)
         {
+            // A change of a tree that the embedder does not have, sent before a deactivation
+            // and arriving after the next activation. AccessKit panics on one; the whole tree
+            // follows it.
+            if !is_whole_tree(&tree_update) {
+                debug!(
+                    "Ignoring partial first update for {:?}",
+                    tree_update.tree_id
+                );
+                return;
+            }
             // This three-step process is necessary because we need the graft node to be the focused
             // node in the WebView's accessibility tree, but we can't make it the focused node until
             // the graft is completed by sending the initial tree update for the new tree.
@@ -1294,6 +1312,21 @@ impl WebView {
             EmbedderToConstellationMessage::ClearSessionHistory(self.id()),
         );
     }
+}
+
+/// Whether `update` can begin a tree: it holds the root, the focus, and every child that one of
+/// its nodes names.
+fn is_whole_tree(update: &TreeUpdate) -> bool {
+    let Some(tree) = &update.tree else {
+        return false;
+    };
+    let ids: FxHashSet<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
+    ids.contains(&tree.root) &&
+        ids.contains(&update.focus) &&
+        update
+            .nodes
+            .iter()
+            .all(|(_, node)| node.children().iter().all(|child| ids.contains(child)))
 }
 
 /// A structure used to expose a view of the [`WebView`] to the Servo

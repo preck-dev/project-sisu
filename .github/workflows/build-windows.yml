@@ -617,13 +617,15 @@ jobs:
         timeout-minutes: 10
         run: |
           $profile = Join-Path $env:RUNNER_TEMP 'preck-tabs-profile'
-          target\debug\preck-shell.exe --check-tabs --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs.png"
+          # PowerShell does not wait for a desktop program, such as the packed one, unless its
+          # output is piped: hence Out-Host. $LASTEXITCODE is still set.
+          target\debug\preck-shell.exe --check-tabs --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs.png" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw 'preck-shell --check-tabs failed' }
           # The window wrote what websites keep when it closed (issue #1126).
           if (-not (Test-Path (Join-Path $profile 'websites\cookie_jar.json'))) { throw 'the window did not write its cookie file when it closed' }
-          target\debug\preck-shell.exe --check-tabs-again --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs-again.png"
+          target\debug\preck-shell.exe --check-tabs-again --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs-again.png" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw 'preck-shell --check-tabs-again failed' }
-          target\debug\preck-shell.exe --check-tabs-restarted --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs-restarted.png"
+          target\debug\preck-shell.exe --check-tabs-restarted --profile $profile --screenshot "$env:RUNNER_TEMP\preck-shell-check-tabs-restarted.png" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw 'preck-shell --check-tabs-restarted failed' }
           # Two windows (issue #601). The first run waits with both open and is killed; the
           # next must have both, and closes one; the last must have the other alone.
@@ -1318,7 +1320,7 @@ jobs:
             # The same page, with a picture taken once the window shows the notification, which
             # is kept for 14 days by the step after this one.
             $picture = Join-Path $env:RUNNER_TEMP 'preck-shell-check-notification.png'
-            & target\debug\preck-shell.exe --profile $notificationProfile http://127.0.0.1:8731/notification.html --after-notification --screenshot $picture
+            & target\debug\preck-shell.exe --profile $notificationProfile http://127.0.0.1:8731/notification.html --after-notification --screenshot $picture | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'preck-shell --after-notification --screenshot failed' }
             if (-not (Test-Path $picture)) { throw 'the picture of the notification was not made' }
           } finally {

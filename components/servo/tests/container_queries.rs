@@ -457,3 +457,133 @@ fn test_a_container_is_an_independent_formatting_context() {
 fn test_container_queries_are_on_by_default() {
     assert!(Preferences::default().layout_css_container_queries_enabled);
 }
+
+/// Fifty plain elements in a container, so a whole subtree that is styled again shows in the
+/// count. `#q`, the `::before` elements and the elements with `cqw` are what a size can change.
+const PARTS_PAGE: &str = "<style>body { margin: 0 } div { height: auto }\
+    %23c, %23n { container-type: inline-size } %23c { width: 400px } %23n { width: 50%25 }\
+    %23q { color: rgb(0, 0, 0) } %23q p { margin: 0; height: 1px; color: inherit }\
+    @container (min-width: 300px) { %23q { color: rgb(1, 2, 3) } }\
+    @container (min-width: 500px) { %23b::before { content: ''; display: block; height: 5px } }\
+    %23c::before { content: ''; display: block; height: 0 }\
+    @container (min-width: 500px) { %23c::before { height: 3px } }\
+    %23i { height: 1px } @container (min-width: 120px) { %23i { height: 2px } }\
+    %23u { width: 10cqw; height: 1px }\
+    %23v { --w: 20cqw } %23v div { width: var(--w); height: 1px }\
+    %23p::after { content: ''; display: block; width: 30cqw; height: 1px }</style>\
+    <div id=c><div id=plain></div><div id=q><p id=qp></p></div><div id=b></div>\
+    <div id=n><div id=i></div></div><div id=u></div><div id=v><div id=vd></div></div>\
+    <div id=p></div></div>\
+    <script>for (let i = 0; i < 50; i++) plain.appendChild(document.createElement('div'));</script>";
+
+/// The colour that `#qp` inherits, the height that `#b::before` gives `#b`, the height of
+/// `#c` above `#plain`, the height of `#i` and the widths of `#u` and `#vd`.
+const PARTS: &str = "[getComputedStyle(qp).color, b.offsetHeight,\
+    plain.offsetTop - c.offsetTop, i.offsetHeight, u.offsetWidth, vd.offsetWidth,\
+    getComputedStyle(p, '::after').width].join(';')";
+
+#[test]
+fn test_a_new_size_styles_only_what_it_can_change() {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.layout_css_container_queries_enabled = true;
+        preferences.dom_servo_helpers_enabled = true;
+        builder.preferences(preferences)
+    });
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview: WebView =
+        WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(Url::parse(&format!("data:text/html,<!DOCTYPE html>{PARTS_PAGE}")).unwrap())
+            .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    let run = |script: &str| match evaluate_javascript(&servo_test, webview.clone(), script) {
+        Ok(JSValue::String(value)) => value,
+        other => panic!("{script}: {other:?}"),
+    };
+    // Resize the outer container, and count the elements that the reflow styles.
+    let resize = |width: u32| {
+        run(&format!(
+            "c.style.width = '{width}px'; \
+             String(ServoTestUtils.forceLayout().styledElementCount)"
+        ))
+        .parse::<u32>()
+        .unwrap()
+    };
+
+    assert_eq!(run(PARTS), "rgb(1, 2, 3);0;0;2;40;80;120px");
+
+    // No limit of a query is crossed: the answers stay, the units follow, and the fifty
+    // plain elements are left alone.
+    let styled = resize(440);
+    assert!((1..20).contains(&styled), "{styled}");
+    assert_eq!(run(PARTS), "rgb(1, 2, 3);0;0;2;44;88;132px");
+
+    // A limit is crossed: also by a pseudo-element that was not there, and by the one of
+    // the container itself.
+    let styled = resize(600);
+    assert!((1..20).contains(&styled), "{styled}");
+    assert_eq!(run(PARTS), "rgb(1, 2, 3);5;3;2;60;120;180px");
+
+    // The inner container gets less than its limit, and the outer one less than the others.
+    let styled = resize(200);
+    assert!((1..20).contains(&styled), "{styled}");
+    assert_eq!(run(PARTS), "rgb(0, 0, 0);0;0;1;20;40;60px");
+    resize(600);
+    assert_eq!(run(PARTS), "rgb(1, 2, 3);5;3;2;60;120;180px");
+}
+
+/// An animation in container units that starts with the first style takes them from its
+/// container, not from the first pass, which does not know the container's size yet.
+#[test]
+fn test_an_animation_starts_with_the_units_of_its_container() {
+    let page = "<style>%23c { container-type: inline-size; width: 100px }\
+        @keyframes k { from { margin-left: 10cqw } to { margin-left: 10cqw } }\
+        %23t { animation: k 100s linear infinite }</style>\
+        <div id=c><div id=t></div></div>";
+    check(page, |_, run| {
+        assert_eq!(run("getComputedStyle(t).marginLeft"), "10px");
+    });
+}
+
+/// The styles of `::marker` and `::backdrop` are computed when their box is built, and leave no
+/// flag on their element. The first pass, which does not know the size of the container, must
+/// not be what they keep. The markers are inside their boxes, so they give them their height:
+/// one asks a query, one has a container unit (in `line-height`: `font-size` takes none here),
+/// one belongs to the `::before` of an element that
+/// is no list item itself (`#b::marker` matches that marker too). `#d` is a modal dialog whose
+/// `::backdrop` a query narrows to the left edge.
+#[test]
+fn test_markers_and_backdrops_of_the_first_pass() {
+    let page = "<style>body { margin: 0 } %23c { container-type: inline-size; width: 2000px }\
+        li { list-style: inside decimal } li::marker { font-size: 10px }\
+        %23b::before { content: ''; display: list-item; list-style: inside decimal }\
+        @container (min-width: 300px) { %23a::marker { font-size: 100px }\
+        %23d::backdrop { right: auto; width: 5px } }\
+        %23u::marker, %23b::marker { line-height: 20cqw }</style>\
+        <div id=c><ul><li id=a></li><li id=u></li></ul><div id=b></div></div>";
+    check(page, |_, run| {
+        // 20cqw of the container is 400px. Without a container size it would be a fifth of the
+        // window, which is less than 300px.
+        let tall = "[a, u, b].map((e, i) => e.offsetHeight > (i ? 300 : 50)).join()";
+        assert_eq!(run(tall), "true,true,true");
+        // A new container, whose elements all get their first style before it has a size.
+        assert_eq!(
+            run(&format!(
+                "window.html = document.body.innerHTML; document.body.innerHTML = ''; \
+                 document.body.offsetHeight; document.body.innerHTML = html; {tall}"
+            )),
+            "true,true,true"
+        );
+        // The backdrop is hit as its dialog: at the left edge, and no longer further right.
+        assert_eq!(
+            run(
+                "document.body.innerHTML = '<div id=c><dialog id=d></dialog></div>'; \
+                 d.showModal(); \
+                 [2, 200].map(x => document.elementFromPoint(x, 300) === d).join()"
+            ),
+            "true,false"
+        );
+    });
+}

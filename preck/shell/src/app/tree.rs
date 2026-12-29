@@ -300,7 +300,9 @@ impl App {
         self.access.published = Some((state, layout));
         if self.script.is_some() {
             match &mut self.access.reader {
-                Some(reader) => reader.apply(update.clone()),
+                Some(reader) => {
+                    reader.apply(update.clone());
+                },
                 None => self.access.reader = Some(Reader::new(update.clone())),
             }
         }
@@ -329,21 +331,25 @@ impl App {
         let Some(id) = self.access.page_tree else {
             return;
         };
-        if let Some(reader) = &mut self.access.reader {
-            for update in &updates {
-                reader.apply(update.clone());
-            }
-        }
         let first = updates.iter().any(|update| update.tree_id == id);
         self.access.page_updates += updates.len() as u64;
         // The node that the tree hangs from comes first, whatever changed it.
         self.publish_tree(false);
+        let mut read = false;
+        if let Some(reader) = &mut self.access.reader {
+            for update in &updates {
+                read |= reader.apply(update.clone());
+            }
+        }
+        // The keyboard may only be put on the node of a tree that was taken: by the adapter, or
+        // by the self-check's reader, whose adapter no assistive tool has woken.
+        let mut taken = true;
         if self.access.attached &&
             let Some(window) = self.access.window
         {
-            bridge::publish_page(window, updates);
+            taken = bridge::publish_page(window, updates) == bridge::Published::Sent || read;
         }
-        if first && !self.access.page_sent {
+        if first && taken && !self.access.page_sent {
             self.access.page_sent = true;
             eprintln!(
                 "preck-shell: the page's tree was handed to the adapter ({} updates so far)",

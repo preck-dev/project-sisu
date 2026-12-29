@@ -55,10 +55,10 @@ use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
 use boa_engine::realm::Realm;
 use boa_engine::{Context, JsError, JsResult, JsValue, js_string};
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, Gc, Trace};
 
 use super::window_proxy::{HostWindow, host_window, window_checked_object};
-use super::world::{ContextAccess, WorldData, set_world_proxy_handler};
+use super::world::{ContextAccess, WorldData, set_world_proxy_handler, world_prototype};
 
 /// `getter` with an unsigned long: the value at an index, or `None` if the index is not supported.
 pub type IndexedGetter = fn(&mut Context, &JsObject, u32) -> JsResult<Option<JsValue>>;
@@ -105,11 +105,26 @@ struct LegacyPlatformObject {
     realm: Realm,
     #[unsafe_ignore_trace]
     operations: &'static ProxyOperations,
+    /// What a read of `length` needs for its short way (`short_length`), if the interface has one.
+    length: Option<Gc<LengthAttribute>>,
 }
 
 /// What a world keeps as the "handler" of an interface with indexed or named properties.
 #[derive(Trace, Finalize, boa_engine::JsData)]
-struct InterfaceOperations(#[unsafe_ignore_trace] &'static ProxyOperations);
+struct InterfaceOperations {
+    #[unsafe_ignore_trace]
+    operations: &'static ProxyOperations,
+    length: Option<Gc<LengthAttribute>>,
+}
+
+/// The attribute `length` of an interface in one world, as it was made.
+#[derive(Trace, Finalize)]
+struct LengthAttribute {
+    /// The interface's prototype object.
+    prototype: JsObject,
+    /// The getter of its own property `length`.
+    getter: JsObject,
+}
 
 /// Whether `object` is one of an interface with indexed or named properties. No script runs.
 pub(crate) fn is_legacy_platform_object(object: &JsObject) -> bool {
@@ -141,16 +156,19 @@ pub(super) fn object_in_front(
     if let Some(object) = window_checked_object(context, handler, target) {
         return object;
     }
-    let operations = handler
-        .downcast_ref::<InterfaceOperations>()
-        .expect("`create_proxy_handler` made the handler")
-        .0;
+    let (operations, length) = {
+        let handler = handler
+            .downcast_ref::<InterfaceOperations>()
+            .expect("`create_proxy_handler` made the handler");
+        (handler.operations, handler.length.clone())
+    };
     Exotic::object(
         None,
         LegacyPlatformObject {
             target: target.clone(),
             realm: context.realm().clone(),
             operations,
+            length,
         },
     )
 }
@@ -187,7 +205,8 @@ impl Reflect {
 /// Says that the objects of the interface `prototype_id` in the current world (the realm that is current, which must
 /// be one) have the indexed and named properties of `operations`: each that [`wrap`](super::wrap) makes after this
 /// is such an object. Call it with the interface's other objects (`create_interface`), before an object of the
-/// interface can be wrapped.
+/// interface can be wrapped and before script can reach the interface's prototype object: the getter that its own
+/// `length` has now is taken to be the one that gives what `operations.length` gives.
 ///
 /// # Panics
 /// If the realm is not a world.
@@ -196,9 +215,86 @@ pub fn create_proxy_handler(
     prototype_id: u16,
     operations: &'static ProxyOperations,
 ) {
+    let length = length_attribute(cx, prototype_id, operations);
     let handler =
-        JsObject::from_proto_and_data(None::<JsObject>, InterfaceOperations(operations)).upcast();
+        JsObject::from_proto_and_data(None::<JsObject>, InterfaceOperations { operations, length })
+            .upcast();
     set_world_proxy_handler(cx, prototype_id, &handler);
+}
+
+/// The `length` of the interface's own prototype object, if reads of it can take the short way: the interface has an
+/// indexed getter's `length`, the prototype object has an accessor of that name itself (one that is inherited
+/// could have been changed by script before this interface was made), and no name of the interface can hide it.
+fn length_attribute(
+    cx: &mut impl ContextAccess,
+    prototype_id: u16,
+    operations: &ProxyOperations,
+) -> Option<Gc<LengthAttribute>> {
+    if operations.length.is_none() ||
+        (operations.override_builtins && operations.named_getter.is_some())
+    {
+        return None;
+    }
+    let prototype = world_prototype(cx, prototype_id)?;
+    let getter = own_getter(&prototype, &js_string!("length").into(), cx.boa_context())?;
+    Some(Gc::new(LengthAttribute { prototype, getter }))
+}
+
+/// The getter of the own property `key` of `object`, an ordinary object, if it is an accessor. No script runs.
+fn own_getter(object: &JsObject, key: &PropertyKey, context: &mut Context) -> Option<JsObject> {
+    host::get_own_property(object, key, context)
+        .ok()??
+        .get()?
+        .as_object()
+}
+
+/// A read of `length` without the general way (issue #2267): `None` unless it is certain that the general way
+/// would call the getter that the interface's prototype object was made with, on this object and in this realm.
+/// Then the answer is the operation's, with no search for a name, no walk of the chain and no call of a function.
+///
+/// Script can change what the read finds in three places, and each is looked at every time: a property `length`
+/// of the object's own, the object's prototype, and the property of that prototype.
+fn short_length(
+    object: &JsObject,
+    key: &PropertyKey,
+    receiver: &JsValue,
+    context: &mut Context,
+) -> JsResult<Option<JsValue>> {
+    let PropertyKey::String(name) = key else {
+        return Ok(None);
+    };
+    if *name != js_string!("length") {
+        return Ok(None);
+    }
+    let (target, length, accessor) = {
+        let data = object
+            .downcast_ref::<Exotic<LegacyPlatformObject>>()
+            .expect("the methods are those of an object with this data");
+        let data = data.host();
+        let (Some(length), Some(accessor)) = (data.operations.length, &data.length) else {
+            return Ok(None);
+        };
+        // Another realm, and a `Reflect.get` with another receiver, are the general way's.
+        if *context.realm() != data.realm ||
+            !receiver
+                .as_object()
+                .is_some_and(|receiver| JsObject::equals(&receiver, object))
+        {
+            return Ok(None);
+        }
+        (data.target.clone(), length, accessor.clone())
+    };
+    // The target is an ordinary object, and so is the prototype object once it is known to be that one.
+    if target.has_own_property(key.clone(), context)? ||
+        !target
+            .prototype()
+            .is_some_and(|prototype| JsObject::equals(&prototype, &accessor.prototype)) ||
+        !own_getter(&accessor.prototype, key, context)
+            .is_some_and(|getter| JsObject::equals(&getter, &accessor.getter))
+    {
+        return Ok(None);
+    }
+    length(context, &target).map(|length| Some(length.into()))
 }
 
 // --- Keys and the properties that the interface has -------------------------------------------
@@ -512,6 +608,9 @@ impl HostExotic for LegacyPlatformObject {
         receiver: JsValue,
         context: &mut Context,
     ) -> JsResult<JsValue> {
+        if let Some(length) = short_length(object, key, &receiver, context)? {
+            return Ok(length);
+        }
         with_object(
             object,
             context,

@@ -13,6 +13,8 @@ use layout_api::{LayoutElement, LayoutNode};
 use rustc_hash::FxHashSet;
 use script::layout_dom::ServoLayoutNode;
 use style::animation::{AnimationSetKey, AnimationState, DocumentAnimationSet};
+use style::computed_value_flags::ComputedValueFlags;
+use style::data::ElementStyles;
 use style::dom::{OpaqueNode, TElement};
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::selector_parser::{PseudoElement, RestyleDamage};
@@ -25,11 +27,10 @@ use crate::style_ext::ComputedValuesExt;
 pub(crate) const MAX_PASSES: usize = 16;
 
 /// Look at the query containers after a layout, the outer ones first. Each one whose size is
-/// not the one that its descendants were styled with gets the new size, and its subtree is
-/// marked to be styled again. What got its first style in this reflow (`reflow_number`) loses
-/// it, so that the second style counts as the first: no transition starts from a style that
-/// was never shown. A container is changed at most once for each reflow (it is
-/// then in `updated`), so the passes of style and layout come to an end.
+/// not the one that its descendants were styled with gets the new size, and what that size
+/// concerns under it is marked to be styled again (see `mark_dependents`). A container is
+/// changed at most once for each reflow (it is then in `updated`), so the passes of style
+/// and layout come to an end.
 ///
 /// Returns whether anything must be styled again.
 pub(crate) fn update_container_sizes(
@@ -77,17 +78,13 @@ pub(crate) fn update_container_sizes(
     );
     if *style_data.container_size.borrow() != size && updated.insert(node.opaque()) {
         *style_data.container_size.borrow_mut() = size;
-        style_data
-            .element_data
-            .borrow_mut()
-            .hint
-            .insert(RestyleHint::restyle_subtree());
-        mark_ancestors_dirty(node);
-        for child in node.flat_tree_children() {
-            forget_first_styles(child, reflow_number, animations);
+        // The container itself too: its `::before` and `::after` ask it.
+        if mark_dependents(node, reflow_number, animations, Ancestors::Unmarked) {
+            mark_ancestors_dirty(node);
+            // Inner containers wait until this subtree has its new style and layout.
+            return true;
         }
-        // Inner containers wait until this subtree has its new style and layout.
-        return true;
+        // Nothing under it is styled again, so what is inside can be looked at now.
     }
     if display_none {
         return false;
@@ -100,29 +97,108 @@ pub(crate) fn update_container_sizes(
     changed
 }
 
-/// Drop the styles of the elements under `node` that had none before this reflow, and the
-/// animations that those styles started.
-fn forget_first_styles(
+/// Whether an element above, up to the container of the new size, is marked to be styled again.
+#[derive(Clone, Copy, PartialEq)]
+enum Ancestors {
+    Unmarked,
+    Marked,
+}
+
+/// Mark what a new size of a query container can change in `node` and under it: the elements
+/// that a size query was asked about and those with container units. What inherits from them
+/// follows in the style traversal. Of these and of what is under them, an element that got its
+/// first style in this reflow (`reflow_number`) loses it, so that the second style counts as
+/// the first: no transition starts from a style that was never shown. An element first styled
+/// in this reflow loses its style too if it has animations (their keyframes may have container
+/// units, and are only computed for a new animation), or if it can have a box whose style
+/// leaves no flag (see `can_have_lazy_box`).
+///
+/// Returns whether anything was marked; the elements above it then have dirty descendants.
+#[expect(unsafe_code)]
+fn mark_dependents(
     node: ServoLayoutNode<'_>,
     reflow_number: u32,
     animations: &DocumentAnimationSet,
-) {
+    ancestors: Ancestors,
+) -> bool {
     let Some(element) = node.as_element() else {
-        return;
+        return false;
     };
     let Some(style_data) = element.style_data() else {
-        return;
+        return false;
     };
-    if style_data.first_styled_reflow.load(Ordering::Relaxed) == reflow_number {
+
+    let size_dependent = ComputedValueFlags::DEPENDS_ON_CONTAINER_SIZE_QUERY |
+        ComputedValueFlags::USES_CONTAINER_UNITS;
+    let first_styled = style_data.first_styled_reflow.load(Ordering::Relaxed) == reflow_number;
+    let depends = {
+        let data = style_data.element_data.borrow();
+        data.styles.get_primary().is_some_and(|primary| {
+            std::iter::once(primary)
+                .chain(data.styles.pseudos.as_array().iter().flatten())
+                .any(|style| style.flags.intersects(size_dependent))
+        })
+    } || (first_styled &&
+        (has_animations(node.opaque(), animations) ||
+            can_have_lazy_box(&style_data.element_data.borrow().styles)));
+
+    let first_style = first_styled && (depends || ancestors == Ancestors::Marked);
+    if first_style {
         let mut data = style_data.element_data.borrow_mut();
         data.styles = Default::default();
         data.damage = RestyleDamage::reconstruct();
         data.hint.insert(RestyleHint::restyle_subtree());
         forget_first_animations(node.opaque(), animations);
+    } else if depends {
+        style_data
+            .element_data
+            .borrow_mut()
+            .hint
+            .insert(RestyleHint::RESTYLE_SELF);
     }
+
+    let marked = depends || first_style;
+    let ancestors = if marked { Ancestors::Marked } else { ancestors };
+    let mut marked_below = false;
     for child in node.flat_tree_children() {
-        forget_first_styles(child, reflow_number, animations);
+        marked_below |= mark_dependents(child, reflow_number, animations, ancestors);
     }
+    if marked_below {
+        // Safety: this runs on the layout thread between two style traversals.
+        unsafe { element.dangerous_style_element().set_dirty_descendants() };
+    }
+    marked || marked_below
+}
+
+/// Whether the element can have a box for a `::marker` or a `::backdrop`. Their styles are
+/// computed when the box is built and leave no flag on the element, so a size query that they
+/// ask is not seen: a list item (also as `::before` or `::after`), or an element in the top
+/// layer.
+fn can_have_lazy_box(styles: &ElementStyles) -> bool {
+    styles.get_primary().is_some_and(|primary| {
+        primary.in_top_layer() ||
+            std::iter::once(primary)
+                .chain(styles.pseudos.as_array().iter().flatten())
+                .any(|style| style.get_box().display.is_list_item())
+    })
+}
+
+/// The keys of the animations of an element and of its `::before` and `::after`.
+fn animation_keys(node: OpaqueNode) -> [AnimationSetKey; 3] {
+    [
+        None,
+        Some(PseudoElement::Before),
+        Some(PseudoElement::After),
+    ]
+    .map(|pseudo_element| AnimationSetKey::new(node, pseudo_element))
+}
+
+fn has_animations(node: OpaqueNode, animations: &DocumentAnimationSet) -> bool {
+    let sets = animations.sets.read();
+    !sets.is_empty() &&
+        animation_keys(node)
+            .iter()
+            .any(|key| sets.contains_key(key))
 }
 
 /// Remove, without canceling them, the animations of an element and of its `::before` and
@@ -131,12 +207,7 @@ fn forget_first_styles(
 /// back), and its event is still to be sent.
 fn forget_first_animations(node: OpaqueNode, animations: &DocumentAnimationSet) {
     let mut sets = animations.sets.write();
-    for pseudo_element in [
-        None,
-        Some(PseudoElement::Before),
-        Some(PseudoElement::After),
-    ] {
-        let key = AnimationSetKey::new(node, pseudo_element);
+    for key in animation_keys(node) {
         let Some(set) = sets.get_mut(&key) else {
             continue;
         };
