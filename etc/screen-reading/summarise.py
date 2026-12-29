@@ -30,23 +30,38 @@ def figures(line: str) -> dict:
     }
 
 
+def lines(path: str) -> list[str]:
+    """The lines of a log. `>` of Windows PowerShell 5.1 writes UTF-16 with a byte order mark."""
+    with open(path, "rb") as log:
+        data = log.read()
+    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    return data.decode(encoding, errors="replace").splitlines()
+
+
 def main() -> None:
+    failed = False
     for path in sys.argv[1:]:
-        with open(path, encoding="utf-8", errors="replace") as log:
-            for line in log:
-                if " SEEN " in line:
-                    f = figures(line)
-                    if not f["seconds"]:
-                        print(f"{f['label']}: no figure, the box was not seen")
-                        continue
-                    missed = line.partition(" missed=")[2].split(" ")[0]
-                    print(
-                        f"{f['label']}: {f['new']:.1f} new a second, {f['pictures']:.1f} pictures "
-                        f"of the screen a second, {f['seconds']:.1f} s, missed {missed}, "
-                        f"steps {f['steps']}"
-                    )
-                elif "pictures of the page" in line:
-                    print("   ", line.strip())
+        seen = False
+        for line in lines(path):
+            if " SEEN " in line:
+                seen = True
+                f = figures(line)
+                if not f["seconds"]:
+                    print(f"{f['label']}: no figure, the box was not seen")
+                    continue
+                missed = line.partition(" missed=")[2].split(" ")[0]
+                print(
+                    f"{f['label']}: {f['new']:.1f} new a second, {f['pictures']:.1f} pictures "
+                    f"of the screen a second, {f['seconds']:.1f} s, missed {missed}, "
+                    f"steps {f['steps']}"
+                )
+            elif "pictures of the page" in line:
+                print("   ", line.strip())
+        if not seen:
+            print(f"{path}: no SEEN line, this is not the output of read-screen.ps1", file=sys.stderr)
+            failed = True
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
