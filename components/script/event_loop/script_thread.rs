@@ -3981,6 +3981,7 @@ impl ScriptThread {
             ScriptToConstellationMessage::LoadFinished {
                 aborted: true,
                 initial_about_blank: false,
+                iframe_told: false,
             },
             ScriptToConstellationMessage::AbortLoadUrl,
         ] {

@@ -3427,15 +3427,48 @@ impl Document {
     }
 
     pub(crate) fn notify_constellation_that_load_finished(&self, aborted: bool) {
+        let initial_about_blank = self.is_initial_about_blank.get();
+        let iframe_told = !aborted && !initial_about_blank && self.queue_iframe_load_steps();
         self.window()
             .send_to_constellation(ScriptToConstellationMessage::LoadFinished {
                 aborted,
-                initial_about_blank: self.is_initial_about_blank.get(),
+                initial_about_blank,
+                iframe_told,
             });
 
         if !aborted {
             self.maybe_fetch_fallback_favicon();
         }
+    }
+
+    /// Step 4 of <https://html.spec.whatwg.org/multipage/#completely-finish-loading> for an
+    /// `<iframe>` whose document this script thread has too. The task is queued here and now:
+    /// the two pages reach each other without the constellation, so what they do after this
+    /// load must not run before the `load` event of the `<iframe>` (issue #2289). `false` if
+    /// there is no such element, or it does not wait for this page.
+    fn queue_iframe_load_steps(&self) -> bool {
+        let Some(window_proxy) = self.browsing_context() else {
+            return false;
+        };
+        let Some(iframe) = window_proxy
+            .frame_element()
+            .and_then(|element| element.downcast::<HTMLIFrameElement>())
+        else {
+            return false;
+        };
+        let pipeline_id = self.window.pipeline_id();
+        if !iframe.waits_for_load_of(pipeline_id) {
+            return false;
+        }
+        let trusted_iframe = Trusted::new(iframe);
+        iframe
+            .owner_global()
+            .task_manager()
+            .dom_manipulation_task_source()
+            .queue(task!(iframe_load_event_steps: move |cx| {
+                trusted_iframe.root().load_finished(cx, pipeline_id, false, false);
+            }));
+        true
     }
 
     pub(crate) fn set_current_parser(&self, script: Option<&ServoParser>, reason: SetParserReason) {
