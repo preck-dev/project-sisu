@@ -555,3 +555,39 @@ fn a_small_change_of_a_very_long_list_costs_little() {
     eprintln!("a list of 100,000: {took:?}");
     assert!(took < Duration::from_millis(5), "{took:?}");
 }
+
+/// Many children in a row come before the rest of a long list, and go again, alone and with as
+/// many others replaced at its end: the comparison finds its place again (issue #2304).
+#[test]
+fn a_block_at_the_front_of_a_very_long_list_costs_little() {
+    let list: Vec<u64> = (1..=100_000).collect();
+    let mut nodes = vec![(0, node(&list, None))];
+    nodes.extend(list.iter().map(|id| (*id, node(&[], None))));
+    let mut gate = whole_document(nodes);
+    let leaves =
+        |ids: &[u64]| -> Vec<(u64, Node)> { ids.iter().map(|id| (*id, node(&[], None))).collect() };
+
+    for block in [20, 1000] {
+        for at_end in [0, block] {
+            let front: Vec<u64> = (200_000..).take(block).collect();
+            let end: Vec<u64> = (300_000..).take(at_end).collect();
+            let (kept, replaced) = list.split_at(list.len() - at_end);
+            let changed = [&front, kept, &end].concat();
+            let change = |list: &[u64], new: Vec<(u64, Node)>| {
+                let mut nodes = vec![(0, node(list, None))];
+                nodes.extend(new);
+                update(DOCUMENT, Some(0), nodes, 0)
+            };
+            let updates = [
+                change(&changed, leaves(&[&front[..], &end].concat())),
+                change(&list, leaves(replaced)),
+            ];
+            let took = quickest(&mut gate, &updates);
+            eprintln!("{block} at the front, {at_end} at the end: {took:?}");
+            // The nodes of a block cost something each. With its place lost, the comparison
+            // takes 200 ms in a build that is not optimised.
+            let bound = Duration::from_millis(if block == 20 { 5 } else { 50 });
+            assert!(took < bound, "{block} and {at_end}: {took:?}");
+        }
+    }
+}
