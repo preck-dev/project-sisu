@@ -11,6 +11,7 @@ use std::fmt::Debug;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock};
+use std::time::Instant;
 
 use accesskit::{ActionRequest, Node};
 use app_units::Au;
@@ -94,7 +95,7 @@ use webrender_api::{BuiltDisplayList, ExternalScrollId};
 
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
-use crate::display_list::moving::AnimatedBoxes;
+use crate::display_list::moving::{AnimatedBoxes, SentList};
 use crate::display_list::{
     DisplayListBuilder, DisplayListHash, HitTest, LastSent, MaskImages, PaintTimingHandler,
     StackingContextTree, TopLayerContents,
@@ -1957,13 +1958,26 @@ impl LayoutThread {
         {
             return false;
         }
-        let Some((list_number, update)) = self.animated.take_update() else {
+        let Some(steps) = self.animated.take_steps(Instant::now()) else {
             return false;
         };
         // `Paint` no longer shows what the last list said.
         self.last_display_list_hash.forget();
+        if let Some(list) = steps.list_again &&
+            let Some(tree) = self.stacking_context_tree.borrow_mut().as_mut()
+        {
+            let info = &mut tree.paint_info;
+            info.epoch = reflow_request.epoch;
+            info.list_number = steps.list_number;
+            // What the list had to report was said when it was first sent.
+            info.paint_timing_report = Default::default();
+            info.lcp_candidate = None;
+            info.container_timing_candidates.clear();
+            self.paint_api
+                .send_display_list(self.webview_id, info, list);
+        }
         self.paint_api
-            .update_properties(self.webview_id, self.id, list_number, update);
+            .update_properties(self.webview_id, self.id, steps.list_number, steps.values);
         true
     }
 
@@ -2069,8 +2083,12 @@ impl LayoutThread {
                 DisplayListHash::new(&stacking_context_tree.paint_info, &payload),
                 &stacking_context_tree.paint_info,
             );
-        self.animated
-            .list_built(send.then_some(stacking_context_tree.paint_info.list_number));
+        self.animated.list_built(send.then(|| SentList {
+            number: stacking_context_tree.paint_info.list_number,
+            payload: &payload,
+            descriptor,
+            binds: stacking_context_tree.moving.binds(),
+        }));
         self.send_image_updates(mask_images.take_new_images());
         if send {
             self.paint_api.send_display_list(
@@ -2168,6 +2186,7 @@ impl LayoutThread {
         self.need_new_stacking_context_tree.set(false);
         self.need_new_display_list.set(false);
         self.last_display_list_hash.forget();
+        self.animated.list_dropped();
 
         // If the last display list was also empty a new one is not necessary.
         if self.last_display_list_was_empty.get() {
