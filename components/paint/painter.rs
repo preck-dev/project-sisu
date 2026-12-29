@@ -1527,6 +1527,7 @@ impl Painter {
         let starting_epoch = Epoch(0);
         let details = webview_renderer.ensure_pipeline_details(pipeline_id.into());
         details.display_list_epoch = Some(starting_epoch);
+        details.forget_list();
         self.embedded_pages.remove(pipeline_id);
 
         self.record

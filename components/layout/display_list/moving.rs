@@ -574,11 +574,13 @@ impl AnimatedBoxes {
     /// keeps the one that it has, which says the same.
     pub(crate) fn list_built(&self, sent: Option<SentList>) {
         self.pending.take();
+        // Also without a list to send. Once values have gone to `Paint`, the next list is
+        // always sent, so what is left here never reached it, and this list takes its place.
+        self.given.take();
         let Some(list) = sent else {
             return;
         };
         self.sent_list.set(Some((list.number, Instant::now())));
-        self.given.take();
         let mut kept = self.kept.borrow_mut();
         if !list.binds {
             *kept = Default::default();
@@ -692,6 +694,19 @@ mod tests {
         let steps = boxes.take_steps(later).expect("A step waits");
         assert_eq!(steps.list_number, 2);
         assert_eq!(steps.list_again.expect("Due").items_data(), [2; 100]);
+        assert_eq!(steps.values.opacities, [(1, 0.2)]);
+    }
+
+    #[test]
+    fn a_list_that_is_not_sent_takes_the_place_of_the_values_that_wait() {
+        let boxes = AnimatedBoxes::default();
+        send(&boxes, 1, true);
+        assert!(boxes.add_values(opacity(0, 0.6)));
+        boxes.list_built(None);
+        assert!(boxes.add_values(opacity(1, 0.2)));
+
+        let later = Instant::now() + LONGEST_WITHOUT_A_LIST;
+        let steps = boxes.take_steps(later).expect("A step waits");
         assert_eq!(steps.values.opacities, [(1, 0.2)]);
     }
 

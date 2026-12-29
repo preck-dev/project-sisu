@@ -7,14 +7,14 @@
 //! A step of an animation that only moves or fades a box changes values of the display list that
 //! there is, and builds no new one (issue #2192).
 //!
-//! The animation clock is the test's, so each step is taken where the test says. Steps that have
-//! to follow each other before a new list is due are taken in one script.
+//! The animation clock is the test's, so each step is taken where the test says. Time makes no
+//! step build a list: every five seconds the last one is sent again (#2326).
 
 use std::rc::Rc;
 use std::time::Duration;
 
 use image::RgbaImage;
-use servo::{JSValue, Preferences, WebView, WebViewBuilder};
+use servo::{JSValue, LoadStatus, Preferences, WebView, WebViewBuilder};
 use url::Url;
 
 use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
@@ -166,6 +166,83 @@ fn test_steps_by_value_give_the_picture_of_a_new_list() {
     page.text("document.body.style.color = 'red'; ''");
     let by_list = page.picture();
     assert!(by_value == by_list, "The two pictures differ");
+}
+
+#[test]
+fn test_a_step_long_after_the_list_sends_it_again_and_builds_none() {
+    let page = Page::new();
+    page.bind();
+    assert_eq!(page.text("step(100)"), "UpdatedProperties");
+    // By the clock of the machine, past the time after which the list goes to `Paint` again.
+    std::thread::sleep(Duration::from_millis(5100));
+    assert_eq!(page.text("step(100)"), "UpdatedProperties");
+    // As above: the last step is left to the rendering update of the page.
+    page.text("ServoTestUtils.advanceClock(1700); ''");
+    let by_value = page.picture();
+    assert_eq!(by_value.get_pixel(350, 78).0, [0, 255, 0, 255]);
+    assert_eq!(by_value.get_pixel(50, 50).0, [255, 255, 255, 255]);
+    let faded = by_value.get_pixel(50, 250).0[0];
+    assert!((80..=95).contains(&faded), "{faded}");
+
+    page.text("document.body.style.color = 'red'; ''");
+    let by_list = page.picture();
+    assert!(by_value == by_list, "The two pictures differ");
+}
+
+/// A frame with a moving box, in a page. Each of the two nests its content in 300 transforms that
+/// move nothing, the page only while its body has the class `deep`. Together they are more than
+/// `Paint` takes, so it leaves the frame out then.
+const NESTED_PAGE: &str = "<!DOCTYPE html><style>\
+    body { margin: 0; background: white; overflow: hidden }\
+    body.deep div { transform: translateX(0px) }\
+    iframe { display: block; border: 0; width: 400px; height: 100px }\
+    </style><body>\
+    <script>\
+    let inner = document.body; \
+    for (let i = 0; i < 300; i++) { inner = inner.appendChild(document.createElement('div')); } \
+    const frame = document.createElement('iframe'); \
+    frame.srcdoc = `<!DOCTYPE html><style>\
+        @keyframes go { from { transform: translateX(0px) } to { transform: translateX(10000px) } }\
+        body { margin: 0; background: white; overflow: hidden }\
+        div { transform: translateX(0px) }\
+        #moving { width: 40px; height: 40px; background: rgb(0, 0, 255); \
+                  animation: go 100s linear forwards }\
+        </style><body><script>\
+        let inner = document.body; \
+        for (let i = 0; i < 300; i++) { inner = inner.appendChild(document.createElement('div')); } \
+        inner.appendChild(document.createElement('div')).id = 'moving'; \
+        </scr` + `ipt>`; \
+    inner.appendChild(frame); \
+    function step(milliseconds) { \
+        const view = frame.contentWindow; \
+        view.ServoTestUtils.advanceClock(milliseconds); \
+        return view.ServoTestUtils.forceLayout().phases.join(' '); \
+    } \
+    </script>";
+
+#[test]
+fn test_a_frame_that_was_left_out_comes_back_with_the_list_that_is_sent_again() {
+    let page = Page::of(NESTED_PAGE);
+    page.test.spin_for(
+        || "the page and its frame to load".to_owned(),
+        || page.webview.load_status() != LoadStatus::Complete,
+    );
+    page.text("step(1000); step(100)");
+    assert_eq!(page.text("step(100)"), "UpdatedProperties");
+    let blue = [0, 0, 255, 255];
+    let white = [255, 255, 255, 255];
+    assert_eq!(page.picture().get_pixel(140, 20).0, blue);
+
+    page.text("document.body.className = 'deep'; ServoTestUtils.forceLayout(); ''");
+    assert_eq!(page.picture().get_pixel(140, 20).0, white);
+    // There is room again, but the frame's page has no reason to build a list.
+    page.text("document.body.className = ''; ServoTestUtils.forceLayout(); ''");
+    assert_eq!(page.picture().get_pixel(140, 20).0, white);
+
+    std::thread::sleep(Duration::from_millis(5100));
+    assert_eq!(page.text("step(100)"), "UpdatedProperties");
+    page.text("frame.contentWindow.ServoTestUtils.advanceClock(700); ''");
+    assert_eq!(page.picture().get_pixel(220, 20).0, blue);
 }
 
 #[test]
