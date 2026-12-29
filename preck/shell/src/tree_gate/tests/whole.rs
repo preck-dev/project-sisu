@@ -66,6 +66,11 @@ impl Gate {
         else {
             return Err(format!("the tree {id:?} has no root"));
         };
+        if old.is_some_and(|old| old.root != root && old.nodes.contains_key(&root)) {
+            return Err(format!(
+                "the root of the tree {id:?} moves to {root:?}, which hung from another node"
+            ));
+        }
 
         let mut changed = HashMap::new();
         let mut named = HashSet::new();

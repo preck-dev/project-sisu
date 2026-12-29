@@ -196,6 +196,14 @@ impl Gate {
         let Some(root) = update.tree.as_ref().map(|tree| tree.root).or(old_root) else {
             return Err(format!("the tree {id:?} has no root"));
         };
+        // The root stays, or goes to a node that is new to the tree. A node from further down
+        // would keep its old parent in the library, or be dropped with what that parent lets go
+        // of, and either can end the program (issue #2319).
+        if old_root != Some(root) && held(&root).is_some() {
+            return Err(format!(
+                "the root of the tree {id:?} moves to {root:?}, which hung from another node"
+            ));
+        }
 
         let mut nodes = HashMap::with_capacity(update.nodes.len());
         let mut named = HashMap::new();
@@ -241,7 +249,7 @@ impl Gate {
                     held.shape
                         .children
                         .iter()
-                        .filter(|child| **child != root && !named.contains_key(child)),
+                        .filter(|child| !named.contains_key(child)),
                 );
             }
         }
@@ -259,7 +267,7 @@ impl Gate {
         if !nodes.contains_key(&root) && held(&root).is_none() {
             return Err(format!("{root:?} of the tree {id:?} is not there"));
         }
-        if named.contains_key(&root) || !let_go(&root) {
+        if named.contains_key(&root) {
             return Err(format!("{root:?} of the tree {id:?} has two parents"));
         }
         for child in named.keys() {
@@ -279,11 +287,7 @@ impl Gate {
         // Each node has one parent now, so one that the root does not reach is in a ring, and a
         // ring has a new link. A ring with a node that was there before has one that moved: the
         // way up from it is followed. A ring of new nodes alone is found on its own.
-        let parent_after = |node: &NodeId| {
-            (*node != root)
-                .then(|| named.get(node).copied().or_else(|| parent_before(node)))
-                .flatten()
-        };
+        let parent_after = |node: &NodeId| named.get(node).copied().or_else(|| parent_before(node));
         let is_new = |node: &NodeId| held(node).is_none();
         // The walk that each node was last passed by.
         let mut hung = HashMap::new();
@@ -432,9 +436,6 @@ impl Gate {
             if let Some(held) = tree.nodes.get_mut(&child) {
                 held.parent = Some(parent);
             }
-        }
-        if let Some(held) = tree.nodes.get_mut(&change.root) {
-            held.parent = None;
         }
     }
 
