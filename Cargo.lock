@@ -8446,7 +8446,7 @@ dependencies = [
 
 [[package]]
 name = "preck-shell"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
