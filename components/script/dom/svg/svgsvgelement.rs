@@ -657,9 +657,9 @@ impl SVGSVGElement {
             Some(Ok(current)) if current == url
         ) || self.previous_serialized_data_url.borrow().as_ref() == Some(url);
         let is_part_above = self.html.borrow().as_ref().is_some_and(|html| {
-            html.boxes.iter().any(|html_box| {
-                html_box.picture_above.as_ref() == Some(url) ||
-                    html_box.previous_picture_above.as_ref() == Some(url)
+            html.cuts.iter().any(|cut| {
+                cut.picture_above.as_ref() == Some(url) ||
+                    cut.previous_picture_above.as_ref() == Some(url)
             })
         });
         if is_first_part || is_part_above {
