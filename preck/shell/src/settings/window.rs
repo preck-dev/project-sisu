@@ -85,7 +85,7 @@ pub struct Embedded {
 pub fn embedded(profile: &Profile, context: &Context) -> Embedded {
     Embedded {
         refused: profile.in_force(context, "cookies.third_party") != "allowed",
-        allowed_sites: profile.lists.excepted.join(","),
+        allowed_sites: profile.lists.excepted.join(" "),
     }
 }
 
@@ -492,7 +492,7 @@ mod tests {
             embedded(&profile, &context),
             Embedded {
                 refused: false,
-                allowed_sites: "a.example,b.example".to_owned(),
+                allowed_sites: "a.example b.example".to_owned(),
             }
         );
         let folder = tempfile::tempdir().expect("a folder");

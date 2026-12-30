@@ -25,3 +25,5 @@ Part of [The first process checks what a content process asks for](../process-br
 | `storage_of` does not ask whether only embedded pages show the site | `check_2390_no_storage_…` |
 | A `blob:` URL is made for any site in the address field | `check_2390_a_blob_url_…` |
 | A request for a `blob:` URL names any page | `check_2390_a_blob_url_…` |
+| The record of a content process, a shared worker's manager or a service worker's manager of a private window is not told so (`admit` and `admit_worker` take it as an argument) | `test_every_process_of_a_private_window_has_a_private_record` |
+| The first process lets an embedded document's message to a service worker, service worker job or shared worker connection through | `test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site` |

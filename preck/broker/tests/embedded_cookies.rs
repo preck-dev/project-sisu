@@ -131,7 +131,7 @@ fn check_2390_a_private_process_is_refused_where_an_exception_holds() {
     let mut preferences = prefs::get().clone();
     preferences.network_cookies_third_party_allowed_sites = "excepted.example".into();
     prefs::set(preferences);
-    third_party::note_page(page(41), top);
+    third_party::note_page(page(41), top, false);
 
     let ordinary = ProcessRecord::quiet("test");
     let private = ProcessRecord::quiet("test");
@@ -269,23 +269,23 @@ fn check_2390_a_blob_url_is_of_the_site_that_a_page_of_the_process_is_below() {
 
     let record = ProcessRecord::quiet("test");
     record.hold_url(&own);
-    record.hold_pipeline(page(41), tab, &own);
-    third_party::note_page(page(41), Above::Nothing.with(&top.origin()), false);
+    record.hold_pipeline(page(51), tab, &own);
+    third_party::note_page(page(51), Above::Nothing.with(&top.origin()), false);
 
     assert!(may_make_blob_url(&record, &own, Some(&top)));
     assert!(!may_make_blob_url(&record, &own, Some(&other)));
     assert!(!may_make_blob_url(&record, &own, None));
-    assert!(may_read_blob(&record, Some(page(41)), &own));
+    assert!(may_read_blob(&record, Some(page(51)), &own));
     assert!(!may_read_blob(&record, None, &own));
     // A tab's page of another process, and an embedded one.
-    third_party::note_page(page(42), Above::Nothing, false);
-    third_party::note_page(page(43), Above::Nothing.with(&other.origin()), false);
-    assert!(!may_read_blob(&record, Some(page(42)), &own));
-    assert!(!may_read_blob(&record, Some(page(43)), &own));
+    third_party::note_page(page(52), Above::Nothing, false);
+    third_party::note_page(page(53), Above::Nothing.with(&other.origin()), false);
+    assert!(!may_read_blob(&record, Some(page(52)), &own));
+    assert!(!may_read_blob(&record, Some(page(53)), &own));
 
     // With a page of the site in a tab, its own URLs are the process's too.
-    record.hold_pipeline(page(44), tab, &own);
-    third_party::note_page(page(44), Above::Nothing, false);
+    record.hold_pipeline(page(54), tab, &own);
+    third_party::note_page(page(54), Above::Nothing, false);
     assert!(may_make_blob_url(&record, &own, None));
     assert!(may_read_blob(&record, None, &own));
 }

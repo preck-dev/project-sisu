@@ -46,7 +46,7 @@ A private session always refuses, whatever the two preferences say (`net_traits:
 ## Exceptions
 
 - `network_cookies_third_party_blocked` (on): off, and nothing is refused.
-- `network_cookies_third_party_allowed_sites`: host names, separated by commas, each the registered domain of a site in the address field. In its pages embedded sites have their cookies and storage. The window adds a site from the panel of its site button and lists them in Settings.
+- `network_cookies_third_party_allowed_sites`: host names, separated by spaces, each the registered domain of a site in the address field. In its pages embedded sites have their cookies and storage. The window adds a site from the panel of its site button and lists them in Settings.
 
 ## In the window
 
@@ -57,4 +57,4 @@ A private session always refuses, whatever the two preferences say (`net_traits:
 
 ## Not kept apart
 
-The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections. `blob:` addresses are compared by their origin alone. With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.
+The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections. With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.

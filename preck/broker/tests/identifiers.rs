@@ -2322,6 +2322,7 @@ fn check_25_a_process_is_admitted_to_select_files_for_testing_only_when_the_pref
         let (embedder, _port) = crossbeam_channel::unbounded::<EmbedderMsg>();
         admit(
             "test".to_owned(),
+            false,
             &resource_threads,
             &storage_threads,
             embedder,

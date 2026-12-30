@@ -13,14 +13,14 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use http::header::{self, HeaderValue};
 use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::test_util::{make_body, make_server, replace_host_table};
-use servo::{PrefValue, WebViewBuilder};
+use servo::{JSValue, PrefValue, WebViewBuilder};
 use servo_config::opts;
 
 use crate::common::{ServoTest, evaluate_javascript};
@@ -29,6 +29,8 @@ use crate::{page_limit, spin_for_at_most};
 tests![test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site];
 
 const TOP: &str = "<!DOCTYPE html><body><script>
+window.heard = [];
+onmessage = (event) => heard.push(event.data);
 const iframe = document.createElement('iframe');
 iframe.src = `http://b.localhost:${location.port}/embedded`;
 document.body.append(iframe);
@@ -36,45 +38,51 @@ document.body.append(iframe);
 
 const EMBEDDED: &str = "<!DOCTYPE html><body><script>
 const say = (what) => fetch(`/seen?${what}`);
-// Holds this script, and with it all that its process is told, until the server answers.
-const waitForTheTest = () => {
+// What is said after the exception is taken back goes to the page above, with no request.
+const tell = (what) => parent.postMessage(what, '*');
+const released = () => {
   const request = new XMLHttpRequest();
   request.open('GET', '/released', false);
   request.send();
+  return request.responseText === 'yes';
 };
-const shared = (name) => {
+const shared = (name, report) => {
   const worker = new SharedWorker('/shared.js', name);
-  worker.onerror = () => say(`shared-${name}-error`);
-  worker.port.onmessage = () => say(`shared-${name}-connected`);
+  worker.onerror = () => report(`shared-${name}-error`);
+  worker.port.onmessage = () => report(`shared-${name}-connected`);
 };
 (async () => {
   const registration = await navigator.serviceWorker.register('/service.js');
   const service = registration.installing || registration.waiting || registration.active;
   service.postMessage('before');
-  shared('before');
+  shared('before', say);
   onmessage = () => {
     say('busy');
-    waitForTheTest();
+    while (!released()) {}
     service.postMessage('after');
     registration.unregister();
     navigator.serviceWorker.register('/service.js', {scope: '/other/'});
-    shared('after');
-    say('sent');
+    shared('after', tell);
+    tell('sent');
   };
   say('ready');
 })().catch((error) => say(`failed-${error.name}`));
 </script>";
 
+// What it finds is read from the page, with no request.
 const OWN: &str = "<!DOCTYPE html><body><script>
-const say = (what) => fetch(`/seen?${what}`);
+window.found = 'asked';
 const scope = async (path) => {
   const found = await navigator.serviceWorker.getRegistration(path);
   return found ? new URL(found.scope).pathname : 'none';
 };
 const ask = async () => {
-  const found = await navigator.serviceWorker.getRegistration('/');
-  if (found) (found.installing || found.waiting || found.active).postMessage('own');
-  say(`scopes-${await scope('/')}-${await scope('/other/page')}`);
+  const root = await navigator.serviceWorker.getRegistration('/');
+  window.found = 'got';
+  if (root) (root.installing || root.waiting || root.active).postMessage('own');
+  const first = await scope('/');
+  window.found = `got-${first}`;
+  window.found = `scopes-${first}-${await scope('/other/page')}`;
 };
 </script>";
 
@@ -113,13 +121,15 @@ fn test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site()
                 "/top" => TOP,
                 "/embedded" => EMBEDDED,
                 "/own" => OWN,
-                // Held until the exception is taken back.
+                // Slowly, so that the frame asks a few times only: thousands of requests in one
+                // go leave its later ones waiting.
                 "/released" => {
-                    let until = Instant::now() + Duration::from_secs(10);
-                    while !released.load(Ordering::SeqCst) && Instant::now() < until {
-                        std::thread::sleep(Duration::from_millis(10));
+                    std::thread::sleep(Duration::from_millis(200));
+                    if released.load(Ordering::SeqCst) {
+                        "yes"
+                    } else {
+                        ""
                     }
-                    ""
                 },
                 "/service.js" => {
                     content_type = "text/javascript";
@@ -163,7 +173,7 @@ fn test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site()
 
     evaluate_javascript(
         &servo_test,
-        top,
+        top.clone(),
         "document.querySelector('iframe').contentWindow.postMessage('go', '*')",
     )
     .unwrap();
@@ -173,16 +183,26 @@ fn test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site()
         PrefValue::Str(String::new()),
     );
     release.store(true, Ordering::SeqCst);
-    wait("sent");
-    assert_eq!(wait("shared-after-"), "shared-after-error");
+    let heard = || match evaluate_javascript(&servo_test, top.clone(), "heard.sort().join()") {
+        Ok(JSValue::String(heard)) => heard,
+        other => panic!("{other:?}"),
+    };
+    let limit = page_limit(Duration::from_secs(10));
+    spin_for_at_most(&servo_test, limit, || !heard().contains("shared-after-"));
+    assert_eq!(heard(), "sent,shared-after-error");
     // Time for the jobs and the message to have done what they must not do.
     spin_for_at_most(&servo_test, Duration::from_secs(2), || true);
 
     // The site in a tab of its own: its registration is there, no other one was made, and what
     // it says to the worker arrives.
     let own = open("b.localhost", "/own");
-    evaluate_javascript(&servo_test, own, "ask(); 0").unwrap();
-    assert_eq!(wait("scopes-"), "scopes-/-/");
+    evaluate_javascript(&servo_test, own.clone(), "ask(); 0").unwrap();
+    let found = || match evaluate_javascript(&servo_test, own.clone(), "window.found") {
+        Ok(JSValue::String(found)) => found,
+        other => panic!("{other:?}"),
+    };
+    spin_for_at_most(&servo_test, limit, || !found().starts_with("scopes-"));
+    assert_eq!(found(), "scopes-/-/");
     wait("worker-got-own");
     assert!(
         !said

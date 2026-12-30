@@ -1389,7 +1389,7 @@ async fn scheme_fetch(
     // A blank frame's page is noted on another channel than its requests come on, and which
     // blob URLs it has goes by that note.
     if scheme == "blob" {
-        wait_for_the_note(request.pipeline_id).await;
+        wait_for_the_note(request.pipeline_id, context.state.is_private).await;
     }
     match scheme {
         "about" if url_and_blob_lock.path() == "blank" => {

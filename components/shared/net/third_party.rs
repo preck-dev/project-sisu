@@ -284,7 +284,7 @@ pub fn above(page: PipelineId) -> Option<Above> {
 /// This is the one place that says so. Who asks knows which session it is: a script thread
 /// (`ScriptThread::is_private`), the constellation (`EventLoop::is_private`), the network
 /// (`HttpState::is_private`) or the record of a content process. Storage and worker threads go
-/// by the page ([`note_private_page`]).
+/// by the page ([`note_page`]).
 pub fn refuses(private: bool) -> bool {
     private || pref!(network_cookies_third_party_blocked)
 }
@@ -344,8 +344,8 @@ fn excepted(top: &Site, allowed_sites: &str) -> bool {
     };
     let host = host.to_string();
     allowed_sites
-        .split(',')
-        .any(|allowed| allowed.trim().eq_ignore_ascii_case(&host))
+        .split(' ')
+        .any(|allowed| allowed.eq_ignore_ascii_case(&host))
 }
 
 /// Whether cookies go with what is asked of `url`, and are taken from its answer.
@@ -487,9 +487,16 @@ mod tests {
     #[test]
     fn an_exception_names_the_site_in_the_address_field() {
         let top = Site::from_origin(&url("https://shop.a.com/").origin());
-        assert!(excepted(&top, "c.com, A.com"));
-        assert!(!excepted(&top, "b.com,shop.a.com.evil"));
+        assert!(excepted(&top, "c.com A.com"));
+        assert!(!excepted(&top, "b.com shop.a.com.evil"));
         assert!(!excepted(&top, ""));
+        // A host may hold a comma: its name is not taken apart.
+        let top = Site::from_origin(&url("https://shop,bank/").origin());
+        assert!(excepted(&top, "c.com shop,bank"));
+        assert!(!excepted(
+            &Site::from_origin(&url("https://bank/").origin()),
+            "shop,bank"
+        ));
     }
 
     #[test]

@@ -71,6 +71,7 @@ static KEPT: AtomicBool = AtomicBool::new(false);
 static TRAIL: Mutex<Vec<Told>> = Mutex::new(Vec::new());
 static REFUSALS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static LOADS: Mutex<Vec<Sent>> = Mutex::new(Vec::new());
+static ADMITTED: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
 
 /// Keep the trail from now on.
 pub fn keep() {
@@ -93,6 +94,24 @@ pub(crate) fn note_load(sent: Sent) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push(sent);
+}
+
+pub(crate) fn note_admitted(label: &str, private: bool) {
+    if is_kept() {
+        ADMITTED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((label.to_owned(), private));
+    }
+}
+
+/// The label of each process that was admitted since [`keep`], and whether its record was told
+/// that it is that of private pages.
+pub fn admitted() -> Vec<(String, bool)> {
+    ADMITTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
 }
 
 /// The loads sent to processes since [`keep`], the oldest first.

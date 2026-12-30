@@ -195,7 +195,7 @@ fn test_blob_urls_are_apart_by_the_site_in_the_address_field(multiprocess: bool)
 }
 
 fn test_blob_urls_of_excepted_sites_are_their_sites_own(multiprocess: bool) {
-    let mut sites = Sites::start(multiprocess, "a.localhost,c.localhost", false);
+    let mut sites = Sites::start(multiprocess, "a.localhost c.localhost", false);
     let (url, slice) = make_in(&mut sites, "a.localhost");
     assert_eq!(sites.read("c.localhost", "other", &url), "made");
     assert_eq!(sites.read("c.localhost", "otherslice", &slice), "ade");
@@ -203,7 +203,7 @@ fn test_blob_urls_of_excepted_sites_are_their_sites_own(multiprocess: bool) {
 }
 
 fn test_private_blob_urls_are_apart_despite_exceptions_in_several_processes() {
-    let mut sites = Sites::start(true, "a.localhost,c.localhost", true);
+    let mut sites = Sites::start(true, "a.localhost c.localhost", true);
     let (url, _) = make_in(&mut sites, "a.localhost");
     assert_eq!(sites.read("a.localhost", "same", &url), "made");
     assert_eq!(sites.read("c.localhost", "other", &url), "refused");

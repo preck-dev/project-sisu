@@ -440,6 +440,7 @@ fn asking(times: usize) -> Watched {
     let admitted = admit_worker(
         "a test content process".to_owned(),
         &origin,
+        false,
         &ResourceThreads::new(core),
     );
     let watched = watched_with(How::Asks(times, admitted.resource_threads), admitted.record);
@@ -866,6 +867,7 @@ fn a_worker_managers_refusal_is_counted_and_its_names_are_let_go() {
     let record = admit_worker(
         "a test worker manager".to_owned(),
         &origin,
+        false,
         &ResourceThreads::new(core),
     )
     .record;

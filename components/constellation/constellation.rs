@@ -3459,11 +3459,9 @@ where
                     let admitted = preck_broker::admit_worker(
                         preck_broker::worker_manager_label("SharedWorkerManager", origin),
                         origin,
+                        is_private,
                         resource_threads,
                     );
-                    if is_private {
-                        admitted.record.set_private_session();
-                    }
                     let storage =
                         preck_broker::admit_storage_threads(&admitted.record, storage_threads);
                     let script_to_constellation =
@@ -3612,18 +3610,20 @@ where
     fn service_worker_resource_threads(
         resource_threads: &ResourceThreads,
         origin: &ImmutableOrigin,
+        is_private: bool,
     ) -> (ResourceThreads, Option<SharedWorkerRecord>) {
         #[cfg(feature = "multiprocess")]
         if opts::get().multiprocess {
             let admitted = preck_broker::admit_worker(
                 preck_broker::worker_manager_label("ServiceWorkerManager", origin),
                 origin,
+                is_private,
                 resource_threads,
             );
             return (admitted.resource_threads, Some(admitted.record));
         }
         #[cfg(not(feature = "multiprocess"))]
-        let _ = origin;
+        let _ = (origin, is_private);
         (resource_threads.clone(), None)
     }
 
@@ -4548,11 +4548,8 @@ where
                         &self.public_resource_threads
                     },
                     &origin,
+                    is_private,
                 );
-                #[cfg(feature = "multiprocess")]
-                if let Some(record) = manager_record.as_ref().filter(|_| is_private) {
-                    record.set_private_session();
-                }
 
                 let constellation_sender = if is_private {
                     self.private_sw_manager_sender.clone()
