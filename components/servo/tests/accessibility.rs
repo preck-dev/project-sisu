@@ -1089,15 +1089,18 @@ fn test_accessibility_html_in_inline_svg_is_shown() {
         find_first_matching_node(root, |node| node.data().html_tag() == Some(tag))
             .unwrap_or_else(|| panic!("Should have a <{tag}>"))
     };
-    for tag in ["g", "switch", "foreignObject", "h1"] {
+    // The tree has the names of the elements in lower case.
+    for tag in ["g", "switch", "foreignobject", "h1"] {
         assert!(!find(tag).is_hidden(), "<{tag}> should not be hidden");
     }
     for tag in ["rect", "text"] {
         assert!(find(tag).is_hidden(), "<{tag}> should be hidden");
     }
     assert_eq!(find("h1").label(), Some("in".to_owned()));
-    let bounds = find("h1").raw_bounds().expect("<h1> should have bounds");
-    assert_eq!((bounds.x0, bounds.y0, bounds.width()), (20.0, 10.0, 200.0));
+    for tag in ["foreignobject", "h1"] {
+        let bounds = find(tag).raw_bounds().expect("should have bounds");
+        assert_eq!((bounds.x0, bounds.y0, bounds.width()), (20.0, 10.0, 200.0));
+    }
 }
 
 #[test]

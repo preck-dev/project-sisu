@@ -18,7 +18,7 @@ use layout_api::{
     LayoutElement, LayoutElementType, LayoutNode, LayoutNodeType, OffsetParentResponse,
     ScrollContainerQueryFlags, ScrollContainerResponse, svg_element_hides_its_content,
 };
-use paint_api::display_list::ScrollTree;
+use paint_api::display_list::{ScrollTree, SpatialTreeNodeInfo};
 use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
 use servo_arc::Arc as ServoArc;
 use servo_base::text::Utf32CodeUnits;
@@ -1235,6 +1235,57 @@ pub(crate) fn holds_laid_out_html(node: ServoLayoutNode<'_>) -> bool {
         "g" | "a" | "switch" => node.dom_children().any(holds_laid_out_html),
         _ => false,
     }
+}
+
+/// Put `rect`, a box of `node` without transforms, where the `<svg>` around it shows it, if `node`
+/// is in the HTML of an inline SVG. That takes the reference frames from the box up to its outermost
+/// `<foreignObject>`: the placement in the `<svg>` and the transforms inside of it. Scrolling is
+/// not in the result.
+#[expect(unsafe_code)]
+pub(crate) fn place_svg_html_rect(
+    scroll_tree: &ScrollTree,
+    node: ServoLayoutNode<'_>,
+    rect: Rect<Au, CSSPixel>,
+) -> Rect<Au, CSSPixel> {
+    let spatial_node = |node: ServoLayoutNode<'_>| {
+        node.with_fragments(|fragments| fragments.first()?.spatial_tree_node())
+    };
+
+    let mut outermost = None;
+    let mut ancestor = Some(node);
+    while let Some(current) = ancestor {
+        if current.as_element().is_some_and(|element| {
+            &**element.local_name() == "foreignObject" && is_svg_element(&element)
+        }) {
+            outermost = spatial_node(current).or(outermost);
+        }
+        // SAFETY: Nothing is styled or laid out at this time.
+        ancestor = unsafe { current.dangerous_dom_parent() };
+    }
+    let Some(outermost) = outermost else {
+        return rect;
+    };
+
+    let mut transform = FastLayoutTransform::Offset(Default::default());
+    let mut next = spatial_node(node);
+    while let Some(id) = next {
+        let scroll_tree_node = scroll_tree.get_node(id);
+        if let SpatialTreeNodeInfo::ReferenceFrame(frame) = &scroll_tree_node.info {
+            let offset = frame.frame_origin_for_query.to_vector();
+            transform = transform.then(
+                &frame
+                    .transform
+                    .pre_translate(-offset)
+                    .then_translate(offset),
+            );
+        }
+        if id == outermost {
+            break;
+        }
+        next = scroll_tree_node.parent;
+    }
+    transform_au_rectangle(rect, transform)
+        .unwrap_or_else(|| Rect::new(rect.origin, Size2D::zero()))
 }
 
 /// Run the rendered text collection steps for each child of `node`.

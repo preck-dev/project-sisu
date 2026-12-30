@@ -31,7 +31,8 @@ use crate::ArcRefCell;
 use crate::accessibility::AccessibilityContext;
 use crate::cell::WeakRefCell;
 use crate::query::{
-    BoxAreaInclusion, holds_laid_out_html, is_svg_element, process_box_area_request,
+    BoxAreaInclusion, holds_laid_out_html, is_svg_element, place_svg_html_rect,
+    process_box_area_request,
 };
 
 /// Convert a rectangle as layout reports it into the one [`accesskit`] wants.
@@ -567,7 +568,8 @@ impl AccessibilityNode {
         // carries the transform that composes them into AccessKit's coordinate space (see the
         // "Coordinates" section of
         // <https://docs.rs/accesskit/latest/accesskit/struct.Node.html>).
-        // TODO(#47166): This doesn't take any CSS transforms into account.
+        // TODO(#47166): This doesn't take any CSS transforms into account, except in the HTML of
+        // an inline SVG, where the place of a box in the `<svg>` is a transform.
         //
         // TODO(#47163): A `display: contents` element has no box of its own, so
         // `process_box_area_request` returns `None` and its bounds are cleared. Other engines
@@ -580,6 +582,13 @@ impl AccessibilityNode {
             BoxAreaType::Border,
             BoxAreaInclusion::Inlines,
         )
+        .map(|rect| {
+            place_svg_html_rect(
+                &stacking_context_tree.paint_info.scroll_tree,
+                *dom_node,
+                rect,
+            )
+        })
         .map(au_rect_to_accesskit_rect);
 
         self.update_bounds(bounds, update);
