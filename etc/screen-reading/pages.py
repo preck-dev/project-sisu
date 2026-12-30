@@ -7,7 +7,8 @@
 """Writes the pages that read-screen.ps1 reads, into the folder given.
 
 moving, fading: 40 boxes on a page of 4,000 rows. left: the same, moved by `left`.
-tiny: one moving box and nothing else.
+tiny: one moving box and nothing else. static: the rows only, to be scrolled (-Scroll). onebox: one
+box that changes its colour in every frame, nothing else moves.
 """
 
 import pathlib
@@ -30,26 +31,39 @@ PAGE = """<!doctype html>
   for (let i = 0; i < ROWS; i++) {
     const row = document.createElement("div");
     row.className = "row";
-    if (i % 4 === 0 && i < 160) {
+    if (BOXES) {
       row.appendChild(document.createElement("div")).className = "box";
     } else {
       row.textContent = "Row " + i + " of a page with a few boxes";
     }
     document.body.appendChild(row);
   }
+  SCRIPT
 </script>
 """
 
+MANY = "i % 4 === 0 && i < 160"
+CHANGE = """let n = 0;
+  const box = document.querySelector(".box");
+  (function step() {
+    box.style.background = ++n % 2 ? "blue" : "green";
+    requestAnimationFrame(step);
+  })();"""
+
+# name: the animation, the colour of the boxes, the rows, which rows have a box, the script.
 PAGES = {
-    "moving": ("move", "blue", 4000),
-    "fading": ("fade", "black", 4000),
-    "left": ("left", "blue", 4000),
-    "tiny": ("move", "blue", 1),
+    "moving": ("move", "blue", 4000, MANY, ""),
+    "fading": ("fade", "black", 4000, MANY, ""),
+    "left": ("left", "blue", 4000, MANY, ""),
+    "tiny": ("move", "blue", 1, MANY, ""),
+    "static": ("none", "blue", 4000, "false", ""),
+    "onebox": ("none", "blue", 4000, "i === 0", CHANGE),
 }
 
 
-def page(kind: str, colour: str, rows: int) -> str:
-    return PAGE.replace("KIND", kind).replace("COLOUR", colour).replace("ROWS", str(rows))
+def page(kind: str, colour: str, rows: int, boxes: str, script: str) -> str:
+    text = PAGE.replace("KIND", kind).replace("COLOUR", colour).replace("ROWS", str(rows))
+    return text.replace("BOXES", boxes).replace("SCRIPT", script)
 
 
 if __name__ == "__main__":
