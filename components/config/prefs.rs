@@ -436,8 +436,10 @@ pub struct Preferences {
     pub layout_css_webkit_text_fill_color_enabled: bool,
     // feature: CSS writing modes | #2560 | Web/CSS/Guides/Writing_modes
     pub layout_css_writing_mode_enabled: bool,
-    /// "always": the display list holds only what is near the visible area of the page
-    /// (issue #2357). Anything else: the whole page.
+    /// When the display list holds only what is near the visible area of the page
+    /// (issue #2357). Empty, the default, or "burst": while lists follow each other quickly,
+    /// with the whole page once it is at rest. "always": in every list, for tests. Anything
+    /// else, such as "off": never.
     pub layout_display_list_interest_area: String,
     /// Whether pages are told that the person wants less motion: `prefers-reduced-motion` then
     /// answers `reduce`. A change reaches the pages that are open.

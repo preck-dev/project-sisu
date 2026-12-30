@@ -14,8 +14,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use dpi::PhysicalSize;
-use servo::{JSValue, Preferences, WebView, WebViewBuilder};
+use servo::{JSValue, Preferences, Scroll, WebView, WebViewBuilder};
 use url::Url;
+use webrender_api::units::{DevicePoint, DeviceVector2D};
 
 use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
 
@@ -78,8 +79,8 @@ fn test_boxes_far_from_the_visible_area_are_left_out_only_when_asked_for() {
 }
 
 #[test]
-fn test_every_box_is_listed_without_the_preference() {
-    let (test, webview) = open(PAGE, "");
+fn test_every_box_is_listed_when_the_preference_says_off() {
+    let (test, webview) = open(PAGE, "off");
     assert_eq!(left_out(&test, &webview, "0"), 0.0);
 }
 
@@ -177,4 +178,84 @@ fn test_the_list_is_cut_around_where_the_page_is_scrolled_to() {
     let (test, webview) = open(PAGE, "always");
     // `#top` begins above the area and reaches into it; `#far` and the last box are in view.
     assert_eq!(left_out(&test, &webview, "scrollTo(0, 20000)"), 0.0);
+}
+
+/// `#a` starts at the top, `#far` begins 20,000 pixels below it, and the box that ends the page
+/// as far below that. From the top, `#far` and what follows it are left out; from `#far`, only
+/// `#a` and the last box are.
+const PLACES: &str = "<!DOCTYPE html><style>\
+    body { margin: 0 } \
+    div { height: 20px } \
+    .gap { height: 20000px } \
+    </style><div id=a></div><div class=gap></div><div id=far></div><div class=gap></div><div></div>\
+    <script>\
+    function change() { \
+        document.body.style.color = document.body.style.color == 'red' ? 'blue' : 'red'; \
+        ServoTestUtils.forceLayout(); \
+        return ServoTestUtils.leftOutOfLastList(); \
+    } \
+    </script>";
+
+/// Two lists in quick succession leave a cut one behind.
+const BURST: &str = "change(); change()";
+
+/// Waits, without a change to the page, until the last list leaves out `count` boxes.
+fn wait_for_left_out(test: &ServoTest, webview: &WebView, count: f64) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while number(test, webview, "ServoTestUtils.leftOutOfLastList()") != count {
+        assert!(Instant::now() < deadline, "The list never left out {count}");
+    }
+}
+
+#[test]
+fn test_a_list_is_cut_only_while_lists_follow_each_other_quickly() {
+    let (test, webview) = open(PLACES, "burst");
+    assert_eq!(number(&test, &webview, BURST), 3.0);
+    let pause = "const until = performance.now() + 300; while (performance.now() < until) {}";
+    let script = format!("{BURST}; {pause}; change()");
+    assert_eq!(number(&test, &webview, &script), 0.0);
+}
+
+#[test]
+fn test_the_whole_page_is_listed_again_once_it_is_at_rest() {
+    // With the preference as it is by default.
+    let (test, webview) = open(PLACES, "");
+    assert_eq!(number(&test, &webview, BURST), 3.0);
+    wait_for_left_out(&test, &webview, 0.0);
+}
+
+/// The list of the new place is there when `scrollTo` returns, before `Paint` hears of the
+/// scroll.
+#[test]
+fn test_a_script_that_jumps_gets_a_list_of_the_new_place() {
+    let (test, webview) = open(PLACES, "burst");
+    let jump = "scrollTo(0, 20020); ServoTestUtils.leftOutOfLastList()";
+    // With nothing else to do for layout.
+    let script = format!("{BURST}; {jump}");
+    assert_eq!(number(&test, &webview, &script), 2.0);
+    // With a change that the same reflow takes in.
+    let script = format!("scrollTo(0, 0); {BURST}; document.body.style.color = 'green'; {jump}");
+    assert_eq!(number(&test, &webview, &script), 2.0);
+}
+
+#[test]
+fn test_a_page_that_a_script_sends_gliding_gets_a_whole_list_first() {
+    let (test, webview) = open(PLACES, "burst");
+    let script = format!(
+        "{BURST}; scrollTo({{ top: 20020, behavior: 'smooth' }}); \
+         ServoTestUtils.leftOutOfLastList()"
+    );
+    assert_eq!(number(&test, &webview, &script), 0.0);
+}
+
+/// With "always", so that the list is cut without a burst.
+#[test]
+fn test_a_scroll_that_leaves_the_listed_area_brings_a_new_list() {
+    let (test, webview) = open(PLACES, "always");
+    assert_eq!(number(&test, &webview, "change()"), 3.0);
+    webview.notify_scroll_event(
+        Scroll::Delta(DeviceVector2D::new(0., 20020.).into()),
+        DevicePoint::new(100., 100.).into(),
+    );
+    wait_for_left_out(&test, &webview, 2.0);
 }

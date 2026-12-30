@@ -487,6 +487,10 @@ pub trait Layout {
     /// tests.
     fn left_out_of_last_list(&self) -> u32;
 
+    /// How long until the whole page is to be listed again, if the last display list held only
+    /// what is near the visible area. [`Self::set_needs_new_display_list`] asks for it then.
+    fn whole_list_due_in(&self) -> Option<Duration>;
+
     /// Marks that the next display list has to be sent to `Paint` even if it is the same as the
     /// last one, because what it names is drawn differently now, or `Paint` may not have the
     /// last one.
@@ -975,6 +979,8 @@ pub struct ReflowRequest {
     pub viewport_details: ViewportDetails,
     /// The goal of this reflow.
     pub reflow_goal: ReflowGoal,
+    /// Whether the viewport is on its way somewhere, gliding where the page is drawn.
+    pub viewport_gliding: bool,
     /// The current window origin
     pub origin: ImmutableOrigin,
     /// The current animation timeline value.
