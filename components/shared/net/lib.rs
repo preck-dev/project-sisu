@@ -74,6 +74,7 @@ pub mod quality;
 pub mod request;
 pub(crate) mod resource_fetch_timing;
 pub mod response;
+pub mod third_party;
 #[doc(hidden)]
 pub mod turns;
 pub use resource_fetch_timing::{

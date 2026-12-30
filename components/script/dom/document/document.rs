@@ -53,7 +53,7 @@ use net_traits::request::{
     InsecureRequestsPolicy, PreloadId, PreloadKey, PreloadedResources, RequestBuilder,
     UpgradeInsecureNavigations,
 };
-use net_traits::{ReferrerPolicy, ResourceFetchTiming};
+use net_traits::{ReferrerPolicy, ResourceFetchTiming, third_party};
 use paint_api::display_list::PaintTimingInfo;
 use percent_encoding::percent_decode;
 use profile_traits::mem::{Report, ReportKind};
@@ -3654,6 +3654,16 @@ impl Document {
                     self.tti_window.borrow().get_start(),
                 ));
         }
+    }
+
+    /// Whether this document gets and sets the cookies of `url`: not if it is embedded in
+    /// another site (`net_traits::third_party`). The first process checks it too.
+    pub(crate) fn may_use_cookies(&self, url: &ServoUrl) -> bool {
+        third_party::cookies_allowed(
+            Some(self.window.as_global_scope().pipeline_id()),
+            Some(self.origin().immutable()),
+            url,
+        )
     }
 
     /// <https://html.spec.whatwg.org/multipage/#cookie-averse-document-object>
@@ -7757,6 +7767,9 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
         }
 
         let url = self.url();
+        if !self.may_use_cookies(&url) {
+            return Ok(DOMString::new());
+        }
         let (tx, rx) =
             profile_generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let _ = self
@@ -7778,7 +7791,7 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
             return Err(Error::Security(Some("Document's origin is opaque".into())));
         }
 
-        if !cookie.is_valid_for_cookie() {
+        if !cookie.is_valid_for_cookie() || !self.may_use_cookies(&self.url()) {
             return Ok(());
         }
 

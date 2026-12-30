@@ -174,6 +174,9 @@ pub const CONTENT_PROCESS_PREFIXES: &[&str] = &[
 /// the session history, the log filter and the embedder's name.
 pub const CONTENT_PROCESS_NAMES: &[&str] = &[
     "devtools_server_enabled",
+    // `document.cookie` and `cookieStore` of an embedded document.
+    "network_cookies_third_party_allowed_sites",
+    "network_cookies_third_party_blocked",
     "shell_background_color_rgba",
     "thread_pool_canvas_workers",
     "thread_pool_fallback_workers",
@@ -490,6 +493,12 @@ pub struct Preferences {
     /// associated with multiple IP addresses, this timeout will be divided equally among
     /// each IP address.
     pub network_connection_timeout: u64,
+    /// A site that is embedded in another one gets and sets no cookies
+    /// (`docs/design/third-party.md`).
+    pub network_cookies_third_party_blocked: bool,
+    /// The sites in whose pages embedded sites have their cookies all the same: host names,
+    /// separated by commas. Each is the registered domain of a site in the address field.
+    pub network_cookies_third_party_allowed_sites: String,
     /// How long, in seconds, the process that writes the body of a request may say nothing of
     /// it before the request ends as a network error. Each chunk starts the time again, so a
     /// body that comes slowly is not ended.
@@ -747,6 +756,8 @@ impl Preferences {
             media_process_enabled: false,
             media_testing_enabled: false,
             network_connection_timeout: 15,
+            network_cookies_third_party_blocked: true,
+            network_cookies_third_party_allowed_sites: String::new(),
             // As Firefox's `network.http.response.timeout`.
             network_request_body_timeout: 300,
             network_enforce_tls_enabled: false,
