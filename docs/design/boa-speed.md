@@ -517,6 +517,46 @@ With `wgpu` there is no gain and no clear loss. The machine has no graphics card
 
 **A trap, which cost the first measurement.** With our first training the 99 sites gained only 1.04 to 1.07 times. The counting build had written a random number of 15 digits as the count of one place, the remainder of two BigInts. That was more than 99.99% of all counts, so the compiler took the rest of Boa for code that hardly runs. The training no longer takes such a remainder, and `build.py` stops when one place holds more than half of all counts. In the sound profiles that was 2 to 3% for Boa on Linux, 11% for Boa on Windows, and 20% for the window, where the processor filled rectangles pixel by pixel. After that our profile and the one from the sites overlap by 61%, before by 0.001%.
 
+#### The whole browser on Boa with the profile (30 December 2026)
+
+`servoshell` of `dev` at `717faf53b0` (Boa `7d0bee8d`), release, built twice on the same Linux machine: as it is, and with `etc/pgo/build.py`. The training holds none of the sites below. This is step 1 of [late-sites-again.md](boa-swap/late-sites-again.md), which calculated 10 to 16 s of 148 s.
+
+**Visits to real sites, until the page can be used.** The 12 slow sites that count there, three visits with each build in turns, on the quiet Google machine. Sum over the sites of the means, seconds, with the standard error from the spread of the visits ([`step4-whole-browser-visits.tsv`](../measurements/boa-speed/step4-whole-browser-visits.tsv); the same rounds held SpiderMonkey as `sm` and, without its compilers, `nojit`):
+
+| | Without the profile | With it | Difference |
+| --- | ---: | ---: | ---: |
+| Until usable | 161.0 ± 2.9 | 142.5 ± 3.2 | **18.6 ± 4.3 less, 1.13 times; less at all 12 sites** |
+| of it the page's thread computing | 100.9 | 88.5 | 12.4 ± 3.5 less, 1.14 times |
+
+For comparison, in the same rounds SpiderMonkey needed 94.2 ± 7.9 s, and 147.5 ± 11.5 s without its compilers (one of those visits never became usable and is left out). Visits of 40 s to positions 14, 26, 36 and 78, two with each build: the page's thread computes 58.3 s without and 51.1 s with the profile ([`step4-whole-browser-window.tsv`](../measurements/boa-speed/step4-whole-browser-window.tsv)). `causes.py` puts almost nothing under "other built-ins" for the build with the profile. Compare the two builds by their totals, not cause by cause.
+
+**Recorded sites, without a network.** Positions 14, 26, 57, 78, 89 and 99, eight replays with each build in turns. Time and memory are from the Google machine, which has no processor counters; instructions are from the same two programs and recordings on a second machine. Medians ([`step4-whole-browser-replays.tsv`](../measurements/boa-speed/step4-whole-browser-replays.tsv)):
+
+| Position | Busiest script thread, s | Its instructions, billions | Peak memory of all processes, MiB |
+| --- | ---: | ---: | ---: |
+| 14 | 26.5 and 22.2, 1.19 times | 220.5 and 173.5, 1.27 times | 1,802 and 1,797 |
+| 26 | 10.3 and 9.3, 1.11 times | 99.1 and 89.5, 1.11 times | 1,105 and 1,110 |
+| 57 | 18.4 and 16.3, 1.13 times | 136.0 and 127.0, 1.07 times | 1,151 and 1,132 |
+| 78 | 7.9 and 7.1, 1.13 times | 38.8 and 34.0, 1.14 times | 2,495 and 2,486 |
+| 89 | 21.3 and 18.1, 1.17 times | 262.9 and 243.5, 1.08 times | 1,300 and 1,335 |
+| 99 | 39.3 and 36.5, 1.08 times | 140.8 and 128.7, 1.09 times | 2,093 and 2,096 |
+| **Sum** | 123.7 and 109.5, **1.13 times** | 898 and 796, **1.13 times** | no difference |
+
+Each cell has the build without the profile first. Over all threads of the browser the instructions are 1.07 times fewer. The processor time of all threads shows no difference in the sum (668 and 664 s), because positions 14 and 99 keep drawing until the replay's limit of 120 s; at the other four it is 1.06 to 1.11 times less.
+
+**The frozen benchmark** (`preck-js-measure`, built both ways, 99 sites, five runs in turns, [`step4-whole-browser.tsv`](../measurements/boa-speed/step4-whole-browser.tsv)): first visit 40,703 ms without and 34,535 ms with the profile, **1.18 times** (1.17 to 1.18 in each run); hot loops 1,251 and 1,007 ms, 1.24 times (1.21 to 1.24). Counted once, it executes 1.14 times fewer instructions on a first visit and 1.16 times fewer in the hot loops ([`step4-whole-browser-counted.tsv`](../measurements/boa-speed/step4-whole-browser-counted.tsv)).
+
+**What it costs**, one build each on the Google machine while other jobs ran, so the seconds are rough:
+
+| `servoshell` on Linux | Without | With the profile |
+| --- | ---: | ---: |
+| Build, seconds | 2,150 | 4,695 (2,823 counting, 1,852 with the counts) |
+| Peak anonymous memory of the build's processes, GiB | 12.0 | 21.2 counting, 11.5 with the counts |
+| Program, MB | 195.3 | 177.7 |
+| Program without symbols, MB | 166.2 | 146.6 |
+
+**What follows.** The release workflow needs no change: it builds with `etc/pgo/build.py` whichever engine `RELEASE_ENGINE` names, and the training that was made for the window on SpiderMonkey also serves Boa. The trial on Windows with Boa is in [releases.md](../checks/releases.md#releases) (186 of 240 minutes). No check of a pull request records a profile, so none gets slower. **Not measured:** the whole browser on Boa on Windows.
+
 ### Step 5, the collector: it starts later and grows further
 
 One topic of the fork, `gc-growth` (issue #750). The other parts of step 5 are not in it.
