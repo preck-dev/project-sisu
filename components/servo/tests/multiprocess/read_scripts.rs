@@ -10,13 +10,13 @@
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderValue};
 use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
-use net::test_util::{Server, make_body, make_server};
+use net::test_util::{Server, make_body, make_server, make_ssl_server};
 use servo::{JSValue, PageKind, WebView, WebViewBuilder};
 use servo_config::opts;
 use url::Url;
@@ -41,7 +41,9 @@ tell(new URLSearchParams(location.search).get('name'));
 
 struct Tab {
     servo_test: ServoTest,
-    _server: Server,
+    _servers: [Server; 2],
+    /// Of the server that has the same documents under `https:`.
+    secure_port: u16,
     webview: WebView,
     base: Url,
     told: Arc<Mutex<Vec<(String, u64)>>>,
@@ -54,6 +56,7 @@ impl Tab {
         let servo_test = ServoTest::new_with_builder(|builder| {
             let mut opts = opts::Opts::default();
             opts.multiprocess = multiprocess;
+            opts.ignore_certificate_errors = true;
             let mut preferences = servo::Preferences::default();
             preferences.network_proxy_mode = "none".into();
             preferences.dom_testutils_enabled = true;
@@ -62,7 +65,7 @@ impl Tab {
         let told = Arc::new(Mutex::new(Vec::new()));
         let release = Arc::new(Mutex::new(false));
         let (received, released) = (told.clone(), release.clone());
-        let (server, url) = make_server(
+        let handler =
             move |request: HyperRequest<Incoming>,
                   response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
                 let path = request.uri().path();
@@ -85,11 +88,6 @@ impl Tab {
                     "/around" => {
                         format!(
                             "<!DOCTYPE html><iframe src='http://127.0.0.2:{port}/tells?name={query}'></iframe>"
-                        )
-                    },
-                    "/around-late" => {
-                        format!(
-                            "<!DOCTYPE html><iframe src='http://127.0.0.2:{port}/late?name={query}'></iframe>"
                         )
                     },
                     "/clear" => CLEAR.to_owned(),
@@ -121,13 +119,15 @@ impl Tab {
                     .headers_mut()
                     .insert(CONTENT_TYPE, HeaderValue::from_static(kind));
                 *response.body_mut() = make_body(body.into_bytes());
-            },
-        );
+            };
+        let (secure_server, secure_url) = make_ssl_server(handler.clone());
+        let (server, url) = make_server(handler);
         let webview =
             WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone()).build();
         Tab {
             servo_test,
-            _server: server,
+            _servers: [server, secure_server],
+            secure_port: secure_url.url().port().unwrap(),
             webview,
             base: url.url().into_url(),
             told,
@@ -176,16 +176,18 @@ fn test_scripts_are_shared_by_pairs_of_sites(multiprocess: bool) {
     let again = tab.number_in("localhost", "/around?again", "again");
     assert_ne!(under_one, under_two, "under another site");
     assert_eq!(under_one, again, "under the same site");
-    // The site of the frame as a page of its own.
+    // The site of the frame as a page of its own. Each process counts for itself, so that two numbers differ says
+    // something only if they are of one process.
     let alone = tab.number_in("127.0.0.2", "/tells?name=alone", "alone");
-    assert_ne!(alone, under_one);
-    assert_ne!(alone, under_two);
+    if !multiprocess {
+        assert_ne!(alone, under_one);
+        assert_ne!(alone, under_two);
+    }
 
     // Documents without an address of their own are of the site that made them, sandboxed ones of none.
     let page = tab.number_in("localhost", "/tells?name=page", "page");
     tab.evaluate(
         "{
-            const text = document.documentElement.outerHTML;
             const frame = (set) => {
                 const frame = document.createElement('iframe');
                 set(frame);
@@ -219,11 +221,23 @@ fn test_scripts_are_shared_by_pairs_of_sites(multiprocess: bool) {
     for name in ["blank", "srcdoc", "blob", "same-origin", "frame"] {
         assert_eq!(tab.number(name), page, "{name}");
     }
+    // The same host with another scheme is another site. It has the same script thread.
+    tab.evaluate(&format!(
+        "{{
+            const frame = document.createElement('iframe');
+            frame.src = 'https://localhost:{}/tells?name=secure';
+            document.body.append(frame);
+        }}
+        ''",
+        tab.secure_port
+    ));
+    assert_ne!(tab.number("secure"), page);
+
     let mut numbers = vec![page];
     for name in ["data", "sandbox", "header", "header-again"] {
         let number = tab.number(name);
         assert!(
-            !numbers.contains(&number),
+            multiprocess || !numbers.contains(&number),
             "{name}: {number} of {numbers:?}"
         );
         numbers.push(number);
@@ -242,21 +256,30 @@ fn test_scripts_are_shared_by_pairs_of_sites_in_several_processes() {
     }
 }
 
-/// The answer for a frame comes when the tab shows a page of another site already. The frame is still one of the page
-/// that asked for it.
+/// The answer for a frame comes when the tab shows another page already, one of the frame's own site, which has the
+/// same script thread. The frame is still one of the page that asked for it.
 fn test_a_late_frame_keeps_the_pair_of_its_own_page(multiprocess: bool) {
     let tab = Tab::new(multiprocess);
     let under_one = tab.number_in("localhost", "/around?one", "one");
-    tab.load("localhost", "/around-late?late");
-    tab.servo_test.spin(|| {
-        tab.webview
-            .url()
-            .is_none_or(|url| url.path() != "/around-late")
-    });
-    let under_two = tab.number_in("127.0.0.1", "/around?two", "two");
-    assert_ne!(under_one, under_two);
+    // The frame comes after the page has loaded, or the page could not be left before the answer.
+    tab.number_in("localhost", "/tells?name=page", "page");
+    tab.evaluate(
+        "{
+            const frame = document.createElement('iframe');
+            frame.src = `http://127.0.0.2:${location.port}/late?name=late`;
+            document.body.append(frame);
+        }
+        ''",
+    );
+    // The page goes there itself: an address that the window loads can get another script thread.
+    tab.evaluate("location.href = `http://127.0.0.2:${location.port}/tells?name=alone`; ''");
+    let alone = tab.number("alone");
+    assert_ne!(under_one, alone);
     *tab.release.lock().unwrap() = true;
-    // Its script runs when its page is shown again.
+    // Time for the document to be made. Its script runs when its page is shown again.
+    let started = Instant::now();
+    tab.servo_test
+        .spin(|| started.elapsed() < Duration::from_secs(1));
     tab.webview.go_back(1);
     assert_eq!(tab.number("late"), under_one);
 }
