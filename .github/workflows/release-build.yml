@@ -63,9 +63,10 @@ jobs:
   windows:
     name: Windows zip of the browser window
     runs-on: windows-2022
-    # The window is built twice (issue #561). On Boa the job took 186 minutes in a trial
-    # (issue #2162; docs/checks.md, "Releases").
-    timeout-minutes: 240
+    # The window is built twice (issue #561). On Boa the job took 186 minutes in one trial
+    # (issue #2162) and was cut off at 240, a few minutes short, in another (issue #2119, run
+    # 52803232757; docs/checks.md, "Releases"). GitHub ends a job at 360 in any case.
+    timeout-minutes: 330
     env:
       # Each download is checked against a SHA-256 sum before it is unpacked (the same
       # version as in build-windows.yml).
