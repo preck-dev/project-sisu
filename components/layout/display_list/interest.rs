@@ -11,7 +11,9 @@
 //! at rest: a page that is only read shows no background however it is scrolled. A new list is
 //! built when the page is scrolled near the edge of the listed area, and a script that jumps has
 //! the list of the new place sent before the scroll. What only `Paint` moves far, in the middle of
-//! a burst, shows the background until that list.
+//! a burst, shows the background until that list. While the person scrolls the page nothing is
+//! cut: the drawing side moves the page then, and building cut lists left it fewer pictures of
+//! its own than whole ones did.
 //!
 //! Only boxes that scroll with the page itself can be left out: nothing under a transform or a
 //! sticky or fixed box. Boxes inside a scroll frame or a filtered box are not judged one by one;
@@ -69,12 +71,22 @@ const QUICKLY: Duration = Duration::from_millis(250);
 const AT_REST: Duration = Duration::from_millis(500);
 
 /// Whether the next list holds only what is near the visible area. `since_last_list` is `None`
-/// for the first one. `gliding` says that the page itself is on its way somewhere, which can be
+/// for the first one, `since_scrolled` while the drawing side has not scrolled the page.
+/// `gliding` says that a script or a key sent the page on its way somewhere, which can be
 /// far.
-fn cuts(preference: &str, since_last_list: Option<Duration>, gliding: bool) -> bool {
+fn cuts(
+    preference: &str,
+    since_last_list: Option<Duration>,
+    since_scrolled: Option<Duration>,
+    gliding: bool,
+) -> bool {
     match preference {
         "always" => true,
-        "" | "burst" => !gliding && since_last_list.is_some_and(|since| since < QUICKLY),
+        "" | "burst" => {
+            !gliding &&
+                since_last_list.is_some_and(|since| since < QUICKLY) &&
+                since_scrolled.is_none_or(|since| since >= QUICKLY)
+        },
         _ => false,
     }
 }
@@ -125,6 +137,8 @@ pub(crate) fn holds(
 #[derive(Default)]
 pub(crate) struct LastList {
     built: Cell<Option<Instant>>,
+    /// When the drawing side last said that it had scrolled the page.
+    scrolled: Cell<Option<Instant>>,
     left_out: Cell<u32>,
     /// The area that it was cut to, if anything was left out.
     area: Cell<Option<PhysicalRect<Au>>>,
@@ -133,7 +147,18 @@ pub(crate) struct LastList {
 impl LastList {
     pub(crate) fn cuts_next(&self, gliding: bool) -> bool {
         let since = self.built.get().map(|built| built.elapsed());
-        cuts(&pref!(layout_display_list_interest_area), since, gliding)
+        let since_scrolled = self.scrolled.get().map(|scrolled| scrolled.elapsed());
+        cuts(
+            &pref!(layout_display_list_interest_area),
+            since,
+            since_scrolled,
+            gliding,
+        )
+    }
+
+    /// The drawing side has scrolled the page itself, as it does when the person scrolls.
+    pub(crate) fn scrolled_by_renderer(&self) {
+        self.scrolled.set(Some(Instant::now()));
     }
 
     pub(crate) fn record(&self, left_out: Option<&LeftOut>) {
