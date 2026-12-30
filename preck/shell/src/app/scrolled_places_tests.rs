@@ -136,7 +136,13 @@ fn the_scrolled_downloads_panel_reports_what_is_on_the_screen() {
         let before = look_at(&app, id, &mut window, &renderer);
         let panel = before[&Part::DownloadsPanel];
         // What scrolls is inside the panel's padding: nothing under that can be pressed.
-        let view = panel.inset(-f64::from(look::PANEL_PADDING));
+        let padding = f64::from(look::PANEL_PADDING);
+        let view = accesskit::Rect {
+            x0: panel.x0 + padding,
+            y0: panel.y0 + padding,
+            x1: panel.x1 - padding,
+            y1: panel.y1 - padding,
+        };
 
         // The wheel, to the end. The pointer is at the panel's left edge, clear of a row's menu.
         let at = Point::new(panel.x0 as f32 + 12.0, middle(panel).y);
