@@ -10,6 +10,7 @@
 - **Date:** 28 December 2026
 - **Issue:** [#2215](https://github.com/preck-dev/project-sisu/issues/2215). It takes up the question that [weighed-again.md](weighed-again.md) (#2110) left for after the switch, and continues [boa-machine-code.md](../boa-machine-code.md), called "the note" below.
 - **Tools and every figure:** [`after-switch/`](after-switch/README.md)
+- **Checked again on 30 December:** the decision stays. Boa now runs scripts about as fast as SpiderMonkey's interpreter in C++, so the first step of section 1 has shrunk from half of the distance to between a fifth and a third ([loop-and-opcodes.md](loop-and-opcodes.md))
 
 **In short.**
 

@@ -53,7 +53,7 @@ use net_traits::request::{
     InsecureRequestsPolicy, PreloadId, PreloadKey, PreloadedResources, RequestBuilder,
     UpgradeInsecureNavigations,
 };
-use net_traits::{ReferrerPolicy, ResourceFetchTiming};
+use net_traits::{ReferrerPolicy, ResourceFetchTiming, third_party};
 use paint_api::display_list::PaintTimingInfo;
 use percent_encoding::percent_decode;
 use profile_traits::mem::{Report, ReportKind};
@@ -738,6 +738,8 @@ pub(crate) struct Document {
     /// back is due, and that time.
     #[no_trace]
     intersection_observer_delay_timer: Cell<Option<(OneshotTimerHandle, CrossProcessInstant)>>,
+    /// Whether a timer is set for [`Self::whole_display_list_due`].
+    whole_display_list_planned: Cell<bool>,
     /// <https://html.spec.whatwg.org/multipage/#lazy-load-intersection-observer>
     lazy_load_intersection_observer: MutNullableDom<IntersectionObserver>,
     /// The node that is currently highlighted by the devtools
@@ -887,6 +889,12 @@ pub(crate) struct Document {
     /// <https://html.spec.whatwg.org/multipage/#concept-document-internal-ancestor-origin-objects-list>
     #[no_trace]
     internal_ancestor_origin_objects_list: RefCell<Option<Vec<ImmutableOrigin>>>,
+
+    /// The top-level origin of a document in a frame, set when the document is made. The tab may
+    /// show another page by the time it is asked for. `None` for a top-level document, which has
+    /// its own origin, and for a document that a script makes.
+    #[no_trace]
+    top_level_origin_of_frame: RefCell<Option<ImmutableOrigin>>,
 
     /// A vector of weak references to Range instances that are live on
     /// this document.
@@ -3552,6 +3560,29 @@ impl Document {
         &self,
         internal_ancestor_origin_objects_list: Vec<ImmutableOrigin>,
     ) {
+        if !self.window().is_top_level() {
+            // The parent's answer where this thread has the parent. Else the last ancestor,
+            // which a referrer policy can mask: then the top-level document's, if it is here
+            // as this one is made. An unknown origin is shared with nothing.
+            let top_level_origin = self
+                .window()
+                .window_proxy()
+                .frame_element()
+                .and_then(|frame| frame.owner_document().top_level_origin())
+                .or_else(|| {
+                    internal_ancestor_origin_objects_list
+                        .last()
+                        .filter(|origin| origin.is_tuple())
+                        .cloned()
+                })
+                .or_else(|| {
+                    self.window()
+                        .top_level_document_if_local()
+                        .map(|top| top.origin().immutable().clone())
+                })
+                .unwrap_or_else(ImmutableOrigin::new_opaque);
+            *self.top_level_origin_of_frame.borrow_mut() = Some(top_level_origin);
+        }
         *self.internal_ancestor_origin_objects_list.borrow_mut() =
             Some(internal_ancestor_origin_objects_list);
         self.tell_constellation_origin_details();
@@ -3623,6 +3654,16 @@ impl Document {
                     self.tti_window.borrow().get_start(),
                 ));
         }
+    }
+
+    /// Whether this document gets and sets the cookies of `url`: not if it is embedded in
+    /// another site (`net_traits::third_party`). The first process checks it too.
+    pub(crate) fn may_use_cookies(&self, url: &ServoUrl) -> bool {
+        third_party::cookies_allowed(
+            Some(self.window.as_global_scope().pipeline_id()),
+            Some(self.origin().immutable()),
+            url,
+        )
     }
 
     /// <https://html.spec.whatwg.org/multipage/#cookie-averse-document-object>
@@ -4279,6 +4320,33 @@ impl Document {
             );
             (handle, due)
         }));
+    }
+
+    /// Layout may have cut the last display list to what is near the visible area (issue
+    /// #2357). The whole page is listed again once no other list has followed for a while.
+    pub(crate) fn plan_whole_display_list(&self) {
+        if self.whole_display_list_planned.get() {
+            return;
+        }
+        let Some(due_in) = self.window.layout().whole_list_due_in() else {
+            return;
+        };
+        self.window
+            .as_global_scope()
+            .schedule_callback(OneshotTimerCallback::WholeDisplayListDue, due_in);
+        self.whole_display_list_planned.set(true);
+    }
+
+    /// The timer of [`Self::plan_whole_display_list`] has fired.
+    pub(crate) fn whole_display_list_due(&self) {
+        self.whole_display_list_planned.set(false);
+        let due_in = self.window.layout().whole_list_due_in();
+        if due_in.is_some_and(|due_in| due_in.is_zero()) {
+            self.window.layout().set_needs_new_display_list();
+        } else {
+            // Other lists were built since the timer was set.
+            self.plan_whole_display_list();
+        }
     }
 
     /// The timer of [`Self::plan_update_for_delayed_intersection_targets`] has fired.
@@ -4991,6 +5059,7 @@ impl Document {
             target_base_element: Default::default(),
             ancestor_origins_list: Default::default(),
             internal_ancestor_origin_objects_list: Default::default(),
+            top_level_origin_of_frame: Default::default(),
             appropriate_template_contents_owner_document: Default::default(),
             pending_restyles: DomRefCell::new(FxHashMap::default()),
             needs_restyle: Cell::new(RestyleReason::DOMChanged),
@@ -5048,6 +5117,7 @@ impl Document {
             intersection_observer_task_queued: Cell::new(false),
             intersection_observers: Default::default(),
             intersection_observer_delay_timer: Default::default(),
+            whole_display_list_planned: Default::default(),
             lazy_load_intersection_observer: Default::default(),
             highlighted_dom_node: Default::default(),
             lcp_candidates: DomRefCell::new(Default::default()),
@@ -6240,17 +6310,18 @@ impl Document {
     /// <https://html.spec.whatwg.org/multipage/#concept-environment-top-level-origin>
     pub(crate) fn top_level_origin(&self) -> Option<ImmutableOrigin> {
         if self.window().is_top_level() {
-            Some(self.origin().immutable().clone())
-        } else if let Some(top_level_document) = self.window().top_level_document_if_local() {
-            Some(top_level_document.origin().immutable().clone())
-        } else if let Ok(ancestor_origins) = self.internal_ancestor_origin_objects_list.try_borrow()
-        {
-            ancestor_origins
-                .as_ref()
-                .and_then(|ancestors| ancestors.last().cloned())
-        } else {
-            None
+            return Some(self.origin().immutable().clone());
         }
+        // What was set when the document was made, not what the tab shows when asked.
+        let own = self.top_level_origin_of_frame.borrow().clone();
+        // A document that a script made has the answer of the window that it was made in.
+        own.or_else(|| {
+            self.window()
+                .Document()
+                .top_level_origin_of_frame
+                .borrow()
+                .clone()
+        })
     }
 
     /// The address of the tab's page, as this document knows it: its own address if it is the
@@ -6264,8 +6335,11 @@ impl Document {
         if self.window().is_top_level() {
             Some(self.url())
         } else {
+            // Only a document of the origin that was set when this one was made.
+            let top_level_origin = self.top_level_origin();
             self.window()
                 .top_level_document_if_local()
+                .filter(|top| Some(top.origin().immutable()) == top_level_origin.as_ref())
                 .map(|top_level_document| top_level_document.url())
         }
     }
@@ -7693,6 +7767,9 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
         }
 
         let url = self.url();
+        if !self.may_use_cookies(&url) {
+            return Ok(DOMString::new());
+        }
         let (tx, rx) =
             profile_generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let _ = self
@@ -7714,7 +7791,7 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
             return Err(Error::Security(Some("Document's origin is opaque".into())));
         }
 
-        if !cookie.is_valid_for_cookie() {
+        if !cookie.is_valid_for_cookie() || !self.may_use_cookies(&self.url()) {
             return Ok(());
         }
 

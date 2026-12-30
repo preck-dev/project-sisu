@@ -88,8 +88,8 @@ mod queue {
     use script_traits::ScriptThreadMessage;
     use serde::{Deserialize, Serialize, Serializer};
     use servo_base::generic_channel::{
-        GenericReceiver, GenericSharedMemory, SendError, channel, note_port_message,
-        proxy_ipc_sender, use_ipc,
+        GenericReceiver, GenericSharedMemory, SendError, channel, measure_answer,
+        note_port_message, proxy_ipc_sender, use_ipc,
     };
     use servo_base::id::{
         BrowsingContextId, ImageBitmapId, Index, PipelineId, PipelineNamespace,
@@ -99,7 +99,7 @@ mod queue {
     use servo_config::prefs::PrefValue;
     use servo_constellation_traits::{
         BroadcastChannelMsg, FormPost, LoadData, LoadOrigin, NavigationHistoryBehavior,
-        SerializableImageBitmap, StructuredSerializedData,
+        PortMessageTask, SerializableImageBitmap, StructuredSerializedData,
     };
     use servo_url::ServoUrl;
 
@@ -393,6 +393,22 @@ mod queue {
         }
     }
 
+    /// Check 39: the pictures of a broadcast and of a port's message travel as bytes, so that one
+    /// page's message, sent on to many processes, puts no region and no channel in flight.
+    #[test]
+    fn check_39_page_messages_carry_no_descriptor() {
+        ipc_channels();
+        let broadcast = measure_answer(&broadcast(1));
+        assert_eq!((broadcast.descriptors, broadcast.region_bytes), (0, 0));
+        let port = measure_answer(&PortMessageTask {
+            origin: ServoUrl::parse("http://www.example/")
+                .expect("an address")
+                .origin(),
+            data: with_pictures(1),
+        });
+        assert_eq!((port.descriptors, port.region_bytes), (0, 0));
+    }
+
     /// Check 59: a posted message whose pictures find no room is dropped alone, and what is sent
     /// after it arrives.
     #[test]
@@ -464,6 +480,45 @@ mod queue {
                 Ok(ScriptThreadMessage::PostMessage { .. })
             ));
         }
+    }
+
+    /// Issue #2327: a message of more than 32 MiB for a script port waits its turn behind what
+    /// is in the queue: a form's body and a `postMessage` of 40 MiB arrive whole.
+    #[test]
+    fn check_1617_large_messages_for_a_busy_script_port_arrive_whole() {
+        let budget = DescriptorBudget::unlimited();
+        let (_record, sender, unread) = script_port(&budget);
+        stop_the_writer(&sender);
+        let mut form = navigation_with_a_form();
+        let ScriptThreadMessage::NavigateIframe(_, _, load, ..) = &mut form else {
+            panic!("a navigation");
+        };
+        load.form_post.as_mut().expect("a form").body =
+            GenericSharedMemory::from_byte(b'f', 40 * MIB);
+        sender.send(form).expect("queued");
+        let mut posted = posted_message(0);
+        let ScriptThreadMessage::PostMessage { data, .. } = &mut posted else {
+            panic!("a posted message");
+        };
+        data.serialized = vec![b'p'; 40 * MIB];
+        sender.send(posted).expect("queued");
+        assert_eq!((sender.unsent(), sender.dropped()), (3, 0));
+
+        assert!(matches!(
+            unread.recv(),
+            Ok(ScriptThreadMessage::PreferencesUpdated(_))
+        ));
+        let Ok(ScriptThreadMessage::NavigateIframe(_, _, load, ..)) = unread.recv() else {
+            panic!("the form's navigation");
+        };
+        let body = load.form_post.expect("a form").body;
+        assert_eq!(body.len(), 40 * MIB);
+        assert!(body.iter().all(|&byte| byte == b'f'));
+        let Ok(ScriptThreadMessage::PostMessage { data, .. }) = unread.recv() else {
+            panic!("the posted message");
+        };
+        assert_eq!(data.serialized.len(), 40 * MIB);
+        assert!(data.serialized.iter().all(|&byte| byte == b'p'));
     }
 
     /// Check 59: posted messages leave room in the allowance for the bodies of forms.

@@ -42,7 +42,7 @@ use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{
     ChildrenMutation, CloneChildrenFlag, Node, NodeDamage, NodeTraits, UnbindContext,
 };
-use crate::dom::svg::html_parts::{HtmlPlan, mark_parts, split_parts};
+use crate::dom::svg::html_parts::{HtmlPlan, has_percentages, mark_parts, split_parts};
 use crate::dom::svg::inline_svg_pictures::{UsedElement, UsedId, UsedIds, svgs_around};
 use crate::dom::svg::picture_style::PictureStyle;
 use crate::dom::svg::svg_file::FileDefinitions;
@@ -82,6 +82,10 @@ pub(crate) struct SVGSVGElement {
     #[no_trace]
     #[ignore_malloc_size_of = "Shared with layout"]
     html: AtomicRefCell<Option<Arc<SVGHtml>>>,
+    /// The size of the content box, as layout last told it. See [`Self::follows_size`].
+    viewport_size: Cell<Option<(f32, f32)>>,
+    /// Without a `viewBox`, whether the picture has percentages, which refer to that size.
+    follows_size: Cell<bool>,
 }
 
 /// The state of the elements that a picture is made from, to find out whether they have changed.
@@ -94,6 +98,8 @@ struct PictureContent {
     used: Vec<(Atom, Option<UsedElement>)>,
     /// Each other file that is needed, with whether it was there.
     files: Vec<(ServoUrl, bool)>,
+    /// The size that percentages refer to, if the picture depends on it.
+    viewport: Option<(f32, f32)>,
 }
 
 impl PictureContent {
@@ -196,6 +202,8 @@ impl SVGSVGElement {
             serialized_content: Default::default(),
             is_update_put_off: Default::default(),
             html: Default::default(),
+            viewport_size: Default::default(),
+            follows_size: Default::default(),
         }
     }
 
@@ -237,6 +245,8 @@ impl SVGSVGElement {
         }
         self.is_update_put_off.set(false);
 
+        self.follows_size
+            .set(self.viewbox_ratio.get().is_none() && has_percentages(self.upcast::<Node>()));
         let content = self.collect_content(cx.no_gc());
         let styles = PictureStyles::collect(cx, self, used_copies);
 
@@ -249,6 +259,9 @@ impl SVGSVGElement {
         if !is_same {
             let (source, html) = self.serialize_parts(cx, used_copies, &styles, plan);
             let is_new_html = self.set_html(html);
+            if is_new_html {
+                self.owner_window().note_new_svg_html();
+            }
             self.unregister_picture();
             *self.serialized_content.borrow_mut() = content;
             *self.serialized_styles.borrow_mut() = styles;
@@ -279,6 +292,11 @@ impl SVGSVGElement {
         }
         self.evict_previous_pictures_above();
         false
+    }
+
+    /// Take on the size of the content box. Returns whether the picture has to be made again.
+    pub(crate) fn set_viewport_size(&self, size: (f32, f32)) -> bool {
+        self.viewport_size.replace(Some(size)) != Some(size)
     }
 
     /// Take on new content for layout, and let go of the pictures that are not needed any more.
@@ -490,6 +508,20 @@ impl SVGSVGElement {
             let _ = cloned_node.InsertBefore(cx, definitions.upcast(), first_child.as_deref());
         }
         remove_doubled_attributes(cx, cloned_node);
+        // Without a `viewBox` the picture's own size is what percentages refer to.
+        if self.follows_size.get() &&
+            let Some((width, height)) = self.viewport_size.get() &&
+            width > 0. &&
+            height > 0. &&
+            let Some(element) = cloned_node.downcast::<Element>()
+        {
+            for (name, value) in [
+                (local_name!("width"), width),
+                (local_name!("height"), height),
+            ] {
+                element.set_attribute(cx, &name, AttrValue::String(value.to_string()));
+            }
+        }
 
         let count = indices.len() + 1;
         let Ok(xml_source) = cloned_node.xml_serialize(TraversalScope::IncludeNode) else {
@@ -562,6 +594,7 @@ impl SVGSVGElement {
             own_version: self.content_version(no_gc),
             used,
             files: self.owner_document().svg_files_behind(files),
+            viewport: self.viewport_size.get().filter(|_| self.follows_size.get()),
         }
     }
 
@@ -678,6 +711,7 @@ impl<'dom> LayoutDom<'dom, SVGSVGElement> {
     pub(crate) fn data(self) -> SVGElementData<'dom> {
         let svg_id = self.unsafe_get().uuid;
         let html = self.unsafe_get().html.borrow().clone();
+        let follows_size = self.unsafe_get().follows_size.get();
         let element = self.upcast::<Element>();
         let width = element.get_attr_for_layout(&ns!(), &local_name!("width"));
         let height = element.get_attr_for_layout(&ns!(), &local_name!("height"));
@@ -698,6 +732,7 @@ impl<'dom> LayoutDom<'dom, SVGSVGElement> {
             view_box_ratio,
             svg_id,
             html,
+            follows_size,
         }
     }
 }

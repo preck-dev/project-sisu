@@ -174,6 +174,9 @@ pub const CONTENT_PROCESS_PREFIXES: &[&str] = &[
 /// the session history, the log filter and the embedder's name.
 pub const CONTENT_PROCESS_NAMES: &[&str] = &[
     "devtools_server_enabled",
+    // `document.cookie` and `cookieStore` of an embedded document.
+    "network_cookies_third_party_allowed_sites",
+    "network_cookies_third_party_blocked",
     "shell_background_color_rgba",
     "thread_pool_canvas_workers",
     "thread_pool_fallback_workers",
@@ -436,8 +439,10 @@ pub struct Preferences {
     pub layout_css_webkit_text_fill_color_enabled: bool,
     // feature: CSS writing modes | #2560 | Web/CSS/Guides/Writing_modes
     pub layout_css_writing_mode_enabled: bool,
-    /// "always": the display list holds only what is near the visible area of the page
-    /// (issue #2357). Anything else: the whole page.
+    /// When the display list holds only what is near the visible area of the page
+    /// (issue #2357). Empty, the default, or "burst": while lists follow each other quickly,
+    /// with the whole page once it is at rest. "always": in every list, for tests. Anything
+    /// else, such as "off": never.
     pub layout_display_list_interest_area: String,
     /// Whether pages are told that the person wants less motion: `prefers-reduced-motion` then
     /// answers `reduce`. A change reaches the pages that are open.
@@ -488,6 +493,12 @@ pub struct Preferences {
     /// associated with multiple IP addresses, this timeout will be divided equally among
     /// each IP address.
     pub network_connection_timeout: u64,
+    /// A site that is embedded in another one gets and sets no cookies
+    /// (`docs/design/third-party.md`).
+    pub network_cookies_third_party_blocked: bool,
+    /// The sites in whose pages embedded sites have their cookies all the same: host names,
+    /// separated by commas. Each is the registered domain of a site in the address field.
+    pub network_cookies_third_party_allowed_sites: String,
     /// How long, in seconds, the process that writes the body of a request may say nothing of
     /// it before the request ends as a network error. Each chunk starts the time again, so a
     /// body that comes slowly is not ended.
@@ -745,6 +756,8 @@ impl Preferences {
             media_process_enabled: false,
             media_testing_enabled: false,
             network_connection_timeout: 15,
+            network_cookies_third_party_blocked: true,
+            network_cookies_third_party_allowed_sites: String::new(),
             // As Firefox's `network.http.response.timeout`.
             network_request_body_timeout: 300,
             network_enforce_tls_enabled: false,

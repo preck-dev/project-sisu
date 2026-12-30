@@ -20,6 +20,7 @@ use webrender_api::ExternalScrollId;
 
 use crate::dom::bindings::codegen::Bindings::ServoTestUtilsBinding::ServoTestUtilsMethods;
 use crate::dom::bindings::inheritance::Castable;
+use crate::dom::cut_off_drawing_threads;
 use crate::dom::dompoint::DOMPoint;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::layoutresult::LayoutResult;
@@ -101,6 +102,10 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
 
     fn StateNoSandboxingFlags(_: &GlobalScope) {
         state_no_sandboxing_flags();
+    }
+
+    fn CutOffDrawingThreads(_: &GlobalScope) {
+        cut_off_drawing_threads();
     }
 
     fn TurnOnServiceWorkersHere(_: &GlobalScope) {

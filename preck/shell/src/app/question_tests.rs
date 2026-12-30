@@ -377,6 +377,7 @@ fn the_tree_has_the_places_as_they_have_scrolled() {
         narrow: false,
         tab_scroll: 0.0,
         question_scroll: 0.0,
+        areas: Default::default(),
     };
     laid.element.as_widget_mut().operate(
         &mut laid.tree,
@@ -817,6 +818,7 @@ fn the_question_before_closing_is_where_it_is_drawn() {
         narrow: false,
         tab_scroll: 0.0,
         question_scroll: 0.0,
+        areas: Default::default(),
     };
     laid.element.as_widget_mut().operate(
         &mut laid.tree,

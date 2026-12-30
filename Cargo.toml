@@ -148,7 +148,7 @@ imsz = "0.4"
 indexmap = { version = "2.14.0", features = ["std"] }
 inventory = "0.3.24"
 # Our fork of ipc-channel 0.23.1. See docs/decisions/0004-windows-transport.md.
-ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "f4e5aa1566caa630dbf84d7b903251721732309e" }
+ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "96e559b421aafdaa9e78c12f6384ea89069f8a42" }
 ipnet = "2"
 itertools = "0.16"
 jiff = "1.0.0"
@@ -260,14 +260,14 @@ rustls-webpki = { version = "0.103", default-features = false, features = ["std"
 schannel = "0.1"
 sea-query = { version = "1.0.1", default-features = false, features = ["backend-sqlite", "derive"] }
 seccompiler = { version = "0.5.0", default-features = false }
-selectors = { git = "https://github.com/Preckster/stylo", rev = "c4b1f881724f938f9c261c589c3c107a06086fe1" }
+selectors = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
 serde = "1.0.228"
 serde_bytes = "0.11"
 serde_core = "1.0.226"
 serde_json = "1.0"
 serde_test = "1.0"
 serde_with = "3.13"
-servo_arc = { git = "https://github.com/Preckster/stylo", rev = "c4b1f881724f938f9c261c589c3c107a06086fe1" }
+servo_arc = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
 sha1 = "0.11"
 sha2 = "0.11"
 sha3 = "0.12"
@@ -281,12 +281,12 @@ sponge-cursor = "0.1"
 stacker = "0.1"
 string_cache = "0.11"
 strum = { version = "0.28", features = ["derive"] }
-stylo = { git = "https://github.com/Preckster/stylo", rev = "c4b1f881724f938f9c261c589c3c107a06086fe1" }
-stylo_atoms = { git = "https://github.com/Preckster/stylo", rev = "c4b1f881724f938f9c261c589c3c107a06086fe1" }
-stylo_dom = { git = "https://github.com/Preckster/stylo", rev = "c4b1f881724f938f9c261c589c3c107a06086fe1" }
-stylo_malloc_size_of = { git = "https://github.com/Preckster/stylo", rev = "c4b1f881724f938f9c261c589c3c107a06086fe1" }
-stylo_static_prefs = { git = "https://github.com/Preckster/stylo", rev = "c4b1f881724f938f9c261c589c3c107a06086fe1" }
-stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "c4b1f881724f938f9c261c589c3c107a06086fe1" }
+stylo = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
+stylo_atoms = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
+stylo_dom = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
+stylo_malloc_size_of = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
+stylo_static_prefs = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
+stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
 surfman = "0.14.0"
 svgtypes = "0.16"
 swapper = "0.1"

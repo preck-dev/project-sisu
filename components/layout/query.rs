@@ -18,8 +18,8 @@ use layout_api::{
     LayoutElement, LayoutElementType, LayoutNode, LayoutNodeType, OffsetParentResponse,
     ScrollContainerQueryFlags, ScrollContainerResponse, svg_element_hides_its_content,
 };
-use paint_api::display_list::ScrollTree;
-use script::layout_dom::ServoLayoutNode;
+use paint_api::display_list::{ScrollTree, SpatialTreeNodeInfo};
+use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
 use servo_arc::Arc as ServoArc;
 use servo_base::text::Utf32CodeUnits;
 use servo_geometry::{FastLayoutTransform, au_rect_to_f32_rect, f32_rect_to_au_rect};
@@ -1218,6 +1218,76 @@ impl Default for RenderedTextCollectionState {
     }
 }
 
+/// Whether the element is in the namespace of SVG.
+#[expect(unsafe_code)]
+pub(crate) fn is_svg_element(element: &ServoLayoutElement<'_>) -> bool {
+    // SAFETY: Queries run on the script thread, while nothing is styled or laid out.
+    unsafe { element.dangerous_style_element() }.is_svg_element()
+}
+
+/// Whether this element of an inline SVG is, or holds, a `<foreignObject>` whose HTML is laid out.
+pub(crate) fn holds_laid_out_html(node: ServoLayoutNode<'_>) -> bool {
+    let Some(element) = node.as_element() else {
+        return false;
+    };
+    match &**element.local_name() {
+        "foreignObject" => node.with_fragments(|fragments| !fragments.is_empty()),
+        "g" | "a" | "switch" => node.dom_children().any(holds_laid_out_html),
+        _ => false,
+    }
+}
+
+/// Put `rect`, a box of `node` without transforms, where the `<svg>` around it shows it, if `node`
+/// is in the HTML of an inline SVG. That takes the reference frames from the box up to its outermost
+/// `<foreignObject>`: the placement in the `<svg>` and the transforms inside of it. Scrolling is
+/// not in the result.
+#[expect(unsafe_code)]
+pub(crate) fn place_svg_html_rect(
+    scroll_tree: &ScrollTree,
+    node: ServoLayoutNode<'_>,
+    rect: Rect<Au, CSSPixel>,
+) -> Rect<Au, CSSPixel> {
+    let spatial_node = |node: ServoLayoutNode<'_>| {
+        node.with_fragments(|fragments| fragments.first()?.spatial_tree_node())
+    };
+
+    let mut outermost = None;
+    let mut ancestor = Some(node);
+    while let Some(current) = ancestor {
+        if current.as_element().is_some_and(|element| {
+            &**element.local_name() == "foreignObject" && is_svg_element(&element)
+        }) {
+            outermost = spatial_node(current).or(outermost);
+        }
+        // SAFETY: Nothing is styled or laid out at this time.
+        ancestor = unsafe { current.dangerous_dom_parent() };
+    }
+    let Some(outermost) = outermost else {
+        return rect;
+    };
+
+    let mut transform = FastLayoutTransform::Offset(Default::default());
+    let mut next = spatial_node(node);
+    while let Some(id) = next {
+        let scroll_tree_node = scroll_tree.get_node(id);
+        if let SpatialTreeNodeInfo::ReferenceFrame(frame) = &scroll_tree_node.info {
+            let offset = frame.frame_origin_for_query.to_vector();
+            transform = transform.then(
+                &frame
+                    .transform
+                    .pre_translate(-offset)
+                    .then_translate(offset),
+            );
+        }
+        if id == outermost {
+            break;
+        }
+        next = scroll_tree_node.parent;
+    }
+    transform_au_rectangle(rect, transform)
+        .unwrap_or_else(|| Rect::new(rect.origin, Size2D::zero()))
+}
+
 /// Run the rendered text collection steps for each child of `node`.
 fn rendered_text_of_children(
     node: ServoLayoutNode<'_>,
@@ -1229,18 +1299,27 @@ fn rendered_text_of_children(
             return vec![];
         };
         let local_name = element.local_name();
-        if svg_element_hides_its_content(local_name) {
+        if &**local_name == "foreignObject" && holds_laid_out_html(node) {
+            state.svg_content = SvgContent::No;
+        } else if svg_element_hides_its_content(local_name) {
             return vec![];
-        }
-        if &**local_name == "text" {
+        } else if &**local_name == "text" {
             state.svg_content = SvgContent::Text;
         }
     } else if node.type_id() == Some(LayoutNodeType::Element(LayoutElementType::SVGSVGElement)) {
         state.svg_content = SvgContent::Shapes;
     }
 
+    // A `<switch>` that has chosen HTML shows nothing else.
+    let chose_html = outer_svg_content != SvgContent::No &&
+        node.as_element()
+            .is_some_and(|element| &**element.local_name() == "switch") &&
+        holds_laid_out_html(node);
     let mut items = vec![];
     for child in node.dom_children() {
+        if chose_html && !holds_laid_out_html(child) {
+            continue;
+        }
         items.append(&mut rendered_text_collection_steps(child, state));
     }
     state.svg_content = outer_svg_content;
@@ -1464,6 +1543,13 @@ fn rendered_text_collection_steps(
                 // skipping all other processing.
                 // We can't just stop here since a child can override a parents visibility.
                 items.append(&mut rendered_text_of_children(node, state));
+                return items;
+            }
+
+            if state.svg_content != SvgContent::No &&
+                &**element.local_name() == "foreignObject" &&
+                !holds_laid_out_html(node)
+            {
                 return items;
             }
 

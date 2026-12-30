@@ -182,8 +182,23 @@ impl CookieStore {
         self.in_flight.borrow_mut().clear();
     }
 
+    /// Whether this is the store of a document that is embedded in another site
+    /// (`net_traits::third_party`): it is empty, and keeps nothing.
+    fn has_no_cookies(&self, url: &ServoUrl) -> bool {
+        DomRoot::downcast::<Window>(self.global())
+            .is_some_and(|window| !window.Document().may_use_cookies(url))
+    }
+
     fn setup_route(&self) {
         let global = self.global();
+        if global
+            .downcast::<Window>()
+            .is_some_and(|_| self.has_no_cookies(&cookie_url(&global)))
+        {
+            // No listener, so no changes, and none to take away.
+            self.droppable.unregistered.set(true);
+            return;
+        }
         let (global_url, task_source) = if let Some(service_worker_global_scope) =
             global.downcast::<ServiceWorkerGlobalScope>()
         {
@@ -303,6 +318,10 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
         //
         // In line with other browsers we inherit a seperate cookie URL.
         let creation_url = cookie_url(&global);
+        if self.has_no_cookies(&creation_url) {
+            p.resolve_native(cx, &NullValue());
+            return p;
+        }
 
         let name = CookieStore::normalize(&name);
 
@@ -353,6 +372,10 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
         //
         // In line with other browsers we inherit a seperate cookie URL.
         let creation_url = cookie_url(&global);
+        if self.has_no_cookies(&creation_url) {
+            p.resolve_native(cx, &NullValue());
+            return p;
+        }
 
         // 5. If options is empty, then return a promise rejected with a TypeError.
         // "is empty" is not strictly defined anywhere in the spec but the only value we require here is "url"
@@ -440,6 +463,10 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
         //
         // In line with other browsers we inherit a seperate cookie URL.
         let creation_url = cookie_url(&global);
+        if self.has_no_cookies(&creation_url) {
+            p.resolve_native(cx, &Vec::<CookieListItem>::new());
+            return p;
+        }
 
         // Normalize name here rather than passing the un-nomarlized name around to the resource thread and back
         let name = CookieStore::normalize(&name);
@@ -491,6 +518,10 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
         //
         // In line with other browsers we inherit a seperate cookie URL.
         let creation_url = cookie_url(&global);
+        if self.has_no_cookies(&creation_url) {
+            p.resolve_native(cx, &Vec::<CookieListItem>::new());
+            return p;
+        }
 
         let mut final_url = creation_url.clone();
 
@@ -573,6 +604,10 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
         //
         // In line with other browsers we inherit a seperate cookie URL.
         let creation_url = cookie_url(&global);
+        if self.has_no_cookies(&creation_url) {
+            p.resolve_native(cx, &());
+            return p;
+        }
 
         // 6.1 Let r be the result of running set a cookie with url, name, value, null, null, "/", "strict", false, and null.
         let properties = CookieInit {
@@ -639,6 +674,10 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
         //
         // In line with other browsers we inherit a seperate cookie URL.
         let creation_url = cookie_url(&global);
+        if self.has_no_cookies(&creation_url) {
+            p.resolve_native(cx, &());
+            return p;
+        }
 
         // 6.1. Let r be the result of running set a cookie with url, options["name"], options["value"],
         // options["expires"], options["domain"], options["path"], options["sameSite"], options["partitioned"],
@@ -697,6 +736,10 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
         //
         // In line with other browsers we inherit a seperate cookie URL.
         let creation_url = cookie_url(&global);
+        if self.has_no_cookies(&creation_url) {
+            p.resolve_native(cx, &());
+            return p;
+        }
 
         // 6.1. Let r be the result of running delete a cookie with url, name, null, "/", and true.
         let options = CookieStoreDeleteOptions {
@@ -758,6 +801,10 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
         //
         // In line with other browsers we inherit a seperate cookie URL.
         let creation_url = cookie_url(&global);
+        if self.has_no_cookies(&creation_url) {
+            p.resolve_native(cx, &());
+            return p;
+        }
 
         // 6.1. Let r be the result of running delete a cookie with url, options["name"],
         // options["domain"], options["path"], and options["partitioned"].

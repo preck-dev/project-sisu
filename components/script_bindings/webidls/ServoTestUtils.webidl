@@ -23,6 +23,10 @@ namespace ServoTestUtils {
 
   undefined crashHard();
 
+  // From now on this thread's sends to the canvas and WebGL threads are refused, so that nothing
+  // it asks them is answered (issue #2327).
+  undefined cutOffDrawingThreads();
+
   [Exposed=Window]
   LayoutResult forceLayout();
 

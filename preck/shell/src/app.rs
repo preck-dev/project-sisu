@@ -145,6 +145,8 @@ mod restart_tests;
 mod reveal;
 #[cfg(test)]
 mod row_menu_tests;
+#[cfg(test)]
+mod scrolled_places_tests;
 mod settings_page;
 mod sidebar;
 mod site_panel;
@@ -243,6 +245,55 @@ struct Surveyed {
     look: u64,
 }
 
+/// A part that scrolls with places of the tree in it, besides the pages, the column of the
+/// sidebar, a site's question and the row of tabs, which have fields of their own in [`Survey`].
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum Area {
+    DownloadsPanel,
+    Menu,
+    TabMenu,
+    GroupMenu,
+    SitePanel,
+    Report,
+}
+
+impl Area {
+    const ALL: [Area; 6] = [
+        Area::DownloadsPanel,
+        Area::Menu,
+        Area::TabMenu,
+        Area::GroupMenu,
+        Area::SitePanel,
+        Area::Report,
+    ];
+
+    /// The id of what scrolls.
+    fn id(self) -> widget::Id {
+        match self {
+            Area::DownloadsPanel => widget::Id::new(download_view::PANEL_SCROLL_ID),
+            Area::Menu => widget::Id::new(menu_view::SCROLL_ID),
+            Area::TabMenu => widget::Id::new(crate::tab_menu_view::SCROLL_ID),
+            Area::GroupMenu => widget::Id::new(crate::group_menu_view::SCROLL_ID),
+            Area::SitePanel => widget::Id::new(site_view::SCROLL_ID),
+            Area::Report => report_view::scroll_id(),
+        }
+    }
+
+    /// The area that a part stands in, if it is one of these.
+    fn of(part: Part) -> Option<Area> {
+        match part {
+            Part::DownloadsPanelStop(_) | Part::DownloadsPanelRow(_) => Some(Area::DownloadsPanel),
+            Part::MenuLine | Part::MenuStop(_) => Some(Area::Menu),
+            Part::TabMenuStop(_) => Some(Area::TabMenu),
+            Part::GroupMenuStop(_) => Some(Area::GroupMenu),
+            Part::PanelHeading | Part::PanelControl(_) => Some(Area::SitePanel),
+            // The page of a failed load has the same parts, and does not scroll.
+            Part::Ours | Part::OursButton(_) => Some(Area::Report),
+            _ => None,
+        }
+    }
+}
+
 /// Walks Iced's widgets and notes where each of the parts that have an id is. Iced's own widgets
 /// know their place and say nothing about their name or role, so this is all the accessibility
 /// tree takes from Iced (`docs/design/accessibility-route.md`, section 5.2), apart from the
@@ -265,6 +316,8 @@ struct Survey {
     tab_scroll: f32,
     /// The same for a site's question, which scrolls in a low window.
     question_scroll: f32,
+    /// The same for each [`Area`] that Iced has told of.
+    areas: HashMap<Area, f32>,
 }
 
 impl Survey {
@@ -299,6 +352,9 @@ impl Survey {
                     Part::QuestionSentence | Part::QuestionAnswer(_) => self.question_scroll,
                     _ => moved,
                 };
+                let moved = Area::of(*part)
+                    .and_then(|area| self.areas.get(&area).copied())
+                    .unwrap_or(moved);
                 let moved_x = match part {
                     Part::Tab(_) | Part::Group(_) => self.tab_scroll,
                     _ => 0.0,
@@ -326,7 +382,7 @@ impl Operation<Surveyed> for Survey {
         self.note(id, bounds);
     }
 
-    /// The part of the settings page that scrolls, which Iced asks about before what is in it.
+    /// A part that scrolls, which Iced asks about before what is in it.
     fn scrollable(
         &mut self,
         id: Option<&widget::Id>,
@@ -350,6 +406,9 @@ impl Operation<Surveyed> for Survey {
         }
         if id == Some(&tab_view::scroll_id()) {
             self.tab_scroll = translation.x;
+        }
+        if let Some(area) = Area::ALL.into_iter().find(|area| id == Some(&area.id())) {
+            self.areas.insert(area, translation.y);
         }
     }
 

@@ -27,6 +27,7 @@
 
 mod admit;
 mod budget;
+mod flight;
 mod gate;
 mod gpu;
 mod handed_ports;
@@ -76,6 +77,7 @@ pub use crate::budget::{
     QUEUED_REGIONS_OF_A_PROCESS,
 };
 pub use crate::compiler::admit as admit_wasm_compiler;
+pub use crate::flight::{MOST_BYTES_IN_FLIGHT_OF_A_PROCESS, MOST_IN_FLIGHT_OF_A_PROCESS};
 pub use crate::gate::{
     Owed, TurnedAway, gate, gate_answering, gate_direct, gate_direct_notify, gate_direct_then,
 };

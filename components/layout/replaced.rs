@@ -274,6 +274,8 @@ pub(crate) enum ReplacedContentKind {
         /// Boxed because it is rarely there, to keep the enum small.
         previous_vector_image: Option<Box<VectorImage>>,
         has_viewbox: bool,
+        /// [`SVGElementData::follows_size`].
+        follows_size: bool,
         /// What goes on the picture, if the element has HTML that can be shown.
         html: Option<Box<SVGHtmlContent>>,
     },
@@ -481,6 +483,7 @@ impl ReplacedContents {
                 vector_image,
                 previous_vector_image,
                 has_viewbox: svg_data.view_box_ratio.is_some(),
+                follows_size: svg_data.follows_size,
                 html,
             },
             natural_size,
@@ -795,8 +798,15 @@ impl ReplacedContents {
                 vector_image,
                 previous_vector_image,
                 has_viewbox,
+                follows_size,
                 html,
             } => {
+                if *follows_size {
+                    layout_context.image_resolver.note_svg_size(
+                        self.base_fragment_info.tag.unwrap().node,
+                        (size.width.to_f32_px(), size.height.to_f32_px()),
+                    );
+                }
                 let vector_image = vector_image.as_ref().or(previous_vector_image.as_deref());
                 let tag = self.base_fragment_info.tag.unwrap();
                 let scale = layout_context.style_context.device_pixel_ratio();

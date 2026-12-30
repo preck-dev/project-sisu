@@ -507,6 +507,9 @@ pub(crate) struct Window {
     #[conditional_malloc_size_of]
     layout_marker: DomRefCell<Rc<Cell<bool>>>,
 
+    /// Whether an inline SVG has got other HTML for layout since the last query began.
+    new_svg_html: Cell<bool>,
+
     /// <https://dom.spec.whatwg.org/#window-current-event>
     current_event: MutNullableDom<Event>,
 
@@ -2886,6 +2889,12 @@ impl Window {
         // fires the scroll events. With less motion every scroll is instant.
         if self.scrolls_smoothly(cx, behavior, element) {
             self.prepare_to_glide(cx, scroll_id);
+            // A list that was cut does not hold all that a gliding page passes: with the page
+            // marked as gliding, this builds a whole one before the glide starts.
+            if scroll_id.is_root() && self.layout().whole_list_due_in().is_some() {
+                let here = self.scroll_offset(cx);
+                self.reflow_for_scroll(cx, scroll_id, here);
+            }
             self.paint_api().smooth_scroll_node(
                 self.webview_id(),
                 self.pipeline_id(),
@@ -3234,6 +3243,10 @@ impl Window {
             viewport_details: self.viewport_details.get(),
             origin: self.origin().immutable().clone(),
             reflow_goal,
+            viewport_gliding: self
+                .gliding
+                .borrow()
+                .contains(&self.pipeline_id().root_scroll_id()),
             animation_timeline_value: document.current_animation_timeline_value(),
             animations: document.animation_manager().sets(),
             animating_images: document.animation_manager().animating_images(),
@@ -3269,6 +3282,7 @@ impl Window {
             reflow_result.pending_images,
             reflow_result.pending_rasterization_images,
             reflow_result.pending_svg_elements_for_serialization,
+            reflow_result.svg_sizes,
         );
 
         if let Some(candidate) = reflow_result.lcp_candidate {
@@ -3289,6 +3303,10 @@ impl Window {
         }
 
         document.update_animations_post_reflow();
+
+        // Not only after `BuiltDisplayList`: that says that a list was sent, and one that is cut
+        // can be the same as the last one.
+        document.plan_whole_display_list();
 
         if let Some(addresses) = reflow_result.scroll_box_nodes {
             self.process_scroll_box_nodes_post_reflow(addresses, &document);
@@ -3473,7 +3491,17 @@ impl Window {
 
     /// Trigger a reflow that is required by certain queries.
     pub(crate) fn layout_reflow(&self, cx: &mut JSContext, query_msg: QueryMsg) {
-        self.reflow(cx, ReflowGoal::LayoutQuery(query_msg));
+        self.new_svg_html.set(false);
+        self.reflow(cx, ReflowGoal::LayoutQuery(query_msg.clone()));
+        // Which HTML of an inline SVG is shown is found out after a reflow, so the query needs
+        // another one.
+        if self.new_svg_html.take() {
+            self.reflow(cx, ReflowGoal::LayoutQuery(query_msg));
+        }
+    }
+
+    pub(crate) fn note_new_svg_html(&self) {
+        self.new_svg_html.set(true);
     }
 
     /// Trigger a reflow in preparation for subsequent queries that don't perform a reflow.
@@ -4466,6 +4494,7 @@ impl Window {
         pending_images: Vec<PendingImage>,
         pending_rasterization_images: Vec<PendingRasterizationImage>,
         pending_svg_element_for_serialization: Vec<UntrustedNodeAddress>,
+        svg_sizes: Vec<(UntrustedNodeAddress, (f32, f32))>,
     ) {
         let pipeline_id = self.pipeline_id();
         let image_cache = self.image_cache();
@@ -4539,7 +4568,25 @@ impl Window {
                 DomRoot::downcast::<SVGSVGElement>(node).unwrap()
             })
             .collect();
-        for svg in &restyled_svgs {
+        // Pictures in which percentages refer to the size of the element, which layout has found.
+        // The last one that it found counts.
+        let mut sizes = FxHashMap::default();
+        for (node, size) in svg_sizes {
+            let node = unsafe { from_untrusted_node_address(node) };
+            sizes.insert(node.to_opaque(), (node, size));
+        }
+        let mut resized_svgs = Vec::new();
+        for (opaque, (node, size)) in sizes {
+            let svg = DomRoot::downcast::<SVGSVGElement>(node).unwrap();
+            if svg.set_viewport_size(size) &&
+                !restyled_svgs
+                    .iter()
+                    .any(|svg| svg.upcast::<Node>().to_opaque() == opaque)
+            {
+                resized_svgs.push(svg);
+            }
+        }
+        for svg in restyled_svgs.iter().chain(&resized_svgs) {
             update(cx, svg);
         }
 
@@ -4843,6 +4890,7 @@ impl Window {
             throttled: Cell::new(false),
             webview_hidden: Cell::new(false),
             layout_marker: DomRefCell::new(Rc::new(Cell::new(true))),
+            new_svg_html: Cell::new(false),
             current_event: MutNullableDom::new(None),
             trusted_types: Default::default(),
             reporting_observer_list: Default::default(),

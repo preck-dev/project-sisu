@@ -613,6 +613,8 @@ pub enum Part {
     Downloads,
     DownloadsPanel,
     DownloadsPanelStop(usize),
+    /// The row with this number of the downloads panel.
+    DownloadsPanelRow(usize),
     DownloadsPage,
     DownloadsPageStop(usize),
     /// The page of ours for a failed load, and its button with this number.

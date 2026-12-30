@@ -11,7 +11,7 @@ use std::fmt::Debug;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use accesskit::{ActionRequest, Node};
 use app_units::Au;
@@ -98,7 +98,7 @@ use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
 use crate::display_list::moving::{AnimatedBoxes, SentList};
 use crate::display_list::{
     DisplayListBuilder, DisplayListHash, HitTest, LastSent, MaskImages, PaintTimingHandler,
-    StackingContextTree, TopLayerContents,
+    StackingContextTree, TopLayerContents, interest,
 };
 use crate::dom::NodeExt;
 use crate::query::{
@@ -185,8 +185,8 @@ pub struct LayoutThread {
     /// Is this the first reflow in this LayoutThread?
     have_ever_generated_display_list: Cell<bool>,
 
-    /// How many boxes the last display list left out as too far from the visible area.
-    left_out_of_last_list: Cell<u32>,
+    /// When the last display list was built, and what it holds of the page.
+    last_list: interest::LastList,
 
     /// Whether the last display list we sent was effectively empty.
     last_display_list_was_empty: Cell<bool>,
@@ -913,6 +913,9 @@ impl Layout for LayoutThread {
             .scroll_tree
             .set_all_scroll_offsets(scroll_states);
         self.last_hit_test.take();
+        if scroll_states.contains_key(&self.id.root_scroll_id()) {
+            self.last_list.scrolled_by_renderer();
+        }
 
         // Accessibility node bounds are relative to the viewport origin, so a renderer scroll
         // makes every one of them stale without any reflow occurring. Requesting an accessibility
@@ -961,7 +964,11 @@ impl Layout for LayoutThread {
     }
 
     fn left_out_of_last_list(&self) -> u32 {
-        self.left_out_of_last_list.get()
+        self.last_list.left_out()
+    }
+
+    fn whole_list_due_in(&self) -> Option<Duration> {
+        self.last_list.whole_list_due_in()
     }
 
     fn forget_last_display_list(&self) {
@@ -1097,7 +1104,7 @@ impl LayoutThread {
             font_context: config.font_context,
             have_added_user_agent_stylesheets: false,
             have_ever_generated_display_list: Cell::new(false),
-            left_out_of_last_list: Cell::new(0),
+            last_list: Default::default(),
             last_display_list_was_empty: Cell::new(true),
             device_has_changed: false,
             need_containing_block_calculation: Cell::new(false),
@@ -1149,6 +1156,39 @@ impl LayoutThread {
             current_time_for_animations: animation_timeline_value,
             traversal_flags,
             snapshot_map,
+        }
+    }
+
+    /// Asks for a new list if the last one was cut and does not hold what is about to be seen.
+    fn need_a_list_for_the_view(&self, reflow_request: &ReflowRequest) {
+        let Some(area) = self.last_list.area() else {
+            return;
+        };
+        // On its way somewhere the page can pass any place.
+        if reflow_request.viewport_gliding {
+            self.need_new_display_list.set(true);
+            return;
+        }
+        let tree = self.stacking_context_tree.borrow();
+        let Some(info) = tree.as_ref().map(|tree| &tree.paint_info) else {
+            return;
+        };
+        let Some((mut viewport, content)) =
+            interest::view_of_page(info, reflow_request.viewport_details.size)
+        else {
+            return;
+        };
+        // A script that scrolls the page gets the list of the new place before the scroll.
+        if let ReflowGoal::UpdateScrollNode(id, to) = reflow_request.reflow_goal &&
+            id == self.id.root_scroll_id() &&
+            let Some((_, at)) = info
+                .scroll_tree
+                .reachable_offset(id, to, ScrollType::Script)
+        {
+            viewport.origin = Point2D::new(Au::from_f32_px(at.x), Au::from_f32_px(at.y));
+        }
+        if !interest::holds(area, viewport, content) {
+            self.need_new_display_list.set(true);
         }
     }
 
@@ -1214,13 +1254,17 @@ impl LayoutThread {
 
     /// Checks whether we need to update the scroll node, and report whether the
     /// node is scrolled. We need to update the scroll node whenever it is requested.
-    fn handle_update_scroll_node_request(&self, reflow_request: &ReflowRequest) -> bool {
-        if let ReflowGoal::UpdateScrollNode(external_scroll_id, offset) = reflow_request.reflow_goal
-        {
-            self.set_scroll_offset_from_script(external_scroll_id, offset)
-        } else {
-            false
-        }
+    /// Returns the node and its new offset if it moved. `Paint` has yet to be told.
+    fn handle_update_scroll_node_request(
+        &self,
+        reflow_request: &ReflowRequest,
+    ) -> Option<(ExternalScrollId, LayoutVector2D)> {
+        let ReflowGoal::UpdateScrollNode(external_scroll_id, offset) = reflow_request.reflow_goal
+        else {
+            return None;
+        };
+        self.set_scroll_offset_from_script(external_scroll_id, offset)
+            .map(|offset| (external_scroll_id, offset))
     }
 
     fn handle_accessibility_tree_update(
@@ -1310,13 +1354,18 @@ impl LayoutThread {
             self.need_new_display_list.set(true);
         }
 
+        self.need_a_list_for_the_view(&reflow_request);
+
         if self.can_skip_reflow_request_entirely(&reflow_request) {
             // We can skip layout, but we might need to update a scroll node.
             return self
                 .handle_update_scroll_node_request(&reflow_request)
-                .then(|| ReflowResult {
-                    reflow_phases_run: ReflowPhasesRun::UpdatedScrollNodeOffset,
-                    ..Default::default()
+                .map(|(id, offset)| {
+                    self.tell_paint_of_scroll(id, offset);
+                    ReflowResult {
+                        reflow_phases_run: ReflowPhasesRun::UpdatedScrollNodeOffset,
+                        ..Default::default()
+                    }
                 });
         }
 
@@ -1341,6 +1390,7 @@ impl LayoutThread {
                 pending_images: Mutex::default(),
                 pending_rasterization_images: Mutex::default(),
                 pending_svg_elements_for_serialization: Mutex::default(),
+                svg_sizes: Mutex::default(),
                 animating_images: reflow_request.animating_images.clone(),
                 animation_timeline_value: reflow_request.animation_timeline_value,
             });
@@ -1406,13 +1456,17 @@ impl LayoutThread {
             if self.build_stacking_context_tree_for_reflow(&reflow_request) {
                 reflow_phases_run.insert(ReflowPhasesRun::BuiltStackingContextTree);
             }
+            // Before the list, which is cut around the new place; `Paint` hears of the scroll
+            // after it has that list.
+            let scrolled = self.handle_update_scroll_node_request(&reflow_request);
             if self.build_display_list(&reflow_request, &image_resolver, &mut reflow_statistics) {
                 reflow_phases_run.insert(ReflowPhasesRun::BuiltDisplayList);
             }
             if self.send_property_update(&reflow_request) {
                 reflow_phases_run.insert(ReflowPhasesRun::UpdatedProperties);
             }
-            if self.handle_update_scroll_node_request(&reflow_request) {
+            if let Some((id, offset)) = scrolled {
+                self.tell_paint_of_scroll(id, offset);
                 reflow_phases_run.insert(ReflowPhasesRun::UpdatedScrollNodeOffset);
             }
 
@@ -1428,6 +1482,7 @@ impl LayoutThread {
                 std::mem::take(&mut *image_resolver.pending_rasterization_images.lock());
             let pending_svg_elements_for_serialization =
                 std::mem::take(&mut *image_resolver.pending_svg_elements_for_serialization.lock());
+            let svg_sizes = std::mem::take(&mut *image_resolver.svg_sizes.lock());
 
             let scroll_box_nodes = reflow_phases_run
                 .contains(ReflowPhasesRun::BuiltDisplayList)
@@ -1439,6 +1494,7 @@ impl LayoutThread {
                 pending_images,
                 pending_rasterization_images,
                 pending_svg_elements_for_serialization,
+                svg_sizes,
                 iframe_sizes: Some(iframe_sizes),
                 changed_web_fonts,
                 container_queries_pending: self.container_queries_pending.get(),
@@ -2057,7 +2113,8 @@ impl LayoutThread {
             paint_timing_handler,
             reflow_statistics,
             reflow_request.frame_focused,
-            &self.left_out_of_last_list,
+            self.last_list.cuts_next(reflow_request.viewport_gliding),
+            &self.last_list,
         );
 
         stacking_context_tree.paint_info.paint_timing_info = reflow_request.paint_timing_info;
@@ -2127,41 +2184,38 @@ impl LayoutThread {
         &self,
         external_scroll_id: ExternalScrollId,
         offset: LayoutVector2D,
-    ) -> bool {
-        let mut stacking_context_tree = self.stacking_context_tree.borrow_mut();
-        let Some(stacking_context_tree) = stacking_context_tree.as_mut() else {
-            return false;
-        };
-
-        if let Some(offset) = stacking_context_tree
+    ) -> Option<LayoutVector2D> {
+        let offset = self
+            .stacking_context_tree
+            .borrow_mut()
+            .as_mut()?
             .paint_info
             .scroll_tree
             .set_scroll_offset_for_node_with_external_scroll_id(
                 external_scroll_id,
                 offset,
                 ScrollType::Script,
-            )
+            )?;
+        self.last_hit_test.take();
+        Some(offset)
+    }
+
+    fn tell_paint_of_scroll(&self, external_scroll_id: ExternalScrollId, offset: LayoutVector2D) {
+        self.paint_api.scroll_node_by_delta(
+            self.webview_id,
+            self.id.into(),
+            offset,
+            external_scroll_id,
+        );
+
+        if self.accessibility_active() &&
+            let Some(accessibility_tree) = self.accessibility_tree.borrow_mut().as_mut()
         {
-            self.last_hit_test.take();
-            self.paint_api.scroll_node_by_delta(
-                self.webview_id,
-                self.id.into(),
-                offset,
-                external_scroll_id,
-            );
+            accessibility_tree.add_pending_scroll_update(external_scroll_id, offset);
 
-            if self.accessibility_active() &&
-                let Some(accessibility_tree) = self.accessibility_tree.borrow_mut().as_mut()
-            {
-                accessibility_tree.add_pending_scroll_update(external_scroll_id, offset);
-
-                // Ensure the scroll updates are applied in the accessibility tree and sent to the
-                // embedder, even if there are no other changes which affect the accessibility tree.
-                self.set_force_accessibility_update_if_active();
-            }
-            true
-        } else {
-            false
+            // Ensure the scroll updates are applied in the accessibility tree and sent to the
+            // embedder, even if there are no other changes which affect the accessibility tree.
+            self.set_force_accessibility_update_if_active();
         }
     }
 
@@ -2196,6 +2250,7 @@ impl LayoutThread {
         self.need_new_display_list.set(false);
         self.last_display_list_hash.forget();
         self.animated.list_dropped();
+        self.last_list.forget();
 
         // If the last display list was also empty a new one is not necessary.
         if self.last_display_list_was_empty.get() {

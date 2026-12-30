@@ -11,7 +11,7 @@ use servo_base::{Epoch, generic_channel};
 use servo_canvas_traits::canvas::{CanvasCommand, CanvasId};
 use webrender_api::ImageKey;
 
-use super::canvas_state::CanvasState;
+use super::canvas_state::{CanvasState, read_back};
 use crate::canvas_context::{CanvasContext, CanvasHelpers, HTMLCanvasElementOrOffscreenCanvas};
 use crate::dom::bindings::codegen::Bindings::CanvasRenderingContext2DBinding::{
     CanvasColorType, CanvasDirection, CanvasFillRule, CanvasImageSource, CanvasLineCap,
@@ -180,7 +180,7 @@ impl CanvasContext for CanvasRenderingContext2D {
         let (sender, receiver) = generic_channel::channel().unwrap();
         self.canvas_state
             .send_canvas_command_immediate(CanvasCommand::GetImageData(None, sender));
-        Some(receiver.recv().unwrap().to_owned())
+        read_back(receiver)
     }
 
     fn origin_is_clean(&self) -> bool {

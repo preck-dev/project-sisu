@@ -44,7 +44,7 @@ use crate::connector::{Road, TlsConfig, within_setup_limit};
 use crate::cookie::ServoCookie;
 use crate::door::{Door, Guarded};
 use crate::fetch::methods::CancellationListener;
-use crate::http_loader::HttpState;
+use crate::http_loader::{HttpState, may_use_cookies};
 
 /// Create a Request object for the initial HTTP request.
 /// This request contains `Origin`, `Sec-WebSocket-Protocol`, `Authorization`,
@@ -104,19 +104,24 @@ pub fn create_handshake_request(
         headers.insert("Sec-WebSocket-Protocol", HeaderValue::from_str(&protocols)?);
     }
 
-    let mut cookie_jar = http_state.cookie_jar.write();
-    cookie_jar.remove_expired_cookies_for_url(&request.url);
-    if let Some(cookie_list) = cookie_jar.cookies_for_url(&request.url, CookieSource::HTTP) {
-        headers.insert("Cookie", HeaderValue::from_str(&cookie_list)?);
+    let mut request = request.headers(headers).build();
+    let url = request.url();
+    if may_use_cookies(&request, &url) {
+        if url.password().is_some() || url.username() != "" {
+            request.headers.typed_insert(Authorization::basic(
+                url.username(),
+                url.password().unwrap_or(""),
+            ));
+        }
+        let mut cookie_jar = http_state.cookie_jar.write();
+        cookie_jar.remove_expired_cookies_for_url(&url);
+        if let Some(cookie_list) = cookie_jar.cookies_for_url(&url, CookieSource::HTTP) {
+            request
+                .headers
+                .insert("Cookie", HeaderValue::from_str(&cookie_list)?);
+        }
     }
-
-    if request.url.password().is_some() || request.url.username() != "" {
-        headers.typed_insert(Authorization::basic(
-            request.url.username(),
-            request.url.password().unwrap_or(""),
-        ));
-    }
-    Ok(request.headers(headers).build())
+    Ok(request)
 }
 
 /// Process an HTTP response resulting from a WS handshake.
@@ -128,6 +133,7 @@ fn process_ws_response(
     response: &Response,
     resource_url: &ServoUrl,
     protocols: &[String],
+    takes_cookies: bool,
 ) -> Result<Option<String>, Error> {
     trace!("processing websocket http response for {}", resource_url);
     let mut protocol_in_use = None;
@@ -141,18 +147,20 @@ fn process_ws_response(
         protocol_in_use = Some(protocol_name.to_string());
     }
 
-    let mut jar = http_state.cookie_jar.write();
-    // TODO(eijebong): Replace thise once typed headers settled on a cookie impl
-    for cookie in response.headers().get_all(header::SET_COOKIE) {
-        let cookie_bytes = cookie.as_bytes();
-        if !ServoCookie::is_valid_name_or_value(cookie_bytes) {
-            continue;
-        }
-        if let Ok(s) = std::str::from_utf8(cookie_bytes) &&
-            let Some(cookie) =
-                ServoCookie::from_cookie_string(s, resource_url, CookieSource::HTTP)
-        {
-            jar.push(cookie, resource_url, CookieSource::HTTP);
+    if takes_cookies {
+        let mut jar = http_state.cookie_jar.write();
+        // TODO(eijebong): Replace thise once typed headers settled on a cookie impl
+        for cookie in response.headers().get_all(header::SET_COOKIE) {
+            let cookie_bytes = cookie.as_bytes();
+            if !ServoCookie::is_valid_name_or_value(cookie_bytes) {
+                continue;
+            }
+            if let Ok(s) = std::str::from_utf8(cookie_bytes) &&
+                let Some(cookie) =
+                    ServoCookie::from_cookie_string(s, resource_url, CookieSource::HTTP)
+            {
+                jar.push(cookie, resource_url, CookieSource::HTTP);
+            }
         }
     }
 
@@ -440,7 +448,13 @@ pub(crate) async fn start_websocket(
         result = connection => result?,
     };
 
-    let protocol_in_use = process_ws_response(&http_state, &response, &url, protocols)?;
+    let protocol_in_use = process_ws_response(
+        &http_state,
+        &response,
+        &url,
+        protocols,
+        may_use_cookies(client, &url),
+    )?;
 
     if !initiated_close.load(Ordering::SeqCst) {
         if resource_event_sender

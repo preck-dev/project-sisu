@@ -88,6 +88,30 @@ impl Drop for Slot {
     }
 }
 
+/// The most descriptors that one message can carry (Linux's `SCM_MAX_FD`).
+#[cfg(target_os = "linux")]
+const MOST_IN_ONE_MESSAGE: u64 = 253;
+
+/// The most that may be in flight in answers to all content processes together, for a first
+/// process that may have `limit` descriptors open (check 39, #532).
+///
+/// Linux refuses a send of a descriptor when the user has more in flight than the **sender's**
+/// limit. The children can bring the count to their own limit (`preck_process::child_limit`)
+/// and one message more. Of the room that this leaves under the first process's limit the
+/// answers have half, and at most a quarter of the limit:
+/// `min(limit / 4, (limit - child_limit - 253) / 2)`, which is 1,921 of 8,192 and 129 of 4,096.
+/// The other half is for the messages that are written whatever the total says, and for the
+/// first process's own. A first process whose children are not limited has no room to work
+/// out, and gets the quarter.
+fn most_in_flight(limit: u64) -> u64 {
+    let quarter = limit / 4;
+    #[cfg(target_os = "linux")]
+    if let Some(children) = preck_process::child_limit(limit) {
+        return quarter.min(limit.saturating_sub(children + MOST_IN_ONE_MESSAGE) / 2);
+    }
+    quarter
+}
+
 /// The descriptors of the first process that content processes may use, all of them together.
 #[derive(Debug)]
 pub struct DescriptorBudget {
@@ -96,6 +120,11 @@ pub struct DescriptorBudget {
     /// How much of `most` is for whoever asks.
     shared: usize,
     used: AtomicUsize,
+    /// The most that may be in flight for all content processes together, and what is (see
+    /// [`crate::flight`]). These descriptors are in no table of the first process, so they are
+    /// not part of `used`.
+    most_in_flight: usize,
+    in_flight: AtomicUsize,
     /// What the closed processes of each site still hold.
     left: Mutex<HashMap<Host, Vec<Weak<AtomicUsize>>>>,
 }
@@ -104,20 +133,23 @@ impl DescriptorBudget {
     /// The budget for a first process that may have `limit` descriptors open. A quarter of them
     /// is its reserve.
     pub fn for_limit(limit: u64) -> Arc<DescriptorBudget> {
+        let in_flight = usize::try_from(most_in_flight(limit)).unwrap_or(usize::MAX);
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-        DescriptorBudget::of(limit - limit / 4)
+        DescriptorBudget::of(limit - limit / 4, in_flight)
     }
 
     /// No bound: for a test of the bounds of one process.
     pub fn unlimited() -> Arc<DescriptorBudget> {
-        DescriptorBudget::of(usize::MAX)
+        DescriptorBudget::of(usize::MAX, usize::MAX)
     }
 
-    fn of(most: usize) -> Arc<DescriptorBudget> {
+    fn of(most: usize, most_in_flight: usize) -> Arc<DescriptorBudget> {
         Arc::new(DescriptorBudget {
             most,
             shared: most / 2,
             used: AtomicUsize::new(0),
+            most_in_flight,
+            in_flight: AtomicUsize::new(0),
             left: Mutex::default(),
         })
     }
@@ -171,6 +203,44 @@ impl DescriptorBudget {
     /// What they hold now.
     pub fn used(&self) -> usize {
         self.used.load(Ordering::Relaxed)
+    }
+
+    /// The most that may be in flight in answers to all content processes together.
+    pub fn most_in_flight(&self) -> usize {
+        self.most_in_flight
+    }
+
+    /// What is in flight in them now.
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::Relaxed)
+    }
+
+    /// Count `cost` descriptors that are about to be in flight, if there is room for them, or
+    /// whatever the total if `anyway`.
+    pub(crate) fn put_in_flight(&self, cost: usize, anyway: bool) -> bool {
+        // Added only if it fits, so that the count is never seen over the total for what was
+        // then not taken.
+        let mut before = self.in_flight.load(Ordering::Relaxed);
+        loop {
+            let after = before.saturating_add(cost);
+            if !anyway && after > self.most_in_flight {
+                return false;
+            }
+            match self.in_flight.compare_exchange_weak(
+                before,
+                after,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return true,
+                Err(now) => before = now,
+            }
+        }
+    }
+
+    /// They have been taken.
+    pub(crate) fn taken(&self, cost: usize) {
+        self.in_flight.fetch_sub(cost, Ordering::Relaxed);
     }
 
     /// Count `cost` descriptors that are held whatever the budget says (a process has started).

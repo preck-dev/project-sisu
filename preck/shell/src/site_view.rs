@@ -30,6 +30,8 @@ use crate::{fonts, look, strings};
 pub const BUTTON_ID: &str = "site-button";
 pub const PANEL_ID: &str = "site-panel";
 pub const HEADING_ID: &str = "site-panel-heading";
+/// The id of the part of the panel that scrolls, which is all of it.
+pub const SCROLL_ID: &str = "site-panel-scroll";
 
 /// The id of a control of the panel.
 pub fn control_id(control: Control) -> Id {
@@ -347,13 +349,17 @@ pub fn panel<'a, M: Clone + 'a>(
     }
     // A click inside the panel is the panel's: it reaches nothing under it.
     mouse_area(
-        container(scrollable(body).height(Length::Shrink))
-            .id(Id::new(PANEL_ID))
-            // The panel's own edge stays in view round the lines.
-            .padding(look::EDGE_WIDTH)
-            .width(Length::Fixed(PANEL_WIDTH))
-            .max_height(PANEL_MAX_HEIGHT)
-            .style(paint.panel()),
+        container(
+            scrollable(body)
+                .id(Id::new(SCROLL_ID))
+                .height(Length::Shrink),
+        )
+        .id(Id::new(PANEL_ID))
+        // The panel's own edge stays in view round the lines.
+        .padding(look::EDGE_WIDTH)
+        .width(Length::Fixed(PANEL_WIDTH))
+        .max_height(PANEL_MAX_HEIGHT)
+        .style(paint.panel()),
     )
     .into()
 }
