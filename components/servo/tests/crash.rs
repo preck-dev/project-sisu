@@ -65,7 +65,8 @@ fn wait_until_shown(servo_test: &ServoTest, webview: &WebView, title: &str) {
 
 /// As [`wait_until_shown`], for what `expression` says in that page.
 fn wait_until_said(servo_test: &ServoTest, webview: &WebView, expression: &str, expected: &str) {
-    servo_test.set_deadline(Duration::from_secs(30));
+    // Later than the check below, so that a page that never says so is reported with what it said.
+    servo_test.set_deadline(Duration::from_secs(60));
     let started = Instant::now();
     let script = format!("window.marked ? 'the old page' : {expression}");
     loop {
@@ -82,10 +83,39 @@ fn wait_until_said(servo_test: &ServoTest, webview: &WebView, expression: &str, 
     }
 }
 
-/// Ends the script thread of the page, and returns as soon as the embedder is told: the crash
-/// page is not there yet.
+/// As [`wait_until_said`], after Back or Forward to the entry of a page that a crash took.
+/// What is asked for right after a crash usually takes the lost page's place, and the history
+/// then loads the lost page again. But the crash page can be there first, on a busy machine,
+/// and nothing here can hold it back. Then it has that entry, and its reload brings the lost page
+/// back. `expected` is in the address of the lost page, after `GET ` if it starts with that.
+fn wait_until_said_again(
+    servo_test: &ServoTest,
+    webview: &WebView,
+    expression: &str,
+    expected: &str,
+) {
+    let address = expected.trim_start_matches("GET ");
+    // Another page's crash page may be shown until the Back is done: a reload would end it. The
+    // mark keeps the answers that follow from asking for a second reload.
+    let expression = format!(
+        "!document.body?.textContent.includes('Servo crashed!') ? {expression} \
+         : !location.href.includes('{address}') ? 'another crash page' \
+         : (window.marked = true, location.reload(), 'the crash page')"
+    );
+    wait_until_said(servo_test, webview, &expression, expected);
+}
+
+/// As [`wait_until_said_again`], for the title of the page.
+fn wait_until_shown_again(servo_test: &ServoTest, webview: &WebView, title: &str) {
+    wait_until_said_again(servo_test, webview, "document.title", title);
+}
+
+/// Ends the script thread of the page, and returns as soon as the embedder is told. The crash
+/// page is usually not there yet, but it can be: see [`wait_until_said_again`].
 fn crash(servo_test: &ServoTest, webview: &WebView, delegate: &Rc<WebViewDelegateImpl>) {
-    servo_test.set_deadline(Duration::from_secs(30));
+    // The thread that panics reads the debug symbols for its backtrace before it tells anyone.
+    // The first time in a process, that took more than 30 s on a busy machine.
+    servo_test.set_deadline(Duration::from_secs(90));
     let told = delegate.crashes.get();
     let _ = evaluate_javascript(
         servo_test,
@@ -119,16 +149,16 @@ fn test_a_request_right_after_a_crash_is_not_lost() {
 
     crash(&servo_test, &webview, &delegate);
     webview.go_back(1);
-    wait_until_shown(&servo_test, &webview, "address48");
+    wait_until_shown_again(&servo_test, &webview, "address48");
     webview.go_forward(1);
-    wait_until_shown(&servo_test, &webview, "address49");
+    wait_until_shown_again(&servo_test, &webview, "address49");
 
     // The page that was lost is in the history behind the address that took its place.
     crash(&servo_test, &webview, &delegate);
     webview.load(titled("after"));
     wait_until_shown(&servo_test, &webview, "after");
     webview.go_back(1);
-    wait_until_shown(&servo_test, &webview, "address49");
+    wait_until_shown_again(&servo_test, &webview, "address49");
 }
 
 /// Issue #1155: a page that a form brought is loaded again with `GET`, also after a redirect.
@@ -179,7 +209,7 @@ fn test_a_form_is_not_sent_again_after_a_crash() {
     webview.load(address("/other"));
     wait_until_shown(&servo_test, &webview, "GET /other");
     webview.go_back(1);
-    wait_until_shown(&servo_test, &webview, "GET /sent");
+    wait_until_shown_again(&servo_test, &webview, "GET /sent");
 
     // The same for one that is lost while it is in the history.
     webview.go_back(1);
@@ -219,7 +249,9 @@ fn test_back_within_a_page_right_after_a_crash() {
         "history.pushState(null, '', '/second'); history.pushState(null, '', '/third'); 'done'",
     );
     assert_eq!(pushed, Ok(JSValue::String("done".into())));
-    let shows = |path: &str| wait_until_said(&servo_test, &webview, "location.pathname", path);
+    // A crash page has the address of the page that was lost, so its path alone says nothing.
+    let shows =
+        |path: &str| wait_until_said_again(&servo_test, &webview, "location.pathname", path);
     shows("/third");
 
     crash(&servo_test, &webview, &delegate);
@@ -311,7 +343,8 @@ fn test_a_panic_with_an_unfinished_object_takes_down_the_page_alone() {
              setTimeout(() => ServoTestUtils.panicWithAnUnfinishedObject(), 0);"
         };
         let _ = evaluate_javascript(&servo_test, webview.clone(), script);
-        servo_test.set_deadline(Duration::from_secs(30));
+        // As in `crash`: the first round reads the debug symbols.
+        servo_test.set_deadline(Duration::from_secs(90));
         servo_test.spin(|| delegate.crashes.get() == told);
         wait_until_said(
             &servo_test,

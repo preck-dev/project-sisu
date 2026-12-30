@@ -7,8 +7,8 @@
 //! A step of an animation that only moves or fades a box changes values of the display list that
 //! there is, and builds no new one (issue #2192).
 //!
-//! The animation clock is the test's, so each step is taken where the test says. Steps that have
-//! to follow each other before a new list is due are taken in one script.
+//! The animation clock is the test's, so each step is taken where the test says. Time makes no
+//! step build a list: every five seconds the last one is sent again (#2326).
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -163,6 +163,27 @@ fn test_steps_by_value_give_the_picture_of_a_new_list() {
     assert_eq!(by_value.get_pixel(250, 250).0[0], faded);
 
     // A change of another property takes the ordinary way, and says every value again.
+    page.text("document.body.style.color = 'red'; ''");
+    let by_list = page.picture();
+    assert!(by_value == by_list, "The two pictures differ");
+}
+
+#[test]
+fn test_a_step_long_after_the_list_sends_it_again_and_builds_none() {
+    let page = Page::new();
+    page.bind();
+    assert_eq!(page.text("step(100)"), "UpdatedProperties");
+    // By the clock of the machine, past the time after which the list goes to `Paint` again.
+    std::thread::sleep(Duration::from_millis(5100));
+    assert_eq!(page.text("step(100)"), "UpdatedProperties");
+    // As above: the last step is left to the rendering update of the page.
+    page.text("ServoTestUtils.advanceClock(1700); ''");
+    let by_value = page.picture();
+    assert_eq!(by_value.get_pixel(350, 78).0, [0, 255, 0, 255]);
+    assert_eq!(by_value.get_pixel(50, 50).0, [255, 255, 255, 255]);
+    let faded = by_value.get_pixel(50, 250).0[0];
+    assert!((80..=95).contains(&faded), "{faded}");
+
     page.text("document.body.style.color = 'red'; ''");
     let by_list = page.picture();
     assert!(by_value == by_list, "The two pictures differ");

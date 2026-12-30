@@ -6,6 +6,7 @@ use app_units::Au;
 use atomic_refcell::AtomicRefCell;
 use layout_api::LayoutNode;
 use malloc_size_of_derive::MallocSizeOf;
+use rustc_hash::FxHashMap;
 use script::layout_dom::{ServoDangerousStyleElement, ServoLayoutNode};
 use servo_arc::Arc;
 use style::context::SharedStyleContext;
@@ -70,9 +71,11 @@ pub(crate) enum IndependentFormattingContextContents {
 impl IndependentFormattingContextContents {
     fn subtree_size(&self) -> usize {
         match self {
-            IndependentFormattingContextContents::Replaced(_, widget) => widget
-                .as_ref()
-                .map_or(0, |widget| widget.borrow().subtree_size()),
+            IndependentFormattingContextContents::Replaced(replaced, widget) => widget
+                .iter()
+                .chain(replaced.foreign_objects())
+                .map(|inner| inner.borrow().subtree_size())
+                .sum(),
             IndependentFormattingContextContents::Flow(block_formatting_context) => {
                 block_formatting_context.contents.subtree_size()
             },
@@ -211,6 +214,21 @@ impl IndependentFormattingContext {
                     Self::construct_for_widget(context, node_and_style_info, propagated_data)
                 });
 
+                let mut contents = contents;
+                if node.pseudo_element_chain().is_empty() && !contents.is_content_replacement {
+                    // The HTML of a `<foreignObject>` that is not shown any more must not keep
+                    // its old place.
+                    if node.as_svg().is_some() {
+                        node.clear_fragments_and_dirty_fragment_caches_of_descendants();
+                    }
+                    Self::construct_foreign_objects(context, node, &mut contents, propagated_data);
+                }
+                if contents.is_svg_picture_only() {
+                    base_fragment_info
+                        .flags
+                        .insert(FragmentFlags::IS_SVG_PICTURE_ONLY);
+                }
+
                 return IndependentFormattingContextContents::Replaced(contents, widget);
             },
             Contents::Widget(non_replaced_contents) => {
@@ -267,6 +285,64 @@ impl IndependentFormattingContext {
                 ))
             },
         }
+    }
+
+    /// Make the boxes of the HTML in the `<foreignObject>` elements of an inline SVG.
+    fn construct_foreign_objects(
+        context: &LayoutContext,
+        svg: ServoLayoutNode<'_>,
+        contents: &mut ReplacedContents,
+        propagated_data: PropagatedBoxTreeData,
+    ) {
+        let Some(content) = contents.svg_html_mut() else {
+            return;
+        };
+
+        let mut found = FxHashMap::default();
+        let mut nodes: Vec<_> = svg.flat_tree_children().collect();
+        while let Some(node) = nodes.pop() {
+            if content
+                .html
+                .boxes
+                .iter()
+                .any(|html_box| html_box.node == node.opaque())
+            {
+                found.insert(node.opaque(), node);
+            } else {
+                nodes.extend(node.flat_tree_children());
+            }
+        }
+
+        content.boxes = content
+            .html
+            .boxes
+            .iter()
+            .map(|html_box| {
+                let node = *found.get(&html_box.node)?;
+                let info = NodeAndStyleInfo::new(node, node.style(&context.style_context));
+                if info.style.get_box().display.is_none() {
+                    return None;
+                }
+                let mut base_fragment_info: BaseFragmentInfo = (&info).into();
+                base_fragment_info
+                    .flags
+                    .insert(FragmentFlags::IS_SVG_FOREIGN_OBJECT);
+                let block =
+                    IndependentFormattingContextContents::Flow(BlockFormattingContext::construct(
+                        context,
+                        &info,
+                        NonReplacedContents::OfElement,
+                        propagated_data,
+                        false, /* is_list_item */
+                        BlockFormattingContextKind::new(&info),
+                    ));
+                let box_slot = node.box_slot();
+                let base = LayoutBoxBase::new(base_fragment_info, info.style);
+                let formatting_context = ArcRefCell::new(Self::new(base, block, propagated_data));
+                box_slot.set(LayoutBox::Widget(formatting_context.clone()));
+                Some(formatting_context)
+            })
+            .collect();
     }
 
     fn construct_for_widget(
@@ -674,9 +750,13 @@ impl IndependentFormattingContext {
 
     pub(crate) fn attached_to_tree(&self, layout_box: WeakLayoutBox) {
         match &self.contents {
-            IndependentFormattingContextContents::Replaced(_, widget) => {
-                if let Some(widget) = widget {
-                    widget.borrow_mut().base.parent_box.replace(layout_box);
+            IndependentFormattingContextContents::Replaced(replaced, widget) => {
+                for inner in widget.iter().chain(replaced.foreign_objects()) {
+                    inner
+                        .borrow_mut()
+                        .base
+                        .parent_box
+                        .replace(layout_box.clone());
                 }
             },
             IndependentFormattingContextContents::Flow(contents) => {

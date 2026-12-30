@@ -550,7 +550,8 @@ pub(crate) struct Document {
     /// <https://html.spec.whatwg.org/multipage/#list-of-scripts-that-will-execute-in-order-as-soon-as-possible>
     asap_in_order_scripts_list: PendingInOrderScriptVec,
     /// <https://html.spec.whatwg.org/multipage/#set-of-scripts-that-will-execute-as-soon-as-possible>
-    asap_scripts_set: DomRefCell<Vec<Dom<HTMLScriptElement>>>,
+    asap_scripts_set: DomRefCell<Vec<PendingScript>>,
+    pending_script_execution_task: Cell<bool>,
     /// <https://html.spec.whatwg.org/multipage/#animation-frame-callback-identifier>
     /// Current identifier of animation frame callback
     animation_frame_ident: Cell<u32>,
@@ -1806,12 +1807,8 @@ impl Document {
     pub(crate) fn title_changed(&self) {
         if self.browsing_context().is_some() {
             self.send_title_to_embedder();
-            let title = String::from(self.Title());
-            self.window
-                .send_to_constellation(ScriptToConstellationMessage::TitleChanged(
-                    self.window.pipeline_id(),
-                    title.clone(),
-                ));
+            #[cfg_attr(not(feature = "devtools"), expect(unused_variables))]
+            let title = self.send_title_to_constellation();
             #[cfg(feature = "devtools")]
             if let Some(chan) = self.window.as_global_scope().devtools_chan() {
                 let _ = chan.send(ScriptToDevtoolsControlMsg::TitleChanged(
@@ -1820,6 +1817,18 @@ impl Document {
                 ));
             }
         }
+    }
+
+    /// The constellation hears of each title and icon that is sent to the embedder, and has the
+    /// page shown say its own again if this one is not it (issue #2316).
+    fn send_title_to_constellation(&self) -> String {
+        let title = String::from(self.Title());
+        self.window
+            .send_to_constellation(ScriptToConstellationMessage::TitleChanged(
+                self.window.pipeline_id(),
+                title.clone(),
+            ));
+        title
     }
 
     /// Determine the title of the [`Document`] according to the specification at:
@@ -3004,11 +3013,35 @@ impl Document {
         }
     }
 
+    pub(crate) fn process_pending_scripts(&self) {
+        if self.pending_script_execution_task.replace(true) {
+            return;
+        }
+
+        let document = Trusted::new(self);
+        self.owner_global()
+            .task_manager()
+            .dom_manipulation_task_source()
+            .queue(task!(process_pending_scripts: move |cx| {
+                let document = document.root();
+
+                document.pending_script_execution_task.set(false);
+
+                document.process_asap_scripts(cx);
+                document.process_asap_in_order_scripts(cx);
+                document.process_deferred_scripts(cx);
+
+                // Since the ASAP scripts may have finished executing, this is the earliest
+                // opportunity to advance to the next loading phase.
+                document.wait_until_asap_scripts_have_executed();
+            }));
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#set-of-scripts-that-will-execute-as-soon-as-possible>
     pub(crate) fn add_asap_script(&self, script: &HTMLScriptElement) {
         self.asap_scripts_set
             .borrow_mut()
-            .push(Dom::from_ref(script));
+            .push(PendingScript::new(script));
     }
 
     /// <https://html.spec.whatwg.org/multipage/#the-end> step 5.
@@ -3019,16 +3052,29 @@ impl Document {
         element: &HTMLScriptElement,
         result: ScriptResult,
     ) {
+        // A script that is not in the set is one that `abort` has taken out: it does not run.
+        if let Some(entry) = self
+            .asap_scripts_set
+            .safe_borrow_mut(cx)
+            .iter_mut()
+            .find(|entry| &*entry.element == element)
         {
-            let mut scripts = self.asap_scripts_set.borrow_mut();
-            // A script that is not in the set is one that `abort` has taken out: it does not run.
-            let Some(idx) = scripts.iter().position(|entry| &**entry == element) else {
-                return;
-            };
-            scripts.swap_remove(idx);
+            entry.loaded(result);
         }
-        element.execute(cx, result);
-        self.wait_until_asap_scripts_have_executed();
+        self.process_pending_scripts();
+    }
+
+    fn process_asap_scripts(&self, cx: &mut JSContext) {
+        let ready: Vec<_> = self
+            .asap_scripts_set
+            .safe_borrow_mut(cx)
+            .extract_if(.., |entry| entry.load.is_some())
+            .filter_map(|mut entry| entry.take_result())
+            .collect();
+
+        for (element, result) in ready {
+            element.execute(cx, result);
+        }
     }
 
     /// <https://html.spec.whatwg.org/multipage/#list-of-scripts-that-will-execute-in-order-as-soon-as-possible>
@@ -3037,22 +3083,23 @@ impl Document {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#the-end> step 5.
-    /// <https://html.spec.whatwg.org/multipage/#prepare-a-script> step> 22.c.
     pub(crate) fn asap_in_order_script_loaded(
         &self,
-        cx: &mut JSContext,
         element: &HTMLScriptElement,
         result: ScriptResult,
     ) {
         self.asap_in_order_scripts_list.loaded(element, result);
+        self.process_pending_scripts();
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#prepare-a-script> step 22.c.
+    pub(crate) fn process_asap_in_order_scripts(&self, cx: &mut JSContext) {
         while let Some((element, result)) = self
             .asap_in_order_scripts_list
             .take_next_ready_to_be_executed()
         {
             element.execute(cx, result);
         }
-
-        self.wait_until_asap_scripts_have_executed();
     }
 
     /// <https://html.spec.whatwg.org/multipage/#list-of-scripts-that-will-execute-when-the-document-has-finished-parsing>
@@ -3062,14 +3109,9 @@ impl Document {
 
     /// <https://html.spec.whatwg.org/multipage/#the-end> step 3.
     /// <https://html.spec.whatwg.org/multipage/#prepare-a-script> step 22.d.
-    pub(crate) fn deferred_script_loaded(
-        &self,
-        cx: &mut JSContext,
-        element: &HTMLScriptElement,
-        result: ScriptResult,
-    ) {
+    pub(crate) fn deferred_script_loaded(&self, element: &HTMLScriptElement, result: ScriptResult) {
         self.deferred_scripts.loaded(element, result);
-        self.process_deferred_scripts(cx);
+        self.process_pending_scripts();
     }
 
     /// Step 5 of <https://html.spec.whatwg.org/multipage/#the-end>
@@ -4939,6 +4981,7 @@ impl Document {
             deferred_scripts: Default::default(),
             asap_in_order_scripts_list: Default::default(),
             asap_scripts_set: Default::default(),
+            pending_script_execution_task: Default::default(),
             animation_frame_ident: Cell::new(0),
             animation_frame_list: DomRefCell::new(VecDeque::new()),
             running_animation_callbacks: Cell::new(false),
@@ -6320,6 +6363,9 @@ impl Document {
     pub(crate) fn set_favicon(&self, favicon: Image) {
         *self.favicon.borrow_mut() = Some(favicon);
         self.notify_embedder_favicon();
+        if self.window.is_top_level() && self.browsing_context().is_some() {
+            self.send_title_to_constellation();
+        }
     }
 
     pub(crate) fn favicon(&self) -> Option<Image> {

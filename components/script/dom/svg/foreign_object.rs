@@ -145,6 +145,11 @@ impl ForeignObjectFill {
         })
     }
 
+    /// The place of the `<foreignObject>` in its tree, in preorder.
+    pub(crate) fn index(&self) -> usize {
+        self.index
+    }
+
     /// Put a `<g>` with the filling in the place of the `<foreignObject>` in `nodes`, a copy of the
     /// tree that this was read from. It takes over the attributes, such as `transform`, `filter`
     /// and those that the page's styles were written into.

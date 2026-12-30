@@ -23,7 +23,6 @@ use js::jsval::{JSVal, PrivateValue};
 use js::offthread::CompilationResult;
 use js::panic::maybe_resume_unwind;
 use js::realm::CurrentRealm;
-use js::rust::MutableHandleValue;
 use js::rust::wrappers2::JS_ClearPendingException;
 #[cfg(feature = "spidermonkey")]
 use js::rust::wrappers2::{
@@ -31,19 +30,14 @@ use js::rust::wrappers2::{
     JS_GetScriptPrivate, ModuleEvaluate, ThrowOnModuleEvaluationFailure,
 };
 #[cfg(feature = "spidermonkey")]
-use js::rust::{CompileOptionsWrapper, HandleValue, transform_str_to_source_text};
+use js::rust::{CompileOptionsWrapper, transform_str_to_source_text};
+use js::rust::{HandleValue, MutableHandleValue};
 #[cfg(feature = "spidermonkey")]
 use script_bindings::cformat;
 use script_bindings::js::{JS_IsExceptionPending, JS_SetPendingException};
 use script_bindings::settings_stack::run_a_script;
 use script_bindings::trace::RootedTraceableBox;
 use servo_url::ServoUrl;
-#[cfg(feature = "boa")]
-use {
-    crate::dom::promise::Promise,
-    crate::dom::promise::promisenativehandler::{Callback, PromiseNativeHandler},
-    js::rust::HandleValue,
-};
 
 use crate::DomTypeHolder;
 use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
@@ -52,6 +46,8 @@ use crate::dom::bindings::error::ErrorInfo;
 use crate::dom::bindings::error::{Error, ErrorResult, report_pending_exception};
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::globalscope::GlobalScope;
+use crate::dom::promise::Promise;
+use crate::dom::promise::promisenativehandler::{Callback, PromiseNativeHandler};
 use crate::dom::window::Window;
 use crate::realms::enter_auto_realm;
 use crate::scripting::fetching_options::{BaseScript, ScriptFetchOptions};
@@ -397,7 +393,6 @@ impl GlobalScope {
         &self,
         cx: &mut JSContext,
         module_tree: RootedTraceableBox<Rc<ModuleTree>>,
-        _rethrow_errors: bool,
     ) {
         // Step 1. Let settings be the settings object of script.
         // NOTE(pylbrecht): "settings" is `self` here.
@@ -419,8 +414,14 @@ impl GlobalScope {
             // Step 6. If script's error to rethrow is not null, then set evaluationPromise to a
             // promise rejected with script's error to rethrow.
             if let Some(exception) = module_tree.rethrow_error() {
-                JS_SetPendingException(cx, exception.handle(), ExceptionStackBehavior::Capture);
-                report_pending_exception(cx);
+                let evaluation_promise = Promise::new_rejected(cx, self, exception.handle());
+                let handler = PromiseNativeHandler::new(
+                    cx,
+                    self,
+                    None,
+                    Some(Box::new(ReportErrorRejectionHandler)),
+                );
+                evaluation_promise.append_native_handler(cx, &handler);
                 return;
             }
 
@@ -429,8 +430,12 @@ impl GlobalScope {
 
             // Step 7.2. Set evaluationPromise to record.Evaluate().
             rooted!(&in(cx) let mut rval = UndefinedValue());
-            let ok = unsafe { ModuleEvaluate(cx, record.handle(), rval.handle_mut()) };
-            assert!(ok, "module evaluation failed");
+            // False: there is no memory for the evaluation's promise, or the script was stopped.
+            // The module has failed: report the error, if there is one.
+            if !unsafe { ModuleEvaluate(cx, record.handle(), rval.handle_mut()) } {
+                report_pending_exception(cx);
+                return;
+            }
 
             rooted!(&in(cx) let mut evaluation_promise = std::ptr::null_mut::<JSObject>());
             if rval.is_object() {
@@ -440,17 +445,13 @@ impl GlobalScope {
             // Step 8. If preventErrorReporting is false, then upon rejection of evaluationPromise
             // with reason, report an exception given by reason for script's settings object's
             // global object.
-            let throw_result = unsafe {
+            unsafe {
                 ThrowOnModuleEvaluationFailure(
                     cx,
                     evaluation_promise.handle(),
-                    ModuleErrorBehaviour::ThrowModuleErrorsSync,
+                    ModuleErrorBehaviour::ReportModuleErrorsAsync,
                 )
             };
-
-            if !throw_result {
-                report_pending_exception(cx);
-            }
         });
     }
 
@@ -513,7 +514,6 @@ impl GlobalScope {
         &self,
         cx: &mut JSContext,
         module_tree: RootedTraceableBox<Rc<ModuleTree>>,
-        _rethrow_errors: bool,
     ) {
         // Step 2.
         if !self.can_run_script() {
@@ -613,5 +613,17 @@ pub(crate) fn maybe_associate_with_script(
                 &PrivateValue(Rc::into_raw(module_script_data) as *const _),
             );
         }
+    }
+}
+
+#[cfg(feature = "spidermonkey")]
+#[derive(Clone, JSTraceable, MallocSizeOf)]
+struct ReportErrorRejectionHandler;
+
+#[cfg(feature = "spidermonkey")]
+impl Callback for ReportErrorRejectionHandler {
+    fn callback(&self, cx: &mut CurrentRealm, v: HandleValue) {
+        JS_SetPendingException(cx, v, ExceptionStackBehavior::Capture);
+        report_pending_exception(cx);
     }
 }

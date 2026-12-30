@@ -53,6 +53,7 @@ fn picture(gate: &Gate) -> Picture {
 struct Both {
     new: Gate,
     old: whole::Gate,
+    library: Library,
     taken: Vec<TreeUpdate>,
     refused: usize,
 }
@@ -67,6 +68,13 @@ impl Both {
                     picture(&self.new),
                     self.old.picture(),
                     "after {update:#?}, which followed {:#?}",
+                    self.taken
+                );
+                // The library is the judge of what may be taken, not the other check.
+                let lives = catch_unwind(AssertUnwindSafe(|| self.library.take(&update)));
+                assert!(
+                    lives.is_ok(),
+                    "the library ended on {update:#?}, which followed {:#?}",
                     self.taken
                 );
                 self.taken.push(update);
@@ -319,12 +327,19 @@ fn some_change(random: &mut Random, both: &Both, id: TreeId, next: &mut u64) -> 
     update(id, named_root, sent, focus)
 }
 
+/// How many cases a random comparison runs: `PRECK_TREE_ROUNDS` times as many, for a long run by
+/// hand.
+fn rounds(cases: usize) -> usize {
+    let times = std::env::var("PRECK_TREE_ROUNDS").ok();
+    cases * times.map_or(1, |times| times.parse().expect("a number"))
+}
+
 #[test]
 fn right_and_wrong_changes_get_the_same_verdict_from_both_checks() {
     let mut random = Random(0x2304);
     let trees = [TreeId::ROOT, VIEW, DOCUMENT, OTHER];
     let (mut taken, mut refused) = (0, 0);
-    for _ in 0..600 {
+    for _ in 0..rounds(600) {
         let mut both = Both::default();
         assert!(both.hand_over(window(false, 2)));
         assert!(both.hand_over(window(true, 2)));
@@ -344,6 +359,7 @@ fn right_and_wrong_changes_get_the_same_verdict_from_both_checks() {
         taken += both.taken.len();
         refused += both.refused;
     }
+    eprintln!("edited trees: {taken} taken, {refused} refused");
     assert!(taken > 15_000, "{taken}");
     assert!(refused > 10_000, "{refused}");
 }
@@ -355,7 +371,7 @@ fn updates_of_any_shape_get_the_same_verdict_from_both_checks() {
     let mut random = Random(0x2275);
     let trees = [TreeId::ROOT, VIEW, DOCUMENT];
     let mut taken = 0;
-    for _ in 0..3000 {
+    for _ in 0..rounds(3000) {
         let mut both = Both::default();
         assert!(both.hand_over(window(false, 2)));
         for _ in 0..60 {
@@ -374,6 +390,7 @@ fn updates_of_any_shape_get_the_same_verdict_from_both_checks() {
             taken += usize::from(both.hand_over(next));
         }
     }
+    eprintln!("updates of any shape: {taken} taken");
     assert!(taken > 2_000, "{taken}");
 }
 
@@ -382,7 +399,7 @@ fn updates_of_any_shape_get_the_same_verdict_from_both_checks() {
 fn long_lists_of_children_get_the_same_verdict_from_both_checks() {
     let mut random = Random(0x9);
     let (mut taken, mut refused) = (0, 0);
-    for _ in 0..3000 {
+    for _ in 0..rounds(3000) {
         // Few numbers, so that a child often comes back, or comes twice.
         let mut list: Vec<u64> = (10..50).collect();
         let mut both = Both::default();
@@ -425,6 +442,7 @@ fn long_lists_of_children_get_the_same_verdict_from_both_checks() {
             }
         }
     }
+    eprintln!("long lists: {taken} taken, {refused} refused");
     assert!(taken > 5_000, "{taken}");
     assert!(refused > 1_000, "{refused}");
 }
@@ -536,4 +554,40 @@ fn a_small_change_of_a_very_long_list_costs_little() {
     let took = quickest(&mut gate, &updates);
     eprintln!("a list of 100,000: {took:?}");
     assert!(took < Duration::from_millis(5), "{took:?}");
+}
+
+/// Many children in a row come before the rest of a long list, and go again, alone and with as
+/// many others replaced at its end: the comparison finds its place again (issue #2304).
+#[test]
+fn a_block_at_the_front_of_a_very_long_list_costs_little() {
+    let list: Vec<u64> = (1..=100_000).collect();
+    let mut nodes = vec![(0, node(&list, None))];
+    nodes.extend(list.iter().map(|id| (*id, node(&[], None))));
+    let mut gate = whole_document(nodes);
+    let leaves =
+        |ids: &[u64]| -> Vec<(u64, Node)> { ids.iter().map(|id| (*id, node(&[], None))).collect() };
+
+    for block in [20, 1000] {
+        for at_end in [0, block] {
+            let front: Vec<u64> = (200_000..).take(block).collect();
+            let end: Vec<u64> = (300_000..).take(at_end).collect();
+            let (kept, replaced) = list.split_at(list.len() - at_end);
+            let changed = [&front, kept, &end].concat();
+            let change = |list: &[u64], new: Vec<(u64, Node)>| {
+                let mut nodes = vec![(0, node(list, None))];
+                nodes.extend(new);
+                update(DOCUMENT, Some(0), nodes, 0)
+            };
+            let updates = [
+                change(&changed, leaves(&[&front[..], &end].concat())),
+                change(&list, leaves(replaced)),
+            ];
+            let took = quickest(&mut gate, &updates);
+            eprintln!("{block} at the front, {at_end} at the end: {took:?}");
+            // The nodes of a block cost something each. With its place lost, the comparison
+            // takes 200 ms in a build that is not optimised.
+            let bound = Duration::from_millis(if block == 20 { 5 } else { 50 });
+            assert!(took < bound, "{block} and {at_end}: {took:?}");
+        }
+    }
 }

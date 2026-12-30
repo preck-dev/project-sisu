@@ -867,6 +867,10 @@ impl ComputedValuesExt for ComputedValues {
 
     /// Returns true if this fragment establishes a new stacking context and false otherwise.
     fn establishes_stacking_context(&self, fragment_flags: FragmentFlags) -> bool {
+        if fragment_flags.contains(FragmentFlags::IS_SVG_FOREIGN_OBJECT) {
+            return true;
+        }
+
         // From <https://www.w3.org/TR/css-will-change/#valdef-will-change-custom-ident>:
         // > If any non-initial value of a property would create a stacking context on the element,
         // > specifying that property in will-change must create a stacking context on the element.
@@ -1031,6 +1035,10 @@ impl ComputedValuesExt for ComputedValues {
         &self,
         fragment_flags: FragmentFlags,
     ) -> bool {
+        if fragment_flags.contains(FragmentFlags::IS_SVG_FOREIGN_OBJECT) {
+            return true;
+        }
+
         // From <https://www.w3.org/TR/css-will-change/#valdef-will-change-custom-ident>:
         // > If any non-initial value of a property would cause the element to generate a
         // > containing block for fixed positioned elements, specifying that property in will-change

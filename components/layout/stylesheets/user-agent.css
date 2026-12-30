@@ -1,5 +1,18 @@
 @namespace url(http://www.w3.org/1999/xhtml);
 @namespace math url(http://www.w3.org/1998/Math/MathML);
+@namespace svg url(http://www.w3.org/2000/svg);
+
+/* https://svgwg.org/svg2-draft/styling.html#UAStyleSheet, for the HTML in a foreignObject: it can
+ * be laid out, and it is cut off at the edges of the svg. `clip` and not `hidden`, which would make
+ * the svg a scroll container. */
+svg|svg:not(:root) {
+  overflow: clip;
+  overflow-clip-margin: content-box;
+}
+svg|foreignObject {
+  display: block;
+  overflow: hidden;
+}
 
 /* https://w3c.github.io/mathml-core/#user-agent-stylesheet
  * Servo doesn't implement MathML math layout yet, so `block math` would render

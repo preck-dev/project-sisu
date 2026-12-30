@@ -224,6 +224,68 @@ pub struct SVGElementData<'dom> {
     pub width: Option<&'dom AttrValue>,
     pub height: Option<&'dom AttrValue>,
     pub svg_id: Uuid,
+    /// The HTML that layout lays out and paints between the parts of the picture.
+    pub html: Option<Arc<SVGHtml>>,
+}
+
+/// The content of the `<foreignObject>` elements of an inline SVG that layout can show. The picture
+/// of the SVG ([`SVGElementData::source`]) has only what is painted below the first of them.
+#[derive(Clone, Debug, MallocSizeOf, PartialEq)]
+pub struct SVGHtml {
+    /// In the order in which they are painted.
+    pub boxes: Vec<SVGHtmlBox>,
+    /// The `viewBox` of the `<svg>` and its `preserveAspectRatio`.
+    pub view_box: Option<SVGViewBox>,
+    /// The `transform` attribute of the `<svg>` itself, as in [`SVGHtmlBox::transform`]. The
+    /// picture has it, applied to what the `viewBox` has put into place.
+    pub root_transform: [f32; 6],
+}
+
+/// One `<foreignObject>`.
+#[derive(Clone, Debug, MallocSizeOf, PartialEq)]
+pub struct SVGHtmlBox {
+    pub node: OpaqueNode,
+    /// The product of the `transform` attributes of the element and its ancestors, as the `a` to
+    /// `f` of the SVG `matrix()` function.
+    pub transform: [f32; 6],
+    pub x: SVGLength,
+    pub y: SVGLength,
+    pub width: SVGLength,
+    pub height: SVGLength,
+    /// The picture of what is painted above this box and below the next one, if there is anything.
+    pub picture_above: Option<ServoUrl>,
+    /// The one before it, which is shown until it can be.
+    pub previous_picture_above: Option<ServoUrl>,
+}
+
+/// A length in the user units of an SVG.
+#[derive(Clone, Copy, Debug, MallocSizeOf, PartialEq)]
+pub enum SVGLength {
+    Number(f32),
+    /// A fraction of the size of the SVG's viewport, where 1 is all of it.
+    Fraction(f32),
+}
+
+impl SVGLength {
+    pub fn resolve(self, viewport_length: f32) -> f32 {
+        match self {
+            Self::Number(number) => number,
+            Self::Fraction(fraction) => fraction * viewport_length,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, MallocSizeOf, PartialEq)]
+pub struct SVGViewBox {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Where the free space goes, from 0 (before the content) to 1 (after it), horizontally and
+    /// vertically. `None` stretches the two axes on their own.
+    pub align: Option<(f32, f32)>,
+    /// Whether the content covers the viewport instead of fitting into it.
+    pub slice: bool,
 }
 
 /// The address of a node known to be valid. These are sent from script to layout.
@@ -420,6 +482,10 @@ pub trait Layout {
 
     /// Marks that this layout needs to produce a new display list for rendering updates.
     fn set_needs_new_display_list(&self);
+
+    /// How many boxes the last display list left out as too far from the visible area, for
+    /// tests.
+    fn left_out_of_last_list(&self) -> u32;
 
     /// Marks that the next display list has to be sent to `Paint` even if it is the same as the
     /// last one, because what it names is drawn differently now, or `Paint` may not have the

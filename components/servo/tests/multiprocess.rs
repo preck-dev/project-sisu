@@ -67,7 +67,13 @@ fn content_processes(list: &Path) -> Vec<u32> {
         .expect("The list of content processes should be readable")
         .filter_map(|entry| {
             let entry = entry.ok()?;
-            let pid = entry.file_name().to_str()?.parse().ok()?;
+            let pid = entry
+                .file_name()
+                .to_str()?
+                .split('.')
+                .next()?
+                .parse()
+                .ok()?;
             Some((entry.metadata().ok()?.modified().ok()?, pid))
         })
         .collect();
@@ -199,9 +205,19 @@ fn reported_bytes(servo_test: &ServoTest, path: [&str; 2]) -> usize {
 /// that started it keeps, so that the test can tell which process is which.
 fn write_down_content_process() {
     if let Some(list) = std::env::var_os(CONTENT_PROCESS_LIST_VARIABLE) {
-        std::fs::write(Path::new(&list).join(std::process::id().to_string()), "")
-            .expect("A content process should be able to write down its process id");
+        write_down(Path::new(&list), std::process::id());
     }
+}
+
+/// Adds `pid` to the list of content processes. Each start has a file of its own: a later
+/// process may have the id of an ended one, and on Windows writing nothing into the empty file
+/// of that one leaves its time, and so its place in the list, as it was.
+fn write_down(list: &Path, pid: u32) {
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("The clock should be past 1970");
+    std::fs::write(list.join(format!("{pid}.{}", started.as_nanos())), "")
+        .expect("A content process should be able to write down its process id");
 }
 
 /// All tests of all files, in the order of their names.

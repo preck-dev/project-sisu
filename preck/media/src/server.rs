@@ -41,10 +41,18 @@ const QUIET_ROUNDS: u8 = 4;
 struct Out(Mutex<IpcSender<FromMedia>>);
 
 impl Out {
-    fn send(&self, message: FromMedia) {
-        if let Err(error) = self.0.lock().unwrap().send(message) {
-            log::debug!("preck-media: the content process is gone: {error}");
+    /// Whether the message was sent.
+    fn send(&self, message: FromMedia) -> bool {
+        let sent = self.0.lock().unwrap().send(message);
+        match &sent {
+            Ok(()) => {},
+            // A region could not be copied.
+            Err(error @ IpcError::SerializationError(_)) => {
+                log::warn!("preck-media: a message was not sent: {error}");
+            },
+            Err(error) => log::debug!("preck-media: the content process is gone: {error}"),
         }
+        sent.is_ok()
     }
 
     fn error(&self, player: u32, text: &str) {
@@ -92,7 +100,13 @@ impl Pool {
                     block.deref_mut().copy_from_slice(data);
                 }
             },
-            block => *block = Some(IpcSharedMemory::from_bytes(data)),
+            block => match IpcSharedMemory::try_from_bytes(data) {
+                Ok(made) => *block = Some(made),
+                Err(error) => {
+                    log::warn!("preck-media: a frame is dropped: no shared memory: {error}");
+                    return;
+                },
+            },
         }
         self.sizes[slot] = (width, height);
         self.waiting = Some(slot);
@@ -106,12 +120,18 @@ impl Pool {
         let Some(slot) = self.waiting.take() else {
             return;
         };
-        let Some(block) = self.blocks[slot].clone() else {
-            return;
+        let block = match self.blocks[slot].as_ref().map(IpcSharedMemory::try_clone) {
+            Some(Ok(block)) => block,
+            Some(Err(error)) => {
+                log::warn!("preck-media: a frame is dropped: no shared memory: {error}");
+                return;
+            },
+            None => return,
         };
-        self.in_flight[slot] = true;
         let (width, height) = self.sizes[slot];
-        out.send(FromMedia::FrameReady {
+        // A frame that was not sent (the copy that the message takes can fail too) is not in
+        // flight: nobody will give its slot back.
+        self.in_flight[slot] = out.send(FromMedia::FrameReady {
             player,
             slot: slot as u8,
             width,

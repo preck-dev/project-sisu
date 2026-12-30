@@ -26,6 +26,10 @@ namespace ServoTestUtils {
   [Exposed=Window]
   LayoutResult forceLayout();
 
+  // How many boxes the last display list left out as too far from the visible area (issue #2357).
+  [Exposed=Window]
+  unsigned long leftOutOfLastList();
+
   undefined js_backtrace();
 
   // How many WindowProxy objects this page's script thread keeps (issue #2056).

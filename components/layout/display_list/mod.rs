@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::atomic::Ordering;
@@ -85,6 +85,7 @@ mod clip;
 mod conversions;
 mod gradient;
 mod hit_test;
+mod interest;
 mod mask;
 pub(crate) mod moving;
 mod paint_timing_handler;
@@ -245,6 +246,44 @@ pub(crate) struct DisplayListBuilder<'a> {
 
     /// The embedded pages, each with the clips around it.
     embedded: Vec<(wr::PipelineId, Nesting)>,
+
+    /// What is not listed, if only what is near the visible area is.
+    left_out: Option<interest::LeftOut<'a>>,
+}
+
+/// What is listed of the page. `None` for all of it.
+fn left_out_of_this_list<'a>(
+    paint_info: &PaintDisplayListInfo,
+    highlighted_dom_node: Option<OpaqueNode>,
+    image_resolver: &Arc<ImageResolver>,
+    moving: &'a MovingBoxes,
+) -> Option<interest::LeftOut<'a>> {
+    // The inspector's box can be anywhere, so then everything is listed.
+    if pref!(layout_display_list_interest_area) != "always" || highlighted_dom_node.is_some() {
+        return None;
+    }
+    let root = paint_info.root_scroll_node_id;
+    let SpatialTreeNodeInfo::Scroll(ref scroll) = paint_info.scroll_tree.get_node(root).info else {
+        return None;
+    };
+    let au = |x: f32, y: f32| Point2D::new(Au::from_f32_px(x), Au::from_f32_px(y));
+    let size = paint_info.viewport_details.size;
+    let viewport = PhysicalRect::new(
+        au(scroll.offset.x, scroll.offset.y),
+        au(size.width, size.height).to_vector().to_size(),
+    );
+    let content = scroll.content_rect;
+    let content = PhysicalRect::new(
+        au(content.min.x, content.min.y),
+        au(content.width(), content.height()).to_vector().to_size(),
+    );
+    let area = interest::area_around(viewport, content)?;
+    Some(interest::LeftOut::new(
+        area,
+        root,
+        image_resolver.clone(),
+        moving,
+    ))
 }
 
 /// The number of a clip chain in its display list, or none for "no clip".
@@ -303,6 +342,7 @@ impl DisplayListBuilder<'_> {
         paint_timing_handler: &mut PaintTimingHandler,
         reflow_statistics: &mut ReflowStatistics,
         frame_focused: bool,
+        left_out_count: &Cell<u32>,
     ) -> BuiltDisplayList {
         // Build the rest of the display list which inclues all of the WebRender primitives.
         let paint_info = &mut stacking_context_tree.paint_info;
@@ -332,7 +372,14 @@ impl DisplayListBuilder<'_> {
         };
 
         let _span = profile_traits::trace_span!("DisplayListBuilder::build").entered();
+        let left_out = left_out_of_this_list(
+            paint_info,
+            highlighted_dom_node,
+            &image_resolver,
+            &stacking_context_tree.moving,
+        );
         let mut builder = DisplayListBuilder {
+            left_out,
             fragment_tree,
             current_reference_frame_scroll_node_id: paint_info.root_reference_frame_id,
             directly_in_a_3d_rendering_context: false,
@@ -384,6 +431,12 @@ impl DisplayListBuilder<'_> {
         PaintTraversal::traverse(&stacking_context_tree.root_stacking_context, &mut builder);
         builder.paint_dom_inspector_highlight();
         builder.log_what_is_left_out();
+        left_out_count.set(
+            builder
+                .left_out
+                .as_ref()
+                .map_or(0, |left_out| left_out.count()),
+        );
         builder.paint_info.depth = DisplayListDepth {
             embedded: std::mem::take(&mut builder.embedded),
             walks: builder.scene_work.walks(),
@@ -1122,15 +1175,33 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
     /// the `DisplayListBuilder` when a stacking context was visited (or `None` if
     /// the value was unmodified), and the previous value of
     /// `Self::directly_in_a_3d_rendering_context`.
-    type StackingContextState = (usize, Option<ScrollTreeNodeId>, bool);
+    type StackingContextState = (usize, Option<ScrollTreeNodeId>, bool, bool);
+
+    fn leaves_out(&mut self, state: &TraversalState, fragment: &Fragment) -> bool {
+        self.left_out
+            .as_mut()
+            .is_some_and(|left_out| left_out.leaves_out(state, fragment))
+    }
+
+    fn leaves_out_stacking_context(&mut self, stacking_context: &StackingContext) -> bool {
+        self.left_out
+            .as_mut()
+            .is_some_and(|left_out| left_out.leaves_out_stacking_context(stacking_context))
+    }
 
     fn visit_stacking_context(
         &mut self,
         stacking_context: &StackingContext,
     ) -> Self::StackingContextState {
         let was_directly_in_3d = self.directly_in_a_3d_rendering_context;
+        let has_filter = stacking_context
+            .fragment()
+            .is_some_and(|fragment| !fragment.style().get_effects().filter.0.is_empty());
+        if has_filter && let Some(left_out) = &mut self.left_out {
+            left_out.open_filters += 1;
+        }
         if self.scene_work.is_full() {
-            return (0, None, was_directly_in_3d);
+            return (0, None, was_directly_in_3d, has_filter);
         }
         let (mut stacking_contexts_pushed, old_reference_frame) =
             self.visit_stacking_context_reference_frame_info(stacking_context);
@@ -1143,6 +1214,7 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             stacking_contexts_pushed,
             old_reference_frame,
             was_directly_in_3d,
+            has_filter,
         )
     }
 
@@ -1151,8 +1223,11 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
         _: &TraversalState,
         stacking_context_state: Self::StackingContextState,
     ) {
-        let (stacking_contexts_pushed, old_reference_frame, was_directly_in_3d) =
+        let (stacking_contexts_pushed, old_reference_frame, was_directly_in_3d, has_filter) =
             stacking_context_state;
+        if has_filter && let Some(left_out) = &mut self.left_out {
+            left_out.open_filters -= 1;
+        }
         for _ in 0..stacking_contexts_pushed {
             self.pop_stacking_context();
         }

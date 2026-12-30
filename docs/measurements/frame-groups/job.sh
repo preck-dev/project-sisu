@@ -31,6 +31,8 @@ for line in open(sys.argv[1]):
 }
 
 cp "${here}/probe.rs" components/servo/tests/probe_frames.rs
+# The crate finds no test programs by itself (issue #2318): the probe needs a `[[test]]` to be one.
+printf '\n[[test]]\nname = "probe_frames"\n' >> components/servo/Cargo.toml
 # The build with the change also says which documents get a group that they did not get before.
 git apply "${here}/count.diff"
 build after

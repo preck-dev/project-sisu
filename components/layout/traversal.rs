@@ -275,7 +275,7 @@ pub(crate) fn compute_damage_and_rebuild_box_tree_below_dirty_root<'dom>(
         damage_for_children,
         layout_roots,
     );
-    if is_svg_with_picture {
+    if is_svg_with_picture && node.as_svg().is_some_and(|svg| svg.html.is_none()) {
         // The elements in the picture have no boxes, so nothing outside has to be laid out again.
         damage_set.from_children = LayoutDamage::empty();
     }

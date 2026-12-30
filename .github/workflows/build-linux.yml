@@ -279,7 +279,7 @@ jobs:
       - name: Named access on window and document (tests/boa/window-proxy/run.py)
         if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
         timeout-minutes: 10
-        run: python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html dictionaries.html open.html circles.html returning.html third-thread.html wasm-frames.html ports.html
+        run: python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html dictionaries.html open.html circles.html returning.html third-thread.html wasm-frames.html ports.html module-errors.html
 
       # The page that the Boa part runs, on SpiderMonkey: both engines show the same (issue #1932).
       - name: The time zone (tests/boa/time-zone)
@@ -1171,6 +1171,15 @@ jobs:
           RUSTFLAGS: -D warnings
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test location_system_page
+
+      # The GPU renderer merges its layers before it draws them, and what hangs over the page was
+      # lost in that (issue #2348). No graphics device, no display and no engine.
+      - name: Merged layers of the GPU renderer keep what hangs over the page (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test merged_layers
 
       # The page test of a minimised window (issue #990, docs/checks.md): the page is told that it
       # is hidden and keeps its size, no tab is shown meanwhile, and it is shown again. It needs

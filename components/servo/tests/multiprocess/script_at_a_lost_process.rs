@@ -18,10 +18,25 @@ use servo_config::opts;
 use crate::common::{ServoTest, WebViewDelegateImpl};
 use crate::{
     CONTENT_PROCESS_LIST_VARIABLE, comes_true, content_processes, kill, page, spin_for_at_most,
-    wait_for_title,
+    wait_for_title, write_down,
 };
 
-tests![test_a_script_is_answered_wherever_its_process_ends];
+tests![
+    test_a_reused_process_id_is_listed_last,
+    test_a_script_is_answered_wherever_its_process_ends,
+];
+
+/// The system gives the id of a process that has ended to a later one, Windows soon. The later
+/// one is still the last in the list, which is how a test knows the process of its new tab.
+fn test_a_reused_process_id_is_listed_last() {
+    let list = tempfile::tempdir().expect("A directory for the list");
+    for pid in [1, 2, 1] {
+        write_down(list.path(), pid);
+        // Apart by more than the step of the system's clock.
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(content_processes(list.path()).last(), Some(&1));
+}
 
 type Answer = Rc<RefCell<Option<Result<JSValue, JavaScriptEvaluationError>>>>;
 

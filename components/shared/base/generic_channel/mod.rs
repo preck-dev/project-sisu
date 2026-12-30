@@ -30,8 +30,8 @@ mod answers;
 pub use answers::{
     ANSWER_OVERHEAD, AnswerJob, AnswerOutbox, AnswerPlace, AnswerScope, AnswerScopeGuard,
     EndOfStream, LaterScope, MeasuredAnswer, StreamOf, answer_size, forward_ipc_stream,
-    measure_answer, note_held_region, note_port_message, proxy_ipc_sender, proxy_ipc_stream,
-    read_answers_through,
+    measure_answer, note_held_region, note_lone_message, note_port_message, proxy_ipc_sender,
+    proxy_ipc_stream, read_answers_through,
 };
 mod callback;
 pub use callback::GenericCallback;
@@ -40,7 +40,7 @@ pub use lazy_callback::{CallbackSetter, LazyCallback, lazy_callback};
 mod oneshot;
 mod shared_memory;
 pub use oneshot::{GenericOneshotReceiver, GenericOneshotSender, oneshot};
-pub use shared_memory::GenericSharedMemory;
+pub use shared_memory::{GenericSharedMemory, take_region_not_made};
 mod generic_channelset;
 pub use generic_channelset::{GenericReceiverSet, GenericSelectionResult};
 mod buffered;

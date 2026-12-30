@@ -37,8 +37,15 @@ pub const DESCRIPTORS_OF_A_SENDER: usize = 4;
 pub const DESCRIPTORS_OF_A_CHANNEL: usize = 2;
 
 /// What a content process costs before it has asked for anything: the receiving ends of its
-/// gates and the threads that answer it.
-pub const DESCRIPTORS_OF_A_PROCESS: usize = 32;
+/// gates and the threads that answer it (32), and its own allowance for queued shared memory
+/// ([`QUEUED_REGIONS_OF_A_PROCESS`]).
+pub const DESCRIPTORS_OF_A_PROCESS: usize = 32 + QUEUED_REGIONS_OF_A_PROCESS;
+
+/// How many pieces of shared memory may wait in a process's queues (answers and ports together)
+/// whatever the rest of the budget holds: the process's own allowance, charged when it starts.
+/// Only what is over it is asked of the shared budget. So a process that reads what it is sent
+/// gets its read-back and the body of its form also when others have filled the budget.
+pub const QUEUED_REGIONS_OF_A_PROCESS: usize = 16;
 
 /// How many descriptors a process that is over the shared half of the budget may still hold, when
 /// the others leave room for twice as many. An honest page stays below it: a content process has

@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use atomic_refcell::AtomicRefCell;
 use base64::Engine as _;
@@ -12,7 +13,8 @@ use dom_struct::dom_struct;
 use html5ever::{LocalName, Prefix, local_name, ns};
 use js::context::{JSContext, NoGC};
 use js::rust::HandleObject;
-use layout_api::SVGElementData;
+use layout_api::{SVGElementData, SVGHtml};
+use net_traits::image_cache::SVG_PART_ATTRIBUTE;
 use rustc_hash::FxHashSet;
 use script_bindings::cell::DomRefCell;
 use servo_url::ServoUrl;
@@ -40,6 +42,7 @@ use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{
     ChildrenMutation, CloneChildrenFlag, Node, NodeDamage, NodeTraits, UnbindContext,
 };
+use crate::dom::svg::html_parts::{HtmlPlan, mark_parts, split_parts};
 use crate::dom::svg::inline_svg_pictures::{UsedElement, UsedId, UsedIds, svgs_around};
 use crate::dom::svg::picture_style::PictureStyle;
 use crate::dom::svg::svg_file::FileDefinitions;
@@ -75,6 +78,10 @@ pub(crate) struct SVGSVGElement {
     /// Whether a look at what the cached source was made from was put off, because this element
     /// waited for an image. Which styles had changed by then is not known any more.
     is_update_put_off: Cell<bool>,
+    /// What layout shows of the `<foreignObject>` elements, with the pictures that go above each.
+    #[no_trace]
+    #[ignore_malloc_size_of = "Shared with layout"]
+    html: AtomicRefCell<Option<Arc<SVGHtml>>>,
 }
 
 /// The state of the elements that a picture is made from, to find out whether they have changed.
@@ -188,6 +195,7 @@ impl SVGSVGElement {
             serialized_styles: Default::default(),
             serialized_content: Default::default(),
             is_update_put_off: Default::default(),
+            html: Default::default(),
         }
     }
 
@@ -232,11 +240,15 @@ impl SVGSVGElement {
         let content = self.collect_content(cx.no_gc());
         let styles = PictureStyles::collect(cx, self, used_copies);
 
+        let plan = HtmlPlan::new(self);
+
         let is_same = is_serialized &&
             *self.serialized_content.borrow() == content &&
-            *self.serialized_styles.borrow() == styles;
+            *self.serialized_styles.borrow() == styles &&
+            plan.is_same_as(self.html.borrow().as_deref());
         if !is_same {
-            let source = self.serialize_subtree(cx, used_copies, &styles);
+            let (source, html) = self.serialize_parts(cx, used_copies, &styles, plan);
+            let is_new_html = self.set_html(html);
             self.unregister_picture();
             *self.serialized_content.borrow_mut() = content;
             *self.serialized_styles.borrow_mut() = styles;
@@ -256,13 +268,96 @@ impl SVGSVGElement {
                 }
                 return true;
             }
+            if is_new_html {
+                return true;
+            }
         }
 
         let previous = self.previous_serialized_data_url.borrow_mut().take();
         if let Some(previous) = previous {
             self.evict_picture(&previous);
         }
+        self.evict_previous_pictures_above();
         false
+    }
+
+    /// Take on new content for layout, and let go of the pictures that are not needed any more.
+    /// Returns whether it differs from the old one.
+    fn set_html(&self, mut html: Option<SVGHtml>) -> bool {
+        // As with the first picture, the one before stays until the new one can be shown.
+        if let (Some(new), Some(old)) = (&mut html, self.html.borrow().as_deref()) {
+            for new_box in &mut new.boxes {
+                let Some(old_box) = old.boxes.iter().find(|old| old.node == new_box.node) else {
+                    continue;
+                };
+                new_box.previous_picture_above = match &new_box.picture_above {
+                    // There is nothing to draw any more.
+                    None => None,
+                    url if *url == old_box.picture_above => old_box.previous_picture_above.clone(),
+                    Some(_) => old_box.picture_above.clone(),
+                };
+            }
+        }
+        if self.html.borrow().as_deref() == html.as_ref() {
+            return false;
+        }
+        let old = std::mem::replace(&mut *self.html.borrow_mut(), html.map(Arc::new));
+        for html_box in old.iter().flat_map(|old| old.boxes.iter()) {
+            let pictures = [&html_box.picture_above, &html_box.previous_picture_above];
+            for url in pictures.into_iter().flatten() {
+                self.evict_picture(url);
+            }
+        }
+        true
+    }
+
+    /// Let go of the pictures that were shown above the `<foreignObject>` elements while the
+    /// current ones were not ready.
+    fn evict_previous_pictures_above(&self) {
+        let Some(html) = self.html.borrow().clone() else {
+            return;
+        };
+        if html
+            .boxes
+            .iter()
+            .all(|html_box| html_box.previous_picture_above.is_none())
+        {
+            return;
+        }
+        let mut html = (*html).clone();
+        let previous: Vec<_> = html
+            .boxes
+            .iter_mut()
+            .filter_map(|html_box| html_box.previous_picture_above.take())
+            .collect();
+        *self.html.borrow_mut() = Some(Arc::new(html));
+        for url in previous {
+            self.evict_picture(&url);
+        }
+    }
+
+    /// The pictures of the SVG and what layout shows between them. Without a `<foreignObject>`
+    /// that layout can show, that is one picture.
+    fn serialize_parts(
+        &self,
+        cx: &mut js::context::JSContext,
+        used_copies: &UsedCopies,
+        styles: &PictureStyles,
+        plan: HtmlPlan,
+    ) -> (Result<ServoUrl, ()>, Option<SVGHtml>) {
+        if plan.is_empty() {
+            let mut sources = self.serialize_pictures(cx, used_copies, styles, &[]);
+            return (sources.swap_remove(0).0, None);
+        }
+        let (indices, mut html) = plan.into_parts();
+        let mut sources = self
+            .serialize_pictures(cx, used_copies, styles, &indices)
+            .into_iter();
+        let first = sources.next().map_or(Err(()), |(source, _)| source);
+        for (html_box, (source, has_content)) in html.boxes.iter_mut().zip(sources) {
+            html_box.picture_above = has_content.then_some(source.ok()).flatten();
+        }
+        (first, Some(html))
     }
 
     fn unregister_picture(&self) {
@@ -313,35 +408,55 @@ impl SVGSVGElement {
         })
     }
 
-    fn serialize_subtree(
+    /// Serialize the whole picture, or with `indices`, the places of `<foreignObject>` elements in
+    /// the tree, one picture for each part between them. The tree is written out once. Each also
+    /// tells whether it draws anything.
+    fn serialize_pictures(
         &self,
         cx: &mut js::context::JSContext,
         used_copies: &UsedCopies,
         styles: &PictureStyles,
-    ) -> Result<ServoUrl, ()> {
+        indices: &[usize],
+    ) -> Vec<(Result<ServoUrl, ()>, bool)> {
         // The copies are made in a document that is not shown and runs no scripts, like the content
         // of a `<template>`. Otherwise an `<img onload>` in a `<foreignObject>` would call the page
         // again for each new picture, and without end if that changes the drawing.
         let inert_document = self
             .owner_document()
             .appropriate_template_contents_owner_document(cx);
-        let copy_into_picture =
-            |cx: &mut JSContext, node: &Node, style: &PictureStyle, uses: &[ShownCopy]| {
-                let copy = Node::clone(
-                    cx,
-                    node,
-                    Some(&inert_document),
-                    CloneChildrenFlag::CloneChildren,
-                    None,
-                );
-                let nodes: Vec<_> = copy.traverse_preorder(ShadowIncluding::No).collect();
-                style.apply(cx, &nodes);
-                link_uses(cx, &nodes, uses);
-                nodes
-            };
+        let copy_into_picture = |cx: &mut JSContext,
+                                 node: &Node,
+                                 style: &PictureStyle,
+                                 uses: &[ShownCopy],
+                                 laid_out: &[usize]| {
+            let copy = Node::clone(
+                cx,
+                node,
+                Some(&inert_document),
+                CloneChildrenFlag::CloneChildren,
+                None,
+            );
+            let nodes: Vec<_> = copy.traverse_preorder(ShadowIncluding::No).collect();
+            style.apply(cx, &nodes, laid_out);
+            link_uses(cx, &nodes, uses);
+            nodes
+        };
 
-        let nodes = copy_into_picture(cx, self.upcast(), &styles.own, &styles.uses);
+        let nodes = copy_into_picture(cx, self.upcast(), &styles.own, &styles.uses, indices);
         let cloned_node = &nodes[0];
+        let nonce = Uuid::new_v4().simple().to_string();
+        if !indices.is_empty() {
+            let boxes: Vec<_> = indices.iter().map(|index| &*nodes[*index]).collect();
+            mark_parts(cx, &inert_document, cloned_node, &boxes, &nonce);
+            // The image cache rasterizes each part only where it has something.
+            if let Some(element) = cloned_node.downcast::<Element>() {
+                element.set_attribute(
+                    cx,
+                    &LocalName::from(SVG_PART_ATTRIBUTE),
+                    AttrValue::String(String::new()),
+                );
+            }
+        }
         let mut definitions_from_files = FileDefinitions::default();
         if !styles.copies.is_empty() {
             // These are shown where they are used and not where they are written.
@@ -352,7 +467,7 @@ impl SVGSVGElement {
                 let Some(used_copy) = used_copies.get(&copy.source) else {
                     continue;
                 };
-                let nodes = copy_into_picture(cx, used_copy.root(), &copy.style, &copy.uses);
+                let nodes = copy_into_picture(cx, used_copy.root(), &copy.style, &copy.uses, &[]);
                 let is_first = ids.is_first(&copy.source);
                 for (index, node) in nodes.iter().enumerate() {
                     let Some(element) = node.downcast::<Element>() else {
@@ -376,21 +491,34 @@ impl SVGSVGElement {
         }
         remove_doubled_attributes(cx, cloned_node);
 
-        let mut xml_source: String = cloned_node
-            .xml_serialize(TraversalScope::IncludeNode)
-            .map_err(|_| ())?
-            .into();
+        let count = indices.len() + 1;
+        let Ok(xml_source) = cloned_node.xml_serialize(TraversalScope::IncludeNode) else {
+            return vec![(Err(()), false); count];
+        };
+        let xml_source: String = xml_source.into();
         let document = self.owner_document();
         let definitions = definitions_from_files.into_source(|url| document.loaded_svg_file(url));
-        const END: &str = "</svg>";
-        if !definitions.is_empty() && xml_source.ends_with(END) {
-            xml_source.truncate(xml_source.len() - END.len());
-            xml_source.push_str(&format!("<defs>{definitions}</defs>{END}"));
-        }
-        let base64_encoded_source = base64::engine::general_purpose::STANDARD.encode(xml_source);
-        let data_url = format!("data:image/svg+xml;base64,{base64_encoded_source}");
-        ServoUrl::parse(&data_url)
-            .map_err(|error| error!("Unable to parse serialized SVG data url: {error}"))
+        let parts = if indices.is_empty() {
+            vec![(xml_source, true)]
+        } else {
+            split_parts(&xml_source, &nonce, count)
+        };
+        parts
+            .into_iter()
+            .map(|(mut xml_source, has_content)| {
+                const END: &str = "</svg>";
+                if !definitions.is_empty() && xml_source.ends_with(END) {
+                    xml_source.truncate(xml_source.len() - END.len());
+                    xml_source.push_str(&format!("<defs>{definitions}</defs>{END}"));
+                }
+                let base64_encoded_source =
+                    base64::engine::general_purpose::STANDARD.encode(xml_source);
+                let data_url = format!("data:image/svg+xml;base64,{base64_encoded_source}");
+                let url = ServoUrl::parse(&data_url)
+                    .map_err(|error| error!("Unable to parse serialized SVG data url: {error}"));
+                (url, has_content)
+            })
+            .collect()
     }
 
     /// What the picture is made from now. What a `<use>` in it refers to counts, and what a `<use>`
@@ -476,12 +604,20 @@ impl SVGSVGElement {
         is_elsewhere.then_some(referenced_element)
     }
 
-    /// Let go of a picture of this element. It stays in the caches while another `<svg>` with the
-    /// same source shows it.
+    /// Let go of a picture of this element, unless one of its parts still shows it. It stays in
+    /// the caches while another `<svg>` with the same source shows it.
     fn evict_picture(&self, url: &ServoUrl) {
-        if let Some(Ok(current)) = &*self.cached_serialized_data_url.borrow() &&
-            current == url
-        {
+        let is_first_part = matches!(
+            &*self.cached_serialized_data_url.borrow(),
+            Some(Ok(current)) if current == url
+        ) || self.previous_serialized_data_url.borrow().as_ref() == Some(url);
+        let is_part_above = self.html.borrow().as_ref().is_some_and(|html| {
+            html.boxes.iter().any(|html_box| {
+                html_box.picture_above.as_ref() == Some(url) ||
+                    html_box.previous_picture_above.as_ref() == Some(url)
+            })
+        });
+        if is_first_part || is_part_above {
             return;
         }
         let owner_window = self.owner_window();
@@ -541,6 +677,7 @@ impl SVGSVGElement {
 impl<'dom> LayoutDom<'dom, SVGSVGElement> {
     pub(crate) fn data(self) -> SVGElementData<'dom> {
         let svg_id = self.unsafe_get().uuid;
+        let html = self.unsafe_get().html.borrow().clone();
         let element = self.upcast::<Element>();
         let width = element.get_attr_for_layout(&ns!(), &local_name!("width"));
         let height = element.get_attr_for_layout(&ns!(), &local_name!("height"));
@@ -560,6 +697,7 @@ impl<'dom> LayoutDom<'dom, SVGSVGElement> {
             height,
             view_box_ratio,
             svg_id,
+            html,
         }
     }
 }
@@ -646,6 +784,7 @@ impl VirtualMethods for SVGSVGElement {
         }
 
         self.unregister_picture();
+        self.set_html(None);
         self.invalidate_cached_serialized_subtree_and_rasterization_result(cx.no_gc());
     }
 }

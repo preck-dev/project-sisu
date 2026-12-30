@@ -11,7 +11,11 @@
 //!
 //! This is a measuring tool, not a test of the browser: it asserts nothing about the
 //! content of the tree. It was run as an integration test of the `servo` crate, because
-//! that is where the embedder API can be driven without a window:
+//! that is where the embedder API can be driven without a window.
+//!
+//! Today the census is the test `components/servo/tests/accessibility_census.rs`, which with
+//! `CENSUS_OUT` writes the same whole census: do not copy this file over it. The lines below
+//! are how this one was run, when each test file was a program of its own (before issue #2318):
 //!
 //! ```text
 //! cp docs/design/accessibility-page-content/census/accessibility_census.rs components/servo/tests/

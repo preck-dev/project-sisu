@@ -26,13 +26,56 @@ type Picture = (
 const VIEW: TreeId = TreeId(Uuid::from_bytes([1; 16]));
 const DOCUMENT: TreeId = TreeId(Uuid::from_bytes([2; 16]));
 
-struct NoChanges;
+/// Goes from each node that changed up to the root, as an adapter does to say where it is. The
+/// library ends the program on a parent that is not there.
+struct WalksUp;
 
-impl TreeChangeHandler for NoChanges {
-    fn node_added(&mut self, _: &NodeRef) {}
-    fn node_updated(&mut self, _: &NodeRef, _: &NodeRef) {}
-    fn focus_moved(&mut self, _: Option<&NodeRef>, _: Option<&NodeRef>) {}
-    fn node_removed(&mut self, _: &NodeRef) {}
+fn walk_up(node: &NodeRef) {
+    let mut at = *node;
+    while let Some(parent) = at.parent() {
+        at = parent;
+    }
+}
+
+impl TreeChangeHandler for WalksUp {
+    fn node_added(&mut self, node: &NodeRef) {
+        walk_up(node);
+    }
+    fn node_updated(&mut self, old: &NodeRef, new: &NodeRef) {
+        walk_up(old);
+        walk_up(new);
+    }
+    fn focus_moved(&mut self, old: Option<&NodeRef>, new: Option<&NodeRef>) {
+        old.into_iter().chain(new).for_each(walk_up);
+    }
+    fn node_removed(&mut self, node: &NodeRef) {
+        walk_up(node);
+    }
+}
+
+/// The reader that the adapters are built on, fed one update at a time.
+#[derive(Default)]
+struct Library(Option<Tree>);
+
+impl Library {
+    /// Hands `update` over, and then looks at what an adapter may: the root, and the parent of
+    /// every node.
+    fn take(&mut self, update: &TreeUpdate) {
+        let Some(tree) = &mut self.0 else {
+            self.0 = Some(Tree::new(update.clone(), true));
+            return;
+        };
+        tree.update_and_process_changes(update.clone(), &mut WalksUp);
+        let root = tree.state().root();
+        assert!(root.parent().is_none(), "the root has a parent");
+        let mut waiting = vec![root];
+        while let Some(node) = waiting.pop() {
+            for child in node.children() {
+                assert_eq!(child.parent().map(|parent| parent.id()), Some(node.id()));
+                waiting.push(child);
+            }
+        }
+    }
 }
 
 fn node(children: &[u64], graft: Option<TreeId>) -> Node {
@@ -103,10 +146,8 @@ fn change() -> TreeUpdate {
 /// The reader that the adapters are built on, alone: whether it takes `updates`.
 fn the_library_takes(updates: &[TreeUpdate]) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
-        let mut tree = Tree::new(updates[0].clone(), true);
-        for update in &updates[1..] {
-            tree.update_and_process_changes(update.clone(), &mut NoChanges);
-        }
+        let mut library = Library::default();
+        updates.iter().for_each(|update| library.take(update));
     }))
     .is_ok()
 }
@@ -228,6 +269,42 @@ fn an_update_that_does_not_hang_together_is_left_out() {
     );
     // A root that is not there.
     left_out_after(&good, update(root, Some(9), vec![], 2));
+}
+
+/// The root goes to a node that another listed until then (issue #2319): refused in every order
+/// of the update's nodes, and whether that parent is sent again or goes.
+#[test]
+fn a_root_that_moves_to_a_node_that_hung_from_another_is_left_out() {
+    let root = TreeId::ROOT;
+    // 1 holds 3, which holds 2. Then 2 is the root and holds 3, which lets go of it.
+    let good = [update(
+        root,
+        Some(1),
+        vec![
+            (1, node(&[3], None)),
+            (3, node(&[2], None)),
+            (2, node(&[], None)),
+        ],
+        1,
+    )];
+    let parent = (3, node(&[], None));
+    let child = (2, node(&[3], None));
+    // The library ends the program here only if the new root comes before its old parent.
+    left_out_after(
+        &good,
+        update(root, Some(2), vec![child.clone(), parent.clone()], 2),
+    );
+    let other = update(root, Some(2), vec![parent.clone(), child], 2);
+    let mut gate = Gate::default();
+    assert!(gate.admit(&good[0]));
+    let why = gate.check(&other).err().expect("refused in this order too");
+    assert!(why.contains("the root of the tree"), "{why}");
+    // The new root is not sent.
+    left_out_after(&good, update(root, Some(2), vec![parent], 2));
+    // The parent goes, and the new root is not sent, or sent as it was: the library keeps the
+    // parent that is gone.
+    left_out_after(&good, update(root, Some(2), vec![], 2));
+    left_out_after(&good, update(root, Some(2), vec![(2, node(&[], None))], 2));
 }
 
 /// Nothing that the gate takes ends the program, whatever order it comes in.

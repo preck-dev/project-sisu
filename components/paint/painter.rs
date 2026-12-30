@@ -1527,6 +1527,7 @@ impl Painter {
         let starting_epoch = Epoch(0);
         let details = webview_renderer.ensure_pipeline_details(pipeline_id.into());
         details.display_list_epoch = Some(starting_epoch);
+        details.forget_list();
         self.embedded_pages.remove(pipeline_id);
 
         self.record
@@ -1826,6 +1827,13 @@ impl Painter {
 
         let old_scale = webview_renderer.device_pixels_per_page_pixel();
         let pipeline_id = display_list_info.pipeline_id;
+        if webview_renderer
+            .pipelines
+            .get(&pipeline_id.into())
+            .is_some_and(|details| details.has_list(display_list_info.list_number))
+        {
+            return;
+        }
         let left_out = match self.embedded_pages.install(
             pipeline_id,
             &display_list_info.iframes,
@@ -1836,6 +1844,12 @@ impl Painter {
                 return warn!("The display list of {pipeline_id:?} {reason}");
             },
         };
+        // Their lists leave the scene below, and are to be taken when they come again.
+        for page in &left_out {
+            if let Some(details) = webview_renderer.pipelines.get_mut(&(*page).into()) {
+                details.forget_list();
+            }
+        }
         let details = webview_renderer.ensure_pipeline_details(pipeline_id.into());
 
         details.install_new_scroll_tree_and_iframes(

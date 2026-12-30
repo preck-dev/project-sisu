@@ -25,14 +25,16 @@ use style::dom::OpaqueNode;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
 use webrender_api::units::{LayoutRect, LayoutTransform};
+use webrender_api::{BuiltDisplayList, BuiltDisplayListDescriptor, DisplayListPayload};
 
 use super::stacking_context::StackingContextTree;
 use crate::fragment_tree::{BoxFragment, FragmentTree};
 use crate::geom::{PhysicalPoint, PhysicalRect};
 
-/// The longest that steps go without a new list. `Paint` can refuse a list, or lose it under
-/// load, and then drops the values that follow it. Each such list can make a picture late, so
-/// they are not built more often than this.
+/// The longest that steps go before `Paint` is sent the list again. `Paint` can refuse a list, or
+/// lose it under load, and then drops the values that follow it. It is the list that was built
+/// last, with the values since: building one of a heavy page takes long enough to make a picture
+/// late.
 const LONGEST_WITHOUT_A_LIST: Duration = Duration::from_secs(5);
 
 /// The most elements whose styles are kept to compare the next step with.
@@ -247,11 +249,21 @@ fn key_of(fragment: &BoxFragment) -> Option<AnimationSetKey> {
 }
 
 impl MovingBoxes {
+    /// Whether the list of this tree binds a value.
+    pub(crate) fn binds(&self) -> bool {
+        self.transform_bindings > 0 || self.opacity_bindings > 0
+    }
+
     pub(crate) fn new(to_bind: FxHashSet<AnimationSetKey>) -> Self {
         Self {
             to_bind,
             ..Default::default()
         }
+    }
+
+    /// Whether this box is to get a binding, whether or not the tree gave it one yet.
+    pub(crate) fn wants_binding(&self, fragment: &BoxFragment) -> bool {
+        key_of(fragment).is_some_and(|key| self.to_bind.contains(&key))
     }
 
     /// The number of the opacity binding of this box, if it has one.
@@ -413,6 +425,34 @@ impl StackingContextTree {
     }
 }
 
+/// A copy of the last list that was sent, if it binds a value. Its memory is used again by the
+/// next one.
+#[derive(Default)]
+struct KeptList {
+    items_data: Vec<u8>,
+    spatial_tree: Vec<u8>,
+    /// `None` if nothing is kept.
+    descriptor: Option<BuiltDisplayListDescriptor>,
+}
+
+/// A list that was sent to `Paint`.
+pub(crate) struct SentList<'a> {
+    pub number: u64,
+    pub payload: &'a DisplayListPayload,
+    pub descriptor: BuiltDisplayListDescriptor,
+    /// Whether it binds a value, so that steps can change it.
+    pub binds: bool,
+}
+
+/// What `Paint` is to get for the steps since the last time.
+pub(crate) struct Steps {
+    /// The number of the list that the values are for.
+    pub list_number: u64,
+    /// That list, if `Paint` is to get it again, before the values.
+    pub list_again: Option<BuiltDisplayList>,
+    pub values: PropertyUpdate,
+}
+
 /// What layout keeps between restyles to move boxes without new lists.
 #[derive(Default)]
 pub(crate) struct AnimatedBoxes {
@@ -424,6 +464,9 @@ pub(crate) struct AnimatedBoxes {
     built_lists: Cell<u64>,
     /// The number of the list that `Paint` was sent last, and when.
     sent_list: Cell<Option<(u64, Instant)>>,
+    /// Every value that was given to that list.
+    given: RefCell<PropertyUpdate>,
+    kept: RefCell<KeptList>,
 }
 
 impl AnimatedBoxes {
@@ -468,11 +511,12 @@ impl AnimatedBoxes {
             need_both();
         }
 
-        let recent = self
-            .sent_list
-            .get()
-            .is_some_and(|(_, sent)| sent.elapsed() < LONGEST_WITHOUT_A_LIST);
-        if owed || other || moved.is_empty() || need_new_tree.get() || !recent {
+        if owed ||
+            other ||
+            moved.is_empty() ||
+            need_new_tree.get() ||
+            self.sent_list.get().is_none()
+        {
             return false;
         }
         let (Some(fragment_tree), Some(tree)) = (fragment_tree, tree) else {
@@ -482,12 +526,22 @@ impl AnimatedBoxes {
             return false;
         };
         tree.paint_info.scroll_tree.apply_property_update(&update);
+        if !self.add_values(update) {
+            need_both();
+            return false;
+        }
+        true
+    }
+
+    /// Takes in the values of one step. False if a new list has to take their place.
+    fn add_values(&self, update: PropertyUpdate) -> bool {
         let mut pending = self.pending.borrow_mut();
+        let mut given = self.given.borrow_mut();
+        given.merge(update.clone());
         pending.merge(update);
         // Several steps can wait in one message, which `Paint` must still be able to take.
-        if pending.is_too_large() {
+        if pending.is_too_large() || given.is_too_large() {
             *pending = Default::default();
-            need_both();
             return false;
         }
         true
@@ -521,18 +575,167 @@ impl AnimatedBoxes {
         self.built_lists.get()
     }
 
-    /// A list was built, which says every value. `sent` is its number if it was sent.
-    pub(crate) fn list_built(&self, sent: Option<u64>) {
+    /// A list was built, which says every value. `sent` is it, if it was sent. If not, `Paint`
+    /// keeps the one that it has, which says the same.
+    pub(crate) fn list_built(&self, sent: Option<SentList>) {
         self.pending.take();
-        if let Some(number) = sent {
-            self.sent_list.set(Some((number, Instant::now())));
+        // Also without a list to send. Once values have gone to `Paint`, the next list is
+        // always sent, so what is left here never reached it, and this list takes its place.
+        self.given.take();
+        let Some(list) = sent else {
+            return;
+        };
+        self.sent_list.set(Some((list.number, Instant::now())));
+        let mut kept = self.kept.borrow_mut();
+        if !list.binds {
+            *kept = Default::default();
+            return;
+        }
+        kept.items_data.clone_from(&list.payload.items_data);
+        kept.spatial_tree.clone_from(&list.payload.spatial_tree);
+        kept.descriptor = Some(list.descriptor);
+    }
+
+    /// `Paint` is sent a list that is not one of the tree's.
+    pub(crate) fn list_dropped(&self) {
+        self.pending.take();
+        self.given.take();
+        self.sent_list.set(None);
+        *self.kept.borrow_mut() = Default::default();
+    }
+
+    /// What to send `Paint` for the steps since the last time, if there was one.
+    pub(crate) fn take_steps(&self, now: Instant) -> Option<Steps> {
+        let (list_number, sent) = self.sent_list.get()?;
+        let values = self.pending.take();
+        if values.is_empty() {
+            return None;
+        }
+        let kept = self.kept.borrow();
+        let again = kept
+            .descriptor
+            .filter(|_| now.saturating_duration_since(sent) >= LONGEST_WITHOUT_A_LIST);
+        let Some(descriptor) = again else {
+            return Some(Steps {
+                list_number,
+                list_again: None,
+                values,
+            });
+        };
+        self.sent_list.set(Some((list_number, now)));
+        let payload = DisplayListPayload {
+            items_data: kept.items_data.clone(),
+            spatial_tree: kept.spatial_tree.clone(),
+        };
+        Some(Steps {
+            list_number,
+            list_again: Some(BuiltDisplayList::from_data(payload, descriptor)),
+            // A `Paint` that did not have the list has none of the values that it was given.
+            values: self.given.borrow().clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opacity(place: usize, value: f32) -> PropertyUpdate {
+        PropertyUpdate {
+            opacities: vec![(place, value)],
+            ..Default::default()
         }
     }
 
-    /// The values to send, and the number of the list that they are for.
-    pub(crate) fn take_update(&self) -> Option<(u64, PropertyUpdate)> {
-        let (number, _) = self.sent_list.get()?;
-        let update = self.pending.take();
-        (!update.is_empty()).then_some((number, update))
+    fn send(boxes: &AnimatedBoxes, number: u64, binds: bool) {
+        let payload = DisplayListPayload {
+            items_data: vec![number as u8; 100],
+            spatial_tree: vec![2; 10],
+        };
+        boxes.list_built(Some(SentList {
+            number,
+            payload: &payload,
+            descriptor: Default::default(),
+            binds,
+        }));
+    }
+
+    #[test]
+    fn the_list_goes_again_after_a_while_with_every_value_since_it_was_sent() {
+        let boxes = AnimatedBoxes::default();
+        send(&boxes, 3, true);
+        let sent = Instant::now();
+
+        assert!(boxes.add_values(opacity(0, 0.1)));
+        let steps = boxes.take_steps(sent).expect("A step waits");
+        assert!(steps.list_again.is_none());
+        assert_eq!(steps.values.opacities, [(0, 0.1)]);
+
+        assert!(boxes.add_values(opacity(1, 0.2)));
+        let later = sent + LONGEST_WITHOUT_A_LIST;
+        let steps = boxes.take_steps(later).expect("A step waits");
+        assert_eq!(steps.list_number, 3);
+        let list = steps.list_again.expect("The list is due");
+        assert_eq!(list.items_data(), [3; 100]);
+        assert_eq!(steps.values.opacities, [(0, 0.1), (1, 0.2)]);
+
+        // Then not again for as long.
+        assert!(boxes.add_values(opacity(0, 0.3)));
+        let steps = boxes.take_steps(later).expect("A step waits");
+        assert!(steps.list_again.is_none());
+        assert_eq!(steps.values.opacities, [(0, 0.3)]);
+    }
+
+    #[test]
+    fn a_new_list_takes_the_place_of_the_kept_one_and_of_its_values() {
+        let boxes = AnimatedBoxes::default();
+        send(&boxes, 1, true);
+        assert!(boxes.add_values(opacity(0, 0.1)));
+        send(&boxes, 2, true);
+        assert!(boxes.take_steps(Instant::now()).is_none());
+
+        assert!(boxes.add_values(opacity(1, 0.2)));
+        let later = Instant::now() + LONGEST_WITHOUT_A_LIST;
+        let steps = boxes.take_steps(later).expect("A step waits");
+        assert_eq!(steps.list_number, 2);
+        assert_eq!(steps.list_again.expect("Due").items_data(), [2; 100]);
+        assert_eq!(steps.values.opacities, [(1, 0.2)]);
+    }
+
+    #[test]
+    fn a_list_that_is_not_sent_takes_the_place_of_the_values_that_wait() {
+        let boxes = AnimatedBoxes::default();
+        send(&boxes, 1, true);
+        assert!(boxes.add_values(opacity(0, 0.6)));
+        boxes.list_built(None);
+        assert!(boxes.add_values(opacity(1, 0.2)));
+
+        let later = Instant::now() + LONGEST_WITHOUT_A_LIST;
+        let steps = boxes.take_steps(later).expect("A step waits");
+        assert_eq!(steps.values.opacities, [(1, 0.2)]);
+    }
+
+    #[test]
+    fn a_list_that_binds_nothing_or_was_dropped_is_not_kept() {
+        let boxes = AnimatedBoxes::default();
+        send(&boxes, 1, true);
+        send(&boxes, 2, false);
+        assert!(boxes.kept.borrow().descriptor.is_none());
+        assert!(boxes.kept.borrow().items_data.is_empty());
+
+        send(&boxes, 3, true);
+        boxes.list_dropped();
+        assert!(boxes.kept.borrow().descriptor.is_none());
+        assert!(boxes.add_values(opacity(0, 0.1)));
+        assert!(boxes.take_steps(Instant::now()).is_none());
+    }
+
+    #[test]
+    fn the_kept_list_uses_its_memory_again() {
+        let boxes = AnimatedBoxes::default();
+        send(&boxes, 1, true);
+        let at = boxes.kept.borrow().items_data.as_ptr();
+        send(&boxes, 2, true);
+        assert_eq!(boxes.kept.borrow().items_data.as_ptr(), at);
     }
 }
