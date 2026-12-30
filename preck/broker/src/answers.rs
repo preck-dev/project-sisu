@@ -416,6 +416,7 @@ struct Outbox {
 }
 
 impl Outbox {
+    #[expect(clippy::too_many_arguments)]
     fn new(
         label: &str,
         what: &'static str,
