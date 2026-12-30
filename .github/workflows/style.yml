@@ -158,6 +158,12 @@ jobs:
         timeout-minutes: 5
         run: python3 etc/ci/release_engine.py --self-test
 
+      - name: A trial of the release build reaches no release page (etc/ci/check_release_trial.py)
+        timeout-minutes: 5
+        run: |
+          python3 etc/ci/check_release_trial.py --self-test
+          python3 etc/ci/check_release_trial.py
+
       # What a release build runs so that no legal text is still to be written (issue #553).
       - name: Tests of the check of the legal texts (etc/ci/check_legal_texts.py)
         timeout-minutes: 5

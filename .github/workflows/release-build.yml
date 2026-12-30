@@ -9,7 +9,8 @@
 # texts and SOURCE.txt, started once from the unzipped copy, and attached to the
 # release together with a SHA-256 file. It can also be run by hand for a tag whose
 # release exists. A run by hand with `trial` builds the commit it is started from in the
-# same way, without a tag or a release, and attaches nothing (issue #2162).
+# same way, without a tag or a release, and attaches nothing (issue #2162). It may name the
+# engine (`engine`), and keeps the zip for a few days as a result of the run (issue #2119).
 # See docs/checks.md, "Releases".
 
 name: Release build
@@ -27,6 +28,11 @@ on:
         description: "Try the build on the commit of the branch, as a release of its version: no tag, nothing attached"
         type: boolean
         default: false
+      engine:
+        description: "The engine of a trial. `as-released` is RELEASE_ENGINE of this file; a run for a tag takes no other"
+        type: choice
+        options: [as-released, boa, spidermonkey]
+        default: as-released
       plain:
         description: "Build once, without a recorded profile: about an hour sooner, and the program is slower"
         type: boolean
@@ -41,8 +47,9 @@ permissions:
 
 # One build of a tag at a time. A second one (a re-run, say) waits for the first and then
 # replaces its files, so that the zip and its checksum always belong together.
+# A trial attaches nothing, so trials of different kinds need not wait for each other.
 concurrency:
-  group: release-build-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  group: release-build-${{ github.event.release.tag_name || inputs.tag || github.ref }}${{ inputs.trial && format('-trial-{0}-{1}', inputs.engine, inputs.plain) || '' }}
   cancel-in-progress: false
 
 # Cargo tries a download that breaks off this often again (docs/checks.md, "Downloads that break off").
@@ -74,6 +81,18 @@ jobs:
       run:
         shell: pwsh
     steps:
+      # Only a trial may build with another engine than RELEASE_ENGINE, so that a choice made by
+      # hand never reaches a release page (etc/ci/check_release_trial.py).
+      - name: Take the engine of a trial
+        if: ${{ inputs.engine && inputs.engine != 'as-released' }}
+        env:
+          TRIAL: ${{ inputs.trial }}
+          TRIAL_ENGINE: ${{ inputs.engine }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TRIAL -ne 'true') { throw "Only a trial takes an engine: a release is built with RELEASE_ENGINE." }
+          "RELEASE_ENGINE=$env:TRIAL_ENGINE" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
       # The tag comes from the release that was published, or from the input of a run by
       # hand. It is checked here, before anything is built, so that a mistyped tag fails
       # in seconds and not after forty minutes. It is passed as an environment variable
@@ -102,6 +121,8 @@ jobs:
           "TAG=$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           "VERSION=$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           "ASSET=shell-$version-windows-x64" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          # What the licence pages name as the place of the source.
+          "SOURCE_REF=$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       - name: Check out the code at the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -118,7 +139,10 @@ jobs:
           $version = $line.Matches[0].Groups[1].Value
           "TAG=v$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           "VERSION=$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
-          "ASSET=shell-$version-windows-x64" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          # Never the name of a published zip.
+          "ASSET=shell-$version-windows-x64-trial-$env:RELEASE_ENGINE" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          # No tag holds the source of a trial, so the licence pages name the commit.
+          "SOURCE_REF=$env:GITHUB_SHA" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       # A tag from before the browser window and this script cannot be built by this
       # workflow, and should say so at once. Nor can a tag from before the window's
@@ -237,7 +261,7 @@ jobs:
         if: env.BOA == 'true'
         run: |
           $ErrorActionPreference = 'Stop'
-          & .\etc\ci\write-boa-licence-pages.ps1 -CompilerPage "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html" -Ref $env:TAG
+          & .\etc\ci\write-boa-licence-pages.ps1 -CompilerPage "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html" -Ref $env:SOURCE_REF
 
       # The licence page is compiled into the program, so the tag goes into it before the build
       # (issue #190; docs/releasing.md, step 2). The pages that are checked in say "named in the
@@ -246,10 +270,10 @@ jobs:
       - name: Put the tag into the licence pages
         run: |
           $ErrorActionPreference = 'Stop'
-          python etc\ci\licence_pages.py fill $env:TAG
+          python etc\ci\licence_pages.py fill $env:SOURCE_REF
           if ($LASTEXITCODE -ne 0) { throw 'putting the tag into the licence pages failed' }
-          if (-not (Select-String -Path preck\shell\LICENCES.html -SimpleMatch "at the tag or commit $($env:TAG).")) {
-            throw "preck\shell\LICENCES.html does not name the tag $env:TAG"
+          if (-not (Select-String -Path preck\shell\LICENCES.html -SimpleMatch "at the tag or commit $($env:SOURCE_REF).")) {
+            throw "preck\shell\LICENCES.html does not name $env:SOURCE_REF"
           }
 
       # A release build of the browser window only. Like the window's build in the Windows
@@ -304,6 +328,8 @@ jobs:
           "preck-shell.exe holds no copyright text of the C zlib"
 
       - name: Collect the program and what it needs to run
+        env:
+          TRIAL: ${{ inputs.trial }}
         run: |
           $ErrorActionPreference = 'Stop'
           $stage = Join-Path $env:RUNNER_TEMP 'release-stage'
@@ -320,17 +346,22 @@ jobs:
             $compiler = "`npreck-wasm-compiler.exe`n                   compiles WebAssembly for the window, which starts it itself"
             $pages = "`nLICENCES-preck-wasm-compiler.html`n                   the licences of the parts of preck-wasm-compiler.exe"
           }
+          $origin = "release $env:TAG, run $env:GITHUB_RUN_ID of the release build"
+          $from = "Built from commit $commit, the tag $env:TAG,`nby run $env:GITHUB_RUN_ID of the release build."
+          if ($env:TRIAL -eq 'true') {
+            $origin = "a trial build, run $env:GITHUB_RUN_ID of the release build"
+            $from = "A trial build, not a release. Built from commit $commit`nby run $env:GITHUB_RUN_ID of the release build."
+          }
           & .\etc\ci\collect-windows-build.ps1 -Stage $stage -TargetDir release `
             -Programs 'preck-shell.exe' `
             -Commit $commit `
-            -Origin "release $env:TAG, run $env:GITHUB_RUN_ID of the release build" `
+            -Origin $origin `
             @boa
 
           @"
           The browser window, version $env:VERSION, for Windows (64-bit)
 
-          Built from commit $commit, the tag $env:TAG,
-          by run $env:GITHUB_RUN_ID of the release build.
+          $from
 
           This program is unsigned. Windows may say "Windows protected your PC"
           (SmartScreen): choose "More info", then "Run anyway". It is an unfinished
@@ -399,13 +430,13 @@ jobs:
           if ($env:BOA -eq 'true') {
             $missing = 'preck-wasm-compiler.exe', 'LICENCES-preck-wasm-compiler.html' | Where-Object { -not (Test-Path "$unzipped\$_") }
             if ($missing) { throw "The zip of a release on Boa does not hold: $($missing -join ', ')" }
-            if (-not (Select-String -Path "$unzipped\LICENCES-preck-wasm-compiler.html" -SimpleMatch "at the tag or commit $($env:TAG).")) {
-              throw "LICENCES-preck-wasm-compiler.html in the zip does not name the tag $env:TAG"
+            if (-not (Select-String -Path "$unzipped\LICENCES-preck-wasm-compiler.html" -SimpleMatch "at the tag or commit $($env:SOURCE_REF).")) {
+              throw "LICENCES-preck-wasm-compiler.html in the zip does not name $env:SOURCE_REF"
             }
           }
           # The page of licences beside the program names this tag, and holds no placeholder (docs/releasing.md, step 2).
-          if (-not (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch "at the tag or commit $($env:TAG).") -or (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch 'PLACEHOLDER')) {
-            throw "LICENCES.html in the zip does not name the tag $env:TAG, or holds the word PLACEHOLDER"
+          if (-not (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch "at the tag or commit $($env:SOURCE_REF).") -or (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch 'PLACEHOLDER')) {
+            throw "LICENCES.html in the zip does not name $env:SOURCE_REF, or holds the word PLACEHOLDER"
           }
           if (Test-Path "$unzipped\servoshell.exe") { throw 'The zip holds servoshell.exe (the empty file that the build needs), which it must not' }
           # The program holds the engine that RELEASE_ENGINE names and not the other (issue #2209).
@@ -461,6 +492,18 @@ jobs:
           # the lockdown. Once more that way, where the compiler is locked down too; and the folder
           # must be refused without its compiler. From a copy: the zip's folder is left as it is.
           if ($env:BOA -eq 'true') { & .\etc\ci\check-boa-folder.ps1 -Folder $unzipped -Release }
+
+      # The one place where a trial leaves its zip (issue #2119).
+      - name: Keep the zip of a trial as a result of the run
+        if: ${{ inputs.trial }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ASSET }}
+          path: |
+            ${{ runner.temp }}\release-files\${{ env.ASSET }}.zip
+            ${{ runner.temp }}\release-files\${{ env.ASSET }}.zip.sha256
+          retention-days: 5
+          if-no-files-found: error
 
       # `--clobber` replaces a file of the same name, so that running this again after a
       # failure (or for the same tag a second time) leaves one zip and one checksum, from
@@ -518,6 +561,17 @@ jobs:
       run:
         shell: pwsh
     steps:
+      # As in the first job.
+      - name: Take the engine of a trial
+        if: ${{ inputs.engine && inputs.engine != 'as-released' }}
+        env:
+          TRIAL: ${{ inputs.trial }}
+          TRIAL_ENGINE: ${{ inputs.engine }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TRIAL -ne 'true') { throw "Only a trial takes an engine: a release is built with RELEASE_ENGINE." }
+          "RELEASE_ENGINE=$env:TRIAL_ENGINE" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
       - name: Check out the code at the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
