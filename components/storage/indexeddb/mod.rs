@@ -20,7 +20,7 @@ use profile_traits::mem::{
 use profile_traits::path;
 use rusqlite::Error as RusqliteError;
 use rustc_hash::{FxHashMap, FxHashSet};
-use servo_base::generic_channel::{self, GenericReceiver, GenericSender, ReceiveError};
+use servo_base::generic_channel::{GenericReceiver, GenericSender, ReceiveError};
 use servo_base::threadpool::ThreadPool;
 use servo_url::origin::ImmutableOrigin;
 use storage_traits::client_storage::StorageProxyMap;
@@ -35,7 +35,14 @@ use crate::indexeddb::engines::{KvsEngine, KvsOperation, KvsTransaction, SqliteE
 use crate::shared::is_sqlite_disk_full_error;
 
 pub trait IndexedDBThreadFactory {
-    fn new(mem_profiler_chan: MemProfilerChan, reporter_name: String) -> Self;
+    fn new(
+        mem_profiler_chan: MemProfilerChan,
+        reporter_name: String,
+        channel: (
+            GenericSender<IndexedDBThreadMsg>,
+            GenericReceiver<IndexedDBThreadMsg>,
+        ),
+    ) -> Self;
 }
 
 impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {

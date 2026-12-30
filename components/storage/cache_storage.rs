@@ -14,9 +14,7 @@ use log::error;
 use net_traits::fetch::headers::{get_decode_and_split_header_name, get_value_from_header_list};
 use net_traits::request::RequestBuilder;
 use net_traits::response::{OpaqueResponseBody, Response};
-use servo_base::generic_channel::{
-    self, GenericReceiver, GenericSender, RoutedReceiver, RouterGroup,
-};
+use servo_base::generic_channel::{GenericReceiver, GenericSender, RoutedReceiver, RouterGroup};
 use servo_url::ImmutableOrigin;
 use storage_traits::cache_storage::{
     CacheHandle, CacheOperation, CacheOperationResponse, CacheQueryOptions, CacheStorageError,

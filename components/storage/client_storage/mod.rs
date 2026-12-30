@@ -30,7 +30,7 @@ use std::thread;
 use crossbeam_channel::{Receiver, Select};
 use log::warn;
 use servo_base::generic_channel::{
-    self, GenericCallback, GenericReceiver, GenericSender, RoutedReceiver,
+    GenericCallback, GenericReceiver, GenericSender, RoutedReceiver,
 };
 use servo_base::id::{BrowsingContextId, WebViewId};
 use servo_url::ImmutableOrigin;
@@ -459,8 +459,10 @@ mod tests {
     fn test_temporary_storage_directory_removed_on_drop() {
         let storage_directory = DataDirectory::temporary_with_fallback(None);
         let directory = storage_directory.path();
-        let handle =
-            <ClientStorageThreadHandle as ClientStorageThreadFactory>::new(&storage_directory);
+        let handle = <ClientStorageThreadHandle as ClientStorageThreadFactory>::new(
+            &storage_directory,
+            generic_channel::channel().expect("a channel"),
+        );
 
         // Shut the thread down the way the constellation does before Servo
         // drops its data directories: send Exit and wait for the reply.

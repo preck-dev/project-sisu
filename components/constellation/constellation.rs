@@ -4585,11 +4585,11 @@ where
                             self.paint_proxy.sender.clone(),
                             self.paint_proxy.event_loop_waker.clone(),
                         ) {
-                            Some(paint_api) => paint_api,
-                            None => {
+                            Ok(paint_api) => paint_api,
+                            Err(error) => {
                                 record.close();
                                 return warn!(
-                                    "No service worker manager for {origin:?}: no channel to paint"
+                                    "No service worker manager for {origin:?}: no channel to paint ({error:?})"
                                 );
                             },
                         },
@@ -4895,85 +4895,83 @@ where
         }
 
         debug!("Exiting public client storage thread.");
-        if let Some((sender, _)) = &public_client_storage_exit {
-            if let Err(e) = generic_channel::GenericSend::send(
+        if let Some((sender, _)) = &public_client_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
                 &self.public_storage_threads,
                 ClientStorageThreadMessage::Exit(sender.clone()),
-            ) {
-                warn!("Exit public client storage thread failed ({})", e);
-            }
+            )
+        {
+            warn!("Exit public client storage thread failed ({})", e);
         }
         debug!("Exiting private client storage thread.");
-        if let Some((sender, _)) = &private_client_storage_exit {
-            if let Err(e) = generic_channel::GenericSend::send(
+        if let Some((sender, _)) = &private_client_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
                 &self.private_storage_threads,
                 ClientStorageThreadMessage::Exit(sender.clone()),
-            ) {
-                warn!("Exit private client storage thread failed ({})", e);
-            }
+            )
+        {
+            warn!("Exit private client storage thread failed ({})", e);
         }
 
         debug!("Exiting public cache storage thread.");
-        if let Some((sender, _)) = &public_cache_storage_exit {
-            if let Err(e) = generic_channel::GenericSend::send(
+        if let Some((sender, _)) = &public_cache_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
                 &self.public_storage_threads,
                 CacheStorageThreadMessage::Exit(sender.clone()),
-            ) {
-                warn!("Exit public cache storage thread failed ({})", e);
-            }
+            )
+        {
+            warn!("Exit public cache storage thread failed ({})", e);
         }
         debug!("Exiting private cache storage thread.");
-        if let Some((sender, _)) = &private_cache_storage_exit {
-            if let Err(e) = generic_channel::GenericSend::send(
+        if let Some((sender, _)) = &private_cache_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
                 &self.private_storage_threads,
                 CacheStorageThreadMessage::Exit(sender.clone()),
-            ) {
-                warn!("Exit private cache storage thread failed ({})", e);
-            }
+            )
+        {
+            warn!("Exit private cache storage thread failed ({})", e);
         }
 
         debug!("Exiting public indexeddb resource threads.");
-        if let Some((sender, _)) = &public_indexeddb_exit {
-            if let Err(e) =
+        if let Some((sender, _)) = &public_indexeddb_exit &&
+            let Err(e) =
                 self.public_storage_threads
                     .send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(
                         sender.clone(),
                     )))
-            {
-                warn!("Exit public indexeddb thread failed ({})", e);
-            }
+        {
+            warn!("Exit public indexeddb thread failed ({})", e);
         }
 
         debug!("Exiting private indexeddb resource threads.");
-        if let Some((sender, _)) = &private_indexeddb_exit {
-            if let Err(e) =
+        if let Some((sender, _)) = &private_indexeddb_exit &&
+            let Err(e) =
                 self.private_storage_threads
                     .send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(
                         sender.clone(),
                     )))
-            {
-                warn!("Exit private indexeddb thread failed ({})", e);
-            }
+        {
+            warn!("Exit private indexeddb thread failed ({})", e);
         }
 
         debug!("Exiting public web storage thread.");
-        if let Some((sender, _)) = &public_web_storage_exit {
-            if let Err(e) = generic_channel::GenericSend::send(
+        if let Some((sender, _)) = &public_web_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
                 &self.public_storage_threads,
                 WebStorageThreadMsg::Exit(sender.clone()),
-            ) {
-                warn!("Exit public web storage thread failed ({})", e);
-            }
+            )
+        {
+            warn!("Exit public web storage thread failed ({})", e);
         }
 
         debug!("Exiting private web storage thread.");
-        if let Some((sender, _)) = &private_web_storage_exit {
-            if let Err(e) = generic_channel::GenericSend::send(
+        if let Some((sender, _)) = &private_web_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
                 &self.private_storage_threads,
                 WebStorageThreadMsg::Exit(sender.clone()),
-            ) {
-                warn!("Exit private web storage thread failed ({})", e);
-            }
+            )
+        {
+            warn!("Exit private web storage thread failed ({})", e);
         }
 
         #[cfg(feature = "bluetooth")]

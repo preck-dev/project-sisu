@@ -334,7 +334,10 @@ fn test_storage_manager_operations_fail_for_opaque_origins() {
 }
 
 fn start_thread(storage_directory: &DataDirectory) -> ClientStorageThreadHandle {
-    <ClientStorageThreadHandle as ClientStorageThreadFactory>::new(storage_directory)
+    <ClientStorageThreadHandle as ClientStorageThreadFactory>::new(
+        storage_directory,
+        servo_base::generic_channel::channel().expect("a channel"),
+    )
 }
 
 /// Opens a connection the way the constellation does once it approved the

@@ -11,7 +11,7 @@ use crate::generic_channel::{GenericReceiver, GenericReceiverVariants, SendError
 /// Automatically selects either Ipc or crossbeam depending on multiprocess mode.
 /// # Examples
 /// ```ignore
-/// let mut rx_set = GenericReceiverSet::new();
+/// let mut rx_set = GenericReceiverSet::new()?;
 /// let private_channel = generic_channel::channel().unwrap();
 /// let public_channel = generic_channel::channel().unwrap();
 /// let reporter_channel = generic_channel::channel().unwrap();
@@ -30,11 +30,6 @@ pub struct GenericReceiverSet<T: Serialize + for<'de> Deserialize<'de>>(
     GenericReceiverSetVariants<T>,
 );
 
-impl<T: Serialize + for<'de> Deserialize<'de>> Default for GenericReceiverSet<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 enum GenericReceiverSetVariants<T: for<'de> Deserialize<'de>> {
     Ipc(ipc_channel::ipc::IpcReceiverSet),
     Crossbeam(Vec<crossbeam_channel::Receiver<Result<T, SendError>>>),

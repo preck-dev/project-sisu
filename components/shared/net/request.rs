@@ -1680,7 +1680,11 @@ pub fn create_request_body_with_content(content: String) -> Option<RequestBody> 
         }),
     );
 
-    RequestBody::new(chunk_request_sender, BodySource::Object, Some(content_len))
+    Some(RequestBody::new(
+        chunk_request_sender,
+        BodySource::Object,
+        Some(content_len),
+    ))
 }
 
 #[cfg(test)]

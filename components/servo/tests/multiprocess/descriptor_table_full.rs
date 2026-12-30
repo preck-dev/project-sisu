@@ -156,6 +156,13 @@ fn test_multiprocess_full_descriptor_table() {
         previous(info);
     }));
 
+    // Before the server: Servo makes the async runtime, which the server then shares.
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut opts = opts::Opts::default();
+        opts.multiprocess = true;
+        builder.opts(opts)
+    });
+    servo_test.set_deadline(Duration::from_secs(150));
     let handler =
         move |request: HyperRequest<Incoming>,
               response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
@@ -169,14 +176,8 @@ fn test_multiprocess_full_descriptor_table() {
             *response.body_mut() = make_body(body.as_bytes().to_vec());
         };
     let (server, url) = make_server(handler);
-    let url = url.into_url();
+    let url = url.as_url().clone();
 
-    let servo_test = ServoTest::new_with_builder(|builder| {
-        let mut opts = opts::Opts::default();
-        opts.multiprocess = true;
-        builder.opts(opts)
-    });
-    servo_test.set_deadline(Duration::from_secs(150));
     let (ordinary, _) = open(&servo_test, &url, false);
     assert!(wait_for_title(&servo_test, &ordinary, "ready"));
 
@@ -188,7 +189,7 @@ fn test_multiprocess_full_descriptor_table() {
         sites.clear_site_data(PageKind::Both, &["localhost"], StorageType::all());
         sites.clear_cookies(PageKind::Both, None);
         sites.clear_session_cookies(PageKind::Both, None);
-        sites.cookies_for_url(url.clone(), servo::CookieSource::HTTP);
+        sites.cookies_for_url(PageKind::Both, url.clone(), servo::CookieSource::HTTP);
         {
             let network = servo_test.servo().network_manager();
             network.cache_entries(PageKind::Both);
@@ -213,6 +214,10 @@ fn test_multiprocess_full_descriptor_table() {
         let full = FullTable::but_for(room);
         drop(private);
         spin(&servo_test, Duration::from_millis(100));
+        // The process of the closed page has left and given its descriptors back: the table is
+        // filled again, so that the new window finds it as full.
+        drop(full);
+        let full = FullTable::but_for(room);
         let (next, crashes) = open(&servo_test, &url, true);
         spin(&servo_test, Duration::from_millis(200));
         drop(full);

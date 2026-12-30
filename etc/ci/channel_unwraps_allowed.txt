@@ -1,3 +1,9 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
 # The places that etc/ci/check_channel_unwraps.py allows: `file | number | reason`.
 # A place in the first process that runs after the start does not belong here.
 components/bluetooth/lib.rs | 2 | made when the browser starts

@@ -28,7 +28,7 @@ use net::protocols::ProtocolRegistry;
 use net::resource_thread::new_resource_threads;
 #[cfg(feature = "multiprocess")]
 use net_traits::FetchThread;
-use net_traits::ResourceThreads;
+use net_traits::{CoreResourceMsg, ResourceThreads};
 use paint::{InitialPaintState, Paint};
 pub use paint_api::rendering_context::RenderingContext;
 use paint_api::{CrossProcessPaintApi, PaintMessage, PaintProxy};
@@ -52,7 +52,7 @@ use script::ServiceWorkerManager;
 use servo_background_hang_monitor::HangMonitorRegister;
 #[cfg(any(feature = "bluetooth", feature = "multiprocess"))]
 use servo_base::generic_channel::GenericSender;
-use servo_base::generic_channel::{self, GenericCallback, RoutedReceiver, SendError};
+use servo_base::generic_channel::{self, GenericCallback, GenericSend, RoutedReceiver, SendError};
 pub use servo_base::id::WebViewId;
 use servo_base::id::{EMBEDDER_PIPELINE_NAMESPACE_ID, PipelineId, PipelineNamespace};
 #[cfg(feature = "bluetooth")]

@@ -970,7 +970,7 @@ fn test_a_303_of_a_get_or_head_request_with_a_body() {
 #[test]
 fn test_a_request_body_without_a_source_is_not_extracted_again() {
     let (stream, asked) = ipc::channel::<BodyChunkRequest>().unwrap();
-    RequestBody::new(stream, BodySource::Null, None).extract_source();
+    let _ = RequestBody::new(stream, BodySource::Null, None).extract_source();
     assert!(asked.try_recv().is_err());
 }
 

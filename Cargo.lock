@@ -11415,6 +11415,7 @@ dependencies = [
 name = "servo-storage-traits"
 version = "0.9.0"
 dependencies = [
+ "log",
  "malloc_size_of_derive",
  "serde",
  "servo-base",
