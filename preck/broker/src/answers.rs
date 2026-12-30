@@ -81,7 +81,7 @@ use ipc_channel::router::RouterProxy;
 use net_traits::{FetchResponseMsg, NetworkError, ResourceFetchTiming, ResourceTimingType};
 use servo_base::generic_channel::{
     AnswerJob, AnswerOutbox, AnswerPlace, AnswerScope, AnswerScopeGuard, EndOfStream, LaterScope,
-    read_answers_through,
+    read_answers_through, take_region_not_made,
 };
 use servo_url::Host;
 
@@ -1006,7 +1006,9 @@ impl AnswerScope for ChannelScope {
 /// message is not sent and **the sender stops**: this and every later send fails with
 /// [`SendError::Disconnected`](servo_base::generic_channel::SendError::Disconnected), as for a
 /// process that is gone, and a message that was sent after one that was dropped never reaches the
-/// process (a stream with a piece missing is worse than one that ends). A write that fails stops
+/// process (a stream with a piece missing is worse than one that ends). A lone message whose
+/// shared memory cannot be made or copied when it is written (no descriptor is left) is dropped
+/// alone (#532). Any other write that fails, of any other message for that reason too, stops
 /// the sender in the same way, and what is queued behind it is not written: on Windows a large
 /// message that the process does not take in time is given up (`preck_process::LARGE_SEND_LIMIT`).
 pub struct ProcessSender<T: serde::Serialize> {
@@ -1054,12 +1056,22 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
         let measured = servo_base::generic_channel::measure_answer(&message);
         let sender = self.sender.clone();
         let failed = Arc::clone(&self.failed);
+        let counters = Arc::clone(&self.outbox.counters);
+        let lone = measured.lone;
         let queued = self.outbox.enqueue(
             Box::new(move || {
                 // A process that is gone, that closed its port, or that did not take a large
                 // message in time: the stream ends here.
+                // What an earlier send of this thread left is not this message's.
+                take_region_not_made();
                 if !failed.load(Ordering::Relaxed) && sender.send(message).is_err() {
-                    failed.store(true, Ordering::Relaxed);
+                    if take_region_not_made() && lone {
+                        // Nothing of it was written (`GenericSharedMemory` has logged why),
+                        // and it may be missed: it is dropped alone.
+                        counters.dropped_alone.fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        failed.store(true, Ordering::Relaxed);
+                    }
                 }
             }),
             measured.bytes,

@@ -27,10 +27,14 @@ use net_traits::filemanager_thread::{FileManagerThreadMsg, GetTokenForFileReply}
 use net_traits::{CoreResourceMsg, ResourceThreads};
 use paint_api::PaintMessage;
 use preck_broker::{
-    ProcessRecord, admit_font_service, admit_hang_monitor, admit_namespace_requests, admit_paint,
-    admit_with, embedder, files, gate, paint, resource, storage,
+    ProcessRecord, ProcessSender, admit_font_service, admit_hang_monitor, admit_namespace_requests,
+    admit_paint, admit_with, embedder, files, gate, paint, resource, storage,
 };
-use servo_base::generic_channel::{GenericCallback, GenericSender, channel};
+use serde::{Deserialize, Serialize, Serializer};
+use servo_base::generic_channel::{
+    GenericCallback, GenericReceiver, GenericSender, GenericSharedMemory, SendError, channel,
+    note_lone_message,
+};
 use servo_base::id::{
     Index, PainterId, PipelineId, PipelineNamespaceId, TEST_WEBVIEW_ID, WebViewId,
 };
@@ -181,6 +185,106 @@ fn check_532_a_message_whose_descriptors_cannot_be_taken_is_refused_whole() {
     a_font_key_without_a_channel_is_refused_and_the_gate_goes_on();
     a_claim_whose_gates_cannot_be_made_stays_with_the_page();
     a_process_whose_gates_cannot_be_made_is_not_to_be_started();
+    a_region_that_cannot_be_made_is_an_error_and_not_a_panic();
+}
+
+/// A message that may be dropped alone, as a `postMessage` is, with shared memory in it.
+#[derive(Deserialize)]
+struct Lone(GenericSharedMemory);
+
+impl Serialize for Lone {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        note_lone_message();
+        serializer.serialize_newtype_struct("Lone", &self.0)
+    }
+}
+
+/// #532: without a descriptor, shared memory can be neither made nor copied. The bytes stay
+/// where they are, and a message that would take them elsewhere is not sent. A lone one is
+/// dropped alone and the stream goes on; any other ends the stream to the process.
+fn a_region_that_cannot_be_made_is_an_error_and_not_a_panic() {
+    let record = ProcessRecord::quiet("no-region");
+    let (sender, receiver) = channel::<GenericSharedMemory>().expect("a channel");
+    let (port, read) = channel::<GenericSharedMemory>().expect("a channel");
+    let process = ProcessSender::new(&record, "test", port);
+    let (lone_port, lone_read) = channel::<Lone>().expect("a channel");
+    let lone = ProcessSender::new(&record, "lone", lone_port);
+    let receive = |from: &GenericReceiver<GenericSharedMemory>| {
+        from.try_recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("nothing arrived"))
+    };
+    let receive_lone = || {
+        lone_read
+            .try_recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("nothing arrived"))
+            .0
+    };
+    let made = GenericSharedMemory::from_bytes(b"made before");
+    // Once, so that the writer of each port has what it makes only once.
+    process.send(made.clone()).expect("queued");
+    drop(receive(&read));
+    lone.send(Lone(made.clone())).expect("queued");
+    drop(receive_lone());
+    let before = limit().rlim_cur;
+
+    let held = leave_room_for(0);
+    let kept = GenericSharedMemory::from_bytes(b"made without");
+    let filled = GenericSharedMemory::from_byte(7, 3);
+    let copy = made.clone();
+    let lengths = (&*kept, &*filled, &*copy);
+    assert_eq!(
+        lengths,
+        (&b"made without"[..], &[7, 7, 7][..], &b"made before"[..])
+    );
+    assert!(sender.send(made.clone()).is_err());
+    assert!(sender.send(kept.clone()).is_err());
+    lone.send(Lone(made.clone())).expect("queued");
+    wait_until("the writer to drop the lone message", || {
+        lone.dropped() == 1
+    });
+    process.send(made.clone()).expect("queued");
+    wait_until("the stream to end", || {
+        process.send(GenericSharedMemory::from_bytes(b"")).is_err()
+    });
+    set_soft_limit(before);
+    drop(held);
+
+    // The stream of lone messages goes on; the other has ended and nothing arrived on it.
+    lone.send(Lone(made.clone())).expect("the stream goes on");
+    assert_eq!(&*receive_lone(), b"made before");
+    assert!(matches!(
+        process.send(made.clone()),
+        Err(SendError::Disconnected)
+    ));
+    assert!(read.try_recv().is_err());
+
+    // With room again, the same values are sent, on the channel that refused them.
+    for value in [kept, filled, copy] {
+        let bytes = value.to_vec();
+        sender.send(value).expect("a region can be made");
+        assert_eq!(receive(&receiver).to_vec(), bytes);
+    }
+
+    // A value whose bytes stayed here makes one region, which every later send copies.
+    let held = leave_room_for(0);
+    let kept = GenericSharedMemory::from_bytes(b"one region");
+    set_soft_limit(before);
+    drop(held);
+    sender.send(kept.clone()).expect("a region can be made");
+    sender.send(kept.clone()).expect("the same region");
+    let clone = kept.clone();
+    sender.send(clone).expect("the same region");
+    let mut first = receive(&receiver);
+    let second = receive(&receiver);
+    let third = receive(&receiver);
+    // SAFETY: nothing else reads or writes the region while it is written here.
+    #[allow(unsafe_code)]
+    unsafe {
+        first.deref_mut()[0] = b'O';
+    }
+    assert_eq!(&*second, b"One region");
+    assert_eq!(&*third, b"One region");
+    assert_eq!(&*kept, b"One region");
 }
 
 #[derive(Clone)]
