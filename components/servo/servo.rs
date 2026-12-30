@@ -1869,7 +1869,7 @@ impl Starter for FirstProcessStarter {
             reply,
         })?;
         let (to_media, from_media) = answer.recv().ok().flatten()?;
-        Some((to_media.0, from_media.into_ipc()?))
+        Some((to_media, from_media.into_ipc()?))
     }
 
     fn lost(&self, page: ClientContextId) {

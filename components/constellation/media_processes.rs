@@ -27,7 +27,7 @@ use preck_broker::{LifelineTimes, ProcessRecord, wait_within_thread_limit};
 use preck_media::{FromMedia, MediaProcessRequest, ToMedia, TypeTable};
 use preck_process::{ChildKind, Confinement, EndWatch, Launcher, Lockdown};
 use serde::{Deserialize, Serialize};
-use servo_base::generic_channel::{CountedSender, GenericReceiver, GenericSender};
+use servo_base::generic_channel::{GenericReceiver, GenericSender};
 use servo_base::id::{BrowsingContextId, ScriptEventLoopId, WebViewId};
 use servo_config::opts::{self, Opts};
 use servo_config::prefs::{self, Preferences};
@@ -281,10 +281,7 @@ fn run(
         },
     };
     // The content process's ends leave this process with the answer: it keeps neither.
-    let channels = (
-        CountedSender(to_media),
-        GenericReceiver::from_ipc(from_media),
-    );
+    let channels = (to_media, GenericReceiver::from_ipc(from_media));
     if reply.send(Some(channels)).is_ok() {
         // A tick as the lifeline's of a content process, at which the threads are counted.
         let tick = LifelineTimes::default().tick;

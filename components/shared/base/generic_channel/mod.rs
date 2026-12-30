@@ -29,9 +29,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 mod answers;
 pub use answers::{
     ANSWER_OVERHEAD, AnswerJob, AnswerOutbox, AnswerPlace, AnswerScope, AnswerScopeGuard, Carried,
-    CountedSender, EndOfStream, LaterScope, MeasuredAnswer, StreamOf, answer_size,
-    forward_ipc_stream, measure_answer, note_held_region, note_lone_message, note_port_message,
-    proxy_ipc_sender, proxy_ipc_stream, read_answers_through,
+    EndOfStream, LaterScope, MeasuredAnswer, StreamOf, answer_size, forward_ipc_stream,
+    measure_answer, note_held_region, note_lone_message, note_port_message, proxy_ipc_sender,
+    proxy_ipc_stream, read_answers_through,
 };
 mod callback;
 pub use callback::GenericCallback;
@@ -124,7 +124,6 @@ fn serialize_generic_sender_variants<T: Serialize, S: Serializer>(
 ) -> Result<S::Ok, S::Error> {
     match value {
         GenericSenderVariants::Ipc(sender) => {
-            answers::note_channel();
             s.serialize_newtype_variant("GenericSender", 0, "Ipc", sender)
         },
         // All GenericSenders will be IPC channels in multi-process mode, so sending a
@@ -677,11 +676,11 @@ where
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match &self.0 {
             GenericReceiverVariants::Ipc(receiver) => {
-                answers::note_channel();
                 if answers::measuring() {
                     // Serializing a receiver takes its descriptor out of it. The answer that is
                     // being measured is sent afterwards, so a measure serializes the place of the
                     // descriptor (an index, as in the message) and leaves the receiver as it is.
+                    answers::note_receiver();
                     return s.serialize_newtype_variant("GenericReceiver", 0, "Ipc", &0usize);
                 }
                 s.serialize_newtype_variant("GenericReceiver", 0, "Ipc", receiver)

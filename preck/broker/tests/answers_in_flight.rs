@@ -23,7 +23,7 @@ use preck_media::MediaChannels;
 use preck_wasm_requests::CompilerChannels;
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{
-    CountedSender, GenericSender, GenericSharedMemory, channel, proxy_ipc_sender, use_ipc,
+    GenericSender, GenericSharedMemory, channel, measure_answer, proxy_ipc_sender, use_ipc,
 };
 use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
 use servo_config::opts::{self, Opts};
@@ -48,7 +48,7 @@ fn ipc_channels() {
     assert!(use_ipc(), "the channels are between processes");
 }
 
-fn wait_until(what: &str, done: impl Fn() -> bool) {
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(
@@ -307,9 +307,7 @@ fn check_39_a_plain_sender_in_an_answer_is_counted() {
     let compiler = proxy_ipc_sender(&scope, theirs).expect("admitted");
     let (plain, _plain_port) = ipc::channel().expect("a channel");
     let (_sender, receiver) = channel().expect("a channel");
-    compiler
-        .send(Some((CountedSender(plain), receiver)))
-        .expect("sent");
+    compiler.send(Some((plain, receiver))).expect("sent");
     wait_until("the first pair", || answers.written() == 1);
     wait_until("it to be counted", || answers.in_flight() == 2);
 
@@ -317,9 +315,7 @@ fn check_39_a_plain_sender_in_an_answer_is_counted() {
     let media = proxy_ipc_sender(&scope, theirs).expect("admitted");
     let (plain, _plain_port) = ipc::channel().expect("a channel");
     let (_sender, receiver) = channel().expect("a channel");
-    media
-        .send(Some((CountedSender(plain), receiver)))
-        .expect("sent");
+    media.send(Some((plain, receiver))).expect("sent");
     wait_until("the second pair", || answers.written() == 2);
     a_while();
     assert_eq!(answers.in_flight(), 4);
@@ -351,4 +347,68 @@ fn check_39_what_was_taken_is_given_back_while_other_answers_go_on() {
         assert!(matches!(small.recv(), Ok(Sent::Bytes(_))));
         thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// What a message carries is counted whatever type holds it: nothing has to tell of itself.
+#[test]
+fn check_39_every_descriptor_of_an_answer_is_counted() {
+    ipc_channels();
+    let (plain, _plain_port) = ipc::channel::<u8>().expect("a channel");
+    let (sender, _port) = channel::<u8>().expect("a channel");
+    let (_other, receiver) = channel::<u8>().expect("a channel");
+    let answer = (
+        plain,
+        sender,
+        receiver,
+        GenericSharedMemory::from_byte(1, 10),
+    );
+    // Twice: a measure leaves nothing that the next one counts.
+    for _ in 0..2 {
+        let measured = measure_answer(&answer);
+        assert_eq!((measured.descriptors, measured.region_bytes), (4, 10));
+    }
+}
+
+/// The kernel refuses the first process a send of a descriptor once its user has more in flight
+/// than its limit. The children at their limit and one message more, and the answers at their
+/// total, leave as much room again under it.
+#[test]
+fn check_39_the_total_leaves_the_first_process_room_below_its_limit() {
+    for limit in [1_536, 2_048, 4_096, 5_000, 6_144, 8_192, 65_536] {
+        let children = preck_process::child_limit(limit).expect("limited");
+        let total = DescriptorBudget::for_limit(limit).most_in_flight() as u64;
+        assert!(total > 0, "at {limit}");
+        assert!(
+            children + 253 + 2 * total <= limit,
+            "at {limit}: the children's {children} and {total} in answers"
+        );
+    }
+}
+
+/// A process that ends while answers of its are unread and its writer waits: everything is
+/// given back, and the writer stops waiting.
+#[test]
+fn check_39_a_process_that_ends_with_answers_unread_gives_everything_back() {
+    let budget = DescriptorBudget::unlimited();
+    // Six descriptors for the answers.
+    let record = process(8, &budget);
+    let answers = record.answers();
+    let channels: Vec<_> = (0..20).map(|_| answered(&record)).collect();
+    for (ours, _) in &channels {
+        ours.send(regions(1)).expect("sent");
+    }
+    wait_until("the writer to wait", || answers.waited() > 0);
+    a_while();
+    assert_eq!(answers.in_flight(), 6);
+
+    drop(channels);
+    wait_until("everything to be given back", || {
+        answers.written() == 20 &&
+            answers.in_flight() == 0 &&
+            budget.in_flight() == 0 &&
+            answers.open_channels() == 0
+    });
+    let waited = answers.waited();
+    a_while();
+    assert_eq!(answers.waited(), waited);
 }

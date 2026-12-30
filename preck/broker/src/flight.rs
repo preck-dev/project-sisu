@@ -86,9 +86,22 @@ pub(crate) struct Flight {
     log: bool,
 }
 
+/// What one answer counts in the total of all processes, given back when this is dropped: also
+/// when the write panics.
+pub(crate) struct InTotal {
+    budget: Arc<DescriptorBudget>,
+    cost: usize,
+}
+
+impl Drop for InTotal {
+    fn drop(&mut self) {
+        self.budget.taken(self.cost);
+    }
+}
+
 #[derive(Default)]
 struct Held {
-    answers: Vec<Carried>,
+    answers: Vec<(Carried, InTotal)>,
     descriptors: usize,
     bytes: usize,
 }
@@ -127,13 +140,12 @@ impl Flight {
             descriptors,
             bytes,
         } = &mut *held;
-        answers.retain(|answer| {
+        answers.retain(|(answer, _)| {
             if !(answer.taken)() {
                 return true;
             }
             *descriptors -= answer.descriptors;
             *bytes -= answer.bytes;
-            self.budget.taken(answer.descriptors);
             self.process
                 .descriptors
                 .fetch_sub(answer.descriptors, Ordering::Relaxed);
@@ -145,8 +157,8 @@ impl Flight {
     }
 
     /// Wait until `answer` may be written, and count it. The writer calls this before the
-    /// write, and [`Flight::written`] after it.
-    pub(crate) fn make_room(&self, answer: &Carried) {
+    /// write, and [`Flight::written`] after it with what this returns.
+    pub(crate) fn make_room(&self, answer: &Carried) -> InTotal {
         let mut pause = Duration::from_millis(1);
         let mut waited = false;
         loop {
@@ -157,7 +169,10 @@ impl Flight {
                 let fits = held.descriptors + answer.descriptors <= self.share.descriptors &&
                     held.bytes.saturating_add(answer.bytes) <= self.share.bytes;
                 if (empty || fits) && self.budget.put_in_flight(answer.descriptors, empty) {
-                    return;
+                    return InTotal {
+                        budget: Arc::clone(&self.budget),
+                        cost: answer.descriptors,
+                    };
                 }
             }
             if !waited {
@@ -176,7 +191,7 @@ impl Flight {
     }
 
     /// `answer` has been written: it is in flight until it is taken.
-    pub(crate) fn written(&self, answer: Carried) {
+    pub(crate) fn written(&self, answer: Carried, in_total: InTotal) {
         let process = &self.process;
         let descriptors = process
             .descriptors
@@ -190,6 +205,33 @@ impl Flight {
         let mut held = self.held();
         held.descriptors += answer.descriptors;
         held.bytes += answer.bytes;
-        held.answers.push(answer);
+        held.answers.push((answer, in_total));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A job that ends between the two, by a panic, leaves nothing in the total.
+    #[test]
+    fn what_is_not_written_is_given_back_to_the_total() {
+        let budget = DescriptorBudget::unlimited();
+        let flight = Flight::new(
+            Share::of_answers(8, 8),
+            Arc::clone(&budget),
+            Arc::default(),
+            "test".to_owned(),
+            false,
+        );
+        let answer = Carried {
+            descriptors: 2,
+            bytes: 0,
+            taken: Box::new(|| false),
+        };
+        let in_total = flight.make_room(&answer);
+        assert_eq!(budget.in_flight(), 2);
+        drop(in_total);
+        assert_eq!(budget.in_flight(), 0);
     }
 }

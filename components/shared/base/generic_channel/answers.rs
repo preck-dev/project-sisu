@@ -39,15 +39,14 @@
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
-use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ipc_channel::SerDeError;
 use ipc_channel::ipc::{self, IpcSender};
 use ipc_channel::router::RouterProxy;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize, Serializer};
 
 /// A write that waits for the content process: one answer into one of its senders.
 pub type AnswerJob = Box<dyn FnOnce() + Send + 'static>;
@@ -188,9 +187,6 @@ thread_local! {
     static SCOPE: RefCell<Option<Arc<dyn AnswerScope>>> = const { RefCell::new(None) };
     /// Why the message that this thread is reading is turned away, if it is.
     static TURNED_AWAY: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// A channel whose receiving end is gone, to take the descriptors that measuring an answer
-    /// left behind out of this thread (see [`answer_size`]).
-    static DRAIN: RefCell<Option<IpcSender<()>>> = const { RefCell::new(None) };
     /// `Some` while this thread measures an answer ([`measure_answer`]): what the types in the
     /// answer have told of, which postcard does not see.
     static MEASURING: Cell<Option<Noted>> = const { Cell::new(None) };
@@ -211,14 +207,15 @@ pub(crate) fn note_region(len: usize) {
     note(|noted| {
         noted.bytes = noted.bytes.saturating_add(len);
         noted.regions += 1;
-        noted.sent += 1;
+        noted.unserialized += 1;
     });
 }
 
-/// A sender or receiver is in the answer that this thread is measuring: a descriptor in the
-/// message. Does nothing when the thread is not measuring.
-pub(crate) fn note_channel() {
-    note(|noted| noted.sent += 1);
+/// A receiver is in the answer that this thread is measuring, and is not serialized: a
+/// descriptor in the message that ipc-channel does not count (see [`measure_answer`]). Does
+/// nothing when the thread is not measuring.
+pub(crate) fn note_receiver() {
+    note(|noted| noted.unserialized += 1);
 }
 
 /// A value in the answer that this thread is measuring is written as its bytes, and the first
@@ -226,28 +223,6 @@ pub(crate) fn note_channel() {
 /// region, and no bytes, which postcard counts. Does nothing when the thread is not measuring.
 pub fn note_held_region() {
     note(|noted| noted.regions += 1);
-}
-
-/// A plain `IpcSender` in an answer. It is a descriptor in the message like the sender of a
-/// [`GenericSender`](super::GenericSender), which tells the measure of the answer so itself; a
-/// plain one does not, and would not be counted while it is unread.
-#[derive(Debug, Deserialize)]
-#[serde(transparent)]
-pub struct CountedSender<T: Serialize>(pub IpcSender<T>);
-
-impl<T: Serialize> Serialize for CountedSender<T> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        note_channel();
-        self.0.serialize(serializer)
-    }
-}
-
-impl<T: Serialize> Deref for CountedSender<T> {
-    type Target = IpcSender<T>;
-
-    fn deref(&self) -> &IpcSender<T> {
-        &self.0
-    }
 }
 
 /// What this thread is measuring is an event of its own, which nothing that is sent later builds
@@ -277,8 +252,9 @@ fn note(change: impl FnOnce(&mut Noted)) {
 struct Noted {
     bytes: usize,
     regions: usize,
-    /// Descriptors that are in the message itself.
-    sent: usize,
+    /// Descriptors of the message that the measure does not serialize (regions and receivers:
+    /// it writes their place only).
+    unserialized: usize,
     port_message: bool,
     lone: bool,
 }
@@ -493,8 +469,8 @@ where
 /// Measuring serializes the answer (a shared memory region as its place only, so that none is
 /// copied), and serializing a sender puts a copy of its descriptor into a list of the thread that
 /// the next `send` takes. The measure takes that
-/// list out again with a `send` into a channel whose receiving end is gone (it fails, and the
-/// copies are closed), so that no descriptor is left in the list and none is sent with a later
+/// list out again (`take_serialized_descriptors` of the fork, which closes the copies), so that
+/// no descriptor is left in the list and none is sent with a later
 /// message of the thread. A [`GenericReceiver`](super::GenericReceiver) is **not** taken out of
 /// the answer by the measure ([`measuring`]); a plain `IpcReceiver` would be, and is turned away
 /// where the answer's sender is read ([`carries_ipc_receiver`]).
@@ -521,29 +497,22 @@ pub struct MeasuredAnswer {
 
 /// [`answer_size`], and whether the answer is one for [`AnswerOutbox::submit_port_messages`].
 pub fn measure_answer<T: Serialize>(answer: &T) -> MeasuredAnswer {
+    // What an earlier serialization of this thread left is not this answer's.
+    ipc::take_serialized_descriptors();
     let measure = Measure::begin();
     let size = postcard::serialize_with_flavor(answer, postcard::ser_flavors::Size::default())
         .unwrap_or(0);
     let noted = measure.end();
-    DRAIN.with(|drain| {
-        let mut drain = drain.borrow_mut();
-        if drain.is_none() &&
-            let Ok((sender, receiver)) = ipc::channel::<()>()
-        {
-            drop(receiver);
-            *drain = Some(sender);
-        }
-        if let Some(sender) = drain.as_ref() {
-            let _ = sender.send(());
-        }
-    });
+    // Every channel and region that the measure serialized, whatever type holds it. This lets
+    // go of them.
+    let serialized = ipc::take_serialized_descriptors();
     // The channel of its own that a large message is sent through. Below 4 KiB no send buffer
     // splits a message, and the limit is then not asked for (the first question opens a
     // socket).
     let fragmented =
         size > 4096 && size > ipc_channel::platform::OsIpcSender::get_max_fragment_size();
     MeasuredAnswer {
-        descriptors: noted.sent + usize::from(fragmented),
+        descriptors: serialized + noted.unserialized + usize::from(fragmented),
         region_bytes: noted.bytes,
         bytes: size
             .saturating_add(noted.bytes)

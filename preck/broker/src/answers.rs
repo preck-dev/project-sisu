@@ -612,9 +612,9 @@ impl Outbox {
             Some(carried) => {
                 let flight = Arc::clone(&self.flight);
                 Box::new(move || {
-                    flight.make_room(&carried);
+                    let in_total = flight.make_room(&carried);
                     job();
-                    flight.written(carried);
+                    flight.written(carried, in_total);
                 })
             },
         };
