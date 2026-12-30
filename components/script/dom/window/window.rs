@@ -2889,6 +2889,12 @@ impl Window {
         // fires the scroll events. With less motion every scroll is instant.
         if self.scrolls_smoothly(cx, behavior, element) {
             self.prepare_to_glide(cx, scroll_id);
+            // A list that was cut does not hold all that a gliding page passes: with the page
+            // marked as gliding, this builds a whole one before the glide starts.
+            if scroll_id.is_root() && self.layout().whole_list_due_in().is_some() {
+                let here = self.scroll_offset(cx);
+                self.reflow_for_scroll(cx, scroll_id, here);
+            }
             self.paint_api().smooth_scroll_node(
                 self.webview_id(),
                 self.pipeline_id(),
@@ -3237,6 +3243,10 @@ impl Window {
             viewport_details: self.viewport_details.get(),
             origin: self.origin().immutable().clone(),
             reflow_goal,
+            viewport_gliding: self
+                .gliding
+                .borrow()
+                .contains(&self.pipeline_id().root_scroll_id()),
             animation_timeline_value: document.current_animation_timeline_value(),
             animations: document.animation_manager().sets(),
             animating_images: document.animation_manager().animating_images(),
@@ -3293,6 +3303,10 @@ impl Window {
         }
 
         document.update_animations_post_reflow();
+
+        // Not only after `BuiltDisplayList`: that says that a list was sent, and one that is cut
+        // can be the same as the last one.
+        document.plan_whole_display_list();
 
         if let Some(addresses) = reflow_result.scroll_box_nodes {
             self.process_scroll_box_nodes_post_reflow(addresses, &document);
