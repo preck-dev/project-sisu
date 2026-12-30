@@ -28,7 +28,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 mod answers;
 pub use answers::{
-    ANSWER_OVERHEAD, AnswerJob, AnswerOutbox, AnswerPlace, AnswerScope, AnswerScopeGuard,
+    ANSWER_OVERHEAD, AnswerJob, AnswerOutbox, AnswerPlace, AnswerScope, AnswerScopeGuard, Carried,
     EndOfStream, LaterScope, MeasuredAnswer, StreamOf, answer_size, forward_ipc_stream,
     measure_answer, note_held_region, note_lone_message, note_port_message, proxy_ipc_sender,
     proxy_ipc_stream, read_answers_through,
@@ -146,6 +146,17 @@ fn serialize_generic_sender_variants<T: Serialize, S: Serializer>(
             let sender_clone_addr = Box::into_raw(Box::new(sender.clone())) as *mut _ as usize;
             s.serialize_newtype_variant("GenericSender", 1, "Crossbeam", &sender_clone_addr)
         },
+    }
+}
+
+impl<T: Serialize + Send + 'static> GenericSender<T> {
+    /// What a message of the size `measured` puts in flight when it is sent into this sender
+    /// (see [`Carried`]).
+    pub fn carried(&self, measured: &MeasuredAnswer) -> Option<Carried> {
+        match &self.0 {
+            GenericSenderVariants::Ipc(sender) => Carried::new(sender, measured, None),
+            GenericSenderVariants::Crossbeam(_) => None,
+        }
     }
 }
 
@@ -669,6 +680,7 @@ where
                     // Serializing a receiver takes its descriptor out of it. The answer that is
                     // being measured is sent afterwards, so a measure serializes the place of the
                     // descriptor (an index, as in the message) and leaves the receiver as it is.
+                    answers::note_receiver();
                     return s.serialize_newtype_variant("GenericReceiver", 0, "Ipc", &0usize);
                 }
                 s.serialize_newtype_variant("GenericReceiver", 0, "Ipc", receiver)

@@ -62,21 +62,73 @@ pub trait AnswerOutbox: Send + Sync {
     /// ended, or the first process has no descriptor for the `regions` pieces of shared memory
     /// that the answer keeps until it is written; the job is then dropped. Without room for the
     /// `regions` of a `lone` answer ([`note_lone_message`]) only that one is dropped, which is
-    /// `true`: what comes after it is still sent.
-    fn submit(&self, job: AnswerJob, bytes: usize, regions: usize, lone: bool) -> bool;
+    /// `true`: what comes after it is still sent. `carried` is `Some` for an answer whose
+    /// descriptors stay counted after it is written, until the process has taken it.
+    fn submit(
+        &self,
+        job: AnswerJob,
+        bytes: usize,
+        regions: usize,
+        lone: bool,
+        carried: Option<Carried>,
+    ) -> bool;
 
     /// The same for what carries messages of a message port ([`note_port_message`]), with
     /// `regions` pieces of shared memory in it. These wait under a bound of their own: what was
     /// kept for a port is handed over at once, and may be far more than the other answers. Over
     /// that bound the job is dropped, which is `false`. Without room for its `regions` only that
     /// one is dropped, which is `true`: what comes after it is still sent.
-    fn submit_port_messages(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool;
+    fn submit_port_messages(
+        &self,
+        job: AnswerJob,
+        bytes: usize,
+        regions: usize,
+        carried: Option<Carried>,
+    ) -> bool;
 
     /// The same for the end of a stream that lost a message ([`EndOfStream`]): it is queued
     /// whatever already waits. A sender has at most one, and the job holds the sender's count, so
     /// there are no more of them than the process may have senders. `false` if the queue has
     /// ended.
     fn submit_end(&self, job: AnswerJob, bytes: usize) -> bool;
+}
+
+/// What an answer puts in flight: the descriptors that are in its message until the receiver
+/// takes it, which the kernel counts for the user of the process that wrote it.
+pub struct Carried {
+    /// Regions of shared memory and channels in the message, and the channel of its own that a
+    /// message larger than one fragment is sent through.
+    pub descriptors: usize,
+    /// The length of those regions, which stay allocated while they are in flight.
+    pub bytes: usize,
+    /// Whether the receiver has taken everything that was written into the socket (or nobody is
+    /// left to). It keeps what it needs for that, the sender itself, until it is dropped.
+    pub taken: Box<dyn Fn() -> bool + Send>,
+}
+
+impl Carried {
+    /// What an answer of the size `measured` puts in flight when it is written into `sender`,
+    /// which is kept, with `keep`, until the answer is taken. `None` if it carries no
+    /// descriptor, and everywhere but on Linux, which alone tells a sender what is unread.
+    pub(crate) fn new<T: Serialize + Send + 'static>(
+        sender: &IpcSender<T>,
+        measured: &MeasuredAnswer,
+        keep: Option<Arc<dyn Any + Send + Sync>>,
+    ) -> Option<Carried> {
+        if !cfg!(target_os = "linux") || measured.descriptors == 0 {
+            return None;
+        }
+        let sender = sender.clone();
+        Some(Carried {
+            descriptors: measured.descriptors,
+            bytes: measured.region_bytes,
+            taken: Box::new(move || {
+                let _keep = &keep;
+                // A socket that cannot be asked holds nothing that could be waited for.
+                sender.unread_bytes().map_or(true, |unread| unread == 0)
+            }),
+        })
+    }
 }
 
 /// How a stream of answers of type `T` says that it was cut. A content process may hold other
@@ -135,9 +187,6 @@ thread_local! {
     static SCOPE: RefCell<Option<Arc<dyn AnswerScope>>> = const { RefCell::new(None) };
     /// Why the message that this thread is reading is turned away, if it is.
     static TURNED_AWAY: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// A channel whose receiving end is gone, to take the descriptors that measuring an answer
-    /// left behind out of this thread (see [`answer_size`]).
-    static DRAIN: RefCell<Option<IpcSender<()>>> = const { RefCell::new(None) };
     /// `Some` while this thread measures an answer ([`measure_answer`]): what the types in the
     /// answer have told of, which postcard does not see.
     static MEASURING: Cell<Option<Noted>> = const { Cell::new(None) };
@@ -158,7 +207,15 @@ pub(crate) fn note_region(len: usize) {
     note(|noted| {
         noted.bytes = noted.bytes.saturating_add(len);
         noted.regions += 1;
+        noted.unserialized += 1;
     });
+}
+
+/// A receiver is in the answer that this thread is measuring, and is not serialized: a
+/// descriptor in the message that ipc-channel does not count (see [`measure_answer`]). Does
+/// nothing when the thread is not measuring.
+pub(crate) fn note_receiver() {
+    note(|noted| noted.unserialized += 1);
 }
 
 /// A value in the answer that this thread is measuring is written as its bytes, and the first
@@ -195,6 +252,9 @@ fn note(change: impl FnOnce(&mut Noted)) {
 struct Noted {
     bytes: usize,
     regions: usize,
+    /// Descriptors of the message that the measure does not serialize (regions and receivers:
+    /// it writes their place only).
+    unserialized: usize,
     port_message: bool,
     lone: bool,
 }
@@ -345,6 +405,8 @@ pub struct StreamOf<T> {
     /// **never serialized** before it is written: that would take a receiver's descriptor out,
     /// and the message would arrive without it (a redirected POST would lose its body).
     pub bytes: usize,
+    /// The descriptors that a message carries once it has been followed.
+    pub descriptors: fn(&T) -> usize,
     /// Called for each message before it is queued, on the process's router. A message that
     /// carries the other end of another stream puts the first process between that stream and
     /// the process ([`forward_ipc_stream`]) and returns the message with the end that the process
@@ -407,8 +469,8 @@ where
 /// Measuring serializes the answer (a shared memory region as its place only, so that none is
 /// copied), and serializing a sender puts a copy of its descriptor into a list of the thread that
 /// the next `send` takes. The measure takes that
-/// list out again with a `send` into a channel whose receiving end is gone (it fails, and the
-/// copies are closed), so that no descriptor is left in the list and none is sent with a later
+/// list out again (`take_serialized_descriptors` of the fork, which closes the copies), so that
+/// no descriptor is left in the list and none is sent with a later
 /// message of the thread. A [`GenericReceiver`](super::GenericReceiver) is **not** taken out of
 /// the answer by the measure ([`measuring`]); a plain `IpcReceiver` would be, and is turned away
 /// where the answer's sender is read ([`carries_ipc_receiver`]).
@@ -427,27 +489,31 @@ pub struct MeasuredAnswer {
     pub regions: usize,
     /// Whether it may be dropped alone ([`note_lone_message`]).
     pub lone: bool,
+    /// The descriptors that are in the message while it is unread (see [`Carried`]).
+    pub descriptors: usize,
+    /// The length of the regions among them.
+    pub region_bytes: usize,
 }
 
 /// [`answer_size`], and whether the answer is one for [`AnswerOutbox::submit_port_messages`].
 pub fn measure_answer<T: Serialize>(answer: &T) -> MeasuredAnswer {
+    // What an earlier serialization of this thread left is not this answer's.
+    ipc::take_serialized_descriptors();
     let measure = Measure::begin();
     let size = postcard::serialize_with_flavor(answer, postcard::ser_flavors::Size::default())
         .unwrap_or(0);
     let noted = measure.end();
-    DRAIN.with(|drain| {
-        let mut drain = drain.borrow_mut();
-        if drain.is_none() &&
-            let Ok((sender, receiver)) = ipc::channel::<()>()
-        {
-            drop(receiver);
-            *drain = Some(sender);
-        }
-        if let Some(sender) = drain.as_ref() {
-            let _ = sender.send(());
-        }
-    });
+    // Every channel and region that the measure serialized, whatever type holds it. This lets
+    // go of them.
+    let serialized = ipc::take_serialized_descriptors();
+    // The channel of its own that a large message is sent through. Below 4 KiB no send buffer
+    // splits a message, and the limit is then not asked for (the first question opens a
+    // socket).
+    let fragmented =
+        size > 4096 && size > ipc_channel::platform::OsIpcSender::get_max_fragment_size();
     MeasuredAnswer {
+        descriptors: serialized + noted.unserialized + usize::from(fragmented),
+        region_bytes: noted.bytes,
         bytes: size
             .saturating_add(noted.bytes)
             .saturating_add(ANSWER_OVERHEAD),
@@ -549,15 +615,17 @@ where
             }
             let (answer, measured) = match &follow {
                 Some((stream, later)) => match (stream.follow)(later, answer) {
-                    Ok(answer) => (
-                        answer,
-                        MeasuredAnswer {
+                    Ok(answer) => {
+                        let measured = MeasuredAnswer {
                             bytes: stream.bytes.saturating_add(ANSWER_OVERHEAD),
                             port_regions: None,
                             regions: 0,
                             lone: false,
-                        },
-                    ),
+                            descriptors: (stream.descriptors)(&answer),
+                            region_bytes: 0,
+                        };
+                        (answer, measured)
+                    },
                     Err(reason) => {
                         log::warn!("a stream of the process is closed: {reason}");
                         target = None;
@@ -574,6 +642,11 @@ where
             let ending = end.as_ref().map(|end| (end.messages)(&answer));
             let lost = end.as_ref().map(|end| (end.messages)(&answer));
             let is_response = end.as_ref().is_some_and(|end| (end.is_response)(&answer));
+            let carried = sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .and_then(|sender| Carried::new(sender, &measured, Some(Arc::clone(&keep))));
             let write = Arc::clone(sender);
             let written = Arc::clone(&responded);
             // Each queued answer holds the count of the sender, and the descriptor with it, until
@@ -600,8 +673,14 @@ where
                 }
             });
             let queued = match measured.port_regions {
-                Some(regions) => outbox.submit_port_messages(job, measured.bytes, regions),
-                None => outbox.submit(job, measured.bytes, measured.regions, measured.lone),
+                Some(regions) => outbox.submit_port_messages(job, measured.bytes, regions, carried),
+                None => outbox.submit(
+                    job,
+                    measured.bytes,
+                    measured.regions,
+                    measured.lone,
+                    carried,
+                ),
             };
             if !queued {
                 // The answers already queued are written, and then the channel closes: the
