@@ -83,13 +83,13 @@ fn set_soft_limit(soft: u64) {
 }
 
 /// The descriptor table of this program, full but for `room` numbers, until it is dropped.
-struct FullTable {
+pub(crate) struct FullTable {
     _held: Vec<File>,
     before: u64,
 }
 
 impl FullTable {
-    fn but_for(room: u64) -> Self {
+    pub(crate) fn but_for(room: u64) -> Self {
         let before = limit().rlim_cur;
         // Well above what is open, so that the limit stays above the number of descriptors that
         // are on their way through sockets (`too_many_unix_fds`).

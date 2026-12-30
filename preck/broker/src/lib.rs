@@ -63,7 +63,7 @@ pub use webrender_api::ImageKey;
 pub use crate::admit::{
     Admitted, AdmittedWorker, NamespaceAsked, admit, admit_callback, admit_font_service,
     admit_hang_monitor, admit_memory_profiler, admit_namespace_requests, admit_paint,
-    admit_paint_relay, admit_relay, admit_resource_threads, admit_script_to_constellation,
+    admit_paint_relay, admit_resource_threads, admit_script_to_constellation,
     admit_service_worker_manager, admit_storage_threads, admit_time_profiler, admit_with,
     admit_worker, admit_worker_script_to_constellation, may_start_worker, worker_origin,
 };

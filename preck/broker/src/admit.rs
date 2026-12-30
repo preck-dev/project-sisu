@@ -14,12 +14,11 @@ use background_hang_monitor_api::HangAlert;
 use crossbeam_channel::Sender;
 use embedder_traits::{EmbedderMsg, EventLoopWaker, ScriptToEmbedderChan};
 use fonts_traits::{SystemFontServiceMessage, SystemFontServiceProxySender};
-use ipc_channel::router::ROUTER;
 use net_traits::ResourceThreads;
 use paint_api::{CrossProcessPaintApi, PaintMessage};
 use profile_traits::{mem, time};
 use serde::{Deserialize, Serialize};
-use servo_base::generic_channel::{self, GenericCallback, GenericSend, GenericSender, SendError};
+use servo_base::generic_channel::{GenericCallback, GenericSend, GenericSender, SendError};
 use servo_base::id::PipelineNamespaceRequest;
 use servo_constellation_traits::{
     ScriptToConstellationMessage, ScriptToConstellationSender, ServiceWorkerManagerMsg,
@@ -437,45 +436,9 @@ where
     })
 }
 
-/// The process's own sender in place of `target`, a sender of the first process that has no rules
-/// of its own here: what the process writes is passed on as it is, by a route in the process's
-/// group (see [`admit_callback`]). Only when the engine runs in several processes.
-///
-/// Only for a `target` whose reader never waits: the send runs on the router's thread, which all
-/// processes share (#719).
-pub fn admit_relay<T>(record: &Arc<ProcessRecord>, target: GenericSender<T>) -> GenericSender<T>
-where
-    T: for<'de> Deserialize<'de> + Serialize + Send + 'static,
-{
-    let Some((sender, receiver)) = generic_channel::channel::<T>() else {
-        log::error!("No channel for the content process could be made");
-        return GenericSender::dead();
-    };
-    let receiver = receiver.into_ipc().expect("several processes");
-    let writer = record.unreadable_report();
-    let checked = Arc::clone(record);
-    ROUTER.add_typed_route_in_group(
-        receiver,
-        writer.group(),
-        Box::new(move |message| {
-            let _end = writer.end_at_panic();
-            match message {
-                // An error of the send means that the first process is shutting down.
-                Ok(message) => {
-                    // As in `gate.rs` (#1334).
-                    if !checked.broke_the_rules() {
-                        let _ = target.send(message);
-                    }
-                },
-                Err(error) => log::warn!("A message of a content process cannot be read: {error}"),
-            }
-        }),
-    );
-    sender
-}
-
-/// As [`admit_relay`], for the channel to painting of a process that gets no rules there (F21):
-/// a service worker manager.
+/// The channel to painting of a process that gets no rules there (F21): a service worker manager.
+/// What the process writes is passed on as it is, by a route in the process's group (see
+/// [`admit_callback`]).
 pub fn admit_paint_relay(
     record: &Arc<ProcessRecord>,
     sender: Sender<Result<PaintMessage, SendError>>,

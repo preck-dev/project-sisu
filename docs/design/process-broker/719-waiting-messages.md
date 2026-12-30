@@ -57,7 +57,7 @@ waits for a content process.
 
 **Nothing on the router's thread may send into these four channels of the constellation:** the
 send waits, and the thread is shared by all processes. A process's sender into one of them ends in
-a gate with a thread of its own, not in `admit_relay`.
+a gate with a thread of its own, not in a route on the router's thread.
 
 **Not covered yet** (#719 stays open):
 
