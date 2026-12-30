@@ -49,11 +49,15 @@ fn look_at<'a>(
     }
 }
 
+/// The middle of a place, as the tree measures.
+fn centre(rect: Rect) -> accesskit::Point {
+    accesskit::Point::new((rect.x0 + rect.x1) / 2.0, (rect.y0 + rect.y1) / 2.0)
+}
+
+/// The middle of a place, as the pointer is told.
 fn middle(rect: Rect) -> Point {
-    Point::new(
-        ((rect.x0 + rect.x1) / 2.0) as f32,
-        ((rect.y0 + rect.y1) / 2.0) as f32,
-    )
+    let at = centre(rect);
+    Point::new(at.x as f32, at.y as f32)
 }
 
 /// What the window says to a press of the left button at `at`.
@@ -203,8 +207,8 @@ fn the_scrolled_downloads_panel_reports_what_is_on_the_screen() {
                     !entry(index) &&
                     let Some(button) = places.get(&Part::DownloadsPanelStop(index))
                 {
-                    let centre = button.center();
-                    assert!(place.contains(centre), "{button:?} in {place:?}");
+                    let middle_of_button = centre(*button);
+                    assert!(place.contains(middle_of_button), "{button:?} in {place:?}");
                 }
             }
         }
@@ -215,7 +219,7 @@ fn the_scrolled_downloads_panel_reports_what_is_on_the_screen() {
                 continue;
             };
             // With the menu open, it is its entry that is pressed: it lies over other buttons.
-            if menu != entry(index) || (!menu && !panel.contains(place.center())) {
+            if menu != entry(index) || (!menu && !panel.contains(centre(place))) {
                 continue;
             }
             let said = press_at(&mut window, &mut renderer, middle(place));
