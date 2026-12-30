@@ -7,6 +7,7 @@
 //! A `ResizeObserver` on the `<foreignObject>` of an inline SVG, and one on the HTML in it, hear
 //! of a new `width` or `height`, whether an attribute or a style sets it (issue #2410).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -76,16 +77,16 @@ fn test_resize_observers_hear_of_a_new_size_of_a_foreign_object() {
         .build();
     show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
 
-    let mut missed = None;
+    let missed = RefCell::new(None);
     servo_test.spin_for(
         || "the page to have made its changes".to_owned(),
         || {
             let answer = evaluate_javascript(&servo_test, webview.clone(), "window.missed ?? null");
             if let Ok(JSValue::String(answer)) = answer {
-                missed = Some(answer);
+                *missed.borrow_mut() = Some(answer);
             }
-            missed.is_none()
+            missed.borrow().is_none()
         },
     );
-    assert_eq!(missed.as_deref(), Some(""));
+    assert_eq!(missed.borrow().as_deref(), Some(""));
 }
