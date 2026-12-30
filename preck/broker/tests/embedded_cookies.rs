@@ -12,7 +12,7 @@
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{CredentialsMode, Referrer, RequestBuilder, RequestMode};
 use net_traits::third_party::{self, Above};
-use net_traits::{CookieSource, CoreResourceMsg, FetchChannels, FetchResponseMsg};
+use net_traits::{CookieSource, CoreResourceMsg, FetchChannels, FetchResponseMsg, ResourceThreads};
 use preck_broker::{ProcessRecord, resource, storage};
 use servo_base::generic_channel::{self, GenericCallback};
 use servo_base::id::{
@@ -140,6 +140,19 @@ fn check_2390_a_private_process_is_refused_where_an_exception_holds() {
     }
     assert!(may_read(&ordinary, &own));
     assert!(!may_read(&private, &own));
+
+    // As a worker manager's process is admitted, for either session.
+    for is_private in [false, true] {
+        let (network, _requests) = generic_channel::channel().expect("a channel");
+        let admitted = preck_broker::admit_worker(
+            "test".to_owned(),
+            &own.origin(),
+            &ResourceThreads::new(network),
+            is_private,
+        );
+        admitted.record.hold_pipeline(page(41), tab, &own);
+        assert_eq!(may_read(&admitted.record, &own), !is_private);
+    }
 }
 
 /// The credentials mode that a request for `of` that names `named` is passed on with.
