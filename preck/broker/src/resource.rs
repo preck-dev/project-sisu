@@ -2102,6 +2102,8 @@ fn replace_body_stream(
 /// redirected POST would lose its body in a process that is split off.
 const BODY_STREAM: StreamOf<BodyChunkRequest> = StreamOf {
     bytes: 64,
+    // A redirected request gets the receiver of its new stream.
+    descriptors: |request| usize::from(matches!(request, BodyChunkRequest::Extract(_))),
     follow: follow_body_stream,
 };
 

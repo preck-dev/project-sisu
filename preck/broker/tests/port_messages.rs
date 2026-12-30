@@ -88,8 +88,8 @@ mod queue {
     use script_traits::ScriptThreadMessage;
     use serde::{Deserialize, Serialize, Serializer};
     use servo_base::generic_channel::{
-        GenericReceiver, GenericSharedMemory, SendError, channel, note_port_message,
-        proxy_ipc_sender, use_ipc,
+        GenericReceiver, GenericSharedMemory, SendError, channel, measure_answer,
+        note_port_message, proxy_ipc_sender, use_ipc,
     };
     use servo_base::id::{
         BrowsingContextId, ImageBitmapId, Index, PipelineId, PipelineNamespace,
@@ -99,7 +99,7 @@ mod queue {
     use servo_config::prefs::PrefValue;
     use servo_constellation_traits::{
         BroadcastChannelMsg, FormPost, LoadData, LoadOrigin, NavigationHistoryBehavior,
-        SerializableImageBitmap, StructuredSerializedData,
+        PortMessageTask, SerializableImageBitmap, StructuredSerializedData,
     };
     use servo_url::ServoUrl;
 
@@ -391,6 +391,22 @@ mod queue {
                 .origin(),
             data: Box::new(with_pictures(pictures)),
         }
+    }
+
+    /// Check 39: the pictures of a broadcast and of a port's message travel as bytes, so that one
+    /// page's message, sent on to many processes, puts no region and no channel in flight.
+    #[test]
+    fn check_39_page_messages_carry_no_descriptor() {
+        ipc_channels();
+        let broadcast = measure_answer(&broadcast(1));
+        assert_eq!((broadcast.descriptors, broadcast.region_bytes), (0, 0));
+        let port = measure_answer(&PortMessageTask {
+            origin: ServoUrl::parse("http://www.example/")
+                .expect("an address")
+                .origin(),
+            data: with_pictures(1),
+        });
+        assert_eq!((port.descriptors, port.region_bytes), (0, 0));
     }
 
     /// Check 59: a posted message whose pictures find no room is dropped alone, and what is sent

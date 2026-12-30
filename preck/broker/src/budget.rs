@@ -96,6 +96,11 @@ pub struct DescriptorBudget {
     /// How much of `most` is for whoever asks.
     shared: usize,
     used: AtomicUsize,
+    /// The most that may be in flight for all content processes together, and what is (see
+    /// [`crate::flight`]). These descriptors are in no table of the first process, so they are
+    /// not part of `used`.
+    most_in_flight: usize,
+    in_flight: AtomicUsize,
     /// What the closed processes of each site still hold.
     left: Mutex<HashMap<Host, Vec<Weak<AtomicUsize>>>>,
 }
@@ -118,6 +123,11 @@ impl DescriptorBudget {
             most,
             shared: most / 2,
             used: AtomicUsize::new(0),
+            // A quarter of the limit, which is a third of what is left of it here: 2,048 of
+            // 8,192. With the 4,096 that the children themselves may have in flight, the
+            // first process's user stays well below the first process's limit.
+            most_in_flight: most / 3,
+            in_flight: AtomicUsize::new(0),
             left: Mutex::default(),
         })
     }
@@ -171,6 +181,32 @@ impl DescriptorBudget {
     /// What they hold now.
     pub fn used(&self) -> usize {
         self.used.load(Ordering::Relaxed)
+    }
+
+    /// The most that may be in flight in answers to all content processes together.
+    pub fn most_in_flight(&self) -> usize {
+        self.most_in_flight
+    }
+
+    /// What is in flight in them now.
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::Relaxed)
+    }
+
+    /// Count `cost` descriptors that are about to be in flight, if there is room for them, or
+    /// whatever the total if `anyway`.
+    pub(crate) fn put_in_flight(&self, cost: usize, anyway: bool) -> bool {
+        let before = self.in_flight.fetch_add(cost, Ordering::Relaxed);
+        if anyway || before.saturating_add(cost) <= self.most_in_flight {
+            return true;
+        }
+        self.in_flight.fetch_sub(cost, Ordering::Relaxed);
+        false
+    }
+
+    /// They have been taken.
+    pub(crate) fn taken(&self, cost: usize) {
+        self.in_flight.fetch_sub(cost, Ordering::Relaxed);
     }
 
     /// Count `cost` descriptors that are held whatever the budget says (a process has started).

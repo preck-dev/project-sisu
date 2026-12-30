@@ -289,6 +289,7 @@ where
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match &self.0 {
             GenericCallbackVariants::CrossProcess(sender) => {
+                super::answers::note_channel();
                 s.serialize_newtype_variant("GenericCallback", 0, "CrossProcess", sender)
             },
             // The only reason we need / want serialization in single-process mode is to support

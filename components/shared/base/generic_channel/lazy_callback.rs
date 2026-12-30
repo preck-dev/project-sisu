@@ -116,6 +116,7 @@ where
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match &self.0 {
             CallbackSetterVariants::Ipc(sender) => {
+                super::answers::note_channel();
                 s.serialize_newtype_variant("CallbackSetter", 0, "Ipc", sender)
             },
             // The only reason we need / want serialization in single-process mode is to support
