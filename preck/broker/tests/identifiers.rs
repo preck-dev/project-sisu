@@ -1342,7 +1342,9 @@ fn check_23_a_fetch_of_a_blob_url_of_another_site_is_refused() {
         match reason {
             None => {
                 checked.unwrap_or_else(|refused| panic!("{row}: {}", refused.reason));
-                assert!(resource::rule(&record, message).is_some(), "{row}");
+                // Kept: a request that the network drops unanswered is ended (#1656).
+                let passed_on = resource::rule(&record, message);
+                assert!(passed_on.is_some(), "{row}");
                 assert!(
                     told.recv_timeout(NOT_LONG).is_err(),
                     "{row}: nothing told yet"

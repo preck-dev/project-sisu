@@ -131,7 +131,8 @@ impl Carried {
     }
 }
 
-/// How a stream of answers of type `T` says that it was cut. A content process may hold other
+/// How a stream of answers of type `T` says that it was cut: an answer of it was dropped, a write
+/// into it failed, or its channel closed before its end was seen. A content process may hold other
 /// senders into the channel of a stream, and then it does not see the channel close when the first
 /// process drops its own: it is told in a message instead.
 pub struct EndOfStream<T> {
@@ -140,6 +141,13 @@ pub struct EndOfStream<T> {
     pub messages: fn(&T) -> (T, T),
     /// Whether a message is the response. If the process was given one, only the end is sent.
     pub is_response: fn(&T) -> bool,
+    /// Whether a message is the end of its stream. A channel that closes before this one was
+    /// cut, if it brought the response or an acceptance. (One that closes before them names no
+    /// request that is known to be under way, and nothing is said.)
+    pub is_end: fn(&T) -> bool,
+    /// Whether a message says that the request was read and passed on. A second one says that no
+    /// end is owed: the first process took the request over. It is not written.
+    pub is_acceptance: fn(&T) -> bool,
 }
 
 impl<T> Clone for EndOfStream<T> {
@@ -562,6 +570,53 @@ fn send_end<T: Serialize>(sender: &IpcSender<T>, (response, end): (T, T), respon
     let _ = sender.send(end);
 }
 
+/// What the route of a stream holds. It is dropped when the channel that it reads has closed, and
+/// then ends a stream that was not ended ([`EndOfStream`]).
+struct Route<T: Serialize + Send + 'static> {
+    /// `None` once an answer has been dropped: the stream is closed there (see [`route`]). The
+    /// sender inside is `None` once a write into it has failed.
+    target: Option<Arc<Mutex<Option<IpcSender<T>>>>>,
+    /// What ends the stream, from its response or acceptance until its end.
+    owed: Option<(T, T)>,
+    /// Whether a message has said that the request was passed on.
+    accepted: bool,
+    /// Whether the process has been written the response of this stream.
+    responded: Arc<AtomicBool>,
+    keep: Arc<dyn Any + Send + Sync>,
+    outbox: Arc<dyn AnswerOutbox>,
+}
+
+impl<T: Serialize + Send + 'static> Route<T> {
+    /// Queue `ending` behind what waits to be written into the stream.
+    fn submit_end(&self, ending: (T, T)) {
+        let Some(sender) = &self.target else {
+            return;
+        };
+        let bytes = measure_answer(&ending.0).bytes + measure_answer(&ending.1).bytes;
+        let write = Arc::clone(sender);
+        let written = Arc::clone(&self.responded);
+        let held = Arc::clone(&self.keep);
+        self.outbox.submit_end(
+            Box::new(move || {
+                let _held = held;
+                // `None` if a write failed, which has sent the end itself.
+                if let Some(sender) = current_sender(&write) {
+                    send_end(&sender, ending, &written);
+                }
+            }),
+            bytes,
+        );
+    }
+}
+
+impl<T: Serialize + Send + 'static> Drop for Route<T> {
+    fn drop(&mut self) {
+        if let Some(ending) = self.owed.take() {
+            self.submit_end(ending);
+        }
+    }
+}
+
 /// Read `answers` on the process's router, and write each answer into `sender` through the
 /// process's queue (see the module). `stream` is `Some` for a stream of messages that carries
 /// receivers: see [`StreamOf`].
@@ -580,9 +635,6 @@ where
         Err(reason) => return Err((reason, sender)),
     };
     let AnswerPlace { keep, outbox } = place;
-    // `None` once an answer has been dropped: the stream is closed there (see below). The sender
-    // inside is `None` once a write into it has failed.
-    let mut target = Some(Arc::new(Mutex::new(Some(sender))));
     // The route must not own the scope: see `AnswerScope::later`.
     let follow = stream.map(|stream| (stream, scope.later()));
     // The route is on the process's own router: it is read at once, and what it does with each
@@ -591,8 +643,16 @@ where
     let end = scope
         .end_of_stream(TypeId::of::<T>())
         .and_then(|end| end.downcast::<EndOfStream<T>>().ok());
-    // Whether the process has been written the response of this stream.
-    let responded = Arc::new(AtomicBool::new(false));
+    let mut state = Route {
+        target: Some(Arc::new(Mutex::new(Some(sender)))),
+        owed: None,
+        accepted: false,
+        responded: Arc::new(AtomicBool::new(false)),
+        keep,
+        outbox,
+    };
+    // Whether the end of the stream has been read, or none is owed.
+    let mut ended = false;
     router.add_typed_route(
         answers,
         Box::new(move |received: Result<T, SerDeError>| {
@@ -602,15 +662,24 @@ where
             // After the first answer that was dropped, every later one is dropped as well. A
             // stream that has a piece missing is a wrong stream that nothing can tell from a
             // right one; one that stops, and whose channel closes, is an error.
-            let Some(sender) = &target else {
+            let Some(sender) = &state.target else {
                 return;
             };
+            if let Some(end) = &end &&
+                (end.is_acceptance)(&answer) &&
+                std::mem::replace(&mut state.accepted, true)
+            {
+                ended = true;
+                state.owed = None;
+                return;
+            }
             if sender
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .is_none()
             {
-                target = None;
+                state.owed = None;
+                state.target = None;
                 return;
             }
             let (answer, measured) = match &follow {
@@ -628,7 +697,7 @@ where
                     },
                     Err(reason) => {
                         log::warn!("a stream of the process is closed: {reason}");
-                        target = None;
+                        state.target = None;
                         return;
                     },
                 },
@@ -642,16 +711,22 @@ where
             let ending = end.as_ref().map(|end| (end.messages)(&answer));
             let lost = end.as_ref().map(|end| (end.messages)(&answer));
             let is_response = end.as_ref().is_some_and(|end| (end.is_response)(&answer));
+            ended |= end.as_ref().is_some_and(|end| (end.is_end)(&answer));
+            let under_way = state.accepted || is_response || state.owed.is_some();
+            state.owed = end
+                .as_ref()
+                .filter(|_| under_way && !ended)
+                .map(|end| (end.messages)(&answer));
             let carried = sender
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .as_ref()
-                .and_then(|sender| Carried::new(sender, &measured, Some(Arc::clone(&keep))));
+                .and_then(|sender| Carried::new(sender, &measured, Some(Arc::clone(&state.keep))));
             let write = Arc::clone(sender);
-            let written = Arc::clone(&responded);
+            let written = Arc::clone(&state.responded);
             // Each queued answer holds the count of the sender, and the descriptor with it, until
             // it has been written or dropped.
-            let held = Arc::clone(&keep);
+            let held = Arc::clone(&state.keep);
             let job: AnswerJob = Box::new(move || {
                 let _held = held;
                 let Some(sender) = current_sender(&write) else {
@@ -673,8 +748,12 @@ where
                 }
             });
             let queued = match measured.port_regions {
-                Some(regions) => outbox.submit_port_messages(job, measured.bytes, regions, carried),
-                None => outbox.submit(
+                Some(regions) => {
+                    state
+                        .outbox
+                        .submit_port_messages(job, measured.bytes, regions, carried)
+                },
+                None => state.outbox.submit(
                     job,
                     measured.bytes,
                     measured.regions,
@@ -687,22 +766,10 @@ where
                 // sender that the process wrote is dropped here and by the last of them. A stream
                 // that has an end says so first, behind what is queued.
                 if let Some(ending) = lost {
-                    let bytes = measure_answer(&ending.0).bytes + measure_answer(&ending.1).bytes;
-                    let write = Arc::clone(sender);
-                    let written = Arc::clone(&responded);
-                    let held = Arc::clone(&keep);
-                    outbox.submit_end(
-                        Box::new(move || {
-                            let _held = held;
-                            // `None` if a write failed, which has sent the end itself.
-                            if let Some(sender) = current_sender(&write) {
-                                send_end(&sender, ending, &written);
-                            }
-                        }),
-                        bytes,
-                    );
+                    state.submit_end(ending);
                 }
-                target = None;
+                state.owed = None;
+                state.target = None;
             }
         }),
     );
