@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
-use servo_base::id::PipelineId;
+use servo_base::id::{PipelineId, ScriptEventLoopId};
 use servo_config::pref;
 use servo_url::{ImmutableOrigin, ServoUrl};
 
@@ -75,6 +75,12 @@ struct Pages {
     /// The pages that registered a service worker of an origin. The worker asks in their name,
     /// also after they are gone, so they are not forgotten.
     registered: FxHashMap<ImmutableOrigin, FxHashSet<PipelineId>>,
+    /// The pages that have connected to a shared worker of a manager. A shared worker asks in the
+    /// name of the page that started it for as long as it runs, so they are not forgotten before
+    /// its manager ends.
+    connected: FxHashMap<ScriptEventLoopId, FxHashSet<PipelineId>>,
+    /// The pages whose time was up while a manager held them.
+    outlived: FxHashSet<PipelineId>,
 }
 
 impl Pages {
@@ -84,10 +90,29 @@ impl Pages {
                 break;
             }
             self.gone.pop_front();
-            if !self.registered.values().any(|pages| pages.contains(&page)) {
+            if self.registered.values().any(|pages| pages.contains(&page)) {
+                continue;
+            }
+            if self.is_connected(page) {
+                self.outlived.insert(page);
+            } else {
                 self.above.remove(&page);
             }
         }
+    }
+
+    fn is_connected(&self, page: PipelineId) -> bool {
+        self.connected.values().any(|pages| pages.contains(&page))
+    }
+
+    /// The manager has ended. A page that only it kept is forgotten a while from `now`.
+    fn manager_ended(&mut self, manager: ScriptEventLoopId, now: Instant) {
+        for page in self.connected.remove(&manager).unwrap_or_default() {
+            if !self.is_connected(page) && self.outlived.remove(&page) {
+                self.gone.push_back((page, now));
+            }
+        }
+        self.forget(now);
     }
 }
 
@@ -128,6 +153,16 @@ pub fn page_is_gone(page: PipelineId) {
     let now = Instant::now();
     pages.gone.push_back((page, now));
     pages.forget(now);
+}
+
+/// `page` connected to a shared worker of the manager `manager`.
+pub fn note_worker_connection(manager: ScriptEventLoopId, page: PipelineId) {
+    write().connected.entry(manager).or_default().insert(page);
+}
+
+/// The shared worker manager `manager` has ended.
+pub fn worker_manager_ended(manager: ScriptEventLoopId) {
+    write().manager_ended(manager, Instant::now());
 }
 
 /// What was noted of `page`.
@@ -284,5 +319,36 @@ mod tests {
         assert!(!pages.above.contains_key(&page(1)));
         // It registered a service worker, which may still ask in its name.
         assert!(pages.above.contains_key(&page(2)));
+    }
+
+    #[test]
+    fn a_page_that_connected_to_a_shared_worker_is_kept_until_the_manager_ends() {
+        let page = PipelineId {
+            namespace_id: PipelineNamespaceId(7),
+            index: Index::new(3).unwrap(),
+        };
+        let (first, second) = (ScriptEventLoopId::new(), ScriptEventLoopId::new());
+        let start = Instant::now();
+        let millisecond = Duration::from_millis(1);
+        let mut pages = Pages::default();
+        pages.above.insert(page, Above::Nothing);
+        for manager in [first, second] {
+            pages.connected.entry(manager).or_default().insert(page);
+        }
+        pages.gone.push_back((page, start));
+
+        let later = start + 10 * FORGOTTEN_AFTER;
+        pages.forget(later);
+        assert!(pages.above.contains_key(&page));
+        pages.manager_ended(first, later);
+        pages.forget(later + FORGOTTEN_AFTER + millisecond);
+        assert!(pages.above.contains_key(&page));
+        // The last manager ends: the page has its while from then on.
+        let end = later + 2 * FORGOTTEN_AFTER;
+        pages.manager_ended(second, end);
+        pages.forget(end + FORGOTTEN_AFTER);
+        assert!(pages.above.contains_key(&page));
+        pages.forget(end + FORGOTTEN_AFTER + millisecond);
+        assert!(!pages.above.contains_key(&page));
     }
 }

@@ -3385,6 +3385,8 @@ where
             manager.compile_share.claim(claim, tab, share, holder_left);
         }
         manager.owners.insert(pipeline_id);
+        // Its worker may ask in this page's name long after the page has closed.
+        third_party::note_worker_connection(manager.id, pipeline_id);
         manager.stays |= request.creation.options.extended_lifetime;
         let manager = &manager.sender;
         // The manager's process holds the port that the page gives the worker (check 65).

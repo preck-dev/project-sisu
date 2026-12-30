@@ -3625,7 +3625,6 @@ impl Document {
         }
     }
 
-    /// <https://html.spec.whatwg.org/multipage/#cookie-averse-document-object>
     /// Whether this document gets and sets the cookies of `url`: not if it is embedded in
     /// another site (`net_traits::third_party`). The first process checks it too.
     pub(crate) fn may_use_cookies(&self, url: &ServoUrl) -> bool {
@@ -3636,6 +3635,7 @@ impl Document {
         )
     }
 
+    /// <https://html.spec.whatwg.org/multipage/#cookie-averse-document-object>
     pub(crate) fn is_cookie_averse(&self) -> bool {
         !self.has_browsing_context || !url_has_network_scheme(&self.url())
     }
