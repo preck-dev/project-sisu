@@ -1427,23 +1427,16 @@ impl BlockLevelBox {
                     )
                     .map_fragment(Fragment::Box)
             },
-            BlockLevelBox::Independent(independent) => positioning_context
-                .layout_maybe_position_relative_fragment(
+            BlockLevelBox::Independent(independent) => independent
+                .layout_in_flow_block_level_cached(
                     layout_context,
+                    positioning_context,
                     containing_block,
-                    &independent.base,
-                    |positioning_context| {
-                        independent.layout_in_flow_block_level(
-                            layout_context,
-                            positioning_context,
-                            containing_block,
-                            sequential_layout_state,
-                            ignore_block_margins_for_stretch,
-                            has_inline_parent,
-                        )
-                    },
+                    sequential_layout_state,
+                    ignore_block_margins_for_stretch,
+                    has_inline_parent,
                 )
-                .map_fragment(|fragment| Fragment::Box(Arc::new(fragment))),
+                .map_fragment(Fragment::Box),
             BlockLevelBox::OutOfFlowAbsolutelyPositionedBox(box_) => {
                 // The static position of zero here is incorrect, however we do not know
                 // the correct positioning until later, in place_block_level_fragment, and
@@ -1509,6 +1502,64 @@ impl BlockLevelBox {
 }
 
 impl IndependentFormattingContext {
+    /// [`Self::layout_in_flow_block_level`] with `position: relative` taken into account,
+    /// giving the fragment of the last layout again where nothing that it is made from has
+    /// changed. The rules are those of a `SameFormattingContextBlock`: not beside floats, and
+    /// not if something inside is positioned against a box further out.
+    fn layout_in_flow_block_level_cached(
+        &self,
+        layout_context: &LayoutContext,
+        positioning_context: &mut PositioningContext,
+        containing_block: &ContainingBlock,
+        sequential_layout_state: Option<&mut SequentialLayoutState>,
+        ignore_block_margins_for_stretch: LogicalSides1D<bool>,
+        has_inline_parent: bool,
+    ) -> WithLogicalRect<Arc<BoxFragment>> {
+        let mut allows_keeping = sequential_layout_state.is_none();
+        if allows_keeping &&
+            let Some(kept) = self.base.kept_box_fragment_if_applicable(
+                containing_block,
+                ignore_block_margins_for_stretch,
+                has_inline_parent,
+            )
+        {
+            return kept;
+        }
+
+        let positioning_context_length = positioning_context.len();
+        let fragment = positioning_context
+            .layout_maybe_position_relative_fragment(
+                layout_context,
+                containing_block,
+                &self.base,
+                |positioning_context| {
+                    self.layout_in_flow_block_level(
+                        layout_context,
+                        positioning_context,
+                        containing_block,
+                        sequential_layout_state,
+                        ignore_block_margins_for_stretch,
+                        has_inline_parent,
+                    )
+                },
+            )
+            .map_fragment(Arc::new);
+
+        // The parent only learns of boxes that are positioned further out by this layout.
+        allows_keeping = allows_keeping && positioning_context_length == positioning_context.len();
+        if allows_keeping {
+            self.base.keep_box_fragment(
+                containing_block,
+                ignore_block_margins_for_stretch,
+                has_inline_parent,
+                &fragment,
+            );
+        } else {
+            self.base.forget_box_fragment();
+        }
+        fragment
+    }
+
     /// Lay out an in-flow block-level box that establishes an independent
     /// formatting context in its containing formatting context.
     ///

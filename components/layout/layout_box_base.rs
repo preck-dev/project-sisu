@@ -265,6 +265,83 @@ impl LayoutBoxBase {
         Ok(cache.result.clone())
     }
 
+    /// The box fragment that [`Self::keep_box_fragment`] kept, if the content has not been
+    /// laid out since and the inputs of the box itself are the same.
+    pub(crate) fn kept_box_fragment_if_applicable(
+        &self,
+        containing_block: &ContainingBlock,
+        ignore_block_margins_for_stretch: LogicalSides1D<bool>,
+        has_inline_parent: bool,
+    ) -> Option<WithLogicalRect<Arc<BoxFragment>>> {
+        if self.cached_layout_result_dirty.load(Ordering::Relaxed) {
+            return None;
+        }
+
+        let cache = self.cached_layout_result.borrow();
+        let Some(LayoutResultAndInputs::IndependentFormattingContext(cache)) = &*cache else {
+            return None;
+        };
+        let kept = cache.kept_box_fragment.as_ref()?;
+        if kept.inputs !=
+            BoxInputs::new(
+                containing_block,
+                ignore_block_margins_for_stretch,
+                has_inline_parent,
+            )
+        {
+            return None;
+        }
+
+        let mut logical_rect = kept.original_logical_rect;
+        if self.style.get_box().position == Position::Relative {
+            logical_rect.start_corner += relative_adjustement(&self.style, containing_block);
+        }
+        Some(WithLogicalRect::new(
+            kept.box_fragment.clone(),
+            logical_rect,
+        ))
+    }
+
+    /// Keep the box fragment of an in-flow block-level independent formatting context beside
+    /// the layout of its content, which has just been cached or used. It goes away with that:
+    /// whenever the content is laid out again.
+    pub(crate) fn keep_box_fragment(
+        &self,
+        containing_block: &ContainingBlock,
+        ignore_block_margins_for_stretch: LogicalSides1D<bool>,
+        has_inline_parent: bool,
+        fragment: &WithLogicalRect<Arc<BoxFragment>>,
+    ) {
+        let mut cache = self.cached_layout_result.borrow_mut();
+        let Some(LayoutResultAndInputs::IndependentFormattingContext(cache)) = &mut *cache else {
+            return;
+        };
+
+        let mut original_logical_rect = fragment.logical_rect;
+        if self.style.get_box().position == Position::Relative {
+            original_logical_rect.start_corner -=
+                relative_adjustement(&self.style, containing_block);
+        }
+        cache.kept_box_fragment = Some(Box::new(KeptBoxFragment {
+            box_fragment: fragment.fragment.clone(),
+            original_logical_rect,
+            inputs: BoxInputs::new(
+                containing_block,
+                ignore_block_margins_for_stretch,
+                has_inline_parent,
+            ),
+        }));
+    }
+
+    /// Drop what [`Self::keep_box_fragment`] kept, after a layout of the box that may not be
+    /// used again.
+    pub(crate) fn forget_box_fragment(&self) {
+        let mut cache = self.cached_layout_result.borrow_mut();
+        if let Some(LayoutResultAndInputs::IndependentFormattingContext(cache)) = &mut *cache {
+            cache.kept_box_fragment = None;
+        }
+    }
+
     pub(crate) fn cache_independent_formatting_context_layout(
         &self,
         containing_block_for_children: &ContainingBlock<'_>,
@@ -279,6 +356,8 @@ impl LayoutBoxBase {
             positioning_context: child_positioning_context.clone(),
             containing_block_for_children_size: containing_block_for_children.size.clone(),
             content_block_size_under_default_constraint,
+            // It was made of the content that this replaces.
+            kept_box_fragment: None,
         };
         if content_block_size_under_default_constraint.is_none() &&
             result_and_inputs.applicable_for_block_size(
@@ -448,6 +527,47 @@ pub(crate) struct IndependentFormattingContextLayoutResultAndInputs {
     /// direct output either. Also note it's not necessarily computed from
     /// the current inputs, can be reused from previous compatible ones.
     content_block_size_under_default_constraint: Option<Au>,
+
+    /// The fragment of the box itself, for an in-flow block-level box.
+    kept_box_fragment: Option<Box<KeptBoxFragment>>,
+}
+
+/// The box fragment of an in-flow block-level independent formatting context, to be used again
+/// while neither its content nor the [`BoxInputs`] change.
+#[derive(MallocSizeOf)]
+struct KeptBoxFragment {
+    #[conditional_malloc_size_of]
+    box_fragment: Arc<BoxFragment>,
+    /// Without the offset of `position: relative`.
+    original_logical_rect: LogicalRect<Au>,
+    inputs: BoxInputs,
+}
+
+/// What the fragment of an in-flow block-level box is made from, apart from its own style and
+/// content.
+#[derive(MallocSizeOf, PartialEq)]
+struct BoxInputs {
+    containing_block_size: ContainingBlockSize,
+    containing_block_writing_mode: WritingMode,
+    containing_block_justify_items: AlignFlags,
+    ignore_block_margins_for_stretch: LogicalSides1D<bool>,
+    has_inline_parent: bool,
+}
+
+impl BoxInputs {
+    fn new(
+        containing_block: &ContainingBlock,
+        ignore_block_margins_for_stretch: LogicalSides1D<bool>,
+        has_inline_parent: bool,
+    ) -> Self {
+        Self {
+            containing_block_size: containing_block.size.clone(),
+            containing_block_writing_mode: containing_block.style.writing_mode,
+            containing_block_justify_items: containing_block.style.get_justify_items().computed.0.0,
+            ignore_block_margins_for_stretch,
+            has_inline_parent,
+        }
+    }
 }
 
 impl IndependentFormattingContextLayoutResultAndInputs {

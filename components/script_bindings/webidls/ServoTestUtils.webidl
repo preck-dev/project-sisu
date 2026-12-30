@@ -34,6 +34,10 @@ namespace ServoTestUtils {
   [Exposed=Window]
   unsigned long leftOutOfLastList();
 
+  // Highlight a node as the inspector does, or nothing with `null`.
+  [Exposed=Window]
+  undefined highlightNode(Node? node);
+
   undefined js_backtrace();
 
   // How many WindowProxy objects this page's script thread keeps (issue #2056).
