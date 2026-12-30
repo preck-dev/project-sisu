@@ -6,7 +6,27 @@
 
 # Boa: the way from one opcode to the next (29 December 2026)
 
-Issue [#2330](https://github.com/preck-dev/project-sisu/issues/2330). The fork is at `52c01cd1`, x86_64 Linux, Rust 1.99.1, a release build without `trace`. All figures are instructions counted by callgrind.
+Issue [#2330](https://github.com/preck-dev/project-sisu/issues/2330). The fork is at `52c01cd1`, x86_64 Linux, Rust 1.99.1, a release build without `trace`. All figures are instructions counted by callgrind. The change is fork [pull request 210](https://github.com/Preckster/boa/pull/210), in the browser since the pin to `7d0bee8d` (30 December).
+
+## In the browser (30 December)
+
+The pin from `52c01cd1` to `7d0bee8d` brings this change and the copied functions of [`same-text.md`](../../design/boa-swap/same-text.md), so these figures are of both together. Same settings as below; medians of the busiest script thread, the old browser twice in each round ([`replays.tsv`](replay/replays.tsv), series 16).
+
+| Position | Runs before / after | Instructions, G | | Seconds | Peak memory, MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 78 | 10 / 5 | 49.0 to 40.3 | -17.8 % | 8.76 to 6.70 | 1,923 to 1,844 |
+| 89 | 16 / 8 | 290.6 to 280.0 | -3.7 % | 22.8 to 22.4 | 1,042 to 1,019 |
+| 99 | 10 / 5 | 102.0 to 98.7 | -3.2 % | 28.1 to 25.5 | 1,262 to 1,245 |
+| 26 | 6 / 3 | 103.6 to 101.7 | -1.8 % | 8.93 to 8.86 | 641 to 642 |
+| 100 | 16 / 8 | 90.3 to 88.7 | -1.7 % | 15.6 to 15.7 | 1,333 to 1,328 |
+| 94 | 6 / 3 | 13.2 to 13.1 | -0.6 % | 2.42 to 2.27 | 881 to 877 |
+| 57 | 6 / 3 | 9.72 to 9.67 | -0.5 % | 1.48 to 1.43 | 647 to 646 |
+| 28 | 16 / 8 | 121.7 to 121.3 | -0.4 % | 14.2 to 13.9 | 1,071 to 1,085 |
+| 14, runs with less work | 6 / 4 | 191.0 to 187.7 | -1.7 % | 18.6 to 18.0 | |
+| 14, runs with more work | 10 / 4 | 231.8 to 228.4 | -1.5 % | 21.7 to 22.2 | |
+
+- 14 does one of two amounts of work with either build, so its runs are split. Peak memory over all of them: 1,050 to 1,044 MiB.
+- No loss of time shows. The other work on the computer moves single runs by more than the differences at 14, 26, 89 and 100.
 
 ## One step, instruction by instruction
 

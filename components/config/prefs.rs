@@ -436,6 +436,9 @@ pub struct Preferences {
     pub layout_css_webkit_text_fill_color_enabled: bool,
     // feature: CSS writing modes | #2560 | Web/CSS/Guides/Writing_modes
     pub layout_css_writing_mode_enabled: bool,
+    /// "always": the display list holds only what is near the visible area of the page
+    /// (issue #2357). Anything else: the whole page.
+    pub layout_display_list_interest_area: String,
     /// Whether pages are told that the person wants less motion: `prefers-reduced-motion` then
     /// answers `reduce`. A change reaches the pages that are open.
     pub layout_prefers_reduced_motion: bool,
@@ -728,6 +731,7 @@ impl Preferences {
             layout_css_text_overflow_enabled: true,
             layout_css_webkit_text_fill_color_enabled: false,
             layout_css_writing_mode_enabled: false,
+            layout_display_list_interest_area: String::new(),
             layout_prefers_reduced_motion: false,
             layout_scroll_glide_enabled: true,
             layout_style_sharing_cache_enabled: true,

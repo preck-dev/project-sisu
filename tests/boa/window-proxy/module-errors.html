@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     The errors of a module's evaluation are reported when it settles: nothing while it waits, and its failure when
+     it comes, once. Every line "W2362 ..." must say PASS, and the last one DONE. -->
+<meta charset="utf-8">
+<title>module errors</title>
+<body>
+<script>
+function say(name, ok) { console.log("W2362 " + (ok ? "PASS " : "FAIL ") + name); }
+const reported = [];
+addEventListener("error", e => reported.push(String(e.error && e.error.message)));
+addEventListener("unhandledrejection", e => reported.push("unhandled"));
+window.letFail = {};
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(condition) {
+  for (let i = 0; i < 1000 && !condition(); i++) {
+    await sleep(10);
+  }
+}
+
+// Runs a copy of the module from a script element, after an `import()` of it if `importedFirst`.
+async function check(copy, importedFirst) {
+  const query = "?" + copy;
+  const src = "./waiting-module.js" + query;
+  let caught;
+  if (importedFirst) {
+    import(src).catch(e => { caught = e.message; });
+    await until(() => window.letFail[query]);
+  }
+  const script = Object.assign(document.createElement("script"), {type: "module", src});
+  let loaded = false;
+  script.onload = () => { loaded = true; };
+  document.body.appendChild(script);
+  await until(() => loaded && window.letFail[query]);
+  await sleep(200);
+  say(copy + ": nothing is reported while it waits", loaded && reported.length === 0);
+
+  reported.length = 0;
+  window.letFail[query](new Error(copy));
+  await until(() => reported.length > 0);
+  await sleep(200);
+  say(copy + ": its failure is reported once", reported.join() === copy);
+  if (importedFirst) {
+    say(copy + ": import() is rejected with it", caught === copy);
+  }
+  reported.length = 0;
+}
+
+async function run() {
+  await check("script", false);
+  await check("imported", true);
+  console.log("W2362 DONE");
+}
+onload = () => run().catch(e => say("threw " + e, false));
+</script>
+</body>

@@ -559,6 +559,31 @@ jobs:
           .\etc\ci\check-title-bar.ps1 -Shell target\debug\preck-shell.exe -Uia target\debug\uia-dump.exe
           if ($LASTEXITCODE -ne 0) { throw 'check-title-bar.ps1 failed' }
 
+      # A menu that UI Automation reads can still be missing from the screen (issue #2348). The
+      # program is packed as the download is, and each menu and panel is opened and looked at in a
+      # picture, drawn by the graphics renderer on the runner's software adapter and then by the
+      # processor (issue #2354, docs/checks/build/windows.md).
+      - name: The menus and panels in a picture of the screen (check-menus-and-panels.ps1)
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}
+        timeout-minutes: 15
+        # Windows PowerShell, as on the computer of a release's trial.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'menus-and-panels-program'
+          & .\etc\ci\collect-windows-build.ps1 -Stage $stage -TargetDir debug -Programs 'preck-shell.exe' `
+            -Commit $env:GITHUB_SHA -Origin "run $env:GITHUB_RUN_ID of the Windows build and test workflow"
+          .\etc\ci\check-menus-and-panels.ps1 -Shell "$stage\preck-shell.exe" -Out "$env:RUNNER_TEMP\menus-and-panels"
+
+      - name: Keep the pictures of the menus and panels (kept for 14 days)
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preck-shell-menus-and-panels-${{ github.sha }}
+          path: ${{ runner.temp }}\menus-and-panels\*\*.png
+          retention-days: 14
+          if-no-files-found: warn
+
       # The page of settings (issue #285), opened by its address with a profile folder of its own,
       # and a picture of it: the window must start on it, draw it and end. The picture is kept
       # with the others below.
