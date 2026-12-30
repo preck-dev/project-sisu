@@ -26,6 +26,7 @@ pub mod intl;
 pub mod jobs;
 pub mod jsapi;
 pub mod jsval;
+pub mod kept_scripts;
 pub mod modules;
 pub mod panic;
 pub mod realm;

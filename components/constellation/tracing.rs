@@ -86,6 +86,7 @@ mod from_embedder {
                 Self::SetAccessibilityActive(..) => target!("SetAccessibilityActive"),
                 Self::ForwardAccessibilityAction(..) => target!("ForwardAccessibilityAction"),
                 Self::ClearSessionHistory(..) => target!("ClearHistory"),
+                Self::ForgetReadScripts => target!("ForgetReadScripts"),
                 Self::SetNetworkOnlineState(..) => target!("SetNetworkOnlineState"),
                 Self::StoreCacheToDisk(..) => target!("StoreCacheToDisk"),
                 Self::ResetPermission(..) => target!("ResetPermission"),

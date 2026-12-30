@@ -10,3 +10,11 @@
 namespace TestUtils {
   [NewObject] Promise<undefined> gc();
 };
+
+// Ours: what the script engine keeps of the scripts that it has read (`js::kept_scripts`). 0 on SpiderMonkey.
+partial namespace TestUtils {
+  // Documents of one script thread with the same number share it.
+  unsigned long long readerGroup();
+  // All that this process keeps.
+  unsigned long long keptScriptBytes();
+};

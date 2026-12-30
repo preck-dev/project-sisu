@@ -75,6 +75,8 @@ pub enum SharedWorkerManagerMessage {
     },
     RemoveOwner(PipelineId),
     SetNetworkOnlineState(bool),
+    /// As `ScriptThreadMessage::ForgetReadScripts`.
+    ForgetReadScripts,
     ServiceWorkerUpdateFound(ServiceWorkerRegistrationId),
     Exit,
 }
