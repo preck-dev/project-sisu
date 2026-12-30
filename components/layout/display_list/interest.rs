@@ -6,8 +6,9 @@
 
 //! A display list that holds only what is near the visible area of the page (issue #2357).
 //!
-//! Only boxes that scroll with the page itself can be left out: nothing under a transform, a
-//! sticky or fixed box, or a scroll frame inside the page. What a box and all that is painted
+//! Only boxes that scroll with the page itself can be left out: nothing under a transform or a
+//! sticky or fixed box. Boxes inside a scroll frame or a filtered box are not judged one by one;
+//! the frame or the filtered box is left out only as a whole. What a box and all that is painted
 //! with it can reach is measured while the list is built and never kept, so it can not go stale.
 //! Where that is not known, the box is listed.
 
@@ -31,7 +32,6 @@ use crate::display_list::stacking_context::{
 };
 use crate::fragment_tree::{BoxFragment, Fragment, FragmentFlags};
 use crate::geom::{PhysicalPoint, PhysicalRect};
-use crate::style_ext::ComputedValuesExt;
 
 /// How many viewports before and after the visible one are listed.
 const VIEWPORTS_AROUND: i32 = 4;

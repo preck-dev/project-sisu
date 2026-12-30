@@ -153,7 +153,7 @@ fn test_a_box_that_an_animation_moves_stays_listed() {
                   document.getElementById('far').style.animation = 'go 1000s linear'";
     left_out(&test, &webview, script);
     // The box is bound once the animation has moved it, which takes some pictures.
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(10);
     while left_out(&test, &webview, "0") != 1.0 {
         assert!(Instant::now() < deadline, "The moving box stays left out");
     }
