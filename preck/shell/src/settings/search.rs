@@ -394,10 +394,11 @@ mod tests {
                 "third party",
                 false,
                 &[
-                    "Privacy and protection: Cookies of a site shown inside another site",
+                    "Privacy and protection: Cookies and data of embedded sites",
+                    "Privacy and protection: Sites where embedded sites are allowed",
                     "About: Licences and notices",
                 ],
-                "2 settings match \"third party\".",
+                "3 settings match \"third party\".",
             ),
             (
                 "https",
@@ -471,25 +472,25 @@ mod tests {
                 false,
                 &[
                     "Privacy and protection: Protection mode",
-                    "Privacy and protection: Cookies of a site shown inside another site",
                     "Privacy and protection: Cookies and site data on close",
                     "Privacy and protection: Sites to keep",
+                    "Privacy and protection: Cookies and data of embedded sites",
+                    "Privacy and protection: Sites where embedded sites are allowed",
                     "Privacy and protection: Clear browsing data",
                 ],
-                "5 settings match \"cook\".",
+                "6 settings match \"cook\".",
             ),
             (
                 "sent",
                 false,
                 &[
                     "General: Show how much was blocked",
-                    "Privacy and protection: Cookies of a site shown inside another site",
                     "Privacy and protection: Your place",
                     "Search: Search engine",
                     "Search: Show suggestions from Qwant as you type",
                     "About: Report a problem",
                 ],
-                "6 settings match \"sent\".",
+                "5 settings match \"sent\".",
             ),
             (
                 "administrator",

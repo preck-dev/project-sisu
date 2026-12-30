@@ -537,7 +537,7 @@ pub const RW_MORE: &str = "and {n} more that are not listed";
 pub const RW_UNREADABLE: &str = "(an address that could not be read)";
 
 /// Every string, in the order of the document's table.
-pub const ALL: [(&str, &str, Kind); 152] = [
+pub const ALL: [(&str, &str, Kind); 153] = [
     ("line_video", LINE_VIDEO, Kind::Text),
     ("line_calls", LINE_CALLS, Kind::Text),
     ("line_screen", LINE_SCREEN, Kind::Text),

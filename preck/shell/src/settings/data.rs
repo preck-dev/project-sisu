@@ -34,7 +34,7 @@ const PROXY_WORDS: &[&str] = &[
     "firewall",
 ];
 
-pub static THINGS: [Thing; 51] = [
+pub static THINGS: [Thing; 52] = [
     Thing {
         id: "startup.open",
         cat: Cat::General,

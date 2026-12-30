@@ -575,27 +575,18 @@ fn a_build_that_does_not_show_a_thing_has_no_stop_for_it() {
 /// words, and the full phrase is what a screen reader is told and what the open list offers.
 #[test]
 fn a_closed_list_is_drawn_shorter_and_told_in_full() {
-    for (mode, name, drawn, told) in [
-        (
-            Mode::PrivacyFirst,
-            "Pages without encryption",
-            "Ask first",
-            "Tried with encryption first; opened without it only after you agree",
-        ),
-        (
-            Mode::UserFriendly,
-            "Cookies of a site shown inside another site",
-            "Kept apart per site",
-            "Kept apart for each site it is shown in",
-        ),
-    ] {
-        let mut p = page(fresh().in_mode(mode), OpenAt::Menu);
-        p.show_category(Cat::Privacy);
-        let items = crate::settings::describe::describe(&p);
-        let list = items.iter().find(|item| item.name == name).unwrap();
-        assert_eq!(list.label, drawn);
-        assert_eq!(list.value, told);
-    }
+    let mut p = page(fresh().in_mode(Mode::PrivacyFirst), OpenAt::Menu);
+    p.show_category(Cat::Privacy);
+    let items = crate::settings::describe::describe(&p);
+    let list = items
+        .iter()
+        .find(|item| item.name == "Pages without encryption")
+        .unwrap();
+    assert_eq!(list.label, "Ask first");
+    assert_eq!(
+        list.value,
+        "Tried with encryption first; opened without it only after you agree"
+    );
 }
 
 #[test]
