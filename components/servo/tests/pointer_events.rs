@@ -10,6 +10,7 @@
 //! <https://w3c.github.io/pointerevents/#the-click-auxclick-and-contextmenu-events>
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use servo::{
     InputEvent, JSValue, MouseButton, MouseMoveEvent, TouchEvent, TouchEventType, TouchId,
@@ -43,6 +44,8 @@ fn test_click_of_a_tap_names_the_finger() {
     show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
     wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
 
+    // Below the time limit of the test runner, so that a wait that fails says so.
+    servo_test.set_deadline(Duration::from_secs(10));
     for event_type in [TouchEventType::Down, TouchEventType::Up] {
         webview.notify_input_event(InputEvent::Touch(TouchEvent::new(
             event_type,
@@ -51,10 +54,11 @@ fn test_click_of_a_tap_names_the_finger() {
             TouchPointerType::Touch,
         )));
     }
+    // Either kind of event ends the wait, so that the assertion says which one came.
     servo_test.spin(|| {
-        webview
-            .page_title()
-            .is_none_or(|title| !title.starts_with("PointerEvent"))
+        webview.page_title().is_none_or(|title| {
+            !title.starts_with("PointerEvent") && !title.starts_with("MouseEvent")
+        })
     });
     assert_eq!(
         webview.page_title().as_deref(),
