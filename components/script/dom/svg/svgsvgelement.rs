@@ -259,6 +259,9 @@ impl SVGSVGElement {
         if !is_same {
             let (source, html) = self.serialize_parts(cx, used_copies, &styles, plan);
             let is_new_html = self.set_html(html);
+            if is_new_html {
+                self.owner_window().note_new_svg_html();
+            }
             self.unregister_picture();
             *self.serialized_content.borrow_mut() = content;
             *self.serialized_styles.borrow_mut() = styles;

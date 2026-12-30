@@ -753,7 +753,7 @@ pub enum ScrollContainerResponse {
     Element(UntrustedNodeAddress, AxesOverflow, WritingMode),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum QueryMsg {
     BoxArea,
     BoxAreas,

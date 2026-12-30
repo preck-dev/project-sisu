@@ -69,11 +69,11 @@ promise_test(async () => {
   assert_equals(document.activeElement, document.body);
 }, "Only what is laid out can be focused");
 
-promise_test(async () => {
+promise_test(async t => {
   const group = document.getElementById("group");
   group.setAttribute("opacity", "0.5");
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  // A new picture waits for the one before it, which can take some frames.
+  await t.step_wait(() => rect(document.getElementById("descendant"))[2] === 0);
   assert_array_equals(rect(document.getElementById("descendant")), [0, 0, 0, 0]);
   assert_equals(document.elementFromPoint(200, 100).id, "svg");
   document.getElementById("input").focus();

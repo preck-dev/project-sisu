@@ -507,6 +507,9 @@ pub(crate) struct Window {
     #[conditional_malloc_size_of]
     layout_marker: DomRefCell<Rc<Cell<bool>>>,
 
+    /// Whether an inline SVG has got other HTML for layout since the last query began.
+    new_svg_html: Cell<bool>,
+
     /// <https://dom.spec.whatwg.org/#window-current-event>
     current_event: MutNullableDom<Event>,
 
@@ -3474,7 +3477,17 @@ impl Window {
 
     /// Trigger a reflow that is required by certain queries.
     pub(crate) fn layout_reflow(&self, cx: &mut JSContext, query_msg: QueryMsg) {
-        self.reflow(cx, ReflowGoal::LayoutQuery(query_msg));
+        self.new_svg_html.set(false);
+        self.reflow(cx, ReflowGoal::LayoutQuery(query_msg.clone()));
+        // Which HTML of an inline SVG is shown is found out after a reflow, so the query needs
+        // another one.
+        if self.new_svg_html.take() {
+            self.reflow(cx, ReflowGoal::LayoutQuery(query_msg));
+        }
+    }
+
+    pub(crate) fn note_new_svg_html(&self) {
+        self.new_svg_html.set(true);
     }
 
     /// Trigger a reflow in preparation for subsequent queries that don't perform a reflow.
@@ -4863,6 +4876,7 @@ impl Window {
             throttled: Cell::new(false),
             webview_hidden: Cell::new(false),
             layout_marker: DomRefCell::new(Rc::new(Cell::new(true))),
+            new_svg_html: Cell::new(false),
             current_event: MutNullableDom::new(None),
             trusted_types: Default::default(),
             reporting_observer_list: Default::default(),
