@@ -41,7 +41,11 @@ The steps of a read of an object one function out. The `Move` that it replaces i
 
 - **Whether the variable is set** is the test of the slot's own tag. It cannot be left out to any gain, also where the compiler could prove it.
 - **A global** goes through `handle_get_name_global` (220 instructions) and a search for the binding (68). The change does not touch it.
-- **Keeping the environment's place in a register** while the function runs was not built. It could only shorten the step "reach the environment and the slot".
+- **Reaching the environment in fewer steps** was tried twice and counted with callgrind, not replayed. A read one function out costs, over a `Move`, 26.8 instructions with `b699e000` and:
+  - **24.8** with a shorter walk to the environment and one test of the value fewer ([`79dd6801`](https://github.com/Preckster/boa/commit/79dd680115ae58f178ab774ecd0fc116af42ba9c); Test262 without `trace`: no case with another result than at `ef9bd58b`).
+  - **19.8** with the checks on that way left out as well ([`1f0a4838`](https://github.com/Preckster/boa/commit/1f0a4838f44a0677caf267d04dd8375b2acef4f8)). It is **not safe** and was made only to see what the checks cost.
+  - **The review's bar was about 18.** Scaled from the replay at 14, 3 % needs about 20 or less, so only the unsafe one comes to the edge of it.
+- **Keeping the environment's place in a register** for as long as the function runs, the issue's first idea, was not built. It is another way to shorten the same step, and what it would save is not known.
 
 `IteratorNext`, at `ef9bd58b`, for each element:
 
@@ -71,7 +75,7 @@ servoshell, release, Linux, `--multiprocess`, the busiest script thread, before 
 - **Position 95 never comes to rest,** so its runs end after 20 s. A faster browser does more in that time, and its instructions cannot show a gain.
 - At 14 one run of each build does clearly less work than the others (208 billion before, 178 after). The medians do not depend on them.
 - At 89 the visit ended later with the change (31.4 against 30.3 s, later in 4 of 5 runs), while the script thread's time did not change beyond the spread.
-- The computer was busy with other work (load 3 to 6).
+- The computer was busy with other work (one-minute load 2.2 to 7.6).
 
 ## Not measured
 
