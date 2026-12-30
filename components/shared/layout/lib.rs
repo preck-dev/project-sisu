@@ -483,6 +483,10 @@ pub trait Layout {
     /// Marks that this layout needs to produce a new display list for rendering updates.
     fn set_needs_new_display_list(&self);
 
+    /// How many boxes the last display list left out as too far from the visible area, for
+    /// tests.
+    fn left_out_of_last_list(&self) -> u32;
+
     /// Marks that the next display list has to be sent to `Paint` even if it is the same as the
     /// last one, because what it names is drawn differently now, or `Paint` may not have the
     /// last one.

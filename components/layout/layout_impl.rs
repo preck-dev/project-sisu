@@ -185,6 +185,9 @@ pub struct LayoutThread {
     /// Is this the first reflow in this LayoutThread?
     have_ever_generated_display_list: Cell<bool>,
 
+    /// How many boxes the last display list left out as too far from the visible area.
+    left_out_of_last_list: Cell<u32>,
+
     /// Whether the last display list we sent was effectively empty.
     last_display_list_was_empty: Cell<bool>,
 
@@ -957,6 +960,10 @@ impl Layout for LayoutThread {
         self.need_new_display_list.set(true);
     }
 
+    fn left_out_of_last_list(&self) -> u32 {
+        self.left_out_of_last_list.get()
+    }
+
     fn forget_last_display_list(&self) {
         self.last_display_list_hash.forget();
         // Nor is it known that `Paint` has an empty one.
@@ -1090,6 +1097,7 @@ impl LayoutThread {
             font_context: config.font_context,
             have_added_user_agent_stylesheets: false,
             have_ever_generated_display_list: Cell::new(false),
+            left_out_of_last_list: Cell::new(0),
             last_display_list_was_empty: Cell::new(true),
             device_has_changed: false,
             need_containing_block_calculation: Cell::new(false),
@@ -2049,6 +2057,7 @@ impl LayoutThread {
             paint_timing_handler,
             reflow_statistics,
             reflow_request.frame_focused,
+            &self.left_out_of_last_list,
         );
 
         stacking_context_tree.paint_info.paint_timing_info = reflow_request.paint_timing_info;

@@ -85,6 +85,10 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         )
     }
 
+    fn LeftOutOfLastList(global: &GlobalScope) -> u32 {
+        global.as_window().layout().left_out_of_last_list()
+    }
+
     fn Js_backtrace(_: &GlobalScope) {
         println!("Current JS stack:");
         let rust_stack = Backtrace::new();
