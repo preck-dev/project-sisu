@@ -28,6 +28,7 @@ struct DownloadIds {
     text: u64,
     stop: fn(usize) -> NodeId,
     whole: Part,
+    row_part: fn(usize) -> Part,
     stop_part: fn(usize) -> Part,
 }
 
@@ -105,8 +106,13 @@ impl Made<'_> {
             item.set_label(row.name.clone());
             item.set_description(row.description());
             item.set_position_in_set(place);
-            set_bounds(&mut item, self.layout, self.ids.whole);
-            let mut kids = vec![self.words(text_id, Role::Label, &row.description())];
+            let part = (self.ids.row_part)(index);
+            set_bounds(&mut item, self.layout, part);
+            let mut words = Node::new(Role::Label);
+            words.set_value(row.description());
+            set_bounds(&mut words, self.layout, part);
+            self.nodes.push((text_id, words));
+            let mut kids = vec![text_id];
             for stop in screen.row_stops(index) {
                 kids.extend(self.stop(stop));
             }
@@ -196,6 +202,7 @@ pub(super) fn downloads_nodes(state: &State, layout: &Layout, nodes: &mut Vec<(N
                     text: DOWNLOAD_PANEL_TEXT,
                     stop: download_panel_stop_node,
                     whole: Part::DownloadsPanel,
+                    row_part: Part::DownloadsPanelRow,
                     stop_part: Part::DownloadsPanelStop,
                 },
             });
@@ -217,6 +224,7 @@ pub(super) fn downloads_nodes(state: &State, layout: &Layout, nodes: &mut Vec<(N
                 text: DOWNLOAD_PAGE_TEXT,
                 stop: ours_button_node,
                 whole: Part::DownloadsPage,
+                row_part: |_| Part::DownloadsPage,
                 stop_part: Part::DownloadsPageStop,
             },
         });

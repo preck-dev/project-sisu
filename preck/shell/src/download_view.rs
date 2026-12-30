@@ -32,6 +32,8 @@ use crate::{fonts, list_view, look, sidebar_view, tap};
 pub const BUTTON_ID: &str = "downloads-button";
 pub const PANEL_ID: &str = "downloads-panel";
 pub const PAGE_ID: &str = "downloads-page";
+/// The id of the part of the panel that scrolls, which is all of it.
+pub const PANEL_SCROLL_ID: &str = "downloads-panel-scroll";
 
 /// How wide the panel is, in logical pixels.
 const PANEL_WIDTH: f32 = look::DOWNLOADS_PANEL_WIDTH;
@@ -41,6 +43,11 @@ const LINE_HEIGHT: f32 = look::DOWNLOADS_LINE_HEIGHT;
 /// The id of the stop with this number of the panel.
 pub fn panel_stop_id(index: usize) -> Id {
     Id::from(format!("downloads-panel-stop-{index}"))
+}
+
+/// The id of the row with this number of the panel.
+pub fn panel_row_id(index: usize) -> Id {
+    Id::from(format!("downloads-panel-row-{index}"))
 }
 
 /// The id of the part of the page `about:downloads` that scrolls.
@@ -433,7 +440,9 @@ pub fn panel<'a, M: Clone + 'static>(
         );
     }
     for at in 0..screen.rows.len() {
-        body = body.push(draw.row(at)).push(rule());
+        body = body
+            .push(container(draw.row(at)).id(panel_row_id(at)))
+            .push(rule());
     }
     let mut foot = row![
         draw.worded(Stop::ShowAll, words::SHOW_ALL),
@@ -461,7 +470,10 @@ pub fn panel<'a, M: Clone + 'static>(
         left: side,
         right: side,
     }));
-    container(scrollable(tap::area(body, None)).height(Length::Shrink))
+    let scrolling = scrollable(tap::area(body, None))
+        .id(Id::new(PANEL_SCROLL_ID))
+        .height(Length::Shrink);
+    container(scrolling)
         .padding(look::PANEL_PADDING)
         .width(PANEL_WIDTH)
         .max_height(look::PANEL_MAX_HEIGHT)
@@ -576,6 +588,9 @@ pub fn wanted(state: &crate::access::State) -> Vec<(Id, crate::access::Part)> {
             parts.push((Id::new(PANEL_ID), Part::DownloadsPanel));
             for index in 0..screen.stops().len() {
                 parts.push((panel_stop_id(index), Part::DownloadsPanelStop(index)));
+            }
+            for index in 0..screen.rows.len() {
+                parts.push((panel_row_id(index), Part::DownloadsPanelRow(index)));
             }
         }
     }
