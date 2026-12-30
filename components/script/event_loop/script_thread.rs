@@ -3460,6 +3460,10 @@ impl ScriptThread {
             new_pipeline_info.new_pipeline_id,
             (*new_pipeline_info.above).clone(),
         );
+        // For the workers of the page, whose threads do not know their session.
+        if self.is_private {
+            third_party::note_private_page(new_pipeline_info.new_pipeline_id);
+        }
         self.profile_event(
             ScriptThreadEventCategory::SpawnPipeline,
             Some(new_pipeline_info.new_pipeline_id),

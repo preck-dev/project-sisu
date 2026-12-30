@@ -1563,6 +1563,9 @@ where
         // Before the page is sent: the network judges its requests by this.
         let above = Box::new(self.above_a_page_in(parent));
         third_party::note_page(new_pipeline_id, (*above).clone());
+        if is_private {
+            third_party::note_private_page(new_pipeline_id);
+        }
 
         let new_pipeline_info = NewPipelineInfo {
             above,
@@ -4502,12 +4505,13 @@ where
         match &algorithm {
             ServiceWorkerAlgorithm::StartRegister(job) => third_party::note_worker_registration(
                 &origin,
+                is_private,
                 &job.scope_url,
                 &job.script_url,
                 pipeline_id,
             ),
             ServiceWorkerAlgorithm::Unregister(job) => {
-                third_party::note_worker_unregistration(&origin, &job.scope_url)
+                third_party::note_worker_unregistration(&origin, is_private, &job.scope_url)
             },
             ServiceWorkerAlgorithm::MatchServiceWorkerRegistration { .. } => {},
         }
@@ -6257,6 +6261,7 @@ where
             !*is_private
         });
         self.service_workers_pending_update.private_session_ended();
+        third_party::private_session_ended();
         let (sw_manager_sender, sw_manager_receiver) =
             generic_channel::channel().expect("Failed to create IPC channel!");
         self.private_sw_manager_sender = sw_manager_sender;
@@ -6971,6 +6976,9 @@ where
             new_pipeline_id,
             self.above_a_page_in(Some(parent_pipeline_id)),
         );
+        if is_private {
+            third_party::note_private_page(new_pipeline_id);
+        }
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             browsing_context_id,
@@ -7249,6 +7257,9 @@ where
         let new_pipeline_id = PipelineId::new();
         // The page of a tab: nothing is above it. Before the opener hears of it.
         third_party::note_page(new_pipeline_id, Above::Nothing);
+        if is_opener_private {
+            third_party::note_private_page(new_pipeline_id);
+        }
         // The page that opened the window may copy its tab's session storage into it, once
         // (docs/design/process-broker.md, check 22); the copy is what the page asks for next.
         script_sender.allow_session_storage_copy(

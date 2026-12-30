@@ -712,6 +712,9 @@ impl WindowProxy {
         };
 
         third_party::note_page(response.new_pipeline_id, Above::Nothing);
+        if ScriptThread::is_private() {
+            third_party::note_private_page(response.new_pipeline_id);
+        }
 
         let details = InitialBrowsingContextDetails {
             webview_state: &webview_state,

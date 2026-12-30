@@ -29,6 +29,8 @@ tests![
     test_an_embedded_site_has_no_storage_of_its_site_in_several_processes,
     test_an_excepted_site_lets_what_it_embeds_have_storage_in_one_process,
     test_an_excepted_site_lets_what_it_embeds_have_storage_in_several_processes,
+    test_a_private_page_has_no_storage_inside_another_site_in_one_process,
+    test_a_private_page_has_no_storage_inside_another_site_in_several_processes,
 ];
 
 /// `b.localhost` as a site of its own: it keeps something of every kind, listens, and says what
@@ -283,6 +285,35 @@ fn test_an_excepted_site_lets_what_it_embeds_have_storage(multiprocess: bool) {
         sites.said(&servo_test, "site-heard-"),
         "site-heard-embedded"
     );
+}
+
+fn test_a_private_page_has_no_storage_inside_another_site(multiprocess: bool) {
+    // The exception that an ordinary window made does not hold in a private one.
+    let (servo_test, sites) = start(multiprocess, "a.localhost");
+    let open = |host, path| {
+        WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .url(sites.at(host, path))
+            .private(true)
+            .build()
+    };
+    let _own = open("b.localhost", "own");
+    assert_eq!(sites.said(&servo_test, "site-"), "site-ready");
+    let _top = open("a.localhost", "top");
+    assert_eq!(sites.said(&servo_test, "local-"), "local-null-0");
+    assert_eq!(sites.said(&servo_test, "idb-"), "idb-SecurityError");
+    // A worker's thread is not told its session; it goes by its page.
+    assert_eq!(
+        sites.said(&servo_test, "worker-"),
+        "worker-SecurityError-SecurityError"
+    );
+}
+
+fn test_a_private_page_has_no_storage_inside_another_site_in_one_process() {
+    test_a_private_page_has_no_storage_inside_another_site(false);
+}
+
+fn test_a_private_page_has_no_storage_inside_another_site_in_several_processes() {
+    test_a_private_page_has_no_storage_inside_another_site(true);
 }
 
 fn test_an_embedded_site_has_no_storage_of_its_site_in_one_process() {

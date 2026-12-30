@@ -1605,12 +1605,15 @@ impl ProcessRecord {
     /// that the network answered it with, and by what is above it. One that was closed a moment
     /// ago counts. For a service worker's manager, a page that registered its worker counts.
     pub fn has_a_page_with_cookies_of(&self, url: &ServoUrl) -> bool {
-        if !third_party::blocked() {
-            return true;
-        }
-        let may = |page, origin: &ImmutableOrigin| {
-            third_party::cookies_allowed(Some(page), Some(origin), url)
-        };
+        !third_party::blocked() ||
+            self.has_a_page_that(|page, origin| {
+                third_party::cookies_allowed(Some(page), Some(origin), url)
+            })
+    }
+
+    /// Whether `may` holds for a page of the process and an origin that it may be of: the pages
+    /// that [`Self::has_a_page_with_cookies_of`] counts.
+    fn has_a_page_that(&self, may: impl Fn(PipelineId, &ImmutableOrigin) -> bool) -> bool {
         let held = self.held();
         held.pipelines.iter().any(|(page, info)| {
             Self::own_origins(&held, *page, info)
@@ -1629,13 +1632,10 @@ impl ProcessRecord {
     /// storage of it (`net_traits::third_party`). Judged by what it does show, so that a worker
     /// whose pages have closed is not refused what is its own.
     pub fn shows_only_embedded(&self, origin: &ImmutableOrigin) -> bool {
-        if !third_party::blocked() || !origin.is_tuple() {
+        if !origin.is_tuple() {
             return false;
         }
-        let Ok(url) = ServoUrl::parse(&origin.ascii_serialization()) else {
-            return false;
-        };
-        if self.has_a_page_with_cookies_of(&url) {
+        if self.has_a_page_that(|page, own| third_party::has_storage_of(page, own, origin)) {
             return false;
         }
         let site = Site::from_origin(origin);

@@ -158,7 +158,7 @@ fn check_2390_a_workers_manager_has_the_cookies_of_the_registering_page_only() {
         passed_for_a_page(&record, page(21), &own),
         CredentialsMode::Omit
     );
-    third_party::note_worker_registration(&own.origin(), &own, &own, page(21));
+    third_party::note_worker_registration(&own.origin(), false, &own, &own, page(21));
     assert_eq!(
         passed_for_a_page(&record, page(21), &own),
         CredentialsMode::Include
