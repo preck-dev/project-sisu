@@ -15,7 +15,7 @@
 
 - **Recommendation: still no compiler. The interpreter first, and there the reads and writes of properties and of outer variables.** They are 14.9 of the 34.0 s; going from one opcode to the next, which only a compiler takes away, is 6.7 s.
 - **Boa runs scripts about as fast as SpiderMonkey without its compilers:** 54.2 ± 1.8 against 57.6 ± 8.0 s at the 12 sites, and 39.0 ± 0.8 against 39.2 ± 0.3 s without position 14, where the visits differ most. With its compilers SpiderMonkey needs 8.6 s, and 7.9 without 14.
-- **So a plain interpreter written in C++ is no longer ahead of Boa's.** With reading, built-ins and collections, Boa's whole script work is 63 s behind SpiderMonkey's. Of these an interpreter like SpiderMonkey's plainest one closes 14 s. About 35 s are its generated interpreter with inline caches, and about 15 s its compilers (these two calculated, section 1). **Without position 14,** where the full SpiderMonkey's visits end before the long script, it is 46.0 s: 15.1, about 22 and about 9.
+- **So a plain interpreter written in C++ is no longer ahead of Boa's.** With reading, built-ins and collections, Boa's whole script work is 63 s behind SpiderMonkey's. **Without position 14,** where the full SpiderMonkey's visits end before the long script, it is 46.0 s: an interpreter like SpiderMonkey's plainest one closes 15.1 s, its generated interpreter with inline caches 18.5 s, and its compilers 12.3 s (shares measured, section 1). With 14 the three are 14, about 32 and about 17 s; there the part of 14 stays calculated.
 - **Nearly all of the time is in very little code.** The hottest 1 % of the functions have 92 % of this time at position 14, 65 % at 57, 98 % at 89 and 96 % at 95. So a compiler would have little to compile. That is not what speaks against it.
 - **What speaks against it is the price:** the ban on new machine code in page processes would rest on one more process of ours, and a wrong check in the compiled code is a fault of memory safety that a page can reach. For that it would bring at most 24.5 of the 148.2 s, and nothing to anybody before the lockdown is on in the download.
 
@@ -46,14 +46,29 @@ Three quiet visits of each site with each engine, in turns, on 30 December. Seco
 
 Boa's script work is 63.4 s behind SpiderMonkey's (82.4 and 19.0):
 
-| Step | Seconds | Share |
-| --- | ---: | ---: |
-| To SpiderMonkey without its compilers: reading, built-ins, collections. In running scripts there is nothing left to win here | 14.1 ± 8.6 | 22 % |
-| To its generated interpreter with inline caches | about 35, calculated | 55 % |
-| To its compilers | about 15, calculated | 23 % |
+| Step | Without position 14, seconds | Share | All 12 sites, seconds |
+| --- | ---: | ---: | ---: |
+| To SpiderMonkey without its compilers: reading, built-ins, collections. In running scripts there is nothing left to win here | 15.1 ± 1.2 | 33 % | 14.1 ± 8.6 |
+| To its generated interpreter with inline caches | 18.5 | 40 % | about 32, partly calculated |
+| To its compilers | 12.3 | 27 % | about 17, partly calculated |
+| **Together** | **46.0** | | **63.4** |
 
-- **The last two rows are an estimate.** The way from SpiderMonkey without its compilers to the full one is measured (49.4 s). It is divided as on 28 December, when the settings between the two were visited: 19.4 and 8.2 s of 27.6, at nine sites, seven of them among these 12 ([after-switch.md, section 1](after-switch.md#1-where-the-distance-comes-from)). They were not visited again at these 12.
-- **Without position 14, the safer sum, it is 46.0 s:** 15.1 ± 1.2 s for the first step (33 %), about 22 s for the inline caches (47 %) and about 9 s for the compilers (20 %). The compilers are the smallest part there.
+**The last two steps were visited on the same day,** in a second series about two hours after the first: the same program and sites, three quiet visits each, 144 in all, none left out. Seconds, without position 14:
+
+| | SpiderMonkey without its compilers | with its generated interpreter and inline caches | with its simple compiler | with all compilers |
+| --- | ---: | ---: | ---: | ---: |
+| Until usable | 131.5 ± 4.1 | 101.3 ± 2.6 | 103.4 ± 4.0 | 89.2 ± 2.4 |
+| Running scripts | 41.5 ± 0.5 | 22.5 ± 1.2 | 12.4 ± 0.2 | 8.6 ± 0.2 |
+| Making machine code | - | 0.4 ± 0.0 | 0.7 ± 0.0 | 1.5 ± 0.0 |
+| **All script work** | **51.1 ± 0.5** | **31.8 ± 1.2** | **21.7 ± 0.2** | **18.9 ± 0.2** |
+| Won by this step | | 19.3 ± 1.3 | 10.1 ± 1.2 | 2.8 ± 0.3 |
+
+- **So of SpiderMonkey's way from its plainest interpreter to all compilers, 60 % are inline caches and 40 % compilers** (19.3 and 12.9 of 32.2 s), and most of the compilers' part is the simple one. In the three rounds the inline caches had 60, 55 and 65 %.
+- **How the first table comes from it:** the way was 30.8 s in the first series and 32.2 s in this one, because both ends were 6 to 9 % slower. The first table divides its own 30.8 s by the shares of this one.
+- **The earlier estimate was too kind to the inline caches.** It took the shares of 28 December at nine sites (70 to 30) and gave about 22 and about 9 s without 14, about 35 and about 15 s with it.
+- **Position 14 cannot be divided by visits.** With the generated interpreter all three ended before the long script (1.9 to 2.0 s of script work). In the plainest setting one visit held it and two held little or none of it (27.4, 3.2 and 7.2 s). The plain sums over 12 sites, 30.0 ± 7.6 and 12.6 ± 1.4 s, therefore compare different work. In the last column of the first table the 18.6 s of 14 are divided by the replays of 28 December, which hold the whole script: 17.9, 7.6 and 3.7 s ([after-switch.md](after-switch.md#the-whole-script-without-a-network)).
+- **Position 56 makes most of the error:** 4.7, 6.2 and 2.1 s with the generated interpreter. Without it too, the steps are 18.6 and 10.2 s.
+- **Until the page can be used,** the inline caches bring 30.2 ± 4.8 s and all compilers together 12.1 ± 3.6. The simple compiler alone shows no gain there (-2.1 ± 4.8): at 94, which mostly waits, single visits took 10 to 29 s.
 - **The recorded profile has already taken 10.6 of the first 14.1 s,** and the workflow that builds releases uses one.
 - **The middle row needs no compiler in principle, but it is not proven for Boa.** SpiderMonkey makes that interpreter as machine code at run time. V8 gets as far without making any ([after-switch.md, section 3](after-switch.md#3-what-the-interpreter-can-still-win)), with handlers that its own compiler makes at the build. How near a loop written in Rust comes is open.
 
@@ -120,7 +135,7 @@ Share of the time of the loop and the plain opcodes, and in brackets the share o
 
 **Over whole replays** the page's thread would be 1.6 times faster at 14 and 1.8 times at 57 and 89, calculated in the same way.
 
-**SpiderMonkey's own compilers bring less once the interpreter is good:** about 15 s at the 12 sites for all of them together, about 9 without position 14 (section 1). The 24.5 s are higher because a compiler on today's Boa would also win what a better interpreter wins. **At the human checks, over whole replays, it is different:** there the compilers are 75 to 86 % of the distance (section 4).
+**SpiderMonkey's own compilers bring less once the interpreter is good:** 12.3 s without position 14 for all of them together, about 17 with it (section 1). The 24.5 s are higher because a compiler on today's Boa would also win what a better interpreter wins. **At the human checks, over whole replays, it is different:** there the compilers are 75 to 86 % of the distance (section 4).
 
 **What it costs,** as [weighed-again.md, section 4](weighed-again.md#4-what-each-means-for-the-ban-on-new-machine-code) and [after-switch.md, section 4](after-switch.md#4-the-two-ways-and-the-ban-on-new-machine-code) name it:
 
@@ -142,7 +157,7 @@ Share of the time of the loop and the plain opcodes, and in brackets the share o
 
 Boa's times are replays of 30 December with `52c01cd1`. Those of V8 and SpiderMonkey are of 27 and 28 December ([after-switch.md](after-switch.md)), on the same recordings and the same machine.
 
-**What the quiet visits add:** the reason for "the interpreter first" has changed, the order has not. On 28 December half of the distance was there against SpiderMonkey's plainest interpreter already (of the whole script thread; here it is the script work alone). Now that is between a fifth and a third, and in running scripts nothing. The largest part, about 35 of 63 s (without position 14 about 22 of 46), is what inline caches and better handlers bring, and that needs no new machine code in a page process. The compilers are the smaller part, about 15 s (without 14 about 9), and the only one that touches the ban.
+**What the quiet visits add:** the reason for "the interpreter first" has changed, the order has not. On 28 December half of the distance was there against SpiderMonkey's plainest interpreter already (of the whole script thread; here it is the script work alone). Now that is between a fifth and a third, and in running scripts nothing. The largest part, 18.5 of 46.0 s without position 14 (about 32 of 63 with it), is what inline caches and better handlers bring, and that needs no new machine code in a page process. The compilers are the smaller part, 12.3 s (with 14 about 17), and the only one that touches the ban. That is more than was first calculated here, but it changes neither the order nor the two conditions that do not hold.
 
 **If the topics below bring little, condition 2 is met by its second half,** and then the compiler is decided again, once the lockdown is on.
 
