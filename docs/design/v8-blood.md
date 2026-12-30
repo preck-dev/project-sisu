@@ -202,11 +202,41 @@ Ideas only: no code of v8-blood or V8 goes into Boa. All of them are V8's, whose
 
 | | Idea | Where it comes from | What it can bring | Size |
 | --- | --- | --- | --- | --- |
-| **1** | **An opcode for array patterns.** `const [k, v] = pair` reads the elements of an ordinary array at once and makes no iterator, as long as no script has changed how arrays are walked. Everything else goes the way of today | V8's bytecode `ArrayDestructure` | Pairs out of a `Map` take Boa six times as long as either interpreter of V8's kind. `IteratorNext` is 1.6 of the 148 s at the 12 sites, and patterns are a part of it, how large is not counted. So **less than 1.6 s** | **One pull request:** one opcode, one rule of the compiler, and tests with a changed `Symbol.iterator` and `next`, holes and getters |
-| 2 | **One shared table behind the inline caches.** A place that has seen too many shapes gives its cache up in Boa, and every later read is a full search. V8 then asks one table for the whole engine, by shape and name | V8's stub cache (`src/ic/stub-cache.cc`) | **Not known.** Reads by name are 3.0 s at the 12 sites; how many come from such places has not been counted. Count first | A probe, then 200 to 400 lines and a review of the collector |
+| **1** | **An opcode for array patterns.** `const [k, v] = pair` reads the elements of an ordinary array at once and makes no iterator, as long as no script has changed how arrays are walked. Everything else goes the way of today | V8's bytecode `ArrayDestructure` | Pairs out of a `Map` take Boa six times as long as either interpreter of V8's kind. **On the sites next to nothing:** 0.02 s of 161 at the 12 sites, counted [below](#counted-afterwards-ideas-1-and-2) | **Not built** |
+| 2 | **One shared table behind the inline caches.** A place that has seen too many shapes gives its cache up in Boa, and every later read is a full search. V8 then asks one table for the whole engine, by shape and name | V8's stub cache (`src/ic/stub-cache.cc`) | **Much at position 89, little at 14, 57 and 95,** counted [below](#counted-afterwards-ideas-1-and-2) | Small: Boa has such a table for reads by key already. A change that lets reads and writes by name ask it is being measured in #2404 |
 | 3 | **A call's frame written in place on the value stack** | V8's frames for its interpreter | The frame is about 250 of the 1,100 instructions of a call ([after-switch.md](boa-machine-code/after-switch.md#5-recommendation)), and calls and returns took 4.2 s of the whole visit at 14, 2.4 at 26 and 3.0 at 57 on 28 December. So **at most 1.0, 0.5 and 0.7 s** there, calculated | One large change, no small first step. So it stands last |
 
-Start with 1.
+### Counted afterwards: ideas 1 and 2
+
+Issue [#2426](https://github.com/preck-dev/project-sisu/issues/2426) asked for the count before anything is built. The figures are in [`heat/figures/`](../measurements/boa-speed/heat/README.md), `array-patterns.txt` and `caches-given-up.txt`.
+
+**Idea 1 is not built: the sites hardly use array patterns.** Boa has opcodes of its own for them, so they can be told from loops. In the 36 quiet visits to the 12 sites (Boa `7d0bee8d`, 161.0 s until usable, summed over the sites):
+
+| | Seconds, 12 sites |
+| --- | ---: |
+| The two opcodes that only array patterns use | **0.02** (about 10 samples in 36 visits) |
+| With every opcode that patterns share with loops and spreading, as if all of it were patterns | 0.29 |
+| `IteratorNext`, which patterns do not use | 1.82 |
+| - of it surely `for`-`in` loops | 1.40 |
+| - of it iterators of arrays | 0.08 |
+| - of it not told apart | 0.34 |
+
+- In whole replays, patterns ask for 18,590 elements at position 14, 6,881 at 57 and 43,064 at 89. At the price of an `IteratorNext` (570 to 750 ns) that is 0.01 s of 18.6 at 14 and 0.03 s of 22.7 at 89.
+- The loop over the pairs of a `Map` stays six times as slow as in V8. That is true of the loop, but the patterns in it are not what these sites wait for.
+- **What makes `IteratorNext` dear is `for`-`in`:** for each loop Boa copies the names of the object and of all its prototypes into a list, and puts each name into a table of those it has seen, also when the prototypes have nothing to list. A short way for ordinary objects could win a part of the 1.4 s. That is a new idea with an issue of its own to come, not part of this one.
+
+**Idea 2 depends on the site.** Reads by name at places that had given their cache up, in replays with counters (Boa `ef9bd58b`):
+
+| Position | Of all reads by name | Of the reads that no cache answered | Of the cycles of those |
+| --- | ---: | ---: | ---: |
+| 14 | 0.5 % | 16 % | 8 % |
+| 57 | 0.1 % | 8 % | 3 % |
+| **89** | **32 %** (6.4 of 20.4 million) | **96 %** | **89 %** |
+| 95 | 1.0 % | 33 % | 9 % |
+
+- **What they cost, calculated:** reads that no cache answers take 1.71 s of the whole replay at 89, so about 1.5 s there. At 14 it is about 0.03 s until the page can be used, at 95 about 0.01 s.
+- **89 is not one of the 12 sites.** There, reads that no cache answers take 3.7 s, and 1.6 of them at position 28 alone. No count was made at 28, so the sum for the 12 sites is **not known**.
+- The counting replays of 14 and 89 saw only about a quarter of the reads by name of the earlier count. The cycles hold a part of the counters' own work. So these are shares to choose by, not exact costs.
 
 **Tried, and no gain seen: the way to the next opcode, copied into every opcode.** v8-blood reports 7 % from this together with naming every opcode in the loop. Boa names every opcode since fork pull request 210. The copying needs no change of the source, only two switches of LLVM, so we built Boa with them. The 37 loops took 4 % longer (11 rounds), and the scripts of 99 sites 1 % longer (7 rounds, whose sums lie up to 26 % apart). **It is not a full test:** the program has only 106 more indirect jumps than before, for more than 200 opcodes, so LLVM copied the way into some of them at most.
 
