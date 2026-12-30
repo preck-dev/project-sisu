@@ -90,3 +90,30 @@ fn a_webgl_read_back_without_an_answer_loses_the_context() {
         "0,255,0,255;7,7,7,7;true;data:,;true;the page goes on"
     );
 }
+
+#[test]
+fn a_webgl_resize_that_cannot_be_sent_loses_the_context() {
+    let said = run(r#"
+(() => {
+  const gl = c.getContext('webgl');
+  ServoTestUtils.cutOffDrawingThreads();
+  c.width = 8;
+  return [gl.isContextLost(), 'the page goes on'].join(';');
+})()
+"#);
+    assert_eq!(said, "true;the page goes on");
+}
+
+#[test]
+fn a_webgl_object_command_that_cannot_be_sent_loses_the_context() {
+    let said = run(r#"
+(() => {
+  const gl = c.getContext('webgl');
+  const program = gl.createProgram();
+  ServoTestUtils.cutOffDrawingThreads();
+  gl.validateProgram(program);
+  return [gl.isContextLost(), 'the page goes on'].join(';');
+})()
+"#);
+    assert_eq!(said, "true;the page goes on");
+}

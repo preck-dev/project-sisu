@@ -17,8 +17,10 @@ pub(crate) fn cut_off_drawing_threads() {
     CUT_OFF.set(true);
 }
 
-/// Every send of a script to the canvas or WebGL thread goes through here. A refused send drops
-/// the message, and with it the sender of an answer, so the wait for the answer ends.
+/// The sends with which a script makes or resizes a WebGL context, draws and reads back go
+/// through here. A refused send drops the message, and with it the sender of an answer, so the
+/// wait for the answer ends. The others (`SwapBuffers`, restore, remove, the image key,
+/// `GetContextAttributes`, the 2D `Destroy`) are sent directly and take a refusal there.
 pub(crate) fn send_to_drawing_thread(send: impl FnOnce() -> SendResult) -> SendResult {
     #[cfg(feature = "testbinding")]
     if CUT_OFF.get() {

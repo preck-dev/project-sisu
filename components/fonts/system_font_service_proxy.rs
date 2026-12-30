@@ -187,16 +187,9 @@ impl SystemFontServiceProxy {
             return data.clone();
         }
 
-        let (response_chan, response_port) =
-            generic_channel::channel().expect("failed to create IPC channel");
-        self.sender
-            .send(SystemFontServiceMessage::GetFontData(
-                identifier.clone(),
-                response_chan,
-            ))
-            .ok()?;
         // A reply that does not come is not cached: the service may be on its way out.
-        let data = response_port.recv().ok()?;
+        let data = self
+            .ask(|response| SystemFontServiceMessage::GetFontData(identifier.clone(), response))?;
         self.local_font_data
             .write()
             .insert(identifier.clone(), data.clone());
