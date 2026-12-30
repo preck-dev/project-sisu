@@ -27,10 +27,12 @@ use iced::{Element, Fill, Length, Point};
 
 use crate::animate::{Faded, Place, Shares, Slots, mix};
 use crate::commands::Command;
+use crate::drawing::Drawer;
 use crate::group_row::{Entry, Hit, Strip};
 use crate::icons::{Icon, Picture};
 use crate::look::Role;
 use crate::paint::Paint;
+use crate::raised::{OnProcessor, Raised, drawn_by};
 use crate::site_icon::SiteIcon;
 use crate::tab::TabId;
 use crate::tab::group::GroupId;
@@ -262,6 +264,8 @@ fn tab<'a, M: Clone + 'a>(
     };
     let shares: Shares = Shares::default();
     let read = shares.clone();
+    let on_processor = OnProcessor::default();
+    let told = on_processor.clone();
     let face = container(
         column![
             container(Space::new())
@@ -280,7 +284,12 @@ fn tab<'a, M: Clone + 'a>(
     .height(look::TAB_HEIGHT)
     .clip(true)
     .style(move |theme: &iced::Theme| {
-        let mut style = paint.tab(shown, false)(theme);
+        let drawer = if told.get() {
+            Drawer::Processor
+        } else {
+            Drawer::Card
+        };
+        let mut style = drawn_by(paint.tab(shown, false)(theme), drawer);
         let under = paint.tab(shown, true)(theme);
         if style.background != under.background {
             let colour = |background| match background {
@@ -298,6 +307,7 @@ fn tab<'a, M: Clone + 'a>(
         }
         style
     });
+    let face = Element::new(Raised::new(face, on_processor));
     // A title that is cut is whole in the tooltip.
     let face: Element<'a, M> = if is_cut && tabs.hints {
         tooltip(
@@ -309,7 +319,7 @@ fn tab<'a, M: Clone + 'a>(
         )
         .into()
     } else {
-        face.into()
+        face
     };
     // The fade is outside the tooltip, which comes and goes as the room for the words changes,
     // and the line's place is there also without the line: a tab that is made of other widgets
@@ -598,6 +608,11 @@ mod tests {
         }
     }
 
+    /// A row of one shown tab with this title.
+    fn titled_row(paint: Paint, title: &str) -> Element<'static, u32> {
+        row_with(paint, title, &[1], 0, None, true)
+    }
+
     /// A row of tabs with these numbers, in no group, the one at `shown` shown.
     fn row_of(
         ids: &[TabId],
@@ -605,7 +620,18 @@ mod tests {
         pointed: Option<usize>,
         whole: bool,
     ) -> Element<'static, u32> {
-        let labels = vec!["a".to_owned(); ids.len()];
+        row_with(light(), "a", ids, shown, pointed, whole)
+    }
+
+    fn row_with(
+        paint: Paint,
+        title: &str,
+        ids: &[TabId],
+        shown: usize,
+        pointed: Option<usize>,
+        whole: bool,
+    ) -> Element<'static, u32> {
+        let labels = vec![title.to_owned(); ids.len()];
         let marks: Vec<_> = ids.iter().map(|_| mark_of_a_page()).collect();
         let strip = Strip::new(
             &crate::group_row::entries(ids.iter().map(|_| None), |_| None),
@@ -634,10 +660,10 @@ mod tests {
         };
         let close: fn(usize) -> u32 = |_| 0;
         if !whole {
-            return list(light(), &tabs, &strip, &close);
+            return list(paint, &tabs, &strip, &close);
         }
         tab_row(
-            light(),
+            paint,
             &tabs,
             &strip,
             &Handlers {
@@ -695,22 +721,30 @@ mod tests {
         software
     }
 
-    /// The pixels of the row that have the colour of the shown tab's face, in a line of pixels
-    /// near its top, as their left edges.
-    fn face_of_the_shown_tab(held: &mut Held<'_>) -> Vec<u32> {
-        const WIDE: u32 = 600;
-        const HIGH: u32 = 60;
+    const WIDE: u32 = 600;
+    const HIGH: u32 = 60;
+
+    /// Draws the row with the software renderer into `pixels`, only inside `part`, as the
+    /// window does with what has changed since the picture before.
+    fn paint_into(held: &mut Held<'_>, pixels: &mut tiny_skia::Pixmap, part: Rectangle) {
         let bounds = Rectangle::with_size(iced::Size::new(WIDE as f32, HIGH as f32));
         let software = draw(held, bounds);
-        let mut pixels = tiny_skia::Pixmap::new(WIDE, HIGH).unwrap();
         let mut mask = tiny_skia::Mask::new(WIDE, HIGH).unwrap();
         software.draw(
             &mut pixels.as_mut(),
             &mut mask,
             &Viewport::with_physical_size(iced::Size::new(WIDE, HIGH), 1.0),
-            &[bounds],
+            &[part],
             iced::Color::BLACK,
         );
+    }
+
+    /// The pixels of the row that have the colour of the shown tab's face, in a line of pixels
+    /// near its top, as their left edges.
+    fn face_of_the_shown_tab(held: &mut Held<'_>) -> Vec<u32> {
+        let bounds = Rectangle::with_size(iced::Size::new(WIDE as f32, HIGH as f32));
+        let mut pixels = tiny_skia::Pixmap::new(WIDE, HIGH).unwrap();
+        paint_into(held, &mut pixels, bounds);
         // The software renderer writes blue where `tiny_skia` has red.
         let [red, green, blue, _] = light().colour(Role::Background).into_rgba8();
         let line = (2.0 * look::RING_WIDTH + 3.0) as u32;
@@ -776,6 +810,37 @@ mod tests {
         let after = face_of_the_shown_tab(&mut held);
         assert!(after.len() + 8 > before.len(), "{after:?}");
         assert!(after[0] < before[0], "it has moved left");
+    }
+
+    /// Issue #2349: a tab whose title changes is painted again only where the words are.
+    #[test]
+    fn the_shown_tab_painted_again_in_parts_is_as_when_painted_whole() {
+        let start = Instant::now();
+        let millis = Duration::from_millis;
+        let whole = Rectangle::with_size(iced::Size::new(WIDE as f32, HIGH as f32));
+        // Where the words of the one tab are, after its icon, and not its sides.
+        let words = Rectangle::new(iced::Point::new(30.0, 4.0), iced::Size::new(46.0, 26.0));
+        for variant in [Variant::Light, Variant::Dark] {
+            let paint = Paint::new(Colours::new(Scheme::Fjord, variant, &System::default()));
+            let mut held = Held::new(titled_row(paint, "0"));
+            held.picture(start, None);
+            let mut kept = tiny_skia::Pixmap::new(WIDE, HIGH).unwrap();
+            paint_into(&mut held, &mut kept, whole);
+            for change in 1..=100 {
+                held = held.view(titled_row(paint, &change.to_string()));
+                held.picture(start + millis(change), None);
+                paint_into(&mut held, &mut kept, words);
+            }
+            let mut anew = tiny_skia::Pixmap::new(WIDE, HIGH).unwrap();
+            paint_into(&mut held, &mut anew, whole);
+            let differ = kept
+                .pixels()
+                .iter()
+                .zip(anew.pixels())
+                .filter(|(kept, anew)| kept != anew)
+                .count();
+            assert_eq!(differ, 0, "{variant:?}: pixels that differ");
+        }
     }
 
     #[test]

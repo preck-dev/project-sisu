@@ -245,6 +245,8 @@ pub mod private_clipboard;
 #[cfg(feature = "window")]
 pub mod question_view;
 #[cfg(feature = "window")]
+pub mod raised;
+#[cfg(feature = "window")]
 pub mod repaint;
 #[cfg(feature = "window")]
 pub mod report_view;
