@@ -301,8 +301,13 @@ impl FileManager {
                 };
                 let _ = sender.send(result);
             },
-            FileManagerThreadMsg::RevokeBlobURL(id, origin, sender) => {
-                let result = self.store.set_blob_url_validity(false, &id, &origin);
+            FileManagerThreadMsg::RevokeBlobURL(id, origin, sender, partition) => {
+                // A URL that the asker cannot read is not one that it can revoke.
+                let result = if self.store.is_open_to(&id, &partition) {
+                    self.store.set_blob_url_validity(false, &id, &origin)
+                } else {
+                    Err(BlobURLStoreError::InvalidFileID)
+                };
                 if let Some(process) = process &&
                     result.is_ok()
                 {

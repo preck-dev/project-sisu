@@ -164,6 +164,7 @@ pub enum FileManagerThreadMsg {
         Uuid,
         ImmutableOrigin,
         GenericSender<Result<(), BlobURLStoreError>>,
+        BlobPartition,
     ),
 
     GetTokenForFile(Uuid, GenericSender<GetTokenForFileReply>),

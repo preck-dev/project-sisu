@@ -12,9 +12,9 @@ Part of [The first process checks what a content process asks for](../process-br
 
 **Storage.** A message for web storage, IndexedDB, the Cache API or the storage manager is refused, after the check that the process holds the site, if the process shows that site in embedded documents only. A process that shows no page of the site is not refused: a worker may run after its pages have closed. Channels and workers need no check of the process's word: the first process puts an embedded document's BroadcastChannel apart and refuses it shared and service workers, by what it noted of the page.
 
-**`blob:` URLs.** The message that makes one says for which site in the address field, or for none. It passes only if a page of the process is below that site; none, only if the process does not show the URL's site in embedded documents only. A request for one names a page: none or a tab's page on the same condition, another only if the process may speak for it (a navigation is check 8's). The network then answers by what was noted of that page. A bound holds the pages that are gone and still noted (16,384); one that is forgotten is refused.
+**`blob:` URLs.** The message that makes or revokes one says for which site in the address field, or for none. It passes only if a page of the process is below that site; none, only if the process does not show the URL's site in embedded documents only. A request for one names a page: none or a tab's page on the same condition, another only if the process may speak for it (a navigation is check 8's). The network then answers by what was noted of that page. A revocation for a site below which the URL cannot be read leaves it alone. A bound holds the pages that are gone and still noted (16,384); one that is forgotten is refused.
 
-**What it does not close.** A process that shows a site at the top of one tab and in a frame of another may name either page: it has the site's cookies and storage by right.
+**What it does not close.** A process that shows a site at the top of one tab and in a frame of another may name either page: it has the site's cookies and storage by right. Messages that name a blob by its number go by its origin alone (F25, accepted).
 
 | Piece taken out | Caught by |
 | --- | --- |
@@ -25,5 +25,7 @@ Part of [The first process checks what a content process asks for](../process-br
 | `storage_of` does not ask whether only embedded pages show the site | `check_2390_no_storage_…` |
 | A `blob:` URL is made for any site in the address field | `check_2390_a_blob_url_…` |
 | A request for a `blob:` URL names any page | `check_2390_a_blob_url_…` |
+| A `blob:` URL is revoked for any site in the address field | `check_2390_a_blob_url_…` |
+| The file manager revokes a URL that is not open to the asker's site | `test_blob_urls_are_apart_…` |
 | The record of a content process, a shared worker's manager or a service worker's manager of a private window is not told so (`admit` and `admit_worker` take it as an argument) | `test_every_process_of_a_private_window_has_a_private_record` |
 | The first process lets an embedded document's message to a service worker, service worker job or shared worker connection through | `test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site` |

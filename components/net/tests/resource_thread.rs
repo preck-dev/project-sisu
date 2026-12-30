@@ -662,7 +662,7 @@ fn test_blob_calls_to_a_network_thread_that_leaves_fail() {
         Ok(b"x".to_vec())
     );
     assert!(slice(&threads, id).is_some());
-    threads.revoke_blob_url(id, origin.clone(), profiler());
+    threads.revoke_blob_url(id, origin.clone(), None, profiler());
 
     let calls: [&dyn Fn(&ResourceThreads); 4] = [
         &|threads| assert!(!threads.activate_blob_url(id, origin.clone(), None, profiler())),
@@ -671,7 +671,7 @@ fn test_blob_calls_to_a_network_thread_that_leaves_fail() {
             assert_eq!(bytes, Err(()));
         },
         &|threads| assert_eq!(slice(threads, id), None),
-        &|threads| threads.revoke_blob_url(id, origin.clone(), profiler()),
+        &|threads| threads.revoke_blob_url(id, origin.clone(), None, profiler()),
     ];
     exit(&public);
     retire(&private);

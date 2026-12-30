@@ -258,6 +258,18 @@ fn may_make_blob_url(record: &ProcessRecord, of: &ServoUrl, below: Option<&Servo
     resource::check(record, &message).is_ok()
 }
 
+fn may_revoke_blob_url(record: &ProcessRecord, of: &ServoUrl, below: Option<&ServoUrl>) -> bool {
+    let (reply, _answer) = generic_channel::channel().expect("a channel");
+    let partition = below.map(|top| Site::from_origin(&top.origin()));
+    let message = CoreResourceMsg::ToFileManager(FileManagerThreadMsg::RevokeBlobURL(
+        uuid().parse().expect("a number"),
+        of.origin(),
+        reply,
+        partition,
+    ));
+    resource::check(record, &message).is_ok()
+}
+
 #[test]
 fn check_2390_a_blob_url_is_of_the_site_that_a_page_of_the_process_is_below() {
     third_party::every_page_is_noted();
@@ -275,6 +287,9 @@ fn check_2390_a_blob_url_is_of_the_site_that_a_page_of_the_process_is_below() {
     assert!(may_make_blob_url(&record, &own, Some(&top)));
     assert!(!may_make_blob_url(&record, &own, Some(&other)));
     assert!(!may_make_blob_url(&record, &own, None));
+    assert!(may_revoke_blob_url(&record, &own, Some(&top)));
+    assert!(!may_revoke_blob_url(&record, &own, Some(&other)));
+    assert!(!may_revoke_blob_url(&record, &own, None));
     assert!(may_read_blob(&record, Some(page(51)), &own));
     assert!(!may_read_blob(&record, None, &own));
     // A tab's page of another process, and an embedded one.
@@ -287,5 +302,6 @@ fn check_2390_a_blob_url_is_of_the_site_that_a_page_of_the_process_is_below() {
     record.hold_pipeline(page(54), tab, &own);
     third_party::note_page(page(54), Above::Nothing, false);
     assert!(may_make_blob_url(&record, &own, None));
+    assert!(may_revoke_blob_url(&record, &own, None));
     assert!(may_read_blob(&record, None, &own));
 }

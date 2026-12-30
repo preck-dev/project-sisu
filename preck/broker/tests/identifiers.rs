@@ -1187,7 +1187,12 @@ fn blob_arms(of: &ImmutableOrigin) -> Vec<(&'static str, CoreResourceMsg, Answer
         ),
         (
             "RevokeBlobURL",
-            CoreResourceMsg::ToFileManager(FileManagerThreadMsg::RevokeBlobURL(id, o(), revoke)),
+            CoreResourceMsg::ToFileManager(FileManagerThreadMsg::RevokeBlobURL(
+                id,
+                o(),
+                revoke,
+                None,
+            )),
             answered_with_an_origin_error(revoke_answer),
         ),
     ]

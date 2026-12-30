@@ -244,8 +244,8 @@ pub fn check(record: &ProcessRecord, message: &FileManagerThreadMsg) -> Result<(
         FileManagerThreadMsg::ActivateBlobURL(_, _, origin, partition) => {
             blob_url_of_a_page_it_has(record, "ActivateBlobURL", origin, partition)
         },
-        FileManagerThreadMsg::RevokeBlobURL(_, origin, _) => {
-            blob_of_a_held_origin(record, "RevokeBlobURL", origin)
+        FileManagerThreadMsg::RevokeBlobURL(_, origin, _, partition) => {
+            blob_url_of_a_page_it_has(record, "RevokeBlobURL", origin, partition)
         },
         // A token for a blob URL: the file manager gives it to whoever names the file, and the
         // answer is what makes it the process's (see `interpose`). What the token may be used for
@@ -302,7 +302,7 @@ pub(crate) fn refusal(message: FileManagerThreadMsg) -> Option<Owed> {
         },
         FileManagerThreadMsg::DecRef(_, _, reply) |
         FileManagerThreadMsg::ActivateBlobURL(_, reply, ..) |
-        FileManagerThreadMsg::RevokeBlobURL(_, _, reply) => {
+        FileManagerThreadMsg::RevokeBlobURL(_, _, reply, _) => {
             Some(Owed::new(reply, [Err(refused())]))
         },
         // Dropped: the reply channel closes, and the one that waits for the token sees that.

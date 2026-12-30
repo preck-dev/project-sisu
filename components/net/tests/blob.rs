@@ -424,6 +424,7 @@ fn a_slice_holds_its_parent_as_long_as_it_is_needed() {
             id,
             blobs.origin.clone(),
             sender,
+            None,
         ));
         receiver.recv().unwrap().unwrap();
     };

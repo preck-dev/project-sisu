@@ -765,10 +765,16 @@ impl ResourceThreads {
         matches!(receiver.recv(), Ok(Ok(())))
     }
 
-    pub fn revoke_blob_url(&self, id: Uuid, origin: ImmutableOrigin, time_profiler: ProfilerChan) {
+    pub fn revoke_blob_url(
+        &self,
+        id: Uuid,
+        origin: ImmutableOrigin,
+        partition: BlobPartition,
+        time_profiler: ProfilerChan,
+    ) {
         let (sender, receiver) = profile_generic_channel::channel(time_profiler).unwrap();
         let _ = self.core_thread.send(CoreResourceMsg::ToFileManager(
-            FileManagerThreadMsg::RevokeBlobURL(id, origin, sender),
+            FileManagerThreadMsg::RevokeBlobURL(id, origin, sender, partition),
         ));
         let _ = receiver.recv();
     }

@@ -74,6 +74,13 @@ fetch(query.get('url'))
   .then((text) => fetch(`/seen?${query.get('name')}-${text}`));
 </script>";
 
+/// Revokes the URL that the query names, and says so under the query's name.
+const REVOKE: &str = "<!DOCTYPE html><body><script>
+const query = new URLSearchParams(location.search);
+URL.revokeObjectURL(query.get('url'));
+fetch(`/seen?${query.get('name')}-done`);
+</script>";
+
 struct Sites {
     servo_test: ServoTest,
     _server: Server,
@@ -111,6 +118,7 @@ impl Sites {
                     "/top" => TOP,
                     "/make" => MAKE,
                     "/read" => READ,
+                    "/revoke" => REVOKE,
                     _ => "",
                 };
                 response
@@ -172,6 +180,12 @@ impl Sites {
         self.visit(host, &format!("/read?name={name}&url={url}"));
         self.said(&format!("{name}-"))
     }
+
+    /// A tab of `host` revokes `url`, and is done with it when this returns.
+    fn revoke(&mut self, host: &str, name: &str, url: &str) {
+        self.visit(host, &format!("/revoke?name={name}&url={url}"));
+        assert_eq!(self.said(&format!("{name}-")), "done");
+    }
 }
 
 fn make_in(sites: &mut Sites, host: &str) -> (String, String) {
@@ -192,6 +206,12 @@ fn test_blob_urls_are_apart_by_the_site_in_the_address_field(multiprocess: bool)
     assert_eq!(sites.read("c.localhost", "otherslice", &slice), "refused");
     // The site in a tab of its own.
     assert_eq!(sites.read("b.localhost", "own_tab", &url), "refused");
+    // Who cannot read a URL cannot revoke it.
+    sites.revoke("c.localhost", "revoke_other", &url);
+    sites.revoke("b.localhost", "revoke_own_tab", &url);
+    assert_eq!(sites.read("a.localhost", "kept", &url), "made");
+    sites.revoke("a.localhost", "revoke_same", &url);
+    assert_eq!(sites.read("a.localhost", "gone", &url), "refused");
 }
 
 fn test_blob_urls_of_excepted_sites_are_their_sites_own(multiprocess: bool) {

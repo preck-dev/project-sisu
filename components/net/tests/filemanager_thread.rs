@@ -98,7 +98,7 @@ fn revoke(filemanager: &FileManager, process: u64, origin: &ImmutableOrigin, id:
     let (sender, receiver) = generic_channel::channel().unwrap();
     filemanager.handle_for_process(
         process,
-        FileManagerThreadMsg::RevokeBlobURL(id, origin.clone(), sender),
+        FileManagerThreadMsg::RevokeBlobURL(id, origin.clone(), sender, None),
     );
     receiver.recv().expect("an answer").expect("a revoked URL");
 }
