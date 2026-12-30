@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use http::{HeaderMap, Method};
-use net_traits::pub_domains::{reg_suffix, registered_domain_name};
+use net_traits::pub_domains::{Site, reg_suffix, registered_domain_name};
 use net_traits::request::{
     PreloadId, PreloadedResources, RequestBody, RequestId, UnreadableListener, UnreadableReport,
 };
@@ -1608,12 +1608,15 @@ impl ProcessRecord {
     /// ago counts. For a service worker's manager, a page that registered its worker counts.
     pub fn has_a_page_with_cookies_of(&self, url: &ServoUrl) -> bool {
         let private = self.held().private_session;
-        if !third_party::refuses(private) {
-            return true;
-        }
-        let may = |page, origin: &ImmutableOrigin| {
-            third_party::cookies_allowed(Some(page), Some(origin), url, private)
-        };
+        !third_party::refuses(private) ||
+            self.has_a_page_that(|page, origin| {
+                third_party::cookies_allowed(Some(page), Some(origin), url, private)
+            })
+    }
+
+    /// Whether `may` holds for a page of the process and an origin that it may be of: the pages
+    /// that [`Self::has_a_page_with_cookies_of`] counts.
+    fn has_a_page_that(&self, may: impl Fn(PipelineId, &ImmutableOrigin) -> bool) -> bool {
         let held = self.held();
         held.pipelines.iter().any(|(page, info)| {
             Self::own_origins(&held, *page, info)
@@ -1626,6 +1629,26 @@ impl ProcessRecord {
                     .into_iter()
                     .any(|page| may(page, origin))
             })
+    }
+
+    /// Whether the process shows the site of `origin` in embedded documents only, which have no
+    /// storage of it (`net_traits::third_party`). Judged by what it does show, so that a worker
+    /// whose pages have closed is not refused what is its own.
+    pub fn shows_only_embedded(&self, origin: &ImmutableOrigin) -> bool {
+        if !origin.is_tuple() {
+            return false;
+        }
+        if self.has_a_page_that(|page, own| third_party::has_storage_of(page, own, origin)) {
+            return false;
+        }
+        let site = Site::from_origin(origin);
+        let held = self.held();
+        let of_the_site =
+            |origins: &[ImmutableOrigin]| origins.iter().any(|own| Site::from_origin(own) == site);
+        held.pipelines
+            .iter()
+            .any(|(page, info)| of_the_site(&Self::own_origins(&held, *page, info))) ||
+            Self::released_within_grace(&held).any(|gone| of_the_site(&gone.origins))
     }
 
     /// The origins that the page may be of, by the first process's own word.

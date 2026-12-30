@@ -41,7 +41,8 @@ impl StorageManager {
     }
 
     fn origin_cannot_obtain_local_storage_shelf(&self) -> bool {
-        !self.global().origin().is_tuple()
+        // An embedded document has no shelf of its own, and is told nothing of its site's.
+        !self.global().origin().is_tuple() || self.global().is_embedded()
     }
 
     fn type_error_from_string(message: String) -> Error {

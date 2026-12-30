@@ -866,6 +866,9 @@ impl HTMLIFrameElement {
             new_pipeline_id,
             third_party::above_a_child_of(pipeline_id, Some(creator_document.origin().immutable())),
         );
+        if ScriptThread::is_private() {
+            third_party::note_private_page(new_pipeline_id);
+        }
 
         // Step 3. Let browsingContext and document be the result of creating a new browsing context
         //   and document given element's node document, element, and group.

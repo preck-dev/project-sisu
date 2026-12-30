@@ -164,10 +164,12 @@ fn process_ws_response(
         }
     }
 
-    http_state
-        .hsts_list
-        .write()
-        .update_hsts_list_from_response(resource_url, response.headers());
+    if takes_cookies {
+        http_state
+            .hsts_list
+            .write()
+            .update_hsts_list_from_response(resource_url, response.headers());
+    }
 
     Ok(protocol_in_use)
 }

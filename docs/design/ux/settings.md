@@ -230,7 +230,7 @@ Privacy and protection
   Protection mode
     Protection mode  [choice, `protection.mode`]
   What this mode sets
-    Cookies of a site shown inside another site  [choice, `cookies.third_party`]
+    Cookies and data of a site shown inside another site  [choice, `cookies.third_party`]
     Cookies and site data on close  [choice, `site_data.clear_on_close`]
     Pages without encryption  [choice, `connections.https_only`]
     (Not shown: not shown until there is a protection to describe (rule FP6 of the first-run screen))  [choice, `fingerprinting.protection`]
@@ -343,7 +343,7 @@ Every thing on the page because of which something leaves the computer, or becau
 | General | Proxy | The browser sends | "No proxy": requests go to the sites themselves. Otherwise every request and name lookup of this browser goes to the proxy, whose operator sees which sites are contacted (changed with the proxy, #539) |
 | General | Proxy server | The browser sends | The same, to the server written here; the user name, and the password when the proxy asks, are sent to it unencrypted (changed with the proxy, #539) |
 | General | Sites that do not use the proxy | The browser sends | The sites of the list are contacted directly, so they see the internet address, and their names go to the system's resolver (changed with the proxy, #539) |
-| Privacy and protection | Cookies of a site shown inside another site | A site gets or can find out | User-friendly: an embedded site gets back only the cookies it set while shown inside this same site. Privacy first: an embedded site gets no cookies. Nothing to the makers, in either |
+| Privacy and protection | Cookies and data of a site shown inside another site | A site gets or can find out | User-friendly: an embedded site gets back only the cookies it set while shown inside this same site. Privacy first: an embedded site gets no cookies. Nothing to the makers, in either |
 | Privacy and protection | Cookies and site data on close | A site gets or can find out | User-friendly: on a later visit a site gets its own cookies back, which is how it keeps a person signed in. Privacy first: after the browser was closed, a site gets no cookie from before. Nothing to the makers, in either |
 | Privacy and protection | Pages without encryption | A site gets or can find out | User-friendly: what goes to and from such a page can be read on the network on the way. Privacy first: the try with encryption goes to the same host that was asked for; nothing goes out without encryption until the person agrees. Nothing to the makers, in either |
 | Privacy and protection | Sites to keep | A site gets or can find out | Nothing to the makers. On a later visit a site on the list gets its own cookies back |
@@ -401,8 +401,8 @@ The table that opens each of the sections 5.1 to 5.7 was printed by the model. "
 | Name | On the page | Its sentence | Usual value in User-friendly | In Privacy first | What leaves the computer | Asked for by |
 | --- | --- | --- | --- | --- | --- | --- |
 | `protection.mode` | Protection mode (choice) | The two paragraphs of the first-run screen, from the same strings (`uf_1` to `pf_warning`, without `uf_2` and `pf_2`: changed with #2390) | none: the person chose it | none: the person chose it | Nothing | [the first-run screen](../first-run.md#81-the-rules), rules FC1 to FC5 and FM11; [the site button](site-button.md#54-blocking), "Change mode" |
-| `cookies.third_party` | Cookies and data of embedded sites (choice) | Whether a site shown inside another site, like an ad or a video, can use cookies there. Private windows always refuse it. | `blocked`: Refused | `blocked`: Refused | Refused: an embedded site gets no cookies. Allowed: it can tell that it is the same person on every site that shows it. Nothing to the makers, in either | issue #2390 (changed with #2390: not set by the mode) |
-| `cookies.third_party_sites` | Sites where embedded sites are allowed (list) | On these sites, embedded sites can use cookies, because you allowed it in the panel of the site button. | empty | empty | Nothing to the makers. On the sites of the list, embedded sites get their cookies | issue #2390 |
+| `cookies.third_party` | Cookies and data of embedded sites (choice) | Whether a site shown inside another site, like an ad or a video, can use cookies and keep data there. Private windows always refuse it. | `blocked`: Refused | `blocked`: Refused | Refused: an embedded site gets no cookies and keeps no data. Allowed: it can tell that it is the same person on every site that shows it. Nothing to the makers, in either | issue #2390 (changed with #2390: not set by the mode) |
+| `cookies.third_party_sites` | Sites where embedded sites are allowed (list) | On these sites, embedded sites can use cookies and keep data, because you allowed it in the panel of the site button. | empty | empty | Nothing to the makers. On the sites of the list, embedded sites get their cookies | issue #2390 |
 | `site_data.clear_on_close` | Cookies and site data on close (choice) | Deleting them signs you out of every site except those you choose to keep. | `off`: Kept | `on`: Deleted, except for sites you choose to keep | User-friendly: on a later visit a site gets its own cookies back, which is how it keeps a person signed in. Privacy first: after the browser was closed, a site gets no cookie from before. Nothing to the makers, in either | [the first-run screen](../first-run.md#81-the-rules), rule FC6 and section 15; [the UX direction](../ux-direction.md#59-settings), "what to clear and when". Shown as above |
 | `connections.https_only` | Pages without encryption (choice) | Opens at once, or only after you agree. | `off`: Opened, marked "Not secure" | `on`: Tried with encryption first; opened without it only after you agree | User-friendly: what goes to and from such a page can be read on the network on the way. Privacy first: the try with encryption goes to the same host that was asked for; nothing goes out without encryption until the person agrees. Nothing to the makers, in either | [the first-run screen](../first-run.md#81-the-rules), rule FC6 and section 15. Shown as above |
 | `fingerprinting.protection` | Not shown: not shown until there is a protection to describe (rule FP6 of the first-run screen) |  | `standard` | `strict` | Nothing | [the first-run screen](../first-run.md#73-the-rules), rule FP6 |
@@ -442,7 +442,7 @@ A made-up state, to show the parts: Privacy first, with deleting at close turned
 |       only after you agree.                                                |
 |       Some sites will not work properly, and some logins will not be kept. |
 |  What this mode sets                                                       |
-|   Cookies of a site shown inside another site                              |
+|   Cookies and data of a site shown inside another site                              |
 |                                              [ Not stored and not sent v ] |
 |       Whether an embedded site, like a video, can keep cookies there.      |
 |   Cookies and site data on close                                [ Kept v ] |
@@ -748,7 +748,7 @@ For a profile with one site to keep, one site where blocking is off and two answ
 | --- | --- | --- | --- | --- |
 | 1 | `dark` | Appearance: Colours | 1 setting matches "dark". | A word of a value (EF3) |
 | 2 | `friendly` | Privacy and protection: Protection mode | 1 setting matches "friendly". | Part of a name that is written with a hyphen |
-| 3 | `third party` | Privacy and protection: Cookies of a site shown inside another site; About: Licences and notices | 2 settings match "third party". | Other words: the page says "a site shown inside another site" (EF4). The licences are found by the same two words |
+| 3 | `third party` | Privacy and protection: Cookies and data of a site shown inside another site; About: Licences and notices | 2 settings match "third party". | Other words: the page says "a site shown inside another site" (EF4). The licences are found by the same two words |
 | 4 | `https` | Privacy and protection: Pages without encryption | 1 setting matches "https". | Another word for "encryption" |
 | 5 | `ip` | General: Proxy (changed with the proxy, #588); Privacy and protection: Keep the blocking lists up to date; Search: Show suggestions from Qwant as you type; About: Check now; About: Check for updates automatically | 5 settings match "ip". | Another word for "the internet address", and a word of what suggestions send |
 | 6 | `qwant` | Search: Search engine; Search: Show suggestions from Qwant as you type | 2 settings match "qwant". | The engine's name stands in the names and sentences where the engine is meant |
@@ -759,8 +759,8 @@ For a profile with one site to keep, one site where blocking is off and two answ
 | 11 | `meet` | Privacy and protection: Your answers to sites | 1 setting matches "meet". | The beginning of a host in the list of answers |
 | 12 | `shortcut` | Keyboard: Commands and their keys | 1 setting matches "shortcut". | Another word for "keys" |
 | 13 | `reset` | nothing | No setting matches "reset". (the button "Put all settings back" is shown under the line) | The button at the end of General is not a setting and is not among the results; it is shown under the line (EF8) |
-| 14 | `cook` | Privacy and protection: Protection mode; Privacy and protection: Cookies of a site shown inside another site; Privacy and protection: Cookies and site data on close; Privacy and protection: Sites to keep; Privacy and protection: Clear browsing data | 5 settings match "cook". | The beginning of a word is enough |
-| 15 | `sent` | General: Show how much was blocked; Privacy and protection: Cookies of a site shown inside another site; Privacy and protection: Your place; Search: Search engine; Search: Show suggestions from Qwant as you type; About: Report a problem | 6 settings match "sent". | A word of several sentences: the results stand in the order of the page |
+| 14 | `cook` | Privacy and protection: Protection mode; Privacy and protection: Cookies and data of a site shown inside another site; Privacy and protection: Cookies and site data on close; Privacy and protection: Sites to keep; Privacy and protection: Clear browsing data | 5 settings match "cook". | The beginning of a word is enough |
+| 15 | `sent` | General: Show how much was blocked; Privacy and protection: Cookies and data of a site shown inside another site; Privacy and protection: Your place; Search: Search engine; Search: Show suggestions from Qwant as you type; About: Report a problem | 6 settings match "sent". | A word of several sentences: the results stand in the order of the page |
 | 16 | `administrator` | About: Check for updates automatically | 1 setting matches "administrator". | A setting that the file fixes (EA6) |
 | 17 | `administrator` | nothing | No setting matches "administrator". | Nothing is fixed in this copy |
 | 18 | `language` | nothing | No setting matches "language". This browser is in English only for now, so it has no language setting. | No setting, and a sentence that says why (EF7) |
@@ -779,7 +779,7 @@ For a profile with one site to keep, one site where blocking is off and two answ
 | Save downloaded files in | directory, location, save, where |
 | Show how much was blocked | count, counter, statistics, hide |
 | Protection mode | strict, level, tracking protection |
-| Cookies of a site shown inside another site | third-party, third party, tracking, iframe, cross-site |
+| Cookies and data of a site shown inside another site | third-party, third party, tracking, iframe, cross-site |
 | Cookies and site data on close | signed out, sign out, log out, logout, exit, quit, clear, delete |
 | Pages without encryption | https, http, ssl, tls, secure, insecure, padlock |
 | Sites to keep | exceptions, stay signed in, whitelist, allow list |
@@ -1557,7 +1557,7 @@ The words of the Network group (changed with the proxy, #539); the model does no
 | `pf_2` | A site shown inside another site cannot store cookies at all. | The first-run screen, section 12 |
 | `pf_3` | A page without encryption opens only after you agree. | The first-run screen, section 12 |
 | `pf_warning` | Some sites will not work properly, and some logins will not be kept. | The first-run screen, section 12 |
-| `cmp_embedded` | Cookies of a site shown inside another site | The first-run screen, section 12 |
+| `cmp_embedded` | Cookies and data of a site shown inside another site | The first-run screen, section 12 |
 | `cmp_embedded_uf` | Kept apart for each site it is shown in | The first-run screen, section 12 |
 | `cmp_embedded_pf` | Not stored and not sent | The first-run screen, section 12 |
 | `cmp_close` | Cookies and site data when you close the browser | The first-run screen, section 12 |

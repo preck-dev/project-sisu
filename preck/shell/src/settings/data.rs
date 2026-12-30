@@ -422,7 +422,7 @@ pub static THINGS: [Thing; 52] = [
         usual: Usual::Same("blocked"),
         no_usual: false,
         free: false,
-        leaves: "Refused: an embedded site gets no cookies. Allowed: an embedded site can tell that it is the same person on every site that shows it. Nothing to the makers, in either",
+        leaves: "Refused: an embedded site gets no cookies and keeps no data. Allowed: an embedded site can tell that it is the same person on every site that shows it. Nothing to the makers, in either",
         sent: false,
         words: &[
             "third-party",
@@ -450,7 +450,7 @@ pub static THINGS: [Thing; 52] = [
         usual: Usual::Empty,
         no_usual: false,
         free: false,
-        leaves: "Nothing to the makers. On the sites of the list, embedded sites get their cookies, so they can follow a person there",
+        leaves: "Nothing to the makers. On the sites of the list, embedded sites get their cookies and data, so they can follow a person there",
         sent: false,
         words: &[
             "exceptions",

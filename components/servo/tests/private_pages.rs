@@ -528,24 +528,32 @@ const ADD_FRAME: &str = "
     });
     return 'added'";
 
-/// The frame tells the top page its address's query and what it holds, once when it is loaded and
-/// once for each message. It stores the message first, unless that is `null`.
+/// The frame tells the top page its address's query and the number that `/number` has for it, once
+/// when it is loaded and once for each message. The server counts its answers and lets them be
+/// kept, so frames that share an HTTP cache tell the same number. (A frame of another site keeps
+/// no storage in a private page, whatever the settings say.)
 fn frame_server() -> (Server, Url) {
+    let asked = std::sync::atomic::AtomicUsize::new(0);
     let (server, url) = make_server(
-        |_: HyperRequest<Incoming>, response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+        move |request: HyperRequest<Incoming>,
+              response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            if request.uri().path() == "/number" {
+                let number = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                response
+                    .headers_mut()
+                    .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=3600"));
+                *response.body_mut() = make_body(number.to_string().into_bytes());
+                return;
+            }
             response
                 .headers_mut()
                 .insert(CONTENT_TYPE, HeaderValue::from_static("text/html"));
             *response.body_mut() = make_body(
                 b"<!DOCTYPE html><script>
-                  const tell = () => {
-                      const stored = localStorage.getItem('k') ?? 'none';
-                      top.postMessage(location.search + '|' + stored, '*');
-                  };
-                  addEventListener('message', event => {
-                      if (event.data !== null) localStorage.setItem('k', event.data);
-                      tell();
-                  });
+                  const number = fetch('/number', {cache: 'force-cache'}).then(r => r.text());
+                  const tell = async () =>
+                      top.postMessage(location.search + '|' + await number, '*');
+                  addEventListener('message', tell);
                   tell();
                   </script>"
                     .to_vec(),
@@ -572,13 +580,15 @@ fn test_frames() {
         let writer = Page::open(&servo_test, &url, from);
         let same_kind = Page::open(&servo_test, &url, from);
         let other_kind = Page::open(&servo_test, &url, to);
-        for page in [&writer, &same_kind, &other_kind] {
+        let read = "return ask('', null)";
+        // The writer's frame asks first, so that its kind's cache holds the number 1.
+        assert_eq!(writer.await_string(&add), "added");
+        assert_eq!(writer.await_string(read), "1", "private: {from}");
+        for page in [&same_kind, &other_kind] {
             assert_eq!(page.await_string(&add), "added");
         }
-        assert_eq!(writer.await_string("return ask('', 'secret')"), "secret");
-        let read = "return ask('', null)";
-        assert_eq!(other_kind.await_string(read), "none", "private: {from}");
-        assert_eq!(same_kind.await_string(read), "secret", "private: {from}");
+        assert_eq!(other_kind.await_string(read), "2", "private: {from}");
+        assert_eq!(same_kind.await_string(read), "1", "private: {from}");
 
         // Two more pages in the frame, then back to the first, which was given up. They are on
         // the page's own host, so that the first page's process ends and going back needs a
@@ -587,27 +597,27 @@ fn test_frames() {
         elsewhere.set_host(Some("localhost")).unwrap();
         for query in ["?second", "?third"] {
             writer.run(&format!("frame.src = '{elsewhere}{query}'"));
-            // Another origin than the first page's: it holds nothing.
-            assert_eq!(
+            // Another origin than the first page's, whose number is not kept for it.
+            assert_ne!(
                 writer.await_string(&format!("return ask('{query}', null)")),
-                "none"
+                "1"
             );
         }
         // The frame that history brings back speaks on its own, so that the test does not send
         // to it through `frame.contentWindow`, where it got no answer after changing processes.
         writer.run(
             "window.back = new Promise(resolve => addEventListener('message', event => {
-                 const [from, stored] = event.data.split('|');
-                 if (from === '') resolve(stored);
+                 const [from, number] = event.data.split('|');
+                 if (from === '') resolve(number);
              }));
              history.go(-2)",
         );
         assert_eq!(
             writer.await_string("return await back"),
-            "secret",
+            "1",
             "private: {from}"
         );
-        assert_eq!(other_kind.await_string(read), "none", "private: {from}");
+        assert_eq!(other_kind.await_string(read), "2", "private: {from}");
     }
 }
 

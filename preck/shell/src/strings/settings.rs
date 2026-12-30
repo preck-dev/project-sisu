@@ -86,15 +86,15 @@ pub const Q_PUT_BACK: &str =
 pub const G_SETS: &str = "What this mode sets";
 pub const GROUP_EMBEDDED: &str = "Embedded sites";
 pub const THIRD_NAME: &str = "Cookies and data of embedded sites";
-pub const THIRD_SAYS: &str = "Whether a site shown inside another site, like an ad or a video, can use cookies there. Private windows always refuse it.";
+pub const THIRD_SAYS: &str = "Whether a site shown inside another site, like an ad or a video, can use cookies and keep data there. Private windows always refuse it.";
 pub const THIRD_REFUSED: &str = "Refused";
 pub const THIRD_ALLOWED: &str = "Allowed";
 pub const EXCEPTED_NAME: &str = "Sites where embedded sites are allowed";
-pub const EXCEPTED_SAYS: &str = "On these sites, embedded sites can use cookies, because you allowed it in the panel of the site button.";
+pub const EXCEPTED_SAYS: &str = "On these sites, embedded sites can use cookies and keep data, because you allowed it in the panel of the site button.";
 pub const EXCEPTED_EMPTY: &str = "No site has an exception.";
 pub const Q_EXCEPTED_ALL_HEADING: &str =
     "Remove all {n} sites from \"Sites where embedded sites are allowed\"?";
-pub const Q_EXCEPTED_ALL_BODY: &str = "Embedded sites will be refused cookies again on these sites. Pages that are open follow this after they are reloaded.";
+pub const Q_EXCEPTED_ALL_BODY: &str = "Embedded sites will be refused cookies and data again on these sites. Pages that are open follow this after they are reloaded.";
 pub const CLOSE_SAYS: &str =
     "Deleting them signs you out of every site except those you choose to keep.";
 pub const Q_CLOSE_HEADING: &str = "Delete cookies and site data at every close?";
@@ -274,7 +274,7 @@ pub const MODE_PF: &str = "Privacy first";
 pub const PF_1: &str = "Every time you close the browser, cookies and site data are deleted, so you are signed out of every site.";
 pub const PF_3: &str = "A page without encryption opens only after you agree.";
 pub const PF_WARNING: &str = "Some sites will not work properly, and some logins will not be kept.";
-pub const CMP_EMBEDDED: &str = "Cookies of a site shown inside another site";
+pub const CMP_EMBEDDED: &str = "Cookies and data of a site shown inside another site";
 pub const CMP_EMBEDDED_UF: &str = "Kept apart for each site it is shown in";
 pub const CMP_EMBEDDED_PF: &str = "Not stored and not sent";
 pub const CMP_CLOSE: &str = "Cookies and site data when you close the browser";

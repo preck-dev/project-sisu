@@ -84,7 +84,7 @@
 <text x="338" y="521" font-size="13" fill="#595959" xml:space="preserve">without encryption opens only after you agree.</text>
 <text x="338" y="539" font-size="13" fill="#595959" xml:space="preserve">Some sites will not work properly, and some logins will not be kept.</text>
 <text x="310" y="573" font-size="14" font-weight="700" fill="#1c1c1c" xml:space="preserve">What this mode sets</text>
-<text x="322" y="605" font-size="14" fill="#1c1c1c" xml:space="preserve">Cookies of a site shown inside another site</text>
+<text x="322" y="605" font-size="14" fill="#1c1c1c" xml:space="preserve">Cookies and data of a site shown inside another site</text>
 <rect x="704" y="586" width="186" height="28" rx="4" fill="#ffffff" stroke="#7a7a7a" stroke-width="1"/>
 <text x="715" y="605" font-size="13" fill="#1c1c1c" xml:space="preserve">Not stored and not sent</text>
 <path d="M 870 598 L 875 603 L 880 598" fill="none" stroke="#1c1c1c" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
