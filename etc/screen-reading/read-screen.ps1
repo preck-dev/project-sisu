@@ -85,6 +85,11 @@ public static class Screen {
         public long Presented, Mouse; public uint Accumulated; public int Coalesced, Protected, X, Y, Visible;
         public uint Metadata, Shape;
     }
+    // DXGI_OUTDUPL_DESC: the screen's mode, with its rate as a fraction.
+    [StructLayout(LayoutKind.Sequential)] struct OutDuplDesc {
+        public uint Width, Height, Numerator, Denominator, Format, Ordering, Scaling, Rotation;
+        public int InSystemMemory;
+    }
     [StructLayout(LayoutKind.Sequential)] struct TextureDesc {
         public uint Width, Height, Mips, Array, Format, Count, Quality, Usage, Bind, Cpu, Misc;
     }
@@ -95,6 +100,7 @@ public static class Screen {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Nth(IntPtr self, uint n, out IntPtr o);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Describe(IntPtr self, out OutputDesc d);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Duplicate(IntPtr self, IntPtr device, out IntPtr o);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void DescribeCopies(IntPtr self, out OutDuplDesc d);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Acquire(IntPtr self, uint ms, out FrameInfo info, out IntPtr resource);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Release0(IntPtr self);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int MakeTexture(IntPtr self, ref TextureDesc d, IntPtr data, out IntPtr o);
@@ -116,8 +122,10 @@ public static class Screen {
     /// none); without, it is the brightness of the pixel in the middle. With more than one of
     /// `rows`, the rows from `row` down are read and a sample counts the changes: it goes up by one
     /// with each picture in which anything there differs from the picture before. Each entry:
-    /// "ms:sample".
-    public static string Read(int left, int row, int width, int rows, bool blue, double seconds, out int missed) {
+    /// "ms:sample", the time from the start of the reading. `hz` is the screen's rate and `read`
+    /// the milliseconds for which it was read.
+    public static string Read(int left, int row, int width, int rows, bool blue, double seconds, out int missed,
+        out double hz, out double read) {
         missed = 0;
         Guid factoryId = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
         IntPtr factory; Check(CreateDXGIFactory1(ref factoryId, out factory), "CreateDXGIFactory1");
@@ -136,6 +144,9 @@ public static class Screen {
         Guid outputId = new Guid("00cddea8-939b-4b83-a340-a685226666cc");
         IntPtr output1; Check(Method<Query>(output, 0)(output, ref outputId, out output1), "IDXGIOutput1");
         IntPtr copies; Check(Method<Duplicate>(output1, 22)(output1, device, out copies), "DuplicateOutput");
+        OutDuplDesc mode; Method<DescribeCopies>(copies, 7)(copies, out mode);
+        if (mode.Denominator == 0 || mode.Numerator == 0) throw new Exception("the screen says no rate");
+        hz = (double)mode.Numerator / mode.Denominator;
         var shape = new TextureDesc { Width = (uint)width, Height = (uint)rows, Mips = 1, Array = 1, Format = 87, Count = 1, Usage = 3, Cpu = 0x20000 };
         IntPtr staging; Check(Method<MakeTexture>(device, 5)(device, ref shape, IntPtr.Zero, out staging), "CreateTexture2D");
         var box = new Box {
@@ -151,9 +162,11 @@ public static class Screen {
         var before = new byte[bytes.Length];
         int changes = 0;
         var samples = new List<string>();
-        var clock = Stopwatch.StartNew();
-        long first = 0;
-        while (clock.Elapsed.TotalSeconds < seconds) {
+        // The reading starts half a second from now: the first pictures that the reader gets come late
+        // by its own doing. The last one of them stands for what was on the screen at the start.
+        long start = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 2;
+        long end = start + (long)(seconds * Stopwatch.Frequency);
+        while (Stopwatch.GetTimestamp() < end) {
             FrameInfo info; IntPtr resource;
             int result = acquire(copies, 100, out info, out resource);
             if (result == unchecked((int)0x887A0027)) continue; // nothing new within the wait
@@ -184,10 +197,12 @@ public static class Screen {
                 int middle = width / 2 * 4;
                 value = bytes[middle] + bytes[middle + 1] + bytes[middle + 2];
             }
-            if (first == 0) first = info.Presented; else missed += (int)info.Accumulated - 1;
-            samples.Add(((info.Presented - first) * 1000.0 / Stopwatch.Frequency).ToString("F1",
-                System.Globalization.CultureInfo.InvariantCulture) + ":" + value);
+            double at = (info.Presented - start) * 1000.0 / Stopwatch.Frequency;
+            if (at < 0) { samples.Clear(); at = 0; }
+            else if (samples.Count > 0) missed += (int)info.Accumulated - 1;
+            samples.Add(at.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + ":" + value);
         }
+        read = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
         return string.Join(" ", samples.ToArray());
     }
 }
@@ -227,6 +242,8 @@ try {
         Start-Sleep 2
     }
     $missed = 0
+    $hz = 0.0
+    $read = 0.0
     if ($Scroll) {
         [void][Screen]::SetCursorPos($r.L + 500, $r.T + 400)
         Start-Sleep 1
@@ -237,19 +254,23 @@ try {
     # scrolls or changes one box, any change counts.
     $name = Split-Path $Page -Leaf
     if ($Scroll -or $name -like 'onebox*') {
-        $seen = [Screen]::Read($r.L + 10, $y, 760, 40, $false, $Seconds, [ref]$missed)
+        $seen = [Screen]::Read($r.L + 10, $y, 760, 40, $false, $Seconds, [ref]$missed, [ref]$hz, [ref]$read)
     } elseif ($name -like 'fading*') {
-        $seen = [Screen]::Read($r.L + 20, $y, 9, 1, $false, $Seconds, [ref]$missed)
+        $seen = [Screen]::Read($r.L + 20, $y, 9, 1, $false, $Seconds, [ref]$missed, [ref]$hz, [ref]$read)
     } else {
-        $seen = [Screen]::Read($r.L, $y, 760, 1, $true, $Seconds, [ref]$missed)
+        $seen = [Screen]::Read($r.L, $y, 760, 1, $true, $Seconds, [ref]$missed, [ref]$hz, [ref]$read)
     }
-    "$Label y=$y missed=$missed SEEN $seen"
+    # A dot in the figures, whatever the system's language is.
+    [string]::Format([Globalization.CultureInfo]::InvariantCulture,
+        '{0} y={1} missed={2} hz={3:0.###} read={4:F1} SEEN {5}', $Label, $y, $missed, $hz, $read, $seen)
 } finally {
     [void]$p.CloseMainWindow()
     if (-not $p.WaitForExit(15000)) { "$Label : DID NOT CLOSE"; $p.Kill() }
 }
-$errorText = $errors.Result
+# A child of the program that is left can hold the pipes open: do not wait for it for ever.
+$errorText = if ($errors.Wait(5000)) { $errors.Result } else { '' }
 if (-not $Assistive -and $errorText.Contains('an assistive tool asked')) {
     "$Label WARNING: an assistive tool read the window; these figures were taken with its accessibility tree"
 }
-$output.Result -split "`r?`n" | Where-Object { $_ -match 'pictures of the page' } | ForEach-Object { "$Label $_" }
+$outputText = if ($output.Wait(5000)) { $output.Result } else { "$Label : the program's output was not closed" }
+$outputText -split "`r?`n" | Where-Object { $_ -match 'pictures of the page' } | ForEach-Object { "$Label $_" }
