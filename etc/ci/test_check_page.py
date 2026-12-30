@@ -20,6 +20,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CHECK = ROOT / "docs/design/boa-swap/pictures/check-page.sh"
 WORKFLOW = ROOT / ".github/workflows/build-linux.yml"
+COMPARE = ROOT / "etc/ci/compare_build_check.sh"
 STEP = "      - name: Build servoshell on Boa (./mach build --features boa), and the build-check page on it\n"
 
 # It writes the same PNG for every page, but another one for the runs whose outputs are named in FAKE_DIFFERS, and
@@ -136,6 +137,36 @@ class Step(unittest.TestCase):
             [name for name in kept if not name.endswith(".server.log")],
             ["stubs-expected.png", "stubs-expected.png.log", "stubs-plain.png", "stubs-plain.png.log"],
         )
+
+
+class BothBuilds(unittest.TestCase):
+    """compare_build_check.sh, on the pictures of both builds in one folder (issue #2428)."""
+
+    NAMES = ("spidermonkey", "spidermonkey-slots", "boa", "boa-banned", "boa-slots", "boa-slots-banned")
+
+    def compare(self, differs=None, missing=None):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        pictures = pathlib.Path(folder.name)
+        for name in self.NAMES:
+            if name != missing:
+                (pictures / (name + ".png")).write_bytes(b"other" if name == differs else b"picture")
+        return subprocess.run(
+            ["bash", str(COMPARE), str(pictures)],
+            cwd=ROOT,
+            env={**os.environ, "CHECK_PAGE_KEEP": str(pictures / "keep")},
+            capture_output=True,
+            text=True,
+        ).returncode
+
+    def test_the_same_pictures_pass(self):
+        self.assertEqual(self.compare(), 0)
+
+    def test_each_picture_that_differs_or_is_missing_fails(self):
+        for name in self.NAMES:
+            with self.subTest(name=name):
+                self.assertNotEqual(self.compare(differs=name), 0)
+                self.assertNotEqual(self.compare(missing=name), 0)
 
 
 if __name__ == "__main__":

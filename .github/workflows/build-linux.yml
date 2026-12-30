@@ -88,6 +88,8 @@ jobs:
   build:
     name: Linux part (build, smoke tests, window)
     needs: [changes]
+    outputs:
+      compared: ${{ steps.compare.outputs.compared }}
     if: ${{ needs.changes.outputs.build != 'false' && contains(needs.changes.outputs.parts, '"group":"build"') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -1629,31 +1631,50 @@ jobs:
           if-no-files-found: error
 
       # Each of the two parts that renders the build-check page uploads its pictures first and then looks for
-      # the other's, so the one that is later compares (docs/checks.md, "The required checks"). A draft's
-      # short run makes no Boa build.
+      # the other's, and only the other's: its own are on the disk. So the one that is later compares. GitHub may
+      # not hand out an upload of a moment ago, so a fetch that fails is tried again, and then the other's are
+      # "not there yet". The job `build-check-compared` compares if neither part did (issue #2428,
+      # docs/checks.md, "The required checks"). A draft's short run makes no Boa build.
       - name: Fetch the other build's build-check pictures
+        id: other
         if: ${{ !cancelled() && ((github.job == 'build' && steps.build.conclusion == 'success') || github.job == 'boa') && needs.changes.outputs.short != 'true' }}
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: build-check-*
-          merge-multiple: true
+          name: build-check-${{ github.job == 'boa' && 'spidermonkey' || 'boa' }}
           path: ${{ runner.temp }}/build-check-both
 
-      - name: The two builds render the build-check page alike (check-page.sh)
+      - name: Wait before the other build's pictures are fetched again
+        if: ${{ !cancelled() && steps.other.outcome == 'failure' }}
+        run: sleep 30
+
+      - name: Fetch the other build's build-check pictures again
+        id: other-again
+        if: ${{ !cancelled() && steps.other.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-check-${{ github.job == 'boa' && 'spidermonkey' || 'boa' }}
+          path: ${{ runner.temp }}/build-check-both
+
+      - name: The two builds render the build-check page alike (etc/ci/compare_build_check.sh)
+        id: compare
         if: ${{ !cancelled() && ((github.job == 'build' && steps.build.conclusion == 'success') || github.job == 'boa') && needs.changes.outputs.short != 'true' }}
         timeout-minutes: 10
+        env:
+          FETCHED: ${{ steps.other.outcome == 'success' || steps.other-again.outcome == 'success' }}
         run: |
           set -euo pipefail
-          check=docs/design/boa-swap/pictures/check-page.sh
+          own="$RUNNER_TEMP/build-check"
           pictures="$RUNNER_TEMP/build-check-both"
-          if [ ! -f "$pictures/spidermonkey.png" ] || [ ! -f "$pictures/boa.png" ]; then
-            echo "The other build has handed on no pictures yet. Its part compares them."
+          # A part whose own pictures are missing is red already.
+          if [ "$FETCHED" != true ] || [ ! -f "$own/${{ github.job == 'boa' && 'boa' || 'spidermonkey' }}.png" ]; then
+            echo "The other build's pictures are not there yet. Its part compares them, or the job after both."
             exit 0
           fi
-          bash "$check" same "$pictures/spidermonkey.png" "$pictures/boa.png"
-          bash "$check" same "$pictures/spidermonkey.png" "$pictures/boa-banned.png"
-          bash "$check" same "$pictures/spidermonkey-slots.png" "$pictures/boa-slots.png"
-          bash "$check" same "$pictures/spidermonkey-slots.png" "$pictures/boa-slots-banned.png"
+          cp "$own"/*.png "$pictures/"
+          bash etc/ci/compare_build_check.sh "$pictures"
+          echo "compared=true" >> "$GITHUB_OUTPUT"
 
       - name: Report the build cache
         if: ${{ always() }}
@@ -1729,12 +1750,46 @@ jobs:
   boa:
     name: Linux part (servoshell on Boa)
     needs: [changes]
+    outputs:
+      compared: ${{ steps.compare.outputs.compared }}
     if: ${{ needs.changes.outputs.build != 'false' && contains(needs.changes.outputs.parts, '"group":"boa"') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions: *part-permissions
     env: *part-env
     steps: *part-steps
+
+  # Runs only when both parts that render the build-check page passed and neither compared the two builds'
+  # pictures, so that no full run is green with nobody having compared (issue #2428). Both uploads have long
+  # ended by then: a picture that it cannot fetch turns it red.
+  build-check-compared:
+    name: Linux build-check pictures compared
+    needs: [changes, build, boa]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.boa.result == 'success' && needs.changes.outputs.short != 'true' && needs.build.outputs.compared != 'true' && needs.boa.outputs.compared != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the SpiderMonkey build's pictures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-check-spidermonkey
+          path: ${{ runner.temp }}/build-check-both
+
+      - name: Fetch the Boa build's pictures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-check-boa
+          path: ${{ runner.temp }}/build-check-both
+
+      - name: The two builds render the build-check page alike (etc/ci/compare_build_check.sh)
+        run: bash etc/ci/compare_build_check.sh "$RUNNER_TEMP/build-check-both"
 
   # Keeps only the newest store of each part (issue #592, docs/checks.md, "The build cache"). It runs only for a
   # push to dev and deletes nothing of a part that has no newer store. It is a job of its own so that no other
