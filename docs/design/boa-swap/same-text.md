@@ -54,7 +54,8 @@ A script can find out by time whether the engine has read a text before. So sinc
 - **An opaque or unknown origin shares with nobody:** sandboxed frames, `data:` pages, and a frame whose container hides its origin (`referrerpolicy="no-referrer"`).
 - **Workers and worklets share with nobody.** Private windows and other processes have threads of their own, and nothing of this leaves its thread.
 - **The function's own document counts,** not that of the caller who calls it first.
-- **At most 32 MiB for each process,** in bytes: code, scopes, tables and texts. A text counts from when no page holds it any more. Over that, what was not used for the longest time goes, one entry at a time.
+- **At most 32 MiB for each process,** in bytes: code, scopes, tables and texts. One context keeps no more than it leaves free, so one alone gets 16 MiB and the next one always finds room. Over that, what was not used for the longest time goes, one entry at a time. A new entry takes the place of an old one only if the old one was not used since the new one was wanted the time before.
+- **The first reading keeps nothing.** It leaves a note of 128 bytes, by which the second one finds the code in the page that has it. If that page has left, the second reading compiles again and keeps, and the third takes it.
 - **"Clear browsing data" with the cache drops all of it,** by one message without content to each process that runs scripts. From then on none of it is used. A worker that is idle gives the memory back when it next runs.
 
 What stays visible: a page can see by time that its own entries were dropped, and so roughly how much others have loaded, but not what.
