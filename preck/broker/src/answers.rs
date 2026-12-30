@@ -403,7 +403,6 @@ struct Outbox {
     what: &'static str,
     log: bool,
     unsent_bytes_bound: usize,
-    /// 0 for a port.
     large_bytes_bound: usize,
     /// Where the shared memory of what is queued is counted first, and the budget above it.
     allowance: Arc<Allowance>,
@@ -571,8 +570,8 @@ impl Outbox {
         // An answer that fits under the queue's bound waits there, and one that does not, under
         // the bound of the large answers. An answer that comes to an empty queue is taken whatever
         // its size: a process that has read all it was sent must be able to receive one answer,
-        // large as it is (the first process made it, and holds it already). A port has the queue's
-        // bound only, and port messages are counted apart, under their own bound.
+        // large as it is (the first process made it, and holds it already). Port messages are
+        // counted apart, under their own bound.
         //
         // Room is taken only under the lock of the queue, so none is taken between the look and
         // the count. The writer only gives room back.
@@ -1114,7 +1113,8 @@ impl AnswerScope for ChannelScope {
 /// over, or a script thread stuck in a loop) would stop it after a few hundred frames of
 /// `TickAllAnimations`, and with it every page.
 ///
-/// The message is put into a queue of the port's own, bounded in bytes as the answers' queue is,
+/// The message is put into a queue of the port's own, bounded in bytes as the answers' queue is
+/// (so a large message waits its turn under [`MOST_LARGE_UNSENT_BYTES`]),
 /// and a thread of the first process that serves that port only writes it, in the order in which
 /// it was queued. **The queue and the writer are not the answers'**: a script port that is full
 /// (a page whose script runs for seconds while an animation ticks) stops its own writer, and the
@@ -1158,7 +1158,7 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
                 port,
                 answers.log,
                 answers.bounds.unsent_bytes,
-                0,
+                answers.bounds.large_unsent_bytes,
                 Arc::clone(&answers.outbox.allowance),
                 Some(Arc::clone(&answers.counters)),
                 Share::of_a_port(answers.bounds.in_flight, answers.bounds.in_flight_bytes),

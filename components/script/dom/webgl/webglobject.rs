@@ -14,6 +14,7 @@ use servo_canvas_traits::webgl::{WebGLCommand, WebGLContextId, WebGLMsgSender};
 
 use crate::dom::bindings::codegen::Bindings::WebGLObjectBinding::WebGLObjectMethods;
 use crate::dom::bindings::str::USVString;
+use crate::dom::send_to_drawing_thread;
 use crate::dom::webgl::webglrenderingcontext::WebGLRenderingContext;
 use crate::dom::webglrenderingcontext::{Operation, capture_webgl_backtrace};
 
@@ -69,9 +70,13 @@ impl WebGLObject {
 
     #[inline]
     pub(crate) fn send_with_fallibility(&self, command: WebGLCommand, fallibility: Operation) {
-        let result = self.webgl_sender.send(command, capture_webgl_backtrace());
-        if matches!(fallibility, Operation::Infallible) {
-            result.expect("Operation failed");
+        let result =
+            send_to_drawing_thread(|| self.webgl_sender.send(command, capture_webgl_backtrace()));
+        if result.is_err() &&
+            matches!(fallibility, Operation::Infallible) &&
+            let Some(context) = self.context()
+        {
+            context.lose();
         }
     }
 

@@ -12,7 +12,7 @@ mod font_context {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
     use std::thread;
 
     use app_units::Au;
@@ -34,10 +34,11 @@ mod font_context {
     };
     use icu_locale_core::subtags::Language;
     use net_traits::ResourceThreads;
-    use paint_api::CrossProcessPaintApi;
+    use paint_api::{CrossProcessPaintApi, unused_font_instance_key, unused_font_key};
     use parking_lot::Mutex;
     use servo_arc::Arc as ServoArc;
     use servo_base::generic_channel::{self, GenericReceiver};
+    use servo_base::id::PainterId;
     #[cfg(any(
         target_os = "linux",
         target_os = "android",
@@ -54,7 +55,10 @@ mod font_context {
         FontSynthesisStyle, FontWeight, FontWidth, SingleFontFamily,
     };
     use stylo_atoms::Atom;
-    use webrender_api::{FontInstanceKey, FontKey, IdNamespace};
+    use webrender_api::{
+        FontInstanceFlags, FontInstanceKey, FontInstanceOptions, FontInstancePlatformOptions,
+        FontKey, IdNamespace,
+    };
 
     struct TestContext {
         context: FontContext,
@@ -250,6 +254,8 @@ mod font_context {
             allow(dead_code)
         )]
         font_data_count: AtomicI32,
+        /// Whether the service answers nothing.
+        silent: AtomicBool,
     }
 
     /// The directory a test font's path names, if the font has been "moved": the path of a
@@ -289,7 +295,14 @@ mod font_context {
 
         fn run(&self, receiver: GenericReceiver<SystemFontServiceMessage>) {
             loop {
-                match receiver.recv().unwrap() {
+                let message = receiver.recv().unwrap();
+                // A silent service drops what it is asked, and the sender of the answer with it.
+                if self.silent.load(Ordering::Relaxed) &&
+                    !matches!(message, SystemFontServiceMessage::Exit(..))
+                {
+                    continue;
+                }
+                match message {
                     SystemFontServiceMessage::GetFontTemplates(
                         descriptor_to_match,
                         font_family,
@@ -382,7 +395,15 @@ mod font_context {
                 face_names: Default::default(),
                 find_font_count: AtomicI32::new(0),
                 font_data_count: AtomicI32::new(0),
+                silent: AtomicBool::new(false),
             }
+        }
+    }
+
+    fn family_name(name: &str) -> FamilyName {
+        FamilyName {
+            name: Atom::from(name),
+            syntax: FontFamilyNameSyntax::Quoted,
         }
     }
 
@@ -407,6 +428,62 @@ mod font_context {
             is_system_font: false,
             is_initial: false,
         }
+    }
+
+    /// Issue #2327: a font service that does not answer gives an empty result, which is not
+    /// kept, and nothing panics.
+    #[test]
+    fn a_font_service_that_does_not_answer_gives_an_empty_result() {
+        let test = TestContext::new();
+        let group = |name: &str| {
+            let mut style = style();
+            style.set_font_family(font_family(vec![name]));
+            style.compute_font_hash();
+            test.context.font_group(ServoArc::new(style))
+        };
+        let font = group("CSSTest ASCII")
+            .first(&test.context)
+            .expect("the service answers");
+        let painter_id = PainterId::from(IdNamespace(3));
+        let unused = unused_font_instance_key(painter_id);
+        let proxy = &test.system_font_service_proxy;
+
+        test.system_font_service
+            .silent
+            .store(true, Ordering::Relaxed);
+        assert!(group("CSSTest Basic").first(&test.context).is_none());
+        let basic = SingleFontFamily::FamilyName(family_name("CSSTest Basic"));
+        assert!(proxy.find_matching_font_templates(None, &basic).is_empty());
+        assert_eq!(
+            font.key(painter_id, &test.context, FontInstanceFlags::empty()),
+            unused
+        );
+        assert_eq!(
+            proxy.generate_font_key(painter_id),
+            unused_font_key(painter_id)
+        );
+        assert_eq!(proxy.generate_font_instance_key(painter_id), unused);
+        assert_eq!(
+            proxy.get_system_font_instance(
+                (*font.identifier()).clone(),
+                Au::from_px(16),
+                FontInstanceOptions::default(),
+                FontInstancePlatformOptions::default(),
+                Vec::new(),
+                painter_id,
+            ),
+            unused
+        );
+
+        // Neither the templates that did not come nor the key that did not were kept.
+        test.system_font_service
+            .silent
+            .store(false, Ordering::Relaxed);
+        assert!(!proxy.find_matching_font_templates(None, &basic).is_empty());
+        assert_eq!(
+            font.key(painter_id, &test.context, FontInstanceFlags::empty()),
+            FontInstanceKey(IdNamespace(0), 0)
+        );
     }
 
     #[test]

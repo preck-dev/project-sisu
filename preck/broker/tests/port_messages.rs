@@ -482,6 +482,45 @@ mod queue {
         }
     }
 
+    /// Issue #2327: a message of more than 32 MiB for a script port waits its turn behind what
+    /// is in the queue: a form's body and a `postMessage` of 40 MiB arrive whole.
+    #[test]
+    fn check_1617_large_messages_for_a_busy_script_port_arrive_whole() {
+        let budget = DescriptorBudget::unlimited();
+        let (_record, sender, unread) = script_port(&budget);
+        stop_the_writer(&sender);
+        let mut form = navigation_with_a_form();
+        let ScriptThreadMessage::NavigateIframe(_, _, load, ..) = &mut form else {
+            panic!("a navigation");
+        };
+        load.form_post.as_mut().expect("a form").body =
+            GenericSharedMemory::from_byte(b'f', 40 * MIB);
+        sender.send(form).expect("queued");
+        let mut posted = posted_message(0);
+        let ScriptThreadMessage::PostMessage { data, .. } = &mut posted else {
+            panic!("a posted message");
+        };
+        data.serialized = vec![b'p'; 40 * MIB];
+        sender.send(posted).expect("queued");
+        assert_eq!((sender.unsent(), sender.dropped()), (3, 0));
+
+        assert!(matches!(
+            unread.recv(),
+            Ok(ScriptThreadMessage::PreferencesUpdated(_))
+        ));
+        let Ok(ScriptThreadMessage::NavigateIframe(_, _, load, ..)) = unread.recv() else {
+            panic!("the form's navigation");
+        };
+        let body = load.form_post.expect("a form").body;
+        assert_eq!(body.len(), 40 * MIB);
+        assert!(body.iter().all(|&byte| byte == b'f'));
+        let Ok(ScriptThreadMessage::PostMessage { data, .. }) = unread.recv() else {
+            panic!("the posted message");
+        };
+        assert_eq!(data.serialized.len(), 40 * MIB);
+        assert!(data.serialized.iter().all(|&byte| byte == b'p'));
+    }
+
     /// Check 59: posted messages leave room in the allowance for the bodies of forms.
     #[test]
     fn check_59_posted_messages_leave_room_for_a_form() {

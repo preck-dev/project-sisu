@@ -16,7 +16,8 @@ fit, and was dropped.
 **Now** an answer that does not fit under `MOST_UNSENT_BYTES` (32 MiB) waits under a second bound,
 `MOST_LARGE_UNSENT_BYTES` (256 MiB). One answer that comes to an empty queue is taken whatever its
 size, as before. A `data:` address of 100 MiB gets through, and so do two of 33 MiB at once. The
-queue of each port keeps the first bound only, and the messages of message ports
+queue of each port has the same two bounds (#2327: a form's body or a `postMessage` of more than
+32 MiB that came while something else waited stopped the port), and the messages of message ports
 ([#728](728-messages-for-a-port.md)) are counted apart, under their own.
 
 **What a process that does not read can make the first process keep** in the queue of its answers:
@@ -36,5 +37,5 @@ queue full is not queued.
 **Tests:** `preck/broker/tests/large_fetch_answers.rs` (`data:` addresses of 32 MiB and 100 MiB,
 two of 33 MiB at once, a large one behind small ones, the fetches that end in an error, a process
 that does not read), `tests/large_answers.rs` (Windows: a write that is given up),
-`tests/send_queue.rs` (a port) and `components/servo/tests/multiprocess/large_data_address.rs` (a
+`tests/send_queue.rs` and `tests/port_messages.rs` (a port) and `components/servo/tests/multiprocess/large_data_address.rs` (a
 page fetches a `data:` address of 33 MiB; not on Windows, three of 100 MiB, each of which ends).
