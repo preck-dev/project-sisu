@@ -164,7 +164,7 @@ use self::tabs::follow_pointer;
 use self::view::{command_button, field_ring};
 use crate::title_bar::WindowButton;
 use crate::window_kind::WindowKind;
-use crate::{frame, screen, title_bar_view};
+use crate::{frame, pointer_place, screen, title_bar_view};
 
 /// How long the self-check may take before it counts as failed.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(120);
@@ -1587,6 +1587,10 @@ impl App {
                     let attached = bridge::install(id, window);
                     if own_title_bar && let Err(error) = frame::install(id, window) {
                         eprintln!("preck-shell: the title bar: {error}");
+                    }
+                    // After the title bar, so that it sees each message first.
+                    if let Err(error) = pointer_place::attach(window) {
+                        eprintln!("preck-shell: the pointer's place: {error}");
                     }
                     attached
                 })

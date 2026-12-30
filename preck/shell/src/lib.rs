@@ -157,6 +157,8 @@ pub mod panics;
 pub mod permission;
 pub mod picture_slots;
 #[cfg(feature = "window")]
+pub mod pointer_place;
+#[cfg(feature = "window")]
 pub mod private_mark;
 pub mod private_parts;
 pub mod report_page;
