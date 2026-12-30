@@ -27,7 +27,16 @@
   <text>fallback</text>
 </switch><text>after</text></svg></div>
 <div id="left-out"><svg width="200" height="50"><text>a</text><foreignObject
-  width="100" height="50" opacity="0.5"><input id="unshown"></foreignObject><text>b</text></svg></div>
+  width="100" height="50" mask="url(#none-such)"><input id="unshown"></foreignObject><text>b</text></svg></div>
+<svg id="effects" width="200" height="50" style="position: absolute; left: 0; top: 300px">
+  <clipPath id="clip"><circle cx="25" cy="25" r="25"/></clipPath>
+  <g clip-path="url(#clip)">
+    <foreignObject width="50" height="50"><div id="clipped" style="height: 50px"></div></foreignObject>
+  </g>
+  <g opacity="0">
+    <foreignObject x="100" width="50" height="50"><div id="unseen" style="height: 50px"></div></foreignObject>
+  </g>
+</svg>
 <script>
 function rect(element) {
   const { left, top, width, height } = element.getBoundingClientRect();
@@ -69,9 +78,17 @@ promise_test(async () => {
   assert_equals(document.activeElement, document.body);
 }, "Only what is laid out can be focused");
 
+promise_test(async () => {
+  assert_equals(document.elementFromPoint(25, 325).id, "clipped");
+  // In the box, outside the circle.
+  assert_equals(document.elementFromPoint(3, 303).id, "effects");
+  assert_equals(document.elementFromPoint(125, 325).id, "unseen");
+  assert_array_equals(rect(document.getElementById("clipped")), [0, 300, 50, 50]);
+}, "A clip path is heeded by hit tests, and what cannot be seen is still hit");
+
 promise_test(async t => {
   const group = document.getElementById("group");
-  group.setAttribute("opacity", "0.5");
+  group.setAttribute("mask", "url(#none-such)");
   // A new picture waits for the one before it, which can take some frames.
   await t.step_wait(() => rect(document.getElementById("descendant"))[2] === 0);
   assert_array_equals(rect(document.getElementById("descendant")), [0, 0, 0, 0]);

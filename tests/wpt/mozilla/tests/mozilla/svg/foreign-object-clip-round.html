@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html>
+<meta charset="utf-8">
+<link rel="match" href="foreign-object-clip-round-ref.html">
+<meta name="fuzzy" content="maxDifference=0-128; totalPixels=0-200">
+<title>A circle, an ellipse and a rectangle with round corners clip the HTML</title>
+<style>
+body { margin: 0 }
+svg { display: block }
+</style>
+<svg width="200" height="40">
+  <clipPath id="circle"><circle cx="20" cy="20" r="20"/></clipPath>
+  <clipPath id="ellipse" clipPathUnits="objectBoundingBox"><ellipse cx="0.5" cy="0.5" rx="0.5" ry="0.5"/></clipPath>
+  <clipPath id="round"><rect x="120" width="40" height="40" rx="10"/></clipPath>
+  <g clip-path="url(#circle)"><foreignObject x="0" y="0" width="40" height="40"><div style="height: 40px; background: green"></div><div></div></foreignObject></g>
+  <g><foreignObject x="60" y="0" width="40" height="20" clip-path="url(#ellipse)"><div style="height: 20px; background: green"></div><div></div></foreignObject></g>
+  <g clip-path="url(#round)"><foreignObject x="120" y="0" width="40" height="40"><div style="height: 40px; background: green"></div><div></div></foreignObject></g>
+</svg>
+</html>

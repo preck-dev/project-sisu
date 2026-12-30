@@ -1189,6 +1189,35 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             .is_some_and(|left_out| left_out.leaves_out_stacking_context(stacking_context))
     }
 
+    fn enter_opacity_group(&mut self, state: &TraversalState, opacity: f32) -> usize {
+        if self.scene_work.is_full() {
+            return 0;
+        }
+        let pushed_flat_context =
+            self.push_flat_webrender_stacking_context_if_necessary(state.spatial_id);
+        let spatial_id = self.spatial_id(state.spatial_id);
+        self.scene_work.push_stacking_context(None, true);
+        self.wr().push_stacking_context(
+            spatial_id,
+            PrimitiveFlags::default(),
+            None, // clip_chain_id
+            TransformStyle::Flat,
+            MixBlendMode::Normal,
+            &[wr::FilterOp::Opacity(opacity.into(), opacity)],
+            &[], // filter_datas
+            wr::RasterSpace::Screen,
+            StackingContextFlags::empty(),
+            None, // snapshot
+        );
+        1 + usize::from(pushed_flat_context)
+    }
+
+    fn leave_opacity_group(&mut self, pushed: usize) {
+        for _ in 0..pushed {
+            self.pop_stacking_context();
+        }
+    }
+
     fn visit_stacking_context(
         &mut self,
         stacking_context: &StackingContext,

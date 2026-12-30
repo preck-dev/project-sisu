@@ -237,6 +237,8 @@ pub struct SVGElementData<'dom> {
 pub struct SVGHtml {
     /// In the order in which they are painted.
     pub boxes: Vec<SVGHtmlBox>,
+    /// What cuts the picture of the SVG into its parts, in the order in which it is painted.
+    pub cuts: Vec<SVGHtmlCut>,
     /// The `viewBox` of the `<svg>` and its `preserveAspectRatio`.
     pub view_box: Option<SVGViewBox>,
     /// The `transform` attribute of the `<svg>` itself, as in [`SVGHtmlBox::transform`]. The
@@ -255,10 +257,47 @@ pub struct SVGHtmlBox {
     pub y: SVGLength,
     pub width: SVGLength,
     pub height: SVGLength,
-    /// The picture of what is painted above this box and below the next one, if there is anything.
+    /// The `clip-path`s of the element and its ancestors, which all apply.
+    pub clips: Vec<SVGHtmlClip>,
+}
+
+/// The shape of a `<clipPath>`: a rectangle whose corners can be rounded, which a circle and an
+/// ellipse are as well.
+#[derive(Clone, Copy, Debug, MallocSizeOf, PartialEq)]
+pub struct SVGHtmlClip {
+    /// What takes the shape to the user units of the `<svg>`, as in [`SVGHtmlBox::transform`].
+    pub transform: [f32; 6],
+    pub x: SVGLength,
+    pub y: SVGLength,
+    pub width: SVGLength,
+    pub height: SVGLength,
+    pub radius_x: SVGLength,
+    pub radius_y: SVGLength,
+    /// Whether the lengths are fractions of the box that is clipped (`objectBoundingBox`).
+    pub of_box: bool,
+}
+
+/// A place where the picture of an inline SVG is cut.
+#[derive(Clone, Debug, MallocSizeOf, PartialEq)]
+pub struct SVGHtmlCut {
+    /// The element of the box or of the group.
+    pub node: OpaqueNode,
+    pub step: SVGHtmlStep,
+    /// The picture of what is painted after this place and before the next one, if there is
+    /// anything.
     pub picture_above: Option<ServoUrl>,
     /// The one before it, which is shown until it can be.
     pub previous_picture_above: Option<ServoUrl>,
+}
+
+/// What is at a [`SVGHtmlCut`].
+#[derive(Clone, Copy, Debug, MallocSizeOf, PartialEq)]
+pub enum SVGHtmlStep {
+    /// The box at this index of [`SVGHtml::boxes`].
+    Box(usize),
+    /// A group that is painted as a whole, with this opacity, begins. The pictures do not have it.
+    GroupStart(f32),
+    GroupEnd,
 }
 
 /// A length in the user units of an SVG.
