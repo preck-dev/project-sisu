@@ -265,23 +265,26 @@ fn test_a_scroll_that_leaves_the_listed_area_brings_a_new_list() {
 fn test_no_list_is_cut_while_the_person_scrolls() {
     let (test, webview) = open(PLACES, "burst");
     let deadline = Instant::now() + Duration::from_secs(10);
-    // Some notches of a wheel: on a slow machine the report of one can be old before the
+    // Notch after notch of a wheel: one that comes before `Paint` can tell what is under the
+    // pointer scrolls nothing, and on a slow machine the report of one can be old before the
     // changes are made.
-    for notch in 1.. {
+    loop {
         webview.notify_scroll_event(
             Scroll::Delta(DeviceVector2D::new(0., 10.).into()),
             DevicePoint::new(100., 100.).into(),
         );
-        let to = f64::from(notch * 10);
-        while number(&test, &webview, "scrollY") < to {
-            assert!(Instant::now() < deadline, "The page never scrolled");
-        }
-        if number(&test, &webview, BURST) == 0.0 {
+        let scrolled = number(&test, &webview, "scrollY") > 0.0;
+        if scrolled && number(&test, &webview, BURST) == 0.0 {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "The list was cut under the person's scroll"
+            "{}",
+            if scrolled {
+                "The list was cut under the person's scroll"
+            } else {
+                "The page never scrolled"
+            }
         );
     }
     // And once the person has stopped, lists are cut again.
