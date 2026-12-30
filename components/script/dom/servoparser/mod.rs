@@ -1590,6 +1590,8 @@ impl ParserContext {
             ),
         );
         document.set_ancestor_origins_list(&document.ancestor_origins_list_creation_steps(cx));
+        #[cfg(not(feature = "spidermonkey"))]
+        crate::boa::runtime::kept_scripts::share_with_documents_of_the_same_sites(cx, &document);
 
         if document
             .get_current_parser()

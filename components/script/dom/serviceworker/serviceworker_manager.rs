@@ -493,6 +493,10 @@ impl ServiceWorkerManager {
                 },
             },
             ServiceWorkerMsg::Exit => return false,
+            ServiceWorkerMsg::ForgetReadScripts => {
+                #[cfg(not(feature = "spidermonkey"))]
+                js::kept_scripts::forget_everywhere();
+            },
             ServiceWorkerMsg::SetNetworkOnlineState(online) => {
                 for registration in self.registrations.values() {
                     for worker in [

@@ -442,6 +442,9 @@ pub enum ScriptThreadMessage {
     ForwardAccessibilityAction(PipelineId, ActionRequest),
     /// Force a garbage collection in this script thread.
     TriggerGarbageCollection,
+    /// Drop what the script engine keeps of the scripts that it has read, in all of the process:
+    /// the user clears the cache.
+    ForgetReadScripts,
     /// Inform the `ScriptThread` that the embedder has indicated that the network has gone
     /// online or offline.
     SetNetworkOnlineState(bool),

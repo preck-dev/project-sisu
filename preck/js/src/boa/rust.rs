@@ -1347,8 +1347,10 @@ pub mod wrappers2 {
     ///
     /// # Safety
     /// As on SpiderMonkey, anything that is not rooted may be freed.
-    pub unsafe fn JS_GC(_cx: &mut JSContext, _reason: GCReason) {
+    pub unsafe fn JS_GC(cx: &mut JSContext, _reason: GCReason) {
         boa_gc::force_collect();
+        // The text of a script counts as kept once no page holds it any more.
+        cx.state().ctx.tidy_read_scripts();
         crate::boa::gc::debug_assert_nothing_brought_back();
     }
 

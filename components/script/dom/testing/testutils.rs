@@ -10,6 +10,8 @@ use crate::dom::bindings::codegen::Bindings::TestUtilsBinding::TestUtilsMethods;
 use crate::dom::bindings::refcounted::TrustedPromise;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::promise::Promise;
+#[cfg(not(feature = "spidermonkey"))]
+use crate::realms::enter_auto_realm;
 
 pub(crate) struct TestUtils;
 
@@ -39,5 +41,26 @@ impl TestUtilsMethods<crate::DomTypeHolder> for TestUtils {
             .queue(task);
 
         promise
+    }
+
+    #[cfg(not(feature = "spidermonkey"))]
+    fn ReaderGroup(cx: &mut JSContext, global: &GlobalScope) -> u64 {
+        let mut realm = enter_auto_realm(cx, global);
+        js::kept_scripts::number(&mut realm).map_or(0, |number| number.get())
+    }
+
+    #[cfg(feature = "spidermonkey")]
+    fn ReaderGroup(_cx: &mut JSContext, _global: &GlobalScope) -> u64 {
+        0
+    }
+
+    #[cfg(not(feature = "spidermonkey"))]
+    fn KeptScriptBytes(_global: &GlobalScope) -> u64 {
+        js::kept_scripts::bytes() as u64
+    }
+
+    #[cfg(feature = "spidermonkey")]
+    fn KeptScriptBytes(_global: &GlobalScope) -> u64 {
+        0
     }
 }
