@@ -118,9 +118,10 @@ filter = 'package(servo) & binary(=engine) & test(=engine::private_pages::test_c
 slow-timeout = { period = "20s", terminate-after = 4 }
 
 # Each crashes a page, and the first crash of a process reads the debug symbols: more than 30
-# seconds on a busy Linux machine. One crashes it more than 50 times, and one twenty times.
+# seconds on a busy Linux machine. One crashes it more than 50 times, and one twenty times. The two
+# `_notice_crashed_` tests of the form resubmission crash a page too.
 [[profile.default.overrides]]
-filter = 'package(servo) & binary(=engine) & test(/^engine::crash::/)'
+filter = 'package(servo) & binary(=engine) & (test(/^engine::crash::/) | test(/^engine::form_resubmission::.*_notice_crashed_/))'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
 # The broker's tests in the Linux unit test part (issue #2232): nextest runs the test programs side by
@@ -163,7 +164,7 @@ slow-timeout = { period = "40s", terminate-after = 4 }
 
 [[profile.ci.overrides]]
 platform = 'cfg(windows)'
-filter = '(package(servo) & binary(=multiprocess) & (test(test_link_upgrade) | test(/^test_removed_history_states_are_deleted_/))) | (package(servo) & binary(=engine) & test(/^engine::(crash|webgl_copy)::/))'
+filter = '(package(servo) & binary(=multiprocess) & (test(test_link_upgrade) | test(/^test_removed_history_states_are_deleted_/))) | (package(servo) & binary(=engine) & (test(/^engine::(crash|webgl_copy)::/) | test(/^engine::form_resubmission::.*_notice_crashed_/)))'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
 [[profile.ci.overrides]]

@@ -146,13 +146,14 @@ fn servo_test(kept: i64) -> ServoTest {
 }
 
 fn spin_for(servo_test: &ServoTest, what: &str, done: impl Fn() -> bool) {
+    // Below the 20 s after which the test runner ends a test, so that this is read.
+    spin_within(servo_test, Duration::from_secs(10), what, done);
+}
+
+fn spin_within(servo_test: &ServoTest, limit: Duration, what: &str, done: impl Fn() -> bool) {
     let start = Instant::now();
     servo_test.spin(move || {
-        assert!(
-            // Below the 20 s after which the test runner ends a test, so that this is read.
-            start.elapsed() < Duration::from_secs(10),
-            "gave up waiting for {what}"
-        );
+        assert!(start.elapsed() < limit, "gave up waiting for {what}");
         !done()
     });
 }
@@ -507,13 +508,13 @@ fn with_a_crashed_notice() -> Tab {
     // The panic reaches the constellation through the log. The hook goes back to what it was,
     // so that a failure after the crash is printed.
     std::panic::set_hook(Box::new(|info| log::error!("{info}")));
-    // The script thread that crashes reads this program's symbols for its backtrace before it
-    // tells of the crash. The first read of them from the disk can take longer than the time for
-    // the crash, so they are read here, before that time starts.
-    drop(std::backtrace::Backtrace::force_capture().to_string());
     tab.webview
         .evaluate_javascript("ServoTestUtils.panic()", |_| {});
-    spin_for(&tab.servo_test, "the crash", || {
+    // The script thread that panics reads the debug symbols for its backtrace before it tells
+    // anyone. The first time in a process, that can take more than 10 s on a busy machine. The
+    // test runner gives these tests longer (`.config/nextest.toml`).
+    let limit = Duration::from_secs(90);
+    spin_within(&tab.servo_test, limit, "the crash", || {
         tab.delegate.crashes.get() > 0
     });
     let _ = std::panic::take_hook();
