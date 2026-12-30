@@ -1190,11 +1190,12 @@ mod tests {
         )
     }
 
+    /// The edges lie inside pixels, so that how they are rounded in `f32` does not matter.
     const SMALL: VectorImageContent = VectorImageContent {
-        left: 0.1,
-        top: 0.2,
-        right: 0.3,
-        bottom: 0.4,
+        left: 0.105,
+        top: 0.205,
+        right: 0.295,
+        bottom: 0.395,
     };
     const LARGE: VectorImageContent = VectorImageContent {
         left: 0.0,
