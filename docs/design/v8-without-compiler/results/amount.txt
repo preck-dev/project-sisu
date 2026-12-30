@@ -1,0 +1,10 @@
+V8: 550,860,620 characters of scripts, 87,980,768 read in full while loading
+Boa: | count | while loading | at first calls |
+| text_units | 550,641,268 | 0 |
+| token_units | 103,051,384 | 71,646,705 |
+| skipped_units | 447,392,661 | 126,495,228 |
+| tokens | 24,303,021 | 22,269,384 |
+| names | 5,258,052 | 6,161,663 |
+| names_1_2 | 3,891,513 | 4,226,579 |
+| compiled | 44,331 | 268,969 |
+| copied | 0 | 24,104 |

@@ -1,0 +1,55 @@
+144495 samples
+
+Scanning for the full parse: 15.9% of all samples; 8% of it in libc (copies and compares)
+ 33.9%  5.40% the lexer itself
+ 31.2%  4.97% interner: hash, look up, compare
+ 10.5%  1.68% tokens read ahead, line ends
+  6.7%  1.06% the lexer's cursor
+  6.2%  0.99% regular expressions
+  5.7%  0.90% names
+  5.3%  0.84% strings
+  0.5%  0.08% numbers
+  0.0%  0.01% templates
+
+The rest of the full parse: 16.9% of all samples; 29% of it in libc (copies and compares)
+ 45.3%  7.65% the levels of the grammar
+ 17.0%  2.86% scopes made while parsing
+ 13.7%  2.31% nodes of the tree
+ 10.3%  1.74% lists that grow
+  7.3%  1.22% giving the tree back
+  3.9%  0.66% the parser's cursor
+  2.5%  0.42% checks on the finished tree
+
+Scopes: 5.5% of all samples; 1% of it in libc (copies and compares)
+ 35.1%  1.94% other
+ 25.1%  1.39% optimiser
+ 13.6%  0.75% index of the scopes
+ 13.4%  0.74% names to scopes
+ 12.7%  0.70% which names escape
+
+Interpreter: 21.4% of all samples
+ 8.93% run_simple
+ 1.68% function_call
+ 1.56% native_function_call
+ 1.29% return_from
+ 1.03% execute_one
+ 1.00% call
+ 0.90% get_property_by_name
+ 0.74% set_property_by_name
+ 0.71% get_property_by_value
+ 0.55% store_object_with_keys
+ 0.40% return
+ 0.34% set_property_by_value
+ 0.26% add
+ 0.24% new
+ 0.22% get_function
+ 0.16% get_name_global
+
+With all that they call, of all samples
+ 3.87% memory blocks made larger (realloc)
+ 1.07% opcodes of iteration
+ 0.74% one step of for-in
+ 0.70% literals of regular expressions
+ 1.62% new closures
+ 1.98% new shapes
+ 1.30% searches in finished trees (contains)
