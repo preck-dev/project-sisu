@@ -135,6 +135,8 @@ fn the_scrolled_downloads_panel_reports_what_is_on_the_screen() {
         );
         let before = look_at(&app, id, &mut window, &renderer);
         let panel = before[&Part::DownloadsPanel];
+        // What scrolls is inside the panel's padding: nothing under that can be pressed.
+        let view = panel.inset(-f64::from(look::PANEL_PADDING));
 
         // The wheel, to the end. The pointer is at the panel's left edge, clear of a row's menu.
         let at = Point::new(panel.x0 as f32 + 12.0, middle(panel).y);
@@ -214,12 +216,12 @@ fn the_scrolled_downloads_panel_reports_what_is_on_the_screen() {
         }
 
         let mut pressed = 0;
-        for index in 0..stops.len() {
+        for (index, stop) in stops.iter().enumerate() {
             let Some(place) = places.get(&Part::DownloadsPanelStop(index)).copied() else {
                 continue;
             };
             // With the menu open, it is its entry that is pressed: it lies over other buttons.
-            if menu != entry(index) || (!menu && !panel.contains(centre(place))) {
+            if menu != entry(index) || (!menu && !view.contains(centre(place))) {
                 continue;
             }
             let said = press_at(&mut window, &mut renderer, middle(place));
@@ -228,8 +230,7 @@ fn the_scrolled_downloads_panel_reports_what_is_on_the_screen() {
                     message,
                     Message::DownloadsPanelPressed(pressed) if *pressed == index
                 )),
-                "{:?} at {place:?}: {said:?}",
-                stops[index]
+                "{stop:?} at {place:?}: {said:?}"
             );
             pressed += 1;
         }
@@ -288,9 +289,14 @@ fn the_entries_of_a_scrolled_menu_move_with_it() {
 #[test]
 fn the_entries_of_a_scrolled_menu_of_a_tab_move_with_it() {
     let mut app = app();
+    // With many groups the menu offers many to add the tab to.
+    for at in 1..9 {
+        app.tabs.open(Tab::default());
+        app.tabs.new_group(at).expect("a group");
+    }
     let _ = app.open_tab_menu(0, false);
     let _ = app.update(Message::Input);
-    moves_with_its_scroll(&app, Area::TabMenu, Size::new(900.0, 180.0));
+    moves_with_its_scroll(&app, Area::TabMenu, Size::new(900.0, 260.0));
 }
 
 #[test]
