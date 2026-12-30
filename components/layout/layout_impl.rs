@@ -914,16 +914,6 @@ impl Layout for LayoutThread {
             .set_all_scroll_offsets(scroll_states);
         self.last_hit_test.take();
 
-        // A list that was cut may not reach as far as the page is scrolled now.
-        let info = &stacking_context_tree.paint_info;
-        if let Some(area) = self.last_list.area() &&
-            let Some((viewport, content)) =
-                interest::view_of_page(info, info.viewport_details.size) &&
-            !interest::holds(area, viewport, content)
-        {
-            self.need_new_display_list.set(true);
-        }
-
         // Accessibility node bounds are relative to the viewport origin, so a renderer scroll
         // makes every one of them stale without any reflow occurring. Requesting an accessibility
         // update schedules a rendering update and prevents that update's reflow from being skipped,
