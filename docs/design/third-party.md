@@ -6,7 +6,7 @@
 
 # Sites embedded in other sites (#2390)
 
-A site that is embedded in others could follow a person from one to the next with the same cookies everywhere. The first step is to refuse: **on by default**, until keeping apart is built (`cookies.third_party` in [the first-run screen](first-run.md)). Cookies and storage are refused now. A setting in the window is not built yet.
+A site that is embedded in others could follow a person from one to the next with the same cookies everywhere. The first step is to refuse: **on by default**, until keeping apart is built (`cookies.third_party` in [the first-run screen](first-run.md)). Cookies and storage are refused now, and the window has a setting and exceptions.
 
 ## The rule
 
@@ -39,11 +39,22 @@ An HSTS header is not taken from an answer to a request that carries no cookies 
 
 The network is in the first process and reads what that process wrote. A content process is held to it too ([its check](process-broker/2390-embedded-cookies.md)): the first process refuses it the storage of a site that it shows only embedded, keeps the channels of embedded documents apart and connects none of them to a worker.
 
+## Private windows
+
+A private session always refuses, whatever the two preferences say (`net_traits::third_party::refuses`). The network knows its state for private pages, `document.cookie` and `cookieStore` know their script thread, the first process knows the records of private processes, and storage, channels and workers go by the page, which is noted as private.
+
 ## Exceptions
 
 - `network_cookies_third_party_blocked` (on): off, and nothing is refused.
-- `network_cookies_third_party_allowed_sites`: host names, separated by commas, each the registered domain of a site in the address field. In its pages embedded sites have their cookies and storage. The window has no control for it yet.
+- `network_cookies_third_party_allowed_sites`: host names, separated by commas, each the registered domain of a site in the address field. In its pages embedded sites have their cookies and storage. The window adds a site from the panel of its site button and lists them in Settings.
+
+## In the window
+
+- The setting `cookies.third_party`: `blocked` (the usual value in both protection modes) or `allowed`. Only `allowed` allows.
+- The list `cookies.third_party_sites` in the settings file: site names (registered domains).
+- Both are given to the engine before the first page and again at each change. A private window always refuses, whatever the setting and the list say: it offers no button, and its panel says so.
+- The panel does not ask the engine what it refused. It says "refused" when a request of the page, other than the page's own, went to another scheme or registered domain and the blocker did not stop it.
 
 ## Not kept apart
 
-The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections.
+The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections. `blob:` addresses are compared by their origin alone. With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.

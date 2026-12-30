@@ -980,6 +980,8 @@ struct Held {
     /// The namespace of the pipeline and browsing context numbers that the process makes for
     /// itself, for the iframes of its own pages. No other process has it.
     own_namespace: Option<u32>,
+    /// Whether the process is that of private pages.
+    private_session: bool,
     /// The namespaces that the constellation has given to threads of the process since, each on a
     /// request of the process (check 64).
     given_namespaces: HashSet<u32>,
@@ -1605,9 +1607,10 @@ impl ProcessRecord {
     /// that the network answered it with, and by what is above it. One that was closed a moment
     /// ago counts. For a service worker's manager, a page that registered its worker counts.
     pub fn has_a_page_with_cookies_of(&self, url: &ServoUrl) -> bool {
-        !third_party::blocked() ||
+        let private = self.held().private_session;
+        !third_party::refuses(private) ||
             self.has_a_page_that(|page, origin| {
-                third_party::cookies_allowed(Some(page), Some(origin), url)
+                third_party::cookies_allowed(Some(page), Some(origin), url, private)
             })
     }
 
@@ -2359,6 +2362,11 @@ impl ProcessRecord {
     /// constellation gave it the namespace, and no other process has it.
     pub fn set_own_namespace(&self, namespace: PipelineNamespaceId) {
         self.held().own_namespace = Some(namespace.0);
+    }
+
+    /// The process is that of private pages (`net_traits::third_party::refuses`).
+    pub fn set_private_session(&self) {
+        self.held().private_session = true;
     }
 
     /// The process is the manager of the service workers of `origin`.

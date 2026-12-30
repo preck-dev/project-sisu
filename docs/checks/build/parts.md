@@ -69,7 +69,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 ## `Linux part (servoshell on Boa)`
 
 - Blobs: a page on blobs whose slices are still in use (issue #1392)
-- Build: `./mach build --features boa`, and the build-check page on that build (issue #443, #444). The build part renders the same page with the SpiderMonkey build; both parts hand their PNGs on as one-day artefacts (`build-check-spidermonkey`, `build-check-boa`), and whichever of the two parts is later compares the bytes
+- Build: `./mach build --features boa`, and the build-check page on that build (issue #443, #444). The build part renders the same page with the SpiderMonkey build; both parts hand their PNGs on as one-day artefacts (`build-check-spidermonkey`, `build-check-boa`), and whichever of the two parts is later compares the bytes, or else the job after both (issue #2428)
 - Glue: the tests of the glue of the real interfaces on Boa (issue #447)
 - Smoke tests: Servo's, `preck-headless`'s three runs, the leak test of the proxy and the GStreamer check, on the Boa build (issue #2209). Side by side with the three runs: the pages of two origins and the dedicated, shared and service workers (issue #2232)
 - Layout deep in a recursion: layout at the bottom of getter and event recursions, with content processes (`python3 tests/boa/stack/run.py target/debug/servoshell --multiprocess`, issue #1872)

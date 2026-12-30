@@ -200,6 +200,7 @@ pub fn searched_text(
         match thing.id {
             "site_data.keep_for_sites" => parts.extend(profile.lists.keep.iter().cloned()),
             "blocking.off_for_sites" => parts.extend(profile.lists.off_sites.iter().cloned()),
+            "cookies.third_party_sites" => parts.extend(profile.lists.excepted.iter().cloned()),
             _ => parts.extend(
                 profile
                     .lists
@@ -393,10 +394,11 @@ mod tests {
                 "third party",
                 false,
                 &[
-                    "Privacy and protection: Cookies of a site shown inside another site",
+                    "Privacy and protection: Cookies and data of embedded sites",
+                    "Privacy and protection: Sites where embedded sites are allowed",
                     "About: Licences and notices",
                 ],
-                "2 settings match \"third party\".",
+                "3 settings match \"third party\".",
             ),
             (
                 "https",
@@ -470,25 +472,25 @@ mod tests {
                 false,
                 &[
                     "Privacy and protection: Protection mode",
-                    "Privacy and protection: Cookies of a site shown inside another site",
                     "Privacy and protection: Cookies and site data on close",
                     "Privacy and protection: Sites to keep",
+                    "Privacy and protection: Cookies and data of embedded sites",
+                    "Privacy and protection: Sites where embedded sites are allowed",
                     "Privacy and protection: Clear browsing data",
                 ],
-                "5 settings match \"cook\".",
+                "6 settings match \"cook\".",
             ),
             (
                 "sent",
                 false,
                 &[
                     "General: Show how much was blocked",
-                    "Privacy and protection: Cookies of a site shown inside another site",
                     "Privacy and protection: Your place",
                     "Search: Search engine",
                     "Search: Show suggestions from Qwant as you type",
                     "About: Report a problem",
                 ],
-                "6 settings match \"sent\".",
+                "5 settings match \"sent\".",
             ),
             (
                 "administrator",
@@ -635,10 +637,10 @@ mod tests {
     }
 
     #[test]
-    fn twenty_things_can_send_something_and_the_button_shows_them() {
+    fn twenty_one_things_can_send_something_and_the_button_shows_them() {
         let context = Context::model();
         let profile = Profile::new(&context);
-        assert_eq!(can_leave(&context, &profile).len(), 20);
+        assert_eq!(can_leave(&context, &profile).len(), 21);
     }
 
     #[test]

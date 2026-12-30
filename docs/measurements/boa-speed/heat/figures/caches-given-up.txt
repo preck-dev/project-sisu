@@ -1,0 +1,18 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Reads and writes by name at places that saw more shapes than their inline cache holds and gave it up.
+Replays on 30 December 2026, Boa ef9bd58b with the counters made for issue 2404, on a busy machine. The counting
+replays of 14 and 89 cover only a part of the visit. The cycles hold a part of the counters' own work.
+
+14 reads: all 17,212,137 miss 548,605 gave up 87,902 = 0.51 % of all, 16.0 % of misses, 8.2 % of the misses' cycles, 1374 cycles each
+14 writes: all 6,262,643 miss 55,342 gave up 6,841 = 0.11 % of all, 12.4 % of misses, 3.9 % of the misses' cycles, 2143 cycles each
+57 reads: all 6,133,745 miss 85,717 gave up 6,803 = 0.11 % of all, 7.9 % of misses, 3.4 % of the misses' cycles, 1181 cycles each
+57 writes: all 1,615,406 miss 10,163 gave up 553 = 0.03 % of all, 5.4 % of misses, 1.9 % of the misses' cycles, 2233 cycles each
+89 reads: all 20,420,999 miss 6,690,420 gave up 6,445,544 = 31.56 % of all, 96.3 % of misses, 88.9 % of the misses' cycles, 847 cycles each
+89 writes: all 3,365,395 miss 2,592,730 gave up 1,659,558 = 49.31 % of all, 64.0 % of misses, 33.6 % of the misses' cycles, 1079 cycles each
+95 reads: all 7,955,868 miss 239,737 gave up 79,060 = 0.99 % of all, 33.0 % of misses, 9.3 % of the misses' cycles, 1172 cycles each
+95 writes: all 374,373 miss 30,951 gave up 655 = 0.17 % of all, 2.1 % of misses, 0.5 % of the misses' cycles, 2922 cycles each

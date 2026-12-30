@@ -57,6 +57,11 @@ $cases = @(
     @{ Name = 'site-panel'; Covers = 'Surface Panel'; Address = $page; Open = {
             Click '^Button Site information$'
             Look-At (Get-Box '^Window Site information$') 'panel' 'left', 'top' (Get-Box '^Text localhost') } }
+    # The page takes a picture from another site (127.0.0.1 beside localhost), so the panel says
+    # that its cookies and data were refused (issue #2390).
+    @{ Name = 'site-panel-embedded'; Covers = 'Surface Panel'; Address = "${page}embedded"; Open = {
+            Click '^Button Site information$'
+            Look-At (Get-Box '^Window Site information$') 'panel' 'left', 'top' (Get-Box '^Button Allow on this site') } }
     @{ Name = 'find-bar'; Covers = 'Surface Find'; Address = $page; Open = {
             Keys '^f'
             Look-At (Get-Box '^Group Find in page$') 'background' @() (Get-Box '^Button Close find bar') } }
@@ -378,6 +383,9 @@ $server = Start-Job -ArgumentList $Port -ScriptBlock {
         } else {
             $response.ContentType = 'text/html'
             $html = '<!doctype html><title>Plain page</title><body style="background:#c000c0">plain'
+            if ($path -eq '/embedded') {
+                $html += "<img src='http://127.0.0.1:$Port/picture'>"
+            }
             if ($path -eq '/notify') {
                 $html += '<script>document.addEventListener("click", function () { Notification.requestPermission().then(function (a) { if (a == "granted") new Notification("Notification shown", { body: "The page was allowed to show this." }) }) })</script>'
             }

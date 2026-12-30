@@ -2630,6 +2630,18 @@ impl ScriptThread {
             ScriptThreadMessage::TriggerGarbageCollection => unsafe {
                 JS_GC(cx, GCReason::API);
             },
+            ScriptThreadMessage::ForgetReadScripts => {
+                // SpiderMonkey keeps nothing of the kind, so there is nothing to collect either.
+                #[cfg(not(feature = "spidermonkey"))]
+                {
+                    crate::boa::runtime::kept_scripts::forget(cx);
+                    // What was kept is only gone once it is collected.
+                    #[expect(unsafe_code)]
+                    unsafe {
+                        JS_GC(cx, GCReason::API);
+                    }
+                }
+            },
             ScriptThreadMessage::SetNetworkOnlineState(online) => {
                 self.handle_set_network_online_state(online);
             },

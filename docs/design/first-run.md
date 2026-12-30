@@ -497,6 +497,8 @@ The two buttons that open the full texts work as always, and keys and focus are 
 | `connections.https_only` | A page without encryption opens, marked "Not secure". | A page without encryption opens only after you agree. |
 | `fingerprinting.protection` | none, until there is a protection to describe (FP6) | none, until there is a protection to describe (FP6) |
 
+Changed with #2390: `cookies.third_party` is no longer set by a mode, so the two paragraphs in Settings leave out its sentences.
+
 The sentences are proposals in plain words. The tone of voice is the owner's; a change of words must not change what they state. Three things were weighed in writing them:
 
 - **"You stay signed in"** and **"you are signed out"** say what a person notices. "Cookies are kept" says what the browser does, and means little to someone who does not know what a cookie is for.

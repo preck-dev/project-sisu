@@ -150,6 +150,9 @@ impl EventLoop {
             // the constellation puts into it, and for the pipeline numbers of its own namespace.
             admitted.record.set_own_namespace(pipeline_namespace_id);
             admitted.record.set_event_loop(event_loop_id);
+            if is_private {
+                admitted.record.set_private_session();
+            }
             // A navigation that is redirected to another site is the constellation's to take
             // over (#941).
             let redirects = constellation.redirect_sender.clone();

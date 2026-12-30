@@ -21,13 +21,13 @@ Neither uses a third-party action.
   Uploaded: the Windows test build of issue #122, and only for a push to `dev` and when every part passed ([The Windows download](../checks.md#the-windows-download);
   before it is offered, the build part keeps the same folder for one day as `windows-programs-staged`);
   the pictures of the window's checks and of the Boa build on Windows (14 days);
-  and, on every run of `Linux build and test`, the build-check pictures of the SpiderMonkey and the Boa build (`build-check-spidermonkey` and `build-check-boa`, one day each), which the later of the two parts downloads and compares;
+  and, on every run of `Linux build and test`, the build-check pictures of the SpiderMonkey and the Boa build (`build-check-spidermonkey` and `build-check-boa`, one day each), which the later of the two parts downloads (only the other's) and compares, or else the job `Linux build-check pictures compared`;
   when pictures differ on the Boa build on Linux, those pictures with the logs of `servoshell` (`differing-pictures-boa`, 7 days);
   and, only for a push to `dev`, each [part's store](../checks.md#the-parts-own-stores-issue-592) (14 days), which that part downloads in later runs: the one kind of artefact that a run takes from another run.
   The job `Windows download` downloads `windows-programs-staged`.
-  No other job downloads an artefact.
+  No other job downloads an artefact, but for `Linux build-check pictures compared` and its two pictures.
   (`job.yml` keeps the log and results of each of its parts for 7 days.)
-- **Actions.** Only GitHub's own, each pinned to a full commit: `actions/checkout`, `3d3c42e5aac5ba805825da76410c181273ba90b1`, which is `v7.0.1`; `actions/upload-artifact`, `cf430e030ddbb5b0abf93d22962f4752f3646cd9`, which is `v7.0.2` (both build workflows and `job.yml`); and `actions/download-artifact`, `9000827ccba6bdab643e8b6fd33ac0654aef8333`, which is `v8.0.2` (two Linux parts and the job `Windows download`). There is no third-party action. Everything else is a plain shell step, among them the download of `sccache`, which is a program and not an action ([The build cache](../checks.md#the-build-cache), "Why it is trusted").
+- **Actions.** Only GitHub's own, each pinned to a full commit: `actions/checkout`, `3d3c42e5aac5ba805825da76410c181273ba90b1`, which is `v7.0.1`; `actions/upload-artifact`, `cf430e030ddbb5b0abf93d22962f4752f3646cd9`, which is `v7.0.2` (both build workflows and `job.yml`); and `actions/download-artifact`, `9000827ccba6bdab643e8b6fd33ac0654aef8333`, which is `v8.0.2` (two Linux parts, the job `Linux build-check pictures compared` and the job `Windows download`). There is no third-party action. Everything else is a plain shell step, among them the download of `sccache`, which is a program and not an action ([The build cache](../checks.md#the-build-cache), "Why it is trusted").
 - **Concurrency.** Each workflow has its own group per pull request (`style-<number>`, and so on).
   A new push to a pull request cancels the run it makes out of date, which saves runner time on a pull request that is pushed to often.
   **No job may have `always()` in its `if:`** (issue #592): such a job runs in a cancelled run too, so it waits for a runner although its result is of no use.
