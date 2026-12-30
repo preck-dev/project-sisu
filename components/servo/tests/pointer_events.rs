@@ -5,16 +5,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! A page's menu button: `pointer-events` with a value of SVG on an HTML element, where it means
-//! `auto`, and a `click` that says which pointer made it (issue #2377).
+//! `auto`, and a `click` that says which pointer made it (issue #2377). The boundary events of
+//! a pointer that comes from outside, and the `detail` of pointer events (issue #2424).
 //! <https://svgwg.org/svg2-draft/interact.html#PointerEventsProperty>
 //! <https://w3c.github.io/pointerevents/#the-click-auxclick-and-contextmenu-events>
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use servo::{
-    InputEvent, JSValue, MouseButton, MouseMoveEvent, TouchEvent, TouchEventType, TouchId,
-    TouchPointerType, WebViewBuilder, WebViewPoint,
+    InputEvent, JSValue, MouseButton, MouseLeftViewportEvent, MouseMoveEvent, TouchEvent,
+    TouchEventType, TouchId, TouchPointerType, WebView, WebViewBuilder, WebViewPoint,
 };
 use url::Url;
 use webrender_api::units::DevicePoint;
@@ -111,9 +113,8 @@ fn test_click_of_the_mouse_is_a_pointer_event() {
     let delegate = Rc::new(WebViewDelegateImpl::default());
     let page = "data:text/html,<!DOCTYPE html><style>\
                 body { margin: 0 } button { display: block; width: 200px; height: 100px }\
-                </style><button>Menu</button><p style='margin:0;height:100px'>Outside</p><script>\
+                </style><button>Menu</button><script>\
                 const button = document.querySelector('button'); \
-                document.querySelector('p').onmousemove = () => { document.title = 'outside' }; \
                 let open = false; const seen = []; \
                 button.onpointerenter = () => { open = true }; \
                 for (const type of ['click', 'auxclick', 'dblclick']) button.addEventListener(type, e => { \
@@ -127,13 +128,6 @@ fn test_click_of_the_mouse_is_a_pointer_event() {
         .build();
     show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
     wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
-
-    // The pointer comes from elsewhere on the page: the very first move onto a page has no
-    // `pointerenter`.
-    webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
-        DevicePoint::new(100., 150.).into(),
-    )));
-    servo_test.spin(|| webview.page_title().as_deref() != Some("outside"));
 
     let point = DevicePoint::new(100., 50.);
     click_at_point(&webview, point, MouseButton::Primary);
@@ -149,6 +143,237 @@ fn test_click_of_the_mouse_is_a_pointer_event() {
              click PointerEvent mouse 0 0 2 true,\
              dblclick MouseEvent   0 2 true,\
              auxclick PointerEvent mouse 0 1 1 true"
+                .into()
+        ))
+    );
+}
+
+fn move_to(webview: &WebView, y: f32) {
+    webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
+        DevicePoint::new(50., y).into(),
+    )));
+}
+
+fn leave_window(webview: &WebView) {
+    webview.notify_input_event(InputEvent::MouseLeftViewport(
+        MouseLeftViewportEvent::default(),
+    ));
+}
+
+/// Wait for the `mousemove` that the page or its frame logs last, and empty the log.
+fn take_log(servo_test: &ServoTest, webview: &WebView, moved: &str) -> String {
+    // The log as it is, emptied once it ends with the awaited `mousemove`.
+    let script =
+        format!("log.at(-1) === '{moved}' ? log.splice(0).join() : 'waiting: ' + log.join()");
+    let log = RefCell::new(String::new());
+    servo_test.spin_for(
+        || format!("'{moved}' in the log, {}", log.borrow()),
+        || {
+            match evaluate_javascript(servo_test, webview.clone(), &script) {
+                Ok(JSValue::String(value)) => *log.borrow_mut() = value,
+                other => panic!("the log: {other:?}"),
+            }
+            log.borrow().starts_with("waiting: ")
+        },
+    );
+    log.into_inner()
+}
+
+/// `pointerenter` and `mouseenter` of these elements, in this order.
+fn entered(elements: &[&str]) -> Vec<String> {
+    elements
+        .iter()
+        .flat_map(|e| [format!("pointerenter {e}"), format!("mouseenter {e}")])
+        .collect()
+}
+
+fn left(elements: &[&str]) -> Vec<String> {
+    elements
+        .iter()
+        .flat_map(|e| [format!("pointerleave {e}"), format!("mouseleave {e}")])
+        .collect()
+}
+
+fn log_of(parts: &[Vec<String>], moved: &str) -> String {
+    let mut all = parts.concat();
+    all.push(moved.to_owned());
+    all.join(",")
+}
+
+/// A menu that opens when it is pointed at, on the very first move onto the page, and again
+/// after the pointer left the window. No element is entered twice without having been left.
+#[test]
+fn test_the_pointer_enters_a_page_from_outside() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let page = "data:text/html,<!DOCTYPE html><style> body { margin: 0 } \
+                div { width: 200px; height: 100px } </style>\
+                <div id=outer><div id=inner></div></div><script> \
+                const log = []; \
+                for (const e of [document.documentElement, document.body, outer, inner]) \
+                for (const type of ['pointerenter', 'mouseenter', 'pointerleave', 'mouseleave']) \
+                e.addEventListener(type, () => log.push(type + ' ' + (e.id || e.localName))); \
+                onmousemove = e => log.push('move ' + e.clientY) </script>";
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse(page).unwrap())
+        .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+    servo_test.set_deadline(Duration::from_secs(10));
+    let down = ["html", "body", "outer", "inner"];
+    let up = ["inner", "outer", "body", "html"];
+
+    move_to(&webview, 50.);
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 50"),
+        log_of(&[entered(&down)], "move 50")
+    );
+
+    // The window sends one more move after a return (issue #2398): nothing is entered again.
+    move_to(&webview, 50.);
+    move_to(&webview, 60.);
+    assert_eq!(take_log(&servo_test, &webview, "move 60"), "move 60");
+
+    leave_window(&webview);
+    move_to(&webview, 50.);
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 50"),
+        log_of(&[left(&up), entered(&down)], "move 50")
+    );
+}
+
+/// A frame is inside the page: pointing at it does not leave the page, and coming back from it
+/// does not enter the page a second time.
+#[test]
+fn test_the_pointer_in_a_frame_has_not_left_the_page() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let page = "data:text/html,<!DOCTYPE html><style> body { margin: 0 } \
+                div, iframe { display: block; width: 200px; height: 100px; border: 0 } </style>\
+                <div id=menu></div><iframe id=frame srcdoc=\"<body style='margin:0;height:100px'>\">\
+                </iframe><div id=other></div><script> \
+                const logs = [[], []]; \
+                onload = () => { \
+                [window, frame.contentWindow].forEach((w, i) => { \
+                const d = w.document; \
+                for (const e of [d.documentElement, d.body, ...d.querySelectorAll('div')]) \
+                for (const type of ['pointerenter', 'mouseenter', 'pointerleave', 'mouseleave']) \
+                e.addEventListener(type, () => logs[i].push(type + ' ' + (e.id || e.localName))); \
+                w.onmousemove = e => logs[i].push('move ' + e.clientY) }); \
+                document.title = 'ready' } </script>";
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse(page).unwrap())
+        .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    servo_test.spin(|| webview.page_title().as_deref() != Some("ready"));
+    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+    // Below the time limit of the test runner, so that a wait that fails says so.
+    servo_test.set_deadline(Duration::from_secs(10));
+
+    // What the page and the frame have logged since the step before. The two documents take
+    // their input one after the other, so there is no order between the two logs.
+    let step = |page: &[Vec<String>], frame: &[Vec<String>]| {
+        let join = |parts: &[Vec<String>]| parts.concat().join(",");
+        let expected = format!("{}|{}", join(page), join(frame));
+        let seen = RefCell::new(String::new());
+        servo_test.spin_for(
+            || format!("the logs '{expected}', not '{}'", seen.borrow()),
+            || {
+                match evaluate_javascript(
+                    &servo_test,
+                    webview.clone(),
+                    "logs.map(l => l.join()).join('|')",
+                ) {
+                    Ok(JSValue::String(value)) => *seen.borrow_mut() = value,
+                    other => panic!("the logs: {other:?}"),
+                }
+                *seen.borrow() != expected
+            },
+        );
+        evaluate_javascript(
+            &servo_test,
+            webview.clone(),
+            "logs.forEach(l => l.length = 0)",
+        )
+        .expect("the logs are emptied");
+    };
+    let moved = |y: &str| vec![format!("move {y}")];
+    let in_frame = || [entered(&["html", "body"]), moved("50")];
+    let out_of_frame = || left(&["body", "html"]);
+
+    move_to(&webview, 50.);
+    step(&[entered(&["html", "body", "menu"]), moved("50")], &[]);
+    move_to(&webview, 150.);
+    step(&[], &in_frame());
+    move_to(&webview, 250.);
+    step(
+        &[left(&["menu"]), entered(&["other"]), moved("250")],
+        &[out_of_frame()],
+    );
+
+    // Out of the window from inside the frame, and back onto the page.
+    move_to(&webview, 150.);
+    step(&[], &in_frame());
+    leave_window(&webview);
+    move_to(&webview, 50.);
+    step(
+        &[left(&["other"]), entered(&["menu"]), moved("50")],
+        &[out_of_frame()],
+    );
+
+    // Out of the window from the page, and back straight into the frame: the page is entered
+    // when the pointer is first on it again.
+    leave_window(&webview);
+    move_to(&webview, 150.);
+    step(&[left(&["menu", "body", "html"])], &in_frame());
+    move_to(&webview, 250.);
+    step(
+        &[entered(&["html", "body", "other"]), moved("250")],
+        &[out_of_frame()],
+    );
+}
+
+/// `detail` is the count of clicks on `click` and `auxclick`, and 0 on every other pointer
+/// event. The mouse events keep their count.
+#[test]
+fn test_pointer_events_have_no_click_count() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let page = "data:text/html,<!DOCTYPE html><style> body { margin: 0 } \
+                button { display: block; width: 200px; height: 100px } </style>\
+                <button>Menu</button><script> const seen = new Set(); \
+                const button = document.querySelector('button'); \
+                for (const type of ['pointerover', 'pointerenter', 'pointermove', 'pointerdown', \
+                'pointerup', 'pointerout', 'pointerleave', 'mousedown', 'mouseup', 'click', \
+                'auxclick', 'contextmenu']) \
+                button.addEventListener(type, e => { seen.add(type + ' ' + e.detail); \
+                if (type == 'pointerleave') document.title = 'left' }) </script>";
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse(page).unwrap())
+        .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+    servo_test.set_deadline(Duration::from_secs(10));
+
+    let point = DevicePoint::new(100., 50.);
+    for button in [
+        MouseButton::Primary,
+        MouseButton::Auxiliary,
+        MouseButton::Secondary,
+    ] {
+        click_at_point(&webview, point, button);
+    }
+    leave_window(&webview);
+    servo_test.spin(|| webview.page_title().as_deref() != Some("left"));
+
+    assert_eq!(
+        evaluate_javascript(&servo_test, webview.clone(), "[...seen].sort().join()"),
+        Ok(JSValue::String(
+            "auxclick 1,click 1,contextmenu 0,mousedown 1,mouseup 1,pointerdown 0,\
+             pointerenter 0,pointerleave 0,pointermove 0,pointerout 0,pointerover 0,pointerup 0"
                 .into()
         ))
     );

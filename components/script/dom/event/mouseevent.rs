@@ -406,7 +406,7 @@ impl MouseEvent {
             EventBubbles::from(self.upcast::<Event>().Bubbles()),
             EventCancelable::from(self.upcast::<Event>().Cancelable()),
             self.uievent.GetView().as_deref(),
-            self.uievent.Detail(),
+            0, // detail: the click count is only for click, auxclick and contextmenu
             self.screen_point.get(),
             self.client_point.get(),
             self.page_point.get(),
@@ -465,7 +465,7 @@ impl MouseEvent {
             bubbles,
             cancelable,
             self.uievent.GetView().as_deref(),
-            self.uievent.Detail(),
+            0, // detail: the click count is only for click, auxclick and contextmenu
             self.screen_point.get(),
             self.client_point.get(),
             self.page_point.get(),
