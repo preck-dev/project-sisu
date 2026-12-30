@@ -722,7 +722,7 @@ fn test_load_doesnt_send_request_body_on_any_redirect() {
     let (pre_server, pre_url) = make_server(pre_handler);
 
     let content = "Body on POST!";
-    let request_body = create_request_body_with_content(content.to_string());
+    let request_body = create_request_body_with_content(content.to_string()).expect("a body");
 
     let request = RequestBuilder::new(None, pre_url.clone(), Referrer::NoReferrer)
         .body(Some(request_body))
@@ -976,7 +976,7 @@ fn test_a_303_of_a_get_or_head_request_with_a_body() {
 #[test]
 fn test_a_request_body_without_a_source_is_not_extracted_again() {
     let (stream, asked) = ipc::channel::<BodyChunkRequest>().unwrap();
-    RequestBody::new(stream, BodySource::Null, None).extract_source();
+    let _ = RequestBody::new(stream, BodySource::Null, None).extract_source();
     assert!(asked.try_recv().is_err());
 }
 
@@ -1278,7 +1278,7 @@ fn test_load_sets_content_length_to_length_of_request_body() {
         };
     let (server, url) = make_server(handler);
 
-    let request_body = create_request_body_with_content(content.to_string());
+    let request_body = create_request_body_with_content(content.to_string()).expect("a body");
 
     let request = RequestBuilder::new(None, url.clone(), Referrer::NoReferrer)
         .method(Method::POST)

@@ -345,7 +345,10 @@ impl ConsoleActor {
             .and_then(|v| v.as_str())
             .map(String::from);
 
-        let (chan, port) = generic_channel::channel().unwrap();
+        let Some((chan, port)) = generic_channel::channel() else {
+            log::warn!("Nothing is evaluated: no channel could be made");
+            return Err(());
+        };
         self.script_chan(registry)
             .send(DevtoolScriptControlMsg::Eval(
                 input.clone(),

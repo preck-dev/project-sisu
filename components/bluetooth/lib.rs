@@ -491,8 +491,10 @@ impl BluetoothManager {
             device_descriptions.push(BluetoothDeviceDescription { address, name });
         }
 
-        let (ipc_sender, ipc_receiver) =
-            generic_channel::channel().expect("Failed to create IPC channel!");
+        let Some((ipc_sender, ipc_receiver)) = generic_channel::channel() else {
+            warn!("No device is chosen: no channel to ask the person could be made");
+            return None;
+        };
         self.embedder_proxy
             .send(EmbedderMsg::GetSelectedBluetoothDevice(
                 webview_id,

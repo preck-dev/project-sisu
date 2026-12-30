@@ -1,0 +1,32 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# The places that etc/ci/check_channel_unwraps.py allows: `file | number | reason`.
+# A place in the first process that runs after the start does not belong here.
+components/bluetooth/lib.rs | 2 | made when the browser starts
+components/constellation/constellation.rs | 7 | made when the browser starts (`Constellation::start`)
+components/fonts/system_font_service.rs | 1 | made when the browser starts
+components/media/backends/gstreamer/player.rs | 2 | a player: in a media or content process, where only that one ends
+components/media/backends/ohos/player.rs | 1 | as the player above, on a system that is not shipped
+components/media/media-thread/media_thread.rs | 1 | made when the browser starts
+components/media/player/lib.rs | 1 | a script unlocks a seek: in a content process
+components/net/resource_thread.rs | 1 | the ordinary network thread, made when the browser starts
+components/profile/mem.rs | 2 | made when the browser starts
+components/profile/time.rs | 2 | made when the browser starts
+components/servo/servo.rs | 1 | the paint proxy, made when the browser starts
+components/shared/base/generic_channel/lazy_callback.rs | 2 | a lazy callback is made by a script, in a content process
+components/shared/base/id.rs | 1 | used by processes that ask for a pipeline namespace, not by the first
+components/shared/embedder/lib.rs | 1 | used by one process only; the first process of several uses `new_checked`
+components/shared/net/blob_url_store.rs | 2 | a stub for unit tests
+components/shared/net/lib.rs | 1 | the fetch thread of a content process
+components/shared/paint/lib.rs | 1 | a dummy for unit tests
+components/webdriver_server/actions.rs | 2 | WebDriver: only when the browser is started for automation; no page or window reaches it
+components/webdriver_server/lib.rs | 44 | WebDriver, as above
+components/webdriver_server/script_argument_extraction.rs | 3 | WebDriver, as above
+components/webdriver_server/user_prompt.rs | 5 | WebDriver, as above
+components/webgl/webgl_mode/inprocess.rs | 1 | made when the browser starts
+components/webxr/openxr/poller.rs | 2 | made when the browser starts
+preck/process/src/child.rs | 1 | in a child process

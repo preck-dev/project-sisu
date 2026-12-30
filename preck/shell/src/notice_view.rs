@@ -79,7 +79,7 @@ fn ringed<'a, M: 'a>(
 /// It says nothing that the heading does not, so it has no name of its own.
 fn heading_icon(which: Which) -> Icon {
     match which {
-        Which::Failure(_) | Which::Proxy => Icon::Failed,
+        Which::Failure(_) | Which::Proxy | Which::NoPrivateSession => Icon::Failed,
         Which::Certificate | Which::Ask | Which::NoLockdown => Icon::NotSecure,
     }
 }
@@ -292,6 +292,7 @@ mod tests {
             assert_eq!(heading_icon(Which::Failure(kind)), Icon::Failed);
         }
         assert_eq!(heading_icon(Which::Proxy), Icon::Failed);
+        assert_eq!(heading_icon(Which::NoPrivateSession), Icon::Failed);
         assert_eq!(heading_icon(Which::Certificate), Icon::NotSecure);
         assert_eq!(heading_icon(Which::Ask), Icon::NotSecure);
         assert_eq!(heading_icon(Which::NoLockdown), Icon::NotSecure);

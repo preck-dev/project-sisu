@@ -77,9 +77,7 @@ impl CSPViolationReportTask {
             csp_report: self.violation_report.clone().into(),
         };
         // Step 4. Return the result of serialize an infra value to JSON bytes given «[ "csp-report" → body ]».
-        Some(create_request_body_with_content(
-            serde_json::to_string(&report_body).unwrap_or_default(),
-        ))
+        create_request_body_with_content(serde_json::to_string(&report_body).unwrap_or_default())
     }
 
     /// Step 3.4 of <https://www.w3.org/TR/CSP/#report-violation>
