@@ -425,6 +425,12 @@ required-features = ["window"]
 name = "check_box"
 required-features = ["window"]
 
+# The GPU renderer loses nothing of what hangs over the page when it merges its layers
+# (issue #2348). The layers are recorded without a graphics device.
+[[test]]
+name = "merged_layers"
+required-features = ["window"]
+
 # The test of the picture handed to the window as a shared texture (issue #1225, Windows).
 [[test]]
 name = "shared_picture"

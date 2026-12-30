@@ -381,6 +381,13 @@ impl graphics::Layer for Layer {
     }
 
     fn merge(&mut self, layer: &mut Self) {
+        // Ours (issue #2348): `layer::Stack::merge` of `iced_graphics` 0.14.0 moves layers into
+        // one that it passed as empty, not into the one that it compared them with. That one may
+        // have no area, or a smaller one, and what was moved would be cut away.
+        if self.is_empty() && !layer.is_empty() {
+            self.bounds = layer.bounds;
+        }
+
         self.quads.append(&mut layer.quads);
         self.triangles.append(&mut layer.triangles);
         self.primitives.append(&mut layer.primitives);
