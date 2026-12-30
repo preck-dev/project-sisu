@@ -19,6 +19,9 @@ Read in [loop-and-opcodes.md](../../../design/boa-machine-code/loop-and-opcodes.
 | `figures/quiet-steps.tsv` | The 144 quiet visits of the second series of 30 December, by cause: `nojit` is SpiderMonkey without its compilers, `blinterp` with its generated interpreter, `baseline` with its simple compiler too, `sm` with all |
 | `figures/visit-12.txt`, `figures/visit-014.txt` | Opcodes in the quiet live visits of 30 December until the page can be used: the 12 sites (**means for one site: times 12 for the sum**), and 14 alone |
 | `figures/replay-*.txt` | Opcodes and functions at 14, 57, 89 and 95; `-second` has the second count |
+| `iterator_time.py` | The time and the count of array patterns, of `for`-`in` loops and of reads that no cache answers. Read in [v8-blood.md](../../../design/v8-blood.md#counted-afterwards-ideas-1-and-2) |
+| `figures/array-patterns.txt` | What it prints for the quiet visits (`old`) and for the counts of 14, 57, 89 and 95 |
+| `figures/caches-given-up.txt` | Reads and writes by name at places that saw too many shapes, from replays with the counters of #2404 |
 | `figures/compiler-12.txt`, `figures/parts-replays.txt` | What a simple compiler would bring, calculated: the 12 sites, and whole replays |
 
 ## Again
@@ -31,6 +34,8 @@ python3 opcode_time.py SYMBOLS SERVOSHELL BOA_CHECKOUT/core/engine/src OUT.json 
 python3 compiler_gain.py SYMBOLS VISITS boa 14,28,95,100,63,22,80,77,99,84,94,56
 python3 engine_sums.py figures/quiet-visits.tsv
 python3 step_sums.py figures/quiet-steps.tsv
+python3 iterator_time.py SYMBOLS VISITS old 14,28,95,100,63,22,80,77,99,84,94,56
+python3 iterator_time.py --counts counts
 ```
 
 - **The times come from the ordinary build, the counts from the counting one,** which runs 15 to 40 % more instructions.
