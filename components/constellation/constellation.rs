@@ -6989,8 +6989,8 @@ where
             return Above::Nothing;
         };
         let origin = self.pipelines.get(&parent).and_then(|parent| {
-            if parent.url.scheme() != "about" {
-                return Some(parent.url.origin());
+            if parent.url().scheme() != "about" {
+                return Some(parent.url().origin());
             }
             match &parent.load_data.load_origin {
                 LoadOrigin::Script(origin) => Some(origin.immutable().clone()),
