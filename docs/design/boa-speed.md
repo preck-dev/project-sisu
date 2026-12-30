@@ -2091,3 +2091,79 @@ These two alone would be reasons to be careful, also if it were faster.
 The same wish, more work at once, is better served on the processor: the collector of #1942, cheaper calls, and vector instructions inside our own built-in functions where a profile shows a long input, as in the search for a text. Nothing of this needs the card. **Look at the question again if** WebGPU is switched on for pages, which then use the card by their own choice, or if Boa gets a compiler and a site that matters spends its time in loops over millions of numbers.
 
 The scripts that counted and their tables are not in the repository.
+
+## Cached reads and writes by name, within the loop (issue 2404), 30 December 2026
+
+Positions are those of [the list of target sites](../compatibility-target-sites.csv). Figures from replays of recorded visits; the counts from a build with counters that is not merged.
+
+### What one cached read consists of
+
+Instructions of one read in `Context::run_simple`, stepped one by one (`boa_engine` alone, release with line tables, not `trace`). The three totals are the same before and after the change.
+
+| Step of `a.b`, a data property that the object itself has | Instructions |
+| --- | ---: |
+| operands, the place's cache, the object from its register | 34 |
+| borrow the object | 23 |
+| borrow the cache, find the entry, compare the shape, ask whether it is still there | 48 |
+| read the slot, count the reference to the value | 17 |
+| give the object back | 17 |
+| write the register, drop the old value | 14 |
+| go to the next instruction | 13 |
+| **all** | **166** |
+
+| Step of `a[i]` | dense array | typed array (`Uint8Array`) |
+| --- | ---: | ---: |
+| operands, the key is a whole number, the value is an object | 36 | 36 |
+| what kind of object, borrow it (and the buffer) | 12 | 27 |
+| find the element: bounds, buffer bytes, element type | 17 | 37 |
+| make the number a value | (in the line above) | 13 |
+| give back | 11 | 8 |
+| write the register, drop the old value | 11 | 11 |
+| go to the next instruction | 13 | 13 |
+| **all** | **100** | **145** |
+
+In `a.b` about a quarter is the cache and the shape. The borrow flags of the object and the cache, and counting references, are a large part of the rest. No change for that is made here.
+
+### How often the caches answer
+
+Before the change, one replay of each. "Loop" is within `run_simple`; "handler" is answered by a cache in the opcode's handler; "not" had no answer from a cache.
+
+| Position | Reads by name | loop / handler / not | Reads by key | loop / handler / not | Writes by name | handler / not |
+| --- | ---: | --- | ---: | --- | ---: | --- |
+| 14 | 17.2 million | 90 / 7 / 3 % | 12.0 million | 75 / 21 / 4 % | 6.3 million | 99 / 1 % |
+| 57 | 6.1 million | 79 / 20 / 1 % | 37.6 million | 83 / 9 / 8 % | 1.6 million | 99 / 1 % |
+| 89 | 20.4 million | 19 / 48 / 33 % | 60.4 million | 98.4 / 1.2 / 0.4 % | 3.4 million | 23 / 77 % |
+| 95 | 8.0 million | 86 / 11 / 3 % | 28.8 million | 73 / 26 / 1 % | 0.4 million | 92 / 8 % |
+
+Places that read by name, by the number of shapes they saw (places, and how many of the reads ran there):
+
+| Position | 1 | 2 to 4 | 5 to 16 | more |
+| --- | --- | --- | --- | --- |
+| 14 | 59,015 (16.1 million) | 2,909 (0.41) | 1,397 (0.47) | 383 (0.20) |
+| 57 | 19,026 (5.65 million) | 1,158 (0.28) | 183 (0.01) | 54 (0.01) |
+| 89 | 44,027 (13.3 million) | 2,539 (0.52) | 504 (0.11) | 945 (6.40) |
+| 95 | 27,807 (4.92 million) | 2,629 (2.85) | 587 (0.08) | 72 (0.09) |
+
+Cycles of the reads and writes by name that no cache answered, in millions (time stamp counter, with part of the counters' own work): 14: 1,475 and 374; 57: 238 and 66; 89: 6,135 and 5,325; 95: 1,001 and 353. At 89, 6.0 million reads and 1.7 million writes of them are at places with too many shapes, with an own property: the table of `keyed-cache` can answer those.
+
+**Position 28** (recorded the same day) is another case: of 5.1 million reads by name, 1.84 million find their property two or more prototypes up, where our caches stop, and they take most of the cycles of the reads that no cache answers. This change does not serve them. The fork's `topic/cached-further-up` does ([measured before](#members-found-further-up-the-prototypes-without-a-walk-issue-2130-27-december-2026), not at this position).
+
+### What was changed, and by replay
+
+The fork's `named-in-the-loop`: `o.x = v` that changes an own value, and a method of a text, are answered within the loop; a place with too many shapes asks the table of `keyed-cache`. "Three topics" is the same with `cheap-builtins` (fork pull request 212) and `fixed-names`. Script thread, each round against the build before in the same round; the runs are in [`cached-reads-visits.tsv`](../measurements/boa-speed/cached-reads-visits.tsv).
+
+| Position | This change: instructions | time | Three topics: instructions | time |
+| --- | --- | --- | --- | --- |
+| 89 | -8.3, -8.5, -8.5 % | -1.6, +0.1, +3.0 % | -9.0, -9.5, -9.2 % | -10.4, -9.9, -7.5 % |
+| 57 | +0.1, +0.3, +0.3 % | +11.9, +9.0, -5.0 % | -2.0, -2.1, -2.2 % | -4.0, -0.7, -12.4 % |
+| 14, rounds 1 and 3 | -0.5, +1.9 % | +6.3, -1.0 % | -3.5, -3.0 % | -0.8, -8.4 % |
+
+Round 2 of position 14 is left out: the run of the build before took another course (185 G instructions, the other rounds 228 and 222 G). Test262 with `-O`, without `trace`, is the same before and after: 43,947 passed, 8,154 failed, 1,477 ignored.
+
+**What does not help, or is not settled.**
+
+- At 89 the change alone takes 8% fewer instructions and no less time. With the three topics the time falls by about a tenth.
+- Alone, it has more mispredicted indirect branches (57: 12 to 17%, 14: 9%, 89: 8 to 11%). The three topics hold the same code and have none of that, so it looks like where the compiler puts the code; this is not shown. The time of 57 alone is within the spread of the rounds.
+- At 14 and 57 the change alone brings no gain that can be told.
+- Position 95 is not among the replays for instructions: its page never comes to rest.
+- Adds and setters stay in the handler: an add can give prototypes new shapes, which the loop must not do.
