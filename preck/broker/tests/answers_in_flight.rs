@@ -254,7 +254,9 @@ fn check_39_a_connect_of_a_body_stream_is_counted() {
     record.hold_pipeline(TEST_PIPELINE_ID, TEST_WEBVIEW_ID, &own);
     let mut unread = Vec::new();
     let mut ports = Vec::new();
-    for _ in 0..20 {
+    // More than the bound, and fewer than the prefetches that may be under way at once: a
+    // prefetch frees its place only when its callback has been dropped, which is not at once.
+    for _ in 0..12 {
         let (stream, process_side) = ipc::channel::<BodyChunkRequest>().expect("a channel");
         unread.push(process_side);
         let builder = RequestBuilder::new(
