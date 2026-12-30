@@ -39,14 +39,15 @@
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
+use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ipc_channel::SerDeError;
 use ipc_channel::ipc::{self, IpcSender};
 use ipc_channel::router::RouterProxy;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize, Serializer};
 
 /// A write that waits for the content process: one answer into one of its senders.
 pub type AnswerJob = Box<dyn FnOnce() + Send + 'static>;
@@ -225,6 +226,28 @@ pub(crate) fn note_channel() {
 /// region, and no bytes, which postcard counts. Does nothing when the thread is not measuring.
 pub fn note_held_region() {
     note(|noted| noted.regions += 1);
+}
+
+/// A plain `IpcSender` in an answer. It is a descriptor in the message like the sender of a
+/// [`GenericSender`](super::GenericSender), which tells the measure of the answer so itself; a
+/// plain one does not, and would not be counted while it is unread.
+#[derive(Debug, Deserialize)]
+#[serde(transparent)]
+pub struct CountedSender<T: Serialize>(pub IpcSender<T>);
+
+impl<T: Serialize> Serialize for CountedSender<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        note_channel();
+        self.0.serialize(serializer)
+    }
+}
+
+impl<T: Serialize> Deref for CountedSender<T> {
+    type Target = IpcSender<T>;
+
+    fn deref(&self) -> &IpcSender<T> {
+        &self.0
+    }
 }
 
 /// What this thread is measuring is an event of its own, which nothing that is sent later builds

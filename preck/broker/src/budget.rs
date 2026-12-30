@@ -196,12 +196,24 @@ impl DescriptorBudget {
     /// Count `cost` descriptors that are about to be in flight, if there is room for them, or
     /// whatever the total if `anyway`.
     pub(crate) fn put_in_flight(&self, cost: usize, anyway: bool) -> bool {
-        let before = self.in_flight.fetch_add(cost, Ordering::Relaxed);
-        if anyway || before.saturating_add(cost) <= self.most_in_flight {
-            return true;
+        // Added only if it fits, so that the count is never seen over the total for what was
+        // then not taken.
+        let mut before = self.in_flight.load(Ordering::Relaxed);
+        loop {
+            let after = before.saturating_add(cost);
+            if !anyway && after > self.most_in_flight {
+                return false;
+            }
+            match self.in_flight.compare_exchange_weak(
+                before,
+                after,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return true,
+                Err(now) => before = now,
+            }
         }
-        self.in_flight.fetch_sub(cost, Ordering::Relaxed);
-        false
     }
 
     /// They have been taken.

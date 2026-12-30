@@ -14,7 +14,7 @@ use ipc_channel::ipc;
 use preck_broker::media::{CHANNEL, MOST_MEDIA_PROCESSES, MOST_MEDIA_STARTS};
 use preck_broker::{ProcessRecord, admit_media_process};
 use preck_media::{MediaChannels, MediaProcessRequest, Page, ToMedia};
-use servo_base::generic_channel::{GenericReceiver, GenericSender, channel};
+use servo_base::generic_channel::{CountedSender, GenericReceiver, GenericSender, channel};
 use servo_base::id::ScriptEventLoopId;
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -156,7 +156,10 @@ fn check_19_the_channel_reaches_the_process_through_the_gate() {
     let (to_media, at_media) = ipc::channel().unwrap();
     let (_from_media, at_content) = ipc::channel().unwrap();
     reply
-        .send(Some((to_media, GenericReceiver::from_ipc(at_content))))
+        .send(Some((
+            CountedSender(to_media),
+            GenericReceiver::from_ipc(at_content),
+        )))
         .unwrap();
     let (to_media, _from_media) = answer.try_recv_timeout(PATIENCE).ok().unwrap().unwrap();
     to_media.send(ToMedia::Ping).unwrap();

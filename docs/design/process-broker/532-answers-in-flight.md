@@ -14,10 +14,12 @@ processes (check 39), and an answer is not done with when it has been written.
 **The rule (Linux).** An answer, port message or message for a script or hang monitor port that
 carries descriptors stays counted after it is written, until the socket says that nothing in it is
 unread (`SIOCOUTQ`, `unread_bytes` of the `ipc-channel` fork). Counted are the regions of shared
-memory, the senders and receivers in the message, and the channel of its own that a message larger
-than one fragment is sent through. The writer asks before each such write, and every 20 ms while
-anything is in flight. Looking at a message without taking it does not count as taking it. The
-sender that the answer was written into is held, and counted, as long.
+memory, the senders and receivers in the message (also the sender in the `Connect` of a request's
+body stream, and the plain senders in the answers for a compiler and a media process,
+`CountedSender`), and the channel of its own that a message larger than one fragment is sent
+through. The writer asks before each such write, and every 20 ms while anything is in flight, also
+while it has other answers to write. Looking at a message without taking it does not count as
+taking it. The sender that the answer was written into is held, and counted, as long.
 
 | Bound | Figure | At the bound |
 |---|---|---|

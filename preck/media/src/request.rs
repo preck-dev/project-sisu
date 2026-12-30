@@ -9,9 +9,8 @@
 
 use std::num::NonZeroU32;
 
-use ipc_channel::ipc::IpcSender;
 use serde::{Deserialize, Serialize};
-use servo_base::generic_channel::{GenericReceiver, GenericSender};
+use servo_base::generic_channel::{CountedSender, GenericReceiver, GenericSender};
 use servo_base::id::ScriptEventLoopId;
 
 use crate::protocol::{FromMedia, ToMedia};
@@ -19,7 +18,7 @@ use crate::protocol::{FromMedia, ToMedia};
 /// The content process's ends of the channel to the media process that was started for it, or
 /// `None` if there is none. The receiver is an IPC one ([`GenericReceiver::from_ipc`]): the
 /// first process's gate turns away an answer that carries a plain `IpcReceiver`.
-pub type MediaChannels = Option<(IpcSender<ToMedia>, GenericReceiver<FromMedia>)>;
+pub type MediaChannels = Option<(CountedSender<ToMedia>, GenericReceiver<FromMedia>)>;
 
 /// A page (a web view) as [`MediaProcessRequest`] names it: the two numbers of its browsing
 /// context's identifier. Each page has a media process, and so a pipe for its sound, of its own.

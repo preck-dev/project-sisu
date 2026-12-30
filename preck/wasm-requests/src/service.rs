@@ -19,7 +19,7 @@ use ipc_channel::ipc;
 use log::{debug, warn};
 use preck_process::{ChildKind, Confinement, Launcher, Lockdown};
 use preck_wasm_compiler::{Reply, Task};
-use servo_base::generic_channel::{self, GenericReceiver, GenericSender};
+use servo_base::generic_channel::{self, CountedSender, GenericReceiver, GenericSender};
 
 use crate::{CompilerChannels, CompilerRequest};
 
@@ -275,7 +275,7 @@ fn run(setup: &Setup, reply: GenericSender<Option<CompilerChannels>>, ended: Rec
             .map_err(|error| warn!("{error}"))
             .ok()?;
         let from_compiler = GenericReceiver::from_ipc(from_compiler);
-        Some((process, (to_compiler, from_compiler)))
+        Some((process, (CountedSender(to_compiler), from_compiler)))
     })();
     let Some((mut process, channels)) = started else {
         let _ = reply.send(None);

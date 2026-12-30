@@ -79,6 +79,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
+use std::time::Instant;
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, unbounded};
 use ipc_channel::router::RouterProxy;
@@ -527,16 +528,23 @@ impl Outbox {
                     // first process has dropped every sender that it answers into) and nothing
                     // that was written is unread: what is in flight stays counted until then,
                     // wherever the receiving end has got to.
+                    // The look is by the clock and not by a quiet queue: jobs that come less than
+                    // `LOOK_AGAIN` apart must not put it off.
+                    let mut looked = Instant::now();
                     loop {
                         let job = if flight.is_empty() {
                             receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
                         } else {
-                            receiver.recv_timeout(LOOK_AGAIN)
+                            receiver.recv_timeout(LOOK_AGAIN.saturating_sub(looked.elapsed()))
                         };
                         match job {
                             Ok(job) => job(),
-                            Err(RecvTimeoutError::Timeout) => flight.look(),
+                            Err(RecvTimeoutError::Timeout) => {},
                             Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                        if looked.elapsed() >= LOOK_AGAIN {
+                            flight.look();
+                            looked = Instant::now();
                         }
                     }
                     while !flight.is_empty() {

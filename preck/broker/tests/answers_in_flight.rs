@@ -15,12 +15,20 @@ use std::time::{Duration, Instant};
 
 use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 use ipc_channel::platform::OsIpcSender;
-use preck_broker::{AnswerBounds, DescriptorBudget, ProcessRecord, ProcessSender};
+use net_traits::blob_url_store::UrlWithBlobClaim;
+use net_traits::request::{BodyChunkRequest, BodySource, Referrer, RequestBody, RequestBuilder};
+use net_traits::{CoreResourceMsg, FetchChannels};
+use preck_broker::{AnswerBounds, DescriptorBudget, ProcessRecord, ProcessSender, resource};
+use preck_media::MediaChannels;
+use preck_wasm_requests::CompilerChannels;
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{
-    GenericSender, GenericSharedMemory, channel, proxy_ipc_sender, use_ipc,
+    CountedSender, GenericSender, GenericSharedMemory, channel, proxy_ipc_sender, use_ipc,
 };
+use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
 use servo_config::opts::{self, Opts};
+use servo_default_resources as _;
+use servo_url::ServoUrl;
 
 #[derive(Debug, Deserialize, Serialize)]
 enum Sent {
@@ -234,4 +242,113 @@ fn check_39_a_port_waits_alone() {
     }
     wait_until("all to be given back", || answers.in_flight() == 0);
     assert_eq!(sender.dropped(), 0);
+}
+
+/// The body stream of a request holds a sender in `Connect`, which the network writes for every
+/// request whose body it streams: unread ones stop at the process's bound.
+#[test]
+fn check_39_a_connect_of_a_body_stream_is_counted() {
+    let record = process(8, &DescriptorBudget::unlimited());
+    let own = ServoUrl::parse("http://www.own.example/page.html").expect("an address");
+    record.hold_url(&own);
+    record.hold_pipeline(TEST_PIPELINE_ID, TEST_WEBVIEW_ID, &own);
+    let mut unread = Vec::new();
+    let mut ports = Vec::new();
+    for _ in 0..20 {
+        let (stream, process_side) = ipc::channel::<BodyChunkRequest>().expect("a channel");
+        unread.push(process_side);
+        let builder = RequestBuilder::new(
+            Some(TEST_WEBVIEW_ID),
+            UrlWithBlobClaim::for_url(own.clone()).expect("not a blob address"),
+            Referrer::NoReferrer,
+        )
+        .origin(own.origin())
+        .body(Some(RequestBody::new(stream, BodySource::Object, None)));
+        let Some(CoreResourceMsg::Fetch(builder, _)) = resource::rule(
+            &record,
+            CoreResourceMsg::Fetch(builder, FetchChannels::Prefetch),
+        ) else {
+            panic!("a request for the process's own origin is passed on");
+        };
+        let body = builder.body.expect("the body is still there");
+        let (chunks, port) = ipc::channel().expect("a channel");
+        ports.push(port);
+        body.clone_stream()
+            .lock()
+            .as_ref()
+            .expect("the stream is still there")
+            .send(BodyChunkRequest::Connect(chunks))
+            .expect("sent");
+        // The network is done with the request.
+        body.close_stream();
+    }
+    let answers = record.answers();
+    wait_until("the writer to wait", || answers.waited() > 0);
+    a_while();
+    assert_eq!((answers.written(), answers.in_flight()), (6, 6));
+
+    // Nothing was dropped: every one arrives as the process reads.
+    wait_until("every stream to have its message", || {
+        unread.retain(|unread| !matches!(unread.try_recv(), Ok(BodyChunkRequest::Connect(_))));
+        unread.is_empty()
+    });
+    wait_until("all to be given back", || answers.in_flight() == 0);
+}
+
+/// The answers for a compiler and for a media process are a plain sender beside a receiver: two
+/// descriptors.
+#[test]
+fn check_39_a_plain_sender_in_an_answer_is_counted() {
+    let record = process(256, &DescriptorBudget::unlimited());
+    let answers = record.answers();
+    let scope = answers.scope_of("test");
+
+    let (theirs, unread_compiler) = ipc::channel::<Option<CompilerChannels>>().expect("a channel");
+    let compiler = proxy_ipc_sender(&scope, theirs).expect("admitted");
+    let (plain, _plain_port) = ipc::channel().expect("a channel");
+    let (_sender, receiver) = channel().expect("a channel");
+    compiler
+        .send(Some((CountedSender(plain), receiver)))
+        .expect("sent");
+    wait_until("the first pair", || answers.written() == 1);
+    wait_until("it to be counted", || answers.in_flight() == 2);
+
+    let (theirs, unread_media) = ipc::channel::<MediaChannels>().expect("a channel");
+    let media = proxy_ipc_sender(&scope, theirs).expect("admitted");
+    let (plain, _plain_port) = ipc::channel().expect("a channel");
+    let (_sender, receiver) = channel().expect("a channel");
+    media
+        .send(Some((CountedSender(plain), receiver)))
+        .expect("sent");
+    wait_until("the second pair", || answers.written() == 2);
+    a_while();
+    assert_eq!(answers.in_flight(), 4);
+
+    assert!(matches!(unread_compiler.recv(), Ok(Some(_))));
+    assert!(matches!(unread_media.recv(), Ok(Some(_))));
+    wait_until("all to be given back", || answers.in_flight() == 0);
+}
+
+/// What the process has taken is given back while small answers, which carry no descriptor, are
+/// written one after another with less than the time between two looks from one to the next.
+#[test]
+fn check_39_what_was_taken_is_given_back_while_other_answers_go_on() {
+    let record = process(256, &DescriptorBudget::unlimited());
+    let answers = record.answers();
+    let (ours, unread) = answered(&record);
+    let (others, small) = answered(&record);
+    ours.send(regions(1)).expect("sent");
+    wait_until("it to be counted", || answers.in_flight() == 1);
+    read_regions(&unread, 1);
+
+    let start = Instant::now();
+    while answers.in_flight() != 0 {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "not given back while other answers go on"
+        );
+        others.send(Sent::Bytes(vec![1])).expect("sent");
+        assert!(matches!(small.recv(), Ok(Sent::Bytes(_))));
+        thread::sleep(Duration::from_millis(2));
+    }
 }
