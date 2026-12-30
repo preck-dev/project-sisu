@@ -9,7 +9,7 @@ use std::sync::Arc as StdArc;
 #[cfg(feature = "devtools")]
 use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use async_recursion::async_recursion;
 use content_security_policy::percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
@@ -486,9 +486,15 @@ pub(crate) async fn wait_for_the_note(page: Option<PipelineId>) {
     let Some(page) = page else {
         return;
     };
-    let until = Instant::now() + NOTE_WAIT;
-    while third_party::awaits_note(page) && Instant::now() < until {
-        tokio::time::sleep(Duration::from_millis(2)).await;
+    let until = tokio::time::Instant::now() + NOTE_WAIT;
+    loop {
+        // Listen before looking, so that a note between the two is not missed.
+        let noted = third_party::noted().notified();
+        tokio::pin!(noted);
+        noted.as_mut().enable();
+        if !third_party::awaits_note(page) || tokio::time::timeout_at(until, noted).await.is_err() {
+            return;
+        }
     }
 }
 
@@ -3083,11 +3089,15 @@ async fn http_network_fetch(
     if credentials_flag && may_use_cookies(request, &url) {
         set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar);
     }
-    context
-        .state
-        .hsts_list
-        .write()
-        .update_hsts_list_from_response(&url, &response.headers);
+    // An embedded site makes the browser keep nothing of it: a list of hosts that are asked
+    // over TLS from now on would name the person as a cookie does.
+    if may_use_cookies(request, &url) {
+        context
+            .state
+            .hsts_list
+            .write()
+            .update_hsts_list_from_response(&url, &response.headers);
+    }
 
     // TODO these steps
     // Step 16

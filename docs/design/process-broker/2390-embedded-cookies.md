@@ -10,7 +10,9 @@ Part of [The first process checks what a content process asks for](../process-br
 
 **Rule.** A cookie message for an address passes, after check 1, only if the process holds a page (or held one a moment ago) that gets the cookies of that address. The page is judged by its own site, the one of the address that the first process put it at or that the network answered it with, and by what the first process noted above it. For a service worker's manager, a page that registered its worker counts. A request that names no page is passed on with its credentials left out unless the same holds. A request that names a page is judged by the network, by that page; a page that was never noted gets no cookies, and a worker's manager, which may name any page, takes cookies only for one that it was given or that registered its worker.
 
-**What it does not close.** A process that shows a site at the top of one tab and in a frame of another may name either page: it has the site's cookies by right.
+**Storage.** A message for web storage, IndexedDB, the Cache API or the storage manager is refused, after the check that the process holds the site, if the process shows that site in embedded documents only. A process that shows no page of the site is not refused: a worker may run after its pages have closed. Channels and workers need no check of the process's word: the first process puts an embedded document's BroadcastChannel apart and refuses it shared and service workers, by what it noted of the page.
+
+**What it does not close.** A process that shows a site at the top of one tab and in a frame of another may name either page: it has the site's cookies and storage by right.
 
 | Piece taken out | Caught by |
 | --- | --- |
@@ -18,3 +20,4 @@ Part of [The first process checks what a content process asks for](../process-br
 | A request without a page keeps its credentials | `check_2390_cookies_only_…` |
 | The page is judged by the address asked for, not its own | `check_2390_a_page_is_judged_by_its_own_site` |
 | A worker's manager keeps the cookies for any page it names | `check_2390_a_workers_manager_…` |
+| `storage_of` does not ask whether only embedded pages show the site | `check_2390_no_storage_…` |

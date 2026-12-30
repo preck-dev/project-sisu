@@ -47,6 +47,16 @@ fn storage_of(
     origin: &ImmutableOrigin,
 ) -> Result<(), Refused> {
     if record.holds_site_of_origin(origin) {
+        // An honest embedded document does not ask (`GlobalScope::is_embedded`).
+        if record.shows_only_embedded(origin) {
+            return Err(Refused::asked_by_a_page(
+                message,
+                format!(
+                    "it asked for the storage of {}, which only embedded pages of it show",
+                    origin.ascii_serialization()
+                ),
+            ));
+        }
         return Ok(());
     }
     Err(Refused::new(

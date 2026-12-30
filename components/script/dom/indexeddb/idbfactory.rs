@@ -494,6 +494,10 @@ impl IDBFactory {
 
     pub(crate) fn abort_pending_upgrades_and_close_databases(&self) {
         let global = self.global();
+        // An embedded document has opened nothing, and is given no bottle to say so for.
+        if global.is_embedded() {
+            return;
+        }
         let connections = self.connections.borrow();
         let pending_upgrades = connections
             .iter()

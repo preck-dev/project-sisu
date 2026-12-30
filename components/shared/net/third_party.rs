@@ -4,7 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Which pages are embedded in another site, and so get and set no cookies
+//! Which pages are embedded in another site, and so get and set no cookies and keep no storage
 //! (`docs/design/third-party.md`). A site is a scheme and a registered domain.
 
 use std::collections::VecDeque;
@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use servo_base::id::{PipelineId, ScriptEventLoopId};
 use servo_config::pref;
 use servo_url::{ImmutableOrigin, ServoUrl};
+use tokio::sync::Notify;
 
 use crate::pub_domains::Site;
 
@@ -47,9 +48,13 @@ impl Above {
 
     /// Whether what has these pages above it, or is made of them, is of the site of `url` alone.
     pub fn allows(&self, url: &ServoUrl) -> bool {
+        self.allows_origin(&url.origin())
+    }
+
+    fn allows_origin(&self, origin: &ImmutableOrigin) -> bool {
         match self {
             Above::Nothing => true,
-            Above::OneSite(site) => *site == Site::from_origin(&url.origin()),
+            Above::OneSite(site) => *site == Site::from_origin(origin),
             Above::SeveralSites(_) => false,
         }
     }
@@ -67,19 +72,32 @@ impl Above {
 /// waits (`network_keepalive_time_after_page_ms`), so that the request still gets its cookies.
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(60);
 
+/// How many pages are kept for one script at one scope of a service worker. The worker asks in
+/// the name of the page that first registered it; the next few are kept in case that
+/// registration failed. A page that registers the same again is forgotten as any other.
+const MOST_KEPT_REGISTRANTS: usize = 4;
+
+/// The pages that registered the service workers of one origin, by scope and script.
+type Registrants = FxHashMap<(ServoUrl, ServoUrl), Vec<PipelineId>>;
+
+/// An origin, and whether it is that of private pages: each has service workers of its own.
+type RegistrantsKey = (ImmutableOrigin, bool);
+
 #[derive(Default)]
 struct Pages {
     above: FxHashMap<PipelineId, Above>,
+    /// Those of them that are private pages. Forgotten with the entry in `above`.
+    private: FxHashSet<PipelineId>,
     /// The pages that are gone, the one that went first at the front.
     gone: VecDeque<(PipelineId, Instant)>,
     /// The pages that registered a service worker of an origin. The worker asks in their name,
     /// also after they are gone, so they are not forgotten.
-    registered: FxHashMap<ImmutableOrigin, FxHashSet<PipelineId>>,
+    registered: FxHashMap<RegistrantsKey, Registrants>,
     /// The pages that have connected to a shared worker of a manager. A shared worker asks in the
     /// name of the page that started it for as long as it runs, so they are not forgotten before
     /// its manager ends.
     connected: FxHashMap<ScriptEventLoopId, FxHashSet<PipelineId>>,
-    /// The pages whose time was up while a manager held them.
+    /// The pages whose time was up while a manager or a registration held them.
     outlived: FxHashSet<PipelineId>,
 }
 
@@ -90,15 +108,81 @@ impl Pages {
                 break;
             }
             self.gone.pop_front();
-            if self.registered.values().any(|pages| pages.contains(&page)) {
-                continue;
-            }
-            if self.is_connected(page) {
+            if self.is_held(page) {
                 self.outlived.insert(page);
             } else {
                 self.above.remove(&page);
+                self.private.remove(&page);
             }
         }
+    }
+
+    fn is_held(&self, page: PipelineId) -> bool {
+        self.is_connected(page) || self.is_registrant(page)
+    }
+
+    fn is_registrant(&self, page: PipelineId) -> bool {
+        self.registered
+            .values()
+            .flat_map(|registrants| registrants.values())
+            .any(|pages| pages.contains(&page))
+    }
+
+    /// `pages` are held by one holder less. One that nothing holds any more, and whose time was
+    /// up, is forgotten a while from `now`.
+    fn let_go(&mut self, pages: impl IntoIterator<Item = PipelineId>, now: Instant) {
+        for page in pages {
+            if !self.is_held(page) && self.outlived.remove(&page) {
+                self.gone.push_back((page, now));
+            }
+        }
+        self.forget(now);
+    }
+
+    fn register(&mut self, key: &RegistrantsKey, job: (ServoUrl, ServoUrl), page: PipelineId) {
+        let pages = self
+            .registered
+            .entry(key.clone())
+            .or_default()
+            .entry(job)
+            .or_default();
+        if pages.len() < MOST_KEPT_REGISTRANTS && !pages.contains(&page) {
+            pages.push(page);
+        }
+    }
+
+    fn unregister(&mut self, key: &RegistrantsKey, scope: &ServoUrl, now: Instant) {
+        let mut removed = Vec::new();
+        if let Some(registrants) = self.registered.get_mut(key) {
+            registrants.retain(|(registered_scope, _), pages| {
+                let keep = registered_scope != scope;
+                if !keep {
+                    removed.append(pages);
+                }
+                keep
+            });
+        }
+        self.let_go(removed, now);
+    }
+
+    /// The private session has ended, and its service workers with it.
+    fn private_session_ended(&mut self, now: Instant) {
+        let mut removed = Vec::new();
+        self.registered.retain(|(_, is_private), registrants| {
+            if *is_private {
+                removed.extend(registrants.drain().flat_map(|(_, pages)| pages));
+            }
+            !*is_private
+        });
+        self.let_go(removed, now);
+    }
+
+    fn pages_that_registered(&self, origin: &ImmutableOrigin) -> Vec<PipelineId> {
+        [false, true]
+            .into_iter()
+            .filter_map(|is_private| self.registered.get(&(origin.clone(), is_private)))
+            .flat_map(|registrants| registrants.values().flatten().copied())
+            .collect()
     }
 
     fn is_connected(&self, page: PipelineId) -> bool {
@@ -107,12 +191,8 @@ impl Pages {
 
     /// The manager has ended. A page that only it kept is forgotten a while from `now`.
     fn manager_ended(&mut self, manager: ScriptEventLoopId, now: Instant) {
-        for page in self.connected.remove(&manager).unwrap_or_default() {
-            if !self.is_connected(page) && self.outlived.remove(&page) {
-                self.gone.push_back((page, now));
-            }
-        }
-        self.forget(now);
+        let pages = self.connected.remove(&manager).unwrap_or_default();
+        self.let_go(pages, now);
     }
 }
 
@@ -122,6 +202,14 @@ static PAGES: LazyLock<RwLock<Pages>> = LazyLock::new(Default::default);
 
 /// Whether a page that is not in [`PAGES`] is refused. A constellation says so.
 static EVERY_PAGE_IS_NOTED: AtomicBool = AtomicBool::new(false);
+
+/// Told of each page that is noted, for whoever waits for one ([`awaits_note`]).
+static NOTED: LazyLock<Notify> = LazyLock::new(Notify::new);
+
+/// What [`note_page`] wakes.
+pub fn noted() -> &'static Notify {
+    &NOTED
+}
 
 /// From now on every page is noted before it asks for anything.
 pub fn every_page_is_noted() {
@@ -142,9 +230,21 @@ fn read() -> std::sync::RwLockReadGuard<'static, Pages> {
 
 /// The pages above `page`.
 pub fn note_page(page: PipelineId, above: Above) {
-    let mut pages = write();
-    pages.forget(Instant::now());
-    pages.above.insert(page, above);
+    {
+        let mut pages = write();
+        pages.forget(Instant::now());
+        pages.above.insert(page, above);
+    }
+    NOTED.notify_waiters();
+}
+
+/// `page` is a private page. Said after [`note_page`], by whoever knows the session.
+pub fn note_private_page(page: PipelineId) {
+    write().private.insert(page);
+}
+
+fn is_private_page(page: PipelineId) -> bool {
+    read().private.contains(&page)
 }
 
 /// `page` is closed. It is forgotten a while later.
@@ -175,6 +275,12 @@ pub fn blocked() -> bool {
     pref!(network_cookies_third_party_blocked)
 }
 
+/// Whether embedded sites are refused in a session. A private one (`private`) always refuses,
+/// whatever the person chose.
+pub fn refuses(private: bool) -> bool {
+    private || blocked()
+}
+
 /// Whether the note of `page` may still be on its way. A process makes the number of a blank
 /// frame itself, and the frame's first request can reach the first process before the message
 /// that makes the constellation note the page: the two go on different channels.
@@ -182,22 +288,32 @@ pub fn awaits_note(page: PipelineId) -> bool {
     blocked() && EVERY_PAGE_IS_NOTED.load(Ordering::Relaxed) && above(page).is_none()
 }
 
-/// `page` registered a service worker of `origin`.
-pub fn note_worker_registration(origin: &ImmutableOrigin, page: PipelineId) {
-    write()
-        .registered
-        .entry(origin.clone())
-        .or_default()
-        .insert(page);
+/// `page` asked to register the script `script` at `scope`, of `origin`.
+pub fn note_worker_registration(
+    origin: &ImmutableOrigin,
+    is_private: bool,
+    scope: &ServoUrl,
+    script: &ServoUrl,
+    page: PipelineId,
+) {
+    let key = (origin.clone(), is_private);
+    write().register(&key, (scope.clone(), script.clone()), page);
 }
 
-/// The pages that registered a service worker of `origin`.
+/// The registration of `scope`, of `origin`, is removed.
+pub fn note_worker_unregistration(origin: &ImmutableOrigin, is_private: bool, scope: &ServoUrl) {
+    let key = (origin.clone(), is_private);
+    write().unregister(&key, scope, Instant::now());
+}
+
+/// The private session has ended: the pages that registered its service workers are let go.
+pub fn private_session_ended() {
+    write().private_session_ended(Instant::now());
+}
+
+/// The pages that registered a service worker of `origin`, in either session.
 pub fn pages_that_registered(origin: &ImmutableOrigin) -> Vec<PipelineId> {
-    read()
-        .registered
-        .get(origin)
-        .map(|pages| pages.iter().copied().collect())
-        .unwrap_or_default()
+    read().pages_that_registered(origin)
 }
 
 /// What is above a page that is made in the page `parent`, whose document is of `origin`. An
@@ -234,12 +350,36 @@ pub fn cookies_allowed(
     document: Option<&ImmutableOrigin>,
     url: &ServoUrl,
 ) -> bool {
-    if !blocked() {
+    page.is_none_or(|page| shares_with(page, document, &url.origin(), false))
+}
+
+/// Whether the document or worker of `origin` in `page` is embedded in another site: then it has
+/// no storage and no channel that it shares with its own site (`docs/design/third-party.md`).
+pub fn is_embedded(page: PipelineId, origin: &ImmutableOrigin) -> bool {
+    // A tab's own page is inside no other, also with an opaque origin (a `data:` address).
+    above(page) != Some(Above::Nothing) && !has_storage_of(page, origin, origin)
+}
+
+/// Whether the document or worker of `document` in `page` has the storage of `origin` as a site
+/// of its own has it. In a private page no exception gives it to an embedded one.
+pub fn has_storage_of(
+    page: PipelineId,
+    document: &ImmutableOrigin,
+    origin: &ImmutableOrigin,
+) -> bool {
+    shares_with(page, Some(document), origin, is_private_page(page))
+}
+
+/// Whether what `document` in `page` asks of `address` is that of a site of its own.
+fn shares_with(
+    page: PipelineId,
+    document: Option<&ImmutableOrigin>,
+    address: &ImmutableOrigin,
+    private: bool,
+) -> bool {
+    if !refuses(private) {
         return true;
     }
-    let Some(page) = page else {
-        return true;
-    };
     let Some(above) = above(page) else {
         return !EVERY_PAGE_IS_NOTED.load(Ordering::Relaxed);
     };
@@ -247,10 +387,11 @@ pub fn cookies_allowed(
         Some(origin) => above.with(origin),
         None => above,
     };
-    chain.allows(url) ||
-        chain
-            .top()
-            .is_some_and(|top| excepted(top, &pref!(network_cookies_third_party_allowed_sites)))
+    chain.allows_origin(address) ||
+        (!private &&
+            chain.top().is_some_and(|top| {
+                excepted(top, &pref!(network_cookies_third_party_allowed_sites))
+            }))
 }
 
 #[cfg(test)]
@@ -263,6 +404,11 @@ mod tests {
 
     fn url(address: &str) -> ServoUrl {
         ServoUrl::parse(address).unwrap()
+    }
+
+    fn job(scope: &str, script: &str) -> (ServoUrl, ServoUrl) {
+        let at = |path| url(&format!("https://a.com{path}"));
+        (at(scope), at(script))
     }
 
     fn chain(pages: &[&str]) -> Above {
@@ -292,6 +438,27 @@ mod tests {
     }
 
     #[test]
+    fn a_document_below_another_site_is_embedded() {
+        let page = PipelineId {
+            namespace_id: PipelineNamespaceId(7),
+            index: Index::new(4).unwrap(),
+        };
+        let own = url("https://a.com/").origin();
+        note_page(page, Above::Nothing);
+        assert!(!is_embedded(page, &own));
+        note_page(page, chain(&["https://www.a.com/"]));
+        assert!(!is_embedded(page, &own));
+        note_page(page, chain(&["https://b.com/"]));
+        assert!(is_embedded(page, &own));
+        // A tab's own page at a `data:` address is inside no other; a frame at one is.
+        let opaque = url("data:text/html,x").origin();
+        note_page(page, Above::Nothing);
+        assert!(!is_embedded(page, &opaque));
+        note_page(page, chain(&["https://a.com/"]));
+        assert!(is_embedded(page, &opaque));
+    }
+
+    #[test]
     fn an_exception_names_the_site_in_the_address_field() {
         let top = Site::from_origin(&url("https://shop.a.com/").origin());
         assert!(excepted(&top, "c.com, A.com"));
@@ -311,8 +478,8 @@ mod tests {
             pages.above.insert(page(index), Above::Nothing);
             pages.gone.push_back((page(index), now));
         }
-        let origin = url("https://a.com/").origin();
-        pages.registered.entry(origin).or_default().insert(page(2));
+        let ordinary = (url("https://a.com/").origin(), false);
+        pages.register(&ordinary, job("/", "/sw.js"), page(2));
         pages.forget(now + FORGOTTEN_AFTER);
         assert_eq!(pages.above.len(), 2);
         pages.forget(now + FORGOTTEN_AFTER + Duration::from_millis(1));
@@ -350,5 +517,97 @@ mod tests {
         assert!(pages.above.contains_key(&page));
         pages.forget(end + FORGOTTEN_AFTER + millisecond);
         assert!(!pages.above.contains_key(&page));
+    }
+
+    #[test]
+    fn a_page_that_registers_a_service_worker_again_is_not_kept_for_ever() {
+        let page = |index| PipelineId {
+            namespace_id: PipelineNamespaceId(7),
+            index: Index::new(index).unwrap(),
+        };
+        let now = Instant::now();
+        let later = now + 2 * FORGOTTEN_AFTER;
+        let ordinary = (url("https://a.com/").origin(), false);
+        let mut pages = Pages::default();
+        for index in 1..=20 {
+            pages.above.insert(page(index), Above::Nothing);
+            pages.register(&ordinary, job("/", "/sw.js"), page(index));
+            pages.gone.push_back((page(index), now));
+        }
+        pages.forget(later);
+        assert_eq!(pages.above.len(), MOST_KEPT_REGISTRANTS);
+        assert!(pages.above.contains_key(&page(1)));
+
+        // Another scope is another worker.
+        pages.unregister(&ordinary, &job("/other", "/sw.js").0, later);
+        pages.forget(later + 2 * FORGOTTEN_AFTER);
+        assert_eq!(pages.above.len(), MOST_KEPT_REGISTRANTS);
+        // Unregistered, its pages have their while from then on.
+        pages.unregister(&ordinary, &job("/", "/sw.js").0, later);
+        assert_eq!(pages.above.len(), MOST_KEPT_REGISTRANTS);
+        pages.forget(later + 2 * FORGOTTEN_AFTER);
+        assert!(pages.above.is_empty());
+    }
+
+    fn numbered(index: u32) -> PipelineId {
+        PipelineId {
+            namespace_id: PipelineNamespaceId(8),
+            index: Index::new(index).unwrap(),
+        }
+    }
+
+    /// Four ordinary pages have the places of one script; a private page registers it too.
+    fn four_ordinary_and_one_private() -> (Pages, RegistrantsKey, RegistrantsKey) {
+        let origin = url("https://a.com/").origin();
+        let (ordinary, private) = ((origin.clone(), false), (origin, true));
+        let mut pages = Pages::default();
+        for index in 1..=4 {
+            pages.register(&ordinary, job("/", "/sw.js"), numbered(index));
+        }
+        pages.register(&private, job("/", "/sw.js"), numbered(5));
+        (pages, ordinary, private)
+    }
+
+    #[test]
+    fn ordinary_pages_do_not_take_the_places_of_private_ones() {
+        let (pages, ordinary, _) = four_ordinary_and_one_private();
+        assert!(pages.is_registrant(numbered(5)));
+        assert_eq!(pages.pages_that_registered(&ordinary.0).len(), 5);
+    }
+
+    #[test]
+    fn a_private_unregistration_leaves_the_ordinary_worker_its_pages() {
+        let (mut pages, _, private) = four_ordinary_and_one_private();
+        pages.unregister(&private, &job("/", "/sw.js").0, Instant::now());
+        assert!(!pages.is_registrant(numbered(5)));
+        assert!((1..=4).all(|index| pages.is_registrant(numbered(index))));
+    }
+
+    #[test]
+    fn the_end_of_the_private_session_lets_its_pages_go() {
+        let (mut pages, _, _) = four_ordinary_and_one_private();
+        let now = Instant::now();
+        pages.above.insert(numbered(5), Above::Nothing);
+        pages.private.insert(numbered(5));
+        pages.gone.push_back((numbered(5), now));
+        let later = now + 2 * FORGOTTEN_AFTER;
+        pages.forget(later);
+        assert!(pages.above.contains_key(&numbered(5)));
+        pages.private_session_ended(later);
+        assert!((1..=4).all(|index| pages.is_registrant(numbered(index))));
+        assert!(!pages.is_registrant(numbered(5)));
+        pages.forget(later + 2 * FORGOTTEN_AFTER);
+        assert!(!pages.above.contains_key(&numbered(5)));
+        assert!(!pages.private.contains(&numbered(5)));
+    }
+
+    #[test]
+    fn a_private_page_below_another_site_is_embedded() {
+        let own = url("https://a.com/").origin();
+        note_page(numbered(9), chain(&["https://a.com/"]));
+        note_private_page(numbered(9));
+        assert!(!is_embedded(numbered(9), &own));
+        note_page(numbered(9), chain(&["https://b.com/"]));
+        assert!(is_embedded(numbered(9), &own));
     }
 }
