@@ -476,13 +476,18 @@ mod tests {
     #[test]
     fn lists_are_cut_only_while_they_follow_each_other_quickly() {
         let ms = |ms| Some(Duration::from_millis(ms));
-        assert!(!cuts("burst", None, false), "The first list is whole");
-        assert!(cuts("burst", ms(33), false));
-        assert!(cuts("", ms(33), false), "The default");
-        assert!(!cuts("burst", ms(250), false));
-        assert!(!cuts("burst", ms(33), true), "A gliding page");
-        assert!(cuts("always", None, true));
-        assert!(!cuts("off", ms(33), false));
+        assert!(!cuts("burst", None, None, false), "The first list is whole");
+        assert!(cuts("burst", ms(33), None, false));
+        assert!(cuts("", ms(33), None, false), "The default");
+        assert!(!cuts("burst", ms(250), None, false));
+        assert!(!cuts("burst", ms(33), None, true), "A gliding page");
+        assert!(!cuts("burst", ms(33), ms(100), false), "The person scrolls");
+        assert!(
+            cuts("burst", ms(33), ms(250), false),
+            "Scrolled a while ago"
+        );
+        assert!(cuts("always", None, ms(0), true));
+        assert!(!cuts("off", ms(33), None, false));
     }
 
     #[test]
