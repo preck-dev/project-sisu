@@ -151,6 +151,8 @@ pub struct HttpState {
     pub verifier_for: fn(&ProxyConfig) -> VerifierChoice,
     pub override_manager: CertificateErrorOverrideManager,
     pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
+    /// Whether this is the state of private pages (`net_traits::third_party::refuses`).
+    pub is_private: bool,
 }
 
 /// Go over to another proxy configuration (rule XP10 of `docs/design/proxy.md`). Every
@@ -453,8 +455,9 @@ pub fn determine_requests_referrer(
 }
 
 /// Whether cookies go with `request` when it asks for `url`, and are taken from the answer
-/// (`net_traits::third_party`). Asked for each address of a redirect.
-pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl) -> bool {
+/// (`net_traits::third_party`). Asked for each address of a redirect. `private` is
+/// [`HttpState::is_private`].
+pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl, private: bool) -> bool {
     let document = match (&request.mode, &request.origin) {
         (RequestMode::Navigate, _) => None,
         (_, Origin::Origin(origin)) => Some(origin),
@@ -470,11 +473,11 @@ pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl) -> bool {
     if document.is_none() &&
         request.mode != RequestMode::Navigate &&
         request.pipeline_id.is_some() &&
-        third_party::blocked()
+        third_party::refuses(private)
     {
         return false;
     }
-    third_party::cookies_allowed(request.pipeline_id, document, url)
+    third_party::cookies_allowed(request.pipeline_id, document, url, private)
 }
 
 /// How long a request waits for the note of its page ([`third_party::awaits_note`]). A page that
@@ -482,12 +485,12 @@ pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl) -> bool {
 const NOTE_WAIT: Duration = Duration::from_secs(2);
 
 /// Waits until the constellation has noted the page that asks, or [`NOTE_WAIT`].
-pub(crate) async fn wait_for_the_note(page: Option<PipelineId>) {
+pub(crate) async fn wait_for_the_note(page: Option<PipelineId>, private: bool) {
     let Some(page) = page else {
         return;
     };
     let until = Instant::now() + NOTE_WAIT;
-    while third_party::awaits_note(page) && Instant::now() < until {
+    while third_party::awaits_note(page, private) && Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
 }
@@ -2018,10 +2021,10 @@ async fn http_network_or_cache_fetch(
         // Substep 1
         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
         // XXXManishearth http_loader has block_cookies: support content blocking here too
-        wait_for_the_note(http_request.pipeline_id).await;
+        wait_for_the_note(http_request.pipeline_id, context.state.is_private).await;
         // An embedded site is not told a password either: it would name the person as well as a
         // cookie does.
-        let may_identify = may_use_cookies(http_request, &current_url);
+        let may_identify = may_use_cookies(http_request, &current_url, context.state.is_private);
         if may_identify {
             set_request_cookies(
                 &current_url,
@@ -2222,7 +2225,11 @@ async fn http_network_or_cache_fetch(
         !cors_flag &&
         include_credentials &&
         response.headers.contains_key(WWW_AUTHENTICATE) &&
-        may_use_cookies(&fetch_params.request, &fetch_params.request.current_url())
+        may_use_cookies(
+            &fetch_params.request,
+            &fetch_params.request.current_url(),
+            context.state.is_private,
+        )
     {
         // TODO: Step 14.1 Spec says requires testing on multiple WWW-Authenticate headers
 
@@ -3080,7 +3087,7 @@ async fn http_network_fetch(
 
     // TODO this step isn't possible yet
     // Step 15
-    if credentials_flag && may_use_cookies(request, &url) {
+    if credentials_flag && may_use_cookies(request, &url, context.state.is_private) {
         set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar);
     }
     context

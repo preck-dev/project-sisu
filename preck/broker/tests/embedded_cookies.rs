@@ -18,6 +18,7 @@ use servo_base::generic_channel::{self, GenericCallback};
 use servo_base::id::{
     Index, PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId, WebViewId,
 };
+use servo_config::prefs;
 // The list of public suffixes is read through the resource reader, as in the engine.
 use servo_default_resources as _;
 use servo_url::ServoUrl;
@@ -114,6 +115,30 @@ fn check_2390_a_page_is_judged_by_its_own_site() {
         passed_without_a_page(&record, tab, &own),
         CredentialsMode::Omit
     );
+}
+
+#[test]
+fn check_2390_a_private_process_is_refused_where_an_exception_holds() {
+    third_party::every_page_is_noted();
+    PipelineNamespace::install(PipelineNamespaceId(6));
+    let tab = WebViewId::new(PainterId::from(IdNamespace(3)));
+    let own = url("http://www.own.example/page.html");
+    // A site of this test alone: the others of this program expect no exception.
+    let top = Above::Nothing.with(&url("http://excepted.example/").origin());
+    let mut preferences = prefs::get().clone();
+    preferences.network_cookies_third_party_allowed_sites = "excepted.example".into();
+    prefs::set(preferences);
+    third_party::note_page(page(31), top);
+
+    let ordinary = ProcessRecord::quiet("test");
+    let private = ProcessRecord::quiet("test");
+    private.set_private_session();
+    for record in [&ordinary, &private] {
+        record.hold_url(&own);
+        record.hold_pipeline(page(31), tab, &own);
+    }
+    assert!(may_read(&ordinary, &own));
+    assert!(!may_read(&private, &own));
 }
 
 /// The credentials mode that a request for `of` that names `named` is passed on with.

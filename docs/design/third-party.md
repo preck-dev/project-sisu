@@ -22,6 +22,10 @@ Such a request carries no HTTP authentication either: none from the address or t
 
 The network is in the first process and reads what that process wrote. A content process is held to it too ([its check](process-broker/2390-embedded-cookies.md)).
 
+## Private windows
+
+A private session always refuses, whatever the two preferences say (`net_traits::third_party::refuses`). The network knows its state for private pages, `document.cookie` and `cookieStore` know their script thread, and the first process knows the records of private processes.
+
 ## Exceptions
 
 - `network_cookies_third_party_blocked` (on): off, and nothing is refused.

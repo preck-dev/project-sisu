@@ -170,16 +170,21 @@ pub fn above(page: PipelineId) -> Option<Above> {
     read().above.get(&page).cloned()
 }
 
-/// Whether cookies are refused to embedded sites at all.
-pub fn blocked() -> bool {
-    pref!(network_cookies_third_party_blocked)
+/// Whether cookies are refused to embedded sites in a session. A private one (`private`)
+/// always refuses, whatever the person chose, and no exception holds in it.
+///
+/// This is the one place that says so. Who asks knows which session it is: a script thread
+/// (`ScriptThread::is_private`), the constellation (`EventLoop::is_private`), the network
+/// (`HttpState::is_private`) or the record of a content process.
+pub fn refuses(private: bool) -> bool {
+    private || pref!(network_cookies_third_party_blocked)
 }
 
 /// Whether the note of `page` may still be on its way. A process makes the number of a blank
 /// frame itself, and the frame's first request can reach the first process before the message
 /// that makes the constellation note the page: the two go on different channels.
-pub fn awaits_note(page: PipelineId) -> bool {
-    blocked() && EVERY_PAGE_IS_NOTED.load(Ordering::Relaxed) && above(page).is_none()
+pub fn awaits_note(page: PipelineId, private: bool) -> bool {
+    refuses(private) && EVERY_PAGE_IS_NOTED.load(Ordering::Relaxed) && above(page).is_none()
 }
 
 /// `page` registered a service worker of `origin`.
@@ -228,13 +233,14 @@ fn excepted(top: &Site, allowed_sites: &str) -> bool {
 ///
 /// `page` is the page that asks, `None` for what no page asks for (the embedder). `document` is
 /// the origin of the document that asks. It is `None` for a navigation, which is judged by the
-/// pages above the one that is loaded.
+/// pages above the one that is loaded. `private` says whether the session is ([`refuses`]).
 pub fn cookies_allowed(
     page: Option<PipelineId>,
     document: Option<&ImmutableOrigin>,
     url: &ServoUrl,
+    private: bool,
 ) -> bool {
-    if !blocked() {
+    if !refuses(private) {
         return true;
     }
     let Some(page) = page else {
@@ -248,9 +254,10 @@ pub fn cookies_allowed(
         None => above,
     };
     chain.allows(url) ||
-        chain
-            .top()
-            .is_some_and(|top| excepted(top, &pref!(network_cookies_third_party_allowed_sites)))
+        (!private &&
+            chain.top().is_some_and(|top| {
+                excepted(top, &pref!(network_cookies_third_party_allowed_sites))
+            }))
 }
 
 #[cfg(test)]

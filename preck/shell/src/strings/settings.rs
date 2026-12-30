@@ -86,8 +86,7 @@ pub const Q_PUT_BACK: &str =
 pub const G_SETS: &str = "What this mode sets";
 pub const GROUP_EMBEDDED: &str = "Embedded sites";
 pub const THIRD_NAME: &str = "Cookies and data of embedded sites";
-pub const THIRD_SAYS: &str =
-    "Whether a site shown inside another site, like an ad or a video, can use cookies there.";
+pub const THIRD_SAYS: &str = "Whether a site shown inside another site, like an ad or a video, can use cookies there. Private windows always refuse it.";
 pub const THIRD_REFUSED: &str = "Refused";
 pub const THIRD_ALLOWED: &str = "Allowed";
 pub const EXCEPTED_NAME: &str = "Sites where embedded sites are allowed";

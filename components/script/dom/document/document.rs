@@ -3663,6 +3663,7 @@ impl Document {
             Some(self.window.as_global_scope().pipeline_id()),
             Some(self.origin().immutable()),
             url,
+            ScriptThread::is_private(),
         )
     }
 
