@@ -223,6 +223,11 @@ impl IndependentFormattingContext {
                     }
                     Self::construct_foreign_objects(context, node, &mut contents, propagated_data);
                 }
+                if contents.is_svg_picture_only() {
+                    base_fragment_info
+                        .flags
+                        .insert(FragmentFlags::IS_SVG_PICTURE_ONLY);
+                }
 
                 return IndependentFormattingContextContents::Replaced(contents, widget);
             },
