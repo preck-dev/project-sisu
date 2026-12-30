@@ -33,8 +33,9 @@ use js::rust::Handle;
 use js::rust::wrappers2::{
     AddPromiseReactions, FinishLoadingDynamicImportedModule, FinishLoadingImportedModule,
     FinishLoadingImportedModuleFailed, FinishLoadingImportedModuleFailedWithPendingException,
-    GetModuleNamespace, GetModuleRequestType, IsPromiseObject, JS_GetScriptPrivate,
-    LoadRequestedModules1, ModuleEvaluate, ModuleLink, NewFunctionWithReserved,
+    GetModuleNamespace, GetModuleRequestType, IsPromiseObject, JS_ClearPendingException,
+    JS_GetPendingException, JS_GetScriptPrivate, LoadRequestedModules1, ModuleEvaluate, ModuleLink,
+    NewFunctionWithReserved,
 };
 #[cfg(feature = "spidermonkey")]
 use net_traits::blob_url_store::UrlWithBlobClaim;
@@ -400,11 +401,17 @@ fn continue_dynamic_import(realm: &mut CurrentRealm, promise: RootedPromise, mod
             rooted!(&in(cx) let mut rval = UndefinedValue());
 
             // c. Let evaluatePromise be module.Evaluate().
-            assert!(unsafe { ModuleEvaluate(cx, module.handle(), rval.handle_mut()) });
+            let evaluated = unsafe { ModuleEvaluate(cx, module.handle(), rval.handle_mut()) };
 
-            if !rval.is_object() {
-                let error = RethrowError::from_pending_exception(cx);
-                return inner_promise.reject(cx, error.handle());
+            // False: there is no memory for the evaluation's promise, or the script was stopped.
+            // The `import()` is rejected, with `undefined` if there is no error.
+            if !evaluated || !rval.is_object() {
+                rooted!(&in(cx) let mut exception = UndefinedValue());
+                unsafe {
+                    JS_GetPendingException(cx, exception.handle_mut());
+                    JS_ClearPendingException(cx);
+                }
+                return inner_promise.reject(cx, exception.handle());
             }
 
             rooted!(&in(cx) let evaluate_promise = rval.to_object());
