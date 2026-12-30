@@ -495,7 +495,9 @@ pub(crate) async fn wait_for_the_note(page: Option<PipelineId>, private: bool) {
         let noted = third_party::noted().notified();
         tokio::pin!(noted);
         noted.as_mut().enable();
-        if !third_party::awaits_note(page, private) || tokio::time::timeout_at(until, noted).await.is_err() {
+        if !third_party::awaits_note(page, private) ||
+            tokio::time::timeout_at(until, noted).await.is_err()
+        {
             return;
         }
     }
