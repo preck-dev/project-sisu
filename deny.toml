@@ -49,11 +49,6 @@ ignore = [
     # The crate `cookie` 0.16 is used by `webdriver` 0.54.0,
     # which still requires `cookie` 0.16 and has no patched version.
     "RUSTSEC-2026-0594",
-    # A fault in `zbus` 5.19.0. It concerns us: on Linux, accessibility, location and keep-awake
-    # can stop until a restart (found by reading, not tried). It is mended in `zbus` 6.9.0 only,
-    # and we cannot raise it yet: `accesskit_unix`, `atspi-common` and `atspi-proxies` still ask
-    # for 5.x in their newest versions. Look again when those crates take `zbus` 6 (#2156).
-    "RUSTSEC-2026-0724",
 ]
 
 # This section is considered when running `cargo deny check licenses`
