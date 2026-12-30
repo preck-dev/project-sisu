@@ -9,19 +9,52 @@
 - **Status:** measured; a recommendation. Nothing in the browser changes.
 - **Date:** 30 December 2026
 - **Issue:** [#561](https://github.com/preck-dev/project-sisu/issues/561). It takes up the largest cause without a step in [late-sites-again.md](../boa-swap/late-sites-again.md), and checks the decision of [after-switch.md](after-switch.md).
-- **Tools and every figure:** [`heat/`](../../measurements/boa-speed/heat/README.md)
+- **Tools and every figure:** [`heat/`](../../measurements/boa-speed/heat/README.md). Section 1 has the pin `7d0bee8d`, sections 2 and 3 the pin before it, `52c01cd1`, whose visits summed to 148.2 s. The pin of `dev` since then, `ef9bd58b`, is in none of them
 
 **In short.**
 
 - **Recommendation: still no compiler. The interpreter first, and there the reads and writes of properties and of outer variables.** They are 14.9 of the 34.0 s; going from one opcode to the next, which only a compiler takes away, is 6.7 s.
-- **Boa runs scripts as fast as SpiderMonkey without its compilers:** @@boa@@ against @@nojit@@ s at the 12 sites. With them SpiderMonkey needs @@sm@@ s.
-- **@@The steps between the two@@**
+- **Boa runs scripts about as fast as SpiderMonkey without its compilers:** 54.2 ± 1.8 against 57.6 ± 8.0 s at the 12 sites, and 39.0 ± 0.8 against 39.2 ± 0.3 s without position 14, where the visits differ most. With its compilers SpiderMonkey needs 8.6 s.
+- **So a plain interpreter written in C++ is no longer ahead of Boa's.** With reading, built-ins and collections, Boa's whole script work is 63 s behind SpiderMonkey's. Of these an interpreter like SpiderMonkey's plainest one closes 14 s. About 35 s are its generated interpreter with inline caches, and about 15 s its compilers (these two calculated, section 1).
 - **Nearly all of the time is in very little code.** The hottest 1 % of the functions have 92 % of this time at position 14, 65 % at 57, 98 % at 89 and 96 % at 95. So a compiler would have little to compile. That is not what speaks against it.
 - **What speaks against it is the price:** the ban on new machine code in page processes would rest on one more process of ours, and a wrong check in the compiled code is a fault of memory safety that a page can reach. For that it would bring at most 24.5 of the 148.2 s, and nothing to anybody before the lockdown is on in the download.
 
 ## 1. SpiderMonkey without its compilers at the same 12 sites
 
-@@table: Boa, nojit, blinterp, baseline, sm: usable, running, reading, built-ins, collections, waiting; with errors@@
+Three quiet visits of each site with each engine, in turns, on 30 December. Seconds until the page can be used, summed over the 12 sites, with the standard error:
+
+| | Boa, ordinary build | Boa with a recorded profile | SpiderMonkey without its compilers | SpiderMonkey |
+| --- | ---: | ---: | ---: | ---: |
+| Until usable | 161.0 ± 2.9 | 142.5 ± 3.2 | 147.5 ± 11.5 | 94.2 ± 7.9 |
+| **Running scripts** | **54.2 ± 1.8** | 53.9 ± 2.3 | **57.6 ± 8.0** | **8.6 ± 0.2** |
+| Built-ins | 11.8 ± 0.2 | 3.9 ± 0.1 | 1.8 ± 0.1 | 0.8 ± 0.0 |
+| Reading scripts | 10.9 ± 0.2 | 9.1 ± 0.1 | 7.1 ± 0.2 | 6.9 ± 0.1 |
+| Collections | 5.6 ± 0.1 | 4.9 ± 0.1 | 2.0 ± 0.1 | 1.3 ± 0.0 |
+| Making machine code | - | - | - | 1.4 ± 0.0 |
+| **All script work (the five rows above)** | **82.4 ± 2.0** | **71.8 ± 2.4** | **68.4 ± 8.3** | **19.0 ± 0.3** |
+| The same without position 14 | 63.4 ± 1.2 | 53.6 ± 1.0 | 48.2 ± 0.4 | 17.4 ± 0.2 |
+| Running scripts without position 14 | 39.0 ± 0.8 | 38.4 ± 0.8 | 39.2 ± 0.3 | 7.9 ± 0.2 |
+
+- **Both columns of Boa are the pin `7d0bee8d`,** optimised, without and with a recorded profile ([#751](https://github.com/preck-dev/project-sisu/issues/751)). Between these two read only the sums: the profile moves work of the built-ins into the running of scripts.
+- **Position 14 makes the large error.** It does one of two amounts of work: SpiderMonkey without its compilers ran scripts for 26.8, 25.9 and 2.4 s there, Boa for 18.4, 13.4 and 13.5 s. For a fixed 40 s Boa computed 23.9 s and SpiderMonkey without its compilers 29.5 ([late-sites-again.md](../boa-swap/late-sites-again.md#the-same-work-counted-for-40-seconds)).
+- **It is level in the sum and not at each site.** Boa is faster at 28 (6.2 against 9.9 s) and slower at 100 (8.4 against 6.7) and 63 (2.1 against 0.8).
+- **The rounds of the same morning beside another job** (pin `52c01cd1`) say the same of running scripts: 50.2 ± 1.6 against 55.6 ± 3.2 s, and 35.4 ± 0.7 against 34.9 ± 0.9 without position 14.
+- **One of the 144 visits is left out:** SpiderMonkey without its compilers at 95, round 2, never became usable.
+
+### How much is for an interpreter, and how much only for a compiler
+
+Boa's script work is 63.4 s behind SpiderMonkey's (82.4 and 19.0):
+
+| Step | Seconds | Share |
+| --- | ---: | ---: |
+| To SpiderMonkey without its compilers: reading, built-ins, collections. In running scripts there is nothing left to win here | 14.1 ± 8.6 | 22 % |
+| To its generated interpreter with inline caches | about 35, calculated | 55 % |
+| To its compilers | about 15, calculated | 23 % |
+
+- **The last two rows are an estimate.** The way from SpiderMonkey without its compilers to the full one is measured (49.4 s). It is divided as on 28 December, when the settings between the two were visited: 19.4 and 8.2 s of 27.6, at nine sites, seven of them among these 12 ([after-switch.md, section 1](after-switch.md#1-where-the-distance-comes-from)). They were not visited again at these 12.
+- **Without position 14 the first step is a third:** 15.1 ± 1.2 of 46.0 s. The other two are then about 22 and 9 s. The order of size stays the same between the last two rows.
+- **The recorded profile has already taken 10.6 of the first 14.1 s,** and the workflow that builds releases uses one.
+- **The middle row needs no compiler in principle, but it is not proven for Boa.** SpiderMonkey makes that interpreter as machine code at run time. V8 gets as far without making any ([after-switch.md, section 3](after-switch.md#3-what-the-interpreter-can-still-win)), with handlers that its own compiler makes at the build. How near a loop written in Rust comes is open.
 
 ## 2. Which opcodes, and how hot
 
@@ -85,7 +118,7 @@ Share of the time of the loop and the plain opcodes, and in brackets the share o
 
 **Over whole replays** the page's thread would be 1.6 times faster at 14 and 1.8 times at 57 and 89, calculated in the same way.
 
-@@SpiderMonkey's step from blinterp to baseline, steps.tar@@
+**SpiderMonkey's own compilers bring less once the interpreter is good:** about 15 s at the 12 sites for all of them together (section 1). The 24.5 s are higher because a compiler on today's Boa would also win what a better interpreter wins. **At the human checks, over whole replays, it is different:** there the compilers are 75 to 86 % of the distance (section 4).
 
 **What it costs,** as [weighed-again.md, section 4](weighed-again.md#4-what-each-means-for-the-ban-on-new-machine-code) and [after-switch.md, section 4](after-switch.md#4-the-two-ways-and-the-ban-on-new-machine-code) name it:
 
@@ -107,7 +140,9 @@ Share of the time of the loop and the plain opcodes, and in brackets the share o
 
 Boa's times are replays of 30 December with `52c01cd1`. Those of V8 and SpiderMonkey are of 27 and 28 December ([after-switch.md](after-switch.md)), on the same recordings and the same machine.
 
-@@What the quiet visits say about it: one paragraph@@
+**What the quiet visits add:** the reason for "the interpreter first" has changed, the order has not. On 28 December half of the distance was there against SpiderMonkey's plainest interpreter already (of the whole script thread; here it is the script work alone). Now that is between a fifth and a third, and in running scripts nothing. The largest part, about 35 of 63 s, is what inline caches and better handlers bring, and that needs no new machine code in a page process. The compilers are the smaller part, about 15 s, and the only one that touches the ban.
+
+**If the topics below bring little, condition 2 is met by its second half,** and then the compiler is decided again, once the lockdown is on.
 
 **What to do in the interpreter, in this order:**
 

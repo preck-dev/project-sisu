@@ -13,6 +13,8 @@ Read in [loop-and-opcodes.md](../../../design/boa-machine-code/loop-and-opcodes.
 | `opcode_time.py` | The time of each opcode from samples, and with a count the calls and the heat of the functions |
 | `count_by_function.py` | Puts the counter into a checkout of the fork at `52c01cd1`. For measuring only, never for a merge |
 | `compiler_gain.py` | What a compiler could take off the wait at several sites, in seconds, by the groups of the note |
+| `engine_sums.py` | Sums of `causes.py --tsv` over the 12 sites for four engines, with their errors, also without position 14 |
+| `figures/quiet-visits.tsv` | The 144 quiet visits of 30 December with the pin `7d0bee8d`, by cause: `old` is Boa in an ordinary build, `boa` Boa with a recorded profile, `nojit` SpiderMonkey without its compilers, `sm` SpiderMonkey |
 | `figures/visit-12.txt`, `figures/visit-014.txt` | Opcodes in the quiet live visits of 30 December until the page can be used: the 12 sites (**means for one site: times 12 for the sum**), and 14 alone |
 | `figures/replay-*.txt` | Opcodes and functions at 14, 57, 89 and 95; `-second` has the second count |
 | `figures/compiler-12.txt`, `figures/parts-replays.txt` | What a simple compiler would bring, calculated: the 12 sites, and whole replays |
@@ -25,6 +27,7 @@ OPCOUNT_DIR=counts python3 ../replay/counted_visit.py replay RECORDING URL COUNT
 PROFILE=time python3 ../replay/counted_visit.py replay RECORDING URL OUT.json SERVOSHELL
 python3 opcode_time.py SYMBOLS SERVOSHELL BOA_CHECKOUT/core/engine/src OUT.json counts
 python3 compiler_gain.py SYMBOLS VISITS boa 14,28,95,100,63,22,80,77,99,84,94,56
+python3 engine_sums.py figures/quiet-visits.tsv
 ```
 
 - **The times come from the ordinary build, the counts from the counting one,** which runs 15 to 40 % more instructions.
