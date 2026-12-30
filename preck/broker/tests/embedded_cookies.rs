@@ -129,14 +129,14 @@ fn check_2390_a_private_process_is_refused_where_an_exception_holds() {
     let mut preferences = prefs::get().clone();
     preferences.network_cookies_third_party_allowed_sites = "excepted.example".into();
     prefs::set(preferences);
-    third_party::note_page(page(31), top);
+    third_party::note_page(page(41), top);
 
     let ordinary = ProcessRecord::quiet("test");
     let private = ProcessRecord::quiet("test");
     private.set_private_session();
     for record in [&ordinary, &private] {
         record.hold_url(&own);
-        record.hold_pipeline(page(31), tab, &own);
+        record.hold_pipeline(page(41), tab, &own);
     }
     assert!(may_read(&ordinary, &own));
     assert!(!may_read(&private, &own));
