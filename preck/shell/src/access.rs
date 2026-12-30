@@ -618,6 +618,9 @@ pub enum Part {
     /// The page of ours for a failed load, and its button with this number.
     Ours,
     OursButton(usize),
+    /// The question before the last private window closes, and one of its two answers.
+    CloseQuestion,
+    CloseAnswer(close_question::Stop),
 }
 
 /// Where the parts are, in Iced's logical pixels from the top left of the window's content.
@@ -1248,7 +1251,7 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     find_nodes(state, layout, &mut nodes);
     report_nodes(state, layout, &mut nodes);
     if state.close_question.is_some() {
-        close_question_nodes(&mut nodes);
+        close_question_nodes(layout, &mut nodes);
     }
 
     TreeUpdate {
@@ -1268,20 +1271,30 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
 }
 
 /// The question before closing: a modal dialog with its sentence as its name, and two buttons.
-fn close_question_nodes(nodes: &mut Vec<(NodeId, Node)>) {
+fn close_question_nodes(layout: &Layout, nodes: &mut Vec<(NodeId, Node)>) {
     let mut question = Node::new(Role::AlertDialog);
     question.set_label(strings_downloads::PRIVATE_STILL_GOING);
     question.set_modal();
     question.set_children(vec![CLOSE_KEEP, CLOSE_CANCEL]);
+    set_bounds(&mut question, layout, Part::CloseQuestion);
     nodes.push((CLOSE_QUESTION, question));
-    for (id, name) in [
-        (CLOSE_KEEP, strings_downloads::PRIVATE_KEEP),
-        (CLOSE_CANCEL, strings_downloads::PRIVATE_CANCEL),
+    for (id, name, stop) in [
+        (
+            CLOSE_KEEP,
+            strings_downloads::PRIVATE_KEEP,
+            close_question::Stop::Keep,
+        ),
+        (
+            CLOSE_CANCEL,
+            strings_downloads::PRIVATE_CANCEL,
+            close_question::Stop::Cancel,
+        ),
     ] {
         let mut button = Node::new(Role::Button);
         button.set_label(name);
         button.add_action(Action::Click);
         button.add_action(Action::Focus);
+        set_bounds(&mut button, layout, Part::CloseAnswer(stop));
         nodes.push((id, button));
     }
 }

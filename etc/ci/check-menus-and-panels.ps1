@@ -77,7 +77,7 @@ $cases = @(
             Look-At (Get-Box '^Window Downloads$') 'panel' 'left', 'bottom' (Get-Box '^Button Show all downloads')
             $more = Get-Box '^Button More for'
             Click '^Button More for'
-            Look-At-RowMenu $more 'download-row-menu' } }
+            Look-At-RowMenu $more 'download-row-menu' '^Button Remove from the list: ' } }
     @{ Name = 'bookmarks'; Covers = 'Surface Sidebar', 'Popup bookmarks_view'; Address = $page; Open = {
             Keys '^d'
             Keys '{ESC}'
@@ -89,12 +89,12 @@ $cases = @(
             Look-At $side 'background' 'right' (Get-Box '^Hyperlink History$') 'sidebar'
             $more = Get-Box '^Button More for'
             Click '^Button More for'
-            Look-At-RowMenu $more 'bookmark-row-menu' } }
+            Look-At-RowMenu $more 'bookmark-row-menu' '^Button Edit: ', '^Button Delete: ' } }
     @{ Name = 'history'; Covers = 'Popup history_view'; Address = $page; Open = {
             Keys '^h'
             $more = Get-Box '^Button More for'
             Click '^Button More for'
-            Look-At-RowMenu $more 'history-row-menu' } }
+            Look-At-RowMenu $more 'history-row-menu' '^Button Open in a new tab: ', '^Button Delete all from ' } }
     # Last: its download is never finished.
     @{ Name = 'close-question'; Covers = 'fn close_question_layer'; Address = $page; Open = {
             Keys '^+n'
@@ -102,9 +102,7 @@ $cases = @(
             Keys '^l'
             Keys "${page}slow.bin{ENTER}"
             Click '^Button Close$'
-            # UI Automation has no place for this question (the window behind it is not laid out
-            # with it): the card is where the ground of a panel is.
-            Look-At (Find-Ground 'panel') 'panel' 'left', 'top' $null } }
+            Look-At (Get-Box '^Window A file is still downloading') 'panel' 'left', 'top' (Get-Box '^Button Keep the window open') } }
 )
 
 # ---------- the list of menus and panels, from the code ----------
@@ -126,8 +124,12 @@ function Get-Listed {
     }
     foreach ($file in Get-ChildItem $src -Recurse -Filter *.rs) {
         $text = Get-Content -Raw $file.FullName
-        # A menu that hangs from a control (popup.rs).
-        if ($text -match 'Popup::new\(') { "Popup $($file.BaseName)" }
+        # A menu that hangs from a control (popup.rs). Each one of a file is counted: the
+        # second of `history_view` is `Popup history_view 2`, and needs a case of its own.
+        $popups = [regex]::Matches($text, 'Popup::new\(').Count
+        for ($i = 1; $i -le $popups; $i++) {
+            if ($i -eq 1) { "Popup $($file.BaseName)" } else { "Popup $($file.BaseName) $i" }
+        }
         # What is laid over the whole window.
         foreach ($m in [regex]::Matches($text, '\bfn (\w+_layer)\b')) {
             if ($m.Groups[1].Value -notmatch '^(start|end)_') { "fn $($m.Groups[1].Value)" }
@@ -266,48 +268,6 @@ function Far($a, $b) {
 
 function Hex($c) { '#{0:x2}{1:x2}{2:x2}' -f $c.R, $c.G, $c.B }
 
-# Where the ground of this role is on the page: for what UI Automation gives no place.
-function Find-Ground([string]$role) {
-    Start-Sleep -Seconds 2
-    $want = Colour $role
-    $picture = Get-Picture
-    $area = Get-Box '^Group Page$'
-    $right = [Math]::Min($area.Right, $picture.Width)
-    # The rows of pixels with this ground in them, in bands of rows that follow one another: the
-    # card is the band with the most. (The status over the page has the same ground.)
-    $best = $null
-    $band = $null
-    for ($y = $area.Top; $y -le [Math]::Min($area.Bottom, $picture.Height); $y++) {
-        $found = @()
-        if ($y -lt [Math]::Min($area.Bottom, $picture.Height)) {
-            # Only runs of the colour count: the smoothed edge of a letter can have it too.
-            $run = @()
-            for ($x = $area.Left; $x -lt $right; $x += 2) {
-                if ((Far $picture.GetPixel($x, $y) $want) -le 3) { $run += $x; continue }
-                if ($run.Count -ge 4) { $found += $run }
-                $run = @()
-            }
-            if ($run.Count -ge 4) { $found += $run }
-        }
-        if ($found.Count -ge 5) {
-            if ($null -eq $band) { $band = @{ Top = $y; Left = $found[0]; Right = $found[-1]; Count = 0 } }
-            $band.Bottom = $y
-            $band.Left = [Math]::Min($band.Left, $found[0])
-            $band.Right = [Math]::Max($band.Right, $found[-1])
-            $band.Count += $found.Count
-        } elseif ($null -ne $band) {
-            if ($null -eq $best -or $band.Count -gt $best.Count) { $best = $band }
-            $band = $null
-        }
-    }
-    $picture.Dispose()
-    if ($null -eq $best -or $best.Count -lt 2000) {
-        Check $false "$($script:label): the ground of the card is on the screen"
-        return $area
-    }
-    New-Object System.Drawing.Rectangle $best.Left, $best.Top, ($best.Right - $best.Left + 1), ($best.Bottom - $best.Top + 1)
-}
-
 $script:failed = 0
 
 function Check([bool]$ok, [string]$what) {
@@ -365,8 +325,8 @@ function Look-At($box, [string]$ground, [string[]]$edges, $words, [string]$what 
 }
 
 # The menu of a row hangs under its button, with their right edges in line or nearly. UI
-# Automation gives its entries no place of their own.
-function Look-At-RowMenu($button, [string]$what) {
+# Automation says where each of its entries is (issue #2371): under the button, in the menu.
+function Look-At-RowMenu($button, [string]$what, [string[]]$entries) {
     $width = [int][double]$sizes['list_menu_width']
     $picture = Get-Picture
     Save-Picture $picture $what
@@ -385,6 +345,12 @@ function Look-At-RowMenu($button, [string]$what) {
     $count = Count-Words $picture $words
     Check ($count -ge 8) "$what, words: $count dark pixels"
     $picture.Dispose()
+    foreach ($entry in $entries) {
+        $box = Get-Box $entry
+        $inside = $box.Top -ge $top -and $box.Bottom -le $top + 200 -and $box.Width -le $width -and
+            $box.Left -ge $button.Right - $width -and $box.Right -le $button.Right + $button.Width
+        Check $inside "$what, place of `"$entry`": $box, under the button $button"
+    }
 }
 
 # ---------- the pages ----------

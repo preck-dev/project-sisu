@@ -773,7 +773,7 @@ impl App {
             layers = layers.push(menu);
         }
         if let Some(focused) = state.close_question {
-            layers = layers.push(self.close_question_layer(focused));
+            layers = layers.push(private::close_question_layer(self.paint, focused));
         }
         for gone in self.surfaces.gone() {
             let way = Way::Going(gone.serial);

@@ -130,6 +130,12 @@ impl App {
     pub(super) fn survey(&mut self) -> Task<Message> {
         self.access.surveyed = Some(self.surveyable_state());
         self.access.looks += 1;
+        widget::operate(self.look_at_window()).map(Message::Surveyed)
+    }
+
+    /// The look itself: the parts that are asked for, and what is known of them before Iced
+    /// answers.
+    pub(super) fn look_at_window(&self) -> Survey {
         let mut wanted = surveyed_parts(
             self.tabs.len(),
             self.group_facts().into_iter().map(|group| group.id),
@@ -149,6 +155,9 @@ impl App {
         wanted.extend(question_view::wanted(&self.surveyable_state()));
         wanted.extend(notification_view::wanted(&self.surveyable_state()));
         wanted.extend(report_view::wanted(&self.surveyable_state()));
+        wanted.extend(private::close_question_wanted(
+            self.close_question.is_some(),
+        ));
         wanted.extend(download_view::wanted(&self.surveyable_state()));
         wanted.extend(bookmarks_view::wanted(
             &self.surveyable_state(),
@@ -180,7 +189,7 @@ impl App {
                     item.stop != Some(crate::history::page::Stop::Undo)
             })
             .map(|(index, _)| index);
-        widget::operate(Survey {
+        Survey {
             wanted,
             found: Surveyed {
                 of: Some(Box::new(self.surveyable_state())),
@@ -208,8 +217,7 @@ impl App {
                 .filter(|(_, item)| item.region == crate::settings::describe::Region::Side)
                 .map(|(index, _)| index)
                 .collect(),
-        })
-        .map(Message::Surveyed)
+        }
     }
 
     /// Looks for the parts again, if the window shows something other than it did last time.
