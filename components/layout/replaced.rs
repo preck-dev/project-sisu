@@ -1178,7 +1178,8 @@ fn try_to_parse_image_data_url(string: &str) -> Option<Url> {
 
 #[cfg(test)]
 mod tests {
-    use net_traits::image_cache::{CorsStatus, ImageMetadata, PendingImageId};
+    use net_traits::image_cache::PendingImageId;
+    use pixels::{CorsStatus, ImageMetadata};
 
     use super::*;
 
