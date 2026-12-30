@@ -10,12 +10,12 @@
 //! Every target has `z-index: 0` until the rule with `:has()` of its group matches, and then 1.
 use std::rc::Rc;
 
-use servo::{InputEvent, JSValue, MouseMoveEvent, WebView, WebViewBuilder};
+use servo::{InputEvent, JSValue, MouseButton, MouseMoveEvent, WebView, WebViewBuilder};
 use url::Url;
 use webrender_api::units::DevicePoint;
 
 use crate::common::{
-    ServoTest, WebViewDelegateImpl, evaluate_javascript,
+    ServoTest, WebViewDelegateImpl, click_at_point, evaluate_javascript,
     show_webview_and_wait_for_rendering_to_be_ready,
 };
 
@@ -476,6 +476,64 @@ fn test_has_follows_the_open_dialog() {
             ("q('dialog').open = false; z('.t', '.u')", "0auto"),
             ("q('dialog').open = true; z('.t', '.u')", "11"),
         ],
+    );
+}
+
+/// A fullscreen element matches `:modal`, as a modal dialog does, and the style follows, also
+/// through `:has()`. A modal dialog that is not the topmost one keeps its `:modal` rules.
+#[test]
+fn test_has_follows_modal() {
+    let (servo_test, webview) = open(
+        ".p:has(.f:modal) { z-index: 1 } .f:modal + .t { z-index: 1 } :modal { z-index: 1 }",
+        "<button onclick=\"q('.f').requestFullscreen()\">full screen</button>\
+         <div class=p><div class=f></div><b class=t></b></div>\
+         <dialog class=t></dialog><dialog class=t></dialog>",
+    );
+    check(
+        &servo_test,
+        &webview,
+        &[
+            (
+                "window.d = () => [...document.querySelectorAll('dialog')]\
+                 .map(e => getComputedStyle(e).zIndex).join(''); d()",
+                "00",
+            ),
+            (
+                "document.querySelectorAll('dialog').forEach(e => e.showModal()); d()",
+                "11",
+            ),
+            (
+                "document.querySelectorAll('dialog').forEach(e => e.close()); d()",
+                "00",
+            ),
+            ("z('.p', '.p .t')", "auto0"),
+        ],
+    );
+
+    let styled = |expected: &str| {
+        let value = evaluate_javascript(&servo_test, webview.clone(), "z('.p', '.p .t')");
+        value == Ok(JSValue::String(expected.into()))
+    };
+    let go_fullscreen = || {
+        click_at_point(&webview, DevicePoint::new(12., 12.), MouseButton::Primary);
+        servo_test.spin(|| !styled("11"));
+    };
+
+    go_fullscreen();
+    check(
+        &servo_test,
+        &webview,
+        &[("String(q('.f').matches(':modal'))", "true")],
+    );
+    evaluate_javascript(&servo_test, webview.clone(), "document.exitFullscreen(); 1").unwrap();
+    servo_test.spin(|| !styled("auto0"));
+
+    // Taken out of the page while it is fullscreen.
+    go_fullscreen();
+    check(
+        &servo_test,
+        &webview,
+        &[("q('.f').remove(); z('.p', '.p .t')", "auto0")],
     );
 }
 

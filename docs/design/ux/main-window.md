@@ -176,7 +176,7 @@ In logical pixels, from the numbered pages. A radius is that of a corner. #544 p
 | --- | --- |
 | Row | 5 above and below, 6 at the left; about 42 high (the prototype: at least 44) |
 | Tab | 30 high, 96 to 224 wide; padding 10 left and 4 right (10 without a close button); gap 8 |
-| Shown tab | shadow `0 1px 3px` black at 16% |
+| Shown tab | shadow `0 1px 3px` black at 16%, with the graphics card only: the software renderer lays it over the tab again with each redraw |
 | Tab icon / close button / its cross | 14 / 22 (press area at least 24) / 12 |
 | Line between tabs | 1 by 16 |
 | Button that opens a tab | 28; icon 16 |
