@@ -243,5 +243,6 @@ fn test_multiprocess_quit_with_a_full_descriptor_table() {
 
     assert!(logged("thread is not told to exit"));
     assert_no_panic();
-    server.close();
+    // The server runs on the engine's runtime and has ended with the engine: nothing to close.
+    drop(server);
 }

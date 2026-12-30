@@ -27,8 +27,9 @@ use preck_shell::notice::{self, Which};
 use preck_shell::window_kind::WindowKind;
 use url::Url;
 
-fn answer(mut stream: TcpStream) {
-    let mut reader = BufReader::new(stream.try_clone().expect("a second handle"));
+/// Takes no descriptor of its own: the table of this program may be full.
+fn answer(stream: TcpStream) {
+    let mut reader = BufReader::new(&stream);
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
@@ -37,7 +38,7 @@ fn answer(mut stream: TcpStream) {
     }
     let body = "<!doctype html><title>ready</title>";
     let _ = write!(
-        stream,
+        &stream,
         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
          Connection: close\r\n\r\n{body}",
         body.len()
@@ -132,6 +133,13 @@ fn own_page(engine: &Engine, index: usize) -> Option<notice::Screen> {
 #[test]
 fn a_refused_private_page_is_shown_as_the_page_that_says_so() {
     processes::as_asked();
+    // In one process a private session needs no file descriptor and is never refused, so the
+    // pages of this test are in content processes also when that is not asked for.
+    if !processes::asked() {
+        preck_shell::engine::run_pages_in_content_processes(Some(
+            env!("CARGO_BIN_EXE_preck-shell").into(),
+        ));
+    }
 
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port on the loopback address");
     let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
