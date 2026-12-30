@@ -40,7 +40,8 @@ self.channel = new BroadcastChannel('c');
 channel.onmessage = (event) => say(`site-heard-${event.data}`);
 onstorage = (event) => say(`site-storage-${event.key}`);
 (async () => {
-  await caches.open('own');
+  // Not `open`: with content processes no page is given a handle to a cache.
+  await caches.has('own');
   await new Promise((done) => {
     const open = indexedDB.open('own');
     open.onupgradeneeded = () => open.result.createObjectStore('store');

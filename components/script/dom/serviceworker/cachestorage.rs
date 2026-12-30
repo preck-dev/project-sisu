@@ -246,7 +246,10 @@ impl CacheStorage {
             return None;
         }
         let promise = Promise::new(cx, &global);
-        promise.reject_error(cx, Error::Security(None));
+        promise.reject_error(
+            cx,
+            Error::Security(Some("An embedded document has no caches".to_owned())),
+        );
         Some(promise)
     }
 }

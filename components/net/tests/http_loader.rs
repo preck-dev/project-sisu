@@ -35,7 +35,7 @@ use net::async_runtime::spawn_task;
 use net::cookie::ServoCookie;
 use net::cookie_storage::CookieStorage;
 use net::embedder::NetToEmbedderMsg;
-use net::fetch::methods::{self, CancellationListener, WebSocketChannel};
+use net::fetch::methods::{self, CancellationListener};
 use net::http_loader::{determine_requests_referrer, serialize_origin};
 use net::resource_thread::AuthCacheEntry;
 use net::test::DECODER_BUFFER_SIZE;
@@ -50,8 +50,8 @@ use net_traits::request::{
 use net_traits::response::{Response, ResponseBody};
 use net_traits::third_party::{self, Above};
 use net_traits::{
-    CookieSource, FetchTaskTarget, NetworkError, ReferrerPolicy, WebSocketDomAction,
-    WebSocketNetworkEvent, get_current_locale,
+    CookieSource, CoreResourceMsg, FetchChannels, FetchTaskTarget, NetworkError, ReferrerPolicy,
+    WebSocketDomAction, WebSocketNetworkEvent, get_current_locale,
 };
 use parking_lot::{Mutex, RwLock};
 use profile_traits::generic_callback::GenericCallback;
@@ -2859,6 +2859,8 @@ fn test_no_hsts_is_taken_from_an_embedded_site() {
 /// A WebSocket's handshake of an embedded site carries no password from its address.
 #[test]
 fn test_an_embedded_websocket_is_sent_no_password() {
+    let directory = tempfile::TempDir::new().unwrap();
+    let network = crate::websocket_ends::network(&directory);
     let other = ServoUrl::parse("http://elsewhere.example/")
         .unwrap()
         .origin();
@@ -2872,42 +2874,49 @@ fn test_an_embedded_websocket_is_sent_no_password() {
         };
         third_party::note_page(page, above);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut head = Vec::new();
-            let mut byte = [0];
-            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
-                head.push(byte[0]);
-            }
-            String::from_utf8_lossy(&head).to_ascii_lowercase()
-        });
-        let at =
-            |scheme: &str| ServoUrl::parse(&format!("{scheme}://name:word@{address}/")).unwrap();
+        let url = ServoUrl::parse(&format!(
+            "ws://name:word@{}/",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
         let request = RequestBuilder::new(
             Some(TEST_WEBVIEW_ID),
-            UrlWithBlobClaim::from_url_without_having_claimed_blob(at("http")),
+            UrlWithBlobClaim::for_url(url.clone()).expect("not a blob address"),
             Referrer::NoReferrer,
         )
-        .origin(at("http").origin())
+        // The page's origin, not the socket's: that of the server over `http:`.
+        .origin(
+            ServoUrl::parse(&format!("http://{}/", listener.local_addr().unwrap()))
+                .unwrap()
+                .origin(),
+        )
         .pipeline_id(Some(page))
         .policy_container(Default::default())
         .mode(RequestMode::WebSocket {
             protocols: Vec::new(),
-            original_url: at("ws"),
-        })
-        .build();
-        let mut context = new_fetch_context(None, None, None);
-        let events = GenericCallback::new(|_: Result<WebSocketNetworkEvent, _>| {}).unwrap();
-        let (actions, receiver) = lazy_callback::<WebSocketDomAction>();
-        context.websocket_chan = Some(Arc::new(Mutex::new(WebSocketChannel::new(
-            events,
-            Some(receiver),
-        ))));
-        // The server says nothing back, so the handshake fails.
-        fetch_with_context(request, &mut context);
-        drop(actions);
-        let head = server.join().unwrap();
+            original_url: url,
+        });
+        let event_sender = GenericCallback::new(|_: Result<WebSocketNetworkEvent, _>| {}).unwrap();
+        let (_actions, action_receiver) = lazy_callback::<WebSocketDomAction>();
+        network
+            .send(CoreResourceMsg::Fetch(
+                request,
+                FetchChannels::WebSocket {
+                    event_sender,
+                    action_receiver,
+                },
+            ))
+            .unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0];
+        while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
         assert_eq!(
             head.contains("\r\nauthorization:"),
             sent,

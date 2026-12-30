@@ -121,7 +121,9 @@ impl SharedWorkerMethods<crate::DomTypeHolder> for SharedWorker {
         let outside_settings = window.upcast::<GlobalScope>();
         // An embedded document shares no worker with its site.
         if outside_settings.is_embedded() {
-            return Err(Error::Security(None));
+            return Err(Error::Security(Some(
+                "An embedded document has no shared workers".to_owned(),
+            )));
         }
         // Step 4. Let urlRecord be the result of encoding-parsing a URL given compliantScriptURL, relative to outsideSettings.
         let url_record = outside_settings.encoding_parse_a_url(&compliant_script_url.str());

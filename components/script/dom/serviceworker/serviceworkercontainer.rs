@@ -411,7 +411,12 @@ impl ServiceWorkerContainer {
 
         // An embedded document does not reach what its site registered, and registers nothing.
         if client.is_embedded() {
-            promise.reject_error(realm, Error::Security(None));
+            promise.reject_error(
+                realm,
+                Error::Security(Some(
+                    "An embedded document has no service workers".to_owned(),
+                )),
+            );
             return;
         }
 
@@ -540,7 +545,12 @@ impl ServiceWorkerContainerMethods<crate::DomTypeHolder> for ServiceWorkerContai
 
         // An embedded document does not reach what its site registered, and registers nothing.
         if global.is_embedded() {
-            promise.reject_error(realm, Error::Security(None));
+            promise.reject_error(
+                realm,
+                Error::Security(Some(
+                    "An embedded document has no service workers".to_owned(),
+                )),
+            );
             return promise;
         }
 
