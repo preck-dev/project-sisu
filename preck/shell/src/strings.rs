@@ -363,8 +363,7 @@ pub const EMBEDDED_REFUSED: &str = "This page uses other sites, and their cookie
 pub const EMBEDDED_ALLOWED: &str = "You let the other sites on this site use their cookies.";
 pub const EMBEDDED_ALLOW: &str = "Allow on this site";
 pub const EMBEDDED_REFUSE: &str = "Refuse again";
-pub const EMBEDDED_PRIVATE: &str =
-    "A private window keeps no exception. You can make one in an ordinary window.";
+pub const EMBEDDED_PRIVATE: &str = "A private window always refuses this.";
 pub const SECTION_MAY_DO: &str = "What this site may do";
 pub const SECTION_NOT_WORKING: &str = "Site not working?";
 

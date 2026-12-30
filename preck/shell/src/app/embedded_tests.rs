@@ -115,6 +115,30 @@ fn a_private_window_offers_no_exception_and_keeps_none() {
 }
 
 #[test]
+fn a_private_window_refuses_whatever_was_allowed_in_an_ordinary_one() {
+    use crate::broken::report::{Cookies, Kind};
+    let mut app = window(WindowKind::Private);
+    show(&mut app, "https://example.org/");
+    let _ = app.toggle_site_panel();
+    app.site.see(Seen::AnotherSite(None));
+    {
+        let mut loaded = app.loaded.borrow_mut();
+        loaded.profile.lists.excepted = vec!["example.org".to_owned()];
+        loaded
+            .profile
+            .own
+            .insert("cookies.third_party".to_owned(), "allowed".to_owned());
+    }
+    let (words, button) = section(&app).expect("the section");
+    assert_eq!(
+        words,
+        [strings::EMBEDDED_REFUSED, strings::EMBEDDED_PRIVATE]
+    );
+    assert_eq!(button, None);
+    assert_eq!(app.report_facts(Kind::Site).cookies, Cookies::Blocked);
+}
+
+#[test]
 fn nothing_is_said_while_embedded_sites_are_allowed_everywhere() {
     let mut app = window(WindowKind::Ordinary);
     show(&mut app, "https://example.org/");
@@ -138,16 +162,25 @@ fn a_report_says_whether_cookies_of_embedded_sites_are_refused() {
     assert_eq!(app.report_facts(Kind::Site).cookies, Cookies::Allowed);
 }
 
-/// The address of a page of one site that takes a picture from another: both are servers of
-/// this test on this computer.
+/// The address of a page of one site that takes a picture from an address of its own, which
+/// redirects to another: both are servers of this test on this computer.
 fn page_with_another_site() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = listener.local_addr().expect("an address").port();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             std::thread::spawn(move || {
-                let _ = stream.read(&mut [0; 4096]);
-                let body = format!("<img src=\"http://localhost:{port}/picture\">");
+                let mut asked = [0; 4096];
+                let length = stream.read(&mut asked).unwrap_or(0);
+                if asked[..length].starts_with(b"GET /moved ") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/picture\r\n\
+                         Content-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    return;
+                }
+                let body = "<img src=\"/moved\">";
                 let _ = write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\

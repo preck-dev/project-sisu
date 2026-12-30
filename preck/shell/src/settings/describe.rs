@@ -498,8 +498,8 @@ fn thing_items(page: &Page, entry: &'static Thing, items: &mut Vec<Item>, depth:
             );
             for mode in Mode::ALL {
                 let sentences: Vec<String> = match mode {
-                    Mode::UserFriendly => vec![words::UF_1, words::UF_2, words::UF_3],
-                    Mode::PrivacyFirst => vec![words::PF_1, words::PF_2, words::PF_3],
+                    Mode::UserFriendly => vec![words::UF_1, words::UF_3],
+                    Mode::PrivacyFirst => vec![words::PF_1, words::PF_3],
                 }
                 .into_iter()
                 .map(str::to_owned)

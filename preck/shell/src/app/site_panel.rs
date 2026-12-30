@@ -31,17 +31,18 @@ impl App {
     }
 
     /// What the panel says of the sites embedded in the page: nothing while they are allowed
-    /// everywhere.
+    /// everywhere. A private window always refuses them, whatever the settings say.
     fn embedded_state(&self) -> Option<crate::panel::Embedded> {
         let site = crate::site::site_key(&self.page_address())?;
         let loaded = self.loaded.borrow();
-        settings_window::embedded(&loaded.profile, &self.context)
-            .refused
-            .then(|| crate::panel::Embedded {
+        let private = self.kind == WindowKind::Private;
+        (private || settings_window::embedded(&loaded.profile, &self.context).refused).then(|| {
+            crate::panel::Embedded {
                 refused: self.site.asked_another_site(),
-                excepted: loaded.profile.lists.excepted.contains(&site),
-                private: self.kind == WindowKind::Private,
-            })
+                excepted: !private && loaded.profile.lists.excepted.contains(&site),
+                private,
+            }
+        })
     }
 
     /// The button of the section "Embedded sites": the exception for the site in the address

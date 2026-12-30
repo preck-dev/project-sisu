@@ -86,7 +86,8 @@ impl App {
         let embedded = settings_window::embedded(&loaded.profile, &self.context);
         let excepted = crate::site::site_key(&address)
             .is_some_and(|site| loaded.profile.lists.excepted.contains(&site));
-        facts.cookies = if embedded.refused && !excepted {
+        let private = self.kind == WindowKind::Private;
+        facts.cookies = if private || (embedded.refused && !excepted) {
             report_rules::Cookies::Blocked
         } else {
             report_rules::Cookies::Allowed

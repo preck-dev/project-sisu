@@ -894,6 +894,18 @@ fn from_a_proxy_that_is_not_in_the_list_down_goes_to_the_first_value_and_up_to_t
 }
 
 #[test]
+fn the_mode_cards_promise_nothing_of_embedded_sites() {
+    let mut p = page(fresh(), OpenAt::Menu);
+    p.show_category(Cat::Privacy);
+    let items = crate::settings::describe::describe(&p);
+    for mode in Mode::ALL {
+        let card = items.iter().find(|item| item.name == mode.name()).unwrap();
+        let says = card.description.join(" ");
+        assert!(!says.contains("inside another site"), "{says}");
+    }
+}
+
+#[test]
 fn an_exception_for_embedded_sites_is_listed_and_can_be_removed() {
     let mut p = page(fresh(), OpenAt::Menu);
     let mut lists = p.profile.lists.clone();

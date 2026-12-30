@@ -31,7 +31,7 @@ The network is in the first process and reads what that process wrote. A content
 
 - The setting `cookies.third_party`: `blocked` (the usual value in both protection modes) or `allowed`. Only `allowed` allows.
 - The list `cookies.third_party_sites` in the settings file: site names (registered domains).
-- Both are given to the engine before the first page and again at each change. The engine has one set of preferences, so they hold in every window, private ones too. A private window offers no button, so it keeps no exception.
+- Both are given to the engine before the first page and again at each change. A private window always refuses, whatever the setting and the list say: it offers no button, and its panel says so.
 - The panel does not ask the engine what it refused. It says "refused" when a request of the page, other than the page's own, went to another scheme or registered domain and the blocker did not stop it.
 
 ## Not kept apart

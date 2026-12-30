@@ -259,7 +259,7 @@ pub static THINGS: [Thing; 52] = [
         kind: Kind::Setting,
         control: Control::Choice,
         name: "Protection mode",
-        says: "You stay signed in to sites when you close the browser. A site shown inside another site, such as an embedded video, cannot use its cookies to follow you from one site to the next. A page without encryption opens, marked \"Not secure\". Every time you close the browser, cookies and site data are deleted, so you are signed out of every site. A site shown inside another site cannot store cookies at all. A page without encryption opens only after you agree. Some sites will not work properly, and some logins will not be kept.",
+        says: "You stay signed in to sites when you close the browser. A page without encryption opens, marked \"Not secure\". Every time you close the browser, cookies and site data are deleted, so you are signed out of every site. A page without encryption opens only after you agree. Some sites will not work properly, and some logins will not be kept.",
         extra: &[
             "User-friendly is on. Cookies and site data are kept when you close the browser.",
             "Privacy first is on. Cookies and site data are deleted when you close the browser, except for the sites to keep.",

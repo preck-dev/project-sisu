@@ -40,8 +40,8 @@ use servo::{
     Notification, Opts, PermissionFeature, PermissionRequest, PermissionSource, PipelineId,
     PixelFormat, PrefValue, Preferences, RefreshDriver, RenderingContext, Servo, ServoBuilder,
     ServoDelegate, ServoError, SoftwareRenderingContext, StringRequest, TraversalId,
-    WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate, WebViewId, WheelDelta, WheelEvent,
-    WheelMode,
+    WebResourceLoad, WebResourceRequest, WebView, WebViewBuilder, WebViewDelegate, WebViewId,
+    WheelDelta, WheelEvent, WheelMode,
 };
 use url::Url;
 
@@ -894,34 +894,49 @@ impl WebViewDelegate for Delegate {
         // what goes to another site than the page's.
         let request = load.request();
         let document = request.pipeline_id.map(document_of);
-        let another_site = !request.is_for_main_frame &&
-            request
-                .page_url
-                .as_ref()
-                .map(|page| page.as_str().to_owned())
-                .or_else(|| webview.url().map(String::from))
-                .is_some_and(|page| of_another_site(request.url.as_str(), &page));
+        // The tab's address is the page of a request that does not say its own.
+        let tab = webview.url().map(String::from);
+        let another_site = goes_to_another_site(request, tab.as_deref());
         let mut stopped = false;
-        if let Some(hook) = &self.1 {
-            // The tab's address is the page of a request whose referrer a referrer policy left
-            // empty.
-            let tab = webview.url().map(|url| url.to_string());
-            if let Some(asked) = hook.intercept_asked(load, tab.as_deref()) {
-                stopped = asked.answer == preck_blocker::Answer::Stop;
-                self.0.seen.borrow_mut().push(Seen::Answered {
-                    document,
-                    cause: asked.cause,
-                    answer: asked.answer,
-                    kind: asked.question.kind,
-                    address: asked.question.address,
-                });
-            }
+        if let Some(hook) = &self.1 &&
+            let Some(asked) = hook.intercept_asked(load, tab.as_deref())
+        {
+            stopped = asked.answer == preck_blocker::Answer::Stop;
+            self.0.seen.borrow_mut().push(Seen::Answered {
+                document,
+                cause: asked.cause,
+                answer: asked.answer,
+                kind: asked.question.kind,
+                address: asked.question.address,
+            });
         }
         // A request that the blocker stopped was not sent, so no cookie was refused to it.
         if another_site && !stopped {
             self.0.seen.borrow_mut().push(Seen::AnotherSite(document));
         }
     }
+}
+
+/// Whether `request` goes to another site than its page's, where the engine refuses it cookies
+/// (issue #2390). The page's own document does not, and neither does what nothing is sent or
+/// kept for: a request the engine has refused already, and the window's own download. `tab` is
+/// the tab's address.
+fn goes_to_another_site(request: &WebResourceRequest, tab: Option<&str>) -> bool {
+    if request.is_for_main_frame || request.is_already_refused || request.is_own_download {
+        return false;
+    }
+    // A request that follows a redirect keeps its first address in `url`, and the engine judges
+    // cookies at each address.
+    let address = match (&request.redirect_url, request.is_redirect) {
+        (Some(target), true) => target,
+        _ => &request.url,
+    };
+    request
+        .page_url
+        .as_ref()
+        .map(|page| page.as_str())
+        .or(tab)
+        .is_some_and(|page| of_another_site(address.as_str(), page))
 }
 
 /// A crash that the engine reported.
@@ -3047,6 +3062,66 @@ mod crash_tests {
                     "{reason:?} {backtrace:?}"
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod another_site_tests {
+    use servo::{ServoUrl, WebResourceRequest};
+
+    use super::goes_to_another_site;
+
+    fn request(address: &str) -> WebResourceRequest {
+        WebResourceRequest {
+            webview_id: None,
+            pipeline_id: None,
+            method: Default::default(),
+            headers: Default::default(),
+            url: ServoUrl::parse(address).expect("an address"),
+            destination: serde_json::from_str("\"Image\"").expect("a destination"),
+            referrer_url: None,
+            is_for_main_frame: false,
+            is_redirect: false,
+            is_reading_ahead: false,
+            is_background_refresh: false,
+            is_own_download: false,
+            keeps_connection_open: false,
+            redirect_url: None,
+            is_already_refused: false,
+            page_url: Some(ServoUrl::parse("https://shop.example/").expect("an address")),
+        }
+    }
+
+    #[test]
+    fn what_is_sent_to_another_site_is_judged_by_the_address_it_goes_to() {
+        let mut other = request("https://pay.example/");
+        assert!(goes_to_another_site(&other, None));
+        other.page_url = None;
+        assert!(goes_to_another_site(&other, Some("https://shop.example/")));
+        assert!(!goes_to_another_site(&other, None));
+
+        // Redirected to a sign-in on another site, and back again.
+        let mut redirected = request("https://shop.example/account");
+        assert!(!goes_to_another_site(&redirected, None));
+        redirected.is_redirect = true;
+        redirected.redirect_url = Some(ServoUrl::parse("https://login.example/").unwrap());
+        assert!(goes_to_another_site(&redirected, None));
+        redirected.url = ServoUrl::parse("https://login.example/").unwrap();
+        redirected.redirect_url = Some(ServoUrl::parse("https://shop.example/done").unwrap());
+        assert!(!goes_to_another_site(&redirected, None));
+    }
+
+    #[test]
+    fn nothing_is_refused_to_the_page_itself_a_refused_request_or_a_download() {
+        for change in [
+            |request: &mut WebResourceRequest| request.is_for_main_frame = true,
+            |request: &mut WebResourceRequest| request.is_already_refused = true,
+            |request: &mut WebResourceRequest| request.is_own_download = true,
+        ] {
+            let mut other = request("https://pay.example/");
+            change(&mut other);
+            assert!(!goes_to_another_site(&other, None));
         }
     }
 }
