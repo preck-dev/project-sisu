@@ -1562,13 +1562,14 @@ where
 
         // Before the page is sent: the network judges its requests by this.
         let above = Box::new(self.above_a_page_in(parent));
-        third_party::note_page(new_pipeline_id, (*above).clone());
-        if is_private {
-            third_party::note_private_page(new_pipeline_id);
-        }
+        third_party::note_page(new_pipeline_id, (*above).clone(), is_private);
+        // A content process is not given the list of excepted sites, only the answer for this
+        // page. With one process the list is read where it is, so that a change holds at once.
+        let excepted = opts::get().multiprocess && !is_private && third_party::excepts(&above);
 
         let new_pipeline_info = NewPipelineInfo {
             above,
+            excepted,
             webview_state,
             parent_info: parent_pipeline_id,
             new_pipeline_id,
@@ -3463,10 +3464,8 @@ where
                         preck_broker::worker_manager_label("SharedWorkerManager", origin),
                         origin,
                         resource_threads,
+                        is_private,
                     );
-                    if is_private {
-                        admitted.record.set_private_session();
-                    }
                     let storage =
                         preck_broker::admit_storage_threads(&admitted.record, storage_threads);
                     let script_to_constellation =
@@ -3615,6 +3614,7 @@ where
     fn service_worker_resource_threads(
         resource_threads: &ResourceThreads,
         origin: &ImmutableOrigin,
+        is_private: bool,
     ) -> (ResourceThreads, Option<SharedWorkerRecord>) {
         #[cfg(feature = "multiprocess")]
         if opts::get().multiprocess {
@@ -3622,11 +3622,12 @@ where
                 preck_broker::worker_manager_label("ServiceWorkerManager", origin),
                 origin,
                 resource_threads,
+                is_private,
             );
             return (admitted.resource_threads, Some(admitted.record));
         }
         #[cfg(not(feature = "multiprocess"))]
-        let _ = origin;
+        let _ = (origin, is_private);
         (resource_threads.clone(), None)
     }
 
@@ -4551,11 +4552,8 @@ where
                         &self.public_resource_threads
                     },
                     &origin,
+                    is_private,
                 );
-                #[cfg(feature = "multiprocess")]
-                if let Some(record) = manager_record.as_ref().filter(|_| is_private) {
-                    record.set_private_session();
-                }
 
                 let constellation_sender = if is_private {
                     self.private_sw_manager_sender.clone()
@@ -6985,10 +6983,8 @@ where
         third_party::note_page(
             new_pipeline_id,
             self.above_a_page_in(Some(parent_pipeline_id)),
+            is_private,
         );
-        if is_private {
-            third_party::note_private_page(new_pipeline_id);
-        }
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             browsing_context_id,
@@ -7266,10 +7262,7 @@ where
             };
         let new_pipeline_id = PipelineId::new();
         // The page of a tab: nothing is above it. Before the opener hears of it.
-        third_party::note_page(new_pipeline_id, Above::Nothing);
-        if is_opener_private {
-            third_party::note_private_page(new_pipeline_id);
-        }
+        third_party::note_page(new_pipeline_id, Above::Nothing, is_opener_private);
         // The page that opened the window may copy its tab's session storage into it, once
         // (docs/design/process-broker.md, check 22); the copy is what the page asks for next.
         script_sender.allow_session_storage_copy(

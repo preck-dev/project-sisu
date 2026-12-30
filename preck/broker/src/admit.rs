@@ -50,15 +50,20 @@ pub struct Admitted {
 /// ones that every process shared and that the first process keeps; each channel of the content
 /// process ends in a gate that passes what the rules allow on to them.
 ///
-/// The gates are threads of the first process, which end with the process.
+/// The gates are threads of the first process, which end with the process. `private` says whether
+/// the process is that of private pages: it has no default, so that no caller leaves it out.
 pub fn admit(
     label: String,
+    private: bool,
     resource_threads: &ResourceThreads,
     storage_threads: &StorageThreads,
     embedder_chan: Sender<EmbedderMsg>,
     waker: Box<dyn EventLoopWaker>,
 ) -> Admitted {
     let record = ProcessRecord::new(label);
+    if private {
+        record.set_private_session();
+    }
     // With this preference, which WebDriver turns on, a page's script may ask for files by their
     // paths. It is given none that WebDriver did not name, and the asking is not held against the
     // process (check 25).
@@ -366,13 +371,17 @@ pub struct AdmittedWorker {
 
 /// Make the channel to the network of a worker manager's process for `origin`. This is all that a
 /// service worker's manager is given; a shared worker's manager also has storage
-/// ([`admit_storage_threads`] with the same record).
+/// ([`admit_storage_threads`] with the same record). `private`: as for [`admit`].
 pub fn admit_worker(
     label: String,
     origin: &ImmutableOrigin,
     resource_threads: &ResourceThreads,
+    private: bool,
 ) -> AdmittedWorker {
     let record = ProcessRecord::for_origin(label, origin);
+    if private {
+        record.set_private_session();
+    }
     // The first message that passes on each channel of the manager is logged, so that the smoke
     // test sees that the manager's channels are its own (check 37).
     record.announce_passes();

@@ -115,6 +115,10 @@ pub struct NewPipelineInfo {
     pub redirect: Option<Box<PendingRedirect>>,
     /// What the pages above this one are (`net_traits::third_party`).
     pub above: Box<Above>,
+    /// Whether the person's exception holds for the site at the top above this page, for a
+    /// content process, which does not have the list (`net_traits::third_party::excepts`).
+    /// `false` with one process, which reads the list itself.
+    pub excepted: bool,
 }
 
 /// The history state of the entry that a document is shown for, sent to a document that may

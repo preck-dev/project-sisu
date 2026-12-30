@@ -145,7 +145,7 @@ fn new_page_of_unknown_numbers() -> PipelineId {
     };
     // No page of a tab: it gets no cookies, and no request of it waits for a note.
     let no_site = ImmutableOrigin::new_opaque();
-    third_party::note_page(page, Above::Nothing.with(&no_site));
+    third_party::note_page(page, Above::Nothing.with(&no_site), false);
     page
 }
 

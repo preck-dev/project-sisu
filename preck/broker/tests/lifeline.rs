@@ -441,6 +441,7 @@ fn asking(times: usize) -> Watched {
         "a test content process".to_owned(),
         &origin,
         &ResourceThreads::new(core),
+        false,
     );
     let watched = watched_with(How::Asks(times, admitted.resource_threads), admitted.record);
     // Nothing that was refused went on to the network.
@@ -867,6 +868,7 @@ fn a_worker_managers_refusal_is_counted_and_its_names_are_let_go() {
         "a test worker manager".to_owned(),
         &origin,
         &ResourceThreads::new(core),
+        false,
     )
     .record;
     let (process, receiver, _alive) = started(How::Sends);

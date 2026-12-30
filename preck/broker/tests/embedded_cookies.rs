@@ -77,7 +77,7 @@ fn check_2390_cookies_only_for_a_process_with_a_page_that_is_not_embedded() {
     let record = ProcessRecord::quiet("test");
     record.hold_url(&own);
     record.hold_pipeline(page(1), tab, &own);
-    third_party::note_page(page(1), top);
+    third_party::note_page(page(1), top, false);
     assert!(!may_read(&record, &own));
     assert_eq!(
         passed_without_a_page(&record, tab, &own),
@@ -86,7 +86,7 @@ fn check_2390_cookies_only_for_a_process_with_a_page_that_is_not_embedded() {
 
     // A page of the site in a tab of its own.
     record.hold_pipeline(page(2), tab, &own);
-    third_party::note_page(page(2), Above::Nothing);
+    third_party::note_page(page(2), Above::Nothing, false);
     assert!(may_read(&record, &own));
     assert_eq!(
         passed_without_a_page(&record, tab, &own),
@@ -106,9 +106,9 @@ fn check_2390_a_page_is_judged_by_its_own_site() {
     record.hold_url(&top);
     record.hold_url(&own);
     record.hold_pipeline(page(11), tab, &top);
-    third_party::note_page(page(11), Above::Nothing);
+    third_party::note_page(page(11), Above::Nothing, false);
     record.hold_pipeline(page(12), tab, &own);
-    third_party::note_page(page(12), Above::Nothing.with(&top.origin()));
+    third_party::note_page(page(12), Above::Nothing.with(&top.origin()), false);
 
     assert!(may_read(&record, &top));
     assert!(!may_read(&record, &own));
@@ -127,9 +127,9 @@ fn check_2390_a_private_process_is_refused_where_an_exception_holds() {
     // A site of this test alone: the others of this program expect no exception.
     let top = Above::Nothing.with(&url("http://excepted.example/").origin());
     let mut preferences = prefs::get().clone();
-    preferences.network_cookies_third_party_allowed_sites = "excepted.example".into();
+    preferences.network_cookies_third_party_allowed_sites = vec!["excepted.example".into()];
     prefs::set(preferences);
-    third_party::note_page(page(41), top);
+    third_party::note_page(page(41), top, false);
 
     let ordinary = ProcessRecord::quiet("test");
     let private = ProcessRecord::quiet("test");
@@ -173,7 +173,7 @@ fn check_2390_a_workers_manager_has_the_cookies_of_the_registering_page_only() {
     third_party::every_page_is_noted();
     PipelineNamespace::install(PipelineNamespaceId(7));
     let own = url("http://www.sw.example/worker.js");
-    third_party::note_page(page(21), Above::Nothing);
+    third_party::note_page(page(21), Above::Nothing, false);
 
     // A record without numbers of its own, as a service worker's manager has.
     let record = ProcessRecord::quiet("test");
@@ -210,10 +210,10 @@ fn check_2390_no_storage_for_a_process_that_shows_a_site_only_embedded() {
     assert!(may_read_storage(&record, tab, &own));
 
     record.hold_pipeline(page(31), tab, &own);
-    third_party::note_page(page(31), top);
+    third_party::note_page(page(31), top, false);
     assert!(!may_read_storage(&record, tab, &own));
 
     record.hold_pipeline(page(32), tab, &own);
-    third_party::note_page(page(32), Above::Nothing);
+    third_party::note_page(page(32), Above::Nothing, false);
     assert!(may_read_storage(&record, tab, &own));
 }

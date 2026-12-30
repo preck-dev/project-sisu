@@ -17,7 +17,7 @@ use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::test_util::{Server, make_body, make_server, replace_host_table};
-use servo::{WebView, WebViewBuilder};
+use servo::{JSValue, PrefValue, WebView, WebViewBuilder};
 use servo_config::opts;
 use url::Url;
 
@@ -95,6 +95,9 @@ onstorage = (event) => say(`embedded-storage-${event.key}`);
   say(`cleared-${localStorage.length}`);
   const full = await name(() => sessionStorage.setItem('big', 'x'.repeat(6 * 1024 * 1024)));
   say(`full-${full}`);
+  // A frame that this process makes itself, without asking the first one.
+  const blank = document.body.appendChild(document.createElement('iframe'));
+  say(`blank-${blank.contentWindow.localStorage.getItem('own')}`);
   say(`idb-${await name(() => indexedDB.open('own'))}`);
   say(`databases-${await name(() => indexedDB.databases())}`);
   say(`delete-${await name(() => indexedDB.deleteDatabase('own'))}`);
@@ -150,12 +153,17 @@ fn start(multiprocess: bool, allowed_sites: &str, blocked: bool) -> (ServoTest, 
         opts.multiprocess = multiprocess;
         let mut preferences = servo::Preferences::default();
         preferences.network_proxy_mode = "none".into();
-        preferences.network_cookies_third_party_allowed_sites = allowed_sites.into();
+        preferences.network_cookies_third_party_allowed_sites = allowed_sites
+            .split_terminator(',')
+            .map(str::to_owned)
+            .collect();
         preferences.network_cookies_third_party_blocked = blocked;
         preferences.dom_indexeddb_enabled = true;
         preferences.dom_serviceworker_enabled = true;
         preferences.dom_sharedworker_enabled = true;
         preferences.dom_storage_manager_api_enabled = true;
+        // So that a test can read what the process of a page holds.
+        preferences.expose_servointernals_globally = true;
         builder.opts(opts).preferences(preferences)
     });
     replace_host_table(HashMap::from(
@@ -219,6 +227,7 @@ fn test_an_embedded_site_has_no_storage_of_its_site(multiprocess: bool) {
 
     for expected in [
         "local-null-0",
+        "blank-null",
         "kept-2-2-mine-mine,other",
         "removed-null-1",
         "cleared-0",
@@ -276,16 +285,39 @@ fn test_an_embedded_site_has_no_storage_of_its_site(multiprocess: bool) {
 fn test_an_excepted_site_lets_what_it_embeds_have_storage(multiprocess: bool) {
     let (servo_test, sites) = start(multiprocess, "a.localhost", true);
     let _own = own_tab(&servo_test, &sites);
-    let _top = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+    let top = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(sites.at("a.localhost", "top"))
         .build();
     assert_eq!(sites.said(&servo_test, "local-"), "local-1-1");
+    assert_eq!(sites.said(&servo_test, "blank-"), "blank-1");
     assert_eq!(sites.said(&servo_test, "idb-"), "idb-allowed");
     assert_eq!(sites.said(&servo_test, "worker-"), "worker-allowed-allowed");
     assert_eq!(
         sites.said(&servo_test, "site-heard-"),
         "site-heard-embedded"
     );
+
+    // The process of a page holds no list of the excepted sites, neither from its start nor
+    // from a change. With one process it is the engine's own list, which shows that the script
+    // reads what is there.
+    let held = |top: &WebView| {
+        evaluate_javascript(
+            &servo_test,
+            top.clone(),
+            "String(navigator.servo.getPreference('network_cookies_third_party_allowed_sites'))",
+        )
+    };
+    let expected = |list: &str| {
+        Ok(JSValue::String(
+            if multiprocess { "" } else { list }.to_owned(),
+        ))
+    };
+    assert_eq!(held(&top), expected("a.localhost"));
+    servo_test.servo().set_preference(
+        "network_cookies_third_party_allowed_sites",
+        PrefValue::from(vec!["a.localhost".to_owned(), "c.localhost".to_owned()]),
+    );
+    assert_eq!(held(&top), expected("a.localhost,c.localhost"));
 }
 
 fn test_a_private_page_has_no_storage_inside_another_site(multiprocess: bool) {
