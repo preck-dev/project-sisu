@@ -39,7 +39,6 @@ use stylo_atoms::Atom;
 use webrender_api::ImageKey;
 
 use crate::canvas_context::{CanvasContext, HTMLCanvasElementOrOffscreenCanvas};
-#[cfg(feature = "webxr")]
 use crate::dom::RootedPromise;
 use crate::dom::bindings::buffer_source::{create_buffer_source, get_buffer_source_slice};
 use crate::dom::bindings::codegen::Bindings::ANGLEInstancedArraysBinding::ANGLEInstancedArraysConstants;
@@ -68,6 +67,8 @@ use crate::dom::event::{Event, EventBubbles, EventCancelable};
 use crate::dom::globalscope::GlobalScope;
 #[cfg(feature = "webxr")]
 use crate::dom::promise::Promise;
+#[cfg(feature = "webxr")]
+use crate::dom::send_to_drawing_thread;
 use crate::dom::webgl::extensions::WebGLExtensions;
 use crate::dom::webgl::validations::WebGLValidator;
 use crate::dom::webgl::validations::tex_image_2d::{
@@ -339,15 +340,16 @@ impl WebGLRenderingContext {
 
         let (sender, receiver) = webgl_channel().unwrap();
         let default_framebuffer_has_stencil = attrs.stencil;
-        webgl_chan
-            .send(WebGLMsg::CreateContext(
+        // A refused send drops the sender of the answer, which is found below.
+        let _ = send_to_drawing_thread(|| {
+            webgl_chan.send(WebGLMsg::CreateContext(
                 webview_id,
                 webgl_version,
                 size,
                 attrs,
                 sender,
             ))
-            .unwrap();
+        });
         let result = receiver
             .recv()
             .unwrap_or_else(|_| Err("The WebGL thread did not answer".into()));
@@ -816,12 +818,13 @@ impl WebGLRenderingContext {
         if self.lost.get() {
             return;
         }
-        let result = self
-            .droppable
-            .webgl_sender
-            .send(command, capture_webgl_backtrace());
-        if matches!(fallibility, Operation::Infallible) {
-            result.expect("Operation failed");
+        let result = send_to_drawing_thread(|| {
+            self.droppable
+                .webgl_sender
+                .send(command, capture_webgl_backtrace())
+        });
+        if result.is_err() && matches!(fallibility, Operation::Infallible) {
+            self.lose();
         }
     }
 

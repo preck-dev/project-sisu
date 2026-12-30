@@ -30,7 +30,7 @@ use net_traits::{
     CoreResourceThread, FetchResponseMsg, ResourceFetchTiming, ResourceThreads,
     cancel_and_forget_async_fetch, fetch_async,
 };
-use paint_api::CrossProcessPaintApi;
+use paint_api::{CrossProcessPaintApi, UNUSED_KEY_NUMBER, unused_font_instance_key};
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::{FxHashMap, FxHashSet};
 use servo_arc::Arc as ServoArc;
@@ -557,19 +557,26 @@ impl FontContext {
         let font_data = self
             .get_font_data(&identifier)
             .expect("Web font should have associated font data");
-        let font_key = *self
-            .webrender_font_keys
-            .write()
-            .entry(identifier.clone())
-            .or_insert_with(|| {
-                let font_key = self.system_font_service_proxy.generate_font_key(painter_id);
-                self.paint_api.lock().add_font(
-                    font_key,
-                    font_data.as_ipc_shared_memory(),
-                    identifier.index(),
-                );
-                font_key
-            });
+        // A key that did not come is not kept: it is asked for again.
+        let font_key = {
+            let mut font_keys = self.webrender_font_keys.write();
+            match font_keys.get(&identifier) {
+                Some(font_key) => *font_key,
+                None => {
+                    let font_key = self.system_font_service_proxy.generate_font_key(painter_id);
+                    if font_key.1 == UNUSED_KEY_NUMBER {
+                        return unused_font_instance_key(painter_id);
+                    }
+                    self.paint_api.lock().add_font(
+                        font_key,
+                        font_data.as_ipc_shared_memory(),
+                        identifier.index(),
+                    );
+                    font_keys.insert(identifier.clone(), font_key);
+                    font_key
+                },
+            }
+        };
 
         let entry_key = FontParameters {
             font_key,
@@ -578,24 +585,25 @@ impl FontContext {
             font_instance_options,
             platform_options,
         };
-        *self
-            .webrender_font_instance_keys
-            .write()
-            .entry(entry_key)
-            .or_insert_with(|| {
-                let font_instance_key = self
-                    .system_font_service_proxy
-                    .generate_font_instance_key(painter_id);
-                self.paint_api.lock().add_font_instance(
-                    font_instance_key,
-                    font_key,
-                    pt_size.to_f32_px(),
-                    font_instance_options,
-                    platform_options,
-                    variations,
-                );
-                font_instance_key
-            })
+        let mut instance_keys = self.webrender_font_instance_keys.write();
+        if let Some(font_instance_key) = instance_keys.get(&entry_key) {
+            return *font_instance_key;
+        }
+        let font_instance_key = self
+            .system_font_service_proxy
+            .generate_font_instance_key(painter_id);
+        if font_instance_key.1 != UNUSED_KEY_NUMBER {
+            self.paint_api.lock().add_font_instance(
+                font_instance_key,
+                font_key,
+                pt_size.to_f32_px(),
+                font_instance_options,
+                platform_options,
+                variations,
+            );
+            instance_keys.insert(entry_key, font_instance_key);
+        }
+        font_instance_key
     }
 
     fn invalidate_font_groups_after_web_font_load(&self) {

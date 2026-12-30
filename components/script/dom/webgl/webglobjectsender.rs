@@ -12,6 +12,7 @@ use std::rc::Rc;
 use script_bindings::script_runtime::during_gc_collection;
 use servo_canvas_traits::webgl::{WebGLCommand, WebGLMsgSender};
 
+use crate::dom::send_to_drawing_thread;
 use crate::dom::webgl::webglrenderingcontext::{Operation, capture_webgl_backtrace};
 
 /// Sends the commands of one context's objects, also those of their `Drop`.
@@ -45,9 +46,13 @@ impl WebGLObjectSender {
             self.waiting.borrow_mut().push(command);
             return;
         }
-        let result = self.sender.send(command, capture_webgl_backtrace());
-        if matches!(fallibility, Operation::Infallible) {
-            result.expect("Operation failed");
+        let result =
+            send_to_drawing_thread(|| self.sender.send(command, capture_webgl_backtrace()));
+        // The context finds out at its own next send or answer that it is lost.
+        if let Err(error) = result &&
+            matches!(fallibility, Operation::Infallible)
+        {
+            warn!("Could not send to the WebGL thread: {error}");
         }
     }
 

@@ -17,10 +17,10 @@ use icu_locale_core::LanguageIdentifier;
 use js::context::{JSContext, NoGC};
 use net_traits::image_cache::{ImageCache, ImageResponse};
 use net_traits::request::CorsSettings;
-use pixels::{Snapshot, SnapshotAlphaMode, SnapshotPixelFormat};
+use pixels::{SharedSnapshot, Snapshot, SnapshotAlphaMode, SnapshotPixelFormat};
 use script_bindings::cell::DomRefCell;
 use servo_arc::Arc as ServoArc;
-use servo_base::generic_channel::GenericBufferedSender;
+use servo_base::generic_channel::{GenericBufferedSender, GenericReceiver, SendResult};
 use servo_base::{Epoch, generic_channel};
 use servo_canvas_traits::canvas::{
     CanvasCommand, CanvasFont, CanvasId, CanvasMsg, CompositionOptions, CompositionOrBlending,
@@ -84,6 +84,7 @@ use crate::dom::imagedata::ImageData;
 use crate::dom::node::{Node, NodeTraits};
 use crate::dom::offscreencanvas::OffscreenCanvas;
 use crate::dom::paintworkletglobalscope::PaintWorkletGlobalScope;
+use crate::dom::send_to_drawing_thread;
 use crate::dom::textmetrics::TextMetrics;
 
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
@@ -275,6 +276,25 @@ pub(super) fn round_rect_error(error: RangeError) -> Error {
     }
 }
 
+/// A send that the canvas thread does not take is that of a canvas whose context is lost: what
+/// was to be drawn is not.
+fn to_canvas_thread(send: impl FnOnce() -> SendResult) {
+    if let Err(error) = send_to_drawing_thread(send) {
+        warn!("Could not send to the canvas thread: {error}");
+    }
+}
+
+/// The pixels that the canvas thread was asked for, or `None` if it did not answer.
+pub(super) fn read_back(receiver: GenericReceiver<SharedSnapshot>) -> Option<Snapshot> {
+    match receiver.recv() {
+        Ok(snapshot) => Some(snapshot.to_owned()),
+        Err(error) => {
+            warn!("The canvas thread did not answer a read-back: {error:?}");
+            None
+        },
+    }
+}
+
 impl CanvasState {
     pub(super) fn new(global: &GlobalScope, size: Size2D<u64>) -> Option<CanvasState> {
         debug!("Creating new canvas rendering context.");
@@ -287,7 +307,7 @@ impl CanvasState {
             .send(ScriptToConstellationMessage::CreateCanvasPaintThread(
                 size, sender,
             ))
-            .unwrap();
+            .ok()?;
         let (canvas_thread_sender, canvas_id) = receiver.recv().ok()??;
         debug!("Done.");
         // Worklets always receive a unique origin. This messes with fetching
@@ -342,7 +362,7 @@ impl CanvasState {
         if !self.is_paintable() {
             return;
         }
-        self.buffered_sender.send(msg).unwrap();
+        to_canvas_thread(|| self.buffered_sender.send(msg));
     }
 
     /// Send a canvas command immediately.
@@ -351,10 +371,14 @@ impl CanvasState {
     /// two separate sends.
     pub(super) fn send_canvas_command_immediate(&self, msg: CanvasCommand) {
         if !self.is_paintable() {
-            self.buffered_sender.flush().unwrap();
+            self.flush_canvas_commands();
         } else {
-            self.buffered_sender.send_immediate(msg).unwrap();
+            to_canvas_thread(|| self.buffered_sender.send_immediate(msg));
         }
+    }
+
+    fn flush_canvas_commands(&self) {
+        to_canvas_thread(|| self.buffered_sender.flush());
     }
 
     /// Updates WR image and blocks on completion
@@ -749,7 +773,7 @@ impl CanvasState {
         if let Some(context) = canvas.context() {
             match *context {
                 OffscreenRenderingContext::Context2d(ref context) => {
-                    self.buffered_sender.flush().unwrap();
+                    self.flush_canvas_commands();
                     context.send_canvas_command_immediate(CanvasCommand::DrawImageInOther(
                         self.get_canvas_id(),
                         dest_rect,
@@ -865,7 +889,7 @@ impl CanvasState {
         if let Some(context) = canvas.context() {
             match *context {
                 RenderingContext::Context2d(ref context) => {
-                    self.buffered_sender.flush().unwrap();
+                    self.flush_canvas_commands();
                     context.send_canvas_command_immediate(CanvasCommand::DrawImageInOther(
                         self.get_canvas_id(),
                         dest_rect,
@@ -929,7 +953,7 @@ impl CanvasState {
                     };
                     match *context {
                         OffscreenRenderingContext::Context2d(ref context) => {
-                            self.buffered_sender.flush().unwrap();
+                            self.flush_canvas_commands();
                             context.send_canvas_command_immediate(CanvasCommand::DrawImageInOther(
                                 self.get_canvas_id(),
                                 dest_rect,
@@ -2014,14 +2038,16 @@ impl CanvasState {
                 sender,
             ));
 
-            let mut snapshot = receiver.recv().unwrap().to_owned();
-            snapshot.transform(
-                SnapshotAlphaMode::Transparent {
-                    premultiplied: false,
-                },
-                SnapshotPixelFormat::RGBA,
-            );
-            Some(snapshot.into())
+            // Without an answer the pixels are transparent black, as of a lost context.
+            read_back(receiver).map(|mut snapshot| {
+                snapshot.transform(
+                    SnapshotAlphaMode::Transparent {
+                        premultiplied: false,
+                    },
+                    SnapshotPixelFormat::RGBA,
+                );
+                snapshot.into()
+            })
         } else {
             None
         };
