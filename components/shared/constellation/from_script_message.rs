@@ -457,6 +457,8 @@ pub enum ServiceWorkerMsg {
     HandleAlgorithm(ServiceWorkerAlgorithm),
     FinishInstall(ServiceWorkerId),
     SetNetworkOnlineState(bool),
+    /// As `ScriptThreadMessage::ForgetReadScripts`.
+    ForgetReadScripts,
     ServiceWorkerUpdateFound(ServiceWorkerRegistrationId),
     /// Exit the service worker manager
     Exit,

@@ -2391,6 +2391,9 @@ where
             EmbedderToConstellationMessage::ClearSessionHistory(webview_id) => {
                 self.handle_clear_session_history(webview_id);
             },
+            EmbedderToConstellationMessage::ForgetReadScripts => {
+                self.handle_forget_read_scripts();
+            },
             EmbedderToConstellationMessage::SetNetworkOnlineState(online) => {
                 self.handle_set_network_online_state(online);
             },
@@ -3487,6 +3490,9 @@ where
                         origin,
                         resource_threads,
                     );
+                    if is_private {
+                        admitted.record.set_private_session();
+                    }
                     let storage =
                         preck_broker::admit_storage_threads(&admitted.record, storage_threads);
                     let script_to_constellation =
@@ -4573,6 +4579,10 @@ where
                     },
                     &origin,
                 );
+                #[cfg(feature = "multiprocess")]
+                if let Some(record) = manager_record.as_ref().filter(|_| is_private) {
+                    record.set_private_session();
+                }
 
                 let constellation_sender = if is_private {
                     self.private_sw_manager_sender.clone()
@@ -12632,6 +12642,28 @@ where
                 }
             },
         })
+    }
+
+    /// Tells every process that runs scripts. Nothing says what is kept there, and nothing comes back.
+    fn handle_forget_read_scripts(&self) {
+        for event_loop in self.event_loops() {
+            if let Err(error) = event_loop.send(ScriptThreadMessage::ForgetReadScripts) {
+                warn!("Could not tell an event loop to forget the scripts it read: {error}");
+            }
+        }
+        for manager in self.shared_worker_managers.values() {
+            if let Err(error) = manager
+                .sender
+                .send(SharedWorkerManagerMessage::ForgetReadScripts)
+            {
+                warn!("Could not tell shared workers to forget the scripts they read: {error}");
+            }
+        }
+        for manager in self.sw_managers.values() {
+            if let Err(error) = manager.sender.send(ServiceWorkerMsg::ForgetReadScripts) {
+                warn!("Could not tell service workers to forget the scripts they read: {error}");
+            }
+        }
     }
 
     fn handle_set_network_online_state(&mut self, online: bool) {

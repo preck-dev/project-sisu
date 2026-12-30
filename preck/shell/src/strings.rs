@@ -357,6 +357,14 @@ pub fn you_are_on(host: &str) -> String {
 // The sections of the panel, which are groups with names (rule SA4).
 pub const SECTION_CONNECTION: &str = "Connection";
 pub const SECTION_BLOCKING: &str = "Blocking";
+pub const SECTION_EMBEDDED: &str = "Embedded sites";
+/// In the section "Embedded sites" (`docs/design/third-party.md`).
+pub const EMBEDDED_REFUSED: &str = "This page uses other sites, and their cookies and data were refused. A sign-in or a payment here may not work.";
+pub const EMBEDDED_ALLOWED: &str =
+    "You let the other sites on this site use their cookies and data.";
+pub const EMBEDDED_ALLOW: &str = "Allow on this site";
+pub const EMBEDDED_REFUSE: &str = "Refuse again";
+pub const EMBEDDED_PRIVATE: &str = "A private window always refuses this.";
 pub const SECTION_MAY_DO: &str = "What this site may do";
 pub const SECTION_NOT_WORKING: &str = "Site not working?";
 

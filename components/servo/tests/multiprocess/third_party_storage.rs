@@ -144,13 +144,14 @@ impl Sites {
     }
 }
 
-fn start(multiprocess: bool, allowed_sites: &str) -> (ServoTest, Sites) {
+fn start(multiprocess: bool, allowed_sites: &str, blocked: bool) -> (ServoTest, Sites) {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut opts = opts::Opts::default();
         opts.multiprocess = multiprocess;
         let mut preferences = servo::Preferences::default();
         preferences.network_proxy_mode = "none".into();
         preferences.network_cookies_third_party_allowed_sites = allowed_sites.into();
+        preferences.network_cookies_third_party_blocked = blocked;
         preferences.dom_indexeddb_enabled = true;
         preferences.dom_serviceworker_enabled = true;
         preferences.dom_sharedworker_enabled = true;
@@ -210,7 +211,7 @@ fn own_tab(servo_test: &ServoTest, sites: &Sites) -> WebView {
 }
 
 fn test_an_embedded_site_has_no_storage_of_its_site(multiprocess: bool) {
-    let (servo_test, sites) = start(multiprocess, "");
+    let (servo_test, sites) = start(multiprocess, "", true);
     let own = own_tab(&servo_test, &sites);
     let top = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(sites.at("a.localhost", "top"))
@@ -273,7 +274,7 @@ fn test_an_embedded_site_has_no_storage_of_its_site(multiprocess: bool) {
 }
 
 fn test_an_excepted_site_lets_what_it_embeds_have_storage(multiprocess: bool) {
-    let (servo_test, sites) = start(multiprocess, "a.localhost");
+    let (servo_test, sites) = start(multiprocess, "a.localhost", true);
     let _own = own_tab(&servo_test, &sites);
     let _top = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(sites.at("a.localhost", "top"))
@@ -288,8 +289,9 @@ fn test_an_excepted_site_lets_what_it_embeds_have_storage(multiprocess: bool) {
 }
 
 fn test_a_private_page_has_no_storage_inside_another_site(multiprocess: bool) {
-    // The exception that an ordinary window made does not hold in a private one.
-    let (servo_test, sites) = start(multiprocess, "a.localhost");
+    // A private page is refused whatever the person chose: the setting allows, and an ordinary
+    // window made an exception.
+    let (servo_test, sites) = start(multiprocess, "a.localhost", false);
     let open = |host, path| {
         WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
             .url(sites.at(host, path))

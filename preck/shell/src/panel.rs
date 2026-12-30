@@ -61,6 +61,9 @@ pub enum Control {
     /// use the location (rule LS4 of `docs/design/location.md`): opens Windows' settings at the
     /// page of the location.
     OpenSystemSettings,
+    /// "Allow on this site" and, once allowed, "Refuse again": the exception for the sites
+    /// embedded in this one (`docs/design/third-party.md`).
+    Embedded,
     /// "Settings for all sites", the last line of the panel (rule SD8): opens Settings at
     /// "Privacy and protection".
     Settings,
@@ -83,9 +86,21 @@ impl Control {
             Control::Ask(kind) => format!("panel-ask-{}", kind.id()),
             Control::ChoosePlace => "panel-choose-place".to_owned(),
             Control::OpenSystemSettings => "panel-open-system-settings".to_owned(),
+            Control::Embedded => "panel-embedded".to_owned(),
             Control::Settings => "panel-settings".to_owned(),
         }
     }
+}
+
+/// What is known of the sites embedded in the page, while their cookies are refused.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Embedded {
+    /// The page sent for something of another site, which was refused its cookies.
+    pub refused: bool,
+    /// The person made an exception for this site.
+    pub excepted: bool,
+    /// The window is private: it keeps no exception, and offers none to make or take back.
+    pub private: bool,
 }
 
 /// Which of the panel's two views is shown (rule SL1).
@@ -349,6 +364,53 @@ impl Panel {
             Row::Text(line)
         };
         section.rows.insert(at + 1, row);
+        self
+    }
+
+    /// The same panel with the section "Embedded sites" after "Blocking": what was refused, and
+    /// the button that makes an exception for this site or takes it back. There is none where
+    /// nothing was refused and no exception is made, nor for a page that is not from a site.
+    pub fn with_embedded(mut self, embedded: Embedded) -> Panel {
+        let Some(at) = self
+            .sections
+            .iter()
+            .position(|section| section.name == strings::SECTION_BLOCKING)
+        else {
+            return self;
+        };
+        if self.view != View::Main || !(embedded.refused || embedded.excepted) {
+            return self;
+        }
+        let (said, button) = if embedded.excepted {
+            (strings::EMBEDDED_ALLOWED, strings::EMBEDDED_REFUSE)
+        } else {
+            (strings::EMBEDDED_REFUSED, strings::EMBEDDED_ALLOW)
+        };
+        let mut rows = vec![
+            Row::Title(strings::SECTION_EMBEDDED.to_owned()),
+            Row::Text(said.to_owned()),
+        ];
+        if embedded.private {
+            rows.push(Row::Text(strings::EMBEDDED_PRIVATE.to_owned()));
+        } else {
+            rows.push(Row::Button {
+                control: Control::Embedded,
+                beside: None,
+                label: button.to_owned(),
+                name: button.to_owned(),
+                description: Some(format!("{said} {}", strings::CHANGING_RELOADS)),
+                expanded: None,
+            });
+            rows.push(Row::Text(strings::CHANGING_RELOADS.to_owned()));
+        }
+        self.sections.insert(
+            at + 1,
+            Section {
+                name: strings::SECTION_EMBEDDED.to_owned(),
+                description: None,
+                rows,
+            },
+        );
         self
     }
 

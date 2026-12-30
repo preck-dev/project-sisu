@@ -164,6 +164,6 @@ Boa's times are replays of 30 December with `52c01cd1`. Those of V8 and SpiderMo
 **What to do in the interpreter, in this order:**
 
 1. **Reads that the cache answers, and variables of outer functions:** `GetName`, `GetPropertyByName`, `GetPropertyByValue`, 10.4 s. This is topic 3 of after-switch.md, with its rules for the collector.
-2. **`IteratorNext`,** 1.6 s, at 570 to 750 ns each. Why it is so dear has not been looked at.
+2. **`IteratorNext`,** 1.6 s, at 570 to 750 ns each. Most of it is `for`-`in` loops, which copy the names of the object and of its prototypes; array patterns are next to nothing ([counted for #2426](../v8-blood.md#counted-afterwards-ideas-1-and-2)).
 
 If the three reads cost half, that is about 5 of the 148.2 s. That is a goal and no forecast.

@@ -266,6 +266,23 @@ pub fn name_of_host(host: &str) -> String {
     psl::domain_str(bare).map_or_else(|| host.to_owned(), str::to_owned)
 }
 
+/// Whether what is asked of `address` by the page at `page` goes to another site: another
+/// scheme or registered domain, as the engine compares them for cookies of embedded sites
+/// (`docs/design/third-party.md`). A connection kept open counts as its page's scheme.
+pub fn of_another_site(address: &str, page: &str) -> bool {
+    let of = |address: &str| {
+        let url = Url::parse(address).ok()?;
+        let url = match url.scheme() {
+            "http" | "https" | "ws" | "wss" => url,
+            "blob" => maker_of(&url)?,
+            _ => return None,
+        };
+        let secure = matches!(url.scheme(), "https" | "wss");
+        Some((secure, name_of_host(&url.host_str()?.to_ascii_lowercase())))
+    };
+    matches!((of(address), of(page)), (Some(asked), Some(page)) if asked != page)
+}
+
 /// The key of the switch for the page at `address`: its site name (rule SW1). `None` for a page
 /// that is not from a site, which has no switch.
 pub fn site_key(address: &str) -> Option<String> {
@@ -275,6 +292,38 @@ pub fn site_key(address: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_site_is_another_scheme_or_registered_domain() {
+        let page = "https://www.example.org/a";
+        for same in [
+            "https://cdn.example.org/x",
+            "wss://example.org/socket",
+            "https://example.org:8443/",
+            "data:text/plain,x",
+            "blob:https://example.org/1",
+        ] {
+            assert!(!of_another_site(same, page), "{same}");
+        }
+        for other in [
+            "https://example.net/x",
+            "http://www.example.org/x",
+            "ws://example.org/socket",
+            "blob:https://example.net/1",
+        ] {
+            assert!(of_another_site(other, page), "{other}");
+        }
+        // Each user of a shared domain is a site of its own.
+        assert!(of_another_site(
+            "https://b.github.io/",
+            "https://a.github.io/"
+        ));
+        assert!(of_another_site("http://127.0.0.2/", "http://127.0.0.1/"));
+        assert!(!of_another_site(
+            "https://example.org/",
+            "file:///srv/a.html"
+        ));
+    }
 
     /// The rows of the table in section 3.4 of the specification: the address, the site name
     /// that the address field's rule D7 gives it (or none), the engine's word, whether the

@@ -512,6 +512,7 @@ fn create_public_http_state(
         verifier_for,
         override_manager,
         embedder_proxy,
+        is_private: false,
     })
 }
 
@@ -531,6 +532,7 @@ fn create_private_http_state(
         verifier_for,
         override_manager,
         embedder_proxy,
+        is_private: true,
     })
 }
 
@@ -1446,7 +1448,7 @@ impl CoreResourceManager {
                 .set_scheme(scheme)
                 .unwrap_or_else(|_| panic!("Can't set scheme to {scheme}"));
 
-            wait_for_the_note(request.pipeline_id).await;
+            wait_for_the_note(request.pipeline_id, http_state.is_private).await;
             match create_handshake_request(request, http_state.clone()) {
                 Ok(request) => {
                     let context = FetchContext {

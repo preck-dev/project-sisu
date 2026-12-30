@@ -40,8 +40,8 @@ use servo::{
     NO_PRIVATE_SESSION, NavigationRequest, Notification, Opts, PermissionFeature,
     PermissionRequest, PermissionSource, PipelineId, PixelFormat, PrefValue, Preferences,
     RefreshDriver, RenderingContext, Servo, ServoBuilder, ServoDelegate, ServoError,
-    SoftwareRenderingContext, StringRequest, TraversalId, WebResourceLoad, WebView, WebViewBuilder,
-    WebViewDelegate, WebViewId, WheelDelta, WheelEvent, WheelMode,
+    SoftwareRenderingContext, StringRequest, TraversalId, WebResourceLoad, WebResourceRequest,
+    WebView, WebViewBuilder, WebViewDelegate, WebViewId, WheelDelta, WheelEvent, WheelMode,
 };
 use url::Url;
 
@@ -58,8 +58,10 @@ use crate::permission::waiting::Waiting;
 use crate::permission::world::named_host;
 use crate::permission::{Answer, Closed, Feature, Kind, Outcome, Permissions, Route};
 use crate::settings::proxy;
+use crate::settings::window::Embedded;
 #[cfg(windows)]
 use crate::shared_picture::{Picture, Sender, Way};
+use crate::site::of_another_site;
 use crate::site_icon::SiteIcon;
 use crate::site_state::Seen;
 use crate::stats::FrameTiming;
@@ -888,22 +890,53 @@ impl WebViewDelegate for Delegate {
     /// Called for every request a page of this view causes, before anything is sent. The
     /// blocker either lets the engine go on (the load is dropped untouched) or cancels the load.
     fn load_web_resource(&self, webview: WebView, load: WebResourceLoad) {
-        if let Some(hook) = &self.1 {
-            // The tab's address is the page of a request whose referrer a referrer policy left
-            // empty.
-            let tab = webview.url().map(|url| url.to_string());
-            let document = load.request().pipeline_id.map(document_of);
-            if let Some(asked) = hook.intercept_asked(load, tab.as_deref()) {
-                self.0.seen.borrow_mut().push(Seen::Answered {
-                    document,
-                    cause: asked.cause,
-                    answer: asked.answer,
-                    kind: asked.question.kind,
-                    address: asked.question.address,
-                });
-            }
+        // Said for the panel of the site button (issue #2390): the engine refuses cookies to
+        // what goes to another site than the page's.
+        let request = load.request();
+        let document = request.pipeline_id.map(document_of);
+        // The tab's address is the page of a request that does not say its own.
+        let tab = webview.url().map(String::from);
+        let another_site = goes_to_another_site(request, tab.as_deref());
+        let mut stopped = false;
+        if let Some(hook) = &self.1 &&
+            let Some(asked) = hook.intercept_asked(load, tab.as_deref())
+        {
+            stopped = asked.answer == preck_blocker::Answer::Stop;
+            self.0.seen.borrow_mut().push(Seen::Answered {
+                document,
+                cause: asked.cause,
+                answer: asked.answer,
+                kind: asked.question.kind,
+                address: asked.question.address,
+            });
+        }
+        // A request that the blocker stopped was not sent, so no cookie was refused to it.
+        if another_site && !stopped {
+            self.0.seen.borrow_mut().push(Seen::AnotherSite(document));
         }
     }
+}
+
+/// Whether `request` goes to another site than its page's, where the engine refuses it cookies
+/// (issue #2390). The page's own document does not, and neither does what nothing is sent or
+/// kept for: a request the engine has refused already, and the window's own download. `tab` is
+/// the tab's address.
+fn goes_to_another_site(request: &WebResourceRequest, tab: Option<&str>) -> bool {
+    if request.is_for_main_frame || request.is_already_refused || request.is_own_download {
+        return false;
+    }
+    // A request that follows a redirect keeps its first address in `url`, and the engine judges
+    // cookies at each address.
+    let address = match (&request.redirect_url, request.is_redirect) {
+        (Some(target), true) => target,
+        _ => &request.url,
+    };
+    request
+        .page_url
+        .as_ref()
+        .map(|page| page.as_str())
+        .or(tab)
+        .is_some_and(|page| of_another_site(address.as_str(), page))
 }
 
 /// A crash that the engine reported.
@@ -1572,6 +1605,7 @@ impl Engine {
             proxy,
             less_motion,
             storage,
+            None,
         )
     }
 
@@ -1590,6 +1624,7 @@ impl Engine {
         proxy: Option<&proxy::Preferences>,
         less_motion: bool,
         storage: Option<PathBuf>,
+        embedded: Option<&Embedded>,
     ) -> Result<Self, EngineError> {
         let keeper = keep_awake::of_this_system();
         Engine::build(
@@ -1604,6 +1639,7 @@ impl Engine {
             less_motion,
             storage,
             keeper,
+            embedded,
         )
     }
 
@@ -1630,6 +1666,7 @@ impl Engine {
             less_motion,
             None,
             keeper,
+            None,
         )
     }
 
@@ -1646,6 +1683,7 @@ impl Engine {
         less_motion: bool,
         storage: Option<PathBuf>,
         keeper: Option<Box<dyn servo::WakeLockDelegate>>,
+        embedded: Option<&Embedded>,
     ) -> Result<Self, EngineError> {
         // Servo does not choose a cryptography provider for the secure connections. An error
         // here only says that one was installed already.
@@ -1663,6 +1701,13 @@ impl Engine {
             preferences.network_proxy_mode = proxy.mode.to_owned();
             preferences.network_proxy_url.clone_from(&proxy.url);
             preferences.network_proxy_bypass.clone_from(&proxy.bypass);
+        }
+        // Here and not later, so that the first page already has the person's choice.
+        if let Some(embedded) = embedded {
+            preferences.network_cookies_third_party_blocked = embedded.refused;
+            preferences
+                .network_cookies_third_party_allowed_sites
+                .clone_from(&embedded.allowed_sites);
         }
         // Only ever takes away: where the engine's default is off, it stays off.
         preferences.dom_webassembly_boa_enabled &= webassembly_on_boa(
@@ -2276,6 +2321,21 @@ impl Engine {
             ("network_proxy_mode", PrefValue::Str(proxy.mode.to_owned())),
             ("network_proxy_url", PrefValue::Str(proxy.url.clone())),
             ("network_proxy_bypass", PrefValue::Str(proxy.bypass.clone())),
+        ]);
+    }
+
+    /// Changes what is refused to embedded sites while the engine runs: for every window, a
+    /// private one too. Pages that are open follow it fully after a reload.
+    pub fn set_embedded(&self, embedded: &Embedded) {
+        self.servo.set_preferences(vec![
+            (
+                "network_cookies_third_party_allowed_sites",
+                PrefValue::Str(embedded.allowed_sites.clone()),
+            ),
+            (
+                "network_cookies_third_party_blocked",
+                PrefValue::Bool(embedded.refused),
+            ),
         ]);
     }
 
@@ -3036,6 +3096,66 @@ mod crash_tests {
                     "{reason:?} {backtrace:?}"
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod another_site_tests {
+    use servo::{ServoUrl, WebResourceRequest};
+
+    use super::goes_to_another_site;
+
+    fn request(address: &str) -> WebResourceRequest {
+        WebResourceRequest {
+            webview_id: None,
+            pipeline_id: None,
+            method: Default::default(),
+            headers: Default::default(),
+            url: ServoUrl::parse(address).expect("an address"),
+            destination: serde_json::from_str("\"Image\"").expect("a destination"),
+            referrer_url: None,
+            is_for_main_frame: false,
+            is_redirect: false,
+            is_reading_ahead: false,
+            is_background_refresh: false,
+            is_own_download: false,
+            keeps_connection_open: false,
+            redirect_url: None,
+            is_already_refused: false,
+            page_url: Some(ServoUrl::parse("https://shop.example/").expect("an address")),
+        }
+    }
+
+    #[test]
+    fn what_is_sent_to_another_site_is_judged_by_the_address_it_goes_to() {
+        let mut other = request("https://pay.example/");
+        assert!(goes_to_another_site(&other, None));
+        other.page_url = None;
+        assert!(goes_to_another_site(&other, Some("https://shop.example/")));
+        assert!(!goes_to_another_site(&other, None));
+
+        // Redirected to a sign-in on another site, and back again.
+        let mut redirected = request("https://shop.example/account");
+        assert!(!goes_to_another_site(&redirected, None));
+        redirected.is_redirect = true;
+        redirected.redirect_url = Some(ServoUrl::parse("https://login.example/").unwrap());
+        assert!(goes_to_another_site(&redirected, None));
+        redirected.url = ServoUrl::parse("https://login.example/").unwrap();
+        redirected.redirect_url = Some(ServoUrl::parse("https://shop.example/done").unwrap());
+        assert!(!goes_to_another_site(&redirected, None));
+    }
+
+    #[test]
+    fn nothing_is_refused_to_the_page_itself_a_refused_request_or_a_download() {
+        for change in [
+            |request: &mut WebResourceRequest| request.is_for_main_frame = true,
+            |request: &mut WebResourceRequest| request.is_already_refused = true,
+            |request: &mut WebResourceRequest| request.is_own_download = true,
+        ] {
+            let mut other = request("https://pay.example/");
+            change(&mut other);
+            assert!(!goes_to_another_site(&other, None));
         }
     }
 }
