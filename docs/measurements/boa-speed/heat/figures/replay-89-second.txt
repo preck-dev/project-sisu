@@ -1,3 +1,9 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
   11.84 s  running: the loop itself
    3.84 s  running: the other opcodes
    1.71 s  running: a read by name that no cache answers
