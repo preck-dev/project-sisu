@@ -265,13 +265,22 @@ fn press_over(event: iced::Event, _status: event::Status, _window: window::Id) -
 
 /// Reads any press or release of a key or of a mouse button, whatever it was for, so that the
 /// window can look at the address field's caret again: arrow keys, Home, End, Shift with them
-/// and a click all move it, and Iced does not say when.
-fn input_seen(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+/// and a click all move it, and Iced does not say when. The wheel and the lift of a finger too:
+/// they scroll, which moves the places a screen reader is told, and most parts say nothing of it.
+pub(super) fn input_seen(
+    event: iced::Event,
+    _status: event::Status,
+    _window: window::Id,
+) -> Option<Message> {
     matches!(
         event,
         iced::Event::Keyboard(
             keyboard::Event::KeyPressed { .. } | keyboard::Event::KeyReleased { .. }
-        ) | iced::Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_))
+        ) | iced::Event::Mouse(
+            mouse::Event::ButtonPressed(_) |
+                mouse::Event::ButtonReleased(_) |
+                mouse::Event::WheelScrolled { .. }
+        ) | iced::Event::Touch(touch::Event::FingerLifted { .. })
     )
     .then_some(Message::Input)
 }

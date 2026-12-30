@@ -75,6 +75,7 @@ fn the_entries_of_a_row_menu_are_under_its_button() {
         narrow: false,
         tab_scroll: 0.0,
         question_scroll: 0.0,
+        areas: Default::default(),
     };
     window.operate(&renderer, &mut black_box(&mut survey));
     let place = |index: usize| {
