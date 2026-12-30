@@ -145,6 +145,7 @@ fn passed_for_a_page(
 #[test]
 fn check_2390_a_workers_manager_has_the_cookies_of_the_registering_page_only() {
     third_party::every_page_is_noted();
+    PipelineNamespace::install(PipelineNamespaceId(7));
     let tab = WebViewId::new(PainterId::from(IdNamespace(3)));
     let own = url("http://www.sw.example/worker.js");
     third_party::note_page(page(21), Above::Nothing);
