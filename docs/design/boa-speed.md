@@ -2169,3 +2169,13 @@ Round 2 of position 14 is left out: the run of the build before took another cou
 - An add that a cache entry knows is answered within the loop too, so that a refused one is not asked twice. Setters, and adds for which the chain of prototypes has to be looked at again, stay in the handler: looking at it can give prototypes new shapes, which the loop must not do. The replays above are of the state before this, with every add in the handler.
 
 **Position 28 by replay**, three rounds, the same three programs. The change alone takes 0.4, 0.3 and 0.3% fewer instructions, the three topics 2.4, 2.3 and 2.4%. The times of these rounds say nothing: the machine was busy (load 7 to 19).
+
+**The tree that would land** (the three topics, the cached add in the loop, and fork pull request 213), three rounds beside the build before:
+
+| Position | instructions | time | mispredicted indirect branches |
+| --- | --- | --- | --- |
+| 89 | -8.9, -8.9, -8.5 % | +1.5, +7.7, -9.8 % | +7.8, +17.0, +9.2 % |
+| 57 | -1.4, -1.5, -1.5 % | +7.7, -0.5, +2.8 % | +14.4, +10.6, +14.5 % |
+| 14 | +18.6, -2.5, -16.7 % | +17.2, -11.3, -16.5 % | |
+
+The work is saved, the time is not shown to be. Round 2 of 89 ran on a busy machine (load 19 to 23). At 14 rounds 1 and 3 each compare a short course of the page with a long one; round 2 is the only fair pair. Both builds are without a recorded profile.
