@@ -3506,10 +3506,10 @@ impl Window {
 
     /// Trigger a reflow in preparation for subsequent queries that don't perform a reflow.
     pub(crate) fn reflow_for_non_flushing_update_the_rendering_queries(&self, cx: &mut JSContext) {
-        self.reflow(
-            cx,
-            ReflowGoal::LayoutQuery(QueryMsg::FlushForUpdateTheRenderingQuery),
-        );
+        // As for a query that flushes, the HTML of an inline SVG may need another reflow. Without
+        // it the resize observers gather the old sizes, and nothing renders again after the new
+        // ones are there.
+        self.layout_reflow(cx, QueryMsg::FlushForUpdateTheRenderingQuery);
     }
 
     pub(crate) fn resolved_font_style_query(

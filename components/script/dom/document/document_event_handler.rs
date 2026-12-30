@@ -310,6 +310,9 @@ pub(crate) struct DocumentEventHandler {
     active_pointer_ids: DomRefCell<FxHashMap<i32, i32>>,
     /// Counter for generating unique pointer IDs for touch inputs
     next_touch_pointer_id: Cell<i32>,
+    /// The pointer ID of the tap whose compatibility mouse events are being dispatched, and
+    /// whether it was a pen. Its `click` names that pointer.
+    tap_pointer: Cell<Option<(i32, bool)>>,
     /// A map holding information about currently registered access key handlers.
     access_key_handlers: DomRefCell<FxHashMap<NoTrace<Code>, Dom<HTMLElement>>>,
     /// Map from pointer ID to pending pointer capture target override element.
@@ -346,6 +349,7 @@ impl DocumentEventHandler {
             active_keyboard_modifiers: Default::default(),
             active_pointer_ids: Default::default(),
             next_touch_pointer_id: Cell::new(1),
+            tap_pointer: Default::default(),
             access_key_handlers: Default::default(),
             pending_pointer_capture: Default::default(),
             pointer_capture_target: Default::default(),
@@ -1631,9 +1635,10 @@ impl DocumentEventHandler {
         }
 
         let mut dispatch_button_event = |event_name: Atom, click_count: usize| {
+            let is_double_click = &*event_name == "dblclick";
             let mouse_event = MouseEvent::for_platform_button_event(
                 cx,
-                event_name,
+                event_name.clone(),
                 event,
                 input_event.pressed_mouse_buttons,
                 &self.window,
@@ -1641,7 +1646,23 @@ impl DocumentEventHandler {
                 input_event.active_keyboard_modifiers,
                 click_count,
             );
-            let event = mouse_event.upcast::<Event>();
+            // <https://w3c.github.io/pointerevents/#the-click-auxclick-and-contextmenu-events>
+            // `click` and `auxclick` are `PointerEvent`s. `dblclick` stays a `MouseEvent`.
+            let event = if is_double_click {
+                DomRoot::upcast::<Event>(mouse_event)
+            } else {
+                let (pointer_id, pointer_type) = match self.tap_pointer.get() {
+                    Some((pointer_id, true)) => (pointer_id, "pen"),
+                    Some((pointer_id, false)) => (pointer_id, "touch"),
+                    None => (PointerId::Mouse as i32, "mouse"),
+                };
+                DomRoot::upcast::<Event>(mouse_event.to_click_event(
+                    cx,
+                    event_name,
+                    pointer_id,
+                    pointer_type,
+                ))
+            };
             event.dispatch(cx, element.upcast(), false);
             event.flags()
         };
@@ -2067,7 +2088,10 @@ impl DocumentEventHandler {
             self.active_touch_points.borrow().is_empty();
 
         if synthesizes_mouse_events {
+            self.tap_pointer
+                .set(Some((pointer_id, pointer_type == "pen")));
             self.synthesize_compatibility_mouse_events(cx, &event, input_event);
+            self.tap_pointer.set(None);
         } else if matches!(
             event.event_type,
             TouchEventType::Up | TouchEventType::Cancel

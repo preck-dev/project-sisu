@@ -1,0 +1,2066 @@
+round	config	name	step	outcome	ms	cpu_ms	peak_mb
+1	boa	kernels	process	ok		1577	78
+1	boa	kernels	kernels.js	ok	1553.846	1553.814	
+1	boa	kernels	after	ok	0.152	0.154	
+1	boa	kernels	print	BENCH fib(27) 59 ms checksum 196418			
+1	boa	kernels	print	BENCH sieve(2e6) 201 ms checksum 148933			
+1	boa	kernels	print	BENCH objects(3e5) 423 ms checksum 750052			
+1	boa	kernels	print	BENCH arrays(2e5) 298 ms checksum 288109			
+1	boa	kernels	print	BENCH strings(4e4) 124 ms checksum 579317			
+1	boa	kernels	print	BENCH json(2e4 x5) 448 ms checksum 100020			
+1	boa	kernels	print	BENCH total 1553 ms			
+1	sm-nojit	kernels	process	ok		1387	64
+1	sm-nojit	kernels	kernels.js	ok	1359.140	1361.329	
+1	sm-nojit	kernels	after	ok	0.117	0.118	
+1	sm-nojit	kernels	print	BENCH fib(27) 70 ms checksum 196418			
+1	sm-nojit	kernels	print	BENCH sieve(2e6) 511 ms checksum 148933			
+1	sm-nojit	kernels	print	BENCH objects(3e5) 409 ms checksum 750052			
+1	sm-nojit	kernels	print	BENCH arrays(2e5) 150 ms checksum 288109			
+1	sm-nojit	kernels	print	BENCH strings(4e4) 73 ms checksum 579317			
+1	sm-nojit	kernels	print	BENCH json(2e4 x5) 146 ms checksum 100020			
+1	sm-nojit	kernels	print	BENCH total 1359 ms			
+1	sm	kernels	process	ok		303	58
+1	sm	kernels	kernels.js	ok	266.655	273.658	
+1	sm	kernels	after	ok	0.125	0.126	
+1	sm	kernels	print	BENCH fib(27) 5 ms checksum 196418			
+1	sm	kernels	print	BENCH sieve(2e6) 23 ms checksum 148933			
+1	sm	kernels	print	BENCH objects(3e5) 13 ms checksum 750052			
+1	sm	kernels	print	BENCH arrays(2e5) 20 ms checksum 288109			
+1	sm	kernels	print	BENCH strings(4e4) 23 ms checksum 579317			
+1	sm	kernels	print	BENCH json(2e4 x5) 182 ms checksum 100020			
+1	sm	kernels	print	BENCH total 266 ms			
+1	blood-jitless	kernels	process	ok		497	57
+1	blood-jitless	kernels	kernels.js	ok	487.964		
+1	blood-jitless	kernels	after	ok	0.085		
+1	blood-jitless	kernels	print	BENCH fib(27) 27 ms checksum 196418			
+1	blood-jitless	kernels	print	BENCH sieve(2e6) 172 ms checksum 148933			
+1	blood-jitless	kernels	print	BENCH objects(3e5) 106 ms checksum 750052			
+1	blood-jitless	kernels	print	BENCH arrays(2e5) 94 ms checksum 288109			
+1	blood-jitless	kernels	print	BENCH strings(4e4) 25 ms checksum 579317			
+1	blood-jitless	kernels	print	BENCH json(2e4 x5) 64 ms checksum 100020			
+1	blood-jitless	kernels	print	BENCH total 488 ms			
+1	blood	kernels	process	ok		175	60
+1	blood	kernels	kernels.js	ok	168.531		
+1	blood	kernels	after	ok	0.071		
+1	blood	kernels	print	BENCH fib(27) 2 ms checksum 196418			
+1	blood	kernels	print	BENCH sieve(2e6) 16 ms checksum 148933			
+1	blood	kernels	print	BENCH objects(3e5) 6 ms checksum 750052			
+1	blood	kernels	print	BENCH arrays(2e5) 41 ms checksum 288109			
+1	blood	kernels	print	BENCH strings(4e4) 13 ms checksum 579317			
+1	blood	kernels	print	BENCH json(2e4 x5) 90 ms checksum 100020			
+1	blood	kernels	print	BENCH total 168 ms			
+1	v8-jitless	kernels	process	ok		511	63
+1	v8-jitless	kernels	kernels.js	ok	487.475		
+1	v8-jitless	kernels	after	ok	0.334		
+1	v8-jitless	kernels	print	BENCH fib(27) 18 ms checksum 196418			
+1	v8-jitless	kernels	print	BENCH sieve(2e6) 164 ms checksum 148933			
+1	v8-jitless	kernels	print	BENCH objects(3e5) 86 ms checksum 750052			
+1	v8-jitless	kernels	print	BENCH arrays(2e5) 129 ms checksum 288109			
+1	v8-jitless	kernels	print	BENCH strings(4e4) 19 ms checksum 579317			
+1	v8-jitless	kernels	print	BENCH json(2e4 x5) 71 ms checksum 100020			
+1	v8-jitless	kernels	print	BENCH total 487 ms			
+1	v8	kernels	process	ok		227	62
+1	v8	kernels	kernels.js	ok	172.109		
+1	v8	kernels	after	ok	0.050		
+1	v8	kernels	print	BENCH fib(27) 4 ms checksum 196418			
+1	v8	kernels	print	BENCH sieve(2e6) 17 ms checksum 148933			
+1	v8	kernels	print	BENCH objects(3e5) 8 ms checksum 750052			
+1	v8	kernels	print	BENCH arrays(2e5) 39 ms checksum 288109			
+1	v8	kernels	print	BENCH strings(4e4) 20 ms checksum 579317			
+1	v8	kernels	print	BENCH json(2e4 x5) 83 ms checksum 100020			
+1	v8	kernels	print	BENCH total 171 ms			
+1	boa	obfuscated	process	ok		1896	14
+1	boa	obfuscated	obfuscated.js	ok	1890.406	1890.389	
+1	boa	obfuscated	after	ok	0.096	0.099	
+1	boa	obfuscated	print	calls hidden 78 ms 2050177040			
+1	boa	obfuscated	print	calls plain 69 ms 2050177040			
+1	boa	obfuscated	print	steps hidden 71 ms 588576			
+1	boa	obfuscated	print	steps plain 64 ms 588576			
+1	boa	obfuscated	print	mixing hidden 18 ms 1485444540			
+1	boa	obfuscated	print	mixing plain 18 ms 1485444540			
+1	sm-nojit	obfuscated	process	ok		3235	18
+1	sm-nojit	obfuscated	obfuscated.js	ok	3215.654	3219.280	
+1	sm-nojit	obfuscated	after	ok	0.151	0.151	
+1	sm-nojit	obfuscated	print	calls hidden 123 ms 2050177040			
+1	sm-nojit	obfuscated	print	calls plain 77 ms 2050177040			
+1	sm-nojit	obfuscated	print	steps hidden 183 ms 588576			
+1	sm-nojit	obfuscated	print	steps plain 62 ms 588576			
+1	sm-nojit	obfuscated	print	mixing hidden 119 ms 1485444540			
+1	sm-nojit	obfuscated	print	mixing plain 56 ms 1485444540			
+1	sm	obfuscated	process	ok		58	18
+1	sm	obfuscated	obfuscated.js	ok	39.830	42.768	
+1	sm	obfuscated	after	ok	0.083	0.084	
+1	sm	obfuscated	print	calls hidden 1 ms 2050177040			
+1	sm	obfuscated	print	calls plain 0 ms 2050177040			
+1	sm	obfuscated	print	steps hidden 1 ms 588576			
+1	sm	obfuscated	print	steps plain 2 ms 588576			
+1	sm	obfuscated	print	mixing hidden 1 ms 1485444540			
+1	sm	obfuscated	print	mixing plain 0 ms 1485444540			
+1	blood-jitless	obfuscated	process	ok		1218	12
+1	blood-jitless	obfuscated	obfuscated.js	ok	1213.042		
+1	blood-jitless	obfuscated	after	ok	0.092		
+1	blood-jitless	obfuscated	print	calls hidden 28 ms 2050177040			
+1	blood-jitless	obfuscated	print	calls plain 28 ms 2050177040			
+1	blood-jitless	obfuscated	print	steps hidden 60 ms 588576			
+1	blood-jitless	obfuscated	print	steps plain 55 ms 588576			
+1	blood-jitless	obfuscated	print	mixing hidden 17 ms 1485444540			
+1	blood-jitless	obfuscated	print	mixing plain 16 ms 1485444540			
+1	blood	obfuscated	process	ok		55	14
+1	blood	obfuscated	obfuscated.js	ok	46.889		
+1	blood	obfuscated	after	ok	0.092		
+1	blood	obfuscated	print	calls hidden 0 ms 2050177040			
+1	blood	obfuscated	print	calls plain 0 ms 2050177040			
+1	blood	obfuscated	print	steps hidden 3 ms 588576			
+1	blood	obfuscated	print	steps plain 3 ms 588576			
+1	blood	obfuscated	print	mixing hidden 0 ms 1485444540			
+1	blood	obfuscated	print	mixing plain 0 ms 1485444540			
+1	v8-jitless	obfuscated	process	ok		927	20
+1	v8-jitless	obfuscated	obfuscated.js	ok	914.873		
+1	v8-jitless	obfuscated	after	ok	0.073		
+1	v8-jitless	obfuscated	print	calls hidden 21 ms 2050177040			
+1	v8-jitless	obfuscated	print	calls plain 21 ms 2050177040			
+1	v8-jitless	obfuscated	print	steps hidden 35 ms 588576			
+1	v8-jitless	obfuscated	print	steps plain 35 ms 588576			
+1	v8-jitless	obfuscated	print	mixing hidden 21 ms 1485444540			
+1	v8-jitless	obfuscated	print	mixing plain 22 ms 1485444540			
+1	v8	obfuscated	process	ok		83	29
+1	v8	obfuscated	obfuscated.js	ok	47.331		
+1	v8	obfuscated	after	ok	0.048		
+1	v8	obfuscated	print	calls hidden 0 ms 2050177040			
+1	v8	obfuscated	print	calls plain 0 ms 2050177040			
+1	v8	obfuscated	print	steps hidden 1 ms 588576			
+1	v8	obfuscated	print	steps plain 1 ms 588576			
+1	v8	obfuscated	print	mixing hidden 0 ms 1485444540			
+1	v8	obfuscated	print	mixing plain 1 ms 1485444540			
+1	boa	pause	process	ok		8995	433
+1	boa	pause	pause.js	ok	8872.648	8871.549	
+1	boa	pause	after	ok	0.216	0.219	
+1	boa	pause	print	BENCH objects-alive 131072 longest 7 ms, over 16 ms 0 made 12069600			
+1	boa	pause	print	BENCH objects-alive 2097152 longest 80 ms, over 16 ms 4 made 10122800			
+1	sm-nojit	pause	process	ok		9360	221
+1	sm-nojit	pause	pause.js	ok	9246.117	9270.343	
+1	sm-nojit	pause	after	ok	0.173	0.174	
+1	sm-nojit	pause	print	BENCH objects-alive 131072 longest 2 ms, over 16 ms 0 made 17645200			
+1	sm-nojit	pause	print	BENCH objects-alive 2097152 longest 7 ms, over 16 ms 0 made 12945000			
+1	sm	pause	process	ok		8293	422
+1	sm	pause	pause.js	ok	8083.131	8131.111	
+1	sm	pause	after	ok	0.227	0.227	
+1	sm	pause	print	BENCH objects-alive 131072 longest 40 ms, over 16 ms 3 made 764723400			
+1	sm	pause	print	BENCH objects-alive 2097152 longest 120 ms, over 16 ms 7 made 411946400			
+1	blood-jitless	pause	process	ok		8198	210
+1	blood-jitless	pause	pause.js	ok	8181.112		
+1	blood-jitless	pause	after	ok	0.077		
+1	blood-jitless	pause	print	BENCH objects-alive 131072 longest 6 ms, over 16 ms 0 made 39305000			
+1	blood-jitless	pause	print	BENCH objects-alive 2097152 longest 100 ms, over 16 ms 2 made 32912600			
+1	blood	pause	process	ok		8114	212
+1	blood	pause	pause.js	ok	8099.132		
+1	blood	pause	after	ok	0.089		
+1	blood	pause	print	BENCH objects-alive 131072 longest 9 ms, over 16 ms 0 made 1082913400			
+1	blood	pause	print	BENCH objects-alive 2097152 longest 118 ms, over 16 ms 3 made 769900000			
+1	v8-jitless	pause	process	ok		8400	136
+1	v8-jitless	pause	pause.js	ok	8131.682		
+1	v8-jitless	pause	after	ok	0.051		
+1	v8-jitless	pause	print	BENCH objects-alive 131072 longest 1 ms, over 16 ms 0 made 58529200			
+1	v8-jitless	pause	print	BENCH objects-alive 2097152 longest 56 ms, over 16 ms 1 made 53073400			
+1	v8	pause	process	ok		8434	143
+1	v8	pause	pause.js	ok	8073.824		
+1	v8	pause	after	ok	0.073		
+1	v8	pause	print	BENCH objects-alive 131072 longest 1 ms, over 16 ms 0 made 3901737200			
+1	v8	pause	print	BENCH objects-alive 2097152 longest 4 ms, over 16 ms 0 made 2404728800			
+1	boa	pixels	process	ok		564	22
+1	boa	pixels	pixels.js	ok	558.213	558.199	
+1	boa	pixels	after	ok	0.153	0.156	
+1	boa	pixels	print	BENCH check(512) 193 ms checksum 262144			
+1	boa	pixels	print	BENCH grey(512) 141 ms checksum 1378808			
+1	boa	pixels	print	BENCH blur(512) 45 ms checksum 335105			
+1	boa	pixels	print	BENCH histogram(512) 179 ms checksum 923157			
+1	boa	pixels	print	BENCH total 558 ms			
+1	sm-nojit	pixels	process	ok		1129	24
+1	sm-nojit	pixels	pixels.js	ok	1112.923	1113.843	
+1	sm-nojit	pixels	after	ok	0.138	0.139	
+1	sm-nojit	pixels	print	BENCH check(512) 249 ms checksum 262144			
+1	sm-nojit	pixels	print	BENCH grey(512) 343 ms checksum 1378808			
+1	sm-nojit	pixels	print	BENCH blur(512) 128 ms checksum 335105			
+1	sm-nojit	pixels	print	BENCH histogram(512) 393 ms checksum 923157			
+1	sm-nojit	pixels	print	BENCH total 1113 ms			
+1	sm	pixels	process	ok		44	28
+1	sm	pixels	pixels.js	ok	22.128	24.205	
+1	sm	pixels	after	ok	0.071	0.071	
+1	sm	pixels	print	BENCH check(512) 6 ms checksum 262144			
+1	sm	pixels	print	BENCH grey(512) 6 ms checksum 1378808			
+1	sm	pixels	print	BENCH blur(512) 5 ms checksum 335105			
+1	sm	pixels	print	BENCH histogram(512) 4 ms checksum 923157			
+1	sm	pixels	print	BENCH total 21 ms			
+1	blood-jitless	pixels	process	ok		355	34
+1	blood-jitless	pixels	pixels.js	ok	348.882		
+1	blood-jitless	pixels	after	ok	0.087		
+1	blood-jitless	pixels	print	BENCH check(512) 66 ms checksum 262144			
+1	blood-jitless	pixels	print	BENCH grey(512) 95 ms checksum 1378808			
+1	blood-jitless	pixels	print	BENCH blur(512) 35 ms checksum 335105			
+1	blood-jitless	pixels	print	BENCH histogram(512) 151 ms checksum 923157			
+1	blood-jitless	pixels	print	BENCH total 347 ms			
+1	blood	pixels	process	ok		69	19
+1	blood	pixels	pixels.js	ok	62.284		
+1	blood	pixels	after	ok	0.083		
+1	blood	pixels	print	BENCH check(512) 11 ms checksum 262144			
+1	blood	pixels	print	BENCH grey(512) 6 ms checksum 1378808			
+1	blood	pixels	print	BENCH blur(512) 5 ms checksum 335105			
+1	blood	pixels	print	BENCH histogram(512) 40 ms checksum 923157			
+1	blood	pixels	print	BENCH total 62 ms			
+1	v8-jitless	pixels	process	ok		280	24
+1	v8-jitless	pixels	pixels.js	ok	268.482		
+1	v8-jitless	pixels	after	ok	0.048		
+1	v8-jitless	pixels	print	BENCH check(512) 68 ms checksum 262144			
+1	v8-jitless	pixels	print	BENCH grey(512) 74 ms checksum 1378808			
+1	v8-jitless	pixels	print	BENCH blur(512) 32 ms checksum 335105			
+1	v8-jitless	pixels	print	BENCH histogram(512) 95 ms checksum 923157			
+1	v8-jitless	pixels	print	BENCH total 269 ms			
+1	v8	pixels	process	ok		50	33
+1	v8	pixels	pixels.js	ok	26.252		
+1	v8	pixels	after	ok	0.064		
+1	v8	pixels	print	BENCH check(512) 6 ms checksum 262144			
+1	v8	pixels	print	BENCH grey(512) 6 ms checksum 1378808			
+1	v8	pixels	print	BENCH blur(512) 7 ms checksum 335105			
+1	v8	pixels	print	BENCH histogram(512) 7 ms checksum 923157			
+1	v8	pixels	print	BENCH total 26 ms			
+1	boa	sites-1991	process	ok		5321	141
+1	boa	sites-1991	sites-1991.js	ok	5284.649	5284.364	
+1	boa	sites-1991	after	ok	0.156	0.158	
+1	boa	sites-1991	print	css 70 ms 3914840325			
+1	boa	sites-1991	print	machine 27 ms 5899960			
+1	boa	sites-1991	print	tags 90 ms 1799997			
+1	boa	sites-1991	print	churn 211 ms -388126432			
+1	boa	sites-1991	print	consent 528 ms 800			
+1	sm-nojit	sites-1991	process	ok		4131	67
+1	sm-nojit	sites-1991	sites-1991.js	ok	4094.918	4101.408	
+1	sm-nojit	sites-1991	after	ok	0.116	0.117	
+1	sm-nojit	sites-1991	print	css 71 ms 3914840325			
+1	sm-nojit	sites-1991	print	machine 46 ms 5899960			
+1	sm-nojit	sites-1991	print	tags 97 ms 1799997			
+1	sm-nojit	sites-1991	print	churn 245 ms -388126432			
+1	sm-nojit	sites-1991	print	consent 232 ms 800			
+1	sm	sites-1991	process	ok		258	80
+1	sm	sites-1991	sites-1991.js	ok	215.719	224.240	
+1	sm	sites-1991	after	ok	0.109	0.109	
+1	sm	sites-1991	print	css 1 ms 3914840325			
+1	sm	sites-1991	print	machine 1 ms 5899960			
+1	sm	sites-1991	print	tags 1 ms 1799997			
+1	sm	sites-1991	print	churn 4 ms -388126432			
+1	sm	sites-1991	print	consent 18 ms 800			
+1	blood-jitless	sites-1991	process	ok		2028	118
+1	blood-jitless	sites-1991	sites-1991.js	ok	2021.767		
+1	blood-jitless	sites-1991	after	ok	0.053		
+1	blood-jitless	sites-1991	print	css 22 ms 3914840325			
+1	blood-jitless	sites-1991	print	machine 30 ms 5899960			
+1	blood-jitless	sites-1991	print	tags 41 ms 1799997			
+1	blood-jitless	sites-1991	print	churn 103 ms -388126432			
+1	blood-jitless	sites-1991	print	consent 130 ms 800			
+1	blood	sites-1991	process	ok		427	118
+1	blood	sites-1991	sites-1991.js	ok	419.820		
+1	blood	sites-1991	after	ok	0.081		
+1	blood	sites-1991	print	css 2 ms 3914840325			
+1	blood	sites-1991	print	machine 4 ms 5899960			
+1	blood	sites-1991	print	tags 1 ms 1799997			
+1	blood	sites-1991	print	churn 0 ms -388126432			
+1	blood	sites-1991	print	consent 54 ms 800			
+1	v8-jitless	sites-1991	process	ok		1283	72
+1	v8-jitless	sites-1991	sites-1991.js	ok	1225.942		
+1	v8-jitless	sites-1991	after	ok	0.969		
+1	v8-jitless	sites-1991	print	css 25 ms 3914840325			
+1	v8-jitless	sites-1991	print	machine 24 ms 5899960			
+1	v8-jitless	sites-1991	print	tags 34 ms 1799997			
+1	v8-jitless	sites-1991	print	churn 66 ms -388126432			
+1	v8-jitless	sites-1991	print	consent 70 ms 800			
+1	v8	sites-1991	process	ok		305	86
+1	v8	sites-1991	sites-1991.js	ok	211.826		
+1	v8	sites-1991	after	ok	1.111		
+1	v8	sites-1991	print	css 1 ms 3914840325			
+1	v8	sites-1991	print	machine 2 ms 5899960			
+1	v8	sites-1991	print	tags 2 ms 1799997			
+1	v8	sites-1991	print	churn 0 ms -388126432			
+1	v8	sites-1991	print	consent 26 ms 800			
+1	boa	small-arrays	process	ok		12687	35
+1	boa	small-arrays	small-arrays.js	ok	12680.555	12679.208	
+1	boa	small-arrays	after	ok	0.197	0.201	
+1	boa	small-arrays	print	pair 8 ms 2050477040			
+1	boa	small-arrays	print	four 9 ms 2051077040			
+1	boa	small-arrays	print	mixed 14 ms 2050177040			
+1	boa	small-arrays	print	box 26 ms 300000			
+1	boa	small-arrays	print	empty 25 ms 0			
+1	boa	small-arrays	print	entries 1304 ms 30000000			
+1	boa	small-arrays	print	generator 107 ms 2050177040			
+1	boa	small-arrays	print	argumentsStrict 84 ms 2050777040			
+1	boa	small-arrays	print	argumentsSloppy 169 ms 2050777040			
+1	boa	small-arrays	print	closure 118 ms 2050177040			
+1	boa	small-arrays	print	point 41 ms 2050477040			
+1	boa	small-arrays	print	five 49 ms 2051377040			
+1	boa	small-arrays	print	fields 147 ms 2051077040			
+1	boa	small-arrays	print	reads 26 ms 3000000			
+1	boa	small-arrays	print	writes 32 ms 599998			
+1	boa	small-arrays	print	method 55 ms 300000			
+1	sm-nojit	small-arrays	process	ok		13920	19
+1	sm-nojit	small-arrays	small-arrays.js	ok	13891.058	13902.393	
+1	sm-nojit	small-arrays	after	ok	0.122	0.122	
+1	sm-nojit	small-arrays	print	pair 51 ms 2050477040			
+1	sm-nojit	small-arrays	print	four 55 ms 2051077040			
+1	sm-nojit	small-arrays	print	mixed 50 ms 2050177040			
+1	sm-nojit	small-arrays	print	box 67 ms 300000			
+1	sm-nojit	small-arrays	print	empty 30 ms 0			
+1	sm-nojit	small-arrays	print	entries 1294 ms 30000000			
+1	sm-nojit	small-arrays	print	generator 166 ms 2050177040			
+1	sm-nojit	small-arrays	print	argumentsStrict 98 ms 2050777040			
+1	sm-nojit	small-arrays	print	argumentsSloppy 92 ms 2050777040			
+1	sm-nojit	small-arrays	print	closure 64 ms 2050177040			
+1	sm-nojit	small-arrays	print	point 72 ms 2050477040			
+1	sm-nojit	small-arrays	print	five 108 ms 2051377040			
+1	sm-nojit	small-arrays	print	fields 131 ms 2051077040			
+1	sm-nojit	small-arrays	print	reads 49 ms 3000000			
+1	sm-nojit	small-arrays	print	writes 40 ms 599998			
+1	sm-nojit	small-arrays	print	method 57 ms 300000			
+1	sm	small-arrays	process	ok		397	31
+1	sm	small-arrays	small-arrays.js	ok	370.450	380.734	
+1	sm	small-arrays	after	ok	0.069	0.070	
+1	sm	small-arrays	print	pair 0 ms 2050477040			
+1	sm	small-arrays	print	four 0 ms 2051077040			
+1	sm	small-arrays	print	mixed 0 ms 2050177040			
+1	sm	small-arrays	print	box 0 ms 300000			
+1	sm	small-arrays	print	empty 0 ms 0			
+1	sm	small-arrays	print	entries 36 ms 30000000			
+1	sm	small-arrays	print	generator 12 ms 2050177040			
+1	sm	small-arrays	print	argumentsStrict 1 ms 2050777040			
+1	sm	small-arrays	print	argumentsSloppy 0 ms 2050777040			
+1	sm	small-arrays	print	closure 1 ms 2050177040			
+1	sm	small-arrays	print	point 0 ms 2050477040			
+1	sm	small-arrays	print	five 0 ms 2051377040			
+1	sm	small-arrays	print	fields 2 ms 2051077040			
+1	sm	small-arrays	print	reads 0 ms 3000000			
+1	sm	small-arrays	print	writes 1 ms 599998			
+1	sm	small-arrays	print	method 0 ms 300000			
+1	blood-jitless	small-arrays	process	ok		2581	29
+1	blood-jitless	small-arrays	small-arrays.js	ok	2574.982		
+1	blood-jitless	small-arrays	after	ok	0.057		
+1	blood-jitless	small-arrays	print	pair 15 ms 2050477040			
+1	blood-jitless	small-arrays	print	four 15 ms 2051077040			
+1	blood-jitless	small-arrays	print	mixed 20 ms 2050177040			
+1	blood-jitless	small-arrays	print	box 19 ms 300000			
+1	blood-jitless	small-arrays	print	empty 8 ms 0			
+1	blood-jitless	small-arrays	print	entries 229 ms 30000000			
+1	blood-jitless	small-arrays	print	generator 34 ms 2050177040			
+1	blood-jitless	small-arrays	print	argumentsStrict 16 ms 2050777040			
+1	blood-jitless	small-arrays	print	argumentsSloppy 27 ms 2050777040			
+1	blood-jitless	small-arrays	print	closure 24 ms 2050177040			
+1	blood-jitless	small-arrays	print	point 10 ms 2050477040			
+1	blood-jitless	small-arrays	print	five 12 ms 2051377040			
+1	blood-jitless	small-arrays	print	fields 29 ms 2051077040			
+1	blood-jitless	small-arrays	print	reads 8 ms 3000000			
+1	blood-jitless	small-arrays	print	writes 6 ms 599998			
+1	blood-jitless	small-arrays	print	method 10 ms 300000			
+1	blood	small-arrays	process	ok		252	33
+1	blood	small-arrays	small-arrays.js	ok	245.748		
+1	blood	small-arrays	after	ok	0.051		
+1	blood	small-arrays	print	pair 0 ms 2050477040			
+1	blood	small-arrays	print	four 0 ms 2051077040			
+1	blood	small-arrays	print	mixed 1 ms 2050177040			
+1	blood	small-arrays	print	box 0 ms 300000			
+1	blood	small-arrays	print	empty 0 ms 0			
+1	blood	small-arrays	print	entries 6 ms 30000000			
+1	blood	small-arrays	print	generator 4 ms 2050177040			
+1	blood	small-arrays	print	argumentsStrict 0 ms 2050777040			
+1	blood	small-arrays	print	argumentsSloppy 17 ms 2050777040			
+1	blood	small-arrays	print	closure 2 ms 2050177040			
+1	blood	small-arrays	print	point 0 ms 2050477040			
+1	blood	small-arrays	print	five 0 ms 2051377040			
+1	blood	small-arrays	print	fields 1 ms 2051077040			
+1	blood	small-arrays	print	reads 0 ms 3000000			
+1	blood	small-arrays	print	writes 0 ms 599998			
+1	blood	small-arrays	print	method 0 ms 300000			
+1	v8-jitless	small-arrays	process	ok		2136	20
+1	v8-jitless	small-arrays	small-arrays.js	ok	2105.623		
+1	v8-jitless	small-arrays	after	ok	0.055		
+1	v8-jitless	small-arrays	print	pair 14 ms 2050477040			
+1	v8-jitless	small-arrays	print	four 14 ms 2051077040			
+1	v8-jitless	small-arrays	print	mixed 17 ms 2050177040			
+1	v8-jitless	small-arrays	print	box 16 ms 300000			
+1	v8-jitless	small-arrays	print	empty 6 ms 0			
+1	v8-jitless	small-arrays	print	entries 185 ms 30000000			
+1	v8-jitless	small-arrays	print	generator 25 ms 2050177040			
+1	v8-jitless	small-arrays	print	argumentsStrict 14 ms 2050777040			
+1	v8-jitless	small-arrays	print	argumentsSloppy 19 ms 2050777040			
+1	v8-jitless	small-arrays	print	closure 25 ms 2050177040			
+1	v8-jitless	small-arrays	print	point 11 ms 2050477040			
+1	v8-jitless	small-arrays	print	five 12 ms 2051377040			
+1	v8-jitless	small-arrays	print	fields 23 ms 2051077040			
+1	v8-jitless	small-arrays	print	reads 10 ms 3000000			
+1	v8-jitless	small-arrays	print	writes 10 ms 599998			
+1	v8-jitless	small-arrays	print	method 11 ms 300000			
+1	v8	small-arrays	process	ok		360	31
+1	v8	small-arrays	small-arrays.js	ok	271.172		
+1	v8	small-arrays	after	ok	0.044		
+1	v8	small-arrays	print	pair 0 ms 2050477040			
+1	v8	small-arrays	print	four 0 ms 2051077040			
+1	v8	small-arrays	print	mixed 1 ms 2050177040			
+1	v8	small-arrays	print	box 1 ms 300000			
+1	v8	small-arrays	print	empty 0 ms 0			
+1	v8	small-arrays	print	entries 18 ms 30000000			
+1	v8	small-arrays	print	generator 5 ms 2050177040			
+1	v8	small-arrays	print	argumentsStrict 1 ms 2050777040			
+1	v8	small-arrays	print	argumentsSloppy 3 ms 2050777040			
+1	v8	small-arrays	print	closure 1 ms 2050177040			
+1	v8	small-arrays	print	point 0 ms 2050477040			
+1	v8	small-arrays	print	five 0 ms 2051377040			
+1	v8	small-arrays	print	fields 3 ms 2051077040			
+1	v8	small-arrays	print	reads 0 ms 3000000			
+1	v8	small-arrays	print	writes 0 ms 599998			
+1	v8	small-arrays	print	method 0 ms 300000			
+2	boa	kernels	process	ok		1689	82
+2	boa	kernels	kernels.js	ok	1666.988	1666.971	
+2	boa	kernels	after	ok	0.149	0.153	
+2	boa	kernels	print	BENCH fib(27) 75 ms checksum 196418			
+2	boa	kernels	print	BENCH sieve(2e6) 217 ms checksum 148933			
+2	boa	kernels	print	BENCH objects(3e5) 338 ms checksum 750052			
+2	boa	kernels	print	BENCH arrays(2e5) 318 ms checksum 288109			
+2	boa	kernels	print	BENCH strings(4e4) 204 ms checksum 579317			
+2	boa	kernels	print	BENCH json(2e4 x5) 514 ms checksum 100020			
+2	boa	kernels	print	BENCH total 1666 ms			
+2	sm-nojit	kernels	process	ok		1630	63
+2	sm-nojit	kernels	kernels.js	ok	1602.287	1605.158	
+2	sm-nojit	kernels	after	ok	0.128	0.129	
+2	sm-nojit	kernels	print	BENCH fib(27) 70 ms checksum 196418			
+2	sm-nojit	kernels	print	BENCH sieve(2e6) 566 ms checksum 148933			
+2	sm-nojit	kernels	print	BENCH objects(3e5) 516 ms checksum 750052			
+2	sm-nojit	kernels	print	BENCH arrays(2e5) 155 ms checksum 288109			
+2	sm-nojit	kernels	print	BENCH strings(4e4) 118 ms checksum 579317			
+2	sm-nojit	kernels	print	BENCH json(2e4 x5) 177 ms checksum 100020			
+2	sm-nojit	kernels	print	BENCH total 1602 ms			
+2	sm	kernels	process	ok		225	58
+2	sm	kernels	kernels.js	ok	194.109	200.394	
+2	sm	kernels	after	ok	0.127	0.128	
+2	sm	kernels	print	BENCH fib(27) 3 ms checksum 196418			
+2	sm	kernels	print	BENCH sieve(2e6) 15 ms checksum 148933			
+2	sm	kernels	print	BENCH objects(3e5) 8 ms checksum 750052			
+2	sm	kernels	print	BENCH arrays(2e5) 16 ms checksum 288109			
+2	sm	kernels	print	BENCH strings(4e4) 16 ms checksum 579317			
+2	sm	kernels	print	BENCH json(2e4 x5) 136 ms checksum 100020			
+2	sm	kernels	print	BENCH total 194 ms			
+2	blood-jitless	kernels	process	ok		526	59
+2	blood-jitless	kernels	kernels.js	ok	519.542		
+2	blood-jitless	kernels	after	ok	0.057		
+2	blood-jitless	kernels	print	BENCH fib(27) 18 ms checksum 196418			
+2	blood-jitless	kernels	print	BENCH sieve(2e6) 177 ms checksum 148933			
+2	blood-jitless	kernels	print	BENCH objects(3e5) 139 ms checksum 750052			
+2	blood-jitless	kernels	print	BENCH arrays(2e5) 94 ms checksum 288109			
+2	blood-jitless	kernels	print	BENCH strings(4e4) 27 ms checksum 579317			
+2	blood-jitless	kernels	print	BENCH json(2e4 x5) 64 ms checksum 100020			
+2	blood-jitless	kernels	print	BENCH total 519 ms			
+2	blood	kernels	process	ok		149	60
+2	blood	kernels	kernels.js	ok	142.855		
+2	blood	kernels	after	ok	0.084		
+2	blood	kernels	print	BENCH fib(27) 2 ms checksum 196418			
+2	blood	kernels	print	BENCH sieve(2e6) 14 ms checksum 148933			
+2	blood	kernels	print	BENCH objects(3e5) 7 ms checksum 750052			
+2	blood	kernels	print	BENCH arrays(2e5) 45 ms checksum 288109			
+2	blood	kernels	print	BENCH strings(4e4) 12 ms checksum 579317			
+2	blood	kernels	print	BENCH json(2e4 x5) 62 ms checksum 100020			
+2	blood	kernels	print	BENCH total 142 ms			
+2	v8-jitless	kernels	process	ok		493	64
+2	v8-jitless	kernels	kernels.js	ok	469.567		
+2	v8-jitless	kernels	after	ok	1.696		
+2	v8-jitless	kernels	print	BENCH fib(27) 21 ms checksum 196418			
+2	v8-jitless	kernels	print	BENCH sieve(2e6) 169 ms checksum 148933			
+2	v8-jitless	kernels	print	BENCH objects(3e5) 73 ms checksum 750052			
+2	v8-jitless	kernels	print	BENCH arrays(2e5) 122 ms checksum 288109			
+2	v8-jitless	kernels	print	BENCH strings(4e4) 18 ms checksum 579317			
+2	v8-jitless	kernels	print	BENCH json(2e4 x5) 64 ms checksum 100020			
+2	v8-jitless	kernels	print	BENCH total 467 ms			
+2	v8	kernels	process	ok		205	63
+2	v8	kernels	kernels.js	ok	155.675		
+2	v8	kernels	after	ok	0.049		
+2	v8	kernels	print	BENCH fib(27) 3 ms checksum 196418			
+2	v8	kernels	print	BENCH sieve(2e6) 16 ms checksum 148933			
+2	v8	kernels	print	BENCH objects(3e5) 9 ms checksum 750052			
+2	v8	kernels	print	BENCH arrays(2e5) 36 ms checksum 288109			
+2	v8	kernels	print	BENCH strings(4e4) 18 ms checksum 579317			
+2	v8	kernels	print	BENCH json(2e4 x5) 73 ms checksum 100020			
+2	v8	kernels	print	BENCH total 155 ms			
+2	boa	obfuscated	process	ok		1533	14
+2	boa	obfuscated	obfuscated.js	ok	1528.519	1528.403	
+2	boa	obfuscated	after	ok	0.144	0.146	
+2	boa	obfuscated	print	calls hidden 69 ms 2050177040			
+2	boa	obfuscated	print	calls plain 69 ms 2050177040			
+2	boa	obfuscated	print	steps hidden 64 ms 588576			
+2	boa	obfuscated	print	steps plain 64 ms 588576			
+2	boa	obfuscated	print	mixing hidden 18 ms 1485444540			
+2	boa	obfuscated	print	mixing plain 18 ms 1485444540			
+2	sm-nojit	obfuscated	process	ok		3178	18
+2	sm-nojit	obfuscated	obfuscated.js	ok	3160.234	3162.999	
+2	sm-nojit	obfuscated	after	ok	0.116	0.117	
+2	sm-nojit	obfuscated	print	calls hidden 117 ms 2050177040			
+2	sm-nojit	obfuscated	print	calls plain 77 ms 2050177040			
+2	sm-nojit	obfuscated	print	steps hidden 189 ms 588576			
+2	sm-nojit	obfuscated	print	steps plain 62 ms 588576			
+2	sm-nojit	obfuscated	print	mixing hidden 124 ms 1485444540			
+2	sm-nojit	obfuscated	print	mixing plain 57 ms 1485444540			
+2	sm	obfuscated	process	ok		56	21
+2	sm	obfuscated	obfuscated.js	ok	37.157	39.839	
+2	sm	obfuscated	after	ok	0.058	0.059	
+2	sm	obfuscated	print	calls hidden 1 ms 2050177040			
+2	sm	obfuscated	print	calls plain 0 ms 2050177040			
+2	sm	obfuscated	print	steps hidden 2 ms 588576			
+2	sm	obfuscated	print	steps plain 1 ms 588576			
+2	sm	obfuscated	print	mixing hidden 1 ms 1485444540			
+2	sm	obfuscated	print	mixing plain 0 ms 1485444540			
+2	blood-jitless	obfuscated	process	ok		1274	14
+2	blood-jitless	obfuscated	obfuscated.js	ok	1267.627		
+2	blood-jitless	obfuscated	after	ok	0.085		
+2	blood-jitless	obfuscated	print	calls hidden 28 ms 2050177040			
+2	blood-jitless	obfuscated	print	calls plain 28 ms 2050177040			
+2	blood-jitless	obfuscated	print	steps hidden 56 ms 588576			
+2	blood-jitless	obfuscated	print	steps plain 57 ms 588576			
+2	blood-jitless	obfuscated	print	mixing hidden 17 ms 1485444540			
+2	blood-jitless	obfuscated	print	mixing plain 24 ms 1485444540			
+2	blood	obfuscated	process	ok		40	14
+2	blood	obfuscated	obfuscated.js	ok	32.715		
+2	blood	obfuscated	after	ok	0.067		
+2	blood	obfuscated	print	calls hidden 0 ms 2050177040			
+2	blood	obfuscated	print	calls plain 0 ms 2050177040			
+2	blood	obfuscated	print	steps hidden 2 ms 588576			
+2	blood	obfuscated	print	steps plain 2 ms 588576			
+2	blood	obfuscated	print	mixing hidden 0 ms 1485444540			
+2	blood	obfuscated	print	mixing plain 0 ms 1485444540			
+2	v8-jitless	obfuscated	process	ok		952	20
+2	v8-jitless	obfuscated	obfuscated.js	ok	941.199		
+2	v8-jitless	obfuscated	after	ok	0.050		
+2	v8-jitless	obfuscated	print	calls hidden 21 ms 2050177040			
+2	v8-jitless	obfuscated	print	calls plain 22 ms 2050177040			
+2	v8-jitless	obfuscated	print	steps hidden 35 ms 588576			
+2	v8-jitless	obfuscated	print	steps plain 34 ms 588576			
+2	v8-jitless	obfuscated	print	mixing hidden 21 ms 1485444540			
+2	v8-jitless	obfuscated	print	mixing plain 22 ms 1485444540			
+2	v8	obfuscated	process	ok		72	28
+2	v8	obfuscated	obfuscated.js	ok	42.894		
+2	v8	obfuscated	after	ok	0.041		
+2	v8	obfuscated	print	calls hidden 0 ms 2050177040			
+2	v8	obfuscated	print	calls plain 0 ms 2050177040			
+2	v8	obfuscated	print	steps hidden 1 ms 588576			
+2	v8	obfuscated	print	steps plain 1 ms 588576			
+2	v8	obfuscated	print	mixing hidden 1 ms 1485444540			
+2	v8	obfuscated	print	mixing plain 1 ms 1485444540			
+2	boa	pause	process	ok		8854	440
+2	boa	pause	pause.js	ok	8725.695	8724.376	
+2	boa	pause	after	ok	0.158	0.161	
+2	boa	pause	print	BENCH objects-alive 131072 longest 18 ms, over 16 ms 1 made 15832400			
+2	boa	pause	print	BENCH objects-alive 2097152 longest 99 ms, over 16 ms 5 made 12200000			
+2	sm-nojit	pause	process	ok		9195	211
+2	sm-nojit	pause	pause.js	ok	9080.629	9114.618	
+2	sm-nojit	pause	after	ok	0.138	0.139	
+2	sm-nojit	pause	print	BENCH objects-alive 131072 longest 1 ms, over 16 ms 0 made 16908800			
+2	sm-nojit	pause	print	BENCH objects-alive 2097152 longest 5 ms, over 16 ms 0 made 16729200			
+2	sm	pause	process	ok		8266	427
+2	sm	pause	pause.js	ok	8135.378	8185.578	
+2	sm	pause	after	ok	0.219	0.220	
+2	sm	pause	print	BENCH objects-alive 131072 longest 25 ms, over 16 ms 3 made 810065600			
+2	sm	pause	print	BENCH objects-alive 2097152 longest 115 ms, over 16 ms 8 made 409157600			
+2	blood-jitless	pause	process	ok		8209	207
+2	blood-jitless	pause	pause.js	ok	8196.031		
+2	blood-jitless	pause	after	ok	0.057		
+2	blood-jitless	pause	print	BENCH objects-alive 131072 longest 6 ms, over 16 ms 0 made 38763600			
+2	blood-jitless	pause	print	BENCH objects-alive 2097152 longest 97 ms, over 16 ms 2 made 37106400			
+2	blood	pause	process	ok		8101	210
+2	blood	pause	pause.js	ok	8091.331		
+2	blood	pause	after	ok	0.056		
+2	blood	pause	print	BENCH objects-alive 131072 longest 6 ms, over 16 ms 0 made 1369943200			
+2	blood	pause	print	BENCH objects-alive 2097152 longest 122 ms, over 16 ms 4 made 870700000			
+2	v8-jitless	pause	process	ok		8498	136
+2	v8-jitless	pause	pause.js	ok	8168.875		
+2	v8-jitless	pause	after	ok	0.052		
+2	v8-jitless	pause	print	BENCH objects-alive 131072 longest 2 ms, over 16 ms 0 made 56797400			
+2	v8-jitless	pause	print	BENCH objects-alive 2097152 longest 24 ms, over 16 ms 1 made 52800000			
+2	v8	pause	process	ok		8417	143
+2	v8	pause	pause.js	ok	8064.854		
+2	v8	pause	after	ok	0.050		
+2	v8	pause	print	BENCH objects-alive 131072 longest 1 ms, over 16 ms 0 made 3756900000			
+2	v8	pause	print	BENCH objects-alive 2097152 longest 6 ms, over 16 ms 0 made 2177704000			
+2	boa	pixels	process	ok		606	23
+2	boa	pixels	pixels.js	ok	600.174	600.171	
+2	boa	pixels	after	ok	0.169	0.171	
+2	boa	pixels	print	BENCH check(512) 200 ms checksum 262144			
+2	boa	pixels	print	BENCH grey(512) 149 ms checksum 1378808			
+2	boa	pixels	print	BENCH blur(512) 53 ms checksum 335105			
+2	boa	pixels	print	BENCH histogram(512) 197 ms checksum 923157			
+2	boa	pixels	print	BENCH total 599 ms			
+2	sm-nojit	pixels	process	ok		939	24
+2	sm-nojit	pixels	pixels.js	ok	922.670	923.412	
+2	sm-nojit	pixels	after	ok	0.131	0.132	
+2	sm-nojit	pixels	print	BENCH check(512) 199 ms checksum 262144			
+2	sm-nojit	pixels	print	BENCH grey(512) 286 ms checksum 1378808			
+2	sm-nojit	pixels	print	BENCH blur(512) 99 ms checksum 335105			
+2	sm-nojit	pixels	print	BENCH histogram(512) 339 ms checksum 923157			
+2	sm-nojit	pixels	print	BENCH total 923 ms			
+2	sm	pixels	process	ok		36	27
+2	sm	pixels	pixels.js	ok	16.666	18.721	
+2	sm	pixels	after	ok	0.069	0.070	
+2	sm	pixels	print	BENCH check(512) 5 ms checksum 262144			
+2	sm	pixels	print	BENCH grey(512) 4 ms checksum 1378808			
+2	sm	pixels	print	BENCH blur(512) 4 ms checksum 335105			
+2	sm	pixels	print	BENCH histogram(512) 4 ms checksum 923157			
+2	sm	pixels	print	BENCH total 17 ms			
+2	blood-jitless	pixels	process	ok		352	34
+2	blood-jitless	pixels	pixels.js	ok	345.394		
+2	blood-jitless	pixels	after	ok	0.063		
+2	blood-jitless	pixels	print	BENCH check(512) 77 ms checksum 262144			
+2	blood-jitless	pixels	print	BENCH grey(512) 125 ms checksum 1378808			
+2	blood-jitless	pixels	print	BENCH blur(512) 35 ms checksum 335105			
+2	blood-jitless	pixels	print	BENCH histogram(512) 108 ms checksum 923157			
+2	blood-jitless	pixels	print	BENCH total 345 ms			
+2	blood	pixels	process	ok		48	19
+2	blood	pixels	pixels.js	ok	41.702		
+2	blood	pixels	after	ok	0.070		
+2	blood	pixels	print	BENCH check(512) 6 ms checksum 262144			
+2	blood	pixels	print	BENCH grey(512) 4 ms checksum 1378808			
+2	blood	pixels	print	BENCH blur(512) 3 ms checksum 335105			
+2	blood	pixels	print	BENCH histogram(512) 29 ms checksum 923157			
+2	blood	pixels	print	BENCH total 42 ms			
+2	v8-jitless	pixels	process	ok		280	24
+2	v8-jitless	pixels	pixels.js	ok	269.662		
+2	v8-jitless	pixels	after	ok	0.047		
+2	v8-jitless	pixels	print	BENCH check(512) 68 ms checksum 262144			
+2	v8-jitless	pixels	print	BENCH grey(512) 76 ms checksum 1378808			
+2	v8-jitless	pixels	print	BENCH blur(512) 31 ms checksum 335105			
+2	v8-jitless	pixels	print	BENCH histogram(512) 94 ms checksum 923157			
+2	v8-jitless	pixels	print	BENCH total 269 ms			
+2	v8	pixels	process	ok		46	31
+2	v8	pixels	pixels.js	ok	23.932		
+2	v8	pixels	after	ok	0.052		
+2	v8	pixels	print	BENCH check(512) 5 ms checksum 262144			
+2	v8	pixels	print	BENCH grey(512) 6 ms checksum 1378808			
+2	v8	pixels	print	BENCH blur(512) 6 ms checksum 335105			
+2	v8	pixels	print	BENCH histogram(512) 7 ms checksum 923157			
+2	v8	pixels	print	BENCH total 24 ms			
+2	boa	sites-1991	process	ok		5429	140
+2	boa	sites-1991	sites-1991.js	ok	5392.935	5392.643	
+2	boa	sites-1991	after	ok	0.148	0.150	
+2	boa	sites-1991	print	css 70 ms 3914840325			
+2	boa	sites-1991	print	machine 27 ms 5899960			
+2	boa	sites-1991	print	tags 91 ms 1799997			
+2	boa	sites-1991	print	churn 221 ms -388126432			
+2	boa	sites-1991	print	consent 527 ms 800			
+2	sm-nojit	sites-1991	process	ok		3604	67
+2	sm-nojit	sites-1991	sites-1991.js	ok	3567.101	3573.431	
+2	sm-nojit	sites-1991	after	ok	0.118	0.119	
+2	sm-nojit	sites-1991	print	css 69 ms 3914840325			
+2	sm-nojit	sites-1991	print	machine 45 ms 5899960			
+2	sm-nojit	sites-1991	print	tags 91 ms 1799997			
+2	sm-nojit	sites-1991	print	churn 236 ms -388126432			
+2	sm-nojit	sites-1991	print	consent 227 ms 800			
+2	sm	sites-1991	process	ok		245	87
+2	sm	sites-1991	sites-1991.js	ok	202.694	212.546	
+2	sm	sites-1991	after	ok	0.116	0.116	
+2	sm	sites-1991	print	css 1 ms 3914840325			
+2	sm	sites-1991	print	machine 1 ms 5899960			
+2	sm	sites-1991	print	tags 2 ms 1799997			
+2	sm	sites-1991	print	churn 4 ms -388126432			
+2	sm	sites-1991	print	consent 14 ms 800			
+2	blood-jitless	sites-1991	process	ok		2089	118
+2	blood-jitless	sites-1991	sites-1991.js	ok	2082.640		
+2	blood-jitless	sites-1991	after	ok	0.054		
+2	blood-jitless	sites-1991	print	css 23 ms 3914840325			
+2	blood-jitless	sites-1991	print	machine 31 ms 5899960			
+2	blood-jitless	sites-1991	print	tags 41 ms 1799997			
+2	blood-jitless	sites-1991	print	churn 108 ms -388126432			
+2	blood-jitless	sites-1991	print	consent 132 ms 800			
+2	blood	sites-1991	process	ok		431	118
+2	blood	sites-1991	sites-1991.js	ok	423.787		
+2	blood	sites-1991	after	ok	0.058		
+2	blood	sites-1991	print	css 1 ms 3914840325			
+2	blood	sites-1991	print	machine 4 ms 5899960			
+2	blood	sites-1991	print	tags 1 ms 1799997			
+2	blood	sites-1991	print	churn 0 ms -388126432			
+2	blood	sites-1991	print	consent 48 ms 800			
+2	v8-jitless	sites-1991	process	ok		1587	73
+2	v8-jitless	sites-1991	sites-1991.js	ok	1532.079		
+2	v8-jitless	sites-1991	after	ok	0.898		
+2	v8-jitless	sites-1991	print	css 19 ms 3914840325			
+2	v8-jitless	sites-1991	print	machine 25 ms 5899960			
+2	v8-jitless	sites-1991	print	tags 36 ms 1799997			
+2	v8-jitless	sites-1991	print	churn 80 ms -388126432			
+2	v8-jitless	sites-1991	print	consent 73 ms 800			
+2	v8	sites-1991	process	ok		315	84
+2	v8	sites-1991	sites-1991.js	ok	221.159		
+2	v8	sites-1991	after	ok	1.096		
+2	v8	sites-1991	print	css 2 ms 3914840325			
+2	v8	sites-1991	print	machine 1 ms 5899960			
+2	v8	sites-1991	print	tags 2 ms 1799997			
+2	v8	sites-1991	print	churn 0 ms -388126432			
+2	v8	sites-1991	print	consent 29 ms 800			
+2	boa	small-arrays	process	ok		11267	37
+2	boa	small-arrays	small-arrays.js	ok	11259.885	11259.433	
+2	boa	small-arrays	after	ok	0.152	0.155	
+2	boa	small-arrays	print	pair 9 ms 2050477040			
+2	boa	small-arrays	print	four 11 ms 2051077040			
+2	boa	small-arrays	print	mixed 15 ms 2050177040			
+2	boa	small-arrays	print	box 26 ms 300000			
+2	boa	small-arrays	print	empty 25 ms 0			
+2	boa	small-arrays	print	entries 1240 ms 30000000			
+2	boa	small-arrays	print	generator 107 ms 2050177040			
+2	boa	small-arrays	print	argumentsStrict 80 ms 2050777040			
+2	boa	small-arrays	print	argumentsSloppy 163 ms 2050777040			
+2	boa	small-arrays	print	closure 116 ms 2050177040			
+2	boa	small-arrays	print	point 41 ms 2050477040			
+2	boa	small-arrays	print	five 48 ms 2051377040			
+2	boa	small-arrays	print	fields 136 ms 2051077040			
+2	boa	small-arrays	print	reads 17 ms 3000000			
+2	boa	small-arrays	print	writes 23 ms 599998			
+2	boa	small-arrays	print	method 43 ms 300000			
+2	sm-nojit	small-arrays	process	ok		12556	20
+2	sm-nojit	small-arrays	small-arrays.js	ok	12528.737	12540.484	
+2	sm-nojit	small-arrays	after	ok	0.139	0.140	
+2	sm-nojit	small-arrays	print	pair 47 ms 2050477040			
+2	sm-nojit	small-arrays	print	four 53 ms 2051077040			
+2	sm-nojit	small-arrays	print	mixed 49 ms 2050177040			
+2	sm-nojit	small-arrays	print	box 69 ms 300000			
+2	sm-nojit	small-arrays	print	empty 35 ms 0			
+2	sm-nojit	small-arrays	print	entries 1208 ms 30000000			
+2	sm-nojit	small-arrays	print	generator 159 ms 2050177040			
+2	sm-nojit	small-arrays	print	argumentsStrict 87 ms 2050777040			
+2	sm-nojit	small-arrays	print	argumentsSloppy 94 ms 2050777040			
+2	sm-nojit	small-arrays	print	closure 69 ms 2050177040			
+2	sm-nojit	small-arrays	print	point 68 ms 2050477040			
+2	sm-nojit	small-arrays	print	five 105 ms 2051377040			
+2	sm-nojit	small-arrays	print	fields 130 ms 2051077040			
+2	sm-nojit	small-arrays	print	reads 48 ms 3000000			
+2	sm-nojit	small-arrays	print	writes 40 ms 599998			
+2	sm-nojit	small-arrays	print	method 57 ms 300000			
+2	sm	small-arrays	process	ok		358	32
+2	sm	small-arrays	small-arrays.js	ok	329.835	339.805	
+2	sm	small-arrays	after	ok	0.065	0.066	
+2	sm	small-arrays	print	pair 0 ms 2050477040			
+2	sm	small-arrays	print	four 0 ms 2051077040			
+2	sm	small-arrays	print	mixed 0 ms 2050177040			
+2	sm	small-arrays	print	box 1 ms 300000			
+2	sm	small-arrays	print	empty 0 ms 0			
+2	sm	small-arrays	print	entries 37 ms 30000000			
+2	sm	small-arrays	print	generator 12 ms 2050177040			
+2	sm	small-arrays	print	argumentsStrict 1 ms 2050777040			
+2	sm	small-arrays	print	argumentsSloppy 0 ms 2050777040			
+2	sm	small-arrays	print	closure 1 ms 2050177040			
+2	sm	small-arrays	print	point 0 ms 2050477040			
+2	sm	small-arrays	print	five 0 ms 2051377040			
+2	sm	small-arrays	print	fields 3 ms 2051077040			
+2	sm	small-arrays	print	reads 0 ms 3000000			
+2	sm	small-arrays	print	writes 1 ms 599998			
+2	sm	small-arrays	print	method 1 ms 300000			
+2	blood-jitless	small-arrays	process	ok		2588	32
+2	blood-jitless	small-arrays	small-arrays.js	ok	2581.498		
+2	blood-jitless	small-arrays	after	ok	0.055		
+2	blood-jitless	small-arrays	print	pair 15 ms 2050477040			
+2	blood-jitless	small-arrays	print	four 15 ms 2051077040			
+2	blood-jitless	small-arrays	print	mixed 28 ms 2050177040			
+2	blood-jitless	small-arrays	print	box 20 ms 300000			
+2	blood-jitless	small-arrays	print	empty 8 ms 0			
+2	blood-jitless	small-arrays	print	entries 216 ms 30000000			
+2	blood-jitless	small-arrays	print	generator 34 ms 2050177040			
+2	blood-jitless	small-arrays	print	argumentsStrict 16 ms 2050777040			
+2	blood-jitless	small-arrays	print	argumentsSloppy 27 ms 2050777040			
+2	blood-jitless	small-arrays	print	closure 23 ms 2050177040			
+2	blood-jitless	small-arrays	print	point 10 ms 2050477040			
+2	blood-jitless	small-arrays	print	five 12 ms 2051377040			
+2	blood-jitless	small-arrays	print	fields 29 ms 2051077040			
+2	blood-jitless	small-arrays	print	reads 8 ms 3000000			
+2	blood-jitless	small-arrays	print	writes 6 ms 599998			
+2	blood-jitless	small-arrays	print	method 10 ms 300000			
+2	blood	small-arrays	process	ok		256	33
+2	blood	small-arrays	small-arrays.js	ok	250.008		
+2	blood	small-arrays	after	ok	0.051		
+2	blood	small-arrays	print	pair 0 ms 2050477040			
+2	blood	small-arrays	print	four 0 ms 2051077040			
+2	blood	small-arrays	print	mixed 1 ms 2050177040			
+2	blood	small-arrays	print	box 0 ms 300000			
+2	blood	small-arrays	print	empty 0 ms 0			
+2	blood	small-arrays	print	entries 6 ms 30000000			
+2	blood	small-arrays	print	generator 4 ms 2050177040			
+2	blood	small-arrays	print	argumentsStrict 0 ms 2050777040			
+2	blood	small-arrays	print	argumentsSloppy 17 ms 2050777040			
+2	blood	small-arrays	print	closure 2 ms 2050177040			
+2	blood	small-arrays	print	point 0 ms 2050477040			
+2	blood	small-arrays	print	five 0 ms 2051377040			
+2	blood	small-arrays	print	fields 1 ms 2051077040			
+2	blood	small-arrays	print	reads 0 ms 3000000			
+2	blood	small-arrays	print	writes 0 ms 599998			
+2	blood	small-arrays	print	method 1 ms 300000			
+2	v8-jitless	small-arrays	process	ok		2320	19
+2	v8-jitless	small-arrays	small-arrays.js	ok	2291.039		
+2	v8-jitless	small-arrays	after	ok	0.050		
+2	v8-jitless	small-arrays	print	pair 14 ms 2050477040			
+2	v8-jitless	small-arrays	print	four 14 ms 2051077040			
+2	v8-jitless	small-arrays	print	mixed 17 ms 2050177040			
+2	v8-jitless	small-arrays	print	box 17 ms 300000			
+2	v8-jitless	small-arrays	print	empty 6 ms 0			
+2	v8-jitless	small-arrays	print	entries 200 ms 30000000			
+2	v8-jitless	small-arrays	print	generator 26 ms 2050177040			
+2	v8-jitless	small-arrays	print	argumentsStrict 14 ms 2050777040			
+2	v8-jitless	small-arrays	print	argumentsSloppy 19 ms 2050777040			
+2	v8-jitless	small-arrays	print	closure 25 ms 2050177040			
+2	v8-jitless	small-arrays	print	point 11 ms 2050477040			
+2	v8-jitless	small-arrays	print	five 12 ms 2051377040			
+2	v8-jitless	small-arrays	print	fields 24 ms 2051077040			
+2	v8-jitless	small-arrays	print	reads 10 ms 3000000			
+2	v8-jitless	small-arrays	print	writes 10 ms 599998			
+2	v8-jitless	small-arrays	print	method 11 ms 300000			
+2	v8	small-arrays	process	ok		343	30
+2	v8	small-arrays	small-arrays.js	ok	253.743		
+2	v8	small-arrays	after	ok	0.058		
+2	v8	small-arrays	print	pair 0 ms 2050477040			
+2	v8	small-arrays	print	four 0 ms 2051077040			
+2	v8	small-arrays	print	mixed 1 ms 2050177040			
+2	v8	small-arrays	print	box 1 ms 300000			
+2	v8	small-arrays	print	empty 0 ms 0			
+2	v8	small-arrays	print	entries 20 ms 30000000			
+2	v8	small-arrays	print	generator 3 ms 2050177040			
+2	v8	small-arrays	print	argumentsStrict 1 ms 2050777040			
+2	v8	small-arrays	print	argumentsSloppy 3 ms 2050777040			
+2	v8	small-arrays	print	closure 1 ms 2050177040			
+2	v8	small-arrays	print	point 0 ms 2050477040			
+2	v8	small-arrays	print	five 0 ms 2051377040			
+2	v8	small-arrays	print	fields 3 ms 2051077040			
+2	v8	small-arrays	print	reads 0 ms 3000000			
+2	v8	small-arrays	print	writes 0 ms 599998			
+2	v8	small-arrays	print	method 1 ms 300000			
+3	boa	kernels	process	ok		1385	82
+3	boa	kernels	kernels.js	ok	1362.106	1361.648	
+3	boa	kernels	after	ok	0.165	0.169	
+3	boa	kernels	print	BENCH fib(27) 59 ms checksum 196418			
+3	boa	kernels	print	BENCH sieve(2e6) 198 ms checksum 148933			
+3	boa	kernels	print	BENCH objects(3e5) 364 ms checksum 750052			
+3	boa	kernels	print	BENCH arrays(2e5) 225 ms checksum 288109			
+3	boa	kernels	print	BENCH strings(4e4) 116 ms checksum 579317			
+3	boa	kernels	print	BENCH json(2e4 x5) 400 ms checksum 100020			
+3	boa	kernels	print	BENCH total 1362 ms			
+3	sm-nojit	kernels	process	ok		1424	64
+3	sm-nojit	kernels	kernels.js	ok	1396.093	1398.024	
+3	sm-nojit	kernels	after	ok	0.107	0.108	
+3	sm-nojit	kernels	print	BENCH fib(27) 75 ms checksum 196418			
+3	sm-nojit	kernels	print	BENCH sieve(2e6) 535 ms checksum 148933			
+3	sm-nojit	kernels	print	BENCH objects(3e5) 392 ms checksum 750052			
+3	sm-nojit	kernels	print	BENCH arrays(2e5) 164 ms checksum 288109			
+3	sm-nojit	kernels	print	BENCH strings(4e4) 79 ms checksum 579317			
+3	sm-nojit	kernels	print	BENCH json(2e4 x5) 151 ms checksum 100020			
+3	sm-nojit	kernels	print	BENCH total 1396 ms			
+3	sm	kernels	process	ok		195	52
+3	sm	kernels	kernels.js	ok	169.127	174.711	
+3	sm	kernels	after	ok	0.123	0.124	
+3	sm	kernels	print	BENCH fib(27) 3 ms checksum 196418			
+3	sm	kernels	print	BENCH sieve(2e6) 15 ms checksum 148933			
+3	sm	kernels	print	BENCH objects(3e5) 8 ms checksum 750052			
+3	sm	kernels	print	BENCH arrays(2e5) 15 ms checksum 288109			
+3	sm	kernels	print	BENCH strings(4e4) 19 ms checksum 579317			
+3	sm	kernels	print	BENCH json(2e4 x5) 109 ms checksum 100020			
+3	sm	kernels	print	BENCH total 169 ms			
+3	blood-jitless	kernels	process	ok		446	59
+3	blood-jitless	kernels	kernels.js	ok	439.470		
+3	blood-jitless	kernels	after	ok	0.061		
+3	blood-jitless	kernels	print	BENCH fib(27) 15 ms checksum 196418			
+3	blood-jitless	kernels	print	BENCH sieve(2e6) 149 ms checksum 148933			
+3	blood-jitless	kernels	print	BENCH objects(3e5) 86 ms checksum 750052			
+3	blood-jitless	kernels	print	BENCH arrays(2e5) 99 ms checksum 288109			
+3	blood-jitless	kernels	print	BENCH strings(4e4) 25 ms checksum 579317			
+3	blood-jitless	kernels	print	BENCH json(2e4 x5) 65 ms checksum 100020			
+3	blood-jitless	kernels	print	BENCH total 439 ms			
+3	blood	kernels	process	ok		140	59
+3	blood	kernels	kernels.js	ok	134.418		
+3	blood	kernels	after	ok	0.053		
+3	blood	kernels	print	BENCH fib(27) 2 ms checksum 196418			
+3	blood	kernels	print	BENCH sieve(2e6) 14 ms checksum 148933			
+3	blood	kernels	print	BENCH objects(3e5) 6 ms checksum 750052			
+3	blood	kernels	print	BENCH arrays(2e5) 41 ms checksum 288109			
+3	blood	kernels	print	BENCH strings(4e4) 12 ms checksum 579317			
+3	blood	kernels	print	BENCH json(2e4 x5) 59 ms checksum 100020			
+3	blood	kernels	print	BENCH total 134 ms			
+3	v8-jitless	kernels	process	ok		617	63
+3	v8-jitless	kernels	kernels.js	ok	591.963		
+3	v8-jitless	kernels	after	ok	0.365		
+3	v8-jitless	kernels	print	BENCH fib(27) 18 ms checksum 196418			
+3	v8-jitless	kernels	print	BENCH sieve(2e6) 235 ms checksum 148933			
+3	v8-jitless	kernels	print	BENCH objects(3e5) 90 ms checksum 750052			
+3	v8-jitless	kernels	print	BENCH arrays(2e5) 124 ms checksum 288109			
+3	v8-jitless	kernels	print	BENCH strings(4e4) 20 ms checksum 579317			
+3	v8-jitless	kernels	print	BENCH json(2e4 x5) 105 ms checksum 100020			
+3	v8-jitless	kernels	print	BENCH total 592 ms			
+3	v8	kernels	process	ok		196	63
+3	v8	kernels	kernels.js	ok	146.317		
+3	v8	kernels	after	ok	0.050		
+3	v8	kernels	print	BENCH fib(27) 3 ms checksum 196418			
+3	v8	kernels	print	BENCH sieve(2e6) 16 ms checksum 148933			
+3	v8	kernels	print	BENCH objects(3e5) 7 ms checksum 750052			
+3	v8	kernels	print	BENCH arrays(2e5) 34 ms checksum 288109			
+3	v8	kernels	print	BENCH strings(4e4) 17 ms checksum 579317			
+3	v8	kernels	print	BENCH json(2e4 x5) 69 ms checksum 100020			
+3	v8	kernels	print	BENCH total 146 ms			
+3	boa	obfuscated	process	ok		1740	15
+3	boa	obfuscated	obfuscated.js	ok	1734.366	1734.273	
+3	boa	obfuscated	after	ok	0.138	0.140	
+3	boa	obfuscated	print	calls hidden 77 ms 2050177040			
+3	boa	obfuscated	print	calls plain 69 ms 2050177040			
+3	boa	obfuscated	print	steps hidden 65 ms 588576			
+3	boa	obfuscated	print	steps plain 66 ms 588576			
+3	boa	obfuscated	print	mixing hidden 18 ms 1485444540			
+3	boa	obfuscated	print	mixing plain 19 ms 1485444540			
+3	sm-nojit	obfuscated	process	ok		3375	19
+3	sm-nojit	obfuscated	obfuscated.js	ok	3355.954	3358.657	
+3	sm-nojit	obfuscated	after	ok	0.119	0.120	
+3	sm-nojit	obfuscated	print	calls hidden 129 ms 2050177040			
+3	sm-nojit	obfuscated	print	calls plain 81 ms 2050177040			
+3	sm-nojit	obfuscated	print	steps hidden 187 ms 588576			
+3	sm-nojit	obfuscated	print	steps plain 65 ms 588576			
+3	sm-nojit	obfuscated	print	mixing hidden 121 ms 1485444540			
+3	sm-nojit	obfuscated	print	mixing plain 57 ms 1485444540			
+3	sm	obfuscated	process	ok		60	22
+3	sm	obfuscated	obfuscated.js	ok	41.342	44.282	
+3	sm	obfuscated	after	ok	0.070	0.071	
+3	sm	obfuscated	print	calls hidden 1 ms 2050177040			
+3	sm	obfuscated	print	calls plain 0 ms 2050177040			
+3	sm	obfuscated	print	steps hidden 2 ms 588576			
+3	sm	obfuscated	print	steps plain 2 ms 588576			
+3	sm	obfuscated	print	mixing hidden 1 ms 1485444540			
+3	sm	obfuscated	print	mixing plain 0 ms 1485444540			
+3	blood-jitless	obfuscated	process	ok		1171	14
+3	blood-jitless	obfuscated	obfuscated.js	ok	1164.186		
+3	blood-jitless	obfuscated	after	ok	0.087		
+3	blood-jitless	obfuscated	print	calls hidden 28 ms 2050177040			
+3	blood-jitless	obfuscated	print	calls plain 28 ms 2050177040			
+3	blood-jitless	obfuscated	print	steps hidden 59 ms 588576			
+3	blood-jitless	obfuscated	print	steps plain 59 ms 588576			
+3	blood-jitless	obfuscated	print	mixing hidden 18 ms 1485444540			
+3	blood-jitless	obfuscated	print	mixing plain 22 ms 1485444540			
+3	blood	obfuscated	process	ok		37	14
+3	blood	obfuscated	obfuscated.js	ok	30.644		
+3	blood	obfuscated	after	ok	0.053		
+3	blood	obfuscated	print	calls hidden 0 ms 2050177040			
+3	blood	obfuscated	print	calls plain 0 ms 2050177040			
+3	blood	obfuscated	print	steps hidden 2 ms 588576			
+3	blood	obfuscated	print	steps plain 2 ms 588576			
+3	blood	obfuscated	print	mixing hidden 0 ms 1485444540			
+3	blood	obfuscated	print	mixing plain 0 ms 1485444540			
+3	v8-jitless	obfuscated	process	ok		844	20
+3	v8-jitless	obfuscated	obfuscated.js	ok	834.804		
+3	v8-jitless	obfuscated	after	ok	0.045		
+3	v8-jitless	obfuscated	print	calls hidden 23 ms 2050177040			
+3	v8-jitless	obfuscated	print	calls plain 21 ms 2050177040			
+3	v8-jitless	obfuscated	print	steps hidden 34 ms 588576			
+3	v8-jitless	obfuscated	print	steps plain 35 ms 588576			
+3	v8-jitless	obfuscated	print	mixing hidden 21 ms 1485444540			
+3	v8-jitless	obfuscated	print	mixing plain 21 ms 1485444540			
+3	v8	obfuscated	process	ok		82	29
+3	v8	obfuscated	obfuscated.js	ok	47.878		
+3	v8	obfuscated	after	ok	0.046		
+3	v8	obfuscated	print	calls hidden 0 ms 2050177040			
+3	v8	obfuscated	print	calls plain 0 ms 2050177040			
+3	v8	obfuscated	print	steps hidden 1 ms 588576			
+3	v8	obfuscated	print	steps plain 1 ms 588576			
+3	v8	obfuscated	print	mixing hidden 0 ms 1485444540			
+3	v8	obfuscated	print	mixing plain 0 ms 1485444540			
+3	boa	pause	process	ok		8956	446
+3	boa	pause	pause.js	ok	8826.092	8818.657	
+3	boa	pause	after	ok	0.152	0.154	
+3	boa	pause	print	BENCH objects-alive 131072 longest 19 ms, over 16 ms 1 made 14381000			
+3	boa	pause	print	BENCH objects-alive 2097152 longest 160 ms, over 16 ms 3 made 9601200			
+3	sm-nojit	pause	process	ok		8973	226
+3	sm-nojit	pause	pause.js	ok	8882.465	8899.578	
+3	sm-nojit	pause	after	ok	0.137	0.137	
+3	sm-nojit	pause	print	BENCH objects-alive 131072 longest 2 ms, over 16 ms 0 made 20977200			
+3	sm-nojit	pause	print	BENCH objects-alive 2097152 longest 5 ms, over 16 ms 0 made 17748800			
+3	sm	pause	process	ok		8234	425
+3	sm	pause	pause.js	ok	8125.864	8161.930	
+3	sm	pause	after	ok	0.220	0.221	
+3	sm	pause	print	BENCH objects-alive 131072 longest 25 ms, over 16 ms 2 made 888214000			
+3	sm	pause	print	BENCH objects-alive 2097152 longest 119 ms, over 16 ms 8 made 444085600			
+3	blood-jitless	pause	process	ok		8215	206
+3	blood-jitless	pause	pause.js	ok	8198.653		
+3	blood-jitless	pause	after	ok	0.062		
+3	blood-jitless	pause	print	BENCH objects-alive 131072 longest 6 ms, over 16 ms 0 made 46179200			
+3	blood-jitless	pause	print	BENCH objects-alive 2097152 longest 97 ms, over 16 ms 2 made 39006600			
+3	blood	pause	process	ok		8099	205
+3	blood	pause	pause.js	ok	8088.246		
+3	blood	pause	after	ok	0.054		
+3	blood	pause	print	BENCH objects-alive 131072 longest 7 ms, over 16 ms 0 made 1574238200			
+3	blood	pause	print	BENCH objects-alive 2097152 longest 95 ms, over 16 ms 4 made 917900000			
+3	v8-jitless	pause	process	ok		8450	135
+3	v8-jitless	pause	pause.js	ok	8126.894		
+3	v8-jitless	pause	after	ok	0.058		
+3	v8-jitless	pause	print	BENCH objects-alive 131072 longest 1 ms, over 16 ms 0 made 60053400			
+3	v8-jitless	pause	print	BENCH objects-alive 2097152 longest 30 ms, over 16 ms 1 made 58545000			
+3	v8	pause	process	ok		8426	143
+3	v8	pause	pause.js	ok	8075.361		
+3	v8	pause	after	ok	0.048		
+3	v8	pause	print	BENCH objects-alive 131072 longest 1 ms, over 16 ms 0 made 3901571000			
+3	v8	pause	print	BENCH objects-alive 2097152 longest 4 ms, over 16 ms 0 made 2378996000			
+3	boa	pixels	process	ok		604	17
+3	boa	pixels	pixels.js	ok	599.413	599.182	
+3	boa	pixels	after	ok	0.179	0.181	
+3	boa	pixels	print	BENCH check(512) 197 ms checksum 262144			
+3	boa	pixels	print	BENCH grey(512) 141 ms checksum 1378808			
+3	boa	pixels	print	BENCH blur(512) 45 ms checksum 335105			
+3	boa	pixels	print	BENCH histogram(512) 216 ms checksum 923157			
+3	boa	pixels	print	BENCH total 599 ms			
+3	sm-nojit	pixels	process	ok		868	20
+3	sm-nojit	pixels	pixels.js	ok	853.499	854.167	
+3	sm-nojit	pixels	after	ok	0.116	0.116	
+3	sm-nojit	pixels	print	BENCH check(512) 194 ms checksum 262144			
+3	sm-nojit	pixels	print	BENCH grey(512) 259 ms checksum 1378808			
+3	sm-nojit	pixels	print	BENCH blur(512) 95 ms checksum 335105			
+3	sm-nojit	pixels	print	BENCH histogram(512) 306 ms checksum 923157			
+3	sm-nojit	pixels	print	BENCH total 854 ms			
+3	sm	pixels	process	ok		37	23
+3	sm	pixels	pixels.js	ok	19.835	21.713	
+3	sm	pixels	after	ok	0.086	0.087	
+3	sm	pixels	print	BENCH check(512) 5 ms checksum 262144			
+3	sm	pixels	print	BENCH grey(512) 5 ms checksum 1378808			
+3	sm	pixels	print	BENCH blur(512) 6 ms checksum 335105			
+3	sm	pixels	print	BENCH histogram(512) 4 ms checksum 923157			
+3	sm	pixels	print	BENCH total 20 ms			
+3	blood-jitless	pixels	process	ok		310	28
+3	blood-jitless	pixels	pixels.js	ok	303.923		
+3	blood-jitless	pixels	after	ok	0.056		
+3	blood-jitless	pixels	print	BENCH check(512) 67 ms checksum 262144			
+3	blood-jitless	pixels	print	BENCH grey(512) 99 ms checksum 1378808			
+3	blood-jitless	pixels	print	BENCH blur(512) 35 ms checksum 335105			
+3	blood-jitless	pixels	print	BENCH histogram(512) 103 ms checksum 923157			
+3	blood-jitless	pixels	print	BENCH total 304 ms			
+3	blood	pixels	process	ok		42	13
+3	blood	pixels	pixels.js	ok	36.782		
+3	blood	pixels	after	ok	0.063		
+3	blood	pixels	print	BENCH check(512) 6 ms checksum 262144			
+3	blood	pixels	print	BENCH grey(512) 4 ms checksum 1378808			
+3	blood	pixels	print	BENCH blur(512) 3 ms checksum 335105			
+3	blood	pixels	print	BENCH histogram(512) 24 ms checksum 923157			
+3	blood	pixels	print	BENCH total 37 ms			
+3	v8-jitless	pixels	process	ok		403	23
+3	v8-jitless	pixels	pixels.js	ok	392.171		
+3	v8-jitless	pixels	after	ok	0.062		
+3	v8-jitless	pixels	print	BENCH check(512) 96 ms checksum 262144			
+3	v8-jitless	pixels	print	BENCH grey(512) 109 ms checksum 1378808			
+3	v8-jitless	pixels	print	BENCH blur(512) 49 ms checksum 335105			
+3	v8-jitless	pixels	print	BENCH histogram(512) 138 ms checksum 923157			
+3	v8-jitless	pixels	print	BENCH total 392 ms			
+3	v8	pixels	process	ok		47	31
+3	v8	pixels	pixels.js	ok	25.850		
+3	v8	pixels	after	ok	0.045		
+3	v8	pixels	print	BENCH check(512) 7 ms checksum 262144			
+3	v8	pixels	print	BENCH grey(512) 6 ms checksum 1378808			
+3	v8	pixels	print	BENCH blur(512) 6 ms checksum 335105			
+3	v8	pixels	print	BENCH histogram(512) 7 ms checksum 923157			
+3	v8	pixels	print	BENCH total 26 ms			
+3	boa	sites-1991	process	ok		5403	135
+3	boa	sites-1991	sites-1991.js	ok	5360.064	5358.204	
+3	boa	sites-1991	after	ok	0.154	0.157	
+3	boa	sites-1991	print	css 74 ms 3914840325			
+3	boa	sites-1991	print	machine 27 ms 5899960			
+3	boa	sites-1991	print	tags 98 ms 1799997			
+3	boa	sites-1991	print	churn 228 ms -388126432			
+3	boa	sites-1991	print	consent 573 ms 800			
+3	sm-nojit	sites-1991	process	ok		3953	64
+3	sm-nojit	sites-1991	sites-1991.js	ok	3927.508	3933.684	
+3	sm-nojit	sites-1991	after	ok	0.191	0.192	
+3	sm-nojit	sites-1991	print	css 75 ms 3914840325			
+3	sm-nojit	sites-1991	print	machine 47 ms 5899960			
+3	sm-nojit	sites-1991	print	tags 94 ms 1799997			
+3	sm-nojit	sites-1991	print	churn 239 ms -388126432			
+3	sm-nojit	sites-1991	print	consent 235 ms 800			
+3	sm	sites-1991	process	ok		241	75
+3	sm	sites-1991	sites-1991.js	ok	199.554	207.951	
+3	sm	sites-1991	after	ok	0.121	0.122	
+3	sm	sites-1991	print	css 1 ms 3914840325			
+3	sm	sites-1991	print	machine 1 ms 5899960			
+3	sm	sites-1991	print	tags 1 ms 1799997			
+3	sm	sites-1991	print	churn 4 ms -388126432			
+3	sm	sites-1991	print	consent 14 ms 800			
+3	blood-jitless	sites-1991	process	ok		2107	110
+3	blood-jitless	sites-1991	sites-1991.js	ok	2096.152		
+3	blood-jitless	sites-1991	after	ok	0.069		
+3	blood-jitless	sites-1991	print	css 23 ms 3914840325			
+3	blood-jitless	sites-1991	print	machine 31 ms 5899960			
+3	blood-jitless	sites-1991	print	tags 41 ms 1799997			
+3	blood-jitless	sites-1991	print	churn 103 ms -388126432			
+3	blood-jitless	sites-1991	print	consent 128 ms 800			
+3	blood	sites-1991	process	ok		454	111
+3	blood	sites-1991	sites-1991.js	ok	437.855		
+3	blood	sites-1991	after	ok	0.077		
+3	blood	sites-1991	print	css 2 ms 3914840325			
+3	blood	sites-1991	print	machine 4 ms 5899960			
+3	blood	sites-1991	print	tags 1 ms 1799997			
+3	blood	sites-1991	print	churn 0 ms -388126432			
+3	blood	sites-1991	print	consent 52 ms 800			
+3	v8-jitless	sites-1991	process	ok		1352	72
+3	v8-jitless	sites-1991	sites-1991.js	ok	1295.262		
+3	v8-jitless	sites-1991	after	ok	0.839		
+3	v8-jitless	sites-1991	print	css 18 ms 3914840325			
+3	v8-jitless	sites-1991	print	machine 29 ms 5899960			
+3	v8-jitless	sites-1991	print	tags 34 ms 1799997			
+3	v8-jitless	sites-1991	print	churn 61 ms -388126432			
+3	v8-jitless	sites-1991	print	consent 70 ms 800			
+3	v8	sites-1991	process	ok		300	82
+3	v8	sites-1991	sites-1991.js	ok	215.792		
+3	v8	sites-1991	after	ok	1.056		
+3	v8	sites-1991	print	css 1 ms 3914840325			
+3	v8	sites-1991	print	machine 1 ms 5899960			
+3	v8	sites-1991	print	tags 1 ms 1799997			
+3	v8	sites-1991	print	churn 0 ms -388126432			
+3	v8	sites-1991	print	consent 26 ms 800			
+3	boa	small-arrays	process	ok		11467	33
+3	boa	small-arrays	small-arrays.js	ok	11462.601	11460.108	
+3	boa	small-arrays	after	ok	0.143	0.146	
+3	boa	small-arrays	print	pair 8 ms 2050477040			
+3	boa	small-arrays	print	four 9 ms 2051077040			
+3	boa	small-arrays	print	mixed 14 ms 2050177040			
+3	boa	small-arrays	print	box 25 ms 300000			
+3	boa	small-arrays	print	empty 25 ms 0			
+3	boa	small-arrays	print	entries 1312 ms 30000000			
+3	boa	small-arrays	print	generator 105 ms 2050177040			
+3	boa	small-arrays	print	argumentsStrict 81 ms 2050777040			
+3	boa	small-arrays	print	argumentsSloppy 160 ms 2050777040			
+3	boa	small-arrays	print	closure 113 ms 2050177040			
+3	boa	small-arrays	print	point 41 ms 2050477040			
+3	boa	small-arrays	print	five 47 ms 2051377040			
+3	boa	small-arrays	print	fields 138 ms 2051077040			
+3	boa	small-arrays	print	reads 17 ms 3000000			
+3	boa	small-arrays	print	writes 23 ms 599998			
+3	boa	small-arrays	print	method 37 ms 300000			
+3	sm-nojit	small-arrays	process	ok		12838	19
+3	sm-nojit	small-arrays	small-arrays.js	ok	12817.617	12823.041	
+3	sm-nojit	small-arrays	after	ok	0.141	0.142	
+3	sm-nojit	small-arrays	print	pair 45 ms 2050477040			
+3	sm-nojit	small-arrays	print	four 53 ms 2051077040			
+3	sm-nojit	small-arrays	print	mixed 49 ms 2050177040			
+3	sm-nojit	small-arrays	print	box 70 ms 300000			
+3	sm-nojit	small-arrays	print	empty 31 ms 0			
+3	sm-nojit	small-arrays	print	entries 1261 ms 30000000			
+3	sm-nojit	small-arrays	print	generator 161 ms 2050177040			
+3	sm-nojit	small-arrays	print	argumentsStrict 89 ms 2050777040			
+3	sm-nojit	small-arrays	print	argumentsSloppy 89 ms 2050777040			
+3	sm-nojit	small-arrays	print	closure 63 ms 2050177040			
+3	sm-nojit	small-arrays	print	point 68 ms 2050477040			
+3	sm-nojit	small-arrays	print	five 105 ms 2051377040			
+3	sm-nojit	small-arrays	print	fields 130 ms 2051077040			
+3	sm-nojit	small-arrays	print	reads 48 ms 3000000			
+3	sm-nojit	small-arrays	print	writes 40 ms 599998			
+3	sm-nojit	small-arrays	print	method 56 ms 300000			
+3	sm	small-arrays	process	ok		409	31
+3	sm	small-arrays	small-arrays.js	ok	382.794	393.399	
+3	sm	small-arrays	after	ok	0.068	0.069	
+3	sm	small-arrays	print	pair 0 ms 2050477040			
+3	sm	small-arrays	print	four 0 ms 2051077040			
+3	sm	small-arrays	print	mixed 0 ms 2050177040			
+3	sm	small-arrays	print	box 0 ms 300000			
+3	sm	small-arrays	print	empty 0 ms 0			
+3	sm	small-arrays	print	entries 35 ms 30000000			
+3	sm	small-arrays	print	generator 15 ms 2050177040			
+3	sm	small-arrays	print	argumentsStrict 1 ms 2050777040			
+3	sm	small-arrays	print	argumentsSloppy 1 ms 2050777040			
+3	sm	small-arrays	print	closure 3 ms 2050177040			
+3	sm	small-arrays	print	point 0 ms 2050477040			
+3	sm	small-arrays	print	five 0 ms 2051377040			
+3	sm	small-arrays	print	fields 4 ms 2051077040			
+3	sm	small-arrays	print	reads 0 ms 3000000			
+3	sm	small-arrays	print	writes 1 ms 599998			
+3	sm	small-arrays	print	method 0 ms 300000			
+3	blood-jitless	small-arrays	process	ok		3055	26
+3	blood-jitless	small-arrays	small-arrays.js	ok	3049.554		
+3	blood-jitless	small-arrays	after	ok	0.081		
+3	blood-jitless	small-arrays	print	pair 15 ms 2050477040			
+3	blood-jitless	small-arrays	print	four 18 ms 2051077040			
+3	blood-jitless	small-arrays	print	mixed 26 ms 2050177040			
+3	blood-jitless	small-arrays	print	box 19 ms 300000			
+3	blood-jitless	small-arrays	print	empty 7 ms 0			
+3	blood-jitless	small-arrays	print	entries 216 ms 30000000			
+3	blood-jitless	small-arrays	print	generator 41 ms 2050177040			
+3	blood-jitless	small-arrays	print	argumentsStrict 17 ms 2050777040			
+3	blood-jitless	small-arrays	print	argumentsSloppy 31 ms 2050777040			
+3	blood-jitless	small-arrays	print	closure 24 ms 2050177040			
+3	blood-jitless	small-arrays	print	point 10 ms 2050477040			
+3	blood-jitless	small-arrays	print	five 13 ms 2051377040			
+3	blood-jitless	small-arrays	print	fields 30 ms 2051077040			
+3	blood-jitless	small-arrays	print	reads 11 ms 3000000			
+3	blood-jitless	small-arrays	print	writes 10 ms 599998			
+3	blood-jitless	small-arrays	print	method 17 ms 300000			
+3	blood	small-arrays	process	ok		346	26
+3	blood	small-arrays	small-arrays.js	ok	338.129		
+3	blood	small-arrays	after	ok	0.084		
+3	blood	small-arrays	print	pair 0 ms 2050477040			
+3	blood	small-arrays	print	four 0 ms 2051077040			
+3	blood	small-arrays	print	mixed 1 ms 2050177040			
+3	blood	small-arrays	print	box 0 ms 300000			
+3	blood	small-arrays	print	empty 0 ms 0			
+3	blood	small-arrays	print	entries 10 ms 30000000			
+3	blood	small-arrays	print	generator 4 ms 2050177040			
+3	blood	small-arrays	print	argumentsStrict 0 ms 2050777040			
+3	blood	small-arrays	print	argumentsSloppy 17 ms 2050777040			
+3	blood	small-arrays	print	closure 2 ms 2050177040			
+3	blood	small-arrays	print	point 0 ms 2050477040			
+3	blood	small-arrays	print	five 0 ms 2051377040			
+3	blood	small-arrays	print	fields 1 ms 2051077040			
+3	blood	small-arrays	print	reads 0 ms 3000000			
+3	blood	small-arrays	print	writes 0 ms 599998			
+3	blood	small-arrays	print	method 1 ms 300000			
+3	v8-jitless	small-arrays	process	ok		3230	20
+3	v8-jitless	small-arrays	small-arrays.js	ok	3197.442		
+3	v8-jitless	small-arrays	after	ok	0.068		
+3	v8-jitless	small-arrays	print	pair 18 ms 2050477040			
+3	v8-jitless	small-arrays	print	four 14 ms 2051077040			
+3	v8-jitless	small-arrays	print	mixed 30 ms 2050177040			
+3	v8-jitless	small-arrays	print	box 26 ms 300000			
+3	v8-jitless	small-arrays	print	empty 10 ms 0			
+3	v8-jitless	small-arrays	print	entries 276 ms 30000000			
+3	v8-jitless	small-arrays	print	generator 37 ms 2050177040			
+3	v8-jitless	small-arrays	print	argumentsStrict 24 ms 2050777040			
+3	v8-jitless	small-arrays	print	argumentsSloppy 31 ms 2050777040			
+3	v8-jitless	small-arrays	print	closure 43 ms 2050177040			
+3	v8-jitless	small-arrays	print	point 13 ms 2050477040			
+3	v8-jitless	small-arrays	print	five 16 ms 2051377040			
+3	v8-jitless	small-arrays	print	fields 36 ms 2051077040			
+3	v8-jitless	small-arrays	print	reads 10 ms 3000000			
+3	v8-jitless	small-arrays	print	writes 10 ms 599998			
+3	v8-jitless	small-arrays	print	method 12 ms 300000			
+3	v8	small-arrays	process	ok		378	30
+3	v8	small-arrays	small-arrays.js	ok	271.342		
+3	v8	small-arrays	after	ok	0.046		
+3	v8	small-arrays	print	pair 0 ms 2050477040			
+3	v8	small-arrays	print	four 0 ms 2051077040			
+3	v8	small-arrays	print	mixed 1 ms 2050177040			
+3	v8	small-arrays	print	box 1 ms 300000			
+3	v8	small-arrays	print	empty 0 ms 0			
+3	v8	small-arrays	print	entries 13 ms 30000000			
+3	v8	small-arrays	print	generator 3 ms 2050177040			
+3	v8	small-arrays	print	argumentsStrict 1 ms 2050777040			
+3	v8	small-arrays	print	argumentsSloppy 4 ms 2050777040			
+3	v8	small-arrays	print	closure 1 ms 2050177040			
+3	v8	small-arrays	print	point 0 ms 2050477040			
+3	v8	small-arrays	print	five 0 ms 2051377040			
+3	v8	small-arrays	print	fields 4 ms 2051077040			
+3	v8	small-arrays	print	reads 0 ms 3000000			
+3	v8	small-arrays	print	writes 0 ms 599998			
+3	v8	small-arrays	print	method 2 ms 300000			
+4	boa	kernels	process	ok		1981	76
+4	boa	kernels	kernels.js	ok	1944.498	1943.890	
+4	boa	kernels	after	ok	0.209	0.214	
+4	boa	kernels	print	BENCH fib(27) 68 ms checksum 196418			
+4	boa	kernels	print	BENCH sieve(2e6) 253 ms checksum 148933			
+4	boa	kernels	print	BENCH objects(3e5) 536 ms checksum 750052			
+4	boa	kernels	print	BENCH arrays(2e5) 325 ms checksum 288109			
+4	boa	kernels	print	BENCH strings(4e4) 175 ms checksum 579317			
+4	boa	kernels	print	BENCH json(2e4 x5) 587 ms checksum 100020			
+4	boa	kernels	print	BENCH total 1944 ms			
+4	sm-nojit	kernels	process	ok		1940	58
+4	sm-nojit	kernels	kernels.js	ok	1904.537	1907.759	
+4	sm-nojit	kernels	after	ok	0.110	0.111	
+4	sm-nojit	kernels	print	BENCH fib(27) 102 ms checksum 196418			
+4	sm-nojit	kernels	print	BENCH sieve(2e6) 738 ms checksum 148933			
+4	sm-nojit	kernels	print	BENCH objects(3e5) 550 ms checksum 750052			
+4	sm-nojit	kernels	print	BENCH arrays(2e5) 211 ms checksum 288109			
+4	sm-nojit	kernels	print	BENCH strings(4e4) 124 ms checksum 579317			
+4	sm-nojit	kernels	print	BENCH json(2e4 x5) 178 ms checksum 100020			
+4	sm-nojit	kernels	print	BENCH total 1903 ms			
+4	sm	kernels	process	ok		260	54
+4	sm	kernels	kernels.js	ok	226.089	233.175	
+4	sm	kernels	after	ok	0.125	0.126	
+4	sm	kernels	print	BENCH fib(27) 3 ms checksum 196418			
+4	sm	kernels	print	BENCH sieve(2e6) 15 ms checksum 148933			
+4	sm	kernels	print	BENCH objects(3e5) 9 ms checksum 750052			
+4	sm	kernels	print	BENCH arrays(2e5) 18 ms checksum 288109			
+4	sm	kernels	print	BENCH strings(4e4) 17 ms checksum 579317			
+4	sm	kernels	print	BENCH json(2e4 x5) 163 ms checksum 100020			
+4	sm	kernels	print	BENCH total 225 ms			
+4	blood-jitless	kernels	process	ok		646	51
+4	blood-jitless	kernels	kernels.js	ok	636.958		
+4	blood-jitless	kernels	after	ok	0.098		
+4	blood-jitless	kernels	print	BENCH fib(27) 16 ms checksum 196418			
+4	blood-jitless	kernels	print	BENCH sieve(2e6) 186 ms checksum 148933			
+4	blood-jitless	kernels	print	BENCH objects(3e5) 142 ms checksum 750052			
+4	blood-jitless	kernels	print	BENCH arrays(2e5) 162 ms checksum 288109			
+4	blood-jitless	kernels	print	BENCH strings(4e4) 28 ms checksum 579317			
+4	blood-jitless	kernels	print	BENCH json(2e4 x5) 102 ms checksum 100020			
+4	blood-jitless	kernels	print	BENCH total 636 ms			
+4	blood	kernels	process	ok		161	51
+4	blood	kernels	kernels.js	ok	154.400		
+4	blood	kernels	after	ok	0.069		
+4	blood	kernels	print	BENCH fib(27) 2 ms checksum 196418			
+4	blood	kernels	print	BENCH sieve(2e6) 14 ms checksum 148933			
+4	blood	kernels	print	BENCH objects(3e5) 10 ms checksum 750052			
+4	blood	kernels	print	BENCH arrays(2e5) 45 ms checksum 288109			
+4	blood	kernels	print	BENCH strings(4e4) 14 ms checksum 579317			
+4	blood	kernels	print	BENCH json(2e4 x5) 69 ms checksum 100020			
+4	blood	kernels	print	BENCH total 154 ms			
+4	v8-jitless	kernels	process	ok		565	63
+4	v8-jitless	kernels	kernels.js	ok	538.831		
+4	v8-jitless	kernels	after	ok	2.400		
+4	v8-jitless	kernels	print	BENCH fib(27) 20 ms checksum 196418			
+4	v8-jitless	kernels	print	BENCH sieve(2e6) 166 ms checksum 148933			
+4	v8-jitless	kernels	print	BENCH objects(3e5) 98 ms checksum 750052			
+4	v8-jitless	kernels	print	BENCH arrays(2e5) 165 ms checksum 288109			
+4	v8-jitless	kernels	print	BENCH strings(4e4) 21 ms checksum 579317			
+4	v8-jitless	kernels	print	BENCH json(2e4 x5) 68 ms checksum 100020			
+4	v8-jitless	kernels	print	BENCH total 538 ms			
+4	v8	kernels	process	ok		228	61
+4	v8	kernels	kernels.js	ok	178.463		
+4	v8	kernels	after	ok	0.074		
+4	v8	kernels	print	BENCH fib(27) 4 ms checksum 196418			
+4	v8	kernels	print	BENCH sieve(2e6) 17 ms checksum 148933			
+4	v8	kernels	print	BENCH objects(3e5) 8 ms checksum 750052			
+4	v8	kernels	print	BENCH arrays(2e5) 36 ms checksum 288109			
+4	v8	kernels	print	BENCH strings(4e4) 19 ms checksum 579317			
+4	v8	kernels	print	BENCH json(2e4 x5) 94 ms checksum 100020			
+4	v8	kernels	print	BENCH total 178 ms			
+4	boa	obfuscated	process	ok		2185	13
+4	boa	obfuscated	obfuscated.js	ok	2181.072	2180.161	
+4	boa	obfuscated	after	ok	0.148	0.151	
+4	boa	obfuscated	print	calls hidden 75 ms 2050177040			
+4	boa	obfuscated	print	calls plain 96 ms 2050177040			
+4	boa	obfuscated	print	steps hidden 68 ms 588576			
+4	boa	obfuscated	print	steps plain 75 ms 588576			
+4	boa	obfuscated	print	mixing hidden 20 ms 1485444540			
+4	boa	obfuscated	print	mixing plain 18 ms 1485444540			
+4	sm-nojit	obfuscated	process	ok		4002	16
+4	sm-nojit	obfuscated	obfuscated.js	ok	3986.172	3987.092	
+4	sm-nojit	obfuscated	after	ok	0.167	0.168	
+4	sm-nojit	obfuscated	print	calls hidden 122 ms 2050177040			
+4	sm-nojit	obfuscated	print	calls plain 129 ms 2050177040			
+4	sm-nojit	obfuscated	print	steps hidden 204 ms 588576			
+4	sm-nojit	obfuscated	print	steps plain 78 ms 588576			
+4	sm-nojit	obfuscated	print	mixing hidden 138 ms 1485444540			
+4	sm-nojit	obfuscated	print	mixing plain 65 ms 1485444540			
+4	sm	obfuscated	process	ok		61	18
+4	sm	obfuscated	obfuscated.js	ok	43.085	46.057	
+4	sm	obfuscated	after	ok	0.076	0.076	
+4	sm	obfuscated	print	calls hidden 1 ms 2050177040			
+4	sm	obfuscated	print	calls plain 0 ms 2050177040			
+4	sm	obfuscated	print	steps hidden 2 ms 588576			
+4	sm	obfuscated	print	steps plain 2 ms 588576			
+4	sm	obfuscated	print	mixing hidden 1 ms 1485444540			
+4	sm	obfuscated	print	mixing plain 0 ms 1485444540			
+4	blood-jitless	obfuscated	process	ok		1355	13
+4	blood-jitless	obfuscated	obfuscated.js	ok	1350.938		
+4	blood-jitless	obfuscated	after	ok	0.097		
+4	blood-jitless	obfuscated	print	calls hidden 29 ms 2050177040			
+4	blood-jitless	obfuscated	print	calls plain 29 ms 2050177040			
+4	blood-jitless	obfuscated	print	steps hidden 87 ms 588576			
+4	blood-jitless	obfuscated	print	steps plain 57 ms 588576			
+4	blood-jitless	obfuscated	print	mixing hidden 24 ms 1485444540			
+4	blood-jitless	obfuscated	print	mixing plain 23 ms 1485444540			
+4	blood	obfuscated	process	ok		55	13
+4	blood	obfuscated	obfuscated.js	ok	48.213		
+4	blood	obfuscated	after	ok	0.082		
+4	blood	obfuscated	print	calls hidden 0 ms 2050177040			
+4	blood	obfuscated	print	calls plain 0 ms 2050177040			
+4	blood	obfuscated	print	steps hidden 3 ms 588576			
+4	blood	obfuscated	print	steps plain 3 ms 588576			
+4	blood	obfuscated	print	mixing hidden 0 ms 1485444540			
+4	blood	obfuscated	print	mixing plain 1 ms 1485444540			
+4	v8-jitless	obfuscated	process	ok		948	20
+4	v8-jitless	obfuscated	obfuscated.js	ok	937.321		
+4	v8-jitless	obfuscated	after	ok	0.043		
+4	v8-jitless	obfuscated	print	calls hidden 22 ms 2050177040			
+4	v8-jitless	obfuscated	print	calls plain 22 ms 2050177040			
+4	v8-jitless	obfuscated	print	steps hidden 35 ms 588576			
+4	v8-jitless	obfuscated	print	steps plain 38 ms 588576			
+4	v8-jitless	obfuscated	print	mixing hidden 22 ms 1485444540			
+4	v8-jitless	obfuscated	print	mixing plain 22 ms 1485444540			
+4	v8	obfuscated	process	ok		78	30
+4	v8	obfuscated	obfuscated.js	ok	46.747		
+4	v8	obfuscated	after	ok	0.047		
+4	v8	obfuscated	print	calls hidden 0 ms 2050177040			
+4	v8	obfuscated	print	calls plain 0 ms 2050177040			
+4	v8	obfuscated	print	steps hidden 1 ms 588576			
+4	v8	obfuscated	print	steps plain 1 ms 588576			
+4	v8	obfuscated	print	mixing hidden 0 ms 1485444540			
+4	v8	obfuscated	print	mixing plain 0 ms 1485444540			
+4	boa	pause	process	ok		9061	449
+4	boa	pause	pause.js	ok	8918.224	8912.748	
+4	boa	pause	after	ok	0.151	0.153	
+4	boa	pause	print	BENCH objects-alive 131072 longest 18 ms, over 16 ms 1 made 13572600			
+4	boa	pause	print	BENCH objects-alive 2097152 longest 114 ms, over 16 ms 2 made 8924400			
+4	sm-nojit	pause	process	ok		9249	197
+4	sm-nojit	pause	pause.js	ok	9123.529	9154.350	
+4	sm-nojit	pause	after	ok	0.178	0.179	
+4	sm-nojit	pause	print	BENCH objects-alive 131072 longest 2 ms, over 16 ms 0 made 16764800			
+4	sm-nojit	pause	print	BENCH objects-alive 2097152 longest 6 ms, over 16 ms 0 made 13576600			
+4	sm	pause	process	ok		8314	424
+4	sm	pause	pause.js	ok	8095.565	8138.522	
+4	sm	pause	after	ok	0.266	0.268	
+4	sm	pause	print	BENCH objects-alive 131072 longest 28 ms, over 16 ms 2 made 772669200			
+4	sm	pause	print	BENCH objects-alive 2097152 longest 166 ms, over 16 ms 7 made 347000000			
+4	blood-jitless	pause	process	ok		8336	203
+4	blood-jitless	pause	pause.js	ok	8313.998		
+4	blood-jitless	pause	after	ok	0.083		
+4	blood-jitless	pause	print	BENCH objects-alive 131072 longest 6 ms, over 16 ms 0 made 31828000			
+4	blood-jitless	pause	print	BENCH objects-alive 2097152 longest 131 ms, over 16 ms 2 made 25347400			
+4	blood	pause	process	ok		8134	208
+4	blood	pause	pause.js	ok	8111.232		
+4	blood	pause	after	ok	0.083		
+4	blood	pause	print	BENCH objects-alive 131072 longest 9 ms, over 16 ms 0 made 1101872800			
+4	blood	pause	print	BENCH objects-alive 2097152 longest 117 ms, over 16 ms 3 made 793500000			
+4	v8-jitless	pause	process	ok		8507	134
+4	v8-jitless	pause	pause.js	ok	8219.535		
+4	v8-jitless	pause	after	ok	0.068		
+4	v8-jitless	pause	print	BENCH objects-alive 131072 longest 1 ms, over 16 ms 0 made 38917200			
+4	v8-jitless	pause	print	BENCH objects-alive 2097152 longest 10 ms, over 16 ms 0 made 33037400			
+4	v8	pause	process	ok		8449	143
+4	v8	pause	pause.js	ok	8077.296		
+4	v8	pause	after	ok	0.099		
+4	v8	pause	print	BENCH objects-alive 131072 longest 1 ms, over 16 ms 0 made 3554258800			
+4	v8	pause	print	BENCH objects-alive 2097152 longest 3 ms, over 16 ms 0 made 2133860800			
+4	boa	pixels	process	ok		745	22
+4	boa	pixels	pixels.js	ok	740.825	739.398	
+4	boa	pixels	after	ok	0.211	0.214	
+4	boa	pixels	print	BENCH check(512) 240 ms checksum 262144			
+4	boa	pixels	print	BENCH grey(512) 170 ms checksum 1378808			
+4	boa	pixels	print	BENCH blur(512) 48 ms checksum 335105			
+4	boa	pixels	print	BENCH histogram(512) 282 ms checksum 923157			
+4	boa	pixels	print	BENCH total 740 ms			
+4	sm-nojit	pixels	process	ok		995	23
+4	sm-nojit	pixels	pixels.js	ok	979.013	979.645	
+4	sm-nojit	pixels	after	ok	0.125	0.126	
+4	sm-nojit	pixels	print	BENCH check(512) 207 ms checksum 262144			
+4	sm-nojit	pixels	print	BENCH grey(512) 302 ms checksum 1378808			
+4	sm-nojit	pixels	print	BENCH blur(512) 126 ms checksum 335105			
+4	sm-nojit	pixels	print	BENCH histogram(512) 344 ms checksum 923157			
+4	sm-nojit	pixels	print	BENCH total 979 ms			
+4	sm	pixels	process	ok		38	27
+4	sm	pixels	pixels.js	ok	19.327	21.452	
+4	sm	pixels	after	ok	0.061	0.062	
+4	sm	pixels	print	BENCH check(512) 6 ms checksum 262144			
+4	sm	pixels	print	BENCH grey(512) 5 ms checksum 1378808			
+4	sm	pixels	print	BENCH blur(512) 4 ms checksum 335105			
+4	sm	pixels	print	BENCH histogram(512) 4 ms checksum 923157			
+4	sm	pixels	print	BENCH total 19 ms			
+4	blood-jitless	pixels	process	ok		301	34
+4	blood-jitless	pixels	pixels.js	ok	294.615		
+4	blood-jitless	pixels	after	ok	0.059		
+4	blood-jitless	pixels	print	BENCH check(512) 66 ms checksum 262144			
+4	blood-jitless	pixels	print	BENCH grey(512) 92 ms checksum 1378808			
+4	blood-jitless	pixels	print	BENCH blur(512) 35 ms checksum 335105			
+4	blood-jitless	pixels	print	BENCH histogram(512) 101 ms checksum 923157			
+4	blood-jitless	pixels	print	BENCH total 294 ms			
+4	blood	pixels	process	ok		47	19
+4	blood	pixels	pixels.js	ok	40.623		
+4	blood	pixels	after	ok	0.063		
+4	blood	pixels	print	BENCH check(512) 6 ms checksum 262144			
+4	blood	pixels	print	BENCH grey(512) 3 ms checksum 1378808			
+4	blood	pixels	print	BENCH blur(512) 4 ms checksum 335105			
+4	blood	pixels	print	BENCH histogram(512) 27 ms checksum 923157			
+4	blood	pixels	print	BENCH total 40 ms			
+4	v8-jitless	pixels	process	ok		326	24
+4	v8-jitless	pixels	pixels.js	ok	314.565		
+4	v8-jitless	pixels	after	ok	0.045		
+4	v8-jitless	pixels	print	BENCH check(512) 105 ms checksum 262144			
+4	v8-jitless	pixels	print	BENCH grey(512) 83 ms checksum 1378808			
+4	v8-jitless	pixels	print	BENCH blur(512) 31 ms checksum 335105			
+4	v8-jitless	pixels	print	BENCH histogram(512) 95 ms checksum 923157			
+4	v8-jitless	pixels	print	BENCH total 314 ms			
+4	v8	pixels	process	ok		58	33
+4	v8	pixels	pixels.js	ok	34.077		
+4	v8	pixels	after	ok	0.076		
+4	v8	pixels	print	BENCH check(512) 7 ms checksum 262144			
+4	v8	pixels	print	BENCH grey(512) 7 ms checksum 1378808			
+4	v8	pixels	print	BENCH blur(512) 9 ms checksum 335105			
+4	v8	pixels	print	BENCH histogram(512) 11 ms checksum 923157			
+4	v8	pixels	print	BENCH total 34 ms			
+4	boa	sites-1991	process	ok		5589	141
+4	boa	sites-1991	sites-1991.js	ok	5550.978	5550.819	
+4	boa	sites-1991	after	ok	0.146	0.148	
+4	boa	sites-1991	print	css 73 ms 3914840325			
+4	boa	sites-1991	print	machine 27 ms 5899960			
+4	boa	sites-1991	print	tags 92 ms 1799997			
+4	boa	sites-1991	print	churn 227 ms -388126432			
+4	boa	sites-1991	print	consent 555 ms 800			
+4	sm-nojit	sites-1991	process	ok		5411	66
+4	sm-nojit	sites-1991	sites-1991.js	ok	5384.581	5392.072	
+4	sm-nojit	sites-1991	after	ok	0.172	0.173	
+4	sm-nojit	sites-1991	print	css 70 ms 3914840325			
+4	sm-nojit	sites-1991	print	machine 55 ms 5899960			
+4	sm-nojit	sites-1991	print	tags 130 ms 1799997			
+4	sm-nojit	sites-1991	print	churn 359 ms -388126432			
+4	sm-nojit	sites-1991	print	consent 316 ms 800			
+4	sm	sites-1991	process	ok		302	79
+4	sm	sites-1991	sites-1991.js	ok	258.098	266.960	
+4	sm	sites-1991	after	ok	0.145	0.146	
+4	sm	sites-1991	print	css 2 ms 3914840325			
+4	sm	sites-1991	print	machine 2 ms 5899960			
+4	sm	sites-1991	print	tags 2 ms 1799997			
+4	sm	sites-1991	print	churn 5 ms -388126432			
+4	sm	sites-1991	print	consent 21 ms 800			
+4	blood-jitless	sites-1991	process	ok		2627	110
+4	blood-jitless	sites-1991	sites-1991.js	ok	2618.440		
+4	blood-jitless	sites-1991	after	ok	0.077		
+4	blood-jitless	sites-1991	print	css 24 ms 3914840325			
+4	blood-jitless	sites-1991	print	machine 30 ms 5899960			
+4	blood-jitless	sites-1991	print	tags 54 ms 1799997			
+4	blood-jitless	sites-1991	print	churn 137 ms -388126432			
+4	blood-jitless	sites-1991	print	consent 186 ms 800			
+4	blood	sites-1991	process	ok		547	115
+4	blood	sites-1991	sites-1991.js	ok	536.679		
+4	blood	sites-1991	after	ok	0.055		
+4	blood	sites-1991	print	css 2 ms 3914840325			
+4	blood	sites-1991	print	machine 6 ms 5899960			
+4	blood	sites-1991	print	tags 2 ms 1799997			
+4	blood	sites-1991	print	churn 0 ms -388126432			
+4	blood	sites-1991	print	consent 47 ms 800			
+4	v8-jitless	sites-1991	process	ok		1522	74
+4	v8-jitless	sites-1991	sites-1991.js	ok	1464.452		
+4	v8-jitless	sites-1991	after	ok	1.128		
+4	v8-jitless	sites-1991	print	css 22 ms 3914840325			
+4	v8-jitless	sites-1991	print	machine 33 ms 5899960			
+4	v8-jitless	sites-1991	print	tags 34 ms 1799997			
+4	v8-jitless	sites-1991	print	churn 65 ms -388126432			
+4	v8-jitless	sites-1991	print	consent 76 ms 800			
+4	v8	sites-1991	process	ok		385	82
+4	v8	sites-1991	sites-1991.js	ok	289.541		
+4	v8	sites-1991	after	ok	0.983		
+4	v8	sites-1991	print	css 2 ms 3914840325			
+4	v8	sites-1991	print	machine 2 ms 5899960			
+4	v8	sites-1991	print	tags 2 ms 1799997			
+4	v8	sites-1991	print	churn 0 ms -388126432			
+4	v8	sites-1991	print	consent 24 ms 800			
+4	boa	small-arrays	process	ok		16647	33
+4	boa	small-arrays	small-arrays.js	ok	16643.618	16638.868	
+4	boa	small-arrays	after	ok	0.158	0.161	
+4	boa	small-arrays	print	pair 8 ms 2050477040			
+4	boa	small-arrays	print	four 9 ms 2051077040			
+4	boa	small-arrays	print	mixed 14 ms 2050177040			
+4	boa	small-arrays	print	box 26 ms 300000			
+4	boa	small-arrays	print	empty 29 ms 0			
+4	boa	small-arrays	print	entries 1785 ms 30000000			
+4	boa	small-arrays	print	generator 119 ms 2050177040			
+4	boa	small-arrays	print	argumentsStrict 119 ms 2050777040			
+4	boa	small-arrays	print	argumentsSloppy 165 ms 2050777040			
+4	boa	small-arrays	print	closure 144 ms 2050177040			
+4	boa	small-arrays	print	point 56 ms 2050477040			
+4	boa	small-arrays	print	five 56 ms 2051377040			
+4	boa	small-arrays	print	fields 153 ms 2051077040			
+4	boa	small-arrays	print	reads 24 ms 3000000			
+4	boa	small-arrays	print	writes 34 ms 599998			
+4	boa	small-arrays	print	method 53 ms 300000			
+4	sm-nojit	small-arrays	process	ok		17078	16
+4	sm-nojit	small-arrays	small-arrays.js	ok	17058.100	17063.605	
+4	sm-nojit	small-arrays	after	ok	0.151	0.152	
+4	sm-nojit	small-arrays	print	pair 47 ms 2050477040			
+4	sm-nojit	small-arrays	print	four 53 ms 2051077040			
+4	sm-nojit	small-arrays	print	mixed 52 ms 2050177040			
+4	sm-nojit	small-arrays	print	box 70 ms 300000			
+4	sm-nojit	small-arrays	print	empty 34 ms 0			
+4	sm-nojit	small-arrays	print	entries 1686 ms 30000000			
+4	sm-nojit	small-arrays	print	generator 197 ms 2050177040			
+4	sm-nojit	small-arrays	print	argumentsStrict 148 ms 2050777040			
+4	sm-nojit	small-arrays	print	argumentsSloppy 141 ms 2050777040			
+4	sm-nojit	small-arrays	print	closure 90 ms 2050177040			
+4	sm-nojit	small-arrays	print	point 88 ms 2050477040			
+4	sm-nojit	small-arrays	print	five 147 ms 2051377040			
+4	sm-nojit	small-arrays	print	fields 185 ms 2051077040			
+4	sm-nojit	small-arrays	print	reads 55 ms 3000000			
+4	sm-nojit	small-arrays	print	writes 54 ms 599998			
+4	sm-nojit	small-arrays	print	method 78 ms 300000			
+4	sm	small-arrays	process	ok		373	28
+4	sm	small-arrays	small-arrays.js	ok	345.224	356.821	
+4	sm	small-arrays	after	ok	0.083	0.084	
+4	sm	small-arrays	print	pair 0 ms 2050477040			
+4	sm	small-arrays	print	four 0 ms 2051077040			
+4	sm	small-arrays	print	mixed 0 ms 2050177040			
+4	sm	small-arrays	print	box 0 ms 300000			
+4	sm	small-arrays	print	empty 0 ms 0			
+4	sm	small-arrays	print	entries 39 ms 30000000			
+4	sm	small-arrays	print	generator 13 ms 2050177040			
+4	sm	small-arrays	print	argumentsStrict 0 ms 2050777040			
+4	sm	small-arrays	print	argumentsSloppy 1 ms 2050777040			
+4	sm	small-arrays	print	closure 1 ms 2050177040			
+4	sm	small-arrays	print	point 0 ms 2050477040			
+4	sm	small-arrays	print	five 0 ms 2051377040			
+4	sm	small-arrays	print	fields 2 ms 2051077040			
+4	sm	small-arrays	print	reads 0 ms 3000000			
+4	sm	small-arrays	print	writes 1 ms 599998			
+4	sm	small-arrays	print	method 1 ms 300000			
+4	blood-jitless	small-arrays	process	ok		2656	32
+4	blood-jitless	small-arrays	small-arrays.js	ok	2649.657		
+4	blood-jitless	small-arrays	after	ok	0.057		
+4	blood-jitless	small-arrays	print	pair 14 ms 2050477040			
+4	blood-jitless	small-arrays	print	four 16 ms 2051077040			
+4	blood-jitless	small-arrays	print	mixed 22 ms 2050177040			
+4	blood-jitless	small-arrays	print	box 19 ms 300000			
+4	blood-jitless	small-arrays	print	empty 7 ms 0			
+4	blood-jitless	small-arrays	print	entries 212 ms 30000000			
+4	blood-jitless	small-arrays	print	generator 34 ms 2050177040			
+4	blood-jitless	small-arrays	print	argumentsStrict 16 ms 2050777040			
+4	blood-jitless	small-arrays	print	argumentsSloppy 27 ms 2050777040			
+4	blood-jitless	small-arrays	print	closure 22 ms 2050177040			
+4	blood-jitless	small-arrays	print	point 10 ms 2050477040			
+4	blood-jitless	small-arrays	print	five 12 ms 2051377040			
+4	blood-jitless	small-arrays	print	fields 29 ms 2051077040			
+4	blood-jitless	small-arrays	print	reads 8 ms 3000000			
+4	blood-jitless	small-arrays	print	writes 6 ms 599998			
+4	blood-jitless	small-arrays	print	method 10 ms 300000			
+4	blood	small-arrays	process	ok		260	33
+4	blood	small-arrays	small-arrays.js	ok	254.307		
+4	blood	small-arrays	after	ok	0.053		
+4	blood	small-arrays	print	pair 0 ms 2050477040			
+4	blood	small-arrays	print	four 0 ms 2051077040			
+4	blood	small-arrays	print	mixed 2 ms 2050177040			
+4	blood	small-arrays	print	box 0 ms 300000			
+4	blood	small-arrays	print	empty 0 ms 0			
+4	blood	small-arrays	print	entries 6 ms 30000000			
+4	blood	small-arrays	print	generator 4 ms 2050177040			
+4	blood	small-arrays	print	argumentsStrict 0 ms 2050777040			
+4	blood	small-arrays	print	argumentsSloppy 17 ms 2050777040			
+4	blood	small-arrays	print	closure 2 ms 2050177040			
+4	blood	small-arrays	print	point 0 ms 2050477040			
+4	blood	small-arrays	print	five 0 ms 2051377040			
+4	blood	small-arrays	print	fields 0 ms 2051077040			
+4	blood	small-arrays	print	reads 0 ms 3000000			
+4	blood	small-arrays	print	writes 0 ms 599998			
+4	blood	small-arrays	print	method 0 ms 300000			
+4	v8-jitless	small-arrays	process	ok		2506	20
+4	v8-jitless	small-arrays	small-arrays.js	ok	2475.606		
+4	v8-jitless	small-arrays	after	ok	0.049		
+4	v8-jitless	small-arrays	print	pair 25 ms 2050477040			
+4	v8-jitless	small-arrays	print	four 14 ms 2051077040			
+4	v8-jitless	small-arrays	print	mixed 17 ms 2050177040			
+4	v8-jitless	small-arrays	print	box 16 ms 300000			
+4	v8-jitless	small-arrays	print	empty 5 ms 0			
+4	v8-jitless	small-arrays	print	entries 192 ms 30000000			
+4	v8-jitless	small-arrays	print	generator 33 ms 2050177040			
+4	v8-jitless	small-arrays	print	argumentsStrict 18 ms 2050777040			
+4	v8-jitless	small-arrays	print	argumentsSloppy 19 ms 2050777040			
+4	v8-jitless	small-arrays	print	closure 25 ms 2050177040			
+4	v8-jitless	small-arrays	print	point 11 ms 2050477040			
+4	v8-jitless	small-arrays	print	five 12 ms 2051377040			
+4	v8-jitless	small-arrays	print	fields 23 ms 2051077040			
+4	v8-jitless	small-arrays	print	reads 10 ms 3000000			
+4	v8-jitless	small-arrays	print	writes 10 ms 599998			
+4	v8-jitless	small-arrays	print	method 11 ms 300000			
+4	v8	small-arrays	process	ok		339	29
+4	v8	small-arrays	small-arrays.js	ok	254.377		
+4	v8	small-arrays	after	ok	0.045		
+4	v8	small-arrays	print	pair 0 ms 2050477040			
+4	v8	small-arrays	print	four 0 ms 2051077040			
+4	v8	small-arrays	print	mixed 1 ms 2050177040			
+4	v8	small-arrays	print	box 1 ms 300000			
+4	v8	small-arrays	print	empty 0 ms 0			
+4	v8	small-arrays	print	entries 13 ms 30000000			
+4	v8	small-arrays	print	generator 5 ms 2050177040			
+4	v8	small-arrays	print	argumentsStrict 1 ms 2050777040			
+4	v8	small-arrays	print	argumentsSloppy 5 ms 2050777040			
+4	v8	small-arrays	print	closure 2 ms 2050177040			
+4	v8	small-arrays	print	point 0 ms 2050477040			
+4	v8	small-arrays	print	five 0 ms 2051377040			
+4	v8	small-arrays	print	fields 3 ms 2051077040			
+4	v8	small-arrays	print	reads 0 ms 3000000			
+4	v8	small-arrays	print	writes 0 ms 599998			
+4	v8	small-arrays	print	method 1 ms 300000			
+5	boa	kernels	process	ok		1583	77
+5	boa	kernels	kernels.js	ok	1558.716	1558.274	
+5	boa	kernels	after	ok	0.149	0.151	
+5	boa	kernels	print	BENCH fib(27) 64 ms checksum 196418			
+5	boa	kernels	print	BENCH sieve(2e6) 207 ms checksum 148933			
+5	boa	kernels	print	BENCH objects(3e5) 350 ms checksum 750052			
+5	boa	kernels	print	BENCH arrays(2e5) 233 ms checksum 288109			
+5	boa	kernels	print	BENCH strings(4e4) 123 ms checksum 579317			
+5	boa	kernels	print	BENCH json(2e4 x5) 581 ms checksum 100020			
+5	boa	kernels	print	BENCH total 1558 ms			
+5	sm-nojit	kernels	process	ok		1364	64
+5	sm-nojit	kernels	kernels.js	ok	1331.890	1334.800	
+5	sm-nojit	kernels	after	ok	0.141	0.142	
+5	sm-nojit	kernels	print	BENCH fib(27) 69 ms checksum 196418			
+5	sm-nojit	kernels	print	BENCH sieve(2e6) 500 ms checksum 148933			
+5	sm-nojit	kernels	print	BENCH objects(3e5) 384 ms checksum 750052			
+5	sm-nojit	kernels	print	BENCH arrays(2e5) 154 ms checksum 288109			
+5	sm-nojit	kernels	print	BENCH strings(4e4) 75 ms checksum 579317			
+5	sm-nojit	kernels	print	BENCH json(2e4 x5) 149 ms checksum 100020			
+5	sm-nojit	kernels	print	BENCH total 1331 ms			
+5	sm	kernels	process	ok		256	62
+5	sm	kernels	kernels.js	ok	222.098	229.058	
+5	sm	kernels	after	ok	0.117	0.118	
+5	sm	kernels	print	BENCH fib(27) 4 ms checksum 196418			
+5	sm	kernels	print	BENCH sieve(2e6) 17 ms checksum 148933			
+5	sm	kernels	print	BENCH objects(3e5) 8 ms checksum 750052			
+5	sm	kernels	print	BENCH arrays(2e5) 15 ms checksum 288109			
+5	sm	kernels	print	BENCH strings(4e4) 27 ms checksum 579317			
+5	sm	kernels	print	BENCH json(2e4 x5) 150 ms checksum 100020			
+5	sm	kernels	print	BENCH total 221 ms			
+5	blood-jitless	kernels	process	ok		456	57
+5	blood-jitless	kernels	kernels.js	ok	448.619		
+5	blood-jitless	kernels	after	ok	0.060		
+5	blood-jitless	kernels	print	BENCH fib(27) 15 ms checksum 196418			
+5	blood-jitless	kernels	print	BENCH sieve(2e6) 152 ms checksum 148933			
+5	blood-jitless	kernels	print	BENCH objects(3e5) 91 ms checksum 750052			
+5	blood-jitless	kernels	print	BENCH arrays(2e5) 98 ms checksum 288109			
+5	blood-jitless	kernels	print	BENCH strings(4e4) 26 ms checksum 579317			
+5	blood-jitless	kernels	print	BENCH json(2e4 x5) 66 ms checksum 100020			
+5	blood-jitless	kernels	print	BENCH total 448 ms			
+5	blood	kernels	process	ok		146	59
+5	blood	kernels	kernels.js	ok	139.493		
+5	blood	kernels	after	ok	0.065		
+5	blood	kernels	print	BENCH fib(27) 2 ms checksum 196418			
+5	blood	kernels	print	BENCH sieve(2e6) 17 ms checksum 148933			
+5	blood	kernels	print	BENCH objects(3e5) 6 ms checksum 750052			
+5	blood	kernels	print	BENCH arrays(2e5) 40 ms checksum 288109			
+5	blood	kernels	print	BENCH strings(4e4) 15 ms checksum 579317			
+5	blood	kernels	print	BENCH json(2e4 x5) 59 ms checksum 100020			
+5	blood	kernels	print	BENCH total 139 ms			
+5	v8-jitless	kernels	process	ok		465	64
+5	v8-jitless	kernels	kernels.js	ok	440.163		
+5	v8-jitless	kernels	after	ok	1.988		
+5	v8-jitless	kernels	print	BENCH fib(27) 18 ms checksum 196418			
+5	v8-jitless	kernels	print	BENCH sieve(2e6) 149 ms checksum 148933			
+5	v8-jitless	kernels	print	BENCH objects(3e5) 73 ms checksum 750052			
+5	v8-jitless	kernels	print	BENCH arrays(2e5) 117 ms checksum 288109			
+5	v8-jitless	kernels	print	BENCH strings(4e4) 18 ms checksum 579317			
+5	v8-jitless	kernels	print	BENCH json(2e4 x5) 65 ms checksum 100020			
+5	v8-jitless	kernels	print	BENCH total 440 ms			
+5	v8	kernels	process	ok		201	61
+5	v8	kernels	kernels.js	ok	148.495		
+5	v8	kernels	after	ok	0.051		
+5	v8	kernels	print	BENCH fib(27) 3 ms checksum 196418			
+5	v8	kernels	print	BENCH sieve(2e6) 16 ms checksum 148933			
+5	v8	kernels	print	BENCH objects(3e5) 8 ms checksum 750052			
+5	v8	kernels	print	BENCH arrays(2e5) 35 ms checksum 288109			
+5	v8	kernels	print	BENCH strings(4e4) 19 ms checksum 579317			
+5	v8	kernels	print	BENCH json(2e4 x5) 67 ms checksum 100020			
+5	v8	kernels	print	BENCH total 148 ms			
+5	boa	obfuscated	process	ok		1803	15
+5	boa	obfuscated	obfuscated.js	ok	1797.832	1797.737	
+5	boa	obfuscated	after	ok	0.173	0.175	
+5	boa	obfuscated	print	calls hidden 69 ms 2050177040			
+5	boa	obfuscated	print	calls plain 68 ms 2050177040			
+5	boa	obfuscated	print	steps hidden 64 ms 588576			
+5	boa	obfuscated	print	steps plain 65 ms 588576			
+5	boa	obfuscated	print	mixing hidden 25 ms 1485444540			
+5	boa	obfuscated	print	mixing plain 18 ms 1485444540			
+5	sm-nojit	obfuscated	process	ok		3653	15
+5	sm-nojit	obfuscated	obfuscated.js	ok	3698.442	3637.512	
+5	sm-nojit	obfuscated	after	ok	0.162	0.163	
+5	sm-nojit	obfuscated	print	calls hidden 121 ms 2050177040			
+5	sm-nojit	obfuscated	print	calls plain 77 ms 2050177040			
+5	sm-nojit	obfuscated	print	steps hidden 207 ms 588576			
+5	sm-nojit	obfuscated	print	steps plain 83 ms 588576			
+5	sm-nojit	obfuscated	print	mixing hidden 137 ms 1485444540			
+5	sm-nojit	obfuscated	print	mixing plain 64 ms 1485444540			
+5	sm	obfuscated	process	ok		55	21
+5	sm	obfuscated	obfuscated.js	ok	36.556	39.723	
+5	sm	obfuscated	after	ok	0.053	0.054	
+5	sm	obfuscated	print	calls hidden 1 ms 2050177040			
+5	sm	obfuscated	print	calls plain 0 ms 2050177040			
+5	sm	obfuscated	print	steps hidden 1 ms 588576			
+5	sm	obfuscated	print	steps plain 1 ms 588576			
+5	sm	obfuscated	print	mixing hidden 1 ms 1485444540			
+5	sm	obfuscated	print	mixing plain 0 ms 1485444540			
+5	blood-jitless	obfuscated	process	ok		1004	14
+5	blood-jitless	obfuscated	obfuscated.js	ok	998.688		
+5	blood-jitless	obfuscated	after	ok	0.056		
+5	blood-jitless	obfuscated	print	calls hidden 28 ms 2050177040			
+5	blood-jitless	obfuscated	print	calls plain 28 ms 2050177040			
+5	blood-jitless	obfuscated	print	steps hidden 55 ms 588576			
+5	blood-jitless	obfuscated	print	steps plain 55 ms 588576			
+5	blood-jitless	obfuscated	print	mixing hidden 16 ms 1485444540			
+5	blood-jitless	obfuscated	print	mixing plain 16 ms 1485444540			
+5	blood	obfuscated	process	ok		39	14
+5	blood	obfuscated	obfuscated.js	ok	32.753		
+5	blood	obfuscated	after	ok	0.053		
+5	blood	obfuscated	print	calls hidden 0 ms 2050177040			
+5	blood	obfuscated	print	calls plain 0 ms 2050177040			
+5	blood	obfuscated	print	steps hidden 2 ms 588576			
+5	blood	obfuscated	print	steps plain 1 ms 588576			
+5	blood	obfuscated	print	mixing hidden 0 ms 1485444540			
+5	blood	obfuscated	print	mixing plain 0 ms 1485444540			
+5	v8-jitless	obfuscated	process	ok		784	20
+5	v8-jitless	obfuscated	obfuscated.js	ok	773.548		
+5	v8-jitless	obfuscated	after	ok	0.052		
+5	v8-jitless	obfuscated	print	calls hidden 21 ms 2050177040			
+5	v8-jitless	obfuscated	print	calls plain 21 ms 2050177040			
+5	v8-jitless	obfuscated	print	steps hidden 34 ms 588576			
+5	v8-jitless	obfuscated	print	steps plain 34 ms 588576			
+5	v8-jitless	obfuscated	print	mixing hidden 21 ms 1485444540			
+5	v8-jitless	obfuscated	print	mixing plain 20 ms 1485444540			
+5	v8	obfuscated	process	ok		80	28
+5	v8	obfuscated	obfuscated.js	ok	46.237		
+5	v8	obfuscated	after	ok	0.064		
+5	v8	obfuscated	print	calls hidden 0 ms 2050177040			
+5	v8	obfuscated	print	calls plain 0 ms 2050177040			
+5	v8	obfuscated	print	steps hidden 1 ms 588576			
+5	v8	obfuscated	print	steps plain 1 ms 588576			
+5	v8	obfuscated	print	mixing hidden 1 ms 1485444540			
+5	v8	obfuscated	print	mixing plain 0 ms 1485444540			
+5	boa	pause	process	ok		9222	431
+5	boa	pause	pause.js	ok	9054.570	9048.728	
+5	boa	pause	after	ok	0.217	0.220	
+5	boa	pause	print	BENCH objects-alive 131072 longest 7 ms, over 16 ms 0 made 13111600			
+5	boa	pause	print	BENCH objects-alive 2097152 longest 141 ms, over 16 ms 3 made 9361600			
+5	sm-nojit	pause	process	ok		9193	223
+5	sm-nojit	pause	pause.js	ok	9103.643	9112.141	
+5	sm-nojit	pause	after	ok	0.183	0.184	
+5	sm-nojit	pause	print	BENCH objects-alive 131072 longest 4 ms, over 16 ms 0 made 18591200			
+5	sm-nojit	pause	print	BENCH objects-alive 2097152 longest 6 ms, over 16 ms 0 made 15097600			
+5	sm	pause	process	ok		8264	426
+5	sm	pause	pause.js	ok	8129.228	8173.110	
+5	sm	pause	after	ok	0.324	0.325	
+5	sm	pause	print	BENCH objects-alive 131072 longest 24 ms, over 16 ms 3 made 818812200			
+5	sm	pause	print	BENCH objects-alive 2097152 longest 136 ms, over 16 ms 8 made 450144400			
+5	blood-jitless	pause	process	ok		8184	205
+5	blood-jitless	pause	pause.js	ok	8175.055		
+5	blood-jitless	pause	after	ok	0.063		
+5	blood-jitless	pause	print	BENCH objects-alive 131072 longest 10 ms, over 16 ms 0 made 39714000			
+5	blood-jitless	pause	print	BENCH objects-alive 2097152 longest 93 ms, over 16 ms 2 made 41276600			
+5	blood	pause	process	ok		8089	212
+5	blood	pause	pause.js	ok	8078.044		
+5	blood	pause	after	ok	0.058		
+5	blood	pause	print	BENCH objects-alive 131072 longest 7 ms, over 16 ms 0 made 1612026800			
+5	blood	pause	print	BENCH objects-alive 2097152 longest 94 ms, over 16 ms 3 made 815439000			
+5	v8-jitless	pause	process	ok		8491	133
+5	v8-jitless	pause	pause.js	ok	8200.520		
+5	v8-jitless	pause	after	ok	0.066		
+5	v8-jitless	pause	print	BENCH objects-alive 131072 longest 1 ms, over 16 ms 0 made 45109200			
+5	v8-jitless	pause	print	BENCH objects-alive 2097152 longest 5 ms, over 16 ms 0 made 52930000			
+5	v8	pause	process	ok		8414	144
+5	v8	pause	pause.js	ok	8111.876		
+5	v8	pause	after	ok	0.045		
+5	v8	pause	print	BENCH objects-alive 131072 longest 1 ms, over 16 ms 0 made 3757121200			
+5	v8	pause	print	BENCH objects-alive 2097152 longest 4 ms, over 16 ms 0 made 2256401200			
+5	boa	pixels	process	ok		881	23
+5	boa	pixels	pixels.js	ok	874.543	874.501	
+5	boa	pixels	after	ok	0.199	0.202	
+5	boa	pixels	print	BENCH check(512) 315 ms checksum 262144			
+5	boa	pixels	print	BENCH grey(512) 201 ms checksum 1378808			
+5	boa	pixels	print	BENCH blur(512) 76 ms checksum 335105			
+5	boa	pixels	print	BENCH histogram(512) 282 ms checksum 923157			
+5	boa	pixels	print	BENCH total 874 ms			
+5	sm-nojit	pixels	process	ok		1143	23
+5	sm-nojit	pixels	pixels.js	ok	1125.558	1126.447	
+5	sm-nojit	pixels	after	ok	0.143	0.144	
+5	sm-nojit	pixels	print	BENCH check(512) 259 ms checksum 262144			
+5	sm-nojit	pixels	print	BENCH grey(512) 279 ms checksum 1378808			
+5	sm-nojit	pixels	print	BENCH blur(512) 125 ms checksum 335105			
+5	sm-nojit	pixels	print	BENCH histogram(512) 460 ms checksum 923157			
+5	sm-nojit	pixels	print	BENCH total 1123 ms			
+5	sm	pixels	process	ok		35	27
+5	sm	pixels	pixels.js	ok	16.657	18.960	
+5	sm	pixels	after	ok	0.062	0.062	
+5	sm	pixels	print	BENCH check(512) 5 ms checksum 262144			
+5	sm	pixels	print	BENCH grey(512) 4 ms checksum 1378808			
+5	sm	pixels	print	BENCH blur(512) 4 ms checksum 335105			
+5	sm	pixels	print	BENCH histogram(512) 4 ms checksum 923157			
+5	sm	pixels	print	BENCH total 17 ms			
+5	blood-jitless	pixels	process	ok		416	34
+5	blood-jitless	pixels	pixels.js	ok	409.596		
+5	blood-jitless	pixels	after	ok	0.092		
+5	blood-jitless	pixels	print	BENCH check(512) 70 ms checksum 262144			
+5	blood-jitless	pixels	print	BENCH grey(512) 109 ms checksum 1378808			
+5	blood-jitless	pixels	print	BENCH blur(512) 49 ms checksum 335105			
+5	blood-jitless	pixels	print	BENCH histogram(512) 180 ms checksum 923157			
+5	blood-jitless	pixels	print	BENCH total 408 ms			
+5	blood	pixels	process	ok		62	19
+5	blood	pixels	pixels.js	ok	55.319		
+5	blood	pixels	after	ok	0.072		
+5	blood	pixels	print	BENCH check(512) 9 ms checksum 262144			
+5	blood	pixels	print	BENCH grey(512) 5 ms checksum 1378808			
+5	blood	pixels	print	BENCH blur(512) 5 ms checksum 335105			
+5	blood	pixels	print	BENCH histogram(512) 36 ms checksum 923157			
+5	blood	pixels	print	BENCH total 55 ms			
+5	v8-jitless	pixels	process	ok		296	24
+5	v8-jitless	pixels	pixels.js	ok	285.667		
+5	v8-jitless	pixels	after	ok	0.054		
+5	v8-jitless	pixels	print	BENCH check(512) 72 ms checksum 262144			
+5	v8-jitless	pixels	print	BENCH grey(512) 75 ms checksum 1378808			
+5	v8-jitless	pixels	print	BENCH blur(512) 35 ms checksum 335105			
+5	v8-jitless	pixels	print	BENCH histogram(512) 104 ms checksum 923157			
+5	v8-jitless	pixels	print	BENCH total 286 ms			
+5	v8	pixels	process	ok		46	31
+5	v8	pixels	pixels.js	ok	24.772		
+5	v8	pixels	after	ok	0.039		
+5	v8	pixels	print	BENCH check(512) 5 ms checksum 262144			
+5	v8	pixels	print	BENCH grey(512) 7 ms checksum 1378808			
+5	v8	pixels	print	BENCH blur(512) 6 ms checksum 335105			
+5	v8	pixels	print	BENCH histogram(512) 6 ms checksum 923157			
+5	v8	pixels	print	BENCH total 24 ms			
+5	boa	sites-1991	process	ok		6204	142
+5	boa	sites-1991	sites-1991.js	ok	6171.965	6167.534	
+5	boa	sites-1991	after	ok	0.147	0.150	
+5	boa	sites-1991	print	css 76 ms 3914840325			
+5	boa	sites-1991	print	machine 28 ms 5899960			
+5	boa	sites-1991	print	tags 111 ms 1799997			
+5	boa	sites-1991	print	churn 229 ms -388126432			
+5	boa	sites-1991	print	consent 573 ms 800			
+5	sm-nojit	sites-1991	process	ok		3920	67
+5	sm-nojit	sites-1991	sites-1991.js	ok	3895.275	3901.921	
+5	sm-nojit	sites-1991	after	ok	0.169	0.170	
+5	sm-nojit	sites-1991	print	css 71 ms 3914840325			
+5	sm-nojit	sites-1991	print	machine 47 ms 5899960			
+5	sm-nojit	sites-1991	print	tags 91 ms 1799997			
+5	sm-nojit	sites-1991	print	churn 236 ms -388126432			
+5	sm-nojit	sites-1991	print	consent 229 ms 800			
+5	sm	sites-1991	process	ok		281	91
+5	sm	sites-1991	sites-1991.js	ok	236.501	246.068	
+5	sm	sites-1991	after	ok	0.163	0.164	
+5	sm	sites-1991	print	css 1 ms 3914840325			
+5	sm	sites-1991	print	machine 1 ms 5899960			
+5	sm	sites-1991	print	tags 1 ms 1799997			
+5	sm	sites-1991	print	churn 6 ms -388126432			
+5	sm	sites-1991	print	consent 20 ms 800			
+5	blood-jitless	sites-1991	process	ok		2196	118
+5	blood-jitless	sites-1991	sites-1991.js	ok	2188.077		
+5	blood-jitless	sites-1991	after	ok	0.054		
+5	blood-jitless	sites-1991	print	css 23 ms 3914840325			
+5	blood-jitless	sites-1991	print	machine 32 ms 5899960			
+5	blood-jitless	sites-1991	print	tags 62 ms 1799997			
+5	blood-jitless	sites-1991	print	churn 102 ms -388126432			
+5	blood-jitless	sites-1991	print	consent 144 ms 800			
+5	blood	sites-1991	process	ok		506	118
+5	blood	sites-1991	sites-1991.js	ok	552.057		
+5	blood	sites-1991	after	ok	0.060		
+5	blood	sites-1991	print	css 3 ms 3914840325			
+5	blood	sites-1991	print	machine 4 ms 5899960			
+5	blood	sites-1991	print	tags 1 ms 1799997			
+5	blood	sites-1991	print	churn 0 ms -388126432			
+5	blood	sites-1991	print	consent 51 ms 800			
+5	v8-jitless	sites-1991	process	ok		1409	73
+5	v8-jitless	sites-1991	sites-1991.js	ok	1387.841		
+5	v8-jitless	sites-1991	after	ok	1.016		
+5	v8-jitless	sites-1991	print	css 18 ms 3914840325			
+5	v8-jitless	sites-1991	print	machine 24 ms 5899960			
+5	v8-jitless	sites-1991	print	tags 36 ms 1799997			
+5	v8-jitless	sites-1991	print	churn 89 ms -388126432			
+5	v8-jitless	sites-1991	print	consent 71 ms 800			
+5	v8	sites-1991	process	ok		283	84
+5	v8	sites-1991	sites-1991.js	ok	200.535		
+5	v8	sites-1991	after	ok	0.952		
+5	v8	sites-1991	print	css 1 ms 3914840325			
+5	v8	sites-1991	print	machine 1 ms 5899960			
+5	v8	sites-1991	print	tags 1 ms 1799997			
+5	v8	sites-1991	print	churn 0 ms -388126432			
+5	v8	sites-1991	print	consent 25 ms 800			
+5	boa	small-arrays	process	ok		13618	38
+5	boa	small-arrays	small-arrays.js	ok	13612.528	13609.984	
+5	boa	small-arrays	after	ok	0.192	0.196	
+5	boa	small-arrays	print	pair 8 ms 2050477040			
+5	boa	small-arrays	print	four 9 ms 2051077040			
+5	boa	small-arrays	print	mixed 14 ms 2050177040			
+5	boa	small-arrays	print	box 26 ms 300000			
+5	boa	small-arrays	print	empty 27 ms 0			
+5	boa	small-arrays	print	entries 1380 ms 30000000			
+5	boa	small-arrays	print	generator 106 ms 2050177040			
+5	boa	small-arrays	print	argumentsStrict 78 ms 2050777040			
+5	boa	small-arrays	print	argumentsSloppy 167 ms 2050777040			
+5	boa	small-arrays	print	closure 184 ms 2050177040			
+5	boa	small-arrays	print	point 56 ms 2050477040			
+5	boa	small-arrays	print	five 48 ms 2051377040			
+5	boa	small-arrays	print	fields 136 ms 2051077040			
+5	boa	small-arrays	print	reads 17 ms 3000000			
+5	boa	small-arrays	print	writes 27 ms 599998			
+5	boa	small-arrays	print	method 53 ms 300000			
+5	sm-nojit	small-arrays	process	ok		15177	19
+5	sm-nojit	small-arrays	small-arrays.js	ok	15149.350	15161.369	
+5	sm-nojit	small-arrays	after	ok	0.122	0.123	
+5	sm-nojit	small-arrays	print	pair 48 ms 2050477040			
+5	sm-nojit	small-arrays	print	four 54 ms 2051077040			
+5	sm-nojit	small-arrays	print	mixed 51 ms 2050177040			
+5	sm-nojit	small-arrays	print	box 68 ms 300000			
+5	sm-nojit	small-arrays	print	empty 30 ms 0			
+5	sm-nojit	small-arrays	print	entries 1298 ms 30000000			
+5	sm-nojit	small-arrays	print	generator 171 ms 2050177040			
+5	sm-nojit	small-arrays	print	argumentsStrict 95 ms 2050777040			
+5	sm-nojit	small-arrays	print	argumentsSloppy 147 ms 2050777040			
+5	sm-nojit	small-arrays	print	closure 92 ms 2050177040			
+5	sm-nojit	small-arrays	print	point 88 ms 2050477040			
+5	sm-nojit	small-arrays	print	five 111 ms 2051377040			
+5	sm-nojit	small-arrays	print	fields 175 ms 2051077040			
+5	sm-nojit	small-arrays	print	reads 56 ms 3000000			
+5	sm-nojit	small-arrays	print	writes 55 ms 599998			
+5	sm-nojit	small-arrays	print	method 56 ms 300000			
+5	sm	small-arrays	process	ok		342	31
+5	sm	small-arrays	small-arrays.js	ok	315.593	325.885	
+5	sm	small-arrays	after	ok	0.084	0.085	
+5	sm	small-arrays	print	pair 0 ms 2050477040			
+5	sm	small-arrays	print	four 0 ms 2051077040			
+5	sm	small-arrays	print	mixed 0 ms 2050177040			
+5	sm	small-arrays	print	box 0 ms 300000			
+5	sm	small-arrays	print	empty 0 ms 0			
+5	sm	small-arrays	print	entries 35 ms 30000000			
+5	sm	small-arrays	print	generator 12 ms 2050177040			
+5	sm	small-arrays	print	argumentsStrict 0 ms 2050777040			
+5	sm	small-arrays	print	argumentsSloppy 1 ms 2050777040			
+5	sm	small-arrays	print	closure 1 ms 2050177040			
+5	sm	small-arrays	print	point 0 ms 2050477040			
+5	sm	small-arrays	print	five 0 ms 2051377040			
+5	sm	small-arrays	print	fields 2 ms 2051077040			
+5	sm	small-arrays	print	reads 0 ms 3000000			
+5	sm	small-arrays	print	writes 1 ms 599998			
+5	sm	small-arrays	print	method 1 ms 300000			
+5	blood-jitless	small-arrays	process	ok		2871	32
+5	blood-jitless	small-arrays	small-arrays.js	ok	2864.849		
+5	blood-jitless	small-arrays	after	ok	0.058		
+5	blood-jitless	small-arrays	print	pair 15 ms 2050477040			
+5	blood-jitless	small-arrays	print	four 15 ms 2051077040			
+5	blood-jitless	small-arrays	print	mixed 20 ms 2050177040			
+5	blood-jitless	small-arrays	print	box 24 ms 300000			
+5	blood-jitless	small-arrays	print	empty 10 ms 0			
+5	blood-jitless	small-arrays	print	entries 222 ms 30000000			
+5	blood-jitless	small-arrays	print	generator 34 ms 2050177040			
+5	blood-jitless	small-arrays	print	argumentsStrict 16 ms 2050777040			
+5	blood-jitless	small-arrays	print	argumentsSloppy 30 ms 2050777040			
+5	blood-jitless	small-arrays	print	closure 23 ms 2050177040			
+5	blood-jitless	small-arrays	print	point 11 ms 2050477040			
+5	blood-jitless	small-arrays	print	five 18 ms 2051377040			
+5	blood-jitless	small-arrays	print	fields 33 ms 2051077040			
+5	blood-jitless	small-arrays	print	reads 8 ms 3000000			
+5	blood-jitless	small-arrays	print	writes 6 ms 599998			
+5	blood-jitless	small-arrays	print	method 10 ms 300000			
+5	blood	small-arrays	process	ok		275	33
+5	blood	small-arrays	small-arrays.js	ok	269.034		
+5	blood	small-arrays	after	ok	0.055		
+5	blood	small-arrays	print	pair 0 ms 2050477040			
+5	blood	small-arrays	print	four 0 ms 2051077040			
+5	blood	small-arrays	print	mixed 1 ms 2050177040			
+5	blood	small-arrays	print	box 0 ms 300000			
+5	blood	small-arrays	print	empty 0 ms 0			
+5	blood	small-arrays	print	entries 8 ms 30000000			
+5	blood	small-arrays	print	generator 4 ms 2050177040			
+5	blood	small-arrays	print	argumentsStrict 0 ms 2050777040			
+5	blood	small-arrays	print	argumentsSloppy 17 ms 2050777040			
+5	blood	small-arrays	print	closure 1 ms 2050177040			
+5	blood	small-arrays	print	point 0 ms 2050477040			
+5	blood	small-arrays	print	five 0 ms 2051377040			
+5	blood	small-arrays	print	fields 1 ms 2051077040			
+5	blood	small-arrays	print	reads 0 ms 3000000			
+5	blood	small-arrays	print	writes 0 ms 599998			
+5	blood	small-arrays	print	method 1 ms 300000			
+5	v8-jitless	small-arrays	process	ok		2656	19
+5	v8-jitless	small-arrays	small-arrays.js	ok	2626.935		
+5	v8-jitless	small-arrays	after	ok	0.043		
+5	v8-jitless	small-arrays	print	pair 18 ms 2050477040			
+5	v8-jitless	small-arrays	print	four 19 ms 2051077040			
+5	v8-jitless	small-arrays	print	mixed 24 ms 2050177040			
+5	v8-jitless	small-arrays	print	box 23 ms 300000			
+5	v8-jitless	small-arrays	print	empty 6 ms 0			
+5	v8-jitless	small-arrays	print	entries 195 ms 30000000			
+5	v8-jitless	small-arrays	print	generator 25 ms 2050177040			
+5	v8-jitless	small-arrays	print	argumentsStrict 24 ms 2050777040			
+5	v8-jitless	small-arrays	print	argumentsSloppy 19 ms 2050777040			
+5	v8-jitless	small-arrays	print	closure 26 ms 2050177040			
+5	v8-jitless	small-arrays	print	point 11 ms 2050477040			
+5	v8-jitless	small-arrays	print	five 12 ms 2051377040			
+5	v8-jitless	small-arrays	print	fields 22 ms 2051077040			
+5	v8-jitless	small-arrays	print	reads 10 ms 3000000			
+5	v8-jitless	small-arrays	print	writes 10 ms 599998			
+5	v8-jitless	small-arrays	print	method 11 ms 300000			
+5	v8	small-arrays	process	ok		293	32
+5	v8	small-arrays	small-arrays.js	ok	208.033		
+5	v8	small-arrays	after	ok	0.049		
+5	v8	small-arrays	print	pair 0 ms 2050477040			
+5	v8	small-arrays	print	four 0 ms 2051077040			
+5	v8	small-arrays	print	mixed 1 ms 2050177040			
+5	v8	small-arrays	print	box 1 ms 300000			
+5	v8	small-arrays	print	empty 0 ms 0			
+5	v8	small-arrays	print	entries 12 ms 30000000			
+5	v8	small-arrays	print	generator 3 ms 2050177040			
+5	v8	small-arrays	print	argumentsStrict 1 ms 2050777040			
+5	v8	small-arrays	print	argumentsSloppy 3 ms 2050777040			
+5	v8	small-arrays	print	closure 1 ms 2050177040			
+5	v8	small-arrays	print	point 0 ms 2050477040			
+5	v8	small-arrays	print	five 0 ms 2051377040			
+5	v8	small-arrays	print	fields 3 ms 2051077040			
+5	v8	small-arrays	print	reads 0 ms 3000000			
+5	v8	small-arrays	print	writes 0 ms 599998			
+5	v8	small-arrays	print	method 1 ms 300000			

@@ -416,6 +416,21 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
                 push,
             );
         }
+        // <foreignObject>: https://svgwg.org/svg2-draft/embedded.html#ForeignObjectElement
+        if &**element.local_name() == "foreignObject" {
+            self.parse_svg_attribute(
+                &parser_context,
+                "width",
+                longhands::width::parse_declared,
+                push,
+            );
+            self.parse_svg_attribute(
+                &parser_context,
+                "height",
+                longhands::height::parse_declared,
+                push,
+            );
+        }
         // <path>: https://svgwg.org/svg2-draft/paths.html#PathElement
         if element.downcast::<SVGPathElement>().is_some() {
             // The d CSS property only accepts `none` or `path(<string>)`,

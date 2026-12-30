@@ -1,0 +1,14 @@
+ms            first d8    node          warm d8    node
+typescript      3309.6  1125.5  2.94x   1138.76  538.20  2.12x
+acorn            384.2   257.4  1.49x    163.93  174.12  0.94x
+esprima          398.3   258.9  1.54x    183.30  154.57  1.19x
+prettier         419.5   221.0  1.90x     98.56   53.03  1.86x
+lodash           101.8   101.4  1.00x     48.10   36.53  1.32x
+marked           182.6   177.6  1.03x     40.33   25.55  1.58x
+immutable        114.2    55.4  2.06x     36.10   20.28  1.78x
+ramda             22.0    14.6  1.50x      3.67    1.48  2.48x
+handlebars        41.8    21.6  1.93x      4.51    1.32  3.41x
+yaml             105.4    39.4  2.68x     27.60    9.18  3.01x
+underscore        13.1     9.8  1.33x      1.58    0.81  1.94x
+bignumber         12.7    10.6  1.20x      1.13    1.06  1.07x
+geometric mean of d8 / node: first 1.62x, warm 1.76x
