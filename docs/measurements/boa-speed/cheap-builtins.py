@@ -38,6 +38,8 @@ LOOPS = {
     # The flags of a regular expression.
     "flags": ("const re = /ab/gi;", "x = re.flags;"),
     "flags-none": ("const re = /ab/;", "x = re.flags;"),
+    # An own property: the flags are read one by one, as before.
+    "flags-own": ("const re = /ab/gi; re.x = 1;", "x = re.flags;"),
     # Array.from.
     "from-array": ("const a = [1, 2, 3, 4, 5, 6, 7, 8];", "x = Array.from(a);"),
     "from-array-map": ("const a = [1, 2, 3, 4, 5, 6, 7, 8]; const f = v => v;", "x = Array.from(a, f);"),

@@ -85,7 +85,7 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `opcodes-2297.md` | The opcodes at positions 14, 100, 26, 36 and 89 (issue 2297): how often each runs, its instructions, the pairs that follow each other, and replays before and after [operators that hold a written whole number](opcodes-2297.md#what-the-built-change-does) |
 | `shorter-step.md` | The way from one opcode to the next (issue 2330): what a step does instruction by instruction, the designs tried, and replays at positions 14, 26, 57, 89 and 100 before and after |
 | `cheap-builtins.py` | The instructions of one turn of small loops around built-ins and `instanceof` (issue 2382), for two or more builds of the engine |
-| `cheap-builtins.md`, `cheap-builtins-turns.tsv`, `cheap-builtins-replays.tsv` | What it gave before and after the change of that issue on 30 December 2026, and the replays at positions 14, 26, 28, 89 and 100 ([cheap-builtins.md](cheap-builtins.md)) |
+| `cheap-builtins.md`, `cheap-builtins-turns.tsv`, `cheap-builtins-replays.tsv` | What it gave before and after a change for that issue that is not in the browser (30 December 2026), and the replays at positions 14, 26, 28, 89 and 100 ([cheap-builtins.md](cheap-builtins.md)) |
 
 A site is named by its position in [`compatibility-target-sites.csv`](../compatibility-target-sites.csv).
 

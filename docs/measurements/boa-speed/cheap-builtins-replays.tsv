@@ -2,6 +2,7 @@ position	build	run	seconds	billion_instructions	billion_cycles	peak
 100	before	1	16.02	89.77	71.93	1308
 100	before	2	16.04	89.69	72.08	1327
 100	before	3	18.38	89.08	81.81	1314
+100	before	4	17.22	88.98	77.14	1338
 100	after	1	15.16	87.76	68.36	1080
 100	after	2	15.56	87.24	69.83	1322
 100	after	3	16.24	88.63	72.94	1310
