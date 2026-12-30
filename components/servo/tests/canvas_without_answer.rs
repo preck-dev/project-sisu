@@ -117,3 +117,21 @@ fn a_webgl_object_command_that_cannot_be_sent_loses_the_context() {
 "#);
     assert_eq!(said, "true;the page goes on");
 }
+
+#[test]
+fn a_refused_delete_is_left_to_the_next_command_of_the_context() {
+    // A framebuffer is deleted through what the context's objects share, which cannot lose the
+    // context: the context's own next command does.
+    let said = run(r#"
+(() => {
+  const gl = c.getContext('webgl');
+  const framebuffer = gl.createFramebuffer();
+  ServoTestUtils.cutOffDrawingThreads();
+  gl.deleteFramebuffer(framebuffer);
+  const before = gl.isContextLost();
+  gl.clearColor(0, 0, 0, 0);
+  return [before, gl.isContextLost(), 'the page goes on'].join(';');
+})()
+"#);
+    assert_eq!(said, "false;true;the page goes on");
+}
