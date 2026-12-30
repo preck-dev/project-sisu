@@ -8,6 +8,7 @@
 
 - **Status:** measured; nothing in the browser changes.
 - **Date:** 28 December 2026
+- **Measured again on 30 December,** with a newer Boa, and with a fault of these figures at 78 and 26: [late-sites-again.md](late-sites-again.md).
 - **Issue:** [#2237](https://github.com/preck-dev/project-sisu/issues/2237). The 17 target sites that were over 3 seconds later on Boa than on SpiderMonkey on a quiet machine ([gate.md, section 2.1](gate.md#21-line-3-the-differences-on-the-target-sites)).
 
 **In short.**
@@ -103,7 +104,7 @@ A build of the same fork in which the three limits that start a full collection 
 
 ## 4. How it was measured
 
-- **Builds:** servoshell, release, Linux x86-64. Boa: `dev` at `0190f6b0e7` with the fork at `2e919639`, which was the pin of `dev` at that commit (`263aa912` followed on the same day). SpiderMonkey: `dev` at `498513202f`. SpiderMonkey without its compilers is the same program with `js_disable_jit`, two visits for each site. Long collections in slices ([#2013](https://github.com/preck-dev/project-sisu/issues/2013)) are not in the pin.
+- **Builds:** servoshell, release, Linux x86-64. Boa: `dev` at `0190f6b0e7` with the fork at `2e919639`, which `dev` pinned about five hours later (`07a0773e46`; the commit itself pinned `554f5a71`). SpiderMonkey: `dev` at `498513202f`. SpiderMonkey without its compilers is the same program with `js_disable_jit`, two visits for each site. Long collections in slices ([#2013](https://github.com/preck-dev/project-sisu/issues/2013)) are not in the pin.
 - **Visits:** live, one at a time, the engines in turns. "Usable" is that of [`visit.py`](../../measurements/boa-sites/visit.py). The machine was shared (load 3 to 8), so the times are not those of the quiet run.
 - **Causes:** every script thread was sampled ([`until_usable.py`](../../measurements/boa-speed/pages/until_usable.py)). [`causes.py`](../../measurements/boa-speed/pages/causes.py) gives each sample to the innermost frame that says whose work it is. The page's thread is the script thread that ran the most.
 - **Limits of the method:** machine code cannot be unwound, so on SpiderMonkey what lies below it may be counted as running. Of Boa's 17.8 s of reading, 3.2 have a stack that is cut off, so it is open whether they belong to a module or a script.
