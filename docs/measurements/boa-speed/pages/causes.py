@@ -8,8 +8,8 @@
 
 """Why a page can be used later: the seconds of the page's script thread by cause, from what until_usable.py wrote.
 
-Usage: causes.py SYMBOLS_SM SYMBOLS_BOA VISITS_DIR [--tsv FILE] [--steps yes] [--positions LIST]
-       causes.py SYMBOLS_SM SYMBOLS_BOA VISITS_DIR --under CAUSE [--engine ENGINE] [--positions LIST]
+Usage: causes.py SYMBOLS_SM SYMBOLS_BOA VISITS_DIR [--tsv FILE] [--steps yes] [--positions LIST] [--old FILE]
+       causes.py SYMBOLS_SM SYMBOLS_BOA VISITS_DIR --under CAUSE [--engine ENGINE] [--positions LIST] [--old FILE]
 
 A SYMBOLS file is `nm -n --defined-only PROGRAM | c++filt`. The page's thread is the script thread that ran the
 most until the page could be used. Its time from the start to that moment is split up: each sample goes to one
@@ -20,7 +20,8 @@ Prints, for each site, the mean of its visits for each cause and engine; then th
 Boa takes more, over all sites. --steps divides some causes further, on Boa. --under prints the functions that a
 cause consists of, by the engine's entry (the opcode or the built-in) and by own time. SpiderMonkey's built-ins are
 mostly scripts or machine code themselves, so all but the named ones are in "running scripts" there. An engine that
-is not `boa` is read as SpiderMonkey. The figures name no site but by its position; what --under prints may.
+is not `boa` is read as SpiderMonkey; with --old, the symbols of an earlier Boa, `old` is read as Boa too. The
+figures name no site but by its position; what --under prints may.
 """
 
 import bisect
@@ -197,7 +198,7 @@ def of_sm(names: list[str]) -> tuple[str, str]:
 
 
 class Visit:
-    def __init__(self, path: Path, symbols: Symbols) -> None:
+    def __init__(self, path: Path, symbols: Symbols, boa: bool) -> None:
         with gzip.open(path, "rt") as handle:
             data = json.load(handle)
         self.position, self.engine, self.usable = data["position"], data["engine"], data["times"]["usable"]
@@ -211,7 +212,7 @@ class Visit:
         self.causes, self.steps = collections.Counter(), collections.Counter()
         self.names = collections.defaultdict(collections.Counter)
         stamps = []
-        cause_of = of_boa if self.engine == "boa" else of_sm
+        cause_of = of_boa if boa else of_sm
         for stamp, tid, _kernel, frames in before:
             if tid != self.thread:
                 continue
@@ -225,7 +226,7 @@ class Visit:
             else:
                 cause, entry = cause_of(names)
             self.causes[cause] += 1 / data["hz"]
-            if self.engine == "boa":
+            if boa:
                 self.steps[step_of_boa(cause, names)] += 1 / data["hz"]
             self.names[cause][entry, names[0] if names else "?"] += 1 / data["hz"]
         self.waiting(data, stamps)
@@ -258,20 +259,23 @@ class Visit:
 
 def main() -> None:
     args = sys.argv[1:]
-    options = {"--tsv": "", "--steps": "", "--under": "", "--positions": "", "--engine": "boa"}
+    options = {"--tsv": "", "--steps": "", "--under": "", "--positions": "", "--engine": "boa", "--old": ""}
     for flag in options:
         if flag in args:
             index = args.index(flag)
             options[flag] = args[index + 1]
             del args[index : index + 2]
     symbols = {"sm": Symbols(args[0]), "boa": Symbols(args[1])}
+    if options["--old"]:
+        symbols["old"] = Symbols(options["--old"])
     wanted = {int(p) for p in options["--positions"].split(",") if p}
     visits: dict = collections.defaultdict(list)
     for path in sorted(Path(args[2]).glob("*.json.gz")):
         position, engine = path.name.split("-")[:2]
         if wanted and int(position) not in wanted:
             continue
-        visits[int(position), engine].append(Visit(path, symbols["boa" if engine == "boa" else "sm"]))
+        boa = engine != "sm" and engine in symbols
+        visits[int(position), engine].append(Visit(path, symbols[engine if boa else "sm"], boa))
     if options["--under"]:
         entries, own = collections.Counter(), collections.Counter()
         for (_, engine), found in visits.items():
@@ -312,16 +316,19 @@ def main() -> None:
         both = [p for p in positions if (p, engine) in by and (p, "boa") in by]
         whole = sum(by[p, "boa"]["usable"] - by[p, engine]["usable"] for p in both)
         more = {c: [by[p, "boa"][c] - by[p, engine][c] for p in both] for c in CAUSES}
+        whole = whole or float("nan")  # visits of one length (window.py) have no difference to share out
         for cause, values in sorted(more.items(), key=lambda item: -sum(item[1])):
             print(f"{cause:30} {sum(values):7.1f} {100 * sum(values) / whole:6.1f} %  {sum(v > 0.5 for v in values)}")
         print(f"{'all':30} {whole:7.1f}")
-    if options["--steps"]:
+    for boa in ("boa", "old") if options["--steps"] else ():
         steps = collections.defaultdict(dict)
         for (position, engine), found in visits.items():
             good = [v for v in found if v.usable is not None]
-            for step in {step for v in good if engine == "boa" for step in v.steps}:
+            for step in {step for v in good if engine == boa for step in v.steps}:
                 steps[step][position] = statistics.mean(v.steps[step] for v in good)
-        print("\nThe steps on Boa: seconds over all sites, and the sites with the most")
+        if not steps:
+            continue
+        print(f"\nThe steps on Boa ({boa}): seconds over all sites, and the sites with the most")
         for step, sites in sorted(steps.items(), key=lambda item: -sum(item[1].values())):
             most = sorted(sites.items(), key=lambda item: -item[1])[:5]
             print(f"{step:52} {sum(sites.values()):6.1f}  " + ", ".join(f"{p}: {v:.1f}" for p, v in most))
