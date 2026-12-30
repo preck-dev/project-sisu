@@ -23,7 +23,8 @@ tests![test_resize_observers_hear_of_a_new_size_of_a_foreign_object];
 
 /// One SVG after the other: each change is made in a frame after the first notifications, and
 /// nothing but the observers asks for a size, so no query lays the page out for them. The sizes
-/// that both observers heard of last are kept, and those that are still missing after a while.
+/// that both observers heard of last are told for the first change that is still missing after a
+/// while.
 const PAGE: &str = "<style>.wide { width: 200px }</style><body><script>\
   const changes = [\
     ['width attribute', f => f.setAttribute('width', '200'), '200x20'],\
@@ -60,15 +61,16 @@ const PAGE: &str = "<style>.wide { width: 200px }</style><body><script>\
   }\
   (async () => {\
     let missed = '';\
-    for (const change of changes) missed += await run(change);\
+    for (const change of changes) if ((missed = await run(change))) break;\
     window.missed = missed;\
   })();\
 </script>";
 
 fn test_resize_observers_hear_of_a_new_size_of_a_foreign_object() {
     let servo_test = ServoTest::new();
-    // Longer than the page waits for all of its changes, so that a failure says which it missed.
-    servo_test.set_deadline(Duration::from_secs(45));
+    // The page stops at the first change that it misses, after 5 seconds, so that a failure says
+    // which one before the test runner ends the test.
+    servo_test.set_deadline(Duration::from_secs(15));
     let delegate = Rc::new(WebViewDelegateImpl::default());
     let url = Url::parse(&format!("data:text/html,<!DOCTYPE html>{PAGE}")).unwrap();
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
