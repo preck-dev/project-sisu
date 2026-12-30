@@ -153,7 +153,34 @@ fn the_scrolled_downloads_panel_reports_what_is_on_the_screen() {
             events::input_seen(wheel, event::Status::Captured, id),
             Some(Message::Input)
         ));
+        // So is the lift of a finger.
+        let lift = Event::Touch(iced::touch::Event::FingerLifted {
+            id: iced::touch::Finger(1),
+            position: at,
+        });
+        assert!(matches!(
+            events::input_seen(lift, event::Status::Captured, id),
+            Some(Message::Input)
+        ));
         let places = look_at(&app, id, &mut window, &renderer);
+        // The rows of the tree are where their widgets are.
+        let tree = access::build(
+            &app.access_state(),
+            &Layout {
+                scale: 1.0,
+                parts: places.clone(),
+            },
+        );
+        let listed: Vec<Option<Rect>> = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == accesskit::Role::ListItem)
+            .map(|(_, node)| node.bounds())
+            .collect();
+        let drawn: Vec<Option<Rect>> = (0..rows)
+            .map(|row| places.get(&Part::DownloadsPanelRow(row)).copied())
+            .collect();
+        assert_eq!(listed, drawn);
         assert_eq!(places[&Part::DownloadsPanel], panel, "the panel stays");
         let first = Part::DownloadsPanelRow(0);
         assert!(places[&first].y0 < before[&first].y0, "it has scrolled");
