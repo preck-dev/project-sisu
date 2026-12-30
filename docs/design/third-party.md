@@ -56,4 +56,4 @@ A private session always refuses, whatever the two preferences say (`net_traits:
 
 ## Not kept apart
 
-The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections.
+The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections. `blob:` addresses are compared by their origin alone. With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.
