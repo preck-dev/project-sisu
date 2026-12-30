@@ -563,7 +563,12 @@ fn frame_server() -> (Server, Url) {
 #[test]
 fn test_frames() {
     // One step of history is kept, so that going back makes the frame's page anew.
-    let servo_test = servo_test_with(|preferences| preferences.session_history_max_length = 1);
+    // The frame is of another host, and reads here what its own site stores: so third parties
+    // keep their storage in this test.
+    let servo_test = servo_test_with(|preferences| {
+        preferences.session_history_max_length = 1;
+        preferences.network_cookies_third_party_blocked = false;
+    });
     let (_server, url) = server();
     for (from, to) in BOTH_WAYS {
         // Another frame origin for each round: another server.

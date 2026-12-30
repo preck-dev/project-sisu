@@ -311,7 +311,8 @@ pub fn cookies_allowed(
 /// Whether the document or worker of `origin` in `page` is embedded in another site: then it has
 /// no storage and no channel that it shares with its own site (`docs/design/third-party.md`).
 pub fn is_embedded(page: PipelineId, origin: &ImmutableOrigin) -> bool {
-    !shares_with(page, Some(origin), origin)
+    // A tab's own page is inside no other, also with an opaque origin (a `data:` address).
+    above(page) != Some(Above::Nothing) && !shares_with(page, Some(origin), origin)
 }
 
 /// Whether what `document` in `page` asks of `address` is that of a site of its own.
@@ -392,6 +393,12 @@ mod tests {
         assert!(!is_embedded(page, &own));
         note_page(page, chain(&["https://b.com/"]));
         assert!(is_embedded(page, &own));
+        // A tab's own page at a `data:` address is inside no other; a frame at one is.
+        let opaque = url("data:text/html,x").origin();
+        note_page(page, Above::Nothing);
+        assert!(!is_embedded(page, &opaque));
+        note_page(page, chain(&["https://a.com/"]));
+        assert!(is_embedded(page, &opaque));
     }
 
     #[test]

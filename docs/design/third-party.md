@@ -20,7 +20,7 @@ Such a request carries no HTTP authentication either: none from the address or t
 
 ## Storage and channels
 
-A document or worker that is embedded by the same rule does not reach what its site has as a site of its own. What it may use instead ends with the page.
+A document or worker that is embedded by the same rule does not reach what its site has as a site of its own. What it may use instead ends with the page. A tab's own page is never embedded, also with an opaque origin: a page at a `data:` address starts workers as before.
 
 | | In an embedded document | Why |
 | --- | --- | --- |
