@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+
 # Copyright (c) Preck.Dev
 #
 # This Source Code Form is subject to the terms of the Mozilla Public
@@ -31,8 +32,7 @@ LOOPS = {
     "map": ("const a = [1];", "x = a.map(v => v);"),
     "resolve": ("const o = {a: 1};", "x = Promise.resolve(o);"),
     "iterate": (
-        "const o = { [Symbol.iterator]() { let i = 0; return { next() "
-        "{ return { done: i > 7, value: i++ }; } }; } };",
+        "const o = { [Symbol.iterator]() { let i = 0; return { next() { return { done: i > 7, value: i++ }; } }; } };",
         "x = Array.from(o);",
     ),
     # The flags of a regular expression.
@@ -61,7 +61,7 @@ LOOPS = {
 }
 
 
-def instructions(program, script):
+def instructions(program: str, script: str) -> int:
     run = subprocess.run(
         ["valgrind", "--tool=callgrind", "--callgrind-out-file=/dev/null", program, script],
         capture_output=True,
@@ -75,7 +75,7 @@ def instructions(program, script):
     return int(found.group(1))
 
 
-def one_turn(folder, program, name, loop):
+def one_turn(folder: pathlib.Path, program: str, name: str, loop: tuple[str, str]) -> int:
     counts = []
     for turns in (2000, 6000):
         # A file of its own: the programs run side by side.
@@ -88,7 +88,7 @@ def one_turn(folder, program, name, loop):
     return (counts[1] - counts[0]) // 4000
 
 
-def main():
+def main() -> None:
     programs = dict(argument.split("=", 1) for argument in sys.argv[1:])
     if not programs:
         sys.exit(__doc__)
