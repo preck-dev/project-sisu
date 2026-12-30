@@ -343,7 +343,8 @@ fn test_a_panic_with_an_unfinished_object_takes_down_the_page_alone() {
              setTimeout(() => ServoTestUtils.panicWithAnUnfinishedObject(), 0);"
         };
         let _ = evaluate_javascript(&servo_test, webview.clone(), script);
-        servo_test.set_deadline(Duration::from_secs(30));
+        // As in `crash`: the first round reads the debug symbols.
+        servo_test.set_deadline(Duration::from_secs(90));
         servo_test.spin(|| delegate.crashes.get() == told);
         wait_until_said(
             &servo_test,
