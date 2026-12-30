@@ -44,6 +44,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -114,6 +115,10 @@ ROWS = [
 
 # What the page logs when it has run for long enough.
 DONE = "LEAK-TEST done"
+# The page counts that time from its own start. What it started late can still be on its way then: a sent form is
+# fetched by a new content process. So the control and the runs with a proxy go on until what they are judged by has
+# been seen, for this many seconds at most.
+ARRIVAL_LIMIT = 60
 
 PAGE = """<!doctype html><meta charset=utf-8><title>Leak test</title>
 <script>
@@ -466,11 +471,30 @@ def proxy_failures(asked: set[str], rows: list[Row]) -> list[str]:
     return failures
 
 
+def all_looked_up(trace_path: str) -> bool:
+    """Whether the trace, as far as it is written, holds every lookup that the control expects."""
+    with open(trace_path, errors="replace") as written:
+        names = read_trace(written.readlines()).names
+    return all(asked_name(names, row.name) for row in ROWS if row.looked_up)
+
+
+def all_asked(asked: set[str]) -> bool:
+    """Whether the proxy has been asked for every name that it must be asked for."""
+    return all(row.name in asked for row in ROWS if row.asked)
+
+
 def run(
-    binary: str, folder: str, case: str, url: str, env: dict[str, str], prefs: list[str], until_done: bool
+    binary: str,
+    folder: str,
+    case: str,
+    url: str,
+    env: dict[str, str],
+    prefs: list[str],
+    until_done: bool,
+    arrived: Callable[[], bool] = lambda: True,
 ) -> tuple[Trace, str, list[str]]:
-    """Run the browser on `url` until the page is done, or for a fixed time. Returns the trace, the output and what
-    went wrong with the run itself."""
+    """Run the browser on `url` until the page is done and `arrived` says that what the run is judged by is there, or
+    for a fixed time. Returns the trace, the output and what went wrong with the run itself."""
     trace_path = os.path.join(folder, f"{case}.strace")
     output_path = os.path.join(folder, f"{case}.out")
     environment = {
@@ -497,6 +521,10 @@ def run(
                 if until_done and DONE in written.read():
                     # What the last steps started gets the time to show.
                     time.sleep(3)
+                    # What never comes fails the run when it is judged.
+                    limit = time.monotonic() + ARRIVAL_LIMIT
+                    while not arrived() and browser.poll() is None and time.monotonic() < limit:
+                        time.sleep(0.5)
                     break
             time.sleep(0.5)
         # `strace` ignores this and ends, with its file complete, when the browser's processes have.
@@ -541,7 +569,14 @@ def check(binary: str, folder: str) -> int:
     with open(hosts, "w") as file:
         file.write("127.0.0.1 page.invalid\n")
     trace, output, problems = run(
-        binary, folder, "control", f"http://page.invalid:{site.port}/page", {"HOST_FILE": hosts}, [], True
+        binary,
+        folder,
+        "control",
+        f"http://page.invalid:{site.port}/page",
+        {"HOST_FILE": hosts},
+        [],
+        True,
+        lambda: all_looked_up(os.path.join(folder, "control.strace")),
     )
     if not_possible_here(trace, [row.name for row in ROWS if row.looked_up]):
         return report_not_possible(trace)
@@ -561,7 +596,9 @@ def check(binary: str, folder: str) -> int:
     for title, short, settings in kinds:
         # XT1.
         proxy = Server()
-        trace, output, problems = run(binary, folder, short, page, *settings(proxy.port), True)
+        trace, output, problems = run(
+            binary, folder, short, page, *settings(proxy.port), True, lambda: all_asked(proxy.asked)
+        )
         problems += leaks(trace, {("127.0.0.1", proxy.port)}) + proxy_failures(proxy.asked, ROWS)
         if not any(path == "/first.m3u8" for _, path in proxy.requests):
             problems.append("the video did not fetch the HLS playlist, so its second one was not tried")

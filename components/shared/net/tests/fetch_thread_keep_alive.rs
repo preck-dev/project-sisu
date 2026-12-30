@@ -18,7 +18,7 @@ use net_traits::request::{
 use net_traits::{
     CoreResourceMsg, FetchChannels, FetchResponseMsg, MOST_FETCHES_AT_ONCE, ResourceFetchTiming,
     ResourceTimingType, cancel_and_forget_async_fetch, cancel_async_fetch, fetch_async,
-    keep_alive_bytes_of_page,
+    keep_alive_bytes_of_page, keep_alive_quota_exceeded,
 };
 use servo_base::generic_channel::{self, GenericCallback, GenericSender};
 use servo_base::id::{PipelineId, TEST_NAMESPACE, TEST_PIPELINE_ID, TEST_PIPELINE_INDEX};
@@ -67,6 +67,16 @@ fn comes_to(page: PipelineId, bytes: u64) {
         thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(keep_alive_bytes_of_page(page), bytes);
+}
+
+/// `sendBeacon` adds its body to what is on its way, which is `u64::MAX` when a thread cannot be
+/// asked: the quota is then full, and the sum must not overflow.
+#[test]
+fn a_thread_that_cannot_be_asked_leaves_no_keep_alive_quota() {
+    assert!(keep_alive_quota_exceeded(1, u64::MAX));
+    assert!(keep_alive_quota_exceeded(0, u64::MAX));
+    assert!(!keep_alive_quota_exceeded(64 * 1024, 0));
+    assert!(keep_alive_quota_exceeded(64 * 1024, 1));
 }
 
 #[test]

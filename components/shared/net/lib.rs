@@ -1516,6 +1516,13 @@ pub fn fetch_async(
     FetchThread::fetch_async(core_resource_thread, request, response_init, callback);
 }
 
+/// Whether a `keepalive` body of `length` bytes is more than may still be sent while `in_flight`
+/// bytes are on their way. An `in_flight` of `u64::MAX` says that a thread could not be asked, and
+/// then nothing more may be sent.
+pub fn keep_alive_quota_exceeded(length: u64, in_flight: u64) -> bool {
+    length.saturating_add(in_flight) > 64 * 1024
+}
+
 /// The bytes of the bodies of the `keepalive` requests of `page` that this process has asked for
 /// and that have not ended: those that wait for a turn too, which the network knows nothing of
 /// (issue #1684). The request of every [`fetch_async`] that this thread made before is counted.

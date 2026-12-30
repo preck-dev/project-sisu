@@ -359,7 +359,7 @@ A run takes about 20 minutes, once it has begun. The times of the first run are 
 
 **Rule.** The released program, on a computer with a graphics card, draws each menu and panel, with the graphics renderer and with the processor's. The checks' machines have no card (issue #2348).
 
-**Shown by.** The script `etc/ci/check-menus-and-panels.ps1`, the same that the Windows check runs on every pull request, run on the released zip by somebody logged in to the desktop of a Windows computer with a graphics card. Run it from a clone at the release's tag, so that its list of menus and panels is that of the program, and leave the mouse and the keyboard alone while it runs:
+**Shown by.** The script `etc/ci/check-menus-and-panels.ps1`, the same that the Windows check runs on every pull request, run on the released zip by somebody logged in to the desktop of a Windows computer with a graphics card. Set the display scale of the computer to 100 % first (Settings, System, Display, Scale): the script looks at places in real pixels, and at another scale it may fail although everything is drawn. Run it from a clone at the release's tag, so that its list of menus and panels is that of the program, and leave the mouse and the keyboard alone while it runs:
 
 ```powershell
 git switch --detach v1.2.3                                # the tag of the release

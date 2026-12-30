@@ -797,3 +797,47 @@ fn an_answer_has_no_tooltip_in_a_low_window() {
         assert_eq!(shown, tips, "{window:?}");
     }
 }
+
+/// The question before the last private window closes has places for a screen reader: the card
+/// in the middle of the window and the two answers in it (issue #2371).
+#[test]
+fn the_question_before_closing_is_where_it_is_drawn() {
+    let room = lowest(1.0);
+    let mut laid = Laid::new(
+        private::close_question_layer(paint(), crate::close_question::Stop::Keep),
+        room,
+    );
+    let mut survey = Survey {
+        wanted: private::close_question_wanted(true),
+        found: Surveyed::default(),
+        scrolled: Default::default(),
+        scroll: 0.0,
+        side_scroll: 0.0,
+        side_items: Default::default(),
+        narrow: false,
+        tab_scroll: 0.0,
+        question_scroll: 0.0,
+    };
+    laid.element.as_widget_mut().operate(
+        &mut laid.tree,
+        Layout::new(&laid.node),
+        &laid.renderer,
+        &mut iced::advanced::widget::operation::black_box(&mut survey),
+    );
+    let place = |part| survey.found.parts[&part];
+    let card = place(Part::CloseQuestion);
+    assert!(card.x0 > 0.0 && card.x1 < f64::from(room.width), "{card:?}");
+    assert!(
+        card.y0 > 0.0 && card.y1 < f64::from(room.height),
+        "{card:?}"
+    );
+    for stop in [
+        crate::close_question::Stop::Keep,
+        crate::close_question::Stop::Cancel,
+    ] {
+        let answer = place(Part::CloseAnswer(stop));
+        assert!(answer.width() > 0.0 && answer.height() > 0.0, "{answer:?}");
+        assert_eq!(card.union(answer), card, "{answer:?} is not in the card");
+    }
+    assert!(private::close_question_wanted(false).is_empty());
+}
