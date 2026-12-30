@@ -166,7 +166,9 @@ impl PictureStyle {
     }
 
     /// Write the values into the nodes of a clone of the tree that they are for, in tree order.
-    pub(crate) fn apply(&self, cx: &mut JSContext, nodes: &[DomRoot<Node>]) {
+    /// The `<foreignObject>` elements at the places `laid_out` are left as they are, because
+    /// layout shows their content.
+    pub(crate) fn apply(&self, cx: &mut JSContext, nodes: &[DomRoot<Node>], laid_out: &[usize]) {
         for style in &self.elements {
             if let Some(element) = nodes
                 .get(style.index)
@@ -177,7 +179,9 @@ impl PictureStyle {
         }
         // After the styles, because the attributes go over to what takes the element's place.
         for foreign_object in &self.foreign_objects {
-            foreign_object.apply(cx, nodes);
+            if !laid_out.contains(&foreign_object.index()) {
+                foreign_object.apply(cx, nodes);
+            }
         }
     }
 }

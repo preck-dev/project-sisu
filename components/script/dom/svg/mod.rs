@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 pub(crate) mod foreign_object;
+pub(crate) mod html_parts;
 pub(crate) mod inline_svg_pictures;
 pub(crate) mod picture_style;
 pub(crate) mod svg_file;

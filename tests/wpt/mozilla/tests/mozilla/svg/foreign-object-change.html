@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html class="reftest-wait">
+<meta charset="utf-8">
+<link rel="match" href="foreign-object-change-ref.html">
+<style>
+body { margin: 0 }
+svg { display: block }
+</style>
+<title>Changes in and around a foreignObject are shown</title>
+<svg width="200" height="100">
+  <rect width="50" height="50" fill="red"/>
+  <g id="group">
+    <foreignObject id="object" width="10" height="10">
+      <div id="content" style="height: 10px; background: red"></div>
+    </foreignObject>
+  </g>
+  <rect id="above" x="100" width="10" height="10" fill="red"/>
+  <foreignObject id="removed" y="60" width="10" height="10">
+    <div style="height: 10px; background: red"></div>
+  </foreignObject>
+</svg>
+<script>
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  document.querySelector("rect").setAttribute("fill", "blue");
+  group.setAttribute("transform", "translate(20 0)");
+  object.setAttribute("width", "40");
+  object.setAttribute("height", "20");
+  content.style.background = "green";
+  const child = document.createElement("div");
+  child.style.cssText = "height: 10px; background: yellow";
+  content.parentNode.append(child);
+  above.setAttribute("fill", "black");
+  removed.remove();
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.documentElement.classList.remove("reftest-wait");
+  }));
+}));
+</script>
+</html>

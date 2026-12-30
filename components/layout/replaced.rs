@@ -8,8 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use app_units::{Au, MAX_AU};
 use data_url::DataUrl;
 use embedder_traits::ViewportDetails;
+use euclid::default::{Transform2D, Vector2D};
 use euclid::{Scale, Size2D};
-use layout_api::{IFrameSize, LayoutElement, LayoutImageDestination, LayoutNode, SVGElementData};
+use layout_api::{
+    IFrameSize, LayoutElement, LayoutImageDestination, LayoutNode, SVGElementData, SVGHtml,
+    SVGViewBox,
+};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::image_cache::{Image, ImageOrMetadataAvailable, VectorImage};
 use net_traits::request::InternalRequest;
@@ -33,20 +37,22 @@ use url::Url;
 use web_atoms::local_name;
 use webrender_api::ImageKey;
 
-use crate::SharedStyle;
-use crate::containing_block::{ConstraintSpace, ContainingBlock};
+use crate::containing_block::{ConstraintSpace, ContainingBlock, ContainingBlockSize};
 use crate::context::{LayoutContext, LayoutImageCacheResult};
 use crate::dom::NodeExt;
+use crate::formatting_contexts::IndependentFormattingContext;
 use crate::fragment_tree::{
-    BaseFragment, BaseFragmentInfo, CollapsedBlockMargins, Fragment, FragmentAndLogicalRect,
-    FragmentChildren, IFrameFragment, ImageFragment,
+    BaseFragment, BaseFragmentInfo, BoxFragment, CollapsedBlockMargins, Fragment,
+    FragmentAndLogicalRect, FragmentChildren, IFrameFragment, ImageFragment, PhysicalBoxSides,
 };
 use crate::geom::{LogicalRect, LogicalVec2, PhysicalPoint, PhysicalRect, PhysicalSize};
 use crate::layout_box_base::{IndependentFormattingContextLayoutResult, LayoutBoxBase};
+use crate::positioned::PositioningContext;
 use crate::sizing::{
     ComputeInlineContentSizes, InlineContentSizesResult, LazySize, SizeConstraint,
 };
 use crate::style_ext::{AspectRatio, Clamp, ComputedValuesExt, LayoutStyle};
+use crate::{ArcRefCell, SharedStyle};
 
 #[derive(Debug, MallocSizeOf)]
 pub(crate) struct ReplacedContents {
@@ -162,6 +168,28 @@ pub(crate) struct VideoInfo {
     pub frame_load_time: Option<CrossProcessInstant>,
 }
 
+/// The `<foreignObject>` elements of an inline SVG, and the pictures that go between them.
+#[derive(Debug, MallocSizeOf)]
+pub(crate) struct SVGHtmlContent {
+    #[conditional_malloc_size_of]
+    pub html: std::sync::Arc<SVGHtml>,
+    /// The picture above each of the boxes of `html`.
+    pub pictures_above: Vec<Option<VectorImage>>,
+    /// The one before each of these, to show while it is not ready.
+    pub previous_pictures_above: Vec<Option<VectorImage>>,
+    /// The content of each of the boxes of `html`. They are made after the replaced contents, and
+    /// one is `None` if its element is gone.
+    pub boxes: Vec<Option<ArcRefCell<IndependentFormattingContext>>>,
+}
+
+impl SVGHtmlContent {
+    pub(crate) fn contexts(
+        &self,
+    ) -> impl Iterator<Item = &ArcRefCell<IndependentFormattingContext>> {
+        self.boxes.iter().flatten()
+    }
+}
+
 #[derive(Debug, MallocSizeOf)]
 pub(crate) enum ReplacedContentKind {
     Image(ImageInfo),
@@ -175,6 +203,8 @@ pub(crate) enum ReplacedContentKind {
         /// Boxed because it is rarely there, to keep the enum small.
         previous_vector_image: Option<Box<VectorImage>>,
         has_viewbox: bool,
+        /// What goes on the picture, if the element has HTML that can be shown.
+        html: Option<Box<SVGHtmlContent>>,
     },
     Audio,
 }
@@ -340,11 +370,47 @@ impl ReplacedContents {
             .and_then(|url| context.image_resolver.get_loaded_image_for_url(url))
             .map(|image| Box::new(to_vector_image(image)));
 
+        let html = svg_data.html.map(|html| {
+            let pictures_above = html
+                .boxes
+                .iter()
+                .map(|html_box| {
+                    context
+                        .image_resolver
+                        .get_cached_image_for_url(
+                            node.opaque(),
+                            html_box.picture_above.clone()?,
+                            LayoutImageDestination::BoxTreeConstruction,
+                            InternalRequest::Yes,
+                        )
+                        .ok()
+                        .map(to_vector_image)
+                })
+                .collect();
+            let previous_pictures_above = html
+                .boxes
+                .iter()
+                .map(|html_box| {
+                    context
+                        .image_resolver
+                        .get_loaded_image_for_url(html_box.previous_picture_above.clone()?)
+                        .map(to_vector_image)
+                })
+                .collect();
+            Box::new(SVGHtmlContent {
+                html,
+                pictures_above,
+                previous_pictures_above,
+                boxes: Vec::new(),
+            })
+        });
+
         (
             ReplacedContentKind::SVGElement {
                 vector_image,
                 previous_vector_image,
                 has_viewbox: svg_data.view_box_ratio.is_some(),
+                html,
             },
             natural_size,
         )
@@ -536,7 +602,7 @@ impl ReplacedContents {
         style: &ServoArc<ComputedValues>,
         size: PhysicalSize<Au>,
     ) -> Vec<FragmentAndLogicalRect> {
-        let (object_fit_size, mut rect) = self.calculate_fragment_rect(style, size);
+        let (object_fit_size, rect) = self.calculate_fragment_rect(style, size);
         let clip = PhysicalRect::new(PhysicalPoint::origin(), size);
 
         let base = BaseFragment::new(self.base_fragment_info, PhysicalSize::default());
@@ -658,69 +724,118 @@ impl ReplacedContents {
                 vector_image,
                 previous_vector_image,
                 has_viewbox,
+                html,
             } => {
-                let Some(vector_image) = vector_image.as_ref().or(previous_vector_image.as_deref())
-                else {
-                    return vec![];
-                };
-
-                if !has_viewbox {
-                    rect = PhysicalSize::new(
-                        vector_image
-                            .metadata
-                            .width
-                            .try_into()
-                            .map_or(MAX_AU, Au::from_px),
-                        vector_image
-                            .metadata
-                            .height
-                            .try_into()
-                            .map_or(MAX_AU, Au::from_px),
-                    )
-                    .into();
-                };
-
-                let scale = layout_context.style_context.device_pixel_ratio();
-                let raster_size = Size2D::new(
-                    rect.width().scale_by(scale.0).to_px(),
-                    rect.height().scale_by(scale.0).to_px(),
-                );
-
+                let vector_image = vector_image.as_ref().or(previous_vector_image.as_deref());
                 let tag = self.base_fragment_info.tag.unwrap();
-                layout_context
-                    .image_resolver
-                    .rasterize_vector_image(
-                        vector_image.id,
-                        raster_size,
-                        tag.node,
-                        vector_image.svg_id,
+                let scale = layout_context.style_context.device_pixel_ratio();
+                // Without a `viewBox` each picture has a size of its own, and one unit is one pixel.
+                let picture_rect = |image: &VectorImage| {
+                    if *has_viewbox {
+                        return rect;
+                    }
+                    PhysicalSize::new(
+                        image.metadata.width.try_into().map_or(MAX_AU, Au::from_px),
+                        image.metadata.height.try_into().map_or(MAX_AU, Au::from_px),
                     )
-                    .or_else(|| {
+                    .into()
+                };
+                let picture =
+                    |image: &VectorImage, previous: Option<&VectorImage>, base: BaseFragment| {
+                        let rect: PhysicalRect<Au> = picture_rect(image);
+                        let raster_size = Size2D::new(
+                            rect.width().scale_by(scale.0).to_px(),
+                            rect.height().scale_by(scale.0).to_px(),
+                        );
                         layout_context
                             .image_resolver
-                            .rasterized_vector_image(previous_vector_image.as_ref()?, raster_size)
-                    })
-                    .and_then(|image| image.id)
-                    .map(|image_key| {
-                        FragmentAndLogicalRect::new(
-                            Fragment::Image(Arc::new(ImageFragment {
-                                base,
-                                style: style.clone().into(),
-                                selected_style: self.selected_style.clone(),
-                                clip,
-                                image_key: Some(image_key),
-                                showing_broken_image_icon: false,
-                                url: None,
-                                load_time: None,
-                                natural_width: self.natural_size.width,
-                                natural_height: self.natural_size.height,
-                                selected: self.selected.clone(),
-                            })),
-                            logical_rect(rect),
-                        )
-                    })
+                            .rasterize_vector_image(image.id, raster_size, tag.node, image.svg_id)
+                            .or_else(|| {
+                                layout_context
+                                    .image_resolver
+                                    .rasterized_vector_image(previous?, raster_size)
+                            })
+                            .and_then(|image| image.id)
+                            .map(|image_key| {
+                                FragmentAndLogicalRect::new(
+                                    Fragment::Image(Arc::new(ImageFragment {
+                                        base,
+                                        style: style.clone().into(),
+                                        selected_style: self.selected_style.clone(),
+                                        clip,
+                                        image_key: Some(image_key),
+                                        showing_broken_image_icon: false,
+                                        url: None,
+                                        load_time: None,
+                                        natural_width: self.natural_size.width,
+                                        natural_height: self.natural_size.height,
+                                        selected: self.selected.clone(),
+                                    })),
+                                    logical_rect(rect),
+                                )
+                            })
+                    };
+
+                let mut fragments: Vec<_> = vector_image
+                    .and_then(|image| picture(image, previous_vector_image.as_deref(), base))
                     .into_iter()
-                    .collect()
+                    .collect();
+                let Some(content) = html else {
+                    return fragments;
+                };
+
+                // What percentages refer to, and what takes the user units to the content box.
+                let (viewport, to_content_box) = match content.html.view_box {
+                    Some(view_box) if *has_viewbox => (
+                        (view_box.width, view_box.height),
+                        view_box_transform(&view_box, rect),
+                    ),
+                    _ => (
+                        (size.width.to_f32_px(), size.height.to_f32_px()),
+                        Transform2D::identity(),
+                    ),
+                };
+                let [a, b, c, d, e, f] = content.html.root_transform;
+                let to_content_box = to_content_box.then(&Transform2D::new(a, b, c, d, e, f));
+                for (index, html_box) in content.html.boxes.iter().enumerate() {
+                    let [a, b, c, d, e, f] = html_box.transform;
+                    let transform = Transform2D::translation(
+                        html_box.x.resolve(viewport.0),
+                        html_box.y.resolve(viewport.1),
+                    )
+                    .then(&Transform2D::new(a, b, c, d, e, f))
+                    .then(&to_content_box);
+                    // Large numbers and small ones can multiply to more than a number can hold.
+                    let is_finite = transform.to_array().iter().all(|value| value.is_finite());
+                    if let Some(context) = content.boxes.get(index).and_then(Option::as_ref) &&
+                        is_finite
+                    {
+                        let box_size = PhysicalSize::new(
+                            Au::from_f32_px(html_box.width.resolve(viewport.0)),
+                            Au::from_f32_px(html_box.height.resolve(viewport.1)),
+                        );
+                        fragments.push(FragmentAndLogicalRect::new(
+                            layout_foreign_object(
+                                layout_context,
+                                &context.borrow(),
+                                box_size,
+                                transform,
+                            ),
+                            logical_rect(PhysicalRect::new(PhysicalPoint::origin(), box_size)),
+                        ));
+                    }
+                    let previous = content
+                        .previous_pictures_above
+                        .get(index)
+                        .and_then(Option::as_ref);
+                    let current = content.pictures_above.get(index).and_then(Option::as_ref);
+                    if let Some(image) = current.or(previous) {
+                        let base =
+                            BaseFragment::new(self.base_fragment_info, PhysicalSize::default());
+                        fragments.extend(picture(image, previous, base));
+                    }
+                }
+                fragments
             },
             ReplacedContentKind::Audio => vec![],
         }
@@ -835,6 +950,25 @@ impl ReplacedContents {
         }
     }
 
+    pub(crate) fn svg_html_mut(&mut self) -> Option<&mut SVGHtmlContent> {
+        match &mut self.kind {
+            ReplacedContentKind::SVGElement { html, .. } => html.as_deref_mut(),
+            _ => None,
+        }
+    }
+
+    /// The boxes of the HTML in the `<foreignObject>` elements of an inline SVG.
+    pub(crate) fn foreign_objects(
+        &self,
+    ) -> impl Iterator<Item = &ArcRefCell<IndependentFormattingContext>> {
+        match &self.kind {
+            ReplacedContentKind::SVGElement { html, .. } => html.as_deref(),
+            _ => None,
+        }
+        .into_iter()
+        .flat_map(SVGHtmlContent::contexts)
+    }
+
     /// Set whether or not this [`ReplacedContents`] is selected. Returns `true` if anything
     /// changed.
     pub(crate) fn set_selection(&self, selected: bool) -> bool {
@@ -863,6 +997,70 @@ impl ComputeInlineContentSizes for ReplacedContents {
             depends_on_block_constraints: constraint_space.preferred_aspect_ratio.is_some(),
         }
     }
+}
+
+/// What takes the user units of an SVG with a `viewBox` to the place where its picture is, `rect`.
+///
+/// <https://svgwg.org/svg2-draft/coords.html#ComputingAViewportsTransform>
+fn view_box_transform(view_box: &SVGViewBox, rect: PhysicalRect<Au>) -> Transform2D<f32> {
+    let width = rect.size.width.to_f32_px();
+    let height = rect.size.height.to_f32_px();
+    let mut scale = (width / view_box.width, height / view_box.height);
+    let mut offset = (rect.origin.x.to_f32_px(), rect.origin.y.to_f32_px());
+    if let Some(align) = view_box.align {
+        let both = if view_box.slice {
+            scale.0.max(scale.1)
+        } else {
+            scale.0.min(scale.1)
+        };
+        scale = (both, both);
+        offset.0 += (width - view_box.width * both) * align.0;
+        offset.1 += (height - view_box.height * both) * align.1;
+    }
+    Transform2D::translation(-view_box.x, -view_box.y)
+        .then_scale(scale.0, scale.1)
+        .then_translate(Vector2D::new(offset.0, offset.1))
+}
+
+/// Lay out the content of a `<foreignObject>` in a box of this size.
+fn layout_foreign_object(
+    layout_context: &LayoutContext,
+    context: &IndependentFormattingContext,
+    size: PhysicalSize<Au>,
+    transform: Transform2D<f32>,
+) -> Fragment {
+    let style = context.style();
+    let logical_size = LogicalVec2::from_physical_size(&size, style.writing_mode);
+    let containing_block = ContainingBlock {
+        size: ContainingBlockSize::new(
+            logical_size.inline,
+            SizeConstraint::Definite(logical_size.block),
+        ),
+        style,
+    };
+    let mut positioning_context = PositioningContext::default();
+    let layout = context.layout(
+        layout_context,
+        &mut positioning_context,
+        &containing_block,
+        &(&containing_block).into(),
+        None,
+        &LazySize::intrinsic(),
+    );
+    let mut fragment = BoxFragment::new(
+        context.base_fragment_info(),
+        style.clone(),
+        layout.fragments,
+        size,
+        PhysicalBoxSides::default(),
+        None,
+    );
+    fragment.set_svg_transform(transform);
+    positioning_context.layout_collected_children(layout_context, &mut fragment);
+
+    let fragment = Fragment::Box(Arc::new(fragment));
+    context.base.set_fragment(fragment.clone());
+    fragment
 }
 
 fn try_to_parse_image_data_url(string: &str) -> Option<Url> {

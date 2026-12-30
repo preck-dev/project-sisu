@@ -87,7 +87,7 @@ use servo_url::Host;
 
 use crate::budget::{
     DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget, HeldDescriptors,
-    MOST_PREFETCHES, MOST_WEBSOCKETS, Slot,
+    MOST_PREFETCHES, MOST_WEBSOCKETS, QUEUED_REGIONS_OF_A_PROCESS, Slot,
 };
 use crate::ports::{MOST_WAITING_PORT_BYTES, WaitingPortMessages};
 
@@ -190,6 +190,8 @@ struct Counters {
     site: OnceLock<Host>,
     /// Answers dropped because the queue was full.
     dropped: AtomicUsize,
+    /// Messages dropped alone, for lack of room for their shared memory.
+    dropped_alone: AtomicUsize,
     /// Answers that the writer has written (or found nobody to read).
     written: AtomicUsize,
     /// Senders that were not admitted, because the process had too many already (the message
@@ -223,14 +225,108 @@ impl Drop for Open {
 
 /// What an answer in the queue still holds: its place in the counts, given back when it has been
 /// written or when it is dropped without being written.
+///
+/// A region of shared memory is counted once for **each queued answer** that holds it, also when
+/// several hold the same one (a font's, through its `Arc`) and the first process has one
+/// descriptor for them all: the count is never under what is held, and may be over it.
 struct Charge {
     counters: Arc<Counters>,
     bytes: usize,
     part: Part,
     port_messages: bool,
-    /// The shared memory of port messages, which was in the budget while they waited for their
-    /// port and stays there until they are written.
+    /// The shared memory of the answer, held until the answer is written.
+    _regions: HeldRegions,
+}
+
+/// Where the shared memory of a queued answer is counted, a descriptor of the first process for
+/// each piece: all of it in the process's allowance, or all of it in the shared budget.
+#[derive(Default)]
+struct HeldRegions {
+    _allowed: Option<Allowed>,
     _descriptors: Option<HeldDescriptors>,
+}
+
+/// A process's own allowance for queued shared memory ([`QUEUED_REGIONS_OF_A_PROCESS`]), which
+/// its queues have together. It is in the budget from the start of the process until the last
+/// queue and the last queued answer that uses it are gone.
+struct Allowance {
+    /// One lock for both counts: the queues share the allowance, each with a lock of its own.
+    used: Mutex<InUse>,
+    budget: Arc<DescriptorBudget>,
+}
+
+/// What is taken of an [`Allowance`].
+#[derive(Clone, Copy, Default)]
+struct InUse {
+    all: usize,
+    /// The part of `all` that posted messages and messages of ports hold: at most
+    /// [`MOST_REGIONS_OF_PAGE_MESSAGES`].
+    of_pages: usize,
+}
+
+/// How much of the allowance posted messages (broadcasts too) and messages of ports have
+/// together: a page, which may be another one, chooses what they carry, so the rest is left for
+/// a form's body and for other answers, whose loss stops a port or closes a sender.
+const MOST_REGIONS_OF_PAGE_MESSAGES: usize = QUEUED_REGIONS_OF_A_PROCESS / 2;
+
+impl Allowance {
+    fn new(budget: Arc<DescriptorBudget>) -> Arc<Allowance> {
+        budget.charge(QUEUED_REGIONS_OF_A_PROCESS);
+        Arc::new(Allowance {
+            used: Mutex::default(),
+            budget,
+        })
+    }
+
+    /// `regions` of the allowance for a message, if it has them left; `of_a_page` for a posted
+    /// message or a message of a port. What does not fit changes neither count.
+    fn take(self: &Arc<Self>, regions: usize, of_a_page: bool) -> Option<Allowed> {
+        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut after = *used;
+        after.all = after
+            .all
+            .checked_add(regions)
+            .filter(|all| *all <= QUEUED_REGIONS_OF_A_PROCESS)?;
+        if of_a_page {
+            after.of_pages = after
+                .of_pages
+                .checked_add(regions)
+                .filter(|of_pages| *of_pages <= MOST_REGIONS_OF_PAGE_MESSAGES)?;
+        }
+        *used = after;
+        Some(Allowed {
+            allowance: Arc::clone(self),
+            regions,
+            of_a_page,
+        })
+    }
+}
+
+impl Drop for Allowance {
+    fn drop(&mut self) {
+        self.budget.release(QUEUED_REGIONS_OF_A_PROCESS);
+    }
+}
+
+/// A part of an [`Allowance`], given back when dropped.
+struct Allowed {
+    allowance: Arc<Allowance>,
+    regions: usize,
+    of_a_page: bool,
+}
+
+impl Drop for Allowed {
+    fn drop(&mut self) {
+        let mut used = self
+            .allowance
+            .used
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        used.all -= self.regions;
+        if self.of_a_page {
+            used.of_pages -= self.regions;
+        }
+    }
 }
 
 impl Drop for Charge {
@@ -289,9 +385,11 @@ struct Outbox {
     unsent_bytes_bound: usize,
     /// 0 for a port.
     large_bytes_bound: usize,
-    /// Where the shared memory of queued port messages is counted; `None` for a queue that never
-    /// has any.
-    budget: Option<Arc<DescriptorBudget>>,
+    /// Where the shared memory of what is queued is counted first, and the budget above it.
+    allowance: Arc<Allowance>,
+    /// The counts of the process's answers, which hold its share of the budget and its site: a
+    /// port's queue counts its shared memory there, and the rest in `counters`.
+    process: Arc<Counters>,
     /// `None` once the process is gone: nothing more is queued.
     queue: Mutex<Option<Sender<AnswerJob>>>,
     /// The writer's end, until the thread that takes it is started.
@@ -305,17 +403,20 @@ impl Outbox {
         log: bool,
         unsent_bytes_bound: usize,
         large_bytes_bound: usize,
-        budget: Option<Arc<DescriptorBudget>>,
+        allowance: Arc<Allowance>,
+        process: Option<Arc<Counters>>,
     ) -> Arc<Outbox> {
         let (queue, writer) = unbounded();
+        let counters = Arc::new(Counters::default());
         Arc::new(Outbox {
-            counters: Arc::new(Counters::default()),
+            process: process.unwrap_or_else(|| Arc::clone(&counters)),
+            counters,
             label: label.to_owned(),
             what,
             log,
             unsent_bytes_bound,
             large_bytes_bound,
-            budget,
+            allowance,
             queue: Mutex::new(Some(queue)),
             writer: Mutex::new(Some(writer)),
         })
@@ -323,12 +424,12 @@ impl Outbox {
 }
 
 impl AnswerOutbox for Outbox {
-    fn submit(&self, job: AnswerJob, bytes: usize) -> bool {
-        self.enqueue(job, bytes, None)
+    fn submit(&self, job: AnswerJob, bytes: usize, regions: usize, lone: bool) -> bool {
+        self.enqueue(job, bytes, regions, false, lone)
     }
 
     fn submit_port_messages(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool {
-        self.enqueue(job, bytes, Some(regions))
+        self.enqueue(job, bytes, regions, true, true)
     }
 
     fn submit_end(&self, job: AnswerJob, bytes: usize) -> bool {
@@ -337,13 +438,30 @@ impl AnswerOutbox for Outbox {
         let Some(queue) = queue.as_ref() else {
             return false;
         };
-        self.push(queue, job, bytes, Part::Neither, false, None)
+        self.push(
+            queue,
+            job,
+            bytes,
+            Part::Neither,
+            false,
+            HeldRegions::default(),
+        )
     }
 }
 
 impl Outbox {
-    /// Put `job` into the queue; `port_regions` is `Some` for port messages.
-    fn enqueue(&self, job: AnswerJob, bytes: usize, port_regions: Option<usize>) -> bool {
+    /// Put `job` into the queue; it keeps `regions` pieces of shared memory until it is written.
+    ///
+    /// `lone`: without room for its `regions` the job is dropped alone and the queue goes on,
+    /// which is `true` here: the caller has nothing to close.
+    fn enqueue(
+        &self,
+        job: AnswerJob,
+        bytes: usize,
+        regions: usize,
+        port_messages: bool,
+        lone: bool,
+    ) -> bool {
         // The writer thread is started by the first answer, and not before: a process that is
         // never answered into a sender of its own costs nothing.
         if let Some(receiver) = self
@@ -388,7 +506,6 @@ impl Outbox {
         //
         // Room is taken only under the lock of the queue, so none is taken between the look and
         // the count. The writer only gives room back.
-        let port_messages = port_regions.is_some();
         let waiting = self.counters.waiting_bytes(port_messages);
         let held = waiting.load(Ordering::Relaxed);
         let fits = |counter: &AtomicUsize, bound: usize| {
@@ -410,24 +527,52 @@ impl Outbox {
             ));
             return false;
         };
-        let descriptors = match (port_regions, &self.budget) {
-            (Some(regions @ 1..), Some(budget)) => {
-                let left = self
-                    .counters
-                    .site
-                    .get()
-                    .map_or(0, |site| budget.left_by(site));
-                match budget.take(&self.counters.descriptors, left, regions) {
-                    Ok(descriptors) => Some(descriptors),
-                    Err(reason) => {
-                        self.note_dropped(format_args!("{reason}"));
-                        return false;
-                    },
-                }
+        let held = match self.hold_regions(regions, lone || port_messages) {
+            Ok(held) => held,
+            // The job is dropped here, and the queue takes what comes after it.
+            Err(reason) if lone => {
+                self.note_dropped_alone(&reason);
+                return true;
             },
-            _ => None,
+            Err(reason) => {
+                self.note_dropped(format_args!("{reason}"));
+                return false;
+            },
         };
-        self.push(queue, job, bytes, part, port_messages, descriptors)
+        self.push(queue, job, bytes, part, port_messages, held)
+    }
+
+    /// Count `regions` pieces of shared memory that are about to be queued: in the process's
+    /// allowance (`of_a_page` as in [`Allowance::take`]), or else in the shared budget; or why
+    /// neither takes them.
+    fn hold_regions(&self, regions: usize, of_a_page: bool) -> Result<HeldRegions, String> {
+        let mut held = HeldRegions::default();
+        if regions == 0 {
+            return Ok(held);
+        }
+        held._allowed = self.allowance.take(regions, of_a_page);
+        if held._allowed.is_none() {
+            let budget = &self.allowance.budget;
+            let left = self
+                .process
+                .site
+                .get()
+                .map_or(0, |site| budget.left_by(site));
+            held._descriptors = Some(budget.take(&self.process.descriptors, left, regions)?);
+        }
+        Ok(held)
+    }
+
+    /// Count a message that is dropped alone: the queue goes on. Only the first is logged: a
+    /// page chooses how many there are.
+    fn note_dropped_alone(&self, reason: &str) {
+        if self.counters.dropped_alone.fetch_add(1, Ordering::Relaxed) == 0 && self.log {
+            eprintln!(
+                "preck-broker: content process {}: one of its {} is dropped, and only that one \
+                 (later ones are not logged): {reason}",
+                self.label, self.what
+            );
+        }
     }
 
     /// Put `job` into the queue, which has been found to have room for it.
@@ -438,7 +583,7 @@ impl Outbox {
         bytes: usize,
         part: Part,
         port_messages: bool,
-        descriptors: Option<HeldDescriptors>,
+        regions: HeldRegions,
     ) -> bool {
         if let Some(counter) = self.counters.part(part) {
             counter.fetch_add(bytes, Ordering::Relaxed);
@@ -452,7 +597,7 @@ impl Outbox {
             bytes,
             part,
             port_messages,
-            _descriptors: descriptors,
+            _regions: regions,
         };
         let counters = Arc::clone(&self.counters);
         let sent = queue.try_send(Box::new(move || {
@@ -508,14 +653,16 @@ impl Answers {
         bounds: AnswerBounds,
         budget: Arc<DescriptorBudget>,
     ) -> Answers {
-        budget.charge(DESCRIPTORS_OF_A_PROCESS);
+        // The rest of DESCRIPTORS_OF_A_PROCESS is charged by the allowance.
+        budget.charge(DESCRIPTORS_OF_A_PROCESS - QUEUED_REGIONS_OF_A_PROCESS);
         let outbox = Outbox::new(
             label,
             "answers",
             log,
             bounds.unsent_bytes,
             bounds.large_unsent_bytes,
-            Some(Arc::clone(&budget)),
+            Allowance::new(Arc::clone(&budget)),
+            None,
         );
         Answers {
             counters: Arc::clone(&outbox.counters),
@@ -637,7 +784,8 @@ impl Answers {
 
     /// Answers that were dropped, because the process had not read the ones before them.
     pub fn dropped(&self) -> usize {
-        self.counters.dropped.load(Ordering::Relaxed)
+        self.counters.dropped.load(Ordering::Relaxed) +
+            self.counters.dropped_alone.load(Ordering::Relaxed)
     }
 
     /// Senders that were turned away because the process had too many already. The message that
@@ -655,7 +803,7 @@ impl Answers {
     /// process wrote by the thread that serves this process only. `bytes` is what it holds.
     /// `false` if the process holds too much already.
     pub fn submit(&self, job: AnswerJob, bytes: usize) -> bool {
-        self.outbox.submit(job, bytes)
+        self.outbox.submit(job, bytes, 0, false)
     }
 }
 
@@ -665,7 +813,8 @@ impl Drop for Answers {
     /// that has the scope for a moment while the record is dropped elsewhere), which would wait
     /// for itself for ever.
     fn drop(&mut self) {
-        self.budget.release(DESCRIPTORS_OF_A_PROCESS);
+        self.budget
+            .release(DESCRIPTORS_OF_A_PROCESS - QUEUED_REGIONS_OF_A_PROCESS);
         let Some(router) = self.router.take() else {
             return;
         };
@@ -848,8 +997,13 @@ impl AnswerScope for ChannelScope {
 /// (a page whose script runs for seconds while an animation ticks) stops its own writer, and the
 /// answer that the script is waiting for, written by the answers' writer, still arrives; with one
 /// writer for both, the writer would wait for the script and the script for the answer, for ever.
-/// When the process has not read what waits for it, the message is not sent and **the sender
-/// stops**: this and every later send fails with
+/// A message that is an event of its own (a `postMessage` or a broadcast, which says so when it is measured:
+/// `note_lone_message`) and whose shared memory finds room neither in the part of the process's
+/// own allowance that such messages have (half of it, with the messages of ports) nor in its
+/// share of the descriptor budget is dropped alone, and the sender goes on (the answers' queue
+/// does the same with a message of a port). When the process has not read what waits for it, or
+/// the shared memory of any other message finds no room, the
+/// message is not sent and **the sender stops**: this and every later send fails with
 /// [`SendError::Disconnected`](servo_base::generic_channel::SendError::Disconnected), as for a
 /// process that is gone, and a message that was sent after one that was dropped never reaches the
 /// process (a stream with a piece missing is worse than one that ends). A write that fails stops
@@ -880,7 +1034,8 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
                 answers.log,
                 answers.bounds.unsent_bytes,
                 0,
-                None,
+                Arc::clone(&answers.outbox.allowance),
+                Some(Arc::clone(&answers.counters)),
             ),
             sender,
             stopped: AtomicBool::new(false),
@@ -894,10 +1049,12 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
         if self.stopped.load(Ordering::Relaxed) || self.failed.load(Ordering::Relaxed) {
             return Err(SendError::Disconnected);
         }
-        let bytes = servo_base::generic_channel::answer_size(&message);
+        // The shared memory in it (the body of a form that was sent) is counted while the message
+        // waits, as an answer's is.
+        let measured = servo_base::generic_channel::measure_answer(&message);
         let sender = self.sender.clone();
         let failed = Arc::clone(&self.failed);
-        let queued = self.outbox.submit(
+        let queued = self.outbox.enqueue(
             Box::new(move || {
                 // A process that is gone, that closed its port, or that did not take a large
                 // message in time: the stream ends here.
@@ -905,7 +1062,10 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
                     failed.store(true, Ordering::Relaxed);
                 }
             }),
-            bytes,
+            measured.bytes,
+            measured.regions,
+            false,
+            measured.lone,
         );
         if queued {
             Ok(())
@@ -921,9 +1081,10 @@ impl<T: serde::Serialize + Send + 'static> ProcessSender<T> {
         self.outbox.counters.unsent.load(Ordering::Relaxed)
     }
 
-    /// Messages that were dropped, because the process had not read the ones before them.
+    /// Messages that were dropped, alone or with what came after them.
     pub fn dropped(&self) -> usize {
-        self.outbox.counters.dropped.load(Ordering::Relaxed)
+        self.outbox.counters.dropped.load(Ordering::Relaxed) +
+            self.outbox.counters.dropped_alone.load(Ordering::Relaxed)
     }
 
     /// Messages that the writer has written, or found nobody to read.

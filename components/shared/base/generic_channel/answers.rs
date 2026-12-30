@@ -59,12 +59,17 @@ pub const ANSWER_OVERHEAD: usize = 128;
 pub trait AnswerOutbox: Send + Sync {
     /// Put `job` into the queue, **without waiting**; `bytes` is what it holds in memory (the
     /// answer's size, and [`ANSWER_OVERHEAD`]). `false` if the queue holds too much already or has
-    /// ended, and the job is dropped.
-    fn submit(&self, job: AnswerJob, bytes: usize) -> bool;
+    /// ended, or the first process has no descriptor for the `regions` pieces of shared memory
+    /// that the answer keeps until it is written; the job is then dropped. Without room for the
+    /// `regions` of a `lone` answer ([`note_lone_message`]) only that one is dropped, which is
+    /// `true`: what comes after it is still sent.
+    fn submit(&self, job: AnswerJob, bytes: usize, regions: usize, lone: bool) -> bool;
 
     /// The same for what carries messages of a message port ([`note_port_message`]), with
     /// `regions` pieces of shared memory in it. These wait under a bound of their own: what was
-    /// kept for a port is handed over at once, and may be far more than the other answers.
+    /// kept for a port is handed over at once, and may be far more than the other answers. Over
+    /// that bound the job is dropped, which is `false`. Without room for its `regions` only that
+    /// one is dropped, which is `true`: what comes after it is still sent.
     fn submit_port_messages(&self, job: AnswerJob, bytes: usize, regions: usize) -> bool;
 
     /// The same for the end of a stream that lost a message ([`EndOfStream`]): it is queued
@@ -163,6 +168,13 @@ pub fn note_held_region() {
     note(|noted| noted.regions += 1);
 }
 
+/// What this thread is measuring is an event of its own, which nothing that is sent later builds
+/// on (a `postMessage`, a broadcast): if the first process has no room for its shared memory, it may be dropped
+/// alone, and what comes after it is still sent. Does nothing when the thread is not measuring.
+pub fn note_lone_message() {
+    note(|noted| noted.lone = true);
+}
+
 /// A message of a message port is in what this thread is measuring. Does nothing when the thread
 /// is not measuring.
 pub fn note_port_message() {
@@ -184,6 +196,7 @@ struct Noted {
     bytes: usize,
     regions: usize,
     port_message: bool,
+    lone: bool,
 }
 
 /// Ends the measure of [`answer_size`], also when a `Serialize` panics.
@@ -412,6 +425,8 @@ pub struct MeasuredAnswer {
     pub port_regions: Option<usize>,
     /// The regions of shared memory that the first process holds for the answer.
     pub regions: usize,
+    /// Whether it may be dropped alone ([`note_lone_message`]).
+    pub lone: bool,
 }
 
 /// [`answer_size`], and whether the answer is one for [`AnswerOutbox::submit_port_messages`].
@@ -438,6 +453,7 @@ pub fn measure_answer<T: Serialize>(answer: &T) -> MeasuredAnswer {
             .saturating_add(ANSWER_OVERHEAD),
         port_regions: noted.port_message.then_some(noted.regions),
         regions: noted.regions,
+        lone: noted.lone,
     }
 }
 
@@ -539,6 +555,7 @@ where
                             bytes: stream.bytes.saturating_add(ANSWER_OVERHEAD),
                             port_regions: None,
                             regions: 0,
+                            lone: false,
                         },
                     ),
                     Err(reason) => {
@@ -584,7 +601,7 @@ where
             });
             let queued = match measured.port_regions {
                 Some(regions) => outbox.submit_port_messages(job, measured.bytes, regions),
-                None => outbox.submit(job, measured.bytes),
+                None => outbox.submit(job, measured.bytes, measured.regions, measured.lone),
             };
             if !queued {
                 // The answers already queued are written, and then the channel closes: the

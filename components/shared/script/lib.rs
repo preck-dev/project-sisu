@@ -35,11 +35,11 @@ use paint_api::{CrossProcessPaintApi, PinchZoomInfos};
 use pixels::PixelFormat;
 use profile_traits::mem;
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use servo_base::Epoch;
 #[cfg(feature = "devtools")]
 use servo_base::generic_channel::GenericCallback;
-use servo_base::generic_channel::{GenericReceiver, GenericSender};
+use servo_base::generic_channel::{GenericReceiver, GenericSender, note_lone_message};
 use servo_base::id::{
     BrowsingContextId, HistoryStateId, LCPCandidateID, PipelineId, PipelineNamespaceId,
     PipelineNamespaceRequest, ScriptEventLoopId, ServiceWorkerId, ServiceWorkerRegistrationId,
@@ -192,6 +192,13 @@ pub struct LeftPage {
     pub pipeline_id: PipelineId,
 }
 
+/// The data of a `postMessage`, written as it is. The message is an event of its own, so it says
+/// that it may be dropped alone (`note_lone_message`).
+fn posted<T: Serialize, S: Serializer>(data: &T, serializer: S) -> Result<S::Ok, S::Error> {
+    note_lone_message();
+    data.serialize(serializer)
+}
+
 /// Messages sent to the `ScriptThread` event loop from the `Constellation`, `Paint`, and (for
 /// now) `Layout`.
 #[derive(Deserialize, IntoStaticStr, Serialize)]
@@ -302,6 +309,7 @@ pub enum ScriptThreadMessage {
         /// <https://html.spec.whatwg.org/multipage/#dom-messageevent-origin>
         source_origin: ImmutableOrigin,
         /// The data to be posted.
+        #[serde(serialize_with = "posted")]
         data: Box<StructuredSerializedData>,
     },
     /// Updates the current pipeline ID of a given iframe.

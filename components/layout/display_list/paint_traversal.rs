@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use app_units::Au;
 use paint_api::display_list::TouchAction;
+use rustc_hash::FxHashMap;
 use servo_base::id::ScrollTreeNodeId;
 use style::values::computed::TextDecorationLine;
 
@@ -21,16 +22,22 @@ use crate::fragment_tree::{
 use crate::geom::{PhysicalPoint, PhysicalRect};
 use crate::style_ext::ComputedValuesExt;
 
-pub(crate) struct PaintTraversal<'a, Handler: PaintTraversalHandler> {
+pub(crate) struct PaintTraversal<'a, 'tree, Handler: PaintTraversalHandler> {
     handler: &'a mut Handler,
+    /// The stacking contexts of the `<foreignObject>` boxes in what is being painted.
+    foreign_objects: FxHashMap<*const BoxFragment, &'tree StackingContext>,
     outlines: Vec<(TraversalState, Arc<BoxFragment>)>,
     floats: Vec<(TraversalState, Arc<BoxFragment>)>,
 }
 
-impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
-    pub(crate) fn traverse(root_stacking_context: &StackingContext, handler: &'a mut Handler) {
+impl<'a, 'tree, Handler: PaintTraversalHandler> PaintTraversal<'a, 'tree, Handler> {
+    pub(crate) fn traverse(
+        root_stacking_context: &'tree StackingContext,
+        handler: &'a mut Handler,
+    ) {
         Self {
             handler,
+            foreign_objects: Default::default(),
             outlines: Vec::new(),
             floats: Vec::new(),
         }
@@ -41,8 +48,15 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
     fn traverse_stacking_context(
         &mut self,
         state: &TraversalState,
-        stacking_context: &StackingContext,
+        stacking_context: &'tree StackingContext,
     ) {
+        for foreign_object in &stacking_context.foreign_objects {
+            if let Some(fragment) = foreign_object.fragment() {
+                self.foreign_objects
+                    .insert(Arc::as_ptr(fragment), foreign_object);
+            }
+        }
+
         let old_outlines_length = self.outlines.len();
         let state = state.push_stacking_context(stacking_context);
         let stacking_context_state = self.handler.visit_stacking_context(stacking_context);
@@ -524,6 +538,12 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
                     self.handler.visit_iframe(state, iframe_fragment);
                 },
                 Fragment::Box(box_fragment) => {
+                    if let Some(foreign_object) =
+                        self.foreign_objects.get(&Arc::as_ptr(box_fragment))
+                    {
+                        self.traverse_stacking_context(state, foreign_object);
+                        continue;
+                    }
                     self.traverse_stacking_container(
                         &state.without_text_decorations(),
                         &box_fragment.with_style(),

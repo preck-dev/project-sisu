@@ -27,7 +27,8 @@ use paint_api::PaintMessage;
 use preck_broker::{
     AnswerBounds, DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget,
     GUARANTEED_DESCRIPTORS, MOST_PENDING_REPLIES, MOST_PREFETCHES, MOST_WEBSOCKETS, ProcessRecord,
-    admit_with, embedder, gate, gate_answering, paint, resource, storage,
+    QUEUED_REGIONS_OF_A_PROCESS, admit_with, embedder, gate, gate_answering, paint, resource,
+    storage,
 };
 use profile_traits::generic_callback::GenericCallback as ProfileCallback;
 use profile_traits::time::ProfilerChan;
@@ -715,7 +716,7 @@ fn check_532_a_process_takes_no_more_at_its_start_than_it_is_charged() {
     let grown = descriptors().saturating_sub(before);
     assert_eq!(budget.used(), DESCRIPTORS_OF_A_PROCESS);
     assert!(
-        grown <= DESCRIPTORS_OF_A_PROCESS,
+        grown <= DESCRIPTORS_OF_A_PROCESS - QUEUED_REGIONS_OF_A_PROCESS,
         "{grown} descriptors more"
     );
     drop(admitted);
@@ -804,7 +805,7 @@ fn check_532_a_passed_request_is_acknowledged() {
 fn check_532_a_navigation_that_cannot_be_watched_is_refused() {
     let _one = ipc();
     // Room for the process and the sender of one request, and not for what watches it.
-    let budget = DescriptorBudget::for_limit(48);
+    let budget = DescriptorBudget::for_limit(69);
     assert_eq!(
         budget.most(),
         DESCRIPTORS_OF_A_PROCESS + DESCRIPTORS_OF_A_SENDER

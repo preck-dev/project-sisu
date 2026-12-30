@@ -853,6 +853,11 @@ impl<'dom> ::selectors::Element for ServoDangerousStyleElement<'dom> {
                 .get_state_for_layout()
                 .contains(NonTSPseudoClass::ReadWrite.state_flag()),
 
+            // A fullscreen element is modal too: either of the two states.
+            NonTSPseudoClass::Modal => self
+                .element
+                .get_state_for_layout()
+                .intersects(pseudo_class.state_flag()),
             NonTSPseudoClass::Active |
             NonTSPseudoClass::Autofill |
             NonTSPseudoClass::Checked |
@@ -868,7 +873,6 @@ impl<'dom> ::selectors::Element for ServoDangerousStyleElement<'dom> {
             NonTSPseudoClass::InRange |
             NonTSPseudoClass::Indeterminate |
             NonTSPseudoClass::Invalid |
-            NonTSPseudoClass::Modal |
             NonTSPseudoClass::MozInert |
             NonTSPseudoClass::MozMeterOptimum |
             NonTSPseudoClass::MozMeterSubOptimum |

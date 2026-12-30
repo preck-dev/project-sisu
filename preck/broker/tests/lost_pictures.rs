@@ -81,7 +81,7 @@ fn check_744_what_is_refused_for_the_share_is_left_out_later_and_not_counted() {
     let record = ProcessRecord::quiet_with_budget(
         "painting",
         AnswerBounds::with_channels(8),
-        DescriptorBudget::for_limit(64),
+        DescriptorBudget::for_limit(85),
     );
     PipelineNamespace::install(PipelineNamespaceId(744));
     let url = ServoUrl::parse("http://own.example/").expect("an address");

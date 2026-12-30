@@ -73,6 +73,7 @@ pub use crate::answers::{
 pub use crate::budget::{
     DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget,
     GUARANTEED_DESCRIPTORS, HeldDescriptors, LEAST_DESCRIPTORS, MOST_PREFETCHES, MOST_WEBSOCKETS,
+    QUEUED_REGIONS_OF_A_PROCESS,
 };
 pub use crate::compiler::admit as admit_wasm_compiler;
 pub use crate::gate::{

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html>
+<meta charset="utf-8">
+<link rel="match" href="foreign-object-group-effect-ref.html">
+<style>
+body { margin: 0 }
+svg { display: block }
+</style>
+<title>A foreignObject under a group effect is left out</title>
+<svg width="300" height="50">
+  <filter id="blur"><feGaussianBlur stdDeviation="1"/></filter>
+  <clipPath id="clip"><rect width="300" height="50"/></clipPath>
+  <mask id="mask"><rect width="300" height="50" fill="white"/></mask>
+  <g opacity="0.5"><foreignObject x="0" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g style="opacity: 0.5"><foreignObject x="30" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g filter="url(#blur)"><foreignObject x="60" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g clip-path="url(#clip)"><foreignObject x="90" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g mask="url(#mask)"><foreignObject x="120" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g style="mix-blend-mode: multiply"><foreignObject x="150" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g style="isolation: isolate"><foreignObject x="180" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <rect y="30" width="20" height="20" fill="green"/>
+</svg>
+</html>

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html>
+<meta charset="utf-8">
+<link rel="match" href="foreign-object-text-ref.html">
+<style>
+body { margin: 0 }
+svg { display: block }
+div.text { font: 20px/20px Ahem; color: green; }
+</style>
+<title>Text in a foreignObject wraps at its width</title>
+<link rel="stylesheet" href="/fonts/ahem.css">
+<svg width="200" height="100">
+  <foreignObject x="10" y="10" width="100" height="80">
+    <div class="text">XXX XX</div>
+  </foreignObject>
+</svg>
+</html>
