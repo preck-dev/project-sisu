@@ -7,7 +7,7 @@
 # Boa: the code of a function is copied for another with the same text
 
 - **Issue:** [#2140](https://github.com/preck-dev/project-sisu/issues/2140); the step after [#2249](https://github.com/preck-dev/project-sisu/issues/2249).
-- **State, 29 December 2026:** built and measured in our fork ([pull request 207](https://github.com/Preckster/boa/pull/207)), not in the browser yet.
+- **State, 29 December 2026:** built and measured in our fork ([pull request 207](https://github.com/Preckster/boa/pull/207)), in the browser since the pin to `7d0bee8d` (30 December).
 
 **In short.**
 
