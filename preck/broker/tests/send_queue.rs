@@ -148,7 +148,7 @@ fn check_f31_a_process_that_reads_its_port_gets_every_message_in_order() {
 }
 
 /// A large message waits under the second bound, as an answer does (#1617, #2327): with that
-/// bound at 64 MiB, two messages of 40 MiB into a port that is not read are queued (the first
+/// bound at 96 MiB, two messages of 40 MiB into a port that is not read are queued (the first
 /// into an empty queue) and the third stops the sender.
 #[test]
 fn check_1617_a_port_keeps_only_so_many_large_messages() {
@@ -156,7 +156,7 @@ fn check_1617_a_port_keeps_only_so_many_large_messages() {
     let record = ProcessRecord::quiet_with_answer_bounds(
         "large-port",
         AnswerBounds {
-            large_unsent_bytes: 64 << 20,
+            large_unsent_bytes: 96 << 20,
             ..AnswerBounds::default()
         },
     );
