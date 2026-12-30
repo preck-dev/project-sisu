@@ -492,7 +492,7 @@ With ours, half of the sites gain 1.20 times or more on a first visit; the ends 
 | std/iter/trait.Iterator.html | 2.95 | 2.89 | 1.02 |
 | empty | 0.47 | 0.41 | not a result: one step of the clock is 0.016 s and the runs overlap |
 
-The program is smaller, too: 157.1 MB in place of 179.9 MB. The rule set before the measurement was: the release build gets the profile if the sum is at least 1.05 times less and is less in every run. On that measurement it does ([Releases](../checks/releases.md#releases)). Only Rust code gains: SpiderMonkey is C++ and is not counted. **Not measured:** a window drawn by a real graphics card, pages over HTTPS, and the whole browser on Boa, on either system: the first figures came from a spoiled profile and do not count, and the run that was to replace them on Linux was ended by its machine during the build. In the training behind this table the window left the animated pages early: `changes.html` had drawn 14 of its 120 frames, because a run for a picture ends ten pictures after the load. After this measurement the training was mended and widened (all frames, scrolling, HTTP, pictures, `wgpu`), because what it does not run the compiler takes for rare.
+The program is smaller, too: 157.1 MB in place of 179.9 MB. The rule set before the measurement was: the release build gets the profile if the sum is at least 1.05 times less and is less in every run. On that measurement it does ([Releases](../checks/releases.md#releases)). Only Rust code gains: SpiderMonkey is C++ and is not counted. **Not measured:** a window drawn by a real graphics card, pages over HTTPS, and the whole browser on Boa on Windows. For the whole browser on Boa the first figures came from a spoiled profile and do not count, and the run that was to replace them on Linux was ended by its machine during the build; Linux was [measured later](#the-whole-browser-on-boa-with-the-profile-30-december-2026). In the training behind this table the window left the animated pages early: `changes.html` had drawn 14 of its 120 frames, because a run for a picture ends ten pictures after the load. After this measurement the training was mended and widened (all frames, scrolling, HTTP, pictures, `wgpu`), because what it does not run the compiler takes for rare.
 
 **The second time, with the training that a release uses, the same seven pages gain 1.06 times.** The trial ran the release build's own step on Windows, with the profile and without, and then five runs in turns ([`step4-profile-trial.tsv`](../measurements/boa-speed/step4-profile-trial.tsv)). The pages need 39.9 s without and 37.7 s with the profile, 1.05 to 1.12 times less in each run; single pages gain 1.01 to 1.10 (the empty one is again not a result). That is just over the rule. Why it is less than 1.10 is not known: the machine was another one, which needed a quarter less time for the same pages, and the training had changed. Both programs passed the window's own check, drawn by the processor and by `wgpu`.
 
@@ -528,21 +528,25 @@ With `wgpu` there is no gain and no clear loss. The machine has no graphics card
 | Until usable | 161.0 ± 2.9 | 142.5 ± 3.2 | **18.6 ± 4.3 less, 1.13 times; less at all 12 sites** |
 | of it the page's thread computing | 100.9 | 88.5 | 12.4 ± 3.5 less, 1.14 times |
 
+The visits to position 14 take the two courses too (without the profile 26.9, 20.8 and 21.3 s, with it 17.6, 25.4 and 24.8 s), so its difference of 0.4 s is probably too small.
+
 For comparison, in the same rounds SpiderMonkey needed 94.2 ± 7.9 s, and 147.5 ± 11.5 s without its compilers (one of those visits never became usable and is left out). Visits of 40 s to positions 14, 26, 36 and 78, two with each build: the page's thread computes 58.3 s without and 51.1 s with the profile ([`step4-whole-browser-window.tsv`](../measurements/boa-speed/step4-whole-browser-window.tsv)). `causes.py` puts almost nothing under "other built-ins" for the build with the profile. Compare the two builds by their totals, not cause by cause.
 
 **Recorded sites, without a network.** Positions 14, 26, 57, 78, 89 and 99, eight replays with each build in turns. Time and memory are from the Google machine, which has no processor counters; instructions are from the same two programs and recordings on a second machine. Medians ([`step4-whole-browser-replays.tsv`](../measurements/boa-speed/step4-whole-browser-replays.tsv)):
 
 | Position | Busiest script thread, s | Its instructions, billions | Peak memory of all processes, MiB |
 | --- | ---: | ---: | ---: |
-| 14 | 26.5 and 22.2, 1.19 times | 220.5 and 173.5, 1.27 times | 1,802 and 1,797 |
+| 14, short course (time: 1 and 4 replays; instructions: 2 and 6) | 22.7 and 21.0, 1.08 times | 184.8 and 173.2, 1.07 times | 1,833 and 1,793 |
+| 14, long course (time: 7 and 4 replays; instructions: 6 and 2) | 26.5 and 23.5, 1.13 times | 224.1 and 210.5, 1.07 times | 1,800 and 1,797 |
 | 26 | 10.3 and 9.3, 1.11 times | 99.1 and 89.5, 1.11 times | 1,105 and 1,110 |
 | 57 | 18.4 and 16.3, 1.13 times | 136.0 and 127.0, 1.07 times | 1,151 and 1,132 |
 | 78 | 7.9 and 7.1, 1.13 times | 38.8 and 34.0, 1.14 times | 2,495 and 2,486 |
 | 89 | 21.3 and 18.1, 1.17 times | 262.9 and 243.5, 1.08 times | 1,300 and 1,335 |
 | 99 | 39.3 and 36.5, 1.08 times | 140.8 and 128.7, 1.09 times | 2,093 and 2,096 |
-| **Sum** | 123.7 and 109.5, **1.13 times** | 898 and 796, **1.13 times** | no difference |
+| **Sum, with 14's short course** | 120.0 and 108.3, **1.11 times** | 862 and 796, **1.08 times** | no difference |
+| **Sum, with 14's long course** | 123.7 and 110.7, **1.12 times** | 902 and 833, **1.08 times** | no difference |
 
-Each cell has the build without the profile first. Over all threads of the browser the instructions are 1.07 times fewer. The processor time of all threads shows no difference in the sum (668 and 664 s), because positions 14 and 99 keep drawing until the replay's limit of 120 s; at the other four it is 1.06 to 1.11 times less.
+Each cell has the build without the profile first. Position 14 takes one of two courses, and the two builds took them in different numbers, so each course is compared by itself: a median over all eight replays would compare different work. Over all threads of the browser the instructions are 1.05 times fewer. The processor time of all threads shows no difference in the sum (668 and 664 s), because positions 14 and 99 keep drawing until the replay's limit of 120 s; at the other four it is 1.06 to 1.11 times less.
 
 **The frozen benchmark** (`preck-js-measure`, built both ways, 99 sites, five runs in turns, [`step4-whole-browser.tsv`](../measurements/boa-speed/step4-whole-browser.tsv)): first visit 40,703 ms without and 34,535 ms with the profile, **1.18 times** (1.17 to 1.18 in each run); hot loops 1,251 and 1,007 ms, 1.24 times (1.21 to 1.24). Counted once, it executes 1.14 times fewer instructions on a first visit and 1.16 times fewer in the hot loops ([`step4-whole-browser-counted.tsv`](../measurements/boa-speed/step4-whole-browser-counted.tsv)).
 
