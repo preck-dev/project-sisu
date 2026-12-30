@@ -15,7 +15,9 @@ use layout_api::{
     SVGViewBox,
 };
 use malloc_size_of_derive::MallocSizeOf;
-use net_traits::image_cache::{Image, ImageOrMetadataAvailable, VectorImage, content_region};
+use net_traits::image_cache::{
+    Image, ImageOrMetadataAvailable, VectorImage, VectorImageContent, content_region,
+};
 use net_traits::request::InternalRequest;
 use script::layout_dom::ServoLayoutNode;
 use servo_arc::Arc as ServoArc;
@@ -36,6 +38,7 @@ use style::values::specified::length::LengthPercentage;
 use url::Url;
 use web_atoms::local_name;
 use webrender_api::ImageKey;
+use webrender_api::units::DeviceIntSize;
 
 use crate::containing_block::{ConstraintSpace, ContainingBlock, ContainingBlockSize};
 use crate::context::{LayoutContext, LayoutImageCacheResult};
@@ -57,6 +60,70 @@ use crate::{ArcRefCell, SharedStyle};
 /// The most pixels that the parts of the picture of one inline SVG may have together. A page
 /// chooses their size. The parts that do not fit are left out, from the last to be painted on.
 const MAX_INLINE_SVG_AREA: u64 = 32 * 1024 * 1024;
+
+/// Where the picture of a vector image goes, and what it is rasterized at.
+struct PicturePlace {
+    rect: PhysicalRect<Au>,
+    raster_size: DeviceIntSize,
+    /// How many pixels are rasterized.
+    area: u64,
+}
+
+impl PicturePlace {
+    /// The place of a picture that would fill `rect`, of which only `content` has something in it.
+    /// `None` if that is nothing.
+    fn new(
+        mut rect: PhysicalRect<Au>,
+        content: Option<VectorImageContent>,
+        scale: f32,
+    ) -> Option<Self> {
+        let raster_size = Size2D::new(
+            rect.width().scale_by(scale).to_px(),
+            rect.height().scale_by(scale).to_px(),
+        );
+        let mut area = raster_size.width.max(0) as u64 * raster_size.height.max(0) as u64;
+        // A part only covers what has something in it.
+        if let Some(content) = content {
+            let (full, region) = content_region(content, raster_size);
+            if region.is_empty() {
+                return None;
+            }
+            area = region.width() as u64 * region.height() as u64;
+            let along =
+                |length: Au, pixels: i32, full: i32| length.scale_by(pixels as f32 / full as f32);
+            rect = PhysicalRect::new(
+                PhysicalPoint::new(
+                    rect.origin.x + along(rect.width(), region.min.x, full.width),
+                    rect.origin.y + along(rect.height(), region.min.y, full.height),
+                ),
+                PhysicalSize::new(
+                    along(rect.width(), region.width(), full.width),
+                    along(rect.height(), region.height(), full.height),
+                ),
+            );
+        }
+        Some(Self {
+            rect,
+            raster_size,
+            area,
+        })
+    }
+}
+
+/// The raster to show and where: that of `image` if it is ready, and else that of `previous`, where
+/// `previous` belongs. `raster` is told whether it is asked for the previous picture.
+fn shown_picture<T>(
+    image: &VectorImage,
+    previous: Option<&VectorImage>,
+    place: impl Fn(&VectorImage) -> Option<PicturePlace>,
+    raster: impl Fn(&VectorImage, DeviceIntSize, bool) -> Option<T>,
+) -> Option<(T, PhysicalRect<Au>)> {
+    let show = |image: &VectorImage, is_previous| {
+        let place = place(image)?;
+        Some((raster(image, place.raster_size, is_previous)?, place.rect))
+    };
+    show(image, false).or_else(|| show(previous?, true))
+}
 
 #[derive(Debug, MallocSizeOf)]
 pub(crate) struct ReplacedContents {
@@ -744,65 +811,53 @@ impl ReplacedContents {
                     )
                     .into()
                 };
+                let place = |image: &VectorImage| {
+                    PicturePlace::new(
+                        picture_rect(image),
+                        image.content.as_deref().copied(),
+                        scale.0,
+                    )
+                };
                 let mut area_left = MAX_INLINE_SVG_AREA;
                 let mut picture =
                     |image: &VectorImage, previous: Option<&VectorImage>, base: BaseFragment| {
-                        let mut rect: PhysicalRect<Au> = picture_rect(image);
-                        let raster_size = Size2D::new(
-                            rect.width().scale_by(scale.0).to_px(),
-                            rect.height().scale_by(scale.0).to_px(),
-                        );
-                        // A part only covers what has something in it.
-                        if let Some(content) = image.content.as_deref().copied() {
-                            let (full, region) = content_region(content, raster_size);
-                            if region.is_empty() {
-                                return None;
-                            }
-                            // Counted whether it is ready or not, so that the same parts are left
-                            // out each time.
-                            area_left = area_left
-                                .checked_sub(region.width() as u64 * region.height() as u64)?;
-                            let along = |length: Au, pixels: i32, full: i32| {
-                                length.scale_by(pixels as f32 / full as f32)
-                            };
-                            rect = PhysicalRect::new(
-                                PhysicalPoint::new(
-                                    rect.origin.x + along(rect.width(), region.min.x, full.width),
-                                    rect.origin.y + along(rect.height(), region.min.y, full.height),
-                                ),
-                                PhysicalSize::new(
-                                    along(rect.width(), region.width(), full.width),
-                                    along(rect.height(), region.height(), full.height),
-                                ),
-                            );
+                        // Counted whether it is ready or not, so that the same parts are left out
+                        // each time.
+                        if image.content.is_some() {
+                            area_left = area_left.checked_sub(place(image)?.area)?;
                         }
-                        layout_context
-                            .image_resolver
-                            .rasterize_vector_image(image.id, raster_size, tag.node, image.svg_id)
-                            .or_else(|| {
-                                layout_context
-                                    .image_resolver
-                                    .rasterized_vector_image(previous?, raster_size)
-                            })
-                            .and_then(|image| image.id)
-                            .map(|image_key| {
-                                FragmentAndLogicalRect::new(
-                                    Fragment::Image(Arc::new(ImageFragment {
-                                        base,
-                                        style: style.clone().into(),
-                                        selected_style: self.selected_style.clone(),
-                                        clip,
-                                        image_key: Some(image_key),
-                                        showing_broken_image_icon: false,
-                                        url: None,
-                                        load_time: None,
-                                        natural_width: self.natural_size.width,
-                                        natural_height: self.natural_size.height,
-                                        selected: self.selected.clone(),
-                                    })),
-                                    logical_rect(rect),
-                                )
-                            })
+                        let resolver = &layout_context.image_resolver;
+                        let (raster, rect) =
+                            shown_picture(image, previous, place, |image, size, is_previous| {
+                                if is_previous {
+                                    resolver.rasterized_vector_image(image, size)
+                                } else {
+                                    resolver.rasterize_vector_image(
+                                        image.id,
+                                        size,
+                                        tag.node,
+                                        image.svg_id,
+                                    )
+                                }
+                            })?;
+                        raster.id.map(|image_key| {
+                            FragmentAndLogicalRect::new(
+                                Fragment::Image(Arc::new(ImageFragment {
+                                    base,
+                                    style: style.clone().into(),
+                                    selected_style: self.selected_style.clone(),
+                                    clip,
+                                    image_key: Some(image_key),
+                                    showing_broken_image_icon: false,
+                                    url: None,
+                                    load_time: None,
+                                    natural_width: self.natural_size.width,
+                                    natural_height: self.natural_size.height,
+                                    selected: self.selected.clone(),
+                                })),
+                                logical_rect(rect),
+                            )
+                        })
                     };
 
                 let mut fragments: Vec<_> = vector_image
@@ -1119,4 +1174,93 @@ fn try_to_parse_image_data_url(string: &str) -> Option<Url> {
     }
 
     Url::parse(string).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use net_traits::image_cache::{CorsStatus, ImageMetadata, PendingImageId};
+
+    use super::*;
+
+    fn rect(x: i32, y: i32, width: i32, height: i32) -> PhysicalRect<Au> {
+        PhysicalRect::new(
+            PhysicalPoint::new(Au::from_px(x), Au::from_px(y)),
+            PhysicalSize::new(Au::from_px(width), Au::from_px(height)),
+        )
+    }
+
+    const SMALL: VectorImageContent = VectorImageContent {
+        left: 0.1,
+        top: 0.2,
+        right: 0.3,
+        bottom: 0.4,
+    };
+    const LARGE: VectorImageContent = VectorImageContent {
+        left: 0.0,
+        top: 0.0,
+        right: 1.0,
+        bottom: 1.0,
+    };
+
+    fn image(id: u64, content: Option<VectorImageContent>) -> VectorImage {
+        VectorImage {
+            id: PendingImageId(id),
+            svg_id: None,
+            metadata: ImageMetadata {
+                width: 100,
+                height: 100,
+            },
+            natural_size: Default::default(),
+            cors_status: CorsStatus::Safe,
+            load_time: None,
+            content: content.map(Box::new),
+        }
+    }
+
+    fn place(image: &VectorImage) -> Option<PicturePlace> {
+        PicturePlace::new(
+            rect(10, 10, 100, 100),
+            image.content.as_deref().copied(),
+            1.0,
+        )
+    }
+
+    /// The id and place of what is shown, when the pictures with the ids in `ready` are rasterized.
+    fn shown(
+        image: &VectorImage,
+        previous: Option<&VectorImage>,
+        ready: &[u64],
+    ) -> Option<(u64, PhysicalRect<Au>)> {
+        shown_picture(image, previous, place, |image, _, _| {
+            ready.contains(&image.id.0).then_some(image.id.0)
+        })
+    }
+
+    #[test]
+    fn a_part_is_placed_where_it_has_something() {
+        let whole = place(&image(1, None)).unwrap();
+        assert_eq!(whole.rect, rect(10, 10, 100, 100));
+        assert_eq!(whole.area, 10_000);
+        // One pixel more on each side, for smooth edges.
+        let part = place(&image(1, Some(SMALL))).unwrap();
+        assert_eq!(part.rect, rect(19, 29, 22, 22));
+        assert_eq!(part.area, 22 * 22);
+        assert_eq!(part.raster_size, whole.raster_size);
+    }
+
+    #[test]
+    fn the_previous_picture_stays_where_it_was() {
+        let small = image(1, Some(SMALL));
+        let large = image(2, Some(LARGE));
+        let whole = image(3, None);
+        let small_rect = rect(19, 29, 22, 22);
+        let full_rect = rect(10, 10, 100, 100);
+
+        assert_eq!(shown(&large, Some(&small), &[1]), Some((1, small_rect)));
+        assert_eq!(shown(&small, Some(&large), &[2]), Some((2, full_rect)));
+        assert_eq!(shown(&small, Some(&whole), &[3]), Some((3, full_rect)));
+        assert_eq!(shown(&whole, Some(&small), &[1]), Some((1, small_rect)));
+        assert_eq!(shown(&large, Some(&small), &[1, 2]), Some((2, full_rect)));
+        assert_eq!(shown(&large, None, &[]), None);
+    }
 }

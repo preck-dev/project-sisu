@@ -1206,7 +1206,10 @@ impl BoxFragmentWithStyle<'_> {
         }
 
         // The picture is cut off where it is painted, so a clip for each icon would do nothing.
-        if self.base.flags.contains(FragmentFlags::IS_SVG_PICTURE_ONLY) {
+        // Only that clip can round the corners, though.
+        if self.base.flags.contains(FragmentFlags::IS_SVG_PICTURE_ONLY) &&
+            self.border_radius() == BorderRadius::zero()
+        {
             return None;
         }
 
