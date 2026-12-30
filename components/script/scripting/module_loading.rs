@@ -28,14 +28,14 @@ use js::jsval::{JSVal, PrivateValue, UndefinedValue};
 #[cfg(feature = "spidermonkey")]
 use js::realm::CurrentRealm;
 #[cfg(feature = "spidermonkey")]
-use js::rust::Handle;
-#[cfg(feature = "spidermonkey")]
 use js::rust::wrappers2::{
     AddPromiseReactions, FinishLoadingDynamicImportedModule, FinishLoadingImportedModule,
     FinishLoadingImportedModuleFailed, FinishLoadingImportedModuleFailedWithPendingException,
     GetModuleNamespace, GetModuleRequestType, IsPromiseObject, JS_GetScriptPrivate,
     LoadRequestedModules1, ModuleEvaluate, ModuleLink, NewFunctionWithReserved,
 };
+#[cfg(feature = "spidermonkey")]
+use js::rust::{Handle, MutableHandle};
 #[cfg(feature = "spidermonkey")]
 use net_traits::blob_url_store::UrlWithBlobClaim;
 #[cfg(feature = "spidermonkey")]
@@ -201,9 +201,17 @@ unsafe extern "C" fn on_load_requested_modules_rejected(
 
     let error = unsafe { Handle::from_raw(args.get(0)) };
 
+    fail_load(cx, &state, error);
+
+    true
+}
+
+/// The load of a module and its descendants has failed with `error`, or with none (undefined).
+#[cfg(feature = "spidermonkey")]
+fn fail_load(cx: &mut JSContext, state: &LoadState, error: Handle<JSVal>) {
     // Both are gone if the load was abandoned.
     let Some(on_complete) = state.on_complete.safe_borrow_mut(cx).take() else {
-        return true;
+        return;
     };
     let module_script = state.module_script.safe_borrow_mut(cx).take().unwrap();
 
@@ -219,8 +227,15 @@ unsafe extern "C" fn on_load_requested_modules_rejected(
         // Step 7.2. Otherwise, run onComplete given null.
         on_complete(cx, None);
     }
+}
 
-    true
+/// Moves the pending exception into `error`, which stays undefined if there is none.
+#[cfg(feature = "spidermonkey")]
+fn take_pending_exception(cx: &mut JSContext, error: MutableHandle<JSVal>) {
+    unsafe {
+        js::rust::wrappers2::JS_GetPendingException(cx, error);
+        js::rust::wrappers2::JS_ClearPendingException(cx);
+    }
 }
 
 #[cfg(feature = "spidermonkey")]
@@ -277,12 +292,18 @@ pub(crate) fn load_requested_modules(
         );
 
         rooted!(&in(cx) let mut promise_obj = ptr::null_mut::<JSObject>());
-        assert!(LoadRequestedModules1(
-            cx,
-            module,
-            host_defined.handle(),
-            promise_obj.handle_mut(),
-        ));
+        let loading =
+            LoadRequestedModules1(cx, module, host_defined.handle(), promise_obj.handle_mut());
+
+        // False only when out of memory. No reaction will run, so fail the load here.
+        if !loading {
+            rooted!(&in(cx) let mut error = UndefinedValue());
+            take_pending_exception(cx, error.handle_mut());
+            // SAFETY: the reference that `host_defined` holds, which no reaction will take now.
+            let state = Rc::from_raw(host_defined.to_private() as *const LoadState);
+            fail_load(cx, &state, error.handle());
+            return;
+        }
 
         AddPromiseReactions(
             cx,
@@ -334,9 +355,18 @@ fn finish_loading_imported_module(
         return continue_dynamic_import(cx, promise, ModuleObject::new(module_record));
     }
 
-    assert!(unsafe {
+    let finished = unsafe {
         FinishLoadingImportedModule(cx, referrer, module_request, payload, module_record, true)
-    });
+    };
+    // False only when out of memory. The engine ignores this failure if it has ended the load already.
+    if !finished {
+        rooted!(&in(cx) let mut error = UndefinedValue());
+        take_pending_exception(cx, error.handle_mut());
+        let failed = unsafe { FinishLoadingImportedModuleFailed(cx, payload, error.handle()) };
+        if !failed {
+            unsafe { js::rust::wrappers2::JS_ClearPendingException(cx) };
+        }
+    }
 }
 
 /// <https://tc39.es/ecma262/#sec-ContinueDynamicImport>
@@ -355,15 +385,20 @@ fn continue_dynamic_import(realm: &mut CurrentRealm, promise: RootedPromise, mod
     rooted!(&in(*realm) let mut promise_obj = ptr::null_mut::<JSObject>());
 
     // Step 3. Let loadPromise be module.LoadRequestedModules().
-    // False only when out of memory, with no promise to go on with.
-    assert!(unsafe {
+    let loading = unsafe {
         LoadRequestedModules1(
             realm,
             module.handle(),
             host_defined.handle(),
             promise_obj.handle_mut(),
         )
-    });
+    };
+    // False only when out of memory, with no promise to go on with.
+    if !loading {
+        rooted!(&in(*realm) let mut error = UndefinedValue());
+        take_pending_exception(realm, error.handle_mut());
+        return promise.reject(realm, error.handle());
+    }
 
     let load_promise = Promise::new_with_js_promise(realm, promise_obj.handle());
 
