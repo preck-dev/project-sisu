@@ -14,8 +14,8 @@ use euclid::Rect;
 use html5ever::{LocalName, Prefix, local_name, ns};
 use js::context::{JSContext, NoGC};
 use js::rust::HandleObject;
-use net_traits::ReferrerPolicy;
 use net_traits::request::Destination;
+use net_traits::{ReferrerPolicy, third_party};
 use profile_traits::generic_channel::channel;
 use script_bindings::cell::DomRefCell;
 use script_bindings::domstring::TracedDOMString;
@@ -861,6 +861,11 @@ impl HTMLIFrameElement {
         creator_document
             .iframes()
             .note_document_tree_children_may_have_changed();
+
+        third_party::note_page(
+            new_pipeline_id,
+            third_party::above_a_child_of(pipeline_id, Some(creator_document.origin().immutable())),
+        );
 
         // Step 3. Let browsingContext and document be the result of creating a new browsing context
         //   and document given element's node document, element, and group.

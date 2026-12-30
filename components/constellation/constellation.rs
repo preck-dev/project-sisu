@@ -139,6 +139,7 @@ use net_traits::blob_url_store::BlobUrlTransferGuard;
 use net_traits::pub_domains::{is_same_site, registered_domain_name};
 use net_traits::request::{Referrer, UpgradeInsecureNavigations};
 use net_traits::response::PendingRedirect;
+use net_traits::third_party::{self, Above};
 use net_traits::{
     self, AsyncRuntime, CoreResourceMsg, FetchThread, ReferrerPolicy, ResourceThreads,
 };
@@ -1015,6 +1016,9 @@ where
 
                 let broken_image_icon_data = resources::read_bytes(Resource::BrokenImageIcon);
 
+                // Every page is noted as it is made (`net_traits::third_party`).
+                third_party::every_page_is_noted();
+
                 let mut constellation: Constellation<STF, SWF> = Constellation {
                     event_loops: Default::default(),
                     sw_manager_sender,
@@ -1556,7 +1560,12 @@ where
             .get(&webview_id)
             .and_then(|webview| webview.user_content_manager_id);
 
+        // Before the page is sent: the network judges its requests by this.
+        let above = self.above_a_page_in(parent);
+        third_party::note_page(new_pipeline_id, above.clone());
+
         let new_pipeline_info = NewPipelineInfo {
+            above,
             webview_state,
             parent_info: parent_pipeline_id,
             new_pipeline_id,
@@ -6920,6 +6929,10 @@ where
             .get(&webview_id)
             .is_none_or(|webview| webview.hidden());
         self.place_page(Some(parent_pipeline_id), new_pipeline_id, webview_id);
+        third_party::note_page(
+            new_pipeline_id,
+            self.above_a_page_in(Some(parent_pipeline_id)),
+        );
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             browsing_context_id,
@@ -6966,6 +6979,25 @@ where
         if activity != DocumentActivity::FullyActive {
             self.set_activity(new_pipeline_id, activity);
         }
+    }
+
+    /// What is above a page in a frame of `parent`, `None` for the page of a tab
+    /// (`net_traits::third_party`): from the constellation's own tree, not from what a process
+    /// says of its ancestors.
+    fn above_a_page_in(&self, parent: Option<PipelineId>) -> Above {
+        let Some(parent) = parent else {
+            return Above::Nothing;
+        };
+        let origin = self.pipelines.get(&parent).and_then(|parent| {
+            if parent.url.scheme() != "about" {
+                return Some(parent.url.origin());
+            }
+            match &parent.load_data.load_origin {
+                LoadOrigin::Script(origin) => Some(origin.immutable().clone()),
+                _ => None,
+            }
+        });
+        third_party::above_a_child_of(parent, origin.as_ref())
     }
 
     /// What a page is told of the page `pipeline_id` above it.

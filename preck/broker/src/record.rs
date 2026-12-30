@@ -29,7 +29,7 @@ use net_traits::request::{
     PreloadId, PreloadedResources, RequestBody, RequestId, UnreadableListener, UnreadableReport,
 };
 use net_traits::response::PendingRedirect;
-use net_traits::{BlobTokenRevocationRequest, CoreResourceMsg};
+use net_traits::{BlobTokenRevocationRequest, CoreResourceMsg, third_party};
 use preck_media::Page;
 use servo_base::Epoch;
 use servo_base::generic_channel::{GenericSender, RouterGroup};
@@ -1591,6 +1591,20 @@ impl ProcessRecord {
                 .activation
                 .is_some_and(|stamp| stamp.is_within(window, now))
         })
+    }
+
+    /// Whether a page of the process gets the cookies of `url`: one that is not embedded in
+    /// another site than that of `url` (`net_traits::third_party`). One that was closed a moment
+    /// ago counts.
+    pub fn has_a_page_with_cookies_of(&self, url: &ServoUrl) -> bool {
+        let held = self.held();
+        let origin = url.origin();
+        let mut pages = held
+            .pipelines
+            .keys()
+            .copied()
+            .chain(Self::recently_released(&held).map(|(page, _)| page));
+        pages.any(|page| third_party::cookies_allowed(Some(page), Some(&origin), url))
     }
 
     /// The constellation says which address is that of the tab that `pipeline` is in (check 45).

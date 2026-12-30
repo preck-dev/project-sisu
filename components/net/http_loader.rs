@@ -60,7 +60,7 @@ use net_traits::{
     ConnectionTimingInfo, CookieSource, DOCUMENT_ACCEPT_HEADER_VALUE, DiscardFetch, NetworkError,
     RedirectEndValue, RedirectStartValue, ReferrerPolicy, ResourceAttribute, ResourceFetchTiming,
     ResourceFetchTimingContainer, ResourceTimeValue, ResourceTimingType, ServoCipherSuite,
-    ServoNamedGroup, ServoProtocolVersion, TlsSecurityInfo, TlsSecurityState,
+    ServoNamedGroup, ServoProtocolVersion, TlsSecurityInfo, TlsSecurityState, third_party,
 };
 use parking_lot::{Mutex, RwLock};
 use profile_traits::mem::{Report, ReportKind};
@@ -450,6 +450,23 @@ pub fn determine_requests_referrer(
             no_referrer_when_downgrade(referrer_source, current_url)
         },
     }
+}
+
+/// Whether cookies go with `request` when it asks for `url`, and are taken from the answer
+/// (`net_traits::third_party`). Asked for each address of a redirect.
+pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl) -> bool {
+    let document = match (&request.mode, &request.origin) {
+        (RequestMode::Navigate, _) => None,
+        (_, Origin::Origin(origin)) => Some(origin),
+        (_, Origin::Client) => request
+            .client
+            .as_ref()
+            .and_then(|client| match &client.origin {
+                Origin::Origin(origin) => Some(origin),
+                Origin::Client => None,
+            }),
+    };
+    third_party::cookies_allowed(request.pipeline_id, document, url)
 }
 
 fn set_request_cookies(
@@ -1978,11 +1995,13 @@ async fn http_network_or_cache_fetch(
         // Substep 1
         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
         // XXXManishearth http_loader has block_cookies: support content blocking here too
-        set_request_cookies(
-            &current_url,
-            &mut http_request.headers,
-            &context.state.cookie_jar,
-        );
+        if may_use_cookies(http_request, &current_url) {
+            set_request_cookies(
+                &current_url,
+                &mut http_request.headers,
+                &context.state.cookie_jar,
+            );
+        }
         // Substep 2
         if !http_request.headers.contains_key(header::AUTHORIZATION) {
             // Substep 3
@@ -3033,7 +3052,7 @@ async fn http_network_fetch(
 
     // TODO this step isn't possible yet
     // Step 15
-    if credentials_flag {
+    if credentials_flag && may_use_cookies(request, &url) {
         set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar);
     }
     context
