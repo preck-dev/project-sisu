@@ -4,6 +4,7 @@
 
 use std::borrow::ToOwned;
 use std::cell::OnceCell;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::thread;
 
@@ -179,23 +180,20 @@ impl SystemFontService {
                 SystemFontServiceMessage::GetFontKey(painter_id, result_sender) => {
                     self.fetch_font_keys_if_needed(painter_id);
 
-                    let _ = result_sender.send(
-                        self.free_font_keys
-                            .get_mut(&painter_id)
-                            .expect("We just filled the keys")
-                            .pop()
-                            .unwrap(),
-                    );
+                    // With no key to give, the sender is dropped, and who asked hears that.
+                    if let Some(key) = self.free_font_keys.get_mut(&painter_id).and_then(Vec::pop) {
+                        let _ = result_sender.send(key);
+                    }
                 },
                 SystemFontServiceMessage::GetFontInstanceKey(painter_id, result_sender) => {
                     self.fetch_font_keys_if_needed(painter_id);
-                    let _ = result_sender.send(
-                        self.free_font_instance_keys
-                            .get_mut(&painter_id)
-                            .expect("We just filled the keys")
-                            .pop()
-                            .unwrap(),
-                    );
+                    if let Some(key) = self
+                        .free_font_instance_keys
+                        .get_mut(&painter_id)
+                        .and_then(Vec::pop)
+                    {
+                        let _ = result_sender.send(key);
+                    }
                 },
                 SystemFontServiceMessage::PrefetchFontKeys(painter_id) => {
                     self.fetch_font_keys_if_needed(painter_id);
@@ -470,21 +468,20 @@ impl SystemFontService {
         let paint_api = &self.paint_api;
         let webrender_fonts = &mut self.webrender_fonts;
 
-        let font_key = *webrender_fonts.entry(font_map_key).or_insert_with(|| {
-            let font_key = self
-                .free_font_keys
-                .get_mut(&painter_id)
-                .expect("We just filled the keys")
-                .pop()
-                .unwrap();
-            match source.expect("Found above for a font that WebRender does not have") {
-                Ok(handle) => paint_api.add_system_font(font_key, handle),
-                Err(font) => {
-                    paint_api.add_font(font_key, font.data.as_ipc_shared_memory(), font.index)
-                },
-            }
-            font_key
-        });
+        let font_key = match webrender_fonts.entry(font_map_key) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                // No key, if no channel to ask for more could be made: no font instance.
+                let font_key = self.free_font_keys.get_mut(&painter_id)?.pop()?;
+                match source.expect("Found above for a font that WebRender does not have") {
+                    Ok(handle) => paint_api.add_system_font(font_key, handle),
+                    Err(font) => {
+                        paint_api.add_font(font_key, font.data.as_ipc_shared_memory(), font.index)
+                    },
+                }
+                *entry.insert(font_key)
+            },
+        };
 
         let entry_key = FontInstancesMapKey {
             font_key,
@@ -495,23 +492,22 @@ impl SystemFontService {
             font_instance_platform_options,
             process,
         };
-        Some(*self.font_instances.entry(entry_key).or_insert_with(|| {
-            let font_instance_key = self
-                .free_font_instance_keys
-                .get_mut(&painter_id)
-                .expect("We just filled the keys")
-                .pop()
-                .unwrap();
-            paint_api.add_font_instance(
-                font_instance_key,
-                font_key,
-                pt_size.to_f32_px(),
-                font_instance_options,
-                font_instance_platform_options,
-                variations,
-            );
-            font_instance_key
-        }))
+        let key = match self.font_instances.entry(entry_key) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let font_instance_key = self.free_font_instance_keys.get_mut(&painter_id)?.pop()?;
+                paint_api.add_font_instance(
+                    font_instance_key,
+                    font_key,
+                    pt_size.to_f32_px(),
+                    font_instance_options,
+                    font_instance_platform_options,
+                    variations,
+                );
+                *entry.insert(font_instance_key)
+            },
+        };
+        Some(key)
     }
 
     pub(crate) fn family_name_for_single_font_family(

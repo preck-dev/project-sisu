@@ -404,7 +404,10 @@ impl<'a> BlobResolver<'a> {
         let file_id = parse_blob_url(url)
             .inspect_err(|error| log::warn!("Failed to acquire token for {url}: {error}"))
             .ok()?;
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("Failed to acquire a token for {url}: no channel could be made");
+            return None;
+        };
         self.resource_threads
             .send(CoreResourceMsg::ToFileManager(
                 FileManagerThreadMsg::GetTokenForFile(file_id, sender),

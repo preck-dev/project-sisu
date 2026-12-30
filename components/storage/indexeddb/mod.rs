@@ -42,8 +42,11 @@ impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {
     fn new(
         mem_profiler_chan: MemProfilerChan,
         reporter_name: String,
+        (chan, port): (
+            GenericSender<IndexedDBThreadMsg>,
+            GenericReceiver<IndexedDBThreadMsg>,
+        ),
     ) -> GenericSender<IndexedDBThreadMsg> {
-        let (chan, port) = generic_channel::channel().unwrap();
         let chan2 = chan.clone();
 
         let manager_sender = chan.clone();

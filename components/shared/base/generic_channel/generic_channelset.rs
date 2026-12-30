@@ -87,14 +87,17 @@ impl<T: Serialize + for<'de> serde::Deserialize<'de>> From<IpcSelectionResult>
 }
 
 impl<T: Serialize + for<'de> Deserialize<'de>> GenericReceiverSet<T> {
-    /// Create a new ReceiverSet.
-    pub fn new() -> GenericReceiverSet<T> {
+    /// Create a new ReceiverSet. `None` if the system has nothing left to make one with.
+    pub fn new() -> Option<GenericReceiverSet<T>> {
         if use_ipc() {
-            GenericReceiverSet(GenericReceiverSetVariants::Ipc(
-                IpcReceiverSet::new().expect("Could not create ipc receiver"),
-            ))
+            let set = IpcReceiverSet::new()
+                .inspect_err(|error| log::warn!("Could not create a receiver set: {error}"))
+                .ok()?;
+            Some(GenericReceiverSet(GenericReceiverSetVariants::Ipc(set)))
         } else {
-            GenericReceiverSet(GenericReceiverSetVariants::Crossbeam(vec![]))
+            Some(GenericReceiverSet(GenericReceiverSetVariants::Crossbeam(
+                vec![],
+            )))
         }
     }
 

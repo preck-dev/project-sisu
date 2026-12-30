@@ -447,8 +447,10 @@ pub fn admit_relay<T>(record: &Arc<ProcessRecord>, target: GenericSender<T>) -> 
 where
     T: for<'de> Deserialize<'de> + Serialize + Send + 'static,
 {
-    let (sender, receiver) =
-        generic_channel::channel::<T>().expect("a channel for the content process");
+    let Some((sender, receiver)) = generic_channel::channel::<T>() else {
+        log::error!("No channel for the content process could be made");
+        return GenericSender::dead();
+    };
     let receiver = receiver.into_ipc().expect("several processes");
     let writer = record.unreadable_report();
     let checked = Arc::clone(record);

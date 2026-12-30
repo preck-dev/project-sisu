@@ -101,7 +101,7 @@ mod tests {
     fn post(method: Method) -> LoadData {
         let mut load = LoadData::new_for_new_unrelated_webview(address("https://first.example/"));
         load.method = method;
-        load.data = Some(create_request_body_with_content("a=1".to_owned()));
+        load.data = create_request_body_with_content("a=1".to_owned());
         load.form_post = Some(FormPost {
             url: address("https://first.example/"),
             body: GenericSharedMemory::from_bytes(b"a=1"),

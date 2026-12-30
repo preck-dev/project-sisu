@@ -451,15 +451,20 @@ impl CacheStorageEngine for MemCacheStorageEngine {
     }
 }
 
+/// The channel to a cache storage thread, made before the thread is started.
+type CacheStorageChannel = (
+    GenericSender<CacheStorageThreadMessage>,
+    GenericReceiver<CacheStorageThreadMessage>,
+);
+
 pub trait CacheStorageThreadFactory {
-    fn new() -> Self;
+    fn new(channel: CacheStorageChannel) -> Self;
 }
 
 impl CacheStorageThreadFactory for CacheStorageThreadHandle {
     /// <https://html.spec.whatwg.org/multipage/#starting-a-new-parallel-queue>
-    fn new() -> CacheStorageThreadHandle {
+    fn new((generic_sender, generic_receiver): CacheStorageChannel) -> CacheStorageThreadHandle {
         // Current memory-only implementation needs no tempdir or config dir.
-        let (generic_sender, generic_receiver) = generic_channel::channel().unwrap();
         let sender_clone = generic_sender.clone();
         // Step 1: Let parallelQueue be a new parallel queue.
         let (events_sender, events_receiver) = unbounded();

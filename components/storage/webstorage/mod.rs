@@ -39,6 +39,10 @@ pub trait WebStorageThreadFactory {
         storage_directory: Option<PathBuf>,
         mem_profiler_chan: MemProfilerChan,
         reporter_name: String,
+        channel: (
+            GenericSender<WebStorageThreadMsg>,
+            GenericReceiver<WebStorageThreadMsg>,
+        ),
     ) -> Self;
 }
 
@@ -47,8 +51,11 @@ impl WebStorageThreadFactory for GenericSender<WebStorageThreadMsg> {
         storage_directory: Option<PathBuf>,
         mem_profiler_chan: MemProfilerChan,
         reporter_name: String,
+        (chan, port): (
+            GenericSender<WebStorageThreadMsg>,
+            GenericReceiver<WebStorageThreadMsg>,
+        ),
     ) -> GenericSender<WebStorageThreadMsg> {
-        let (chan, port) = generic_channel::channel().unwrap();
         let chan2 = chan.clone();
         thread::Builder::new()
             .name("WebStorageManager".to_owned())

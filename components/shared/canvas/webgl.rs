@@ -104,7 +104,10 @@ impl WebGLThreads {
         painter_id: PainterId,
         lose_contexts: bool,
     ) -> Option<Vec<(WebViewId, u64)>> {
-        let (sender, receiver) = generic_channel::channel().expect("Failed to create IPC channel!");
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("WebGL is not told of a painter: no channel could be made");
+            return None;
+        };
         self.0
             .send(WebGLMsg::ClearPainterResources(
                 painter_id,

@@ -53,17 +53,20 @@ mod origin;
 mod storage_manager;
 
 pub trait ClientStorageThreadFactory {
-    fn new(storage_directory: &DataDirectory) -> Self;
+    fn new(storage_directory: &DataDirectory, channel: ClientStorageChannel) -> Self;
     /// A thread whose registry and databases are held in memory, for private pages.
-    fn in_memory() -> Self;
+    fn in_memory(channel: ClientStorageChannel) -> Self;
 }
 
 impl ClientStorageThreadFactory for ClientStorageThreadHandle {
-    fn new(storage_directory: &DataDirectory) -> ClientStorageThreadHandle {
+    fn new(
+        storage_directory: &DataDirectory,
+        channel: ClientStorageChannel,
+    ) -> ClientStorageThreadHandle {
         let storage_directory = storage_directory.subdirectory("client-storage-v1");
         std::fs::create_dir_all(&storage_directory)
             .expect("Failed to create ClientStorage storage directory");
-        spawn_client_storage_thread(move || {
+        spawn_client_storage_thread(channel, move || {
             SqliteEngine::new(storage_directory.clone()).unwrap_or_else(|error| {
                 warn!("Failed to initialize ClientStorage engine into storage dir: {error:?}");
                 SqliteEngine::memory(storage_directory).unwrap()
@@ -71,17 +74,23 @@ impl ClientStorageThreadFactory for ClientStorageThreadHandle {
         })
     }
 
-    fn in_memory() -> ClientStorageThreadHandle {
-        spawn_client_storage_thread(|| {
+    fn in_memory(channel: ClientStorageChannel) -> ClientStorageThreadHandle {
+        spawn_client_storage_thread(channel, || {
             SqliteEngine::without_files().expect("Failed to initialize ClientStorage in memory")
         })
     }
 }
 
+/// The channel to a client storage thread, made before the thread is started.
+type ClientStorageChannel = (
+    GenericSender<ClientStorageThreadMessage>,
+    GenericReceiver<ClientStorageThreadMessage>,
+);
+
 fn spawn_client_storage_thread(
+    (generic_sender, generic_receiver): ClientStorageChannel,
     engine: impl FnOnce() -> SqliteEngine + Send + 'static,
 ) -> ClientStorageThreadHandle {
-    let (generic_sender, generic_receiver) = generic_channel::channel().unwrap();
     let sender_clone = generic_sender.clone();
     thread::Builder::new()
         .name("ClientStorageThread".to_owned())

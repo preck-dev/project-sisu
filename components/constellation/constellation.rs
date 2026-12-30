@@ -164,7 +164,7 @@ use script_traits::{
 use servo_background_hang_monitor::HangMonitorRegister;
 use servo_base::generic_channel;
 use servo_base::generic_channel::{
-    GenericCallback, GenericSend, GenericSender, RoutedReceiver, SendError,
+    GenericCallback, GenericReceiver, GenericSend, GenericSender, RoutedReceiver, SendError,
 };
 use servo_base::id::{
     BrowsingContextId, CONSTELLATION_PIPELINE_NAMESPACE_ID, FIRST_CONTENT_PIPELINE_NAMESPACE_ID,
@@ -620,6 +620,10 @@ pub struct Constellation<STF, SWF> {
     /// The number of the current private session. It grows each time a session ends.
     pub(crate) private_session: u64,
 
+    /// The private session numbered `private_session` could not be started: there is no private
+    /// web view, and a new one is refused until it can be.
+    private_session_missing: bool,
+
     /// The threads of the current private session, for the embedder's managers.
     private_session_threads: PrivateSessionThreads,
 
@@ -920,6 +924,30 @@ pub struct InitialConstellationState {
 /// The number of warnings to include in each crash report.
 const WARNINGS_BUFFER_SIZE: usize = 32;
 
+/// What the person reads in a private window that cannot be opened.
+const NO_PRIVATE_SESSION: &str = "The private window could not be opened: the system has no file \
+                                  left to open. Close other programs or windows and try again.";
+
+/// The channel on which the thread `what` says that it has left, or `None`, with a line in the log.
+fn exit_channel(what: &str) -> Option<(GenericSender<()>, GenericReceiver<()>)> {
+    let channel = generic_channel::channel();
+    if channel.is_none() {
+        warn!("The {what} thread is not told to exit: no channel could be made");
+    }
+    channel
+}
+
+/// Wait for the thread `what`, if it was told to leave.
+fn wait_for_exit(what: &str, channel: Option<(GenericSender<()>, GenericReceiver<()>)>) {
+    if let Some((sender, receiver)) = channel {
+        // So that a thread that has gone without an answer is not waited for.
+        drop(sender);
+        if let Err(e) = receiver.recv() {
+            warn!("Exit {what} thread failed ({e:?})");
+        }
+    }
+}
+
 /// How long a quit waits for the pages to run their last handlers and end. More than
 /// `EXIT_COMPONENT_WAIT`, after which the hang monitor ends scripts that still run and their
 /// synchronous requests; what it cannot end is left behind after this time.
@@ -1074,6 +1102,7 @@ where
                     public_storage_threads: state.public_storage_threads,
                     private_storage_threads: state.private_storage_threads,
                     private_session: 0,
+                    private_session_missing: false,
                     private_session_threads: state.private_session_threads,
                     new_private_session_threads: state.new_private_session_threads,
                     ended_private_sessions: Vec::new(),
@@ -4491,8 +4520,9 @@ where
         let manager = match self.sw_managers.entry((origin.clone(), is_private)) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                let (own_sender, receiver) =
-                    generic_channel::channel().expect("Failed to create IPC channel!");
+                let Some((own_sender, receiver)) = generic_channel::channel() else {
+                    return warn!("No service worker manager for {origin:?}: no channel");
+                };
 
                 #[cfg_attr(not(feature = "multiprocess"), expect(unused_variables))]
                 let (resource_threads, manager_record) = Self::service_worker_resource_threads(
@@ -4550,12 +4580,19 @@ where
                 #[cfg(feature = "multiprocess")]
                 let sw_senders = match &manager_record {
                     Some(record) if opts::get().multiprocess => SWManagerSenders {
-                        paint_api: preck_broker::admit_paint_relay(
+                        paint_api: match preck_broker::admit_paint_relay(
                             record,
                             self.paint_proxy.sender.clone(),
                             self.paint_proxy.event_loop_waker.clone(),
-                        )
-                        .expect("a channel for the content process"),
+                        ) {
+                            Some(paint_api) => paint_api,
+                            None => {
+                                record.close();
+                                return warn!(
+                                    "No service worker manager for {origin:?}: no channel to paint"
+                                );
+                            },
+                        },
                         namespace_request_sender: {
                             record.serves_service_workers_of(&origin);
                             preck_broker::admit_namespace_requests(
@@ -4571,8 +4608,12 @@ where
                 let compile_share = ManagerShare::new(starter_share);
                 #[cfg(feature = "multiprocess")]
                 if opts::get().multiprocess {
-                    let (sender, receiver) = generic_channel::channel()
-                        .expect("Failed to create lifeline channel for sw");
+                    let Some((sender, receiver)) = generic_channel::channel() else {
+                        if let Some(record) = &manager_record {
+                            record.close();
+                        }
+                        return warn!("No service worker manager for {origin:?}: no lifeline");
+                    };
                     let manager_origin = origin.clone();
                     let mut content =
                         ServiceWorkerUnprivilegedContent::new(sw_senders, origin, Some(sender));
@@ -4808,24 +4849,16 @@ where
         // At this point, there are no active pipelines,
         // so we can safely block on other threads, without worrying about deadlock.
         // Channels to receive signals when threads are done exiting.
-        let (core_ipc_sender, core_ipc_receiver) =
-            generic_channel::oneshot().expect("Failed to create IPC channel!");
-        let (public_client_storage_generic_sender, public_client_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (private_client_storage_generic_sender, private_client_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (private_cache_storage_generic_sender, private_cache_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (public_cache_storage_generic_sender, public_cache_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (public_indexeddb_ipc_sender, public_indexeddb_ipc_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (private_indexeddb_ipc_sender, private_indexeddb_ipc_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (public_web_storage_generic_sender, public_web_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (private_web_storage_generic_sender, private_web_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
+        // A thread whose answer has no channel is not told to leave, and not waited for.
+        let core_exit = generic_channel::oneshot();
+        let public_client_storage_exit = exit_channel("public client storage");
+        let private_client_storage_exit = exit_channel("private client storage");
+        let private_cache_storage_exit = exit_channel("private cache storage");
+        let public_cache_storage_exit = exit_channel("public cache storage");
+        let public_indexeddb_exit = exit_channel("public indexeddb");
+        let private_indexeddb_exit = exit_channel("private indexeddb");
+        let public_web_storage_exit = exit_channel("public web storage");
+        let private_web_storage_exit = exit_channel("private web storage");
 
         for (_, resource_threads, storage_threads) in self.ended_private_sessions.drain(..) {
             Self::retire_private_threads(&resource_threads, &storage_threads);
@@ -4836,12 +4869,21 @@ where
             .send(net_traits::CoreResourceMsg::RetirePrivateSession);
 
         debug!("Exiting core resource threads.");
-        if let Err(e) = self
-            .public_resource_threads
-            .send(net_traits::CoreResourceMsg::Exit(core_ipc_sender))
-        {
-            warn!("Exit resource thread failed ({})", e);
-        }
+        let core_ipc_receiver = match core_exit {
+            Some((sender, receiver)) => {
+                if let Err(e) = self
+                    .public_resource_threads
+                    .send(net_traits::CoreResourceMsg::Exit(sender))
+                {
+                    warn!("Exit resource thread failed ({})", e);
+                }
+                Some(receiver)
+            },
+            None => {
+                warn!("The resource thread is not told to exit: no channel could be made");
+                None
+            },
+        };
 
         #[cfg(feature = "devtools")]
         if let Some(ref chan) = self.devtools_sender {
@@ -4853,69 +4895,85 @@ where
         }
 
         debug!("Exiting public client storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.public_storage_threads,
-            ClientStorageThreadMessage::Exit(public_client_storage_generic_sender),
-        ) {
-            warn!("Exit public client storage thread failed ({})", e);
+        if let Some((sender, _)) = &public_client_storage_exit {
+            if let Err(e) = generic_channel::GenericSend::send(
+                &self.public_storage_threads,
+                ClientStorageThreadMessage::Exit(sender.clone()),
+            ) {
+                warn!("Exit public client storage thread failed ({})", e);
+            }
         }
         debug!("Exiting private client storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.private_storage_threads,
-            ClientStorageThreadMessage::Exit(private_client_storage_generic_sender),
-        ) {
-            warn!("Exit private client storage thread failed ({})", e);
+        if let Some((sender, _)) = &private_client_storage_exit {
+            if let Err(e) = generic_channel::GenericSend::send(
+                &self.private_storage_threads,
+                ClientStorageThreadMessage::Exit(sender.clone()),
+            ) {
+                warn!("Exit private client storage thread failed ({})", e);
+            }
         }
 
         debug!("Exiting public cache storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.public_storage_threads,
-            CacheStorageThreadMessage::Exit(public_cache_storage_generic_sender),
-        ) {
-            warn!("Exit public cache storage thread failed ({})", e);
+        if let Some((sender, _)) = &public_cache_storage_exit {
+            if let Err(e) = generic_channel::GenericSend::send(
+                &self.public_storage_threads,
+                CacheStorageThreadMessage::Exit(sender.clone()),
+            ) {
+                warn!("Exit public cache storage thread failed ({})", e);
+            }
         }
         debug!("Exiting private cache storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.private_storage_threads,
-            CacheStorageThreadMessage::Exit(private_cache_storage_generic_sender),
-        ) {
-            warn!("Exit private cache storage thread failed ({})", e);
+        if let Some((sender, _)) = &private_cache_storage_exit {
+            if let Err(e) = generic_channel::GenericSend::send(
+                &self.private_storage_threads,
+                CacheStorageThreadMessage::Exit(sender.clone()),
+            ) {
+                warn!("Exit private cache storage thread failed ({})", e);
+            }
         }
 
         debug!("Exiting public indexeddb resource threads.");
-        if let Err(e) =
-            self.public_storage_threads
-                .send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(
-                    public_indexeddb_ipc_sender,
-                )))
-        {
-            warn!("Exit public indexeddb thread failed ({})", e);
+        if let Some((sender, _)) = &public_indexeddb_exit {
+            if let Err(e) =
+                self.public_storage_threads
+                    .send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(
+                        sender.clone(),
+                    )))
+            {
+                warn!("Exit public indexeddb thread failed ({})", e);
+            }
         }
 
         debug!("Exiting private indexeddb resource threads.");
-        if let Err(e) =
-            self.private_storage_threads
-                .send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(
-                    private_indexeddb_ipc_sender,
-                )))
-        {
-            warn!("Exit private indexeddb thread failed ({})", e);
+        if let Some((sender, _)) = &private_indexeddb_exit {
+            if let Err(e) =
+                self.private_storage_threads
+                    .send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(
+                        sender.clone(),
+                    )))
+            {
+                warn!("Exit private indexeddb thread failed ({})", e);
+            }
         }
 
         debug!("Exiting public web storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.public_storage_threads,
-            WebStorageThreadMsg::Exit(public_web_storage_generic_sender),
-        ) {
-            warn!("Exit public web storage thread failed ({})", e);
+        if let Some((sender, _)) = &public_web_storage_exit {
+            if let Err(e) = generic_channel::GenericSend::send(
+                &self.public_storage_threads,
+                WebStorageThreadMsg::Exit(sender.clone()),
+            ) {
+                warn!("Exit public web storage thread failed ({})", e);
+            }
         }
 
         debug!("Exiting private web storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.private_storage_threads,
-            WebStorageThreadMsg::Exit(private_web_storage_generic_sender),
-        ) {
-            warn!("Exit private web storage thread failed ({})", e);
+        if let Some((sender, _)) = &private_web_storage_exit {
+            if let Err(e) = generic_channel::GenericSend::send(
+                &self.private_storage_threads,
+                WebStorageThreadMsg::Exit(sender.clone()),
+            ) {
+                warn!("Exit private web storage thread failed ({})", e);
+            }
         }
 
         #[cfg(feature = "bluetooth")]
@@ -4957,8 +5015,10 @@ where
                     std::mem::take(&mut webview.browsing_context_group().borrow_mut().webgpus)
                 })
                 .filter_map(|(_, webgpu)| {
-                    let (sender, receiver) =
-                        generic_channel::oneshot().expect("Failed to create IPC channel!");
+                    let Some((sender, receiver)) = generic_channel::oneshot() else {
+                        warn!("A WebGPU thread is not told to exit: no channel could be made");
+                        return None;
+                    };
                     webgpu.exit(sender).is_ok().then_some(receiver)
                 })
                 .collect();
@@ -4983,33 +5043,19 @@ where
         self.system_font_service.exit();
 
         // Receive exit signals from threads.
-        if let Err(e) = core_ipc_receiver.recv() {
+        if let Some(receiver) = core_ipc_receiver &&
+            let Err(e) = receiver.recv()
+        {
             warn!("Exit resource thread failed ({:?})", e);
         }
-        if let Err(e) = public_client_storage_generic_receiver.recv() {
-            warn!("Exit public client storage thread failed ({:?})", e);
-        }
-        if let Err(e) = private_client_storage_generic_receiver.recv() {
-            warn!("Exit private client storage thread failed ({:?})", e);
-        }
-        if let Err(e) = private_cache_storage_generic_receiver.recv() {
-            warn!("Exit private cache storage thread failed ({:?})", e);
-        }
-        if let Err(e) = public_cache_storage_generic_receiver.recv() {
-            warn!("Exit public cache storage thread failed ({:?})", e);
-        }
-        if let Err(e) = public_indexeddb_ipc_receiver.recv() {
-            warn!("Exit public indexeddb thread failed ({:?})", e);
-        }
-        if let Err(e) = private_indexeddb_ipc_receiver.recv() {
-            warn!("Exit private indexeddb thread failed ({:?})", e);
-        }
-        if let Err(e) = public_web_storage_generic_receiver.recv() {
-            warn!("Exit public web storage thread failed ({:?})", e);
-        }
-        if let Err(e) = private_web_storage_generic_receiver.recv() {
-            warn!("Exit private web storage thread failed ({:?})", e);
-        }
+        wait_for_exit("public client storage", public_client_storage_exit);
+        wait_for_exit("private client storage", private_client_storage_exit);
+        wait_for_exit("private cache storage", private_cache_storage_exit);
+        wait_for_exit("public cache storage", public_cache_storage_exit);
+        wait_for_exit("public indexeddb", public_indexeddb_exit);
+        wait_for_exit("private indexeddb", private_indexeddb_exit);
+        wait_for_exit("public web storage", public_web_storage_exit);
+        wait_for_exit("private web storage", private_web_storage_exit);
 
         debug!("Shutting-down IPC router thread in constellation.");
         ROUTER.shutdown();
@@ -5986,6 +6032,17 @@ where
             link,
         }: NewWebViewDetails,
     ) {
+        // Refused whole: a private web view is never opened as an ordinary one.
+        if is_private && !self.have_private_session() {
+            self.constellation_to_embedder_proxy
+                .send(ConstellationToEmbedderMsg::Panic(
+                    webview_id,
+                    NO_PRIVATE_SESSION.to_owned(),
+                    None,
+                ));
+            return;
+        }
+
         let pipeline_id = PipelineId::new();
         let browsing_context_id = BrowsingContextId::from(webview_id);
         let mut load_data = LoadData::new_for_new_unrelated_webview(url);
@@ -6210,17 +6267,26 @@ where
             !*is_private
         });
         self.service_workers_pending_update.private_session_ended();
-        let (sw_manager_sender, sw_manager_receiver) =
-            generic_channel::channel().expect("Failed to create IPC channel!");
-        self.private_sw_manager_sender = sw_manager_sender;
-        self.private_sw_manager_receiver = sw_manager_receiver.route_preserving_errors();
         self.broadcast_channels.forget_private();
 
         // A new set of threads. What still holds a sender of the old one cannot reach it.
         let ended = self.private_session;
         self.private_session += 1;
         let (resource_threads, storage_threads) =
-            (self.new_private_session_threads)(self.private_session);
+            self.start_private_session().unwrap_or_else(|| {
+                // Nothing of the ended session is reachable, and there is no other one.
+                self.private_sw_manager_sender = GenericSender::dead();
+                self.private_sw_manager_receiver = crossbeam_channel::never();
+                (
+                    ResourceThreads::new(GenericSender::dead()),
+                    StorageThreads::new(
+                        GenericSender::dead(),
+                        GenericSender::dead(),
+                        GenericSender::dead(),
+                        GenericSender::dead(),
+                    ),
+                )
+            });
         self.private_session_threads.replace(
             self.private_session,
             resource_threads.clone(),
@@ -6259,6 +6325,42 @@ where
             .push((ended, resource_threads, storage_threads));
     }
 
+    /// Start what the private session numbered `self.private_session` needs: its threads and
+    /// the channel that its service worker managers answer on. `None` if not all of it can be
+    /// made; [`Self::private_session_missing`] then says so.
+    fn start_private_session(&mut self) -> Option<(ResourceThreads, StorageThreads)> {
+        let started = generic_channel::channel().and_then(|(sender, receiver)| {
+            let threads = (self.new_private_session_threads)(self.private_session)?;
+            self.private_sw_manager_sender = sender;
+            self.private_sw_manager_receiver = receiver.route_preserving_errors();
+            Some(threads)
+        });
+        self.private_session_missing = started.is_none();
+        if started.is_none() {
+            error!("No private session could be started; private windows are refused");
+        }
+        started
+    }
+
+    /// Whether there is a private session for a new private web view. One that could not be
+    /// started before is tried again.
+    fn have_private_session(&mut self) -> bool {
+        if !self.private_session_missing {
+            return true;
+        }
+        let Some((resource_threads, storage_threads)) = self.start_private_session() else {
+            return false;
+        };
+        self.private_session_threads.replace(
+            self.private_session,
+            resource_threads.clone(),
+            storage_threads.clone(),
+        );
+        self.private_resource_threads = resource_threads;
+        self.private_storage_threads = storage_threads;
+        true
+    }
+
     /// End the threads of ended private sessions once no event loop of theirs is left.
     fn retire_ended_private_sessions(&mut self) {
         if self.ended_private_sessions.is_empty() {
@@ -6286,22 +6388,22 @@ where
     ) {
         let _ = resource_threads.send(net_traits::CoreResourceMsg::RetirePrivateSession);
         // Nobody waits for the answers.
-        if let Some((sender, _)) = generic_channel::channel() {
+        if let Some((sender, _)) = exit_channel("private web storage") {
             let _ = generic_channel::GenericSend::send(
                 storage_threads,
                 WebStorageThreadMsg::Exit(sender),
             );
         }
-        if let Some((sender, _)) = generic_channel::channel() {
+        if let Some((sender, _)) = exit_channel("private IndexedDB") {
             let _ = storage_threads.send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(sender)));
         }
-        if let Some((sender, _)) = generic_channel::channel() {
+        if let Some((sender, _)) = exit_channel("private client storage") {
             let _ = generic_channel::GenericSend::send(
                 storage_threads,
                 ClientStorageThreadMessage::Exit(sender),
             );
         }
-        if let Some((sender, _)) = generic_channel::channel() {
+        if let Some((sender, _)) = exit_channel("private cache storage") {
             let _ = generic_channel::GenericSend::send(
                 storage_threads,
                 CacheStorageThreadMessage::Exit(sender),
@@ -10370,9 +10472,18 @@ where
         response_sender: GenericSender<Option<(GenericSender<CanvasMsg>, CanvasId)>>,
     ) {
         let (canvas_data_sender, canvas_data_receiver) = unbounded();
-        let (canvas_sender, canvas_ipc_sender) = self
-            .canvas
-            .get_or_init(|| self.create_canvas_paint_thread());
+        // A thread that could not be started is tried again at the next request.
+        if self.canvas.get().is_none() &&
+            let Some(canvas) = self.create_canvas_paint_thread()
+        {
+            let _ = self.canvas.set(canvas);
+        }
+        let Some((canvas_sender, canvas_ipc_sender)) = self.canvas.get() else {
+            if let Err(e) = response_sender.send(None) {
+                warn!("Create canvas paint thread response failed ({})", e);
+            }
+            return;
+        };
 
         let response = if let Err(e) = canvas_sender.send(ConstellationCanvasMsg::Create {
             sender: canvas_data_sender,
@@ -12317,7 +12428,7 @@ where
 
     fn create_canvas_paint_thread(
         &self,
-    ) -> (Sender<ConstellationCanvasMsg>, GenericSender<CanvasMsg>) {
+    ) -> Option<(Sender<ConstellationCanvasMsg>, GenericSender<CanvasMsg>)> {
         CanvasPaintThread::start(
             self.paint_proxy.cross_process_paint_api.clone(),
             self.mem_profiler_chan.clone(),

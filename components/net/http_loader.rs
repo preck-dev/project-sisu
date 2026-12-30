@@ -1753,7 +1753,9 @@ pub async fn http_redirect_fetch(
         if body.source_is_null() {
             return Response::network_error(NetworkError::ConnectionFailure);
         }
-        body.extract_source();
+        if !body.extract_source() {
+            return Response::network_error(NetworkError::ConnectionFailure);
+        }
     }
 
     // Steps 15-17 relate to timing, which is not implemented 1:1 with the spec.
@@ -2808,8 +2810,10 @@ async fn http_network_fetch(
                         Refusal::Changed.to_string(),
                     ));
                 }
-                if let Some(body) = request.body.as_mut() {
-                    body.extract_source();
+                if let Some(body) = request.body.as_mut() &&
+                    !body.extract_source()
+                {
+                    return Response::network_error(NetworkError::ConnectionFailure);
                 }
                 body = request.body.as_ref().map(|body| body.clone_stream());
                 let (sender, receiver) = unbounded_channel();

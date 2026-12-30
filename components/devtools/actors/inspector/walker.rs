@@ -271,7 +271,7 @@ impl Actor for WalkerActor {
                     .ok_or(ActorError::MissingParameter)?
                     .as_str()
                     .ok_or(ActorError::BadParameterType)?;
-                let (tx, rx) = generic_channel::channel().unwrap();
+                let (tx, rx) = generic_channel::channel().ok_or(ActorError::Internal)?;
                 browsing_context_actor
                     .script_chan()
                     .send(QuerySelector(
@@ -500,7 +500,10 @@ pub fn find_child(
     let script_chan = browsing_context.script_chan();
     let pipeline = browsing_context.pipeline_id();
 
-    let (tx, rx) = generic_channel::channel().unwrap();
+    let Some((tx, rx)) = generic_channel::channel() else {
+        log::warn!("A node is not found: no channel could be made");
+        return Err(vec![]);
+    };
     script_chan
         .send(GetChildren(
             pipeline,
