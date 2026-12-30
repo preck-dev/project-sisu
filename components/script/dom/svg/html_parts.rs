@@ -16,7 +16,7 @@
 //! `<foreignObject>`'s clip to its own box, only transforms are followed. What cannot be shown this
 //! way is left to [`ForeignObjectFill`](super::foreign_object::ForeignObjectFill), or left out.
 
-use html5ever::{local_name, ns};
+use html5ever::ns;
 use js::context::JSContext;
 use layout_api::{SVGHtml, SVGHtmlBox, SVGLength, SVGViewBox};
 use malloc_size_of_derive::MallocSizeOf;
@@ -32,11 +32,12 @@ use stylo_atoms::Atom;
 use crate::dom::bindings::codegen::Bindings::NodeBinding::NodeMethods;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::DomRoot;
+use crate::dom::bindings::str::DOMString;
+use crate::dom::characterdata::comment::Comment;
 use crate::dom::document::Document;
 use crate::dom::element::Element;
 use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::Node;
-use crate::dom::svg::svgdefselement::SVGDefsElement;
 use crate::dom::svg::svgsvgelement::SVGSVGElement;
 use crate::dom::svg::svguseelement::{SVGUseElement, UseReference};
 
@@ -61,6 +62,21 @@ impl HtmlPlan {
     pub(crate) fn new(svg: &SVGSVGElement) -> Self {
         let root = svg.upcast::<Node>();
         let element = svg.upcast::<Element>();
+        // Most are icons without a `<foreignObject>`, which need nothing of what follows.
+        let has_foreign_object = root
+            .traverse_preorder(ShadowIncluding::No)
+            .filter_map(DomRoot::downcast::<Element>)
+            .any(|element| &**element.local_name() == "foreignObject");
+        if !has_foreign_object {
+            return Self {
+                indices: Vec::new(),
+                html: SVGHtml {
+                    boxes: Vec::new(),
+                    view_box: None,
+                    root_transform: IDENTITY,
+                },
+            };
+        }
         let root_transform = match attribute(element, "transform") {
             None => Some(IDENTITY),
             Some(value) => parse_transform(&value).filter(|transform| is_finite(transform)),
@@ -113,10 +129,6 @@ impl HtmlPlan {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.indices.is_empty()
-    }
-
-    pub(crate) fn indices(&self) -> &[usize] {
-        &self.indices
     }
 
     pub(crate) fn into_parts(self) -> (Vec<usize>, SVGHtml) {
@@ -317,39 +329,37 @@ fn view_box(element: &Element) -> Option<SVGViewBox> {
     })
 }
 
-/// Cut a copy of the tree of an `<svg>` down to one part: what comes after the `<foreignObject>`
-/// number `part - 1` and before the next one. `boxes` are the copies of the `<foreignObject>`
-/// elements, which are taken out. Returns whether anything is left to draw.
-pub(crate) fn keep_part(
+/// Make a copy of the tree of an `<svg>` ready to be written out once for all of its parts. `boxes`
+/// are the copies of the `<foreignObject>` elements, which are taken out; part `n` is what comes
+/// after the `<foreignObject>` number `n - 1` and before the next one. What is drawn gets a comment
+/// before and after it that says which part it is in. `nonce` begins these comments, and the page
+/// does not know it.
+pub(crate) fn mark_parts(
     cx: &mut JSContext,
     document: &Document,
     root: &Node,
     boxes: &[&Node],
-    part: usize,
-) -> bool {
-    // What a `<use>` in the part may still need, although it is drawn in another one.
-    let elsewhere = SVGDefsElement::new(cx, local_name!("defs"), None, document, None);
+    nonce: &str,
+) {
     let mut walk = Walk {
+        document,
         boxes,
-        part,
+        nonce,
         current: 0,
-        has_content: false,
     };
-    walk.children(cx, root, elsewhere.upcast());
-    let _ = root.AppendChild(cx, elsewhere.upcast());
-    walk.has_content
+    walk.children(cx, root);
 }
 
 struct Walk<'a> {
+    document: &'a Document,
     boxes: &'a [&'a Node],
-    part: usize,
+    nonce: &'a str,
     /// The part that the walk is in.
     current: usize,
-    has_content: bool,
 }
 
 impl Walk<'_> {
-    fn children(&mut self, cx: &mut JSContext, parent: &Node, elsewhere: &Node) {
+    fn children(&mut self, cx: &mut JSContext, parent: &Node) {
         let children: Vec<_> = parent.children().collect();
         for child in children {
             let Some(element) = child.downcast::<Element>() else {
@@ -361,24 +371,70 @@ impl Walk<'_> {
                 continue;
             }
             match &**element.local_name() {
-                "g" | "a" => self.children(cx, &child, elsewhere),
+                "g" | "a" => self.children(cx, &child),
                 // These are not drawn where they are.
                 "clipPath" | "defs" | "desc" | "filter" | "linearGradient" | "marker" |
                 "mask" | "metadata" | "pattern" | "radialGradient" | "style" | "symbol" |
                 "title" => {},
-                _ if self.current == self.part => self.has_content = true,
                 _ => {
                     let has_id = child
                         .traverse_preorder(ShadowIncluding::No)
                         .filter_map(DomRoot::downcast::<Element>)
                         .any(|element| element.get_id().is_some());
-                    if has_id {
-                        let _ = elsewhere.AppendChild(cx, &child);
-                    } else {
-                        let _ = parent.RemoveChild(cx, &child);
-                    }
+                    let start = format!("{} {} {}", self.nonce, self.current, u8::from(has_id));
+                    self.comment(cx, parent, start, Some(&child));
+                    let end = self.nonce.to_owned();
+                    self.comment(cx, parent, end, child.GetNextSibling().as_deref());
                 },
             }
         }
     }
+
+    fn comment(&self, cx: &mut JSContext, parent: &Node, data: String, before: Option<&Node>) {
+        let comment = Comment::new(cx, DOMString::from(data), self.document, None);
+        let _ = parent.InsertBefore(cx, comment.upcast(), before);
+    }
+}
+
+/// Cut the source of a tree that [`mark_parts`] has seen into the sources of its `count` parts.
+/// Each also tells whether it draws anything.
+pub(crate) fn split_parts(source: &str, nonce: &str, count: usize) -> Vec<(String, bool)> {
+    const END: &str = "</svg>";
+    let marker = format!("<!--{nonce}");
+    let mut pieces = source.split(&marker);
+    let first = pieces.next().unwrap_or_default();
+    // Each source, what a `<use>` in it may still need although it is drawn in another part, and
+    // whether it draws anything.
+    let mut parts = vec![(first.to_owned(), String::new(), false); count];
+    for piece in pieces {
+        let Some((header, text)) = piece.split_once("-->") else {
+            continue;
+        };
+        // What follows a segment is in every part.
+        let Some((part, has_id)) = header.trim_start().split_once(' ') else {
+            parts
+                .iter_mut()
+                .for_each(|(source, ..)| source.push_str(text));
+            continue;
+        };
+        let part: usize = part.parse().unwrap_or_default();
+        for (index, (source, elsewhere, has_content)) in parts.iter_mut().enumerate() {
+            if index == part {
+                source.push_str(text);
+                *has_content = true;
+            } else if has_id == "1" {
+                elsewhere.push_str(text);
+            }
+        }
+    }
+    parts
+        .into_iter()
+        .map(|(mut source, elsewhere, has_content)| {
+            if !elsewhere.is_empty() && source.ends_with(END) {
+                source.truncate(source.len() - END.len());
+                source.extend(["<defs>", &elsewhere, "</defs>", END]);
+            }
+            (source, has_content)
+        })
+        .collect()
 }
