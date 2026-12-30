@@ -10,6 +10,7 @@ use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use euclid::Rect;
 use euclid::default::Transform2D;
 use itertools::Itertools;
+use layout_api::SVGHtmlClip;
 use malloc_size_of_derive::MallocSizeOf;
 use once_cell::race::OnceBox;
 use servo_arc::Arc as ServoArc;
@@ -23,6 +24,7 @@ use style::computed_values::overflow_x::T as ComputedOverflow;
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
 use style::values::computed::OutlineStyle;
+use webrender_api::units::{LayoutPoint, LayoutRect, LayoutSize};
 
 use super::{BaseFragment, BaseFragmentInfo, CollapsedBlockMargins, Fragment, FragmentFlags};
 use crate::SharedStyle;
@@ -101,6 +103,76 @@ pub(crate) struct BoxFragmentRareData {
     /// origin of the `<svg>`'s content box.
     #[ignore_malloc_size_of = "Does not allocate"]
     pub svg_transform: Option<Transform2D<f32>>,
+
+    /// For the box of a `<foreignObject>`: the `clip-path`s of its element and of the ancestors
+    /// of that in the `<svg>`.
+    #[ignore_malloc_size_of = "Small and only for few boxes"]
+    pub svg_clips: Box<[SVGClip]>,
+}
+
+/// A rectangle with rounded corners that clips, in a space of its own.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SVGClip {
+    /// What takes `rect` to its place, from the origin of the `<svg>`'s content box.
+    pub transform: Transform2D<f32>,
+    pub rect: LayoutRect,
+    pub radius: LayoutSize,
+}
+
+impl SVGClip {
+    /// `viewport` is what percentages refer to, `box_rect` the clipped box in user units, and
+    /// `to_content_box` takes these to the content box of the `<svg>`.
+    ///
+    /// `None` where the numbers cannot be shown: large and small ones can multiply to more than a
+    /// number can hold, and a transform can take the plane to a line.
+    pub(crate) fn new(
+        clip: &SVGHtmlClip,
+        viewport: (f32, f32),
+        box_rect: LayoutRect,
+        to_content_box: &Transform2D<f32>,
+    ) -> Option<Self> {
+        let reference = if clip.of_box { (1., 1.) } else { viewport };
+        let mut x = clip.x.resolve(reference.0);
+        let mut y = clip.y.resolve(reference.1);
+        let mut width = clip.width.resolve(reference.0).max(0.);
+        let mut height = clip.height.resolve(reference.1).max(0.);
+        let mut radius_x = clip.radius_x.resolve(reference.0);
+        let mut radius_y = clip.radius_y.resolve(reference.1);
+        if clip.of_box {
+            let size = box_rect.size();
+            x = box_rect.min.x + x * size.width;
+            y = box_rect.min.y + y * size.height;
+            width *= size.width;
+            height *= size.height;
+            radius_x *= size.width;
+            radius_y *= size.height;
+        }
+        let [a, b, c, d, e, f] = clip.transform;
+        let transform = Transform2D::new(a, b, c, d, e, f).then(to_content_box);
+        let rect = LayoutRect::from_origin_and_size(
+            LayoutPoint::new(x, y),
+            LayoutSize::new(width, height),
+        );
+        // This comes first: `clamp` panics on a bound that is not a number.
+        let is_finite = transform
+            .to_array()
+            .iter()
+            .chain(&[
+                x, y, width, height, rect.max.x, rect.max.y, radius_x, radius_y,
+            ])
+            .all(|value| value.is_finite());
+        if !is_finite || !transform.is_invertible() {
+            return None;
+        }
+        Some(Self {
+            transform,
+            rect,
+            radius: LayoutSize::new(
+                radius_x.clamp(0., width / 2.),
+                radius_y.clamp(0., height / 2.),
+            ),
+        })
+    }
 }
 
 impl BoxFragmentRareData {
@@ -115,6 +187,7 @@ impl BoxFragmentRareData {
                     generated_clip_id: None,
                     generated_scroll_tree_node_id: None,
                     svg_transform: None,
+                    svg_clips: Default::default(),
                 })))
             })
             .unwrap_or_default()
@@ -367,6 +440,19 @@ impl BoxFragment {
 
     pub(crate) fn set_svg_transform(&mut self, transform: Transform2D<f32>) {
         self.ensure_rare_data().svg_transform = Some(transform);
+    }
+
+    pub(crate) fn set_svg_clips(&mut self, clips: Box<[SVGClip]>) {
+        if !clips.is_empty() {
+            self.ensure_rare_data().svg_clips = clips;
+        }
+    }
+
+    pub(crate) fn svg_clips(&self) -> Box<[SVGClip]> {
+        self.rare_data
+            .get()
+            .map(|rare_data| rare_data.borrow().svg_clips.clone())
+            .unwrap_or_default()
     }
 
     pub(crate) fn svg_transform(&self) -> Option<Transform2D<f32>> {

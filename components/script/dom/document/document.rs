@@ -53,7 +53,7 @@ use net_traits::request::{
     InsecureRequestsPolicy, PreloadId, PreloadKey, PreloadedResources, RequestBuilder,
     UpgradeInsecureNavigations,
 };
-use net_traits::{ReferrerPolicy, ResourceFetchTiming};
+use net_traits::{ReferrerPolicy, ResourceFetchTiming, third_party};
 use paint_api::display_list::PaintTimingInfo;
 use percent_encoding::percent_decode;
 use profile_traits::mem::{Report, ReportKind};
@@ -738,6 +738,8 @@ pub(crate) struct Document {
     /// back is due, and that time.
     #[no_trace]
     intersection_observer_delay_timer: Cell<Option<(OneshotTimerHandle, CrossProcessInstant)>>,
+    /// Whether a timer is set for [`Self::whole_display_list_due`].
+    whole_display_list_planned: Cell<bool>,
     /// <https://html.spec.whatwg.org/multipage/#lazy-load-intersection-observer>
     lazy_load_intersection_observer: MutNullableDom<IntersectionObserver>,
     /// The node that is currently highlighted by the devtools
@@ -3654,6 +3656,16 @@ impl Document {
         }
     }
 
+    /// Whether this document gets and sets the cookies of `url`: not if it is embedded in
+    /// another site (`net_traits::third_party`). The first process checks it too.
+    pub(crate) fn may_use_cookies(&self, url: &ServoUrl) -> bool {
+        third_party::cookies_allowed(
+            Some(self.window.as_global_scope().pipeline_id()),
+            Some(self.origin().immutable()),
+            url,
+        )
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#cookie-averse-document-object>
     pub(crate) fn is_cookie_averse(&self) -> bool {
         !self.has_browsing_context || !url_has_network_scheme(&self.url())
@@ -4308,6 +4320,33 @@ impl Document {
             );
             (handle, due)
         }));
+    }
+
+    /// Layout may have cut the last display list to what is near the visible area (issue
+    /// #2357). The whole page is listed again once no other list has followed for a while.
+    pub(crate) fn plan_whole_display_list(&self) {
+        if self.whole_display_list_planned.get() {
+            return;
+        }
+        let Some(due_in) = self.window.layout().whole_list_due_in() else {
+            return;
+        };
+        self.window
+            .as_global_scope()
+            .schedule_callback(OneshotTimerCallback::WholeDisplayListDue, due_in);
+        self.whole_display_list_planned.set(true);
+    }
+
+    /// The timer of [`Self::plan_whole_display_list`] has fired.
+    pub(crate) fn whole_display_list_due(&self) {
+        self.whole_display_list_planned.set(false);
+        let due_in = self.window.layout().whole_list_due_in();
+        if due_in.is_some_and(|due_in| due_in.is_zero()) {
+            self.window.layout().set_needs_new_display_list();
+        } else {
+            // Other lists were built since the timer was set.
+            self.plan_whole_display_list();
+        }
     }
 
     /// The timer of [`Self::plan_update_for_delayed_intersection_targets`] has fired.
@@ -5078,6 +5117,7 @@ impl Document {
             intersection_observer_task_queued: Cell::new(false),
             intersection_observers: Default::default(),
             intersection_observer_delay_timer: Default::default(),
+            whole_display_list_planned: Default::default(),
             lazy_load_intersection_observer: Default::default(),
             highlighted_dom_node: Default::default(),
             lcp_candidates: DomRefCell::new(Default::default()),
@@ -7727,6 +7767,9 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
         }
 
         let url = self.url();
+        if !self.may_use_cookies(&url) {
+            return Ok(DOMString::new());
+        }
         let (tx, rx) =
             profile_generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let _ = self
@@ -7748,7 +7791,7 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
             return Err(Error::Security(Some("Document's origin is opaque".into())));
         }
 
-        if !cookie.is_valid_for_cookie() {
+        if !cookie.is_valid_for_cookie() || !self.may_use_cookies(&self.url()) {
             return Ok(());
         }
 

@@ -34,6 +34,7 @@ use itertools::Itertools;
 use net::async_runtime::spawn_task;
 use net::cookie::ServoCookie;
 use net::cookie_storage::CookieStorage;
+use net::embedder::NetToEmbedderMsg;
 use net::fetch::methods::{self, CancellationListener};
 use net::http_loader::{determine_requests_referrer, serialize_origin};
 use net::resource_thread::AuthCacheEntry;
@@ -47,10 +48,11 @@ use net_traits::request::{
     create_request_body_with_content,
 };
 use net_traits::response::{Response, ResponseBody};
+use net_traits::third_party::{self, Above};
 use net_traits::{CookieSource, FetchTaskTarget, NetworkError, ReferrerPolicy, get_current_locale};
 use parking_lot::{Mutex, RwLock};
 use servo_base::generic_channel::GenericSharedMemory;
-use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
+use servo_base::id::{Index, PipelineId, PipelineNamespaceId, TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
 use servo_url::{ImmutableOrigin, ServoUrl};
 use tokio::sync::watch;
 use url::Url;
@@ -2650,4 +2652,77 @@ fn test_backpressure_following_redirect() {
     spawn_blocking_task(async move {
         methods::fetch(request, &mut target, &mut context).await;
     });
+}
+
+/// A site that is embedded in another one is told no password, from the cache or from the person,
+/// who is not asked: it would name them as well as a cookie does (`net_traits::third_party`).
+#[test]
+fn test_an_embedded_page_is_sent_no_password() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let received = asked.clone();
+    let handler =
+        move |request: HyperRequest<Incoming>,
+              response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            let identified = request.headers().contains_key(header::AUTHORIZATION);
+            received.lock().push(identified);
+            if !identified {
+                *response.status_mut() = StatusCode::UNAUTHORIZED;
+                response
+                    .headers_mut()
+                    .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Basic"));
+            }
+        };
+    let (server, url) = make_server(handler);
+    let other = ServoUrl::parse("http://elsewhere.example/")
+        .unwrap()
+        .origin();
+
+    for (index, above, cached, expected) in [
+        (1, Above::Nothing, true, vec![true]),
+        (2, Above::Nothing.with(&other), true, vec![false]),
+        (3, Above::Nothing, false, vec![false, true]),
+        (4, Above::Nothing.with(&other), false, vec![false]),
+    ] {
+        let page = PipelineId {
+            namespace_id: PipelineNamespaceId(2390),
+            index: Index::new(index).unwrap(),
+        };
+        third_party::note_page(page, above);
+        let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
+            .method(Method::GET)
+            .destination(Destination::Document)
+            .mode(RequestMode::Navigate)
+            .origin(url.url().origin())
+            .pipeline_id(Some(page))
+            .credentials_mode(CredentialsMode::Include)
+            .policy_container(Default::default())
+            .build();
+        let (embedder_proxy, embedder_receiver) = create_generic_embedder_proxy_and_receiver();
+        // Answers the prompt, if there is one.
+        let person = std::thread::spawn(move || {
+            while let Ok(message) = embedder_receiver.recv() {
+                if let NetToEmbedderMsg::RequestAuthentication(_, _, _, answer) = message {
+                    let _ = answer.send(Some(AuthenticationResponse {
+                        username: "username".to_owned(),
+                        password: "test".to_owned(),
+                    }));
+                }
+            }
+        });
+        let mut context = new_fetch_context(None, Some(embedder_proxy), None);
+        if cached {
+            context.state.auth_cache.write().entries.insert(
+                url.url().origin().ascii_serialization().into_owned(),
+                AuthCacheEntry {
+                    user_name: "username".to_owned(),
+                    password: "test".to_owned(),
+                },
+            );
+        }
+        fetch_with_context(request, &mut context);
+        drop(context);
+        assert_eq!(std::mem::take(&mut *asked.lock()), expected, "page {index}");
+        drop(person);
+    }
+    let _ = server.close();
 }

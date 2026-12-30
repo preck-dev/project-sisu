@@ -11,22 +11,30 @@
 //! is painted below the first `<foreignObject>`, what is between two of them, and what is above
 //! the last one.
 //!
-//! That is only right while nothing between the `<svg>` and the `<foreignObject>` acts on a group
-//! as a whole, such as opacity or a clip path: a part of a group is not the group. Other than the
-//! `<foreignObject>`'s clip to its own box, only transforms are followed. What cannot be shown this
-//! way is left to [`ForeignObjectFill`](super::foreign_object::ForeignObjectFill), or left out.
+//! A part of a group is not the group. So where a group between the `<svg>` and a
+//! `<foreignObject>` has an opacity, the picture is also cut where the group begins and ends, and
+//! layout paints what is between as one. A clip path does the same to each part as to the whole;
+//! layout clips the HTML with it where its shape is one rectangle, circle or ellipse. Other than
+//! these, only transforms are followed. What cannot be shown this way (a filter, a mask, a blend
+//! mode, other clip paths) is left to
+//! [`ForeignObjectFill`](super::foreign_object::ForeignObjectFill), or left out.
 
 use html5ever::{LocalName, local_name, ns};
 use js::context::{JSContext, NoGC};
-use layout_api::{SVGHtml, SVGHtmlBox, SVGLength, SVGViewBox, svg_element_hides_its_content};
+use layout_api::{
+    SVGHtml, SVGHtmlBox, SVGHtmlClip, SVGHtmlCut, SVGHtmlStep, SVGLength, SVGViewBox,
+    svg_element_hides_its_content,
+};
 use malloc_size_of_derive::MallocSizeOf;
-use rustc_hash::FxHashSet;
+use percent_encoding::percent_decode_str;
+use rustc_hash::{FxHashMap, FxHashSet};
 use style::computed_values::isolation::T as Isolation;
 use style::computed_values::mix_blend_mode::T as MixBlendMode;
 use style::computed_values::position::T as Position;
-use style::values::computed::Size;
+use style::dom::OpaqueNode;
 use style::values::computed::basic_shape::ClipPath;
 use style::values::computed::image::Image;
+use style::values::computed::{Size, TransformOrigin, Visibility};
 use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
 use stylo_atoms::Atom;
 
@@ -38,14 +46,14 @@ use crate::dom::characterdata::comment::Comment;
 use crate::dom::document::Document;
 use crate::dom::element::Element;
 use crate::dom::iterators::ShadowIncluding;
-use crate::dom::node::Node;
+use crate::dom::node::{Node, NodeTraits};
 use crate::dom::svg::svgdefselement::SVGDefsElement;
 use crate::dom::svg::svgsvgelement::SVGSVGElement;
 use crate::dom::svg::svguseelement::{SVGUseElement, UseReference};
 
-/// Each `<foreignObject>` that layout shows makes one more picture of the whole SVG, so one SVG
-/// only gets so many. Those after the last are left out.
-const MAX_BOXES: usize = 16;
+/// Each cut makes one more picture of the whole SVG, so one SVG only gets so many: with the first
+/// picture 17. A `<foreignObject>` is one cut and a group two. What does not fit is left out.
+const MAX_CUTS: usize = 16;
 
 const IDENTITY: [f32; 6] = [1., 0., 0., 1., 0., 0.];
 
@@ -54,6 +62,9 @@ const IDENTITY: [f32; 6] = [1., 0., 0., 1., 0., 0.];
 pub(crate) struct HtmlPlan {
     /// Their places in the tree of the `<svg>`, in preorder.
     indices: Vec<usize>,
+    /// Those of the groups around them that layout paints as a whole, in the order in which they
+    /// begin.
+    groups: Vec<usize>,
     /// What layout has to know, without the pictures.
     html: SVGHtml,
 }
@@ -72,8 +83,10 @@ impl HtmlPlan {
         if !has_foreign_object {
             return Self {
                 indices: Vec::new(),
+                groups: Vec::new(),
                 html: SVGHtml {
                     boxes: Vec::new(),
+                    cuts: Vec::new(),
                     view_box: None,
                     root_transform: IDENTITY,
                 },
@@ -92,14 +105,20 @@ impl HtmlPlan {
         });
         let mut plan = Self {
             indices: Vec::new(),
+            groups: Vec::new(),
             html: SVGHtml {
                 boxes: Vec::new(),
+                cuts: Vec::new(),
                 view_box,
                 root_transform: root_transform.unwrap_or(IDENTITY),
             },
         };
         // The picture has these, and the HTML would not.
-        if has_group_attribute(element) || root_transform.is_none() || !is_view_box_usable {
+        if has_group_attribute(element) ||
+            attribute(element, "clip-path").is_some_and(|value| value != "none") ||
+            root_transform.is_none() ||
+            !is_view_box_usable
+        {
             return plan;
         }
         // The content of a group that a `<use>` shows again cannot be cut apart.
@@ -116,15 +135,56 @@ impl HtmlPlan {
             })
             .collect();
 
+        let mut places = FxHashMap::default();
+        let mut open: Vec<OpaqueNode> = Vec::new();
+        let cut = |node, step| SVGHtmlCut {
+            node,
+            step,
+            picture_above: None,
+            previous_picture_above: None,
+        };
         for (index, node) in root.traverse_preorder(ShadowIncluding::No).enumerate() {
-            if plan.indices.len() == MAX_BOXES {
+            // Each open group still needs the cut at its end.
+            if plan.html.cuts.len() + open.len() >= MAX_CUTS {
                 break;
             }
-            let Some(html_box) = html_box(root, &node, &used) else {
+            places.insert(node.to_opaque(), index);
+            let Some((html_box, groups)) = html_box(root, &node, &used) else {
                 continue;
             };
+            let kept = open
+                .iter()
+                .zip(&groups)
+                .take_while(|(open, (group, _))| *open == group)
+                .count();
+            let ends = open.len() - kept;
+            let starts = groups.len() - kept;
+            if plan.html.cuts.len() + ends + starts + 1 + groups.len() > MAX_CUTS {
+                continue;
+            }
+            while open.len() > kept {
+                let group = open.pop().expect("Longer than `kept`");
+                plan.html.cuts.push(cut(group, SVGHtmlStep::GroupEnd));
+            }
+            for (group, opacity) in &groups[kept..] {
+                let Some(place) = places.get(group) else {
+                    continue;
+                };
+                plan.groups.push(*place);
+                open.push(*group);
+                plan.html
+                    .cuts
+                    .push(cut(*group, SVGHtmlStep::GroupStart(*opacity)));
+            }
+            plan.html.cuts.push(cut(
+                node.to_opaque(),
+                SVGHtmlStep::Box(plan.html.boxes.len()),
+            ));
             plan.indices.push(index);
             plan.html.boxes.push(html_box);
+        }
+        while let Some(group) = open.pop() {
+            plan.html.cuts.push(cut(group, SVGHtmlStep::GroupEnd));
         }
         plan
     }
@@ -133,8 +193,8 @@ impl HtmlPlan {
         self.indices.is_empty()
     }
 
-    pub(crate) fn into_parts(self) -> (Vec<usize>, SVGHtml) {
-        (self.indices, self.html)
+    pub(crate) fn into_parts(self) -> (Vec<usize>, Vec<usize>, SVGHtml) {
+        (self.indices, self.groups, self.html)
     }
 
     /// Whether `html` was made from a plan like this one.
@@ -144,20 +204,20 @@ impl HtmlPlan {
         };
         html.view_box == self.html.view_box &&
             html.root_transform == self.html.root_transform &&
-            html.boxes.len() == self.html.boxes.len() &&
-            html.boxes.iter().zip(&self.html.boxes).all(|(old, new)| {
-                old.node == new.node &&
-                    old.transform == new.transform &&
-                    old.x == new.x &&
-                    old.y == new.y &&
-                    old.width == new.width &&
-                    old.height == new.height
-            })
+            html.boxes == self.html.boxes &&
+            html.cuts.len() == self.html.cuts.len() &&
+            html.cuts
+                .iter()
+                .zip(&self.html.cuts)
+                .all(|(old, new)| old.node == new.node && old.step == new.step)
     }
 }
 
+/// The groups around a box that are painted as a whole, with their opacity, from the outside in.
+type Groups = Vec<(OpaqueNode, f32)>;
+
 /// What layout has to know of `node`, if it is a `<foreignObject>` that it can show.
-fn html_box(root: &Node, node: &Node, used: &FxHashSet<Atom>) -> Option<SVGHtmlBox> {
+fn html_box(root: &Node, node: &Node, used: &FxHashSet<Atom>) -> Option<(SVGHtmlBox, Groups)> {
     let element = node.downcast::<Element>()?;
     if *element.namespace() != ns!(svg) || &**element.local_name() != "foreignObject" {
         return None;
@@ -184,7 +244,10 @@ fn html_box(root: &Node, node: &Node, used: &FxHashSet<Atom>) -> Option<SVGHtmlB
     }
 
     let mut transform = IDENTITY;
-    for element in path.iter().rev() {
+    let mut groups = Vec::new();
+    let mut clips = Vec::new();
+    for (depth, element) in path.iter().enumerate().rev() {
+        let is_box = depth == 0;
         if has_group_attribute(element) ||
             !has_only_transforms(element) ||
             element.get_id().is_some_and(|id| used.contains(&id))
@@ -193,6 +256,28 @@ fn html_box(root: &Node, node: &Node, used: &FxHashSet<Atom>) -> Option<SVGHtmlB
         }
         if let Some(value) = attribute(element, "transform") {
             transform = multiply(transform, parse_transform(&value)?);
+        }
+        if let Some(id) = clip_reference(element, is_box).ok()? {
+            let mut clip = clip_shape(root, &id)?;
+            // Of the bounding box of a group, nothing is known here.
+            if clip.of_box && !is_box {
+                return None;
+            }
+            if !clip.of_box {
+                clip.transform = multiply(transform, clip.transform);
+                if !is_finite(&clip.transform) {
+                    return None;
+                }
+            } else {
+                // The box is in the same user units as its element.
+                clip.transform = transform;
+            }
+            clips.push(clip);
+        }
+        // The box itself has its opacity from its style.
+        let opacity = element.style_without_reflow()?.get_effects().opacity;
+        if !is_box && opacity < 1. {
+            groups.push((element.upcast::<Node>().to_opaque(), opacity));
         }
     }
     // With NaN a plan would never be equal to itself, and each reflow would make a new one.
@@ -215,16 +300,16 @@ fn html_box(root: &Node, node: &Node, used: &FxHashSet<Atom>) -> Option<SVGHtmlB
     };
     // `width` and `height` are CSS properties, to which the attributes are only hints.
     let position = style.get_position();
-    Some(SVGHtmlBox {
+    let html_box = SVGHtmlBox {
         node: node.to_opaque(),
         transform,
         x: length("x")?,
         y: length("y")?,
         width: css_length(&position.width)?,
         height: css_length(&position.height)?,
-        picture_above: None,
-        previous_picture_above: None,
-    })
+        clips,
+    };
+    Some((html_box, groups))
 }
 
 /// A `width` or `height` that gives a box a size: a length or a percentage above zero. `None` for
@@ -238,6 +323,168 @@ fn css_length(size: &Size) -> Option<SVGLength> {
     }
     let fraction = value.0.to_percentage()?.0;
     (fraction > 0.).then_some(SVGLength::Fraction(fraction))
+}
+
+/// The id of the `<clipPath>` that clips `element`, if one does. An error where it is clipped in a
+/// way that layout cannot follow.
+fn clip_reference(element: &Element, is_box: bool) -> Result<Option<Atom>, ()> {
+    let style = element.style_without_reflow().ok_or(())?;
+    // The picture has the attributes of the element, but not the rules of the page.
+    let is_inline = attribute(element, "style").is_some_and(|value| value.contains("clip-path"));
+    match &style.get_svg().clip_path {
+        ClipPath::None if is_inline => Ok(None),
+        ClipPath::None => match attribute(element, "clip-path") {
+            None => Ok(None),
+            Some(value) if value == "none" => Ok(None),
+            Some(value) => local_reference(&value).map(Some).ok_or(()),
+        },
+        // The box has no picture that would have to agree with it.
+        ClipPath::Url(url) if is_box || is_inline => {
+            let url = url.url().ok_or(())?;
+            let id = percent_decode_str(url.fragment().ok_or(())?).decode_utf8_lossy();
+            let base = element.owner_document().base_url().into_url();
+            if url[..url::Position::AfterQuery] != base[..url::Position::AfterQuery] {
+                return Err(());
+            }
+            Ok(Some(Atom::from(&*id)))
+        },
+        _ => Err(()),
+    }
+}
+
+/// The id in a `url(#id)`.
+fn local_reference(value: &str) -> Option<Atom> {
+    let inner = value.strip_prefix("url(")?.strip_suffix(')')?.trim();
+    let inner = inner.trim_matches(|character| character == '"' || character == '\'');
+    let id = inner.strip_prefix('#')?;
+    (!id.is_empty()).then(|| Atom::from(id))
+}
+
+/// The shape of the `<clipPath>` with this id in the `<svg>`, if it is one that layout can clip
+/// with. Its transform is the one of the `<clipPath>` and the shape alone.
+fn clip_shape(root: &Node, id: &Atom) -> Option<SVGHtmlClip> {
+    let clip_path = root
+        .traverse_preorder(ShadowIncluding::No)
+        .filter_map(DomRoot::downcast::<Element>)
+        .find(|element| element.get_id().as_ref() == Some(id))?;
+    if *clip_path.namespace() != ns!(svg) ||
+        &**clip_path.local_name() != "clipPath" ||
+        attribute(&clip_path, "clip-path").is_some()
+    {
+        return None;
+    }
+    // The picture's parser moves and clips by what the styles say, and layout does not.
+    if !is_placed_by_attributes_only(&clip_path) {
+        return None;
+    }
+    let mut children = clip_path
+        .upcast::<Node>()
+        .children()
+        .filter_map(DomRoot::downcast::<Element>)
+        .filter(|element| !matches!(&**element.local_name(), "desc" | "title"));
+    let shape = children.next()?;
+    if children.next().is_some() ||
+        *shape.namespace() != ns!(svg) ||
+        attribute(&shape, "clip-path").is_some() ||
+        !is_placed_by_attributes_only(&shape)
+    {
+        return None;
+    }
+    let style = shape.style_without_reflow()?;
+    if style.get_box().display.is_none() ||
+        style.get_inherited_box().visibility != Visibility::Visible
+    {
+        return None;
+    }
+
+    let of_box = match attribute(&clip_path, "clipPathUnits").as_deref() {
+        None | Some("userSpaceOnUse") => false,
+        Some("objectBoundingBox") => true,
+        Some(_) => return None,
+    };
+    let mut transform = IDENTITY;
+    for element in [&clip_path, &shape] {
+        if let Some(value) = attribute(element, "transform") {
+            // In fractions of a box a transform would mean something else.
+            if of_box {
+                return None;
+            }
+            transform = multiply(transform, parse_transform(&value)?);
+        }
+    }
+
+    let length = |name: &str| match attribute(&shape, name) {
+        None => Some(SVGLength::Number(0.)),
+        Some(value) => parse_length(&value),
+    };
+    // Of a circle and an ellipse the edges are computed here, which needs plain numbers.
+    let number = |name: &str| match length(name)? {
+        SVGLength::Number(number) => Some(number),
+        SVGLength::Fraction(_) => None,
+    };
+    let [x, y, width, height, radius_x, radius_y] = match &**shape.local_name() {
+        "rect" => {
+            let rx = attribute(&shape, "rx").filter(|value| value != "auto");
+            let ry = attribute(&shape, "ry").filter(|value| value != "auto");
+            let radius_x = rx.as_ref().or(ry.as_ref());
+            let radius_y = ry.as_ref().or(rx.as_ref());
+            let radius = |value: Option<&String>| match value {
+                None => Some(SVGLength::Number(0.)),
+                Some(value) => parse_length(value),
+            };
+            [
+                length("x")?,
+                length("y")?,
+                length("width")?,
+                length("height")?,
+                radius(radius_x)?,
+                radius(radius_y)?,
+            ]
+        },
+        name @ ("circle" | "ellipse") => {
+            let (rx, ry) = if name == "circle" {
+                (number("r")?, number("r")?)
+            } else {
+                (number("rx")?, number("ry")?)
+            };
+            [
+                number("cx")? - rx,
+                number("cy")? - ry,
+                2. * rx,
+                2. * ry,
+                rx,
+                ry,
+            ]
+            .map(SVGLength::Number)
+        },
+        _ => return None,
+    };
+    Some(SVGHtmlClip {
+        transform,
+        x,
+        y,
+        width,
+        height,
+        radius_x,
+        radius_y,
+        of_box,
+    })
+}
+
+/// Whether a `<clipPath>` or its shape is where its `transform` attribute puts it, and is not
+/// clipped by its styles.
+fn is_placed_by_attributes_only(element: &Element) -> bool {
+    let Some(style) = element.style_without_reflow() else {
+        return false;
+    };
+    let box_style = style.get_box();
+    box_style.transform.0.is_empty() &&
+        box_style.rotate == GenericRotate::None &&
+        box_style.scale == GenericScale::None &&
+        box_style.translate == GenericTranslate::None &&
+        box_style.transform_origin == TransformOrigin::initial_value() &&
+        attribute(element, "transform-origin").is_none() &&
+        matches!(style.get_svg().clip_path, ClipPath::None)
 }
 
 /// The child that a `<switch>` draws. `None` as well where that depends on the languages of the
@@ -314,9 +561,10 @@ fn parse_length(value: &str) -> Option<SVGLength> {
     }
 }
 
-/// Whether the element has an attribute that the picture's parser applies to the group as a whole.
+/// Whether the element has an attribute that the picture's parser applies to the group as a whole,
+/// and that layout cannot apply to the HTML.
 fn has_group_attribute(element: &Element) -> bool {
-    ["clip-path", "filter", "mask"]
+    ["filter", "mask"]
         .iter()
         .any(|name| attribute(element, name).is_some_and(|value| value != "none"))
 }
@@ -335,10 +583,8 @@ fn has_only_transforms(element: &Element) -> bool {
         box_style.scale == GenericScale::None &&
         box_style.translate == GenericTranslate::None &&
         box_style.isolation == Isolation::Auto &&
-        effects.opacity == 1. &&
         effects.filter.0.is_empty() &&
         effects.mix_blend_mode == MixBlendMode::Normal &&
-        svg.clip_path == ClipPath::None &&
         svg.mask_image
             .0
             .iter()
@@ -379,8 +625,9 @@ fn view_box(element: &Element) -> Option<SVGViewBox> {
 }
 
 /// Make a copy of the tree of an `<svg>` ready to be written out once for all of its parts. `boxes`
-/// are the copies of the `<foreignObject>` elements, which are taken out; part `n` is what comes
-/// after the `<foreignObject>` number `n - 1` and before the next one. What is drawn gets a comment
+/// are the copies of the `<foreignObject>` elements, which are taken out, and `groups` those of the
+/// elements that layout paints as a whole. Part `n` is what comes after the cut number `n - 1` and
+/// before the next one, where a cut is a box or the beginning or end of a group. What is drawn gets a comment
 /// before and after it that says which part it is in. `nonce` begins these comments, and the page
 /// does not know it.
 pub(crate) fn mark_parts(
@@ -388,12 +635,15 @@ pub(crate) fn mark_parts(
     document: &Document,
     root: &Node,
     boxes: &[&Node],
+    groups: &[&Node],
     nonce: &str,
 ) {
     let mut walk = Walk {
         document,
         boxes,
+        groups,
         nonce,
+        next_box: 0,
         current: 0,
     };
     walk.children(cx, root);
@@ -402,7 +652,10 @@ pub(crate) fn mark_parts(
 struct Walk<'a> {
     document: &'a Document,
     boxes: &'a [&'a Node],
+    groups: &'a [&'a Node],
     nonce: &'a str,
+    /// The box that the walk comes to next.
+    next_box: usize,
     /// The part that the walk is in.
     current: usize,
 }
@@ -414,16 +667,17 @@ impl Walk<'_> {
             let Some(element) = child.downcast::<Element>() else {
                 continue;
             };
-            if self.boxes.get(self.current) == Some(&&*child) {
+            if self.boxes.get(self.next_box) == Some(&&*child) {
+                self.next_box += 1;
                 self.current += 1;
                 let _ = parent.RemoveChild(cx, &child);
                 continue;
             }
             match &**element.local_name() {
-                "g" | "a" => self.children(cx, &child),
+                "g" | "a" => self.group(cx, &child),
                 "switch" if self.holds_next_box(cx.no_gc(), &child) => {
                     self.take_choice(cx, &child);
-                    self.children(cx, &child);
+                    self.group(cx, &child);
                 },
                 // These are not drawn where they are.
                 "clipPath" | "defs" | "desc" | "filter" | "linearGradient" | "marker" |
@@ -443,9 +697,17 @@ impl Walk<'_> {
         }
     }
 
+    /// Walk through an element that only groups what is in it.
+    fn group(&mut self, cx: &mut JSContext, group: &Node) {
+        let is_cut = usize::from(self.groups.contains(&group));
+        self.current += is_cut;
+        self.children(cx, group);
+        self.current += is_cut;
+    }
+
     fn holds_next_box(&self, no_gc: &NoGC, node: &Node) -> bool {
         self.boxes
-            .get(self.current)
+            .get(self.next_box)
             .is_some_and(|next| node.is_inclusive_ancestor_of(no_gc, next))
     }
 

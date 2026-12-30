@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html>
+<meta charset="utf-8">
+<link rel="match" href="foreign-object-clip-ref.html">
+<title>A clip path around or on a foreignObject clips its HTML</title>
+<style>
+body { margin: 0 }
+svg { display: block }
+</style>
+<svg width="420" height="60">
+  <clipPath id="band"><rect x="10" y="0" width="20" height="40"/></clipPath>
+  <clipPath id="top"><rect width="40" height="20"/></clipPath>
+  <clipPath id="quarter" clipPathUnits="objectBoundingBox"><rect width="0.5" height="0.5"/></clipPath>
+  <clipPath id="moved" transform="translate(5 0)"><rect width="10" height="10" transform="scale(2)"/></clipPath>
+  <g clip-path="url(#band)"><foreignObject x="0" y="0" width="40" height="40"><div style="height: 40px; background: green"></div><div></div></foreignObject><rect x="0" y="40" width="40" height="10" fill="red"/></g>
+  <g transform="translate(60 0)" clip-path="url(#band)"><rect x="0" y="0" width="40" height="40" fill="blue"/><foreignObject x="0" y="10" width="40" height="30"><div style="height: 30px; background: green"></div><div></div></foreignObject></g>
+  <g transform="translate(120 0)" style="clip-path: url(#band)"><g transform="scale(2)"><foreignObject x="0" y="0" width="20" height="20"><div style="height: 20px; background: green"></div><div></div></foreignObject></g></g>
+  <g transform="translate(180 0)" clip-path="url(#top)"><g transform="rotate(90 20 20)"><foreignObject x="0" y="0" width="40" height="10"><div style="height: 10px; background: green"></div><div></div></foreignObject></g></g>
+  <g transform="translate(240 0)"><foreignObject x="0" y="0" width="40" height="40" clip-path="url(#quarter)"><div style="height: 40px; background: green"></div><div></div></foreignObject></g>
+  <g transform="translate(300 0)"><foreignObject x="0" y="0" width="40" height="40" style="clip-path: url(#moved)"><div style="height: 40px; background: green"></div><div></div></foreignObject></g>
+  <g transform="translate(360 0)" clip-path="url(#top)"><g clip-path="url(#band)"><foreignObject x="0" y="0" width="40" height="40"><div style="height: 40px; background: green"></div><div></div></foreignObject></g></g>
+</svg>
+</html>

@@ -20,9 +20,9 @@ use net_traits::fetch::headers::{get_decode_and_split_header_value, is_forbidden
 use net_traits::filemanager_thread::FileManagerThreadMsg;
 use net_traits::pub_domains::registered_domain_name;
 use net_traits::request::{
-    BodyChunkRequest, Destination, Origin, RedirectMode, Referrer, RequestBuilder, RequestClient,
-    RequestId, RequestMode, RequestPurpose, ResponseTainting, get_cors_unsafe_header_names,
-    is_cors_safelisted_method,
+    BodyChunkRequest, CredentialsMode, Destination, Origin, RedirectMode, Referrer, RequestBuilder,
+    RequestClient, RequestId, RequestMode, RequestPurpose, ResponseTainting,
+    get_cors_unsafe_header_names, is_cors_safelisted_method,
 };
 use net_traits::response::{PendingRedirect, ResponseInit};
 use net_traits::{
@@ -55,16 +55,25 @@ fn cookies_of(
     message: &'static str,
     url: &ServoUrl,
 ) -> Result<(), Refused> {
-    if record.holds_site_of_url(url) {
-        return Ok(());
+    if !record.holds_site_of_url(url) {
+        return Err(Refused::new(
+            message,
+            format!(
+                "it asked for the cookies of {url}, whose site it does not hold (it holds {:?})",
+                record.sites()
+            ),
+        ));
     }
-    Err(Refused::new(
-        message,
-        format!(
-            "it asked for the cookies of {url}, whose site it does not hold (it holds {:?})",
-            record.sites()
-        ),
-    ))
+    // A process that holds the site only in frames of other sites. An honest page does not ask
+    // then (`Document::may_use_cookies`).
+    if !record.has_a_page_with_cookies_of(url) {
+        // Not counted: a service worker that an embedded page registered asks for them.
+        return Err(Refused::asked_by_a_page(
+            message,
+            format!("it asked for the cookies of {url}, which only embedded pages of it show"),
+        ));
+    }
+    Ok(())
 }
 
 /// **Check 1, the source.** The source of a cookie message is the sender's to say. `HTTP` is what
@@ -380,6 +389,18 @@ fn say_what_the_first_process_knows(record: &ProcessRecord, message: &mut CoreRe
     let page = record.page_of_request(builder.pipeline_id, builder.target_webview_id);
     if let Some(client) = &mut builder.client {
         client.top_level_url = page;
+    }
+    // The network judges a request by the page that it names. One that names no page takes its
+    // cookies only if a page of the process has those of its address, and one that names a page
+    // that is not the process's to speak for takes none.
+    let has_its_cookies = match builder.pipeline_id {
+        None => record.has_a_page_with_cookies_of(&builder.url.url()),
+        Some(page) => {
+            builder.mode == RequestMode::Navigate || record.may_use_the_cookies_of_page(page)
+        },
+    };
+    if !has_its_cookies {
+        builder.credentials_mode = CredentialsMode::Omit;
     }
     builder.user_activation = builder.mode == RequestMode::Navigate &&
         builder
