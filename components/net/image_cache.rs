@@ -1504,15 +1504,14 @@ impl ImageCache for ImageCacheImpl {
             .rasterized_vector_images
             .get_mut(&key)
             .expect("Inserted above");
-        if let Some(svg_id) = svg_id {
-            if store_ref
+        if let Some(svg_id) = svg_id &&
+            store_ref
                 .inline_svg_sizes
                 .insert((image_id, svg_id), requested_size)
                 .is_none()
-            {
-                entry.users += 1;
-                store_ref.stale_inline_svg_rasters.remove(&key);
-            }
+        {
+            entry.users += 1;
+            store_ref.stale_inline_svg_rasters.remove(&key);
         }
         // This early return relies on the fact that the result of image rasterization cannot
         // ever be `None`. If that were the case we would need to check whether the entry
