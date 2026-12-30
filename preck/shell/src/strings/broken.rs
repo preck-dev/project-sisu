@@ -497,6 +497,9 @@ pub const RW_COOKIES_APART: &str = "kept apart";
 /// The same, at `blocked`.
 pub const RW_COOKIES_BLOCKED: &str = "blocked";
 
+/// The same, where they are allowed, everywhere or for this site.
+pub const RW_COOKIES_ALLOWED: &str = "allowed";
+
 /// In the same line, for `connections.https_only` off.
 pub const RW_HTTP_OPENED: &str = "opened";
 
@@ -675,6 +678,7 @@ pub const ALL: [(&str, &str, Kind); 152] = [
     ("rt_engine", RT_ENGINE, Kind::Report),
     ("rw_cookies_apart", RW_COOKIES_APART, Kind::Word),
     ("rw_cookies_blocked", RW_COOKIES_BLOCKED, Kind::Word),
+    ("rw_cookies_allowed", RW_COOKIES_ALLOWED, Kind::Word),
     ("rw_http_opened", RW_HTTP_OPENED, Kind::Word),
     ("rw_http_asked", RW_HTTP_ASKED, Kind::Word),
     ("rw_close_kept", RW_CLOSE_KEPT, Kind::Word),

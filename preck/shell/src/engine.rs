@@ -58,8 +58,10 @@ use crate::permission::waiting::Waiting;
 use crate::permission::world::named_host;
 use crate::permission::{Answer, Closed, Feature, Kind, Outcome, Permissions, Route};
 use crate::settings::proxy;
+use crate::settings::window::Embedded;
 #[cfg(windows)]
 use crate::shared_picture::{Picture, Sender, Way};
+use crate::site::of_another_site;
 use crate::site_icon::SiteIcon;
 use crate::site_state::Seen;
 use crate::stats::FrameTiming;
@@ -888,12 +890,24 @@ impl WebViewDelegate for Delegate {
     /// Called for every request a page of this view causes, before anything is sent. The
     /// blocker either lets the engine go on (the load is dropped untouched) or cancels the load.
     fn load_web_resource(&self, webview: WebView, load: WebResourceLoad) {
+        // Said for the panel of the site button (issue #2390): the engine refuses cookies to
+        // what goes to another site than the page's.
+        let request = load.request();
+        let document = request.pipeline_id.map(document_of);
+        let another_site = !request.is_for_main_frame &&
+            request
+                .page_url
+                .as_ref()
+                .map(|page| page.as_str().to_owned())
+                .or_else(|| webview.url().map(String::from))
+                .is_some_and(|page| of_another_site(request.url.as_str(), &page));
+        let mut stopped = false;
         if let Some(hook) = &self.1 {
             // The tab's address is the page of a request whose referrer a referrer policy left
             // empty.
             let tab = webview.url().map(|url| url.to_string());
-            let document = load.request().pipeline_id.map(document_of);
             if let Some(asked) = hook.intercept_asked(load, tab.as_deref()) {
+                stopped = asked.answer == preck_blocker::Answer::Stop;
                 self.0.seen.borrow_mut().push(Seen::Answered {
                     document,
                     cause: asked.cause,
@@ -902,6 +916,10 @@ impl WebViewDelegate for Delegate {
                     address: asked.question.address,
                 });
             }
+        }
+        // A request that the blocker stopped was not sent, so no cookie was refused to it.
+        if another_site && !stopped {
+            self.0.seen.borrow_mut().push(Seen::AnotherSite(document));
         }
     }
 }
@@ -1562,6 +1580,7 @@ impl Engine {
             proxy,
             less_motion,
             storage,
+            None,
         )
     }
 
@@ -1580,6 +1599,7 @@ impl Engine {
         proxy: Option<&proxy::Preferences>,
         less_motion: bool,
         storage: Option<PathBuf>,
+        embedded: Option<&Embedded>,
     ) -> Result<Self, EngineError> {
         let keeper = keep_awake::of_this_system();
         Engine::build(
@@ -1594,6 +1614,7 @@ impl Engine {
             less_motion,
             storage,
             keeper,
+            embedded,
         )
     }
 
@@ -1620,6 +1641,7 @@ impl Engine {
             less_motion,
             None,
             keeper,
+            None,
         )
     }
 
@@ -1636,6 +1658,7 @@ impl Engine {
         less_motion: bool,
         storage: Option<PathBuf>,
         keeper: Option<Box<dyn servo::WakeLockDelegate>>,
+        embedded: Option<&Embedded>,
     ) -> Result<Self, EngineError> {
         // Servo does not choose a cryptography provider for the secure connections. An error
         // here only says that one was installed already.
@@ -1653,6 +1676,13 @@ impl Engine {
             preferences.network_proxy_mode = proxy.mode.to_owned();
             preferences.network_proxy_url.clone_from(&proxy.url);
             preferences.network_proxy_bypass.clone_from(&proxy.bypass);
+        }
+        // Here and not later, so that the first page already has the person's choice.
+        if let Some(embedded) = embedded {
+            preferences.network_cookies_third_party_blocked = embedded.refused;
+            preferences
+                .network_cookies_third_party_allowed_sites
+                .clone_from(&embedded.allowed_sites);
         }
         // Only ever takes away: where the engine's default is off, it stays off.
         preferences.dom_webassembly_boa_enabled &= webassembly_on_boa(
@@ -2266,6 +2296,21 @@ impl Engine {
             ("network_proxy_mode", PrefValue::Str(proxy.mode.to_owned())),
             ("network_proxy_url", PrefValue::Str(proxy.url.clone())),
             ("network_proxy_bypass", PrefValue::Str(proxy.bypass.clone())),
+        ]);
+    }
+
+    /// Changes what is refused to embedded sites while the engine runs: for every window, a
+    /// private one too. Pages that are open follow it fully after a reload.
+    pub fn set_embedded(&self, embedded: &Embedded) {
+        self.servo.set_preferences(vec![
+            (
+                "network_cookies_third_party_allowed_sites",
+                PrefValue::Str(embedded.allowed_sites.clone()),
+            ),
+            (
+                "network_cookies_third_party_blocked",
+                PrefValue::Bool(embedded.refused),
+            ),
         ]);
     }
 

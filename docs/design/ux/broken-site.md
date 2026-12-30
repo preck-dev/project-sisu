@@ -1351,6 +1351,7 @@ None of these was heard. The trial of the route for screen readers did not cover
 | `rt_engine` | The engine reported: {text} | Line of the report, when ticked | report |
 | `rw_cookies_apart` | kept apart | In the line about protection, for `cookies.third_party` at `partitioned` | word |
 | `rw_cookies_blocked` | blocked | The same, at `blocked` | word |
+| `rw_cookies_allowed` | allowed | The same, where they are allowed, everywhere or for this site (#2390) | word |
 | `rw_http_opened` | opened | In the same line, for `connections.https_only` off | word |
 | `rw_http_asked` | asked about | The same, on | word |
 | `rw_close_kept` | kept | In the same line, for `site_data.clear_on_close` off | word |

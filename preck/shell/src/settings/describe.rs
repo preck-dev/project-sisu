@@ -12,6 +12,7 @@
 use super::page::{ListButton, Page, ServerField, Stop};
 use super::proxy;
 use super::tree::{Cat, Control, Mode, Thing};
+use super::window::EXCEPTED;
 use crate::strings::{location as location_words, settings as words};
 
 /// Where an item stands on the page (rule EL2).
@@ -807,7 +808,6 @@ fn server_fields(page: &Page, items: &mut Vec<Item>, depth: u8) {
 /// is told keep the full phrase.
 fn drawn_value(id: &str, stored: &str) -> Option<&'static str> {
     match (id, stored) {
-        ("cookies.third_party", "partitioned") => Some(words::THIRD_PARTITIONED_DRAWN),
         ("connections.https_only", "on") => Some(words::HTTPS_ONLY_DRAWN),
         _ => None,
     }
@@ -881,6 +881,7 @@ fn list_items(
     let empty = match entry.id {
         "site_data.keep_for_sites" => words::KEEP_EMPTY,
         "blocking.off_for_sites" => words::OFFSITES_EMPTY,
+        EXCEPTED => words::EXCEPTED_EMPTY,
         proxy::BYPASS => words::BYPASS_EMPTY,
         _ => words::ANSWERS_EMPTY,
     };

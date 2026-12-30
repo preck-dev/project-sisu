@@ -195,6 +195,7 @@ fn text_of(profile: &Profile) -> String {
         "keys": profile.keys,
         "lists": {
             "site_data.keep_for_sites": profile.lists.keep,
+            "cookies.third_party_sites": profile.lists.excepted,
             "the answers": answers,
             "taken back": taken_back,
             "network.proxy_bypass": profile.lists.bypass,
@@ -328,6 +329,10 @@ fn parse(text: &str, context: &Context) -> Result<Profile, String> {
         lists: Lists {
             keep: strings_of(lists.get("site_data.keep_for_sites"), "the sites to keep")?,
             off_sites: Vec::new(),
+            excepted: strings_of(
+                lists.get("cookies.third_party_sites"),
+                "the sites where embedded sites are allowed",
+            )?,
             answers,
             taken_back,
             bypass: strings_of(

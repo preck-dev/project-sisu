@@ -115,6 +115,8 @@ mod card_tests;
 mod chrome;
 mod command;
 mod downloads;
+#[cfg(test)]
+mod embedded_tests;
 mod events;
 mod find;
 mod focus_keys;

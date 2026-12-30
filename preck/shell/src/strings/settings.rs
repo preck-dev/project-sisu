@@ -84,13 +84,23 @@ pub const Q_UF_YES: &str = "Switch to User-friendly";
 pub const Q_PUT_BACK: &str =
     "These settings, which you changed by hand, will follow the mode again: {settings}.";
 pub const G_SETS: &str = "What this mode sets";
-pub const THIRD_SAYS: &str = "Whether an embedded site, like a video, can keep cookies there.";
+pub const GROUP_EMBEDDED: &str = "Embedded sites";
+pub const THIRD_NAME: &str = "Cookies and data of embedded sites";
+pub const THIRD_SAYS: &str =
+    "Whether a site shown inside another site, like an ad or a video, can use cookies there.";
+pub const THIRD_REFUSED: &str = "Refused";
+pub const THIRD_ALLOWED: &str = "Allowed";
+pub const EXCEPTED_NAME: &str = "Sites where embedded sites are allowed";
+pub const EXCEPTED_SAYS: &str = "On these sites, embedded sites can use cookies, because you allowed it in the panel of the site button.";
+pub const EXCEPTED_EMPTY: &str = "No site has an exception.";
+pub const Q_EXCEPTED_ALL_HEADING: &str =
+    "Remove all {n} sites from \"Sites where embedded sites are allowed\"?";
+pub const Q_EXCEPTED_ALL_BODY: &str = "Embedded sites will be refused cookies again on these sites. Pages that are open follow this after they are reloaded.";
 pub const CLOSE_SAYS: &str =
     "Deleting them signs you out of every site except those you choose to keep.";
 pub const Q_CLOSE_HEADING: &str = "Delete cookies and site data at every close?";
 pub const Q_CLOSE_YES: &str = "Delete at every close";
 pub const HTTP_SAYS: &str = "Opens at once, or only after you agree.";
-pub const THIRD_PARTITIONED_DRAWN: &str = "Kept apart per site";
 pub const HTTPS_ONLY_DRAWN: &str = "Ask first";
 pub const G_KEEP: &str = "Sites to keep";
 pub const KEEP_SAYS: &str = "Cookies and site data of these sites are kept when the rest is deleted at close; what other sites shown inside them have stored is not.";
@@ -229,7 +239,7 @@ pub const RESET_WARN_TABS: &str = "The pages of your tabs will be loaded again a
 /// under.
 pub const RESET_WARN_SOURCE: &str = "Sites that you allowed to know your location while it came from this computer's location service will be asked again.";
 pub const RESET_BOX: &str = "Also put back the text size and the settings under Accessibility";
-pub const RESET_UNTOUCHED: &str = "Not touched: your protection mode ({mode}), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists \"Sites to keep\" and \"Sites where blocking is off\".";
+pub const RESET_UNTOUCHED: &str = "Not touched: your protection mode ({mode}), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists \"Sites to keep\", \"Sites where blocking is off\" and \"Sites where embedded sites are allowed\".";
 pub const RESET_FIXED: &str =
     "Settings that are fixed in the file fixed-settings.json stay as they are.";
 pub const RESET_CHECKS: &str =

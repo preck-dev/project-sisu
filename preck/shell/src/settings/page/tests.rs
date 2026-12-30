@@ -368,13 +368,13 @@ fn searching_finds_a_setting_by_a_word_of_its_description_and_the_page_says_how_
 }
 
 #[test]
-fn the_button_that_shows_what_can_send_something_shows_twenty() {
+fn the_button_that_shows_what_can_send_something_shows_twenty_one() {
     let mut p = page(fresh(), OpenAt::Menu);
     p.set_focus(Stop::Filter);
     keys(&mut p, &["Enter"]);
-    assert_eq!(p.shown().len(), 20);
+    assert_eq!(p.shown().len(), 21);
     keys(&mut p, &["Enter"]);
-    assert_ne!(p.shown().len(), 20);
+    assert_ne!(p.shown().len(), 21);
 }
 
 #[test]
@@ -900,4 +900,17 @@ fn from_a_proxy_that_is_not_in_the_list_down_goes_to_the_first_value_and_up_to_t
             assert_eq!(p.value(proxy::CHOICE), value, "{arrow}");
         }
     }
+}
+
+#[test]
+fn an_exception_for_embedded_sites_is_listed_and_can_be_removed() {
+    let mut p = page(fresh(), OpenAt::Menu);
+    let mut lists = p.profile.lists.clone();
+    lists.excepted = vec!["a.example".to_owned(), "b.example".to_owned()];
+    assert!(p.take_window_lists(&lists));
+    let id = "cookies.third_party_sites";
+    assert_eq!(p.rows_of(id), ["a.example", "b.example"]);
+    p.set_focus(Stop::Thing(id));
+    keys(&mut p, &["Enter"]);
+    assert_eq!(p.profile.lists.excepted, ["b.example"]);
 }
