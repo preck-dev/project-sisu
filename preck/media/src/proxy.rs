@@ -39,6 +39,9 @@ use crate::{MAX_BACKLOG, MAX_PLAYERS, MAX_PUSH, MAX_PUSHES_IN_FLIGHT};
 /// What the elements are told of a media process that has ended or does not answer.
 const GONE: &str = "the media process is gone";
 
+/// What an element is told when bytes of its player could not be put in shared memory.
+const NO_REGION: &str = "no shared memory for the media data";
+
 /// How often the media process is asked whether it is there, while there are players, and how
 /// long it has to answer.
 #[derive(Clone, Copy, Debug)]
@@ -227,7 +230,7 @@ impl Connection {
             FromMedia::Taken { .. } => {
                 let mut local = proxy.local();
                 local.in_flight = local.in_flight.saturating_sub(1);
-                proxy.pump(self, &mut local);
+                proxy.pump(self, local);
             },
             FromMedia::Pong => {},
         }
@@ -402,8 +405,16 @@ impl Proxy {
         }
     }
 
-    /// Sends what may be sent of the bytes that wait.
-    fn pump(&self, connection: &Connection, local: &mut Local) {
+    /// Stops a player whose bytes cannot reach the media process, and gives its element an
+    /// error. It takes the lock on what the proxy keeps.
+    fn give_up(&self, connection: &Connection) {
+        self.say(connection, |number| ToMedia::Stop { player: number });
+        self.fail(NO_REGION);
+    }
+
+    /// Sends what may be sent of the bytes that wait. It takes the lock from its caller,
+    /// because a player that has to be given up is given up without it.
+    fn pump(&self, connection: &Connection, mut local: MutexGuard<'_, Local>) {
         if local.destroyed || local.failed {
             return;
         }
@@ -411,10 +422,24 @@ impl Proxy {
             let Some(data) = local.backlog.pop_front() else {
                 break;
             };
+            let region = match IpcSharedMemory::try_from_bytes(&data) {
+                Ok(region) => region,
+                Err(error) => {
+                    log::warn!("preck-media: no shared memory for a player's data: {error}");
+                    local.backlog.push_front(data);
+                    // With something in flight, its `Taken` brings us here again. Without,
+                    // nothing may: no further bytes need to come.
+                    if local.in_flight == 0 {
+                        drop(local);
+                        self.give_up(connection);
+                    }
+                    return;
+                },
+            };
             local.in_flight += 1;
             connection.send(ToMedia::PushData {
                 player: self.number,
-                data: IpcSharedMemory::from_bytes(&data),
+                data: region,
                 more: !local.backlog.is_empty(),
             });
         }
@@ -679,7 +704,7 @@ impl Player for RemotePlayer {
         for piece in rest.chunks(MAX_PUSH) {
             local.backlog.push_back(piece.to_vec());
         }
-        self.proxy.pump(&self.connection, &mut local);
+        self.proxy.pump(&self.connection, local);
         Ok(())
     }
 
@@ -688,7 +713,7 @@ impl Player for RemotePlayer {
         let mut local = self.proxy.local();
         if !local.seeking {
             local.end = true;
-            self.proxy.pump(&self.connection, &mut local);
+            self.proxy.pump(&self.connection, local);
         }
         Ok(())
     }
@@ -887,8 +912,24 @@ fn write(connection: Weak<Connection>, link: Link, queued: Receiver<ToMedia>) {
     let _ = connected.watchdog.send(Wake::Connected);
     drop(connected);
     for message in queued {
-        if to_media.send(message).is_err() {
-            break;
+        // The one message that carries a region, which sending it copies.
+        let pushed = match &message {
+            ToMedia::PushData { player, .. } => Some(*player),
+            _ => None,
+        };
+        match (to_media.send(message), pushed) {
+            (Ok(()), _) => {},
+            // The copy could not be made: nothing was written and the channel goes on, but
+            // the player's stream now has a piece missing.
+            (Err(IpcError::SerializationError(error)), Some(number)) => {
+                log::warn!("preck-media: a player's data could not be sent: {error}");
+                if let Some(connection) = _lose.0.upgrade() &&
+                    let Some(proxy) = connection.proxy(number)
+                {
+                    proxy.give_up(&connection);
+                }
+            },
+            (Err(_), _) => break,
         }
     }
 }

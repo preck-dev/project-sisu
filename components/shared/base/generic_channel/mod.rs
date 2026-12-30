@@ -40,7 +40,7 @@ pub use lazy_callback::{CallbackSetter, LazyCallback, lazy_callback};
 mod oneshot;
 mod shared_memory;
 pub use oneshot::{GenericOneshotReceiver, GenericOneshotSender, oneshot};
-pub use shared_memory::GenericSharedMemory;
+pub use shared_memory::{GenericSharedMemory, take_region_not_made};
 mod generic_channelset;
 pub use generic_channelset::{GenericReceiverSet, GenericSelectionResult};
 mod buffered;
