@@ -9,11 +9,13 @@
 //! `src/resource.rs`. A binary of its own: it says that every page is noted, for the whole
 //! program.
 
+use std::time::Duration;
+
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{CredentialsMode, Referrer, RequestBuilder, RequestMode};
 use net_traits::third_party::{self, Above};
 use net_traits::{CookieSource, CoreResourceMsg, FetchChannels, FetchResponseMsg, ResourceThreads};
-use preck_broker::{ProcessRecord, resource, storage};
+use preck_broker::{MOST_REFUSALS_IN_WINDOW, ProcessRecord, resource, storage};
 use servo_base::generic_channel::{self, GenericCallback};
 use servo_base::id::{
     Index, PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId, WebViewId,
@@ -22,6 +24,7 @@ use servo_config::prefs;
 // The list of public suffixes is read through the resource reader, as in the engine.
 use servo_default_resources as _;
 use servo_url::ServoUrl;
+use storage_traits::indexeddb::{IndexedDBThreadMsg, SyncOperation};
 use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use webrender_api::IdNamespace;
 
@@ -229,4 +232,54 @@ fn check_2390_no_storage_for_a_process_that_shows_a_site_only_embedded() {
     record.hold_pipeline(page(32), tab, &own);
     third_party::note_page(page(32), Above::Nothing, false);
     assert!(may_read_storage(&record, tab, &own));
+}
+
+fn get_item(of: &ServoUrl, tab: WebViewId) -> WebStorageThreadMsg {
+    let (reply, _answer) = generic_channel::channel().expect("a channel");
+    WebStorageThreadMsg::GetItem(reply, WebStorageType::Local, tab, of.origin(), "key".into())
+}
+
+fn databases(of: &ServoUrl) -> IndexedDBThreadMsg {
+    let callback =
+        profile_traits::generic_callback::GenericCallback::new(|_| {}).expect("a callback");
+    IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, of.origin()))
+}
+
+#[test]
+fn check_2390_refused_storage_of_an_embedded_site_does_not_end_the_process() {
+    third_party::every_page_is_noted();
+    PipelineNamespace::install(PipelineNamespaceId(8));
+    let tab = WebViewId::new(PainterId::from(IdNamespace(3)));
+    let own = url("http://www.kept.example/page.html");
+    let not_held = url("http://www.not-held.example/page.html");
+    let top = Above::Nothing.with(&url("http://top.example/").origin());
+    third_party::note_page(page(51), top, false);
+    let process = || {
+        let record = ProcessRecord::quiet("test");
+        record.hold_url(&own);
+        record.hold_pipeline(page(51), tab, &own);
+        record
+    };
+    let ended = |record: &ProcessRecord| record.why_to_end(Duration::from_secs(60)).is_some();
+
+    // An honest page asks until its next load, after an exception was removed.
+    let record = process();
+    for _ in 0..=MOST_REFUSALS_IN_WINDOW {
+        assert!(storage::web_storage_rule(&record, get_item(&own, tab)).is_none());
+        assert!(storage::indexed_db_rule(&record, databases(&own)).is_none());
+    }
+    assert_eq!(record.refused(), 2 * (MOST_REFUSALS_IN_WINDOW + 1));
+    assert!(!ended(&record));
+
+    // No page asks for a site that its process does not hold.
+    let record = process();
+    for _ in 0..MOST_REFUSALS_IN_WINDOW {
+        assert!(storage::web_storage_rule(&record, get_item(&not_held, tab)).is_none());
+    }
+    assert!(ended(&record));
+    let record = process();
+    for _ in 0..MOST_REFUSALS_IN_WINDOW {
+        assert!(storage::indexed_db_rule(&record, databases(&not_held)).is_none());
+    }
+    assert!(ended(&record));
 }

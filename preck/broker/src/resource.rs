@@ -64,8 +64,8 @@ fn cookies_of(
             ),
         ));
     }
-    // A process that holds the site only in frames of other sites. An honest page does not ask
-    // then (`Document::may_use_cookies`).
+    // A process that holds the site only in frames of other sites. An honest page asks then
+    // only if an exception was removed since its load (`Document::may_use_cookies`).
     if !record.has_a_page_with_cookies_of(url) {
         // Not counted: a service worker that an embedded page registered asks for them.
         return Err(Refused::asked_by_a_page(
