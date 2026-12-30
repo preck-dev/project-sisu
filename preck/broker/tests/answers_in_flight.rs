@@ -146,8 +146,10 @@ fn check_39_a_process_at_its_bound_waits_and_others_are_answered() {
     for (_, unread) in &channels {
         read_regions(unread, 1);
     }
-    wait_until("all to be given back", || budget.in_flight() == 0);
-    assert_eq!(answers.written(), 20);
+    // What is read may not be counted yet, so the writes are waited for too.
+    wait_until("all to be written and given back", || {
+        answers.written() == 20 && budget.in_flight() == 0
+    });
     assert_eq!(answers.dropped(), 0);
     assert_eq!(answers.most_in_flight(), 6);
 }
@@ -176,8 +178,9 @@ fn check_39_all_processes_together_have_a_total_and_one_that_reads_is_answered()
     a_while();
     assert_eq!(answers.written(), 1);
     read_regions(&unread, 4);
-    wait_until("all to be given back", || answers.in_flight() == 0);
-    assert_eq!(answers.written(), 4);
+    wait_until("all to be written and given back", || {
+        answers.written() == 4 && answers.in_flight() == 0
+    });
     assert_eq!(answers.dropped(), 0);
     assert_eq!(budget.in_flight(), 90);
 }
