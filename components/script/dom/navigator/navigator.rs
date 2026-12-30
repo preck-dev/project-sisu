@@ -20,7 +20,7 @@ use net_traits::request::{
     CredentialsMode, Destination, RequestBuilder, RequestId, RequestMode,
     is_cors_safelisted_request_header,
 };
-use net_traits::{FetchMetadata, NetworkError, ResourceFetchTiming};
+use net_traits::{FetchMetadata, NetworkError, ResourceFetchTiming, keep_alive_quota_exceeded};
 use regex::Regex;
 #[cfg(feature = "gamepad")]
 use script_bindings::cell::DomRefCell;
@@ -579,7 +579,7 @@ impl NavigatorMethods<crate::DomTypeHolder> for Navigator {
             if let Some(total_bytes) = extracted_body.total_bytes {
                 let in_flight_keep_alive_bytes =
                     global.total_size_of_in_flight_keep_alive_records();
-                if total_bytes as u64 + in_flight_keep_alive_bytes > 64 * 1024 {
+                if keep_alive_quota_exceeded(total_bytes as u64, in_flight_keep_alive_bytes) {
                     return Ok(false);
                 }
             }
