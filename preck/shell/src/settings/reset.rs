@@ -504,7 +504,7 @@ mod tests {
         );
         assert_eq!(
             todo.notes[0],
-            "Not touched: your protection mode (Privacy first), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists \"Sites to keep\" and \"Sites where blocking is off\"."
+            "Not touched: your protection mode (Privacy first), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists \"Sites to keep\", \"Sites where blocking is off\" and \"Sites where embedded sites are allowed\"."
         );
         assert_eq!(
             todo.notes[1],
@@ -545,7 +545,7 @@ mod tests {
             &[("search.suggestions", "on")],
             &[("site_data.clear_on_close", "on")],
             &[("site_data.clear_on_close", "off")],
-            &[("cookies.third_party", "blocked")],
+            &[("cookies.third_party", "allowed")],
             &[("updates.automatic", "off")],
             &[("blocking.update_lists", "on")],
             &[("appearance.theme", "dark")],

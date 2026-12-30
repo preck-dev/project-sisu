@@ -83,6 +83,7 @@ impl Mode {
 pub enum Cookies {
     Partitioned,
     Blocked,
+    Allowed,
 }
 
 /// Whether blocking is on for the site (NR4).
@@ -497,6 +498,7 @@ pub fn build(facts: &Facts, choices: &Choices) -> String {
                 match facts.cookies {
                     Cookies::Partitioned => words::RW_COOKIES_APART,
                     Cookies::Blocked => words::RW_COOKIES_BLOCKED,
+                    Cookies::Allowed => words::RW_COOKIES_ALLOWED,
                 },
             ),
             (

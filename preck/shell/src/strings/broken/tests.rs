@@ -59,7 +59,7 @@ fn kind_word(kind: Kind) -> &'static str {
 #[test]
 fn every_string_of_section_14_is_in_the_text_module() {
     let rows = table();
-    assert_eq!(rows.len(), 152);
+    assert_eq!(rows.len(), 153);
     assert_eq!(ALL.len(), rows.len());
     for ((name, words, kind), (our_name, our_words, our_kind)) in rows.iter().zip(ALL.iter()) {
         assert_eq!(name, our_name);

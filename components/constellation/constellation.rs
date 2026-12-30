@@ -3464,6 +3464,9 @@ where
                         origin,
                         resource_threads,
                     );
+                    if is_private {
+                        admitted.record.set_private_session();
+                    }
                     let storage =
                         preck_broker::admit_storage_threads(&admitted.record, storage_threads);
                     let script_to_constellation =
@@ -4549,6 +4552,10 @@ where
                     },
                     &origin,
                 );
+                #[cfg(feature = "multiprocess")]
+                if let Some(record) = manager_record.as_ref().filter(|_| is_private) {
+                    record.set_private_session();
+                }
 
                 let constellation_sender = if is_private {
                     self.private_sw_manager_sender.clone()

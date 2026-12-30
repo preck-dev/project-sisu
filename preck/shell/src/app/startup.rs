@@ -56,6 +56,7 @@ impl App {
         let proxy = crate::settings::proxy::preferences(&app.context, &app.loaded.borrow().profile);
         let less_motion =
             settings_window::asks_less_motion(&app.loaded.borrow().profile, &app.context);
+        let embedded = settings_window::embedded(&app.loaded.borrow().profile, &app.context);
         let storage = app
             .options
             .profile
@@ -84,6 +85,7 @@ impl App {
             Some(&proxy),
             less_motion,
             storage,
+            Some(&embedded),
         ) {
             Ok(engine) => {
                 limit::step("opening the window");
