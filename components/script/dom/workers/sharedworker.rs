@@ -119,6 +119,10 @@ impl SharedWorkerMethods<crate::DomTypeHolder> for SharedWorker {
         };
         // Step 3. Let outsideSettings be this's relevant settings object.
         let outside_settings = window.upcast::<GlobalScope>();
+        // An embedded document shares no worker with its site.
+        if outside_settings.is_embedded() {
+            return Err(Error::Security(None));
+        }
         // Step 4. Let urlRecord be the result of encoding-parsing a URL given compliantScriptURL, relative to outsideSettings.
         let url_record = outside_settings.encoding_parse_a_url(&compliant_script_url.str());
         // Step 5. If urlRecord is failure, then throw a "SyntaxError" DOMException.

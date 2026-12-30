@@ -372,11 +372,6 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
         //
         // In line with other browsers we inherit a seperate cookie URL.
         let creation_url = cookie_url(&global);
-        if self.has_no_cookies(&creation_url) {
-            p.resolve_native(cx, &NullValue());
-            return p;
-        }
-
         // 5. If options is empty, then return a promise rejected with a TypeError.
         // "is empty" is not strictly defined anywhere in the spec but the only value we require here is "url"
         if options.url.is_none() && options.name.is_none() {
@@ -416,6 +411,11 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
             if let Ok(url) = parsed_url {
                 final_url = url;
             }
+        }
+
+        if self.has_no_cookies(&creation_url) {
+            p.resolve_native(cx, &NullValue());
+            return p;
         }
 
         // 6. Run the following steps in parallel:
@@ -518,11 +518,6 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
         //
         // In line with other browsers we inherit a seperate cookie URL.
         let creation_url = cookie_url(&global);
-        if self.has_no_cookies(&creation_url) {
-            p.resolve_native(cx, &Vec::<CookieListItem>::new());
-            return p;
-        }
-
         let mut final_url = creation_url.clone();
 
         // 5. If options["url"] is present, then run these steps:
@@ -555,6 +550,11 @@ impl CookieStoreMethods<crate::DomTypeHolder> for CookieStore {
             if let Ok(url) = parsed_url {
                 final_url = url;
             }
+        }
+
+        if self.has_no_cookies(&creation_url) {
+            p.resolve_native(cx, &Vec::<CookieListItem>::new());
+            return p;
         }
 
         // 7. Run the following steps in parallel:

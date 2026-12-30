@@ -493,7 +493,7 @@ pub struct Preferences {
     /// associated with multiple IP addresses, this timeout will be divided equally among
     /// each IP address.
     pub network_connection_timeout: u64,
-    /// A site that is embedded in another one gets and sets no cookies
+    /// A site that is embedded in another one gets and sets no cookies, and keeps no storage
     /// (`docs/design/third-party.md`).
     pub network_cookies_third_party_blocked: bool,
     /// The sites in whose pages embedded sites have their cookies all the same: host names,

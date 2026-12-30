@@ -13,7 +13,7 @@ use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{CredentialsMode, Referrer, RequestBuilder, RequestMode};
 use net_traits::third_party::{self, Above};
 use net_traits::{CookieSource, CoreResourceMsg, FetchChannels, FetchResponseMsg};
-use preck_broker::{ProcessRecord, resource};
+use preck_broker::{ProcessRecord, resource, storage};
 use servo_base::generic_channel::{self, GenericCallback};
 use servo_base::id::{
     Index, PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId, WebViewId,
@@ -21,6 +21,7 @@ use servo_base::id::{
 // The list of public suffixes is read through the resource reader, as in the engine.
 use servo_default_resources as _;
 use servo_url::ServoUrl;
+use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use webrender_api::IdNamespace;
 
 fn url(text: &str) -> ServoUrl {
@@ -157,9 +158,37 @@ fn check_2390_a_workers_manager_has_the_cookies_of_the_registering_page_only() {
         passed_for_a_page(&record, page(21), &own),
         CredentialsMode::Omit
     );
-    third_party::note_worker_registration(&own.origin(), page(21));
+    third_party::note_worker_registration(&own.origin(), &own, &own, page(21));
     assert_eq!(
         passed_for_a_page(&record, page(21), &own),
         CredentialsMode::Include
     );
+}
+
+fn may_read_storage(record: &ProcessRecord, tab: WebViewId, of: &ServoUrl) -> bool {
+    let (reply, _answer) = generic_channel::channel().expect("a channel");
+    let message = WebStorageThreadMsg::Length(reply, WebStorageType::Local, tab, of.origin());
+    storage::check_web_storage(record, &message).is_ok()
+}
+
+#[test]
+fn check_2390_no_storage_for_a_process_that_shows_a_site_only_embedded() {
+    third_party::every_page_is_noted();
+    PipelineNamespace::install(PipelineNamespaceId(6));
+    let tab = WebViewId::new(PainterId::from(IdNamespace(3)));
+    let own = url("http://www.store.example/page.html");
+    let top = Above::Nothing.with(&url("http://top.example/").origin());
+
+    // A worker's process that shows no page of the site is not refused.
+    let record = ProcessRecord::quiet("test");
+    record.hold_url(&own);
+    assert!(may_read_storage(&record, tab, &own));
+
+    record.hold_pipeline(page(31), tab, &own);
+    third_party::note_page(page(31), top);
+    assert!(!may_read_storage(&record, tab, &own));
+
+    record.hold_pipeline(page(32), tab, &own);
+    third_party::note_page(page(32), Above::Nothing);
+    assert!(may_read_storage(&record, tab, &own));
 }

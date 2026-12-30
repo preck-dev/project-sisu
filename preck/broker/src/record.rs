@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use http::{HeaderMap, Method};
-use net_traits::pub_domains::{reg_suffix, registered_domain_name};
+use net_traits::pub_domains::{Site, reg_suffix, registered_domain_name};
 use net_traits::request::{
     PreloadId, PreloadedResources, RequestBody, RequestId, UnreadableListener, UnreadableReport,
 };
@@ -1623,6 +1623,29 @@ impl ProcessRecord {
                     .into_iter()
                     .any(|page| may(page, origin))
             })
+    }
+
+    /// Whether the process shows the site of `origin` in embedded documents only, which have no
+    /// storage of it (`net_traits::third_party`). Judged by what it does show, so that a worker
+    /// whose pages have closed is not refused what is its own.
+    pub fn shows_only_embedded(&self, origin: &ImmutableOrigin) -> bool {
+        if !third_party::blocked() || !origin.is_tuple() {
+            return false;
+        }
+        let Ok(url) = ServoUrl::parse(&origin.ascii_serialization()) else {
+            return false;
+        };
+        if self.has_a_page_with_cookies_of(&url) {
+            return false;
+        }
+        let site = Site::from_origin(origin);
+        let held = self.held();
+        let of_the_site =
+            |origins: &[ImmutableOrigin]| origins.iter().any(|own| Site::from_origin(own) == site);
+        held.pipelines
+            .iter()
+            .any(|(page, info)| of_the_site(&Self::own_origins(&held, *page, info))) ||
+            Self::released_within_grace(&held).any(|gone| of_the_site(&gone.origins))
     }
 
     /// The origins that the page may be of, by the first process's own word.

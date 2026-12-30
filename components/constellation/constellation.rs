@@ -2609,12 +2609,14 @@ where
                 else {
                     return warn!("Attempt to add channel name from an unexpected origin.");
                 };
+                let partition = self.channel_partition(source_pipeline_id, &origin);
                 self.broadcast_channels
                     .new_broadcast_channel_name_in_router(
                         router_id,
                         channel_name,
                         origin,
                         is_private,
+                        partition,
                     );
             },
             ScriptToConstellationMessage::RemoveBroadcastChannelNameInRouter(
@@ -2656,8 +2658,9 @@ where
                         "Attempt to schedule broadcast from an origin not matching the origin of the msg."
                     );
                 };
+                let partition = self.channel_partition(source_pipeline_id, &message.origin);
                 self.broadcast_channels
-                    .schedule_broadcast(router_id, message, is_private);
+                    .schedule_broadcast(router_id, message, is_private, partition);
             },
             ScriptToConstellationMessage::PipelineExited => {
                 self.handle_pipeline_exited(source_pipeline_id, PipelineExitSource::Constellation);
@@ -3010,6 +3013,9 @@ where
                 let Some(pipeline) = self.pipelines.get(&source_pipeline_id) else {
                     return warn!("DOMMessage for a service worker from a closed pipeline.");
                 };
+                if third_party::is_embedded(source_pipeline_id, &pipeline.origin()) {
+                    return warn!("DOMMessage for a service worker from an embedded document.");
+                }
                 let key = (scope_url.origin(), pipeline.event_loop.is_private());
                 if let Some(mgr) = self.sw_managers.get(&key) {
                     let _ = mgr
@@ -3279,8 +3285,11 @@ where
         }
         let origin = request.creation.init.origin.clone();
         // The origin is the requesting process's to say; the manager's record will hold its
-        // site. A process may ask only for an origin whose site it holds itself.
-        if !pipeline.event_loop.may_start_worker_of(&origin) {
+        // site. A process may ask only for an origin whose site it holds itself. An embedded
+        // document shares no worker with its site.
+        if !pipeline.event_loop.may_start_worker_of(&origin) ||
+            third_party::is_embedded(pipeline_id, &origin)
+        {
             self.reject_shared_worker_connection(*request);
             return;
         }
@@ -4484,9 +4493,23 @@ where
             );
         };
 
+        // An embedded document has nothing to do with the workers that its site registered.
+        if third_party::is_embedded(pipeline_id, &origin) {
+            return warn!("Attempt to use service workers from an embedded document.");
+        }
+
         // The worker's requests name the page that registers it.
-        if let ServiceWorkerAlgorithm::StartRegister(_) = &algorithm {
-            third_party::note_worker_registration(&origin, pipeline_id);
+        match &algorithm {
+            ServiceWorkerAlgorithm::StartRegister(job) => third_party::note_worker_registration(
+                &origin,
+                &job.scope_url,
+                &job.script_url,
+                pipeline_id,
+            ),
+            ServiceWorkerAlgorithm::Unregister(job) => {
+                third_party::note_worker_unregistration(&origin, &job.scope_url)
+            },
+            ServiceWorkerAlgorithm::MatchServiceWorkerRegistration { .. } => {},
         }
 
         // A manager's compiles count for the tab that it is started for, until a tab of its own
@@ -4677,6 +4700,14 @@ where
 
         for pipeline in interested {
             if pipeline.id == pipeline_id || pipeline.origin() != origin {
+                continue;
+            }
+
+            // An embedded document keeps a storage of its own, which nothing else writes, and
+            // hears nothing of what its site keeps.
+            if third_party::is_embedded(pipeline_id, &origin) ||
+                third_party::is_embedded(pipeline.id, &origin)
+            {
                 continue;
             }
 
@@ -7013,6 +7044,24 @@ where
             }
         });
         third_party::above_a_child_of(parent, origin.as_ref())
+    }
+
+    /// Which channels of `origin` the page `pipeline_id` speaks on: `None` for those of its
+    /// site. An embedded document has channels that end with the page it is embedded in, named
+    /// by the page at the top above it.
+    fn channel_partition(
+        &self,
+        pipeline_id: PipelineId,
+        origin: &ImmutableOrigin,
+    ) -> Option<PipelineId> {
+        if !third_party::is_embedded(pipeline_id, origin) {
+            return None;
+        }
+        let above = pages_above(pipeline_id, |page| {
+            let context = self.pipelines.get(&page)?.browsing_context_id;
+            self.browsing_contexts.get(&context)?.parent_pipeline_id
+        });
+        Some(above.last().copied().unwrap_or(pipeline_id))
     }
 
     /// What a page is told of the page `pipeline_id` above it.
