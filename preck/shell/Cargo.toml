@@ -6,7 +6,7 @@
 
 [package]
 name = "preck-shell"
-version = "0.8.0"
+version = "0.8.1"
 authors = ["Preck.Dev"]
 repository = "https://github.com/preck-dev/project-sisu"
 description = "A minimal browser window: the engine in an Iced window, with an address bar, back, forward and reload."
@@ -423,6 +423,12 @@ required-features = ["window"]
 # the area that scrolls.
 [[test]]
 name = "check_box"
+required-features = ["window"]
+
+# The GPU renderer loses nothing of what hangs over the page when it merges its layers
+# (issue #2348). The layers are recorded without a graphics device.
+[[test]]
+name = "merged_layers"
 required-features = ["window"]
 
 # The test of the picture handed to the window as a shared texture (issue #1225, Windows).
