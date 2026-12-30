@@ -12,6 +12,8 @@ Part of [The first process checks what a content process asks for](../process-br
 
 **Storage.** A message for web storage, IndexedDB, the Cache API or the storage manager is refused, after the check that the process holds the site, if the process shows that site in embedded documents only. A process that shows no page of the site is not refused: a worker may run after its pages have closed. Channels and workers need no check of the process's word: the first process puts an embedded document's BroadcastChannel apart and refuses it shared and service workers, by what it noted of the page.
 
+**`blob:` URLs.** The message that makes one says for which site in the address field, or for none. It passes only if a page of the process is below that site; none, only if the process does not show the URL's site in embedded documents only. A request for one names a page: none or a tab's page on the same condition, another only if the process may speak for it (a navigation is check 8's). The network then answers by what was noted of that page. A bound holds the pages that are gone and still noted (16,384); one that is forgotten is refused.
+
 **What it does not close.** A process that shows a site at the top of one tab and in a frame of another may name either page: it has the site's cookies and storage by right.
 
 | Piece taken out | Caught by |
@@ -21,3 +23,5 @@ Part of [The first process checks what a content process asks for](../process-br
 | The page is judged by the address asked for, not its own | `check_2390_a_page_is_judged_by_its_own_site` |
 | A worker's manager keeps the cookies for any page it names | `check_2390_a_workers_manager_…` |
 | `storage_of` does not ask whether only embedded pages show the site | `check_2390_no_storage_…` |
+| A `blob:` URL is made for any site in the address field | `check_2390_a_blob_url_…` |
+| A request for a `blob:` URL names any page | `check_2390_a_blob_url_…` |

@@ -1139,6 +1139,7 @@ fn blob_arms(of: &ImmutableOrigin) -> Vec<(&'static str, CoreResourceMsg, Answer
                 },
                 true,
                 o(),
+                None,
             )),
             // Nothing waits for it.
             Box::new(|| true),
@@ -1151,6 +1152,7 @@ fn blob_arms(of: &ImmutableOrigin) -> Vec<(&'static str, CoreResourceMsg, Answer
                 String::new(),
                 slice,
                 o(),
+                None,
             )),
             answered_with_an_origin_error(slice_answer),
         ),
@@ -1179,6 +1181,7 @@ fn blob_arms(of: &ImmutableOrigin) -> Vec<(&'static str, CoreResourceMsg, Answer
                 id,
                 activate,
                 o(),
+                None,
             )),
             answered_with_an_origin_error(activate_answer),
         ),

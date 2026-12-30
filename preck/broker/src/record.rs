@@ -145,7 +145,7 @@ fn new_page_of_unknown_numbers() -> PipelineId {
     };
     // No page of a tab: it gets no cookies, and no request of it waits for a note.
     let no_site = ImmutableOrigin::new_opaque();
-    third_party::note_page(page, Above::Nothing.with(&no_site));
+    third_party::note_page(page, Above::Nothing.with(&no_site), false);
     page
 }
 
@@ -1646,6 +1646,19 @@ impl ProcessRecord {
             .iter()
             .any(|(page, info)| of_the_site(&Self::own_origins(&held, *page, info))) ||
             Self::released_within_grace(&held).any(|gone| of_the_site(&gone.origins))
+    }
+
+    /// Whether a page of the process may have the `blob:` URLs of `partition` for `origin`: the
+    /// site's own, unless the process shows the site only embedded; those of a site in the
+    /// address field, if it shows a page below that site.
+    pub fn has_blob_partition(&self, origin: &ImmutableOrigin, partition: &Option<Site>) -> bool {
+        let Some(top) = partition else {
+            return !self.shows_only_embedded(origin);
+        };
+        let held = self.held();
+        let below = |page| third_party::top_of(page).as_ref() == Some(top);
+        held.pipelines.keys().any(|page| below(*page)) ||
+            Self::released_within_grace(&held).any(|gone| below(gone.pipeline))
     }
 
     /// The origins that the page may be of, by the first process's own word.

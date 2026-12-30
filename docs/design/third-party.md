@@ -30,6 +30,7 @@ A document or worker that is embedded by the same rule does not reach what its s
 | Cache API | Every method rejects with `SecurityError` | The same |
 | `navigator.storage` | Rejects with `TypeError` | The standard's answer where there is no storage shelf; an estimate would tell how much the site keeps |
 | Shared workers | The constructor throws `SecurityError` | A worker is shared by all of a site's pages; one for each embedding page is not built |
+| `blob:` URLs | Read by the embedded documents (and their workers) of the same origin below the same site in the address field, in any tab, and by no others. A tab opened at one from such a document shows nothing | The address could be passed to the site's server and read below another site. The first process goes by the page that asks |
 | Service workers | `register` and `getRegistration` reject with `SecurityError` | An embedded document does not reach the worker that its site registered, nor registers one |
 
 An HSTS header is not taken from an answer to a request that carries no cookies by the rule, as the list of those hosts would name the person too.

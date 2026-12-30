@@ -398,7 +398,7 @@ fn promote_blob(thread: &CoreResourceThread) -> Uuid {
     };
     thread
         .send(CoreResourceMsg::ToFileManager(
-            FileManagerThreadMsg::PromoteMemory(id, blob, true, example_url().origin()),
+            FileManagerThreadMsg::PromoteMemory(id, blob, true, example_url().origin(), None),
         ))
         .unwrap();
     id
@@ -647,6 +647,7 @@ fn test_blob_calls_to_a_network_thread_that_leaves_fail() {
             RelativePos::full_range(),
             String::new(),
             origin.clone(),
+            None,
             profiler(),
         )
     };
@@ -655,7 +656,7 @@ fn test_blob_calls_to_a_network_thread_that_leaves_fail() {
     let (public, private, _directory) = network_threads();
     let id = promote_blob(&private);
     let threads = ResourceThreads::new(private.clone());
-    assert!(threads.activate_blob_url(id, origin.clone(), profiler()));
+    assert!(threads.activate_blob_url(id, origin.clone(), None, profiler()));
     assert_eq!(
         threads.read_blob_file(id, origin.clone(), profiler()),
         Ok(b"x".to_vec())
@@ -664,7 +665,7 @@ fn test_blob_calls_to_a_network_thread_that_leaves_fail() {
     threads.revoke_blob_url(id, origin.clone(), profiler());
 
     let calls: [&dyn Fn(&ResourceThreads); 4] = [
-        &|threads| assert!(!threads.activate_blob_url(id, origin.clone(), profiler())),
+        &|threads| assert!(!threads.activate_blob_url(id, origin.clone(), None, profiler())),
         &|threads| {
             let bytes = threads.read_blob_file(id, origin.clone(), profiler());
             assert_eq!(bytes, Err(()));

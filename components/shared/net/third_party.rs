@@ -77,6 +77,10 @@ const FORGOTTEN_AFTER: Duration = Duration::from_secs(60);
 /// registration failed. A page that registers the same again is forgotten as any other.
 const MOST_KEPT_REGISTRANTS: usize = 4;
 
+/// The most pages that are gone and still remembered in the first process. More go at once, the
+/// one that went first before the others; a page that is forgotten is refused.
+const MOST_GONE_PAGES: usize = 16_384;
+
 /// The pages that registered the service workers of one origin, by scope and script.
 type Registrants = FxHashMap<(ServoUrl, ServoUrl), Vec<PipelineId>>;
 
@@ -99,12 +103,17 @@ struct Pages {
     connected: FxHashMap<ScriptEventLoopId, FxHashSet<PipelineId>>,
     /// The pages whose time was up while a manager or a registration held them.
     outlived: FxHashSet<PipelineId>,
+    /// The bound on `gone`. `None` where a page that is not known is let through: such a
+    /// process must not forget a page early.
+    most_gone: Option<usize>,
 }
 
 impl Pages {
     fn forget(&mut self, now: Instant) {
         while let Some(&(page, at)) = self.gone.front() {
-            if now.saturating_duration_since(at) <= FORGOTTEN_AFTER {
+            if now.saturating_duration_since(at) <= FORGOTTEN_AFTER &&
+                self.most_gone.is_none_or(|most| self.gone.len() <= most)
+            {
                 break;
             }
             self.gone.pop_front();
@@ -214,6 +223,7 @@ pub fn noted() -> &'static Notify {
 /// From now on every page is noted before it asks for anything.
 pub fn every_page_is_noted() {
     EVERY_PAGE_IS_NOTED.store(true, Ordering::Relaxed);
+    write().most_gone = Some(MOST_GONE_PAGES);
 }
 
 fn write() -> std::sync::RwLockWriteGuard<'static, Pages> {
@@ -228,19 +238,17 @@ fn read() -> std::sync::RwLockReadGuard<'static, Pages> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The pages above `page`.
-pub fn note_page(page: PipelineId, above: Above) {
+/// The pages above `page`, and whether it is a private page.
+pub fn note_page(page: PipelineId, above: Above, private: bool) {
     {
         let mut pages = write();
         pages.forget(Instant::now());
         pages.above.insert(page, above);
+        if private {
+            pages.private.insert(page);
+        }
     }
     NOTED.notify_waiters();
-}
-
-/// `page` is a private page. Said after [`note_page`], by whoever knows the session.
-pub fn note_private_page(page: PipelineId) {
-    write().private.insert(page);
 }
 
 fn is_private_page(page: PipelineId) -> bool {
@@ -360,6 +368,23 @@ pub fn is_embedded(page: PipelineId, origin: &ImmutableOrigin) -> bool {
     above(page) != Some(Above::Nothing) && !has_storage_of(page, origin, origin)
 }
 
+/// Which `blob:` URLs the document or worker of `origin` in `page` shares. `None`: those of its
+/// site as a site of its own. An embedded one has those of the site in the address field only.
+pub type BlobPartition = Option<Site>;
+
+/// The [`BlobPartition`] of `origin` in `page`. A page that is embedded and not known shares
+/// with nobody.
+pub fn blob_partition(page: PipelineId, origin: &ImmutableOrigin) -> BlobPartition {
+    is_embedded(page, origin)
+        .then(|| top_of(page).unwrap_or_else(|| Site::from_origin(&ImmutableOrigin::new_opaque())))
+}
+
+/// The site in the address field above `page`, `None` for the page of a tab and for one that is
+/// not known.
+pub fn top_of(page: PipelineId) -> Option<Site> {
+    read().above.get(&page).and_then(Above::top).cloned()
+}
+
 /// Whether the document or worker of `document` in `page` has the storage of `origin` as a site
 /// of its own has it. In a private page no exception gives it to an embedded one.
 pub fn has_storage_of(
@@ -444,17 +469,17 @@ mod tests {
             index: Index::new(4).unwrap(),
         };
         let own = url("https://a.com/").origin();
-        note_page(page, Above::Nothing);
+        note_page(page, Above::Nothing, false);
         assert!(!is_embedded(page, &own));
-        note_page(page, chain(&["https://www.a.com/"]));
+        note_page(page, chain(&["https://www.a.com/"]), false);
         assert!(!is_embedded(page, &own));
-        note_page(page, chain(&["https://b.com/"]));
+        note_page(page, chain(&["https://b.com/"]), false);
         assert!(is_embedded(page, &own));
         // A tab's own page at a `data:` address is inside no other; a frame at one is.
         let opaque = url("data:text/html,x").origin();
-        note_page(page, Above::Nothing);
+        note_page(page, Above::Nothing, false);
         assert!(!is_embedded(page, &opaque));
-        note_page(page, chain(&["https://a.com/"]));
+        note_page(page, chain(&["https://a.com/"]), false);
         assert!(is_embedded(page, &opaque));
     }
 
@@ -549,6 +574,30 @@ mod tests {
         assert!(pages.above.is_empty());
     }
 
+    #[test]
+    fn the_first_process_remembers_only_so_many_pages_that_are_gone() {
+        let now = Instant::now();
+        let mut pages = Pages {
+            most_gone: Some(2),
+            ..Pages::default()
+        };
+        let ordinary = (url("https://a.com/").origin(), false);
+        pages.register(&ordinary, job("/", "/sw.js"), numbered(1));
+        for index in 1..=4 {
+            pages.above.insert(numbered(index), Above::Nothing);
+            pages.private.insert(numbered(index));
+            pages.gone.push_back((numbered(index), now));
+            pages.forget(now);
+        }
+        assert_eq!(pages.gone.len(), 2);
+        // The one that registered a service worker stays, the next oldest goes.
+        assert!(pages.above.contains_key(&numbered(1)));
+        assert!(!pages.above.contains_key(&numbered(2)));
+        assert!(!pages.private.contains(&numbered(2)));
+        assert!(pages.above.contains_key(&numbered(3)));
+        assert!(pages.above.contains_key(&numbered(4)));
+    }
+
     fn numbered(index: u32) -> PipelineId {
         PipelineId {
             namespace_id: PipelineNamespaceId(8),
@@ -604,10 +653,9 @@ mod tests {
     #[test]
     fn a_private_page_below_another_site_is_embedded() {
         let own = url("https://a.com/").origin();
-        note_page(numbered(9), chain(&["https://a.com/"]));
-        note_private_page(numbered(9));
+        note_page(numbered(9), chain(&["https://a.com/"]), true);
         assert!(!is_embedded(numbered(9), &own));
-        note_page(numbered(9), chain(&["https://b.com/"]));
+        note_page(numbered(9), chain(&["https://b.com/"]), true);
         assert!(is_embedded(numbered(9), &own));
     }
 }

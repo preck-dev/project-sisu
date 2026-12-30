@@ -46,6 +46,7 @@ use servo_url::{ImmutableOrigin, ServoUrl};
 use uuid::Uuid;
 
 use crate::response::RedirectTaint;
+use crate::third_party::BlobPartition;
 pub use crate::turns::{MOST_FETCHES_AHEAD, MOST_FETCHES_AT_ONCE};
 use crate::turns::{Turns, goes_ahead};
 
@@ -732,11 +733,19 @@ impl ResourceThreads {
         rel_pos: RelativePos,
         type_string: String,
         origin: ImmutableOrigin,
+        partition: BlobPartition,
         time_profiler: ProfilerChan,
     ) -> Option<Uuid> {
         let (sender, receiver) = profile_generic_channel::channel(time_profiler).unwrap();
         let _ = self.core_thread.send(CoreResourceMsg::ToFileManager(
-            FileManagerThreadMsg::AddSlicedURLEntry(parent, rel_pos, type_string, sender, origin),
+            FileManagerThreadMsg::AddSlicedURLEntry(
+                parent,
+                rel_pos,
+                type_string,
+                sender,
+                origin,
+                partition,
+            ),
         ));
         receiver.recv().ok()?.ok()
     }
@@ -746,11 +755,12 @@ impl ResourceThreads {
         &self,
         id: Uuid,
         origin: ImmutableOrigin,
+        partition: BlobPartition,
         time_profiler: ProfilerChan,
     ) -> bool {
         let (sender, receiver) = profile_generic_channel::channel(time_profiler).unwrap();
         let _ = self.core_thread.send(CoreResourceMsg::ToFileManager(
-            FileManagerThreadMsg::ActivateBlobURL(id, sender, origin),
+            FileManagerThreadMsg::ActivateBlobURL(id, sender, origin, partition),
         ));
         matches!(receiver.recv(), Ok(Ok(())))
     }

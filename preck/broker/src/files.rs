@@ -21,6 +21,7 @@ use net_traits::blob_url_store::{
 use net_traits::filemanager_thread::{
     FileManagerThreadError, FileManagerThreadMsg, GetTokenForFileReply,
 };
+use net_traits::third_party::BlobPartition;
 use net_traits::{BlobTokenRefreshRequest, BlobTokenRevocationRequest, CoreResourceMsg};
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{self, GenericSender};
@@ -58,6 +59,24 @@ fn blob_of_a_held_origin(
             origin.ascii_serialization(),
             record.sites()
         ),
+    ))
+}
+
+/// A blob URL is made for the site in the address field or for none (`net_traits::third_party`),
+/// and the process says which: only one that a page of it has.
+fn blob_url_of_a_page_it_has(
+    record: &ProcessRecord,
+    message: &'static str,
+    origin: &ImmutableOrigin,
+    partition: &BlobPartition,
+) -> Result<(), Refused> {
+    blob_of_a_held_origin(record, message, origin)?;
+    if record.has_blob_partition(origin, partition) {
+        return Ok(());
+    }
+    Err(Refused::asked_by_a_page(
+        message,
+        "it named a site in the address field that no page of it of that origin has".to_owned(),
     ))
 }
 
@@ -210,11 +229,11 @@ pub fn check(record: &ProcessRecord, message: &FileManagerThreadMsg) -> Result<(
         FileManagerThreadMsg::ReadFile(_, _, _, origin) => {
             blob_of_a_held_origin(record, "ReadFile", origin)
         },
-        FileManagerThreadMsg::PromoteMemory(_, _, _, origin) => {
-            blob_of_a_held_origin(record, "PromoteMemory", origin)
+        FileManagerThreadMsg::PromoteMemory(_, _, _, origin, partition) => {
+            blob_url_of_a_page_it_has(record, "PromoteMemory", origin, partition)
         },
-        FileManagerThreadMsg::AddSlicedURLEntry(_, _, _, _, origin) => {
-            blob_of_a_held_origin(record, "AddSlicedURLEntry", origin)
+        FileManagerThreadMsg::AddSlicedURLEntry(_, _, _, _, origin, partition) => {
+            blob_url_of_a_page_it_has(record, "AddSlicedURLEntry", origin, partition)
         },
         FileManagerThreadMsg::DecRef(_, origin, _) => {
             blob_of_a_held_origin(record, "DecRef", origin)
@@ -222,8 +241,8 @@ pub fn check(record: &ProcessRecord, message: &FileManagerThreadMsg) -> Result<(
         FileManagerThreadMsg::SetBlobURLPolicy(_, _, origin) => {
             blob_of_a_held_origin(record, "SetBlobURLPolicy", origin)
         },
-        FileManagerThreadMsg::ActivateBlobURL(_, _, origin) => {
-            blob_of_a_held_origin(record, "ActivateBlobURL", origin)
+        FileManagerThreadMsg::ActivateBlobURL(_, _, origin, partition) => {
+            blob_url_of_a_page_it_has(record, "ActivateBlobURL", origin, partition)
         },
         FileManagerThreadMsg::RevokeBlobURL(_, origin, _) => {
             blob_of_a_held_origin(record, "RevokeBlobURL", origin)
@@ -278,11 +297,11 @@ pub(crate) fn refusal(message: FileManagerThreadMsg) -> Option<Owed> {
             callback,
             [Err(FileManagerThreadError::BlobURLStoreError(refused()))],
         )),
-        FileManagerThreadMsg::AddSlicedURLEntry(_, _, _, reply, _) => {
+        FileManagerThreadMsg::AddSlicedURLEntry(_, _, _, reply, _, _) => {
             Some(Owed::new(reply, [Err(refused())]))
         },
         FileManagerThreadMsg::DecRef(_, _, reply) |
-        FileManagerThreadMsg::ActivateBlobURL(_, reply, _) |
+        FileManagerThreadMsg::ActivateBlobURL(_, reply, ..) |
         FileManagerThreadMsg::RevokeBlobURL(_, _, reply) => {
             Some(Owed::new(reply, [Err(refused())]))
         },

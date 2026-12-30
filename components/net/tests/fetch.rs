@@ -204,7 +204,7 @@ fn test_fetch_blob() {
     let id = Uuid::new_v4();
     context
         .filemanager
-        .promote_memory(id.clone(), blob_buf, true, origin.origin());
+        .promote_memory(id.clone(), blob_buf, true, origin.origin(), None);
     let url = ServoUrl::parse(&format!("blob:{}{}", origin.as_str(), id.simple())).unwrap();
 
     let request = RequestBuilder::new(
@@ -2226,6 +2226,7 @@ fn a_blob_answers_ranges_as_fetch_says() {
         },
         true,
         origin.origin(),
+        None,
     );
     let url = ServoUrl::parse(&format!("blob:{}{}", origin.as_str(), id.simple())).unwrap();
 

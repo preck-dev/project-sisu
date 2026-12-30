@@ -438,6 +438,11 @@ impl GlobalScope {
         third_party::is_embedded(self.pipeline_id(), self.origin().immutable())
     }
 
+    /// Which `blob:` URLs the ones that this global makes belong to.
+    fn blob_partition(&self) -> third_party::BlobPartition {
+        third_party::blob_partition(self.pipeline_id(), self.origin().immutable())
+    }
+
     /// <https://storage.spec.whatwg.org/#obtain-a-storage-key>
     pub(crate) fn obtain_storage_key(&self) -> Option<ImmutableOrigin> {
         // Step 1: Let key be the result of running obtain a storage key for non-storage purposes
@@ -2110,6 +2115,7 @@ impl GlobalScope {
             *rel_pos,
             blob_info.blob_impl.type_string(),
             self.origin().immutable().clone(),
+            self.blob_partition(),
             self.time_profiler_chan().clone(),
         ) {
             Some(new_id) => {
@@ -2160,7 +2166,8 @@ impl GlobalScope {
             bytes: blob_bytes,
         };
         let id = Uuid::new_v4();
-        let msg = FileManagerThreadMsg::PromoteMemory(id, blob_buf, set_valid, origin);
+        let partition = self.blob_partition();
+        let msg = FileManagerThreadMsg::PromoteMemory(id, blob_buf, set_valid, origin, partition);
         self.send_to_file_manager(msg);
         id
     }
@@ -2188,6 +2195,7 @@ impl GlobalScope {
                     let activated = self.resource_threads().activate_blob_url(
                         f.get_id(),
                         self.origin().immutable().clone(),
+                        self.blob_partition(),
                         self.time_profiler_chan().clone(),
                     );
                     // Return a dummy id on error
