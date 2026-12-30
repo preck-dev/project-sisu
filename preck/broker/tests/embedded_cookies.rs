@@ -119,12 +119,12 @@ fn check_2390_a_page_is_judged_by_its_own_site() {
 /// The credentials mode that a request for `of` that names `named` is passed on with.
 fn passed_for_a_page(
     record: &std::sync::Arc<ProcessRecord>,
-    tab: WebViewId,
     named: PipelineId,
     of: &ServoUrl,
 ) -> CredentialsMode {
+    // No tab: the manager is given no page, so a request of it that named one is refused.
     let mut builder = RequestBuilder::new(
-        Some(tab),
+        None,
         UrlWithBlobClaim::for_url(of.clone()).expect("not a blob address"),
         Referrer::NoReferrer,
     )
@@ -146,7 +146,6 @@ fn passed_for_a_page(
 fn check_2390_a_workers_manager_has_the_cookies_of_the_registering_page_only() {
     third_party::every_page_is_noted();
     PipelineNamespace::install(PipelineNamespaceId(7));
-    let tab = WebViewId::new(PainterId::from(IdNamespace(3)));
     let own = url("http://www.sw.example/worker.js");
     third_party::note_page(page(21), Above::Nothing);
 
@@ -155,12 +154,12 @@ fn check_2390_a_workers_manager_has_the_cookies_of_the_registering_page_only() {
     record.hold_url(&own);
     record.serves_service_workers_of(&own.origin());
     assert_eq!(
-        passed_for_a_page(&record, tab, page(21), &own),
+        passed_for_a_page(&record, page(21), &own),
         CredentialsMode::Omit
     );
     third_party::note_worker_registration(&own.origin(), page(21));
     assert_eq!(
-        passed_for_a_page(&record, tab, page(21), &own),
+        passed_for_a_page(&record, page(21), &own),
         CredentialsMode::Include
     );
 }

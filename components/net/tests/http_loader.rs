@@ -16,7 +16,7 @@ use devtools_traits::{
     HttpResponse as DevtoolsHttpResponse, HttpResponseBody as DevtoolsHttpResponseBody,
     NetworkEvent,
 };
-use embedder_traits::{AuthenticationResponse, NetToEmbedderMsg};
+use embedder_traits::AuthenticationResponse;
 use flate2::Compression;
 use flate2::write::{GzEncoder, ZlibEncoder};
 use headers::authorization::Basic;
@@ -34,6 +34,7 @@ use itertools::Itertools;
 use net::async_runtime::spawn_task;
 use net::cookie::ServoCookie;
 use net::cookie_storage::CookieStorage;
+use net::embedder::NetToEmbedderMsg;
 use net::fetch::methods::{self, CancellationListener};
 use net::http_loader::{determine_requests_referrer, serialize_origin};
 use net::resource_thread::AuthCacheEntry;
