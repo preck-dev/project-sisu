@@ -76,7 +76,10 @@ document.cookie = 'script=1';
   say(`store-${(await cookieStore.getAll()).length}-${await cookieStore.get('b')}`);
   await (await fetch('/fetched')).text();
   await (await fetch('/redirect')).text();
-  await (await fetch(`http://c.localhost:${port}/away`, {mode: 'no-cors', credentials: 'include'}));
+  // With several processes an opaque answer of the type HTML is refused (ORB), and the fetch
+  // fails. The requests are what the test reads.
+  await fetch(`http://c.localhost:${port}/away`, {mode: 'no-cors', credentials: 'include'})
+    .catch(() => {});
   try { new WebSocket(`ws://b.localhost:${port}/socket`); } catch (error) {}
   new Worker('/worker.js').onmessage = () => say('done-worker');
   const iframe = document.createElement('iframe');
