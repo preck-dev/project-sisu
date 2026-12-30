@@ -7,7 +7,7 @@
 # Boa: reads and writes by a computed key, and a short way for appends
 
 - **Issue:** [#2331](https://github.com/preck-dev/project-sisu/issues/2331).
-- **State, 30 December 2026:** built and measured; the change is in [our fork, pull request 211](https://github.com/Preckster/boa/pull/211), not in the browser yet. It comes with a later move of the pin.
+- **State, 30 December 2026:** built, measured, and in the browser with the Boa pin `ef9bd58b` ([our fork, pull request 211](https://github.com/Preckster/boa/pull/211)).
 
 **In short.**
 
@@ -34,6 +34,8 @@ One visit of each recording, one process, with a build that counts accesses and 
 
 A write right after the last dense element adds the element without the full write. It is asked for from the registers, before the key is converted, so only for a key that is stored as a whole number. It does so only for an extensible array with the shape of the realm's new arrays, when nothing on the way up its prototypes has the index or answers a write in its own way. Getters and setters, proxies, holes, a changed prototype and a list that shrinks while it is read give the same results as before; the fork's tests hold this.
 
+Writes that the short way does not answer cost a little more than before: 58 instructions each (about 3 %) for an array of a subclass, with another prototype or with a named property, and 178 (about 6 %) with a setter on the prototype (callgrind, instructions per turn of a loop). Writes to an element that the array already has cost the same.
+
 At position 26 the count above had 5.06 million such appends. They took 1.9 of the script's 127 billion `rdtsc` cycles (1.5 %). The table above does not show this kind on its own: it is a part of "whole number, array".
 
 A first version asked later, after the key was converted. It gained 2.1 % at position 26.
@@ -48,16 +50,17 @@ servoshell, release, Linux, the busiest script thread, before and after in turns
 | 14, runs near 190 | 3 and 2 | 190.8 / 189.4 (-0.7 %) | 18.54 / 18.56 |
 | 14, runs near 231 | 1 and 2 | 230.8 / 230.6 (-0.1 %) | 22.20 / 21.99 |
 | 28 | 2 | 122.0 / 121.6 (-0.4 %) | 14.11 / 14.24 |
-| 57 | 12 | 9.6 / 9.6 (0.0 %) | 1.54 / 1.59 |
+| 57, runs near 9.6 | 8 and 7 | 9.6 / 9.6 | 1.525 / 1.55 |
+| 57, runs near 10.7 | 4 and 5 | 10.7 / 10.7 | 1.655 / 1.72 |
 | 100 | 2 | 89.2 / 89.7 (+0.5 %) | 16.66 / 15.82 |
 
 - At 26 no run after the change has as many instructions as any run before it.
-- A visit of 14 does one of two amounts of work, with and without the change, so the two are compared apart.
-- Times at the other positions are within the spread. At 57 the runs are 1.40 to 1.71 s before and 1.42 to 1.75 s after, with the same instructions.
+- A visit of 14 or 57 does one of two amounts of work, with and without the change, so the two are compared apart.
+- Times are within the spread of the runs. At 57 the medians are 2 to 4 % higher after the change in both kinds of run (near 9.6: 1.40 to 1.59 s before, 1.42 to 1.75 s after; near 10.7: 1.55 to 1.71 s before, 1.60 to 1.73 s after). A loss of a few per cent in time there is not ruled out.
 - The computer was busy with other work (load 3 to 9).
 
-Test262 with `-O`, both sides built without the `trace` feature: 45,173 passed, 6,928 failed, 1,477 ignored and no panic on both sides, before at the fork's present head without this change and after with it.
+Test262 with `-O`, both sides built without the `trace` feature: 45,173 passed, 6,928 failed, 1,477 ignored and no panic on both sides, at the fork's `7d0bee8d` without this change and at `ef9bd58b` with it.
 
 ## Not measured
 
-Windows. The fork's later changes (from `52c01cd1` to its present head) together with this one in the browser.
+Windows, beyond the checks of the pull request that moved the pin. Replays with the pin `ef9bd58b` itself, which also holds fork pull requests 207 and 210: the figures above are from `52c01cd1` with and without this change.
