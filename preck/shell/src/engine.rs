@@ -2489,6 +2489,17 @@ impl Engine {
         self.arrived(Input::Moved { x, y });
     }
 
+    /// The pointer left the page.
+    pub fn mouse_left(&self) {
+        self.give_all();
+        let _ = self
+            .view()
+            .webview
+            .notify_input_event(InputEvent::MouseLeftViewport(
+                servo::MouseLeftViewportEvent::default(),
+            ));
+    }
+
     fn give_move(&self, x: f32, y: f32) {
         let event = MouseMoveEvent::new(DevicePoint::new(x, y).into());
         let _ = self

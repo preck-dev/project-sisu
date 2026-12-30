@@ -171,6 +171,7 @@ fn test_tooltip_hidden_outside_viewport() {
     test.webview
         .notify_input_event(InputEvent::MouseLeftViewport(MouseLeftViewportEvent {
             focus_moving_to_another_iframe: false,
+            moving_into_child_frame: false,
         }));
     let delegate = test.delegate.clone();
     test.servo_test

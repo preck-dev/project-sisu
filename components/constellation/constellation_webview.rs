@@ -413,10 +413,24 @@ impl ConstellationWebView {
                     return;
                 };
 
+                // Whether the newly hovered frame lies inside the one that was hovered.
+                let moving_into_child_frame = std::iter::successors(
+                    newly_hovered_browsing_context_id,
+                    |browsing_context_id| {
+                        let parent = browsing_contexts
+                            .get(browsing_context_id)?
+                            .parent_pipeline_id?;
+                        Some(pipelines.get(&parent)?.browsing_context_id)
+                    },
+                )
+                .skip(1)
+                .any(|ancestor_id| ancestor_id == old_hovered_context_id);
+
                 let mut synthetic_mouse_leave_event = event.clone();
                 synthetic_mouse_leave_event.event.event =
                     InputEvent::MouseLeftViewport(MouseLeftViewportEvent {
                         focus_moving_to_another_iframe,
+                        moving_into_child_frame,
                     });
 
                 let _ = pipeline
