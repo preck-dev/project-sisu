@@ -812,6 +812,19 @@ impl BoxFragment {
         parent_stacking_context: &mut StackingContext,
         parent_info: &StackingContextParentInfo,
     ) {
+        let clipped;
+        let containing_block =
+            match self.build_svg_clips_if_necessary(stacking_context_tree, containing_block) {
+                Some(clip_id) => {
+                    clipped = ContainingBlock {
+                        clip_id,
+                        ..*containing_block
+                    };
+                    &clipped
+                },
+                None => containing_block,
+            };
+
         let reference_frame_data =
             match self.transform_reference_frame_data_if_necessary(&containing_block.rect) {
                 Some(reference_frame_data) => reference_frame_data,
@@ -893,6 +906,51 @@ impl BoxFragment {
             Some(reference_frame_info),
             parent_info,
         );
+    }
+
+    /// The clips that the box of a `<foreignObject>` gets from the `<svg>`. Each has a space of
+    /// its own, which need not be the one of the box.
+    fn build_svg_clips_if_necessary(
+        &self,
+        stacking_context_tree: &mut StackingContextTree,
+        containing_block: &ContainingBlock,
+    ) -> Option<ClipId> {
+        let origin = containing_block.rect.origin.to_webrender();
+        let mut clip_id = None;
+        for clip in self.svg_clips() {
+            let transform = clip.transform;
+            let spatial_id = stacking_context_tree.push_reference_frame(
+                origin,
+                origin,
+                containing_block.scroll_node_id,
+                wr::TransformStyle::Flat,
+                LayoutTransform::new_2d(
+                    transform.m11,
+                    transform.m12,
+                    transform.m21,
+                    transform.m22,
+                    transform.m31,
+                    transform.m32,
+                ),
+                wr::ReferenceFrameKind::Transform {
+                    is_2d_scale_translation: false,
+                    should_snap: false,
+                    paired_with_perspective: false,
+                },
+            );
+            clip_id = Some(stacking_context_tree.clip_store.add(
+                BorderRadius {
+                    top_left: clip.radius,
+                    top_right: clip.radius,
+                    bottom_left: clip.radius,
+                    bottom_right: clip.radius,
+                },
+                clip.rect,
+                spatial_id,
+                clip_id.unwrap_or(containing_block.clip_id),
+            ));
+        }
+        clip_id
     }
 
     fn build_stacking_context_tree_maybe_creating_stacking_context(

@@ -102,6 +102,21 @@ impl PositioningFragment {
         )
     }
 
+    /// What an inline SVG paints as one group, with the opacity of `style`.
+    pub(crate) fn new_group(
+        style: ServoArc<ComputedValues>,
+        content_size: PhysicalSize<Au>,
+        children: Vec<Fragment>,
+    ) -> Arc<Self> {
+        Self::new_with_base_fragment_info(
+            BaseFragmentInfo::anonymous(),
+            style,
+            content_size,
+            children,
+            false,
+        )
+    }
+
     /// An empty fragment that only adds its size to the scrollable overflow.
     pub(crate) fn new_scrollable_space(
         style: ServoArc<ComputedValues>,

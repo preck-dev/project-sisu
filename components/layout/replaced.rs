@@ -12,13 +12,14 @@ use euclid::default::{Transform2D, Vector2D};
 use euclid::{Scale, Size2D};
 use layout_api::{
     IFrameSize, LayoutElement, LayoutImageDestination, LayoutNode, SVGElementData, SVGHtml,
-    SVGViewBox,
+    SVGHtmlStep, SVGViewBox,
 };
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::image_cache::{
     Image, ImageOrMetadataAvailable, VectorImage, VectorImageContent, content_region,
 };
 use net_traits::request::InternalRequest;
+use rustc_hash::FxHashMap;
 use script::layout_dom::ServoLayoutNode;
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
@@ -27,6 +28,7 @@ use servo_url::ServoUrl;
 use style::Zero;
 use style::attr::AttrValue;
 use style::computed_values::object_fit::T as ObjectFit;
+use style::dom::OpaqueNode;
 use style::logical_geometry::{LogicalAxis, WritingMode};
 use style::properties::ComputedValues;
 use style::url::ComputedUrl;
@@ -38,7 +40,7 @@ use style::values::specified::length::LengthPercentage;
 use url::Url;
 use web_atoms::local_name;
 use webrender_api::ImageKey;
-use webrender_api::units::DeviceIntSize;
+use webrender_api::units::{DeviceIntSize, LayoutPoint, LayoutRect, LayoutSize};
 
 use crate::containing_block::{ConstraintSpace, ContainingBlock, ContainingBlockSize};
 use crate::context::{LayoutContext, LayoutImageCacheResult};
@@ -47,6 +49,7 @@ use crate::formatting_contexts::IndependentFormattingContext;
 use crate::fragment_tree::{
     BaseFragment, BaseFragmentInfo, BoxFragment, CollapsedBlockMargins, Fragment,
     FragmentAndLogicalRect, FragmentChildren, IFrameFragment, ImageFragment, PhysicalBoxSides,
+    PositioningFragment, SVGClip,
 };
 use crate::geom::{LogicalRect, LogicalVec2, PhysicalPoint, PhysicalRect, PhysicalSize};
 use crate::layout_box_base::{IndependentFormattingContextLayoutResult, LayoutBoxBase};
@@ -244,13 +247,16 @@ pub(crate) struct VideoInfo {
 pub(crate) struct SVGHtmlContent {
     #[conditional_malloc_size_of]
     pub html: std::sync::Arc<SVGHtml>,
-    /// The picture above each of the boxes of `html`.
+    /// The picture above each of the cuts of `html`.
     pub pictures_above: Vec<Option<VectorImage>>,
     /// The one before each of these, to show while it is not ready.
     pub previous_pictures_above: Vec<Option<VectorImage>>,
     /// The content of each of the boxes of `html`. They are made after the replaced contents, and
     /// one is `None` if its element is gone.
     pub boxes: Vec<Option<ArcRefCell<IndependentFormattingContext>>>,
+    /// The styles of the elements of the groups of `html`, which have their opacity.
+    #[ignore_malloc_size_of = "Shared with the elements"]
+    pub group_styles: FxHashMap<OpaqueNode, ServoArc<ComputedValues>>,
 }
 
 impl SVGHtmlContent {
@@ -445,14 +451,14 @@ impl ReplacedContents {
 
         let html = svg_data.html.map(|html| {
             let pictures_above = html
-                .boxes
+                .cuts
                 .iter()
-                .map(|html_box| {
+                .map(|cut| {
                     context
                         .image_resolver
                         .get_cached_image_for_url(
                             node.opaque(),
-                            html_box.picture_above.clone()?,
+                            cut.picture_above.clone()?,
                             LayoutImageDestination::BoxTreeConstruction,
                             InternalRequest::Yes,
                         )
@@ -461,12 +467,12 @@ impl ReplacedContents {
                 })
                 .collect();
             let previous_pictures_above = html
-                .boxes
+                .cuts
                 .iter()
-                .map(|html_box| {
+                .map(|cut| {
                     context
                         .image_resolver
-                        .get_loaded_image_for_url(html_box.previous_picture_above.clone()?)
+                        .get_loaded_image_for_url(cut.previous_picture_above.clone()?)
                         .map(to_vector_image)
                 })
                 .collect();
@@ -475,6 +481,7 @@ impl ReplacedContents {
                 pictures_above,
                 previous_pictures_above,
                 boxes: Vec::new(),
+                group_styles: Default::default(),
             })
         });
 
@@ -891,32 +898,95 @@ impl ReplacedContents {
                 };
                 let [a, b, c, d, e, f] = content.html.root_transform;
                 let to_content_box = to_content_box.then(&Transform2D::new(a, b, c, d, e, f));
-                for (index, html_box) in content.html.boxes.iter().enumerate() {
-                    let [a, b, c, d, e, f] = html_box.transform;
-                    let transform = Transform2D::translation(
-                        html_box.x.resolve(viewport.0),
-                        html_box.y.resolve(viewport.1),
-                    )
-                    .then(&Transform2D::new(a, b, c, d, e, f))
-                    .then(&to_content_box);
-                    // Large numbers and small ones can multiply to more than a number can hold.
-                    let is_finite = transform.to_array().iter().all(|value| value.is_finite());
-                    if let Some(context) = content.boxes.get(index).and_then(Option::as_ref) &&
-                        is_finite
-                    {
-                        let box_size = PhysicalSize::new(
-                            Au::from_f32_px(html_box.width.resolve(viewport.0)),
-                            Au::from_f32_px(html_box.height.resolve(viewport.1)),
-                        );
-                        fragments.push(FragmentAndLogicalRect::new(
-                            layout_foreign_object(
-                                layout_context,
-                                &context.borrow(),
-                                box_size,
-                                transform,
-                            ),
-                            logical_rect(PhysicalRect::new(PhysicalPoint::origin(), box_size)),
-                        ));
+                // What was painted before each group that is open.
+                let mut open_groups = Vec::new();
+                for (index, cut) in content.html.cuts.iter().enumerate() {
+                    match cut.step {
+                        SVGHtmlStep::Box(box_index) => {
+                            let html_box = &content.html.boxes[box_index];
+                            let [a, b, c, d, e, f] = html_box.transform;
+                            let x = html_box.x.resolve(viewport.0);
+                            let y = html_box.y.resolve(viewport.1);
+                            let width = html_box.width.resolve(viewport.0);
+                            let height = html_box.height.resolve(viewport.1);
+                            let transform = Transform2D::translation(x, y)
+                                .then(&Transform2D::new(a, b, c, d, e, f))
+                                .then(&to_content_box);
+                            // Large numbers and small ones can multiply to more than a number
+                            // can hold.
+                            let is_finite =
+                                transform.to_array().iter().all(|value| value.is_finite());
+                            // A box with a clip that cannot be shown is left out.
+                            let clips: Option<Box<[SVGClip]>> = html_box
+                                .clips
+                                .iter()
+                                .map(|clip| {
+                                    SVGClip::new(
+                                        clip,
+                                        viewport,
+                                        LayoutRect::from_origin_and_size(
+                                            LayoutPoint::new(x, y),
+                                            LayoutSize::new(width, height),
+                                        ),
+                                        &to_content_box,
+                                    )
+                                })
+                                .collect();
+                            if let Some(context) =
+                                content.boxes.get(box_index).and_then(Option::as_ref) &&
+                                let Some(clips) = clips &&
+                                is_finite
+                            {
+                                let box_size = PhysicalSize::new(
+                                    Au::from_f32_px(width),
+                                    Au::from_f32_px(height),
+                                );
+                                fragments.push(FragmentAndLogicalRect::new(
+                                    layout_foreign_object(
+                                        layout_context,
+                                        &context.borrow(),
+                                        box_size,
+                                        transform,
+                                        clips,
+                                    ),
+                                    logical_rect(PhysicalRect::new(
+                                        PhysicalPoint::origin(),
+                                        box_size,
+                                    )),
+                                ));
+                            }
+                        },
+                        SVGHtmlStep::GroupStart(_) => {
+                            open_groups.push((std::mem::take(&mut fragments), cut.node));
+                        },
+                        SVGHtmlStep::GroupEnd => {
+                            if let Some((before, node)) = open_groups.pop() {
+                                let in_group = std::mem::replace(&mut fragments, before);
+                                match content.group_styles.get(&node) {
+                                    Some(group_style) => {
+                                        let writing_mode = style.writing_mode;
+                                        let logical_size =
+                                            LogicalVec2::from_physical_size(&size, writing_mode);
+                                        let group = PositioningFragment::new_group(
+                                            group_style.clone(),
+                                            size,
+                                            FragmentChildren(in_group).into_physical_fragments(
+                                                writing_mode,
+                                                logical_size,
+                                            ),
+                                        );
+                                        fragments.push(FragmentAndLogicalRect::new(
+                                            Fragment::Positioning(group),
+                                            logical_rect(PhysicalRect::new(
+                                                PhysicalPoint::origin(),
+                                                size,
+                                            )),
+                                        ));
+                                    },
+                                    None => fragments.extend(in_group),
+                                }
+                            }
+                        },
                     }
                     let previous = content
                         .previous_pictures_above
@@ -1129,6 +1199,7 @@ fn layout_foreign_object(
     context: &IndependentFormattingContext,
     size: PhysicalSize<Au>,
     transform: Transform2D<f32>,
+    clips: Box<[SVGClip]>,
 ) -> Fragment {
     let style = context.style();
     let logical_size = LogicalVec2::from_physical_size(&size, style.writing_mode);
@@ -1157,6 +1228,7 @@ fn layout_foreign_object(
         None,
     );
     fragment.set_svg_transform(transform);
+    fragment.set_svg_clips(clips);
     positioning_context.layout_collected_children(layout_context, &mut fragment);
 
     let fragment = Fragment::Box(Arc::new(fragment));

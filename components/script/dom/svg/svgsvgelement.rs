@@ -44,7 +44,7 @@ use crate::dom::node::{
 };
 use crate::dom::svg::html_parts::{HtmlPlan, has_percentages, mark_parts, split_parts};
 use crate::dom::svg::inline_svg_pictures::{UsedElement, UsedId, UsedIds, svgs_around};
-use crate::dom::svg::picture_style::PictureStyle;
+use crate::dom::svg::picture_style::{PictureStyle, make_opaque};
 use crate::dom::svg::svg_file::FileDefinitions;
 use crate::dom::svg::svgdefselement::SVGDefsElement;
 use crate::dom::svg::svggelement::SVGGElement;
@@ -304,15 +304,19 @@ impl SVGSVGElement {
     fn set_html(&self, mut html: Option<SVGHtml>) -> bool {
         // As with the first picture, the one before stays until the new one can be shown.
         if let (Some(new), Some(old)) = (&mut html, self.html.borrow().as_deref()) {
-            for new_box in &mut new.boxes {
-                let Some(old_box) = old.boxes.iter().find(|old| old.node == new_box.node) else {
+            for new_cut in &mut new.cuts {
+                let Some(old_cut) = old.cuts.iter().find(|old| {
+                    old.node == new_cut.node &&
+                        std::mem::discriminant(&old.step) ==
+                            std::mem::discriminant(&new_cut.step)
+                }) else {
                     continue;
                 };
-                new_box.previous_picture_above = match &new_box.picture_above {
+                new_cut.previous_picture_above = match &new_cut.picture_above {
                     // There is nothing to draw any more.
                     None => None,
-                    url if *url == old_box.picture_above => old_box.previous_picture_above.clone(),
-                    Some(_) => old_box.picture_above.clone(),
+                    url if *url == old_cut.picture_above => old_cut.previous_picture_above.clone(),
+                    Some(_) => old_cut.picture_above.clone(),
                 };
             }
         }
@@ -320,8 +324,8 @@ impl SVGSVGElement {
             return false;
         }
         let old = std::mem::replace(&mut *self.html.borrow_mut(), html.map(Arc::new));
-        for html_box in old.iter().flat_map(|old| old.boxes.iter()) {
-            let pictures = [&html_box.picture_above, &html_box.previous_picture_above];
+        for cut in old.iter().flat_map(|old| old.cuts.iter()) {
+            let pictures = [&cut.picture_above, &cut.previous_picture_above];
             for url in pictures.into_iter().flatten() {
                 self.evict_picture(url);
             }
@@ -336,17 +340,17 @@ impl SVGSVGElement {
             return;
         };
         if html
-            .boxes
+            .cuts
             .iter()
-            .all(|html_box| html_box.previous_picture_above.is_none())
+            .all(|cut| cut.previous_picture_above.is_none())
         {
             return;
         }
         let mut html = (*html).clone();
         let previous: Vec<_> = html
-            .boxes
+            .cuts
             .iter_mut()
-            .filter_map(|html_box| html_box.previous_picture_above.take())
+            .filter_map(|cut| cut.previous_picture_above.take())
             .collect();
         *self.html.borrow_mut() = Some(Arc::new(html));
         for url in previous {
@@ -364,16 +368,16 @@ impl SVGSVGElement {
         plan: HtmlPlan,
     ) -> (Result<ServoUrl, ()>, Option<SVGHtml>) {
         if plan.is_empty() {
-            let mut sources = self.serialize_pictures(cx, used_copies, styles, &[]);
+            let mut sources = self.serialize_pictures(cx, used_copies, styles, &[], &[]);
             return (sources.swap_remove(0).0, None);
         }
-        let (indices, mut html) = plan.into_parts();
+        let (indices, groups, mut html) = plan.into_parts();
         let mut sources = self
-            .serialize_pictures(cx, used_copies, styles, &indices)
+            .serialize_pictures(cx, used_copies, styles, &indices, &groups)
             .into_iter();
         let first = sources.next().map_or(Err(()), |(source, _)| source);
-        for (html_box, (source, has_content)) in html.boxes.iter_mut().zip(sources) {
-            html_box.picture_above = has_content.then_some(source.ok()).flatten();
+        for (cut, (source, has_content)) in html.cuts.iter_mut().zip(sources) {
+            cut.picture_above = has_content.then_some(source.ok()).flatten();
         }
         (first, Some(html))
     }
@@ -427,14 +431,16 @@ impl SVGSVGElement {
     }
 
     /// Serialize the whole picture, or with `indices`, the places of `<foreignObject>` elements in
-    /// the tree, one picture for each part between them. The tree is written out once. Each also
-    /// tells whether it draws anything.
+    /// the tree, one picture for each part between them. `groups` are the places of the elements
+    /// around these that layout paints as a group: a part also ends where one begins or ends. The
+    /// tree is written out once. Each also tells whether it draws anything.
     fn serialize_pictures(
         &self,
         cx: &mut js::context::JSContext,
         used_copies: &UsedCopies,
         styles: &PictureStyles,
         indices: &[usize],
+        groups: &[usize],
     ) -> Vec<(Result<ServoUrl, ()>, bool)> {
         // The copies are made in a document that is not shown and runs no scripts, like the content
         // of a `<template>`. Otherwise an `<img onload>` in a `<foreignObject>` would call the page
@@ -465,7 +471,12 @@ impl SVGSVGElement {
         let nonce = Uuid::new_v4().simple().to_string();
         if !indices.is_empty() {
             let boxes: Vec<_> = indices.iter().map(|index| &*nodes[*index]).collect();
-            mark_parts(cx, &inert_document, cloned_node, &boxes, &nonce);
+            let groups: Vec<_> = groups.iter().map(|index| &*nodes[*index]).collect();
+            // Layout gives these their opacity, once for all that is in them.
+            for group in groups.iter().filter_map(|node| node.downcast::<Element>()) {
+                make_opaque(cx, group);
+            }
+            mark_parts(cx, &inert_document, cloned_node, &boxes, &groups, &nonce);
             // The image cache rasterizes each part only where it has something.
             if let Some(element) = cloned_node.downcast::<Element>() {
                 element.set_attribute(
@@ -523,7 +534,8 @@ impl SVGSVGElement {
             }
         }
 
-        let count = indices.len() + 1;
+        // A group has a cut where it begins and one where it ends.
+        let count = indices.len() + 2 * groups.len() + 1;
         let Ok(xml_source) = cloned_node.xml_serialize(TraversalScope::IncludeNode) else {
             return vec![(Err(()), false); count];
         };
@@ -645,9 +657,9 @@ impl SVGSVGElement {
             Some(Ok(current)) if current == url
         ) || self.previous_serialized_data_url.borrow().as_ref() == Some(url);
         let is_part_above = self.html.borrow().as_ref().is_some_and(|html| {
-            html.boxes.iter().any(|html_box| {
-                html_box.picture_above.as_ref() == Some(url) ||
-                    html_box.previous_picture_above.as_ref() == Some(url)
+            html.cuts.iter().any(|cut| {
+                cut.picture_above.as_ref() == Some(url) ||
+                    cut.previous_picture_above.as_ref() == Some(url)
             })
         });
         if is_first_part || is_part_above {
