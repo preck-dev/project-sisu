@@ -15,8 +15,8 @@
 **In short.**
 
 - **Recommendation: no. Do not switch, and look again only when the five conditions of [section 6](#6-recommendation) hold.**
-- **Its speed is real in loops that run hot.** On 37 loops of ours it is 2.4 times as fast as Boa without its compiler and about 35 times with it. We could repeat what its README says about speed and about Test262.
-- **The scripts that sites run while they load gain little:** 48.0 s in place of 52.5 s without its compiler, 50.5 s with it, added up over 98 sites. SpiderMonkey, which our tree still has, needs 35.0 s for the same.
+- **Its speed is real in loops that run hot.** On 37 loops of ours it is 2.4 times as fast as Boa without its compiler and about 35 times with it. We could repeat what its README says about speed, and its count of Test262 tests that pass.
+- **The scripts that sites run while they load gain little:** 48.0 s in place of 52.5 s without its compiler, 50.5 s with it, added up over 98 sites. One script at position 14 weighs heavily in that: without 14 it is 42.1 in place of 51.5 s, about what a recorded profile gives Boa too. SpiderMonkey, which our tree still has, needs 35.0 s for the same.
 - **With its compiler it breaks the ban on new machine code** in the processes that show pages. **Without the compiler it breaks it too, today:** it still writes a few short pieces of machine code, and under the ban it crashes at the start.
 - **It cannot be put into a browser yet.** It has no interface for a host, no `Intl` and no `WebAssembly`, and it is written for Linux on x64 only.
 - **It would end the goal that every part is in Rust,** for a language that was published eight days ago and says of itself that its check of ownership still lets some unsafe programs through. 40 % of the engine's functions may use raw memory.
@@ -68,7 +68,7 @@ The recorded scripts of the 99 heavy sites ([`boa-speed/`](../measurements/boa-s
 - **On these scripts v8-blood needs about twice V8's time,** although its interpreter is level with V8's in loops. Most of these scripts are read and run once, so probably reading and compiling them is what is slow. We did not take that apart.
 - **Its compiler does not help here.** The sum is 5 % higher with it.
 - **At 14 one script takes 5.3 s,** where V8 `--jitless` needs 0.05 and Boa 0.15. Without position 14 the sums are 51.5 s for Boa and 42.1 s for v8-blood `--jitless`.
-- **The comparison is hard on Boa:** v8-blood was built with a recorded profile and Boa was not. A profile, which our release workflow uses, made Boa 1.18 to 1.22 times faster on the recorded scripts on other machines ([boa-speed.md](boa-speed.md), and pull request #2417 for the lower figure). By that calculation the Boa of a release needs 43 to 44.5 s and is **ahead** of v8-blood.
+- **The comparison is hard on Boa:** v8-blood was built with a recorded profile and Boa was not. A profile, which our release workflow uses, made Boa 1.18 to 1.22 times faster on the recorded scripts on other machines ([boa-speed.md](boa-speed.md), and pull request #2417 for the lower figure). By that calculation the Boa of a release needs 43.0 to 44.5 s against 48.0 for v8-blood `--jitless`. **That lead is the one script at 14:** without 14 it is 42.2 to 43.7 s against 42.1, so the two are **about level**. The middle site says the same (v8-blood 1.16 times as fast as Boa, the profile 1.18 to 1.22).
 - **Nine scripts on nine sites fail on v8-blood and not on V8:** eight ask for `Intl`, one for `WebAssembly`.
 
 ### What could not be run
@@ -83,10 +83,11 @@ The recorded scripts of the 99 heavy sites ([`boa-speed/`](../measurements/boa-s
 | 0.93 times Node's time on 14 small programs | 0.87 and 0.83 in two runs |
 | 1.5 times Node's time on 12 libraries in the first round, 1.95 once warm | 1.62 in the first round, 1.76 once warm |
 | 50,429 of 50,675 Test262 tests that it runs pass | The same: 50,429 pass, 246 fail, no crash; the 3,436 tests of `Intl` are left out |
+| V8 itself expects the other 246 to fail | **Not checked.** The script that compares them with V8's own list (`v8_status.py`) ended with an error here |
 | Random programs give what Node gives | 200 new ones: 186 the same, on 14 Node ran out of time, none different |
 | About 90 s to build | 4 min 30 s on our machine |
 
-With both interpreters, which the README does not show, the libraries take 1.15 (first) and 1.26 (warm) times Node's time. **The claims about speed and Test262 hold.**
+With both interpreters, which the README does not show, the libraries take 1.15 (first) and 1.26 (warm) times Node's time. **The claims about speed and the count of Test262 hold.**
 
 ## 2. What a page would gain
 
@@ -98,23 +99,23 @@ With both interpreters, which the README does not show, the libraries take 1.15 
 | --- | ---: | --- |
 | Boa, ordinary build | 161.0 | Measured |
 | **Boa with a recorded profile, as a release has it** | **142.5** | Measured |
-| **v8-blood without its compiler** | **122 to 154** | Calculated from the ordinary build of Boa. 122 if running scripts and built-ins gain as our loops do, 154 if all script work gains only as the sites' scripts do |
-| SpiderMonkey with all its compilers | 94.2 | Measured. We take it as the best that v8-blood could reach with its compiler |
+| **v8-blood without its compiler** | **122 to 154** | Calculated from the ordinary build of Boa. 122 if running scripts and built-ins gain as our loops do, 154 if all script work gains only as the sites' scripts do. **146** in place of 154 if the one slow script at 14 is left out of that gain (section 1) |
+| SpiderMonkey with all its compilers | 94.2 | Measured. We take it as the best that v8-blood could reach with its compiler. It is too low for that: SpiderMonkey's visits of 14 end before the long script there ([loop-and-opcodes.md](boa-machine-code/loop-and-opcodes.md), section 1) |
 
-So without the compiler a switch would bring **between 20 s less and 11 s more** over 12 sites. About half of the wait is not script at all, and no engine shortens it.
+So against the Boa of a release a switch without the compiler would bring **between 20 s less and 11 s more, or 3 s more without that script,** over 12 sites. About half of the wait is not script at all, and no engine shortens it.
 
-**Whole visits, replayed, seconds of the script thread.** v8-blood is V8's time without compilers, times 1.11 (our loops) to 1.93 (the sites' scripts):
+**Whole visits, replayed, seconds of the script thread.** v8-blood is V8's time without compilers, times 1.11 (our loops) to 1.73 (the sites' scripts without position 14). At 14 itself the upper factor is 1.93, with its slow script:
 
 | Position | Boa now | V8 `--jitless` | v8-blood `--jitless`, calculated |
 | ---: | ---: | ---: | ---: |
 | 14 | 18.0 or 22.2 | 7.1 | 8 to 14 |
-| 26 | 8.9 | 3.7 | 4 to 7 |
-| 57, a human check | 13.9 | 8.5 | 9 to 16 |
-| 100 | 15.7 | 3.5 | 4 to 7 |
+| 26 | 8.9 | 3.7 | 4 to 6 |
+| 57, a human check | 13.9 | 8.5 | 9 to 15 |
+| 100 | 15.7 | 3.5 | 4 to 6 |
 
 Boa's times are the latest replays, with the pins `7d0bee8d` ([shorter-step.md](../measurements/boa-speed/shorter-step.md): 26, 100, and 14 with its two amounts of work) and `52c01cd1` ([loop-and-opcodes.md](boa-machine-code/loop-and-opcodes.md): 57). V8's are from [after-switch.md](boa-machine-code/after-switch.md).
 
-- **Here the figures do speak for v8-blood:** at 14, 26 and 100 its interpreter could save a fifth to three quarters of the script's time. This is the room that [after-switch.md](boa-machine-code/after-switch.md#3-what-the-interpreter-can-still-win) found against V8's interpreter, and Boa's interpreter is being improved to get it.
+- **Here the figures do speak for v8-blood:** at 14, 26 and 100 its interpreter could save a quarter to three quarters of the script's time. This is the room that [after-switch.md](boa-machine-code/after-switch.md#3-what-the-interpreter-can-still-win) found against V8's interpreter, and Boa's interpreter is being improved to get it.
 - At 100 V8 missed more files than Boa, so its time there is too low. At 89 V8 did other work, so nothing is calculated.
 - **With the compiler** the human checks would gain most, as with any compiler. That is the question of after-switch.md again, and its answer does not depend on whose compiler it is: not in a process that shows a page.
 
