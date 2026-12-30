@@ -93,10 +93,11 @@ impl Tab {
                     "/clear" => CLEAR.to_owned(),
                     "/worker.js" => {
                         kind = "text/javascript";
-                        format!(
-                            "function answer() {{ return 'worker'; }} onmessage = () => {{ postMessage(answer()); }}; answer(); //{}",
-                            "-".repeat(2000)
-                        )
+                        WORKER.to_owned()
+                    },
+                    "/long.js" => {
+                        kind = "text/javascript";
+                        format!("long(); function long() {{}} //{}", "-".repeat(LONG))
                     },
                     _ => {
                         if let Some((name, number)) = path
@@ -296,15 +297,22 @@ fn test_a_late_frame_keeps_the_pair_of_its_own_page_in_several_processes() {
     }
 }
 
-/// A page and a worker that both had a function compiled at its first call, which is kept.
-const CLEAR: &str = "<!DOCTYPE html><script>
-function first() { return 'first'; }
-first();
+/// How many characters the long script has at least. What is kept of it takes two bytes for each, and at most a
+/// tenth more. A note of a script that was read once takes far less.
+const LONG: usize = 60_000;
+
+/// A page and a worker that both read the long script twice: the first reading only leaves a note, the second one
+/// keeps the script.
+const CLEAR: &str =
+    "<!DOCTYPE html><script src='/long.js'></script><script src='/long.js'></script><script>
 var answers = 0;
 const worker = new Worker('/worker.js');
 worker.onmessage = () => { answers++; };
 worker.postMessage('');
 </script>";
+
+const WORKER: &str =
+    "importScripts('/long.js', '/long.js'); onmessage = () => { postMessage(''); };";
 
 fn test_read_scripts_are_forgotten(multiprocess: bool) {
     let tab = Tab::new(multiprocess);
@@ -326,8 +334,8 @@ fn test_read_scripts_are_forgotten(multiprocess: bool) {
     wait("globalThis.answers ?? 0", &|answers| answers > 0.);
     first_page_seen();
     let bytes = "TestUtils.keptScriptBytes()";
-    // The text of the worker's script is long enough to be kept as a script too.
-    wait(bytes, &|bytes| bytes > 1000.);
+    // More than one text takes: the page and the worker share nothing, so each keeps its own.
+    wait(bytes, &|bytes| bytes > 3. * LONG as f64);
 
     tab.servo_test
         .servo()
