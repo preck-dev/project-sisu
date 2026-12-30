@@ -253,7 +253,7 @@ fn a_region_that_cannot_be_made_is_an_error_and_not_a_panic() {
     lone.send(Lone(made.clone())).expect("the stream goes on");
     assert_eq!(&*receive_lone(), b"made before");
     assert!(matches!(
-        process.send(made.clone()),
+        process.send(made),
         Err(SendError::Disconnected)
     ));
     assert!(read.try_recv().is_err());
