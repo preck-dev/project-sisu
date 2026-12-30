@@ -7,10 +7,12 @@
 //! Which pages are embedded in another site, and so get and set no cookies
 //! (`docs/design/third-party.md`). A site is a scheme and a registered domain.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, RwLock};
+use std::time::{Duration, Instant};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use servo_base::id::PipelineId;
 use servo_config::pref;
@@ -61,10 +63,37 @@ impl Above {
     }
 }
 
+/// How long an entry is kept after its page is gone: longer than a `keepalive` request of it
+/// waits (`network_keepalive_time_after_page_ms`), so that the request still gets its cookies.
+const FORGOTTEN_AFTER: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct Pages {
+    above: FxHashMap<PipelineId, Above>,
+    /// The pages that are gone, the one that went first at the front.
+    gone: VecDeque<(PipelineId, Instant)>,
+    /// The pages that registered a service worker of an origin. The worker asks in their name,
+    /// also after they are gone, so they are not forgotten.
+    registered: FxHashMap<ImmutableOrigin, FxHashSet<PipelineId>>,
+}
+
+impl Pages {
+    fn forget(&mut self, now: Instant) {
+        while let Some(&(page, at)) = self.gone.front() {
+            if now.saturating_duration_since(at) <= FORGOTTEN_AFTER {
+                break;
+            }
+            self.gone.pop_front();
+            if !self.registered.values().any(|pages| pages.contains(&page)) {
+                self.above.remove(&page);
+            }
+        }
+    }
+}
+
 /// The pages that this process knows. In the first process the constellation writes it and the
-/// network reads it; a content process knows its own pages. An entry is kept when its page is
-/// gone: a `keepalive` request of it may still be on its way.
-static PAGES: LazyLock<RwLock<FxHashMap<PipelineId, Above>>> = LazyLock::new(Default::default);
+/// network reads it; a content process knows its own pages.
+static PAGES: LazyLock<RwLock<Pages>> = LazyLock::new(Default::default);
 
 /// Whether a page that is not in [`PAGES`] is refused. A constellation says so.
 static EVERY_PAGE_IS_NOTED: AtomicBool = AtomicBool::new(false);
@@ -74,21 +103,66 @@ pub fn every_page_is_noted() {
     EVERY_PAGE_IS_NOTED.store(true, Ordering::Relaxed);
 }
 
-/// The pages above `page`.
-pub fn note_page(page: PipelineId, above: Above) {
+fn write() -> std::sync::RwLockWriteGuard<'static, Pages> {
     PAGES
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(page, above);
+}
+
+fn read() -> std::sync::RwLockReadGuard<'static, Pages> {
+    PAGES
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The pages above `page`.
+pub fn note_page(page: PipelineId, above: Above) {
+    let mut pages = write();
+    pages.forget(Instant::now());
+    pages.above.insert(page, above);
+}
+
+/// `page` is closed. It is forgotten a while later.
+pub fn page_is_gone(page: PipelineId) {
+    let mut pages = write();
+    let now = Instant::now();
+    pages.gone.push_back((page, now));
+    pages.forget(now);
 }
 
 /// What was noted of `page`.
 pub fn above(page: PipelineId) -> Option<Above> {
-    PAGES
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(&page)
-        .cloned()
+    read().above.get(&page).cloned()
+}
+
+/// Whether cookies are refused to embedded sites at all.
+pub fn blocked() -> bool {
+    pref!(network_cookies_third_party_blocked)
+}
+
+/// Whether the note of `page` may still be on its way. A process makes the number of a blank
+/// frame itself, and the frame's first request can reach the first process before the message
+/// that makes the constellation note the page: the two go on different channels.
+pub fn awaits_note(page: PipelineId) -> bool {
+    blocked() && EVERY_PAGE_IS_NOTED.load(Ordering::Relaxed) && above(page).is_none()
+}
+
+/// `page` registered a service worker of `origin`.
+pub fn note_worker_registration(origin: &ImmutableOrigin, page: PipelineId) {
+    write()
+        .registered
+        .entry(origin.clone())
+        .or_default()
+        .insert(page);
+}
+
+/// The pages that registered a service worker of `origin`.
+pub fn pages_that_registered(origin: &ImmutableOrigin) -> Vec<PipelineId> {
+    read()
+        .registered
+        .get(origin)
+        .map(|pages| pages.iter().copied().collect())
+        .unwrap_or_default()
 }
 
 /// What is above a page that is made in the page `parent`, whose document is of `origin`. An
@@ -125,7 +199,7 @@ pub fn cookies_allowed(
     document: Option<&ImmutableOrigin>,
     url: &ServoUrl,
 ) -> bool {
-    if !pref!(network_cookies_third_party_blocked) {
+    if !blocked() {
         return true;
     }
     let Some(page) = page else {
@@ -146,6 +220,10 @@ pub fn cookies_allowed(
 
 #[cfg(test)]
 mod tests {
+    use servo_base::id::{Index, PipelineNamespaceId};
+    // The list of public suffixes is read through the resource reader, as in the engine.
+    use servo_default_resources as _;
+
     use super::*;
 
     fn url(address: &str) -> ServoUrl {
@@ -184,5 +262,27 @@ mod tests {
         assert!(excepted(&top, "c.com, A.com"));
         assert!(!excepted(&top, "b.com,shop.a.com.evil"));
         assert!(!excepted(&top, ""));
+    }
+
+    #[test]
+    fn a_page_that_is_gone_is_forgotten_after_a_while() {
+        let page = |index| PipelineId {
+            namespace_id: PipelineNamespaceId(7),
+            index: Index::new(index).unwrap(),
+        };
+        let now = Instant::now();
+        let mut pages = Pages::default();
+        for index in [1, 2] {
+            pages.above.insert(page(index), Above::Nothing);
+            pages.gone.push_back((page(index), now));
+        }
+        let origin = url("https://a.com/").origin();
+        pages.registered.entry(origin).or_default().insert(page(2));
+        pages.forget(now + FORGOTTEN_AFTER);
+        assert_eq!(pages.above.len(), 2);
+        pages.forget(now + FORGOTTEN_AFTER + Duration::from_millis(1));
+        assert!(!pages.above.contains_key(&page(1)));
+        // It registered a service worker, which may still ask in its name.
+        assert!(pages.above.contains_key(&page(2)));
     }
 }

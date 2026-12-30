@@ -1561,8 +1561,8 @@ where
             .and_then(|webview| webview.user_content_manager_id);
 
         // Before the page is sent: the network judges its requests by this.
-        let above = self.above_a_page_in(parent);
-        third_party::note_page(new_pipeline_id, above.clone());
+        let above = Box::new(self.above_a_page_in(parent));
+        third_party::note_page(new_pipeline_id, (*above).clone());
 
         let new_pipeline_info = NewPipelineInfo {
             above,
@@ -4482,6 +4482,11 @@ where
             );
         };
 
+        // The worker's requests name the page that registers it.
+        if let ServiceWorkerAlgorithm::StartRegister(_) = &algorithm {
+            third_party::note_worker_registration(&origin, pipeline_id);
+        }
+
         // A manager's compiles count for the tab that it is started for, until a tab of its own
         // site uses it.
         let claim = self.manager_claim_of(pipeline_id, &origin);
@@ -6989,6 +6994,14 @@ where
             return Above::Nothing;
         };
         let origin = self.pipelines.get(&parent).and_then(|parent| {
+            // A sandboxed page is of no site, whatever its address. A `sandbox` in a
+            // `Content-Security-Policy` header is not known here.
+            if parent
+                .sandboxing_flags
+                .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
+            {
+                return Some(ImmutableOrigin::new_opaque());
+            }
             if parent.url().scheme() != "about" {
                 return Some(parent.url().origin());
             }
@@ -7183,6 +7196,8 @@ where
                 },
             };
         let new_pipeline_id = PipelineId::new();
+        // The page of a tab: nothing is above it. Before the opener hears of it.
+        third_party::note_page(new_pipeline_id, Above::Nothing);
         // The page that opened the window may copy its tab's session storage into it, once
         // (docs/design/process-broker.md, check 22); the copy is what the page asks for next.
         script_sender.allow_session_storage_copy(
@@ -12018,6 +12033,7 @@ where
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return warn!("fn close_pipeline: {pipeline_id}: Closing twice");
         };
+        third_party::page_is_gone(pipeline_id);
 
         // The page has left its tab, also if its process never says that it has exited.
         self.tell_processes_that_a_page_left_its_tab(pipeline);

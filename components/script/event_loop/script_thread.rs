@@ -3458,7 +3458,7 @@ impl ScriptThread {
     pub(crate) fn spawn_pipeline(&self, cx: &mut JSContext, new_pipeline_info: NewPipelineInfo) {
         third_party::note_page(
             new_pipeline_info.new_pipeline_id,
-            new_pipeline_info.above.clone(),
+            (*new_pipeline_info.above).clone(),
         );
         self.profile_event(
             ScriptThreadEventCategory::SpawnPipeline,
@@ -4104,6 +4104,7 @@ impl ScriptThread {
             .borrow_mut()
             .retain(|load| load.pipeline_id != pipeline_id);
 
+        third_party::page_is_gone(pipeline_id);
         debug!("{pipeline_id}: Sending PipelineExited message to constellation");
         self.senders
             .pipeline_to_constellation_sender

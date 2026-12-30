@@ -10,9 +10,11 @@ A site that is embedded in others could follow a person from one to the next wit
 
 ## The rule
 
-A site is a scheme and a registered domain. Each page has what is **above** it: nothing (the page of a tab), one site, or several (`net_traits::third_party::Above`). The first process writes it, from its own tree, before it sends the page to its process, and it does not change: a page keeps its answer after the tab has moved on. An `about:` page counts by the origin it was given.
+A site is a scheme and a registered domain. Each page has what is **above** it: nothing (the page of a tab), one site, or several (`net_traits::third_party::Above`). The first process writes it, from its own tree, before it sends the page to its process, and it does not change: a page keeps its answer after the tab has moved on. An `about:` page counts by the origin it was given, and a page that is sandboxed without `allow-same-origin` counts as no site (a `sandbox` in a `Content-Security-Policy` header is not counted for the pages below it). A window that a page opens is the page of a tab.
 
 Cookies go with a request, and are taken from its answer, if what is above the page, together with the origin that asks, is one site and that of the address. A navigation is judged by what is above the page it loads. Each address of a redirect is asked for itself. So a frame of another site gets none, nor does anything below it, also a frame of the top site again; nor does a picture or a `fetch` that a page takes from another site. A page of an opaque origin (`data:`, a sandboxed one) is no site.
+
+Such a request carries no HTTP authentication either: none from the address or the cache of passwords, and a `401` to it is not answered.
 
 `document.cookie` of such a document is empty and keeps nothing. Its `cookieStore` is empty, resolves a write without keeping it and sends no changes.
 
@@ -27,4 +29,4 @@ The network is in the first process and reads what that process wrote. A content
 
 ## Not kept apart
 
-The HTTP cache, connections, HTTP authentication, client certificates, and every kind of site storage (`localStorage`, `sessionStorage`, IndexedDB, the Cache API, BroadcastChannel, shared and service workers).
+The HTTP cache, the cache of preflights, HSTS, TLS sessions and connections, and every kind of site storage (`localStorage`, `sessionStorage`, IndexedDB, the Cache API, BroadcastChannel, shared and service workers).

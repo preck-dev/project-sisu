@@ -8,7 +8,9 @@
 //! `a.localhost` is in the address field and embeds `b.localhost`, which embeds `a.localhost` again, and
 //! `c.localhost` redirects to `b.localhost`.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,7 +19,7 @@ use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse, StatusCode};
 use net::test_util::{Server, make_body, make_server, replace_host_table};
-use servo::WebViewBuilder;
+use servo::{CreateNewWebViewRequest, RenderingContext, WebView, WebViewBuilder, WebViewDelegate};
 use servo_config::opts;
 use url::Url;
 
@@ -29,7 +31,25 @@ tests![
     test_an_embedded_site_has_no_cookies_in_several_processes,
     test_an_excepted_site_lets_what_it_embeds_have_cookies_in_one_process,
     test_an_excepted_site_lets_what_it_embeds_have_cookies_in_several_processes,
+    test_the_ways_a_page_comes_into_being_in_one_process,
+    test_the_ways_a_page_comes_into_being_in_several_processes,
 ];
+
+/// The page of a tab that makes pages without loading them and frames its own site sandboxed.
+const WAYS: &str = "<!DOCTYPE html><body><script>
+const port = location.port;
+const site = `http://a.localhost:${port}`;
+window.open().fetch(`${site}/popup-fetch`);
+for (let i = 0; i < 20; i++) {
+  const blank = document.createElement('iframe');
+  document.body.append(blank);
+  blank.contentWindow.fetch(`${site}/blank-${i}`);
+}
+const sandboxed = document.createElement('iframe');
+sandboxed.sandbox = 'allow-scripts';
+sandboxed.src = '/sandboxed';
+document.body.append(sandboxed);
+</script>";
 
 /// The page of the tab. It embeds `b.localhost`, shows a picture of it and frames its own site.
 const TOP: &str = "<!DOCTYPE html><body><script>
@@ -88,7 +108,7 @@ impl Sites {
                 .iter()
                 .position(|(asked_host, asked, _)| asked_host == host && asked == path)
         };
-        let limit = page_limit(Duration::from_secs(30));
+        let limit = page_limit(Duration::from_secs(10));
         spin_for_at_most(servo_test, limit, || found().is_none());
         let place = found().unwrap_or_else(|| {
             panic!(
@@ -107,7 +127,7 @@ impl Sites {
                 said.starts_with(what).then(|| said.to_owned())
             })
         };
-        let limit = page_limit(Duration::from_secs(30));
+        let limit = page_limit(Duration::from_secs(10));
         spin_for_at_most(servo_test, limit, || found().is_none());
         found()
             .unwrap_or_else(|| panic!("nothing said of {what}: {:?}", self.asked.lock().unwrap()))
@@ -158,6 +178,8 @@ fn start(multiprocess: bool, allowed_sites: &str) -> (ServoTest, Sites) {
             let body = match path {
                 "/top" => TOP,
                 "/embedded" => EMBEDDED,
+                "/ways" => WAYS,
+                "/sandboxed" => "<!DOCTYPE html><iframe src=\"/inner\"></iframe>",
                 "/worker.js" => {
                     content_type = "text/javascript";
                     "fetch('/from-worker').then(() => postMessage(0));"
@@ -168,6 +190,7 @@ fn start(multiprocess: bool, allowed_sites: &str) -> (ServoTest, Sites) {
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
             let set = match path {
                 "/first" => Some("b=1; Path=/"),
+                "/set" => Some("top=1; Path=/"),
                 "/embedded" => Some("answer=1; Path=/"),
                 "/fetched" => Some("fetched=1; Path=/"),
                 "/redirect" => Some("redirect=1; Path=/"),
@@ -253,13 +276,66 @@ fn test_an_excepted_site_lets_what_it_embeds_have_cookies(multiprocess: bool) {
         sites.cookies_of(&servo_test, "b.localhost", "/embedded"),
         "b=1"
     );
-    assert_eq!(
-        sites.cookies_of(&servo_test, "b.localhost", "/picture"),
-        "b=1"
-    );
+    // The frame's answer has set a second cookie by now.
+    let picture = sites.cookies_of(&servo_test, "b.localhost", "/picture");
+    assert!(picture.starts_with("b=1"), "{picture}");
     let fetched = sites.cookies_of(&servo_test, "b.localhost", "/fetched");
     assert!(fetched.contains("script=1"), "{fetched}");
     assert!(sites.said(&servo_test, "document-").contains("script=1"));
+}
+
+/// The window of a test: it opens what a page asks it to open.
+struct Opens {
+    rendering_context: Rc<dyn RenderingContext>,
+    opened: RefCell<Vec<WebView>>,
+}
+
+impl WebViewDelegate for Opens {
+    fn request_create_new(&self, parent: WebView, request: CreateNewWebViewRequest) {
+        let popup = request
+            .builder(self.rendering_context.clone())
+            .delegate(parent.delegate())
+            .build();
+        self.opened.borrow_mut().push(popup);
+    }
+}
+
+fn test_the_ways_a_page_comes_into_being(multiprocess: bool) {
+    let (servo_test, sites) = start(multiprocess, "");
+    let opens = Rc::new(Opens {
+        rendering_context: servo_test.rendering_context.clone(),
+        opened: RefCell::default(),
+    });
+    let tab = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(opens)
+        .url(sites.at("a.localhost", "set"))
+        .build();
+    sites.cookies_of(&servo_test, "a.localhost", "/set");
+
+    tab.load(sites.at("a.localhost", "ways"));
+    // A window that the page opens is the page of a tab.
+    assert_eq!(
+        sites.cookies_of(&servo_test, "a.localhost", "/popup-fetch"),
+        "top=1"
+    );
+    // A blank frame asks at once, perhaps before the constellation has heard of it.
+    for i in 0..20 {
+        assert_eq!(
+            sites.cookies_of(&servo_test, "a.localhost", &format!("/blank-{i}")),
+            "top=1",
+            "{i}"
+        );
+    }
+    // A sandboxed page above is no site.
+    assert_eq!(sites.cookies_of(&servo_test, "a.localhost", "/inner"), "");
+}
+
+fn test_the_ways_a_page_comes_into_being_in_one_process() {
+    test_the_ways_a_page_comes_into_being(false);
+}
+
+fn test_the_ways_a_page_comes_into_being_in_several_processes() {
+    test_the_ways_a_page_comes_into_being(true);
 }
 
 fn test_an_embedded_site_has_no_cookies_in_one_process() {

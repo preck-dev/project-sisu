@@ -114,7 +114,7 @@ pub struct NewPipelineInfo {
     /// #941).
     pub redirect: Option<Box<PendingRedirect>>,
     /// What the pages above this one are (`net_traits::third_party`).
-    pub above: Above,
+    pub above: Box<Above>,
 }
 
 /// The history state of the entry that a document is shown for, sent to a document that may

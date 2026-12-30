@@ -174,6 +174,9 @@ pub const CONTENT_PROCESS_PREFIXES: &[&str] = &[
 /// the session history, the log filter and the embedder's name.
 pub const CONTENT_PROCESS_NAMES: &[&str] = &[
     "devtools_server_enabled",
+    // `document.cookie` and `cookieStore` of an embedded document.
+    "network_cookies_third_party_allowed_sites",
+    "network_cookies_third_party_blocked",
     "shell_background_color_rgba",
     "thread_pool_canvas_workers",
     "thread_pool_fallback_workers",

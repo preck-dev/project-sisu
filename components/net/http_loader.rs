@@ -9,7 +9,7 @@ use std::sync::Arc as StdArc;
 #[cfg(feature = "devtools")]
 use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use async_recursion::async_recursion;
 use content_security_policy::percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
@@ -71,7 +71,7 @@ use rustc_hash::FxHashMap;
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::generic_channel::GenericSharedMemory;
-use servo_base::id::HistoryStateId;
+use servo_base::id::{HistoryStateId, PipelineId};
 use servo_config::pref;
 use servo_url::origin::Scheme;
 use servo_url::{ImmutableOrigin, ServoUrl};
@@ -466,7 +466,30 @@ pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl) -> bool {
                 Origin::Client => None,
             }),
     };
+    // A page that asks without saying who it is: not judged by the pages above it alone.
+    if document.is_none() &&
+        request.mode != RequestMode::Navigate &&
+        request.pipeline_id.is_some() &&
+        third_party::blocked()
+    {
+        return false;
+    }
     third_party::cookies_allowed(request.pipeline_id, document, url)
+}
+
+/// How long a request waits for the note of its page ([`third_party::awaits_note`]). A page that
+/// is never noted gets no cookies, after this long.
+const NOTE_WAIT: Duration = Duration::from_secs(2);
+
+/// Waits until the constellation has noted the page that asks, or [`NOTE_WAIT`].
+pub(crate) async fn wait_for_the_note(page: Option<PipelineId>) {
+    let Some(page) = page else {
+        return;
+    };
+    let until = Instant::now() + NOTE_WAIT;
+    while third_party::awaits_note(page) && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
 }
 
 fn set_request_cookies(
@@ -1995,7 +2018,11 @@ async fn http_network_or_cache_fetch(
         // Substep 1
         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
         // XXXManishearth http_loader has block_cookies: support content blocking here too
-        if may_use_cookies(http_request, &current_url) {
+        wait_for_the_note(http_request.pipeline_id).await;
+        // An embedded site is not told a password either: it would name the person as well as a
+        // cookie does.
+        let may_identify = may_use_cookies(http_request, &current_url);
+        if may_identify {
             set_request_cookies(
                 &current_url,
                 &mut http_request.headers,
@@ -2003,7 +2030,7 @@ async fn http_network_or_cache_fetch(
             );
         }
         // Substep 2
-        if !http_request.headers.contains_key(header::AUTHORIZATION) {
+        if may_identify && !http_request.headers.contains_key(header::AUTHORIZATION) {
             // Substep 3
             let mut authorization_value = None;
 
@@ -2194,7 +2221,8 @@ async fn http_network_or_cache_fetch(
     if response.status.try_code() == Some(StatusCode::UNAUTHORIZED) &&
         !cors_flag &&
         include_credentials &&
-        response.headers.contains_key(WWW_AUTHENTICATE)
+        response.headers.contains_key(WWW_AUTHENTICATE) &&
+        may_use_cookies(&fetch_params.request, &fetch_params.request.current_url())
     {
         // TODO: Step 14.1 Spec says requires testing on multiple WWW-Authenticate headers
 

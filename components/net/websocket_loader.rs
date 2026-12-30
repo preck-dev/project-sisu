@@ -104,15 +104,15 @@ pub fn create_handshake_request(
         headers.insert("Sec-WebSocket-Protocol", HeaderValue::from_str(&protocols)?);
     }
 
-    if request.url.password().is_some() || request.url.username() != "" {
-        headers.typed_insert(Authorization::basic(
-            request.url.username(),
-            request.url.password().unwrap_or(""),
-        ));
-    }
     let mut request = request.headers(headers).build();
     let url = request.url();
     if may_use_cookies(&request, &url) {
+        if url.password().is_some() || url.username() != "" {
+            request.headers.typed_insert(Authorization::basic(
+                url.username(),
+                url.password().unwrap_or(""),
+            ));
+        }
         let mut cookie_jar = http_state.cookie_jar.write();
         cookie_jar.remove_expired_cookies_for_url(&url);
         if let Some(cookie_list) = cookie_jar.cookies_for_url(&url, CookieSource::HTTP) {

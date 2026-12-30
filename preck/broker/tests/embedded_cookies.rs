@@ -91,3 +91,75 @@ fn check_2390_cookies_only_for_a_process_with_a_page_that_is_not_embedded() {
         CredentialsMode::Include
     );
 }
+
+#[test]
+fn check_2390_a_page_is_judged_by_its_own_site() {
+    third_party::every_page_is_noted();
+    PipelineNamespace::install(PipelineNamespaceId(8));
+    let tab = WebViewId::new(PainterId::from(IdNamespace(3)));
+    let top = url("http://top.example/");
+    let own = url("http://www.own.example/page.html");
+
+    let record = ProcessRecord::quiet("test");
+    record.hold_url(&top);
+    record.hold_url(&own);
+    record.hold_pipeline(page(11), tab, &top);
+    third_party::note_page(page(11), Above::Nothing);
+    record.hold_pipeline(page(12), tab, &own);
+    third_party::note_page(page(12), Above::Nothing.with(&top.origin()));
+
+    assert!(may_read(&record, &top));
+    assert!(!may_read(&record, &own));
+    assert_eq!(
+        passed_without_a_page(&record, tab, &own),
+        CredentialsMode::Omit
+    );
+}
+
+/// The credentials mode that a request for `of` that names `named` is passed on with.
+fn passed_for_a_page(
+    record: &std::sync::Arc<ProcessRecord>,
+    tab: WebViewId,
+    named: PipelineId,
+    of: &ServoUrl,
+) -> CredentialsMode {
+    let mut builder = RequestBuilder::new(
+        Some(tab),
+        UrlWithBlobClaim::for_url(of.clone()).expect("not a blob address"),
+        Referrer::NoReferrer,
+    )
+    .origin(of.origin())
+    .mode(RequestMode::NoCors)
+    .credentials_mode(CredentialsMode::Include);
+    builder.pipeline_id = Some(named);
+    let callback = GenericCallback::<FetchResponseMsg>::new(|_| {}).expect("a callback");
+    match resource::rule(
+        record,
+        CoreResourceMsg::Fetch(builder, FetchChannels::ResponseMsg(callback)),
+    ) {
+        Some(CoreResourceMsg::Fetch(builder, _)) => builder.credentials_mode,
+        _ => panic!("the request is not passed on"),
+    }
+}
+
+#[test]
+fn check_2390_a_workers_manager_has_the_cookies_of_the_registering_page_only() {
+    third_party::every_page_is_noted();
+    let tab = WebViewId::new(PainterId::from(IdNamespace(3)));
+    let own = url("http://www.sw.example/worker.js");
+    third_party::note_page(page(21), Above::Nothing);
+
+    // A record without numbers of its own, as a service worker's manager has.
+    let record = ProcessRecord::quiet("test");
+    record.hold_url(&own);
+    record.serves_service_workers_of(&own.origin());
+    assert_eq!(
+        passed_for_a_page(&record, tab, page(21), &own),
+        CredentialsMode::Omit
+    );
+    third_party::note_worker_registration(&own.origin(), page(21));
+    assert_eq!(
+        passed_for_a_page(&record, tab, page(21), &own),
+        CredentialsMode::Include
+    );
+}

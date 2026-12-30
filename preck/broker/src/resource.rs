@@ -66,7 +66,8 @@ fn cookies_of(
     // A process that holds the site only in frames of other sites. An honest page does not ask
     // then (`Document::may_use_cookies`).
     if !record.has_a_page_with_cookies_of(url) {
-        return Err(Refused::new(
+        // Not counted: a service worker that an embedded page registered asks for them.
+        return Err(Refused::asked_by_a_page(
             message,
             format!("it asked for the cookies of {url}, which only embedded pages of it show"),
         ));
@@ -388,9 +389,16 @@ fn say_what_the_first_process_knows(record: &ProcessRecord, message: &mut CoreRe
     if let Some(client) = &mut builder.client {
         client.top_level_url = page;
     }
-    // A request that names no page cannot be judged by the pages above it. It takes its cookies
-    // only if a page of the process has those of its address.
-    if builder.pipeline_id.is_none() && !record.has_a_page_with_cookies_of(&builder.url.url()) {
+    // The network judges a request by the page that it names. One that names no page takes its
+    // cookies only if a page of the process has those of its address, and one that names a page
+    // that is not the process's to speak for takes none.
+    let has_its_cookies = match builder.pipeline_id {
+        None => record.has_a_page_with_cookies_of(&builder.url.url()),
+        Some(page) => {
+            builder.mode == RequestMode::Navigate || record.may_use_the_cookies_of_page(page)
+        },
+    };
+    if !has_its_cookies {
         builder.credentials_mode = CredentialsMode::Omit;
     }
     builder.user_activation = builder.mode == RequestMode::Navigate &&
