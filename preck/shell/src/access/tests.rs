@@ -407,3 +407,45 @@ fn a_group_is_said_in_words_and_a_folded_tab_is_not_in_the_tree() {
     assert_eq!(folded[&TAB_LIST].size_of_set(), Some(1));
     assert_eq!(focus_of(label, 2), Some(Focus::Group(3)));
 }
+
+/// The question before closing and its two answers are where the window found them (issue
+/// #2371).
+#[test]
+fn the_question_before_closing_has_places() {
+    let mut state = state();
+    state.close_question = Some(crate::close_question::Stop::Keep);
+    let mut layout = layout();
+    let parts = [
+        (CLOSE_QUESTION, Part::CloseQuestion, 100.0),
+        (
+            CLOSE_KEEP,
+            Part::CloseAnswer(crate::close_question::Stop::Keep),
+            200.0,
+        ),
+        (
+            CLOSE_CANCEL,
+            Part::CloseAnswer(crate::close_question::Stop::Cancel),
+            300.0,
+        ),
+    ];
+    for (_, part, x0) in parts {
+        layout.parts.insert(
+            part,
+            Rect {
+                x0,
+                y0: 10.0,
+                x1: x0 + 50.0,
+                y1: 40.0,
+            },
+        );
+    }
+    let update = build(&state, &layout);
+    for (id, part, _) in parts {
+        let (_, node) = update
+            .nodes
+            .iter()
+            .find(|(node, _)| *node == id)
+            .expect("a node");
+        assert_eq!(node.bounds(), layout.parts.get(&part).copied(), "{part:?}");
+    }
+}
