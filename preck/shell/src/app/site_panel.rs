@@ -65,6 +65,7 @@ impl App {
         self.loaded.borrow_mut().keep(&profile);
         self.apply_embedded();
         self.settings_follow();
+        self.site.keep_another_site();
         if let Some(engine) = &self.engine {
             engine.reload();
         }

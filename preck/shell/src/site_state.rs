@@ -96,6 +96,9 @@ pub struct PageSite {
     /// for another site and are not it (yet).
     document: Option<Document>,
     early: Vec<Document>,
+    /// The next document is this page loaded again for its exception: it starts as one that
+    /// sent for another site (issue #2442).
+    keeps_another_site: bool,
 }
 
 impl Default for PageSite {
@@ -109,6 +112,7 @@ impl Default for PageSite {
             another_site: false,
             document: None,
             early: Vec::new(),
+            keeps_another_site: false,
         }
     }
 }
@@ -121,7 +125,8 @@ impl PageSite {
             Seen::NewDocument(document) => {
                 self.counter.new_document_of(document);
                 self.stale = false;
-                self.another_site = self.early.contains(&document);
+                self.another_site =
+                    std::mem::take(&mut self.keeps_another_site) || self.early.contains(&document);
                 self.document = Some(document);
                 self.early.clear();
             },
@@ -225,6 +230,14 @@ impl SiteState {
     /// Whether the page on screen sent for something of another site.
     pub fn asked_another_site(&self) -> bool {
         self.page.another_site
+    }
+
+    /// The page is about to be loaded again because its exception for embedded sites was made
+    /// or taken back: it goes on counting as one that sent for another site, so that the
+    /// section and the focus on its button stay until the page has asked again (issue #2442).
+    pub fn keep_another_site(&mut self) {
+        self.page.another_site = true;
+        self.page.keeps_another_site = true;
     }
 
     /// The part of the choices that the engine's thread reads for every request.

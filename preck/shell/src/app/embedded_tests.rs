@@ -98,6 +98,50 @@ fn the_panel_makes_an_exception_for_the_site_and_takes_it_back() {
     );
 }
 
+/// The section and the focus on its button stay while the page is loaded again, both ways
+/// (issue #2442).
+#[test]
+fn the_focus_stays_on_the_button_while_the_page_is_loaded_again() {
+    let mut app = window(WindowKind::Ordinary);
+    show(&mut app, "https://example.org/");
+    let _ = app.toggle_site_panel();
+    app.site.see(Seen::NewDocument((1, 1)));
+    app.site.see(Seen::AnotherSite(Some((1, 1))));
+    let stays = |app: &App, words: &str| {
+        let button = section(app).and_then(|(_, button)| button);
+        assert_eq!(button.as_deref(), Some(words));
+        assert_eq!(app.access_state().focus, Focus::Panel(Control::Embedded));
+    };
+    for (document, words) in [
+        ((1, 2), strings::EMBEDDED_REFUSE),
+        ((1, 3), strings::EMBEDDED_ALLOW),
+    ] {
+        let _ = app.panel_press(Control::Embedded);
+        stays(&app, words);
+        // The new document is announced before it has asked anything.
+        app.site.see(Seen::NewDocument(document));
+        stays(&app, words);
+    }
+    // What was kept is kept for the one load: the page after it says for itself.
+    app.site.see(Seen::NewDocument((1, 4)));
+    assert_eq!(section(&app), None);
+}
+
+/// "Refuse again" on a page that was allowed and has sent for nothing yet (issue #2442).
+#[test]
+fn refuse_again_leaves_the_button_before_the_page_has_asked() {
+    let mut app = window(WindowKind::Ordinary);
+    show(&mut app, "https://example.org/");
+    app.loaded.borrow_mut().profile.lists.excepted = vec!["example.org".to_owned()];
+    let _ = app.toggle_site_panel();
+    let _ = app.panel_press(Control::Embedded);
+    assert_eq!(
+        section(&app).and_then(|(_, button)| button).as_deref(),
+        Some(strings::EMBEDDED_ALLOW)
+    );
+    assert_eq!(app.access_state().focus, Focus::Panel(Control::Embedded));
+}
+
 #[test]
 fn a_private_window_offers_no_exception_and_keeps_none() {
     let mut app = window(WindowKind::Private);
