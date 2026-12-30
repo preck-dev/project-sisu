@@ -1077,6 +1077,30 @@ fn test_accessibility_content_of_inline_svg_is_hidden() {
 }
 
 #[test]
+fn test_accessibility_html_in_inline_svg_is_shown() {
+    let url = "data:text/html,<!DOCTYPE html><style>body{margin:0}svg{display:block}</style>\
+               <svg width='300' height='100'><g><switch>\
+               <foreignObject x='20' y='10' width='200' height='50'><h1 style='margin:0'>in</h1>\
+               </foreignObject><text>instead</text></switch><rect width='5' height='5'/></g></svg>";
+    let (_servo_test, _delegate, _webview, tree) = build_webview_and_tree(url);
+
+    let root = assert_tree_structure_and_get_root_web_area(&tree);
+    let find = |tag| {
+        find_first_matching_node(root, |node| node.data().html_tag() == Some(tag))
+            .unwrap_or_else(|| panic!("Should have a <{tag}>"))
+    };
+    for tag in ["g", "switch", "foreignObject", "h1"] {
+        assert!(!find(tag).is_hidden(), "<{tag}> should not be hidden");
+    }
+    for tag in ["rect", "text"] {
+        assert!(find(tag).is_hidden(), "<{tag}> should be hidden");
+    }
+    assert_eq!(find("h1").label(), Some("in".to_owned()));
+    let bounds = find("h1").raw_bounds().expect("<h1> should have bounds");
+    assert_eq!((bounds.x0, bounds.y0, bounds.width()), (20.0, 10.0, 200.0));
+}
+
+#[test]
 fn test_accessibility_bounds_updated_after_relayout() {
     let url = "data:text/html,<!DOCTYPE html>\
                <div id='box' style='position:absolute;left:10px;top:20px;\

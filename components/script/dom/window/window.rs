@@ -3269,6 +3269,7 @@ impl Window {
             reflow_result.pending_images,
             reflow_result.pending_rasterization_images,
             reflow_result.pending_svg_elements_for_serialization,
+            reflow_result.svg_sizes,
         );
 
         if let Some(candidate) = reflow_result.lcp_candidate {
@@ -4466,6 +4467,7 @@ impl Window {
         pending_images: Vec<PendingImage>,
         pending_rasterization_images: Vec<PendingRasterizationImage>,
         pending_svg_element_for_serialization: Vec<UntrustedNodeAddress>,
+        svg_sizes: Vec<(UntrustedNodeAddress, (f32, f32))>,
     ) {
         let pipeline_id = self.pipeline_id();
         let image_cache = self.image_cache();
@@ -4539,7 +4541,25 @@ impl Window {
                 DomRoot::downcast::<SVGSVGElement>(node).unwrap()
             })
             .collect();
-        for svg in &restyled_svgs {
+        // Pictures in which percentages refer to the size of the element, which layout has found.
+        // The last one that it found counts.
+        let mut sizes = FxHashMap::default();
+        for (node, size) in svg_sizes {
+            let node = unsafe { from_untrusted_node_address(node) };
+            sizes.insert(node.to_opaque(), (node, size));
+        }
+        let mut resized_svgs = Vec::new();
+        for (opaque, (node, size)) in sizes {
+            let svg = DomRoot::downcast::<SVGSVGElement>(node).unwrap();
+            if svg.set_viewport_size(size) &&
+                !restyled_svgs
+                    .iter()
+                    .any(|svg| svg.upcast::<Node>().to_opaque() == opaque)
+            {
+                resized_svgs.push(svg);
+            }
+        }
+        for svg in restyled_svgs.iter().chain(&resized_svgs) {
             update(cx, svg);
         }
 

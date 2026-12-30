@@ -19,7 +19,7 @@ use layout_api::{
     ScrollContainerQueryFlags, ScrollContainerResponse, svg_element_hides_its_content,
 };
 use paint_api::display_list::ScrollTree;
-use script::layout_dom::ServoLayoutNode;
+use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
 use servo_arc::Arc as ServoArc;
 use servo_base::text::Utf32CodeUnits;
 use servo_geometry::{FastLayoutTransform, au_rect_to_f32_rect, f32_rect_to_au_rect};
@@ -1218,6 +1218,25 @@ impl Default for RenderedTextCollectionState {
     }
 }
 
+/// Whether the element is in the namespace of SVG.
+#[expect(unsafe_code)]
+pub(crate) fn is_svg_element(element: &ServoLayoutElement<'_>) -> bool {
+    // SAFETY: Queries run on the script thread, while nothing is styled or laid out.
+    unsafe { element.dangerous_style_element() }.is_svg_element()
+}
+
+/// Whether this element of an inline SVG is, or holds, a `<foreignObject>` whose HTML is laid out.
+pub(crate) fn holds_laid_out_html(node: ServoLayoutNode<'_>) -> bool {
+    let Some(element) = node.as_element() else {
+        return false;
+    };
+    match &**element.local_name() {
+        "foreignObject" => node.with_fragments(|fragments| !fragments.is_empty()),
+        "g" | "a" | "switch" => node.dom_children().any(holds_laid_out_html),
+        _ => false,
+    }
+}
+
 /// Run the rendered text collection steps for each child of `node`.
 fn rendered_text_of_children(
     node: ServoLayoutNode<'_>,
@@ -1229,18 +1248,27 @@ fn rendered_text_of_children(
             return vec![];
         };
         let local_name = element.local_name();
-        if svg_element_hides_its_content(local_name) {
+        if &**local_name == "foreignObject" && holds_laid_out_html(node) {
+            state.svg_content = SvgContent::No;
+        } else if svg_element_hides_its_content(local_name) {
             return vec![];
-        }
-        if &**local_name == "text" {
+        } else if &**local_name == "text" {
             state.svg_content = SvgContent::Text;
         }
     } else if node.type_id() == Some(LayoutNodeType::Element(LayoutElementType::SVGSVGElement)) {
         state.svg_content = SvgContent::Shapes;
     }
 
+    // A `<switch>` that has chosen HTML shows nothing else.
+    let chose_html = outer_svg_content != SvgContent::No &&
+        node.as_element()
+            .is_some_and(|element| &**element.local_name() == "switch") &&
+        holds_laid_out_html(node);
     let mut items = vec![];
     for child in node.dom_children() {
+        if chose_html && !holds_laid_out_html(child) {
+            continue;
+        }
         items.append(&mut rendered_text_collection_steps(child, state));
     }
     state.svg_content = outer_svg_content;
@@ -1464,6 +1492,13 @@ fn rendered_text_collection_steps(
                 // skipping all other processing.
                 // We can't just stop here since a child can override a parents visibility.
                 items.append(&mut rendered_text_of_children(node, state));
+                return items;
+            }
+
+            if state.svg_content != SvgContent::No &&
+                &**element.local_name() == "foreignObject" &&
+                !holds_laid_out_html(node)
+            {
                 return items;
             }
 

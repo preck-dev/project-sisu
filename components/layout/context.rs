@@ -145,6 +145,9 @@ pub(crate) struct ImageResolver {
     /// background images).
     pub pending_svg_elements_for_serialization: Mutex<Vec<UntrustedNodeAddress>>,
 
+    /// For [`layout_api::ReflowResult::svg_sizes`].
+    pub svg_sizes: Mutex<Vec<(UntrustedNodeAddress, (f32, f32))>>,
+
     /// A shared reference to script's map of DOM nodes with animated images. This is used
     /// to manage image animations in script and inform the script about newly animating
     /// nodes.
@@ -336,6 +339,10 @@ impl ImageResolver {
         self.pending_svg_elements_for_serialization
             .lock()
             .push(element.opaque().into())
+    }
+
+    pub(crate) fn note_svg_size(&self, node: OpaqueNode, size: (f32, f32)) {
+        self.svg_sizes.lock().push((node.into(), size))
     }
 
     pub(crate) fn resolve_image<'a>(

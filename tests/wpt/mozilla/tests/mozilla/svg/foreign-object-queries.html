@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>Hit tests, rectangles, innerText and focus of the HTML in the foreignObject of an inline SVG</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<style>
+  body { margin: 0; }
+  svg { display: block; }
+  div { margin: 0; }
+  #descendant { width: 100px; height: 60px; }
+</style>
+<svg id="svg" width="400" height="200" viewBox="0 0 200 100">
+  <g id="group" transform="translate(10, 0)">
+    <foreignObject id="box" x="10" y="10" width="100" height="50">
+      <div id="descendant"><input id="input" style="width: 20px"></div>
+    </foreignObject>
+  </g>
+</svg>
+<div id="chosen"><svg width="200" height="50"><text>before</text><switch>
+  <foreignObject requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility"
+    width="100" height="50"><div id="html">html</div></foreignObject>
+  <text>fallback</text>
+</switch><text>after</text></svg></div>
+<div id="left-out"><svg width="200" height="50"><text>a</text><foreignObject
+  width="100" height="50" opacity="0.5"><input id="unshown"></foreignObject><text>b</text></svg></div>
+<script>
+function rect(element) {
+  const { left, top, width, height } = element.getBoundingClientRect();
+  return [left, top, width, height];
+}
+
+promise_setup(() => new Promise(resolve => addEventListener("load", () =>
+  requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+
+promise_test(async () => {
+  assert_array_equals(rect(document.getElementById("box")), [40, 20, 200, 100]);
+  assert_array_equals(rect(document.getElementById("descendant")), [40, 20, 200, 120]);
+}, "getBoundingClientRect follows the viewBox and the transforms");
+
+promise_test(async () => {
+  assert_equals(document.elementFromPoint(200, 100).id, "descendant");
+  assert_equals(document.elementFromPoint(45, 25).id, "input");
+  // What leaves the box is cut off.
+  assert_equals(document.elementFromPoint(200, 130).id, "svg");
+  assert_equals(document.elementFromPoint(300, 50).id, "svg");
+  const ids = document.elementsFromPoint(200, 100).map(element => element.id);
+  assert_array_equals(ids.slice(0, 3), ["descendant", "box", "svg"]);
+}, "Hit tests find the HTML");
+
+promise_test(async () => {
+  assert_equals(document.getElementById("chosen").innerText, "before\nhtml\nafter");
+}, "innerText has the chosen HTML of a switch and not what stands in for it");
+
+promise_test(async () => {
+  assert_equals(document.getElementById("left-out").innerText, "ab");
+  assert_array_equals(rect(document.getElementById("unshown")), [0, 0, 0, 0]);
+}, "innerText and rectangles leave out what is not laid out");
+
+promise_test(async () => {
+  document.getElementById("input").focus();
+  assert_equals(document.activeElement.id, "input");
+  document.getElementById("input").blur();
+  document.getElementById("unshown").focus();
+  assert_equals(document.activeElement, document.body);
+}, "Only what is laid out can be focused");
+
+promise_test(async () => {
+  const group = document.getElementById("group");
+  group.setAttribute("opacity", "0.5");
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  assert_array_equals(rect(document.getElementById("descendant")), [0, 0, 0, 0]);
+  assert_equals(document.elementFromPoint(200, 100).id, "svg");
+  document.getElementById("input").focus();
+  assert_equals(document.activeElement, document.body);
+}, "What stops being laid out loses its place");
+</script>

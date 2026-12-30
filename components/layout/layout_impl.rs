@@ -1341,6 +1341,7 @@ impl LayoutThread {
                 pending_images: Mutex::default(),
                 pending_rasterization_images: Mutex::default(),
                 pending_svg_elements_for_serialization: Mutex::default(),
+                svg_sizes: Mutex::default(),
                 animating_images: reflow_request.animating_images.clone(),
                 animation_timeline_value: reflow_request.animation_timeline_value,
             });
@@ -1428,6 +1429,7 @@ impl LayoutThread {
                 std::mem::take(&mut *image_resolver.pending_rasterization_images.lock());
             let pending_svg_elements_for_serialization =
                 std::mem::take(&mut *image_resolver.pending_svg_elements_for_serialization.lock());
+            let svg_sizes = std::mem::take(&mut *image_resolver.svg_sizes.lock());
 
             let scroll_box_nodes = reflow_phases_run
                 .contains(ReflowPhasesRun::BuiltDisplayList)
@@ -1439,6 +1441,7 @@ impl LayoutThread {
                 pending_images,
                 pending_rasterization_images,
                 pending_svg_elements_for_serialization,
+                svg_sizes,
                 iframe_sizes: Some(iframe_sizes),
                 changed_web_fonts,
                 container_queries_pending: self.container_queries_pending.get(),
