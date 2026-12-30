@@ -32,9 +32,9 @@ use style::computed_values::isolation::T as Isolation;
 use style::computed_values::mix_blend_mode::T as MixBlendMode;
 use style::computed_values::position::T as Position;
 use style::dom::OpaqueNode;
-use style::values::computed::Visibility;
 use style::values::computed::basic_shape::ClipPath;
 use style::values::computed::image::Image;
+use style::values::computed::{TransformOrigin, Visibility};
 use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
 use stylo_atoms::Atom;
 
@@ -363,6 +363,10 @@ fn clip_shape(root: &Node, id: &Atom) -> Option<SVGHtmlClip> {
     {
         return None;
     }
+    // The picture's parser moves and clips by what the styles say, and layout does not.
+    if !is_placed_by_attributes_only(&clip_path) {
+        return None;
+    }
     let mut children = clip_path
         .upcast::<Node>()
         .children()
@@ -371,7 +375,8 @@ fn clip_shape(root: &Node, id: &Atom) -> Option<SVGHtmlClip> {
     let shape = children.next()?;
     if children.next().is_some() ||
         *shape.namespace() != ns!(svg) ||
-        attribute(&shape, "clip-path").is_some()
+        attribute(&shape, "clip-path").is_some() ||
+        !is_placed_by_attributes_only(&shape)
     {
         return None;
     }
@@ -454,6 +459,22 @@ fn clip_shape(root: &Node, id: &Atom) -> Option<SVGHtmlClip> {
         radius_y,
         of_box,
     })
+}
+
+/// Whether a `<clipPath>` or its shape is where its `transform` attribute puts it, and is not
+/// clipped by its styles.
+fn is_placed_by_attributes_only(element: &Element) -> bool {
+    let Some(style) = element.style_without_reflow() else {
+        return false;
+    };
+    let box_style = style.get_box();
+    box_style.transform.0.is_empty() &&
+        box_style.rotate == GenericRotate::None &&
+        box_style.scale == GenericScale::None &&
+        box_style.translate == GenericTranslate::None &&
+        box_style.transform_origin == TransformOrigin::initial_value() &&
+        attribute(element, "transform-origin").is_none() &&
+        matches!(style.get_svg().clip_path, ClipPath::None)
 }
 
 /// The child that a `<switch>` draws. `None` as well where that depends on the languages of the

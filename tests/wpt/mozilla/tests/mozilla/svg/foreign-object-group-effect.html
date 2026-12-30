@@ -23,4 +23,25 @@ svg { display: block }
   <g style="isolation: isolate"><foreignObject x="180" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
   <rect y="30" width="20" height="20" fill="green"/>
 </svg>
+<!-- The picture is moved or clipped by these styles and attributes, and the HTML would not be. -->
+<svg width="300" height="50">
+  <clipPath id="styled0" style="transform: translate(0px)"><rect width="300" height="50"/></clipPath>
+  <clipPath id="styled1"><rect width="300" height="50" style="transform: translate(0px)"/></clipPath>
+  <clipPath id="styled2" style="translate: 0px"><rect width="300" height="50"/></clipPath>
+  <clipPath id="styled3"><rect width="300" height="50" style="rotate: 0deg"/></clipPath>
+  <clipPath id="styled4" style="scale: 1"><rect width="300" height="50"/></clipPath>
+  <clipPath id="styled5" transform-origin="0 0"><rect width="300" height="50"/></clipPath>
+  <clipPath id="styled6"><rect width="300" height="50" style="transform-origin: 0 0"/></clipPath>
+  <clipPath id="styled7" style="clip-path: inset(0)"><rect width="300" height="50"/></clipPath>
+  <clipPath id="styled8"><rect width="300" height="50" style="clip-path: inset(0)"/></clipPath>
+  <g clip-path="url(#styled0)"><foreignObject x="0" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g clip-path="url(#styled1)"><foreignObject x="30" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g clip-path="url(#styled2)"><foreignObject x="60" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g clip-path="url(#styled3)"><foreignObject x="90" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g clip-path="url(#styled4)"><foreignObject x="120" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g clip-path="url(#styled5)"><foreignObject x="150" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g clip-path="url(#styled6)"><foreignObject x="180" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g clip-path="url(#styled7)"><foreignObject x="210" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+  <g clip-path="url(#styled8)"><foreignObject x="240" width="20" height="20"><div style="height: 20px">X</div><div style="height: 5px; background: red"></div></foreignObject></g>
+</svg>
 </html>

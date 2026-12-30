@@ -916,29 +916,31 @@ impl ReplacedContents {
                             // can hold.
                             let is_finite =
                                 transform.to_array().iter().all(|value| value.is_finite());
+                            // A box with a clip that cannot be shown is left out.
+                            let clips: Option<Box<[SVGClip]>> = html_box
+                                .clips
+                                .iter()
+                                .map(|clip| {
+                                    SVGClip::new(
+                                        clip,
+                                        viewport,
+                                        LayoutRect::from_origin_and_size(
+                                            LayoutPoint::new(x, y),
+                                            LayoutSize::new(width, height),
+                                        ),
+                                        &to_content_box,
+                                    )
+                                })
+                                .collect();
                             if let Some(context) =
                                 content.boxes.get(box_index).and_then(Option::as_ref) &&
+                                let Some(clips) = clips &&
                                 is_finite
                             {
                                 let box_size = PhysicalSize::new(
                                     Au::from_f32_px(width),
                                     Au::from_f32_px(height),
                                 );
-                                let clips = html_box
-                                    .clips
-                                    .iter()
-                                    .map(|clip| {
-                                        SVGClip::new(
-                                            clip,
-                                            viewport,
-                                            LayoutRect::from_origin_and_size(
-                                                LayoutPoint::new(x, y),
-                                                LayoutSize::new(width, height),
-                                            ),
-                                            &to_content_box,
-                                        )
-                                    })
-                                    .collect();
                                 fragments.push(FragmentAndLogicalRect::new(
                                     layout_foreign_object(
                                         layout_context,

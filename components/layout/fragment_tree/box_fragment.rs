@@ -122,12 +122,15 @@ pub(crate) struct SVGClip {
 impl SVGClip {
     /// `viewport` is what percentages refer to, `box_rect` the clipped box in user units, and
     /// `to_content_box` takes these to the content box of the `<svg>`.
+    ///
+    /// `None` where the numbers cannot be shown: large and small ones can multiply to more than a
+    /// number can hold, and a transform can take the plane to a line.
     pub(crate) fn new(
         clip: &SVGHtmlClip,
         viewport: (f32, f32),
         box_rect: LayoutRect,
         to_content_box: &Transform2D<f32>,
-    ) -> Self {
+    ) -> Option<Self> {
         let reference = if clip.of_box { (1., 1.) } else { viewport };
         let mut x = clip.x.resolve(reference.0);
         let mut y = clip.y.resolve(reference.1);
@@ -145,17 +148,30 @@ impl SVGClip {
             radius_y *= size.height;
         }
         let [a, b, c, d, e, f] = clip.transform;
-        Self {
-            transform: Transform2D::new(a, b, c, d, e, f).then(to_content_box),
-            rect: LayoutRect::from_origin_and_size(
-                LayoutPoint::new(x, y),
-                LayoutSize::new(width, height),
-            ),
+        let transform = Transform2D::new(a, b, c, d, e, f).then(to_content_box);
+        let rect = LayoutRect::from_origin_and_size(
+            LayoutPoint::new(x, y),
+            LayoutSize::new(width, height),
+        );
+        // This comes first: `clamp` panics on a bound that is not a number.
+        let is_finite = transform
+            .to_array()
+            .iter()
+            .chain(&[
+                x, y, width, height, rect.max.x, rect.max.y, radius_x, radius_y,
+            ])
+            .all(|value| value.is_finite());
+        if !is_finite || !transform.is_invertible() {
+            return None;
+        }
+        Some(Self {
+            transform,
+            rect,
             radius: LayoutSize::new(
                 radius_x.clamp(0., width / 2.),
                 radius_y.clamp(0., height / 2.),
             ),
-        }
+        })
     }
 }
 
