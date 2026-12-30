@@ -122,6 +122,8 @@ type ConnectionEvent = crate::connection::ConnectionEvent<ClientStorageProtocol>
 /// Something the client storage thread received.
 enum Event {
     Control(Option<ClientStorageThreadMessage>),
+    /// A message whose descriptors the system could not give to this process (issue #2399).
+    Unreadable(String),
     Connection(ConnectionEvent),
 }
 
@@ -188,7 +190,11 @@ where
         select.recv(&self.events);
         let operation = select.select();
         if operation.index() == control {
-            Event::Control(operation.recv(&self.receiver).ok().and_then(Result::ok))
+            match operation.recv(&self.receiver) {
+                Ok(Ok(message)) => Event::Control(Some(message)),
+                Ok(Err(error)) => Event::Unreadable(format!("{error:?}")),
+                Err(_) => Event::Control(None),
+            }
         } else {
             Event::Connection(
                 operation
@@ -203,6 +209,10 @@ where
             let message = match self.next_event() {
                 Event::Control(Some(message)) => message,
                 Event::Control(None) => break,
+                Event::Unreadable(error) => {
+                    warn!("A client storage message cannot be read: {error}");
+                    continue;
+                },
                 Event::Connection(ConnectionEvent::Request {
                     connection,
                     id,

@@ -22,7 +22,7 @@ use profile_traits::mem::{
 };
 use profile_traits::path;
 use rustc_hash::FxHashMap;
-use servo_base::generic_channel::{self, GenericReceiver, use_ipc};
+use servo_base::generic_channel::{self, GenericReceiver, ReceiveError, use_ipc};
 use servo_base::id::PainterId;
 use servo_config::pref;
 use style::values::computed::font::{GenericFontFamily, SingleFontFamily};
@@ -138,7 +138,16 @@ impl SystemFontService {
 
     fn run(&mut self) {
         loop {
-            let msg = self.port.recv().unwrap();
+            // A message whose descriptors the system could not give to this process cannot be
+            // read (issue #2399). Who sent it hears no answer; the thread goes on.
+            let msg = match self.port.recv() {
+                Ok(msg) => msg,
+                Err(ReceiveError::Disconnected) => break,
+                Err(error) => {
+                    log::warn!("A font message cannot be read: {error:?}");
+                    continue;
+                },
+            };
 
             let _span = profile_traits::trace_span!("SystemFontServiceMessage").entered();
             // 0 is the first process itself; its gates number the content processes from 1.

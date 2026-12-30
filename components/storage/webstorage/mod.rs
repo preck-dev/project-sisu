@@ -21,7 +21,7 @@ use profile_traits::mem::{
 use profile_traits::path;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
-use servo_base::generic_channel::{GenericReceiver, GenericSender};
+use servo_base::generic_channel::{GenericReceiver, GenericSender, ReceiveError};
 use servo_base::id::WebViewId;
 use servo_base::threadpool::ThreadPool;
 use servo_base::{read_json_from_file, write_json_to_file};
@@ -249,7 +249,17 @@ impl WebStorageManager {
 impl WebStorageManager {
     fn start(&mut self) {
         loop {
-            match self.port.recv().unwrap() {
+            // A message whose descriptors the system could not give to this process cannot be
+            // read (issue #2399). Who sent it hears no answer; the thread goes on.
+            let message = match self.port.recv() {
+                Ok(message) => message,
+                Err(ReceiveError::Disconnected) => break,
+                Err(error) => {
+                    warn!("A web storage message cannot be read: {error:?}");
+                    continue;
+                },
+            };
+            match message {
                 WebStorageThreadMsg::Length(sender, storage_type, webview_id, url) => {
                     self.length(sender, storage_type, webview_id, url)
                 },

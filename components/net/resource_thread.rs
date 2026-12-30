@@ -258,8 +258,9 @@ fn spawn_resource_manager(
     let (report_chan, report_port) = generic_channel::channel()?;
     let (revoke_sender, revoke_receiver) = generic_channel::channel()?;
     let (refresh_sender, refresh_receiver) = generic_channel::channel()?;
-    // Made here, not on the thread, so that who starts the thread hears that it cannot be.
-    let receiver_set = GenericReceiverSet::new()?;
+    // The receiver set is made on the thread, which on Windows it cannot be moved to. Who
+    // starts the thread waits to hear whether there is one.
+    let (set_sender, set_made) = std::sync::mpsc::sync_channel(1);
 
     let blob_token_communicator = Arc::new(Mutex::new(BlobTokenCommunicator {
         revoke_sender,
@@ -268,6 +269,11 @@ fn spawn_resource_manager(
     thread::Builder::new()
         .name("ResourceManager".to_owned())
         .spawn(move || {
+            let receiver_set = GenericReceiverSet::new();
+            let _ = set_sender.send(receiver_set.is_some());
+            let Some(receiver_set) = receiver_set else {
+                return;
+            };
             let resource_manager = CoreResourceManager::new(
                 devtools_sender,
                 time_profiler_chan,
@@ -309,7 +315,7 @@ fn spawn_resource_manager(
             );
         })
         .expect("Thread spawning failed");
-    Some(())
+    set_made.recv().unwrap_or(false).then_some(())
 }
 
 /// The ways to cancel the fetches that are going on, by the number of their request. Each fetch
