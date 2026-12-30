@@ -16,9 +16,9 @@
 //! `<foreignObject>`'s clip to its own box, only transforms are followed. What cannot be shown this
 //! way is left to [`ForeignObjectFill`](super::foreign_object::ForeignObjectFill), or left out.
 
-use html5ever::ns;
-use js::context::JSContext;
-use layout_api::{SVGHtml, SVGHtmlBox, SVGLength, SVGViewBox};
+use html5ever::{LocalName, local_name, ns};
+use js::context::{JSContext, NoGC};
+use layout_api::{SVGHtml, SVGHtmlBox, SVGLength, SVGViewBox, svg_element_hides_its_content};
 use malloc_size_of_derive::MallocSizeOf;
 use rustc_hash::FxHashSet;
 use style::computed_values::isolation::T as Isolation;
@@ -38,6 +38,7 @@ use crate::dom::document::Document;
 use crate::dom::element::Element;
 use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::Node;
+use crate::dom::svg::svgdefselement::SVGDefsElement;
 use crate::dom::svg::svgsvgelement::SVGSVGElement;
 use crate::dom::svg::svguseelement::{SVGUseElement, UseReference};
 
@@ -168,8 +169,14 @@ fn html_box(root: &Node, node: &Node, used: &FxHashSet<Atom>) -> Option<SVGHtmlB
         if parent.upcast::<Node>() == root {
             break;
         }
-        // Anything else, such as `<defs>`, `<switch>` or a nested `<svg>`, does more than to group.
-        if *parent.namespace() != ns!(svg) || !matches!(&**parent.local_name(), "g" | "a") {
+        // A `<switch>` draws one of its children. Anything else, such as `<defs>` or a nested
+        // `<svg>`, does more than to group.
+        let is_group = match &**parent.local_name() {
+            "g" | "a" => true,
+            "switch" => switch_child(&parent).as_ref() == path.last(),
+            _ => false,
+        };
+        if *parent.namespace() != ns!(svg) || !is_group {
             return None;
         }
         path.push(parent);
@@ -220,6 +227,37 @@ fn html_box(root: &Node, node: &Node, used: &FxHashSet<Atom>) -> Option<SVGHtmlB
         picture_above: None,
         previous_picture_above: None,
     })
+}
+
+/// The child that a `<switch>` draws. `None` as well where that depends on the languages of the
+/// user. `requiredFeatures` is not asked for: SVG 2 has dropped it, and drawing programs write it
+/// on the `<foreignObject>` that they want to have shown.
+fn switch_child(switch: &Element) -> Option<DomRoot<Element>> {
+    for child in switch.upcast::<Node>().children() {
+        let Some(element) = child.downcast::<Element>() else {
+            continue;
+        };
+        let name = &**element.local_name();
+        if *element.namespace() != ns!(svg) ||
+            (name != "foreignObject" && svg_element_hides_its_content(name))
+        {
+            continue;
+        }
+        if attribute(element, "systemLanguage").is_some() {
+            return None;
+        }
+        // HTML is the one extension that there is.
+        if attribute(element, "requiredExtensions").is_some_and(|value| {
+            value.is_empty() ||
+                value
+                    .split_ascii_whitespace()
+                    .any(|extension| extension != "http://www.w3.org/1999/xhtml")
+        }) {
+            continue;
+        }
+        return Some(DomRoot::from_ref(element));
+    }
+    None
 }
 
 fn is_finite(values: &[f32]) -> bool {
@@ -372,6 +410,10 @@ impl Walk<'_> {
             }
             match &**element.local_name() {
                 "g" | "a" => self.children(cx, &child),
+                "switch" if self.holds_next_box(cx.no_gc(), &child) => {
+                    self.take_choice(cx, &child);
+                    self.children(cx, &child);
+                },
                 // These are not drawn where they are.
                 "clipPath" | "defs" | "desc" | "filter" | "linearGradient" | "marker" |
                 "mask" | "metadata" | "pattern" | "radialGradient" | "style" | "symbol" |
@@ -390,10 +432,64 @@ impl Walk<'_> {
         }
     }
 
+    fn holds_next_box(&self, no_gc: &NoGC, node: &Node) -> bool {
+        self.boxes
+            .get(self.current)
+            .is_some_and(|next| node.is_inclusive_ancestor_of(no_gc, next))
+    }
+
+    /// Leave a `<switch>` with nothing to choose but the child that holds the next box. The
+    /// picture's parser would take another one, such as the text that stands in for the HTML. The
+    /// others are moved into a `<defs>`, where a `<use>` still finds them.
+    fn take_choice(&mut self, cx: &mut JSContext, switch: &Node) {
+        let defs = SVGDefsElement::new(cx, local_name!("defs"), None, self.document, None);
+        let children: Vec<_> = switch.children().collect();
+        for child in children {
+            let Some(element) = child.downcast::<Element>() else {
+                continue;
+            };
+            if self.holds_next_box(cx.no_gc(), &child) {
+                for name in ["requiredExtensions", "requiredFeatures"] {
+                    element.remove_attribute(cx, &ns!(), &LocalName::from(name));
+                }
+            } else {
+                let _ = defs.upcast::<Node>().AppendChild(cx, &child);
+            }
+        }
+        let _ = switch.AppendChild(cx, defs.upcast());
+    }
+
     fn comment(&self, cx: &mut JSContext, parent: &Node, data: String, before: Option<&Node>) {
         let comment = Comment::new(cx, DOMString::from(data), self.document, None);
         let _ = parent.InsertBefore(cx, comment.upcast(), before);
     }
+}
+
+/// Whether a part of the tree has a size that is a percentage of the size of its `<svg>`.
+pub(crate) fn has_percentages(root: &Node) -> bool {
+    root.traverse_preorder(ShadowIncluding::No)
+        .skip(1)
+        .filter_map(DomRoot::downcast::<Element>)
+        .any(|element| {
+            [
+                "x",
+                "y",
+                "width",
+                "height",
+                "x1",
+                "y1",
+                "x2",
+                "y2",
+                "cx",
+                "cy",
+                "r",
+                "rx",
+                "ry",
+                "stroke-width",
+            ]
+            .iter()
+            .any(|name| attribute(&element, name).is_some_and(|value| value.ends_with('%')))
+        })
 }
 
 /// Cut the source of a tree that [`mark_parts`] has seen into the sources of its `count` parts.

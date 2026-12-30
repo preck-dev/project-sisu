@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>A switch that chooses a foreignObject shows its HTML and not what stands in for it</title>
+<link rel="match" href="foreign-object-switch-ref.html">
+<style>
+  body { margin: 0; }
+  svg { display: block; font: 20px sans-serif; }
+  div { width: 60px; height: 40px; background: green; }
+</style>
+<!-- As drawing programs write it. -->
+<svg width="200" height="50">
+  <switch>
+    <foreignObject requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility"
+      width="100%" height="100%"><div></div>x</foreignObject>
+    <text x="0" y="30" fill="red">fallback</text>
+  </switch>
+</svg>
+<!-- In a group, after a child that asks for an extension that there is not. -->
+<svg width="200" height="50">
+  <g>
+    <switch transform="translate(100, 0)">
+      <rect requiredExtensions="http://example.org/none" width="200" height="50" fill="red"/>
+      <g requiredExtensions="http://www.w3.org/1999/xhtml">
+        <foreignObject width="60" height="40"><div></div></foreignObject>
+        <rect x="70" width="20" height="20" fill="blue"/>
+      </g>
+      <rect width="200" height="50" fill="red"/>
+    </switch>
+  </g>
+</svg>

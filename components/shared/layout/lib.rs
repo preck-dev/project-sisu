@@ -226,6 +226,9 @@ pub struct SVGElementData<'dom> {
     pub svg_id: Uuid,
     /// The HTML that layout lays out and paints between the parts of the picture.
     pub html: Option<Arc<SVGHtml>>,
+    /// Without a `viewBox`, whether percentages in the picture refer to the size of the element,
+    /// which script then has to be told.
+    pub follows_size: bool,
 }
 
 /// The content of the `<foreignObject>` elements of an inline SVG that layout can show. The picture
@@ -750,7 +753,7 @@ pub enum ScrollContainerResponse {
     Element(UntrustedNodeAddress, AxesOverflow, WritingMode),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum QueryMsg {
     BoxArea,
     BoxAreas,
@@ -845,6 +848,10 @@ pub struct ReflowResult {
     /// This is needed to support inline SVGs as the serialization needs to happen on
     /// the script thread.
     pub pending_svg_elements_for_serialization: Vec<UntrustedNodeAddress>,
+    /// The sizes of the content boxes of the `SVGSVGElement`s whose picture depends on it
+    /// ([`SVGElementData::follows_size`]) and that have been laid out. The last one of an element
+    /// counts.
+    pub svg_sizes: Vec<(UntrustedNodeAddress, (f32, f32))>,
     /// The list of iframes in this layout and their sizes, used in order
     /// to communicate them with the Constellation and also the `Window`
     /// element of their content pages. Returning None if incremental reflow

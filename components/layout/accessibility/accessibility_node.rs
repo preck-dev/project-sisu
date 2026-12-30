@@ -30,7 +30,10 @@ use super::accessibility_tree::{AccessibilityTree, AccessibilityUpdate, TreeChan
 use crate::ArcRefCell;
 use crate::accessibility::AccessibilityContext;
 use crate::cell::WeakRefCell;
-use crate::query::{BoxAreaInclusion, process_box_area_request};
+use crate::query::{
+    BoxAreaInclusion, holds_laid_out_html, is_svg_element, place_svg_html_rect,
+    process_box_area_request,
+};
 
 /// Convert a rectangle as layout reports it into the one [`accesskit`] wants.
 fn au_rect_to_accesskit_rect(rect: Rect<Au, CSSPixel>) -> accesskit::Rect {
@@ -42,16 +45,27 @@ fn au_rect_to_accesskit_rect(rect: Rect<Au, CSSPixel>) -> accesskit::Rect {
     )
 }
 
-/// Whether this element is a child of an `<svg>`. An inline SVG is drawn as one picture: what is in
-/// it has no boxes, so there is nothing that could be told of its place.
+/// Whether this element is in the picture of an inline SVG: what is in there has no boxes, so
+/// there is nothing that could be told of its place. The `<foreignObject>` elements whose HTML is
+/// laid out are not, and neither are the groups around them.
 #[expect(unsafe_code)]
-fn is_child_of_inline_svg(element: &ServoLayoutElement<'_>) -> bool {
-    // SAFETY: Only the type of the parent is read, and nothing is laid out at this time.
-    unsafe { element.as_node().dangerous_dom_parent() }.is_some_and(|parent| {
-        parent.as_element().is_some_and(|parent| {
-            parent.type_id() == Some(LayoutNodeType::Element(LayoutElementType::SVGSVGElement))
-        })
-    })
+fn is_in_inline_svg_picture(dom_node: &ServoLayoutNode<'_>) -> bool {
+    // SAFETY: Only the type and name of the parent are read, and nothing is laid out at this time.
+    let Some(parent) = (unsafe { dom_node.dangerous_dom_parent() }) else {
+        return false;
+    };
+    let Some(parent_element) = parent.as_element() else {
+        return false;
+    };
+    let is_in_picture = parent.type_id() ==
+        Some(LayoutNodeType::Element(LayoutElementType::SVGSVGElement)) ||
+        // What is beside the HTML in a group that is shown.
+        (matches!(&**parent_element.local_name(), "g" | "a" | "switch") &&
+            is_svg_element(&parent_element) &&
+            dom_node
+                .as_element()
+                .is_some_and(|element| is_svg_element(&element)));
+    is_in_picture && !holds_laid_out_html(*dom_node)
 }
 
 fn scroll_offset_to_affine(layout_vector: LayoutVector2D) -> Affine {
@@ -510,7 +524,7 @@ impl AccessibilityNode {
         }
 
         if let Some(dom_element) = dom_node.as_element() {
-            self.update_element_from_layout(&dom_element, context, update)
+            self.update_element_from_layout(dom_node, &dom_element, context, update)
         } else if dom_node.is_text_node() {
             self.update_text_from_layout(dom_node, layout_damage, tree)
         } else if dom_node.is_document() {
@@ -524,6 +538,7 @@ impl AccessibilityNode {
 
     fn update_element_from_layout(
         &mut self,
+        dom_node: &ServoLayoutNode<'_>,
         dom_element: &ServoLayoutElement<'_>,
         context: &AccessibilityContext,
         update: &mut AccessibilityUpdate,
@@ -536,7 +551,7 @@ impl AccessibilityNode {
 
         let data = dom_element.element_data();
         let style = data.styles.primary();
-        if style.get_display().is_none() || is_child_of_inline_svg(dom_element) {
+        if style.get_display().is_none() || is_in_inline_svg_picture(dom_node) {
             self.clear_bounds();
             local_damage.insert(self.set_hidden());
             return local_damage;
@@ -553,7 +568,8 @@ impl AccessibilityNode {
         // carries the transform that composes them into AccessKit's coordinate space (see the
         // "Coordinates" section of
         // <https://docs.rs/accesskit/latest/accesskit/struct.Node.html>).
-        // TODO(#47166): This doesn't take any CSS transforms into account.
+        // TODO(#47166): This doesn't take any CSS transforms into account, except in the HTML of
+        // an inline SVG, where the place of a box in the `<svg>` is a transform.
         //
         // TODO(#47163): A `display: contents` element has no box of its own, so
         // `process_box_area_request` returns `None` and its bounds are cleared. Other engines
@@ -566,6 +582,13 @@ impl AccessibilityNode {
             BoxAreaType::Border,
             BoxAreaInclusion::Inlines,
         )
+        .map(|rect| {
+            place_svg_html_rect(
+                &stacking_context_tree.paint_info.scroll_tree,
+                *dom_node,
+                rect,
+            )
+        })
         .map(au_rect_to_accesskit_rect);
 
         self.update_bounds(bounds, update);
