@@ -307,6 +307,14 @@ where
                 },
                 None => {},
             },
+            // Out of the window there is no move to say so. A drag and the scroll sign keep
+            // the pointer for the page.
+            Event::Mouse(mouse::Event::CursorLeft)
+                if state.inside && state.held.is_empty() && self.sign.is_none() =>
+            {
+                state.inside = false;
+                shell.publish((self.on_event)(PageEvent::Left));
+            },
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 if let Some(point) = cursor.position_in(bounds) {
                     state.held.push(*button);

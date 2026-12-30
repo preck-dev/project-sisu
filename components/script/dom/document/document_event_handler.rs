@@ -380,6 +380,12 @@ impl DocumentEventHandler {
             pending.mouse_move_event_index = Some(pending.pending_input_events.len());
         }
 
+        // A later move must not take the place of one from before the pointer left: it would
+        // be handled before the leave, and the page told that the pointer is gone.
+        if matches!(event.event.event, InputEvent::MouseLeftViewport(..)) {
+            pending.mouse_move_event_index = None;
+        }
+
         if let InputEvent::Wheel(ref new_wheel_event) = event.event.event {
             // Coalesce with any existing pending wheel event by summing deltas.
             if let Some(index) = pending.wheel_event_index &&

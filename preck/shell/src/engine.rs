@@ -36,12 +36,12 @@ use servo::{
     DeviceIntRect, DeviceIntSize, DevicePoint, DeviceVector2D, Download, DownloadEvent,
     DownloadFetch, EmbedderControl, EmbedderControlId, EventLoopWaker, Image, ImeEvent, InputEvent,
     InputEventId, InputEventResult, InputMethodType, JSValue, KeyboardEvent, LinkLoad, LoadStatus,
-    Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NavigationRequest,
-    Notification, Opts, PermissionFeature, PermissionRequest, PermissionSource, PipelineId,
-    PixelFormat, PrefValue, Preferences, RefreshDriver, RenderingContext, Servo, ServoBuilder,
-    ServoDelegate, ServoError, SoftwareRenderingContext, StringRequest, TraversalId,
-    WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate, WebViewId, WheelDelta, WheelEvent,
-    WheelMode,
+    Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent,
+    MouseMoveEvent, NavigationRequest, Notification, Opts, PermissionFeature, PermissionRequest,
+    PermissionSource, PipelineId, PixelFormat, PrefValue, Preferences, RefreshDriver,
+    RenderingContext, Servo, ServoBuilder, ServoDelegate, ServoError, SoftwareRenderingContext,
+    StringRequest, TraversalId, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate,
+    WebViewId, WheelDelta, WheelEvent, WheelMode,
 };
 use url::Url;
 
@@ -2427,6 +2427,17 @@ impl Engine {
     /// The pointer moved to `x`, `y` (physical pixels from the page's top left corner).
     pub fn mouse_moved(&self, x: f32, y: f32) {
         self.arrived(Input::Moved { x, y });
+    }
+
+    /// The pointer left the page.
+    pub fn mouse_left(&self) {
+        self.give_all();
+        let _ = self
+            .view()
+            .webview
+            .notify_input_event(InputEvent::MouseLeftViewport(
+                MouseLeftViewportEvent::default(),
+            ));
     }
 
     fn give_move(&self, x: f32, y: f32) {

@@ -241,6 +241,23 @@ fn test_the_pointer_enters_a_page_from_outside() {
         take_log(&servo_test, &webview, "move 50"),
         log_of(&[left(&up), entered(&down)], "move 50")
     );
+
+    // All three reach the page before its next frame, as it is busy meanwhile: the leave
+    // stays between the two moves.
+    webview.evaluate_javascript(
+        "for (const end = Date.now() + 500; Date.now() < end;);",
+        |_| {},
+    );
+    move_to(&webview, 60.);
+    leave_window(&webview);
+    move_to(&webview, 50.);
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 50"),
+        log_of(
+            &[vec!["move 60".to_owned()], left(&up), entered(&down)],
+            "move 50"
+        )
+    );
 }
 
 /// A frame is inside the page: pointing at it does not leave the page, and coming back from it
