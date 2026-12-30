@@ -37,6 +37,7 @@ use servo_base::generic_channel::{
 use servo_base::id::{CookieStoreId, HistoryStateId, PipelineId};
 use servo_url::{ImmutableOrigin, ServoUrl};
 
+use crate::answers::broken_off;
 use crate::budget::{DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_SENDER, MOST_WEBSOCKETS};
 use crate::gate::{Owed, gate_answering_notify};
 use crate::orb::OpaqueResponseBlocking;
@@ -1734,12 +1735,60 @@ fn note_answer(record: &ProcessRecord, pipeline: PipelineId, response: &FetchRes
     }
 }
 
+/// The answer to a watched request, as far as its process has been given it. If the network's
+/// channel closes before the end of the answer was seen, the callback that holds this is dropped,
+/// and the request is ended in a network error: nothing else would end it, as the process does
+/// not see the channel close (issue #1656).
+struct Unended {
+    id: RequestId,
+    target: GenericCallback<FetchResponseMsg>,
+    /// Whether the request was passed on: a callback that could not be made is dropped too, and
+    /// its request is answered by the refusal.
+    passed_on: Arc<AtomicBool>,
+    responded: bool,
+    /// The end has been seen, or none is owed (a navigation that was taken away).
+    ended: bool,
+}
+
+impl Unended {
+    fn send(&mut self, message: FetchResponseMsg) {
+        self.responded |= matches!(message, FetchResponseMsg::ProcessResponse(..));
+        self.ended |= matches!(message, FetchResponseMsg::ProcessResponseEOF(..));
+        let _ = self.target.send(message);
+    }
+
+    /// No end follows. A gate that reads `target` waits for one if the request asked to be told
+    /// that it was passed on, and is told that none is owed by a second
+    /// [`FetchResponseMsg::Accepted`], which it does not pass on.
+    fn let_go(&mut self, accepted: bool) {
+        self.ended = true;
+        if accepted {
+            let _ = self.target.send(FetchResponseMsg::Accepted(self.id));
+        }
+    }
+}
+
+impl Drop for Unended {
+    fn drop(&mut self) {
+        if self.ended || !self.passed_on.load(Ordering::Relaxed) {
+            return;
+        }
+        let (response, end) = broken_off(self.id);
+        if !self.responded {
+            self.send(response);
+        }
+        self.send(end);
+    }
+}
+
 /// Put a callback of the first process between the network and `target`.
 fn watching(
     record: &Arc<ProcessRecord>,
     target: GenericCallback<FetchResponseMsg>,
     mut watching: Watching,
     live: LiveRequest,
+    id: RequestId,
+    accepted: bool,
 ) -> Result<GenericCallback<FetchResponseMsg>, SendError> {
     let record = Arc::clone(record);
     // The callback is a channel of the first process: two descriptors more for this request, as
@@ -1748,11 +1797,21 @@ fn watching(
         .answers()
         .hold_descriptors(DESCRIPTORS_OF_A_CHANNEL)
         .map_err(SendError::SerializationError)?;
-    GenericCallback::new(move |received: Result<FetchResponseMsg, SendError>| {
+    let passed_on = Arc::new(AtomicBool::new(false));
+    let mut answer = Unended {
+        id,
+        target,
+        passed_on: Arc::clone(&passed_on),
+        responded: false,
+        ended: false,
+    };
+    let callback = GenericCallback::new(move |received: Result<FetchResponseMsg, SendError>| {
         let _held = (&descriptors, &live);
         let Ok(response) = received else {
             return;
         };
+        // What a filter makes of the end is not looked at: the network has ended the answer.
+        let last = matches!(response, FetchResponseMsg::ProcessResponseEOF(..));
         match &mut watching {
             Watching::Navigation(navigation) => {
                 if navigation.taken_away {
@@ -1761,13 +1820,14 @@ fn watching(
                 note_answer(&record, navigation.pipeline, &response);
                 if leaves_for_another_site(&record, navigation, &response) {
                     navigation.taken_away = true;
+                    answer.let_go(accepted);
                     return;
                 }
-                let _ = target.send(response);
+                answer.send(response);
             },
             Watching::Opaque(blocking) => {
                 for out in blocking.feed(response) {
-                    let _ = target.send(out);
+                    answer.send(out);
                 }
             },
             Watching::Script(blocking) => {
@@ -1776,11 +1836,14 @@ fn watching(
                     record.script_answered(&metadata.metadata().final_url);
                 }
                 for out in blocking.feed(response) {
-                    let _ = target.send(out);
+                    answer.send(out);
                 }
             },
         }
-    })
+        answer.ended |= last;
+    })?;
+    passed_on.store(true, Ordering::Relaxed);
+    Ok(callback)
 }
 
 /// Where the network answers a prefetch: a callback of the first process that drops what it is
@@ -1894,6 +1957,8 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
                 callback.clone(),
                 watch,
                 record.live_request(builder.id, builder.keep_alive),
+                builder.id,
+                builder.wants_acceptance,
             ) {
                 Ok(callback) => Some(CoreResourceMsg::Fetch(
                     builder,
@@ -1916,6 +1981,8 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
                 callback.clone(),
                 watch,
                 record.live_request(builder.id, builder.keep_alive),
+                builder.id,
+                builder.wants_acceptance,
             ) {
                 Ok(callback) => Some(CoreResourceMsg::FetchRedirect(builder, answer, callback)),
                 Err(error) => unwatched(
@@ -1944,6 +2011,8 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
                 callback.clone(),
                 answers,
                 record.live_request(builder.id, builder.keep_alive),
+                builder.id,
+                builder.wants_acceptance,
             ) {
                 Ok(callback) => Some(CoreResourceMsg::Fetch(
                     builder,

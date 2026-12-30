@@ -35,11 +35,12 @@
 //!   **and the sender it was for is closed**: the answers that were queued before it are written,
 //!   and then the process sees the channel close. A stream of answers has no piece missing in the
 //!   middle. A fetch is also **ended in a network error** ([`EndOfStream`]), because a content
-//!   process has one sender for all its fetches and does not see it close. A process that has not
-//!   read what waits for it cannot use up the first process's memory. **A write that fails closes
-//!   its sender too**, after the same error: on Windows a large answer that the process does not
-//!   take in time is given up (`preck_process::LARGE_SEND_LIMIT`), and nothing else of its stream
-//!   is written. Each copy of a sender that the process sends is a stream of its own.
+//!   process has one sender for all its fetches and does not see it close. A fetch whose answer is
+//!   cut in the first process is ended so too ([`crate::resource`], issue #1656). A process that
+//!   has not read what waits for it cannot use up the first process's memory. **A write that fails
+//!   closes its sender too**, after the same error: on Windows a large answer that the process does
+//!   not take in time is given up (`preck_process::LARGE_SEND_LIMIT`), and nothing else of its
+//!   stream is written. Each copy of a sender that the process sends is a stream of its own.
 //! * **What the first process holds for the process is bounded.** A sender that the process
 //!   writes costs the first process three descriptors (the sender that the process wrote, the one
 //!   that the first process's threads answer into, and the end that the process's router reads),
@@ -83,6 +84,7 @@ use std::time::Instant;
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, unbounded};
 use ipc_channel::router::RouterProxy;
+use net_traits::request::RequestId;
 use net_traits::{FetchResponseMsg, NetworkError, ResourceFetchTiming, ResourceTimingType};
 use servo_base::generic_channel::{
     AnswerJob, AnswerOutbox, AnswerPlace, AnswerScope, AnswerScopeGuard, Carried, EndOfStream,
@@ -1009,6 +1011,21 @@ impl ChannelAnswers {
 /// Why a sender that is read after the process is gone is turned away.
 pub(crate) const PROCESS_HAS_ENDED: &str = "the process has ended";
 
+/// The response and the end that end the fetch `id` in a network error, for one whose answer
+/// was cut.
+pub(crate) fn broken_off(id: RequestId) -> (FetchResponseMsg, FetchResponseMsg) {
+    (
+        FetchResponseMsg::ProcessResponse(id, Err(NetworkError::ConnectionFailure)),
+        FetchResponseMsg::ProcessResponseEOF(
+            id,
+            // With this error a `fetch` whose response the page has does not take what arrived
+            // for the whole body.
+            Err(NetworkError::BrokenOff),
+            ResourceFetchTiming::new(ResourceTimingType::Error),
+        ),
+    )
+}
+
 impl AnswerScope for ChannelScope {
     fn admit(&self) -> Result<AnswerPlace, String> {
         let answers = &self.answers;
@@ -1069,20 +1086,10 @@ impl AnswerScope for ChannelScope {
             return None;
         }
         Some(Box::new(EndOfStream::<FetchResponseMsg> {
-            messages: |lost| {
-                let id = lost.request_id();
-                (
-                    FetchResponseMsg::ProcessResponse(id, Err(NetworkError::ConnectionFailure)),
-                    FetchResponseMsg::ProcessResponseEOF(
-                        id,
-                        // With this error a `fetch` whose response the page has does not take
-                        // what arrived for the whole body.
-                        Err(NetworkError::BrokenOff),
-                        ResourceFetchTiming::new(ResourceTimingType::Error),
-                    ),
-                )
-            },
+            messages: |lost| broken_off(lost.request_id()),
             is_response: |message| matches!(message, FetchResponseMsg::ProcessResponse(..)),
+            is_end: |message| matches!(message, FetchResponseMsg::ProcessResponseEOF(..)),
+            is_acceptance: |message| matches!(message, FetchResponseMsg::Accepted(..)),
         }))
     }
 
