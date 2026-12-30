@@ -96,8 +96,9 @@ onstorage = (event) => say(`embedded-storage-${event.key}`);
   const full = await name(() => sessionStorage.setItem('big', 'x'.repeat(6 * 1024 * 1024)));
   say(`full-${full}`);
   // A frame that this process makes itself, without asking the first one.
+  localStorage.setItem('for-blank', '1');
   const blank = document.body.appendChild(document.createElement('iframe'));
-  say(`blank-${blank.contentWindow.localStorage.getItem('own')}`);
+  say(`blank-${blank.contentWindow.localStorage.getItem('for-blank')}`);
   say(`idb-${await name(() => indexedDB.open('own'))}`);
   say(`databases-${await name(() => indexedDB.databases())}`);
   say(`delete-${await name(() => indexedDB.deleteDatabase('own'))}`);
