@@ -49,7 +49,8 @@ pub struct VectorImage {
     pub load_time: Option<CrossProcessInstant>,
     /// For a part of an inline SVG: what has something in it. Such a picture is rasterized for an
     /// inline SVG only there, see [`content_region`].
-    pub content: Option<VectorImageContent>,
+    /// Boxed because it is rarely there, and layout keeps a `VectorImage` inline in its boxes.
+    pub content: Option<Box<VectorImageContent>>,
 }
 
 /// An SVG with this attribute on its root is a part of the picture of an inline SVG.

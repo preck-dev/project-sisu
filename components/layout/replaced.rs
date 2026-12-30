@@ -753,7 +753,7 @@ impl ReplacedContents {
                             rect.height().scale_by(scale.0).to_px(),
                         );
                         // A part only covers what has something in it.
-                        if let Some(content) = image.content {
+                        if let Some(content) = image.content.as_deref().copied() {
                             let (full, region) = content_region(content, raster_size);
                             if region.is_empty() {
                                 return None;
