@@ -1,0 +1,55 @@
+   1.63 s  running: the loop itself
+   1.20 s  running: the other opcodes
+   0.92 s  running: calls and returns
+   0.51 s  running: the other built-ins themselves
+   0.29 s  running: a read by name that no cache answers
+   0.17 s  running: a property is added
+   0.11 s  running: instanceof
+   0.07 s  running: a read or write by key, the long way
+   0.01 s  running: a write by name, the rest
+
+the loop and the plain opcodes: 2.83 s of 7.96
+opcode                         in the loop  in calls of it      %
+GetName                               0.36            0.00   12.7
+the next opcode                       0.32            0.00   11.2
+GetPropertyByValue                    0.08            0.18    9.1
+GetPropertyByName                     0.23            0.02    8.8
+to a handler                          0.21            0.02    8.4
+IteratorNext                          0.00            0.14    4.8
+SetPropertyByName                     0.00            0.08    2.7
+GetNameGlobal                         0.00            0.07    2.6
+Add                                   0.01            0.06    2.3
+PushFromRegister                      0.06            0.00    2.2
+SetPropertyByValue                    0.01            0.05    2.1
+GetFunction                           0.00            0.06    2.1
+Move                                  0.06            0.00    2.1
+GetArgument                           0.05            0.00    1.9
+LogicalAnd                            0.05            0.00    1.8
+StrictEq                              0.01            0.04    1.7
+Eq                                    0.00            0.04    1.5
+GetLengthProperty                     0.01            0.03    1.3
+StoreLiteral                          0.00            0.04    1.3
+StoreObjectWithKeys                   0.00            0.03    1.0
+PushTemporary                         0.03            0.00    1.0
+StoreSmallArray                       0.00            0.03    0.9
+GetPropertyByValuePush                0.00            0.03    0.9
+SetNameByLocator                      0.00            0.02    0.8
+In                                    0.00            0.02    0.7
+This                                  0.01            0.01    0.7
+StrictNotEq                           0.00            0.02    0.7
+StoreNewArray                         0.00            0.02    0.6
+CreateUnmappedArgumentsObject         0.00            0.02    0.6
+NotEq                                 0.00            0.01    0.6
+LogicalOr                             0.02            0.00    0.6
+GetLocator                            0.00            0.01    0.5
+CopyDataProperties                    0.00            0.01    0.5
+TypeOf                                0.00            0.01    0.4
+
+by kind of opcode
+properties and elements              0.75   26.4 %
+from one opcode to the next          0.56   19.6 %
+numbers, tests, jumps, moves         0.51   18.1 %
+variables of outer functions         0.49   17.4 %
+calls and returns                    0.33   11.8 %
+arrays, objects, functions made      0.18    6.4 %
+texts                                0.01    0.3 %

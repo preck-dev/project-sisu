@@ -1,0 +1,22 @@
+share of samples, %                     14      14      14      57      57      57      89      89      89
+seconds                               18.5    18.4    18.9    13.6    14.1    14.2    22.8    22.4    23.0
+1 loop                                30.1    30.9    30.4    44.1    42.7    42.9    51.3    51.5    53.4
+2 handlers                             8.8     9.1     8.7     6.0     5.9     5.8     7.4     6.8     6.5
+3 calls and frames                    13.4    12.1    12.8    12.0    12.7    12.5     3.0     2.4     2.5
+4 caches, keys, values                 3.8     3.9     4.4     7.0     6.4     6.8    10.9    11.9    11.2
+5 properties in tables                11.3    11.3    11.2     9.2     9.5     8.1     6.4     6.4     6.3
+6 environments                         1.4     0.8     1.1     0.9     0.6     0.9     0.3     0.3     0.3
+built-ins                              2.0     1.7     2.0     4.5     4.8     5.3     3.3     3.4     3.4
+collector                              7.2     9.0     7.6     3.5     4.3     4.6     1.6     1.6     1.3
+memory                                 2.0     2.4     2.6     2.8     3.4     2.8     2.6     2.6     2.1
+not in the loop                        2.8     2.4     2.5     0.5     0.4     0.5     1.5     1.7     1.8
+parse, scopes, compile                 7.2     7.4     7.7     2.2     1.9     2.2     5.0     4.7     4.2
+strings                                3.9     3.1     3.4     2.7     2.6     3.1     3.8     3.7     3.9
+the browser, called by scripts         4.2     3.9     3.9     1.4     1.4     1.3     1.5     1.7     1.8
+the rest of Boa                        1.9     1.9     1.6     3.3     3.4     3.4     1.4     1.1     1.3
+loop, handlers, calls, at the speed of the experiment            1.62   1.61   1.61   1.83   1.81   1.80   1.82   1.80   1.84
+loop, handlers, calls, free                                      2.09   2.09   2.08   2.64   2.58   2.57   2.61   2.55   2.66
+and caches, keys, values, at the speed of the experiment         1.69   1.69   1.70   2.02   1.97   1.98   2.13   2.13   2.16
+and caches, keys, values, free                                   2.28   2.27   2.29   3.24   3.09   3.12   3.65   3.66   3.79
+and properties, environments, at the speed of the experiment     2.01   1.99   2.00   2.37   2.31   2.28   2.37   2.37   2.41
+and properties, environments, free                               3.21   3.14   3.19   4.82   4.49   4.33   4.84   4.84   5.06

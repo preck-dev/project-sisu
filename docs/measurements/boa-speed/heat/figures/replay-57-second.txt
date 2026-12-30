@@ -1,0 +1,94 @@
+   6.02 s  running: the loop itself
+   2.86 s  running: calls and returns
+   2.29 s  running: the other opcodes
+   0.82 s  running: a read or write by key, the long way
+   0.58 s  running: the other built-ins themselves
+   0.17 s  running: a property is added
+   0.00 s  running: a read by name that no cache answers
+
+the loop and the plain opcodes: 8.31 s of 13.93
+opcode                         in the loop  in calls of it      %
+GetName                               1.31            0.00   15.8
+the next opcode                       1.17            0.00   14.1
+GetPropertyByValue                    0.46            0.50   11.5
+to a handler                          0.57            0.07    7.7
+Move                                  0.32            0.00    3.8
+PushFromRegister                      0.25            0.00    3.0
+Add                                   0.11            0.13    2.8
+StoreInt16                            0.22            0.00    2.6
+GetArgument                           0.21            0.00    2.5
+StrictEq                              0.05            0.15    2.4
+SetPropertyByValue                    0.12            0.08    2.4
+GetFunction                           0.00            0.20    2.4
+StoreInt8                             0.16            0.00    2.0
+PushValueToArray                      0.00            0.15    1.9
+StrictNotEq                           0.03            0.13    1.9
+LogicalAnd                            0.14            0.00    1.6
+GetPropertyByName                     0.13            0.00    1.5
+Case                                  0.11            0.01    1.4
+BitXor                                0.09            0.03    1.3
+PushTemporary                         0.09            0.00    1.1
+GetNameGlobal                         0.00            0.09    1.1
+BitOr                                 0.04            0.03    0.9
+SetFunctionName                       0.00            0.06    0.7
+UnsignedShiftRight                    0.04            0.02    0.7
+ShiftLeft                             0.04            0.02    0.7
+SetNameByLocator                      0.00            0.05    0.6
+StoreLiteral                          0.00            0.05    0.6
+Neg                                   0.00            0.05    0.6
+StoreInt32                            0.05            0.00    0.5
+TypeOf                                0.00            0.05    0.5
+SetPropertyByName                     0.00            0.04    0.5
+GetLocator                            0.00            0.04    0.5
+LogicalOr                             0.04            0.00    0.5
+Inc                                   0.03            0.00    0.4
+
+984 M opcodes, 11.8% of them to a handler; 1399 functions ran; 0.07 s have no opcode
+opcode                          M times  % steps  % to handler       s  ns each
+GetName                            71.4      7.3           0.0    1.44     20.2
+GetPropertyByValue                 78.8      8.0          16.7    1.10     13.9
+Move                               75.7      7.7           0.0    0.45      6.0
+PushFromRegister                   80.1      8.1           0.0    0.39      4.9
+StoreInt8                          79.7      8.1           0.0    0.30      3.8
+GetArgument                        52.2      5.3           0.0    0.30      5.8
+Add                                21.7      2.2           1.4    0.27     12.6
+StoreInt16                         21.1      2.1           0.0    0.25     12.0
+PushTemporary                      83.5      8.5           0.0    0.24      2.9
+SetPropertyByValue                 19.3      2.0           2.6    0.23     12.1
+StrictEq                            9.3      0.9           0.0    0.22     23.5
+GetFunction                         1.9      0.2         100.0    0.20    107.0
+Case                               37.3      3.8           0.0    0.18      4.9
+StrictNotEq                         5.6      0.6           0.0    0.16     29.2
+PushValueToArray                    4.8      0.5         100.0    0.16     33.6
+BitXor                             28.8      2.9           0.0    0.16      5.6
+LogicalAnd                          6.9      0.7           0.0    0.15     21.4
+GetPropertyByName                   7.0      0.7           0.3    0.14     20.0
+BitOr                              20.5      2.1           0.0    0.11      5.4
+GetNameGlobal                       2.0      0.2         100.0    0.10     48.9
+StoreInt32                         26.5      2.7           0.0    0.09      3.5
+UnsignedShiftRight                 10.3      1.0           0.1    0.08      7.6
+ShiftLeft                          10.1      1.0           2.0    0.08      7.6
+Call                               39.1      4.0         100.0    0.07      1.8
+PopIntoRegister                    17.5      1.8           0.0    0.06      3.5
+LogicalOr                          11.8      1.2           0.0    0.06      5.2
+SetFunctionName                     0.3      0.0         100.0    0.06    183.1
+StoreLiteral                        3.3      0.3         100.0    0.06     17.4
+
+functions by their calls in the whole visit: share of the functions, of the opcodes, of the time
+called more than      1 times:   1037  74.1 % 100.0 % 100.0 %
+called more than     10 times:    772  55.2 %  86.9 %  87.0 %
+called more than    100 times:    627  44.8 %  86.3 %  86.0 %
+called more than   1000 times:    461  33.0 %  84.9 %  84.7 %
+called more than  10000 times:    153  10.9 %  74.2 %  72.0 %
+
+opcodes by the calls and rounds that the function had behind it when they ran: opcodes, time
+       up to 100:   0.2 %   0.3 %
+    101 to 1,000:   1.5 %   1.8 %
+ 1,001 to 10,000:   8.2 %   9.9 %
+     over 10,000:  90.1 %  88.0 %
+
+the functions with the most time: share of the time, of the bytecode, median calls
+  0.1% (1):  16.7 %   0.9 % (10 kB) 32604
+  1.0% (14):  65.2 %   5.5 % (64 kB) 258452
+  5.0% (70):  88.3 %  15.2 % (177 kB) 39739
+ 10.0% (140):  95.1 %  23.5 % (273 kB) 21469

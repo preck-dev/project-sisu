@@ -1,0 +1,117 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
+# The loop and the plain opcodes: how far an interpreter goes, and what a small compiler brings
+
+- **Status:** measured; a recommendation. Nothing in the browser changes.
+- **Date:** 30 December 2026
+- **Issue:** [#561](https://github.com/preck-dev/project-sisu/issues/561). It takes up the largest cause without a step in [late-sites-again.md](../boa-swap/late-sites-again.md), and checks the decision of [after-switch.md](after-switch.md).
+- **Tools and every figure:** [`heat/`](../../measurements/boa-speed/heat/README.md)
+
+**In short.**
+
+- **Recommendation: still no compiler. The interpreter first, and there the reads and writes of properties and of outer variables.** They are 14.9 of the 34.0 s; going from one opcode to the next, which only a compiler takes away, is 6.7 s.
+- **Boa runs scripts as fast as SpiderMonkey without its compilers:** @@boa@@ against @@nojit@@ s at the 12 sites. With them SpiderMonkey needs @@sm@@ s.
+- **@@The steps between the two@@**
+- **Nearly all of the time is in very little code.** The hottest 1 % of the functions have 92 % of this time at position 14, 65 % at 57, 98 % at 89 and 96 % at 95. So a compiler would have little to compile. That is not what speaks against it.
+- **What speaks against it is the price:** the ban on new machine code in page processes would rest on one more process of ours, and a wrong check in the compiled code is a fault of memory safety that a page can reach. For that it would bring at most 24.5 of the 148.2 s, and nothing to anybody before the lockdown is on in the download.
+
+## 1. SpiderMonkey without its compilers at the same 12 sites
+
+@@table: Boa, nojit, blinterp, baseline, sm: usable, running, reading, built-ins, collections, waiting; with errors@@
+
+## 2. Which opcodes, and how hot
+
+"The loop and the plain opcodes" is what is left of running scripts without calls, added properties, long ways and built-ins: 34.0 of the 51.9 s.
+
+### By kind of opcode
+
+Seconds of the page's thread. "12 sites" is the sum of the quiet visits of 30 December until the page can be used, and so is 95; 14, 57 and 89 are whole replays, because the human checks at 57 and 89 run on after the page counts as usable.
+
+| | 12 sites | 14 | 57 | 89 | 95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Properties and elements | 9.0 | 3.8 | 1.4 | 2.1 | 0.5 |
+| **From one opcode to the next** | **6.7** | **1.8** | **1.8** | **5.2** | **0.5** |
+| Numbers, tests, jumps, moves | 6.2 | 1.2 | 2.4 | 6.7 | 0.5 |
+| Variables of outer functions | 5.9 | 1.7 | 1.6 | 1.1 | 0.6 |
+| Arguments, returns and the like | 4.0 | 0.7 | 0.6 | 0.5 | 0.1 |
+| Arrays, objects, functions made | 2.2 | 0.6 | 0.5 | 0.2 | 0.1 |
+| **All** | **34.0** | **9.7** | **8.3** | **15.7** | **2.3** |
+
+### The largest opcodes
+
+Seconds at the 12 sites, and what one run of the opcode costs in nanoseconds, with an equal share of the way to the next opcode. "-": not among the 28 opcodes with the most time there.
+
+| Opcode | 12 sites, s | Share of the 34.0 s | ns at 14 | 57 | 89 | 95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `GetName` (a variable of an outer function) | 4.3 | 12.7 % | 9.7 | 20.2 | 15.5 | 10.8 |
+| `GetPropertyByValue` (`a[i]`) | 3.1 | 9.1 % | 11.2 | 13.9 | 7.6 | 12.4 |
+| `GetPropertyByName` (`a.b`) | 3.0 | 8.8 % | 11.2 | 20.0 | 7.0 | 15.1 |
+| `IteratorNext` | 1.6 | 4.8 % | 571 | - | 747 | 641 |
+| `SetPropertyByName` | 0.9 | 2.7 % | 13.9 | - | 14.5 | 61.0 |
+| `GetNameGlobal` | 0.9 | 2.6 % | - | 48.9 | - | 24.6 |
+| `Add` | 0.8 | 2.3 % | 57.8 | 12.6 | 5.7 | 13.0 |
+| `Move`, for comparison: it only copies a register | 0.7 | 2.1 % | 3.0 | 6.0 | 3.4 | 4.3 |
+
+- **Three opcodes that read are 10.4 of the 34.0 s.** One of them costs two to five times a `Move`.
+- **After them it is flat:** no other opcode has 5 %.
+- **At 89, a human check, it is numbers instead:** `^`, `|`, `<<` and moves cost about 3 ns each, and 1.4 ns of that is the way to the next opcode. That way is what an interpreter cannot take away.
+
+### How hot the functions are
+
+Share of the time of the loop and the plain opcodes, and in brackets the share of the functions that ran:
+
+| | 14 | 57 | 89 | 95 |
+| --- | ---: | ---: | ---: | ---: |
+| In functions called more than 100 times | 98 % (9 %) | 86 % (45 %) | 99 % (7 %) | 76 % (7 %) |
+| Called more than 1,000 times | 95 % (3 %) | 85 % (33 %) | 73 % (2 %) | 66 % (2 %) |
+| **In the hottest 1 % of the functions** | **92 %** | **65 %** | **98 %** | **96 %** |
+| These are, functions | 226 | 14 | 164 | 83 |
+| Their bytecode | 456 kB | 64 kB | 1,014 kB | 462 kB |
+| Spent after the function had 100 calls and rounds of loops behind it | 98 % | 99.7 % | 99 % | 98 % |
+
+- **Calls alone do not find the hot code at 89 and 95.** A quarter to a third of the time is in functions called 1,000 times or less that loop for long. Whoever builds a compiler one day has to count the rounds of loops too, and to enter compiled code in the middle of a loop.
+- **A second count of each site gives the same shares** to within 2 points.
+
+- **The time of one function is an estimate:** each opcode has one price for the whole visit, its time by its count.
+- 95 never comes to rest in a replay, so its counts are those of the first 20 s of a replay, and its times those of the visits.
+
+## 3. What a small compiler would bring, and what it costs
+
+**By our own profile: at most 24.5 of the 148.2 s at the 12 sites,** 7.7 of them at 14. With inline caches in the machine code it is 27.1 s. This is calculated, and kindly: the loop, the handlers and the calls (33.6 s of the samples) at 1 / 3.7 of their time, the speed of the note's experiment. That experiment had simple loops and no real calls. The time that compiling takes is not taken off.
+
+**Over whole replays** the page's thread would be 1.6 times faster at 14 and 1.8 times at 57 and 89, calculated in the same way.
+
+@@SpiderMonkey's step from blinterp to baseline, steps.tar@@
+
+**What it costs,** as [weighed-again.md, section 4](weighed-again.md#4-what-each-means-for-the-ban-on-new-machine-code) and [after-switch.md, section 4](after-switch.md#4-the-two-ways-and-the-ban-on-new-machine-code) name it:
+
+- **The ban itself stays on in the page's process.** It gets one piece of memory mapped to read and execute before its lockdown, and never a way to write to it.
+- **But the ban then rests on the compiler too,** a process of its own for each page process. Whoever takes it over by the opcodes that he sends has any machine code in that one page process, which is just what the ban refuses.
+- **A wrong check in a piece of compiled code needs no takeover:** it is a fault of memory safety that a plain page can reach. The design calls this the largest new risk of the whole way.
+- **The work:** 6,000 to 10,000 lines for x86-64, 1,000 to 1,500 in the lockdown, a third more for aarch64, and an audit of its own before any code goes into the arena.
+- **Nobody would gain yet.** Page processes and their lockdown are off in the download, and with one process the compiler has to stay off.
+
+## 4. Recommendation
+
+**The decision of [after-switch.md](after-switch.md) stays: no compiler now, the interpreter first.** It names three conditions that must all hold before a compiler is decided again. Two do not:
+
+| Condition | Now |
+| --- | --- |
+| 1. Content processes with their lockdown, audited, are the default in the download | **No.** They are off |
+| 2. Boa is within 1.5 times of V8 without compilers at 14, 26 and 57, or two topics in a row brought less than 3 % at each of 14, 26, 57 and 89 | **No.** 2.6 times at 14 (18.6 against 7.1 s) and 1.6 at 57 (13.9 against 8.5); 26 was not replayed again. The last pins still brought more: 13.1 % of the instructions at 14 and 10.9 % at 89 with `52c01cd1`, 3.7 % at 89 with `7d0bee8d` |
+| 3. A site is over 3 s behind SpiderMonkey, more than half of it because of the compilers | **Yes, at the human checks:** 11.9 s behind at 57 and 19.7 at 89, of which the compilers are 75 and 86 %. At 14 they are 26 % of 14.9 s |
+
+Boa's times are replays of 30 December with `52c01cd1`. Those of V8 and SpiderMonkey are of 27 and 28 December ([after-switch.md](after-switch.md)), on the same recordings and the same machine.
+
+@@What the quiet visits say about it: one paragraph@@
+
+**What to do in the interpreter, in this order:**
+
+1. **Reads that the cache answers, and variables of outer functions:** `GetName`, `GetPropertyByName`, `GetPropertyByValue`, 10.4 s. This is topic 3 of after-switch.md, with its rules for the collector.
+2. **`IteratorNext`,** 1.6 s, at 570 to 750 ns each. Why it is so dear has not been looked at.
+
+If the three reads cost half, that is about 5 of the 148.2 s. That is a goal and no forecast.
