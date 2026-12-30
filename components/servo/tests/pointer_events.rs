@@ -12,8 +12,8 @@
 use std::rc::Rc;
 
 use servo::{
-    InputEvent, JSValue, MouseButton, TouchEvent, TouchEventType, TouchId, TouchPointerType,
-    WebViewBuilder, WebViewPoint,
+    InputEvent, JSValue, MouseButton, MouseMoveEvent, TouchEvent, TouchEventType, TouchId,
+    TouchPointerType, WebViewBuilder, WebViewPoint,
 };
 use url::Url;
 use webrender_api::units::DevicePoint;
@@ -107,8 +107,9 @@ fn test_click_of_the_mouse_is_a_pointer_event() {
     let delegate = Rc::new(WebViewDelegateImpl::default());
     let page = "data:text/html,<!DOCTYPE html><style>\
                 body { margin: 0 } button { display: block; width: 200px; height: 100px }\
-                </style><button>Menu</button><script>\
+                </style><button>Menu</button><p style='margin:0;height:100px'>Outside</p><script>\
                 const button = document.querySelector('button'); \
+                document.querySelector('p').onmousemove = () => { document.title = 'outside' }; \
                 let open = false; const seen = []; \
                 button.onpointerenter = () => { open = true }; \
                 for (const type of ['click', 'auxclick', 'dblclick']) button.addEventListener(type, e => { \
@@ -121,6 +122,14 @@ fn test_click_of_the_mouse_is_a_pointer_event() {
         .url(Url::parse(page).unwrap())
         .build();
     show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+
+    // The pointer comes from elsewhere on the page: the very first move onto a page has no
+    // `pointerenter`.
+    webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
+        DevicePoint::new(100., 150.).into(),
+    )));
+    servo_test.spin(|| webview.page_title().as_deref() != Some("outside"));
 
     let point = DevicePoint::new(100., 50.);
     click_at_point(&webview, point, MouseButton::Primary);
