@@ -2166,4 +2166,6 @@ Round 2 of position 14 is left out: the run of the build before took another cou
 - Alone, it has more mispredicted indirect branches (57: 12 to 17%, 14: 9%, 89: 8 to 11%). The three topics hold the same code and have none of that, so it looks like where the compiler puts the code; this is not shown. The time of 57 alone is within the spread of the rounds.
 - At 14 and 57 the change alone brings no gain that can be told.
 - Position 95 is not among the replays for instructions: its page never comes to rest.
-- Adds and setters stay in the handler: an add can give prototypes new shapes, which the loop must not do.
+- An add that a cache entry knows is answered within the loop too, so that a refused one is not asked twice. Setters, and adds for which the chain of prototypes has to be looked at again, stay in the handler: looking at it can give prototypes new shapes, which the loop must not do. The replays above are of the state before this, with every add in the handler.
+
+**Position 28 by replay**, three rounds, the same three programs. The change alone takes 0.4, 0.3 and 0.3% fewer instructions, the three topics 2.4, 2.3 and 2.4%. The times of these rounds say nothing: the machine was busy (load 7 to 19).
