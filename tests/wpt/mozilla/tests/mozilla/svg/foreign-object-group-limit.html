@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html>
+<meta charset="utf-8">
+<link rel="match" href="foreign-object-group-limit-ref.html">
+<meta name="fuzzy" content="maxDifference=0-2; totalPixels=0-500">
+<title>Groups with opacity count against the number of parts of one SVG</title>
+<style>
+body { margin: 0 }
+svg { display: block }
+</style>
+<svg width="200" height="20">
+  <g opacity="0.5"><foreignObject x="0" y="0" width="10" height="10"><div style="height: 10px; background: green"></div><div></div></foreignObject></g>
+  <g opacity="0.5"><foreignObject x="20" y="0" width="10" height="10"><div style="height: 10px; background: green"></div><div></div></foreignObject></g>
+  <g opacity="0.5"><foreignObject x="40" y="0" width="10" height="10"><div style="height: 10px; background: green"></div><div></div></foreignObject></g>
+  <g opacity="0.5"><foreignObject x="60" y="0" width="10" height="10"><div style="height: 10px; background: green"></div><div></div></foreignObject></g>
+  <g opacity="0.5"><foreignObject x="80" y="0" width="10" height="10"><div style="height: 10px; background: green"></div><div></div></foreignObject></g>
+  <g opacity="0.5"><foreignObject x="100" y="0" width="10" height="10"><div style="height: 10px; background: green"></div><div></div></foreignObject></g>
+  <rect x="0" y="10" width="10" height="10" fill="blue"/>
+</svg>
+</html>
