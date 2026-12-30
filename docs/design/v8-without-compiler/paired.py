@@ -8,9 +8,9 @@
 
 """Compares settings with a base round by round, since the load of a shared machine moves whole rounds.
 
-Usage: paired.py TIMES.tsv[.gz] BASE
+Usage: paired.py TIMES.tsv[.gz] BASE [--steps WHICH]
 
-A step counts if it ended `ok` with every setting in every round. For each setting: the ratio of its sum over the sites
+A step counts if it ended `ok` with every setting in every round, or as --steps says (which.py). For each setting: the ratio of its sum over the sites
 to that of the base in the same round (all of them, and their median), and the median over the sites of the ratio of the
 site's fastest round, which a loaded moment does not touch.
 """
@@ -21,6 +21,8 @@ import gzip
 import statistics
 import sys
 
+import which
+
 
 def main() -> None:
     path, base = sys.argv[1:3]
@@ -29,8 +31,7 @@ def main() -> None:
         rows = [row for row in csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE) if row["step"] != "after"]
     configs = list(dict.fromkeys(row["config"] for row in rows))
     rounds = sorted({row["round"] for row in rows}, key=int)
-    ended = collections.Counter((row["position"], row["step"]) for row in rows if row["outcome"] == "ok")
-    good = {key for key, count in ended.items() if count == len(configs) * len(rounds)}
+    good = which.steps(rows)
     sums: dict[tuple[str, str, str], float] = collections.defaultdict(float)
     for row in rows:
         if (row["position"], row["step"]) in good:

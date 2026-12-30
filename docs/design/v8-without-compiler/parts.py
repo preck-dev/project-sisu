@@ -8,11 +8,11 @@
 
 """Divides the samples of gather.py by the kind of work, for V8 and for Boa in the same words.
 
-Usage: parts.py STACKS.json[.gz] TIMES.tsv[.gz] CONFIG [--rest N] [--part NAME N]
+Usage: parts.py STACKS.json[.gz] TIMES.tsv[.gz] CONFIG [--steps WHICH] [--rest N] [--part NAME N]
 
 A sample goes to the innermost function that says whose work it is; the allocator, copies of memory and the like go to
 the one that called them. The shares of a site are put on its measured time (`thread_us` of TIMES.tsv, the same runs).
---rest lists what no rule names, --part the functions of one part by their own time.
+--steps is explained in which.py. --rest lists what no rule names, --part the functions of one part by their own time.
 """
 
 import collections
@@ -22,6 +22,8 @@ import json
 import re
 import statistics
 import sys
+
+import which
 
 SHOWN = ["014", "022", "036", "078", "095", "100"]
 
@@ -140,9 +142,7 @@ def main() -> None:
 
     with opened(sys.argv[2]) as handle:
         every = [r for r in csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE) if r["step"] != "after"]
-    ended = {(r["position"], r["step"], r["config"], r["round"]) for r in every if r["outcome"] == "ok"}
-    runs = {(r["config"], r["round"]) for r in every}
-    good = {(p, s) for p, s, *_ in ended if all((p, s, *run) in ended for run in runs)}
+    good = which.steps(every)
     times = [r for r in every if r["config"] == config]
     rounds = {r["round"] for r in times}
     total: dict[tuple[str, str], float] = collections.defaultdict(float)
@@ -150,6 +150,7 @@ def main() -> None:
         if (r["position"], r["step"]) in good:
             total[r["position"], r["round"]] += float(r["thread_us"]) / 1000
     positions = sorted({p for p, _ in good})
+    shown = [p for p in SHOWN if p in positions] or positions
     middle = {p: statistics.median(total[p, n] for n in rounds) for p in positions}
     counts: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
     scans: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
@@ -171,16 +172,16 @@ def main() -> None:
 
     def row(name: str, counter: collections.Counter[str]) -> None:
         each = {p: counter[p] / of_site[p] * middle[p] if of_site[p] else 0.0 for p in positions}
-        print(f"| {name} | {sum(each.values()):.0f} | " + " | ".join(f"{each.get(p, 0):.0f}" for p in SHOWN) + " |")
+        print(f"| {name} | {sum(each.values()):.0f} | " + " | ".join(f"{each.get(p, 0):.0f}" for p in shown) + " |")
 
-    print(f"| {config}, ms | {len(positions)} sites | " + " | ".join(SHOWN) + " |")
+    print(f"| {config}, ms | {len(positions)} sites | " + " | ".join(shown) + " |")
     for part in sorted(counts, key=lambda p: (p.split(":")[0] not in ("whole script", "first call"), p)):
         row(part, counts[part])
         if part in scans:
             row("- of it scanning", scans[part])
         if part in blocks:
             row("- of it blocks of memory", blocks[part])
-    print(f"| all | {sum(middle.values()):.0f} | " + " | ".join(f"{middle.get(p, 0):.0f}" for p in SHOWN) + " |")
+    print(f"| all | {sum(middle.values()):.0f} | " + " | ".join(f"{middle.get(p, 0):.0f}" for p in shown) + " |")
     print("samples:", sum(of_site.values()))
     if "--rest" in sys.argv:
         for text, weight in rest.most_common(int(sys.argv[sys.argv.index("--rest") + 1])):

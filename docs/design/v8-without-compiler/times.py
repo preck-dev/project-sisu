@@ -8,9 +8,9 @@
 
 """The time of each setting over the sites, from the rows of gather.py.
 
-Usage: times.py TIMES.tsv [SUMS.tsv]
+Usage: times.py TIMES.tsv [SUMS.tsv] [--steps WHICH]
 
-A step counts if it ended `ok` with every setting in every round. A site's figure is the sum of its steps, the median
+A step counts if it ended `ok` with every setting in every round, or as --steps says (which.py). A site's figure is the sum of its steps, the median
 over the rounds. `thread` is the processor time of the script's own thread, `process` that of all threads.
 """
 
@@ -19,6 +19,8 @@ import csv
 import gzip
 import statistics
 import sys
+
+import which
 
 SHOWN = ["014", "022", "036", "078", "095", "100"]
 KINDS = {"clock_us": "clock", "thread_us": "thread", "process_us": "process", "system_us": "system", "faults": "faults"}
@@ -30,11 +32,7 @@ def main() -> None:
         rows = [row for row in csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE) if row["step"] != "after"]
     configs = list(dict.fromkeys(row["config"] for row in rows))
     rounds = sorted({row["round"] for row in rows})
-    ended = collections.defaultdict(set)
-    for row in rows:
-        if row["outcome"] == "ok":
-            ended[row["position"], row["step"]].add((row["config"], row["round"]))
-    good = {key for key, seen in ended.items() if len(seen) == len(configs) * len(rounds)}
+    good = which.steps(rows)
     print(f"{len(good)} of {len({(r['position'], r['step']) for r in rows})} steps count, {len(rounds)} rounds")
     sums: dict[tuple[str, str, str, str], float] = collections.defaultdict(float)
     for row in rows:
@@ -42,6 +40,7 @@ def main() -> None:
             for kind in KINDS:
                 sums[row["config"], row["position"], kind, row["round"]] += float(row[kind])
     positions = sorted({position for position, _ in good})
+    shown = [p for p in SHOWN if p in positions] or positions
     middle = {
         (c, p, k): statistics.median(sums[c, p, k, r] for r in rounds)
         for c in configs
@@ -49,7 +48,7 @@ def main() -> None:
         for k in KINDS
     }
     print(
-        "| ms of the script's thread | sum | process | clock | system | faults | " + " | ".join(SHOWN) + " | rounds |"
+        "| ms of the script's thread | sum | process | clock | system | faults | " + " | ".join(shown) + " | rounds |"
     )
     for config in configs:
         total = {kind: sum(middle[config, p, kind] for p in positions) for kind in KINDS}
@@ -57,7 +56,7 @@ def main() -> None:
         print(
             f"| {config} | {total['thread_us'] / 1000:.0f} | {total['process_us'] / 1000:.0f} | "
             f"{total['clock_us'] / 1000:.0f} | {total['system_us'] / 1000:.0f} | {total['faults']:.0f} | "
-            + " | ".join(f"{middle[config, p, 'thread_us'] / 1000:.0f}" for p in SHOWN if p in positions)
+            + " | ".join(f"{middle[config, p, 'thread_us'] / 1000:.0f}" for p in shown)
             + f" | {min(each):.0f} to {max(each):.0f} |"
         )
     if len(sys.argv) > 2:

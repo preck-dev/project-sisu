@@ -8,7 +8,7 @@
 
 """What Boa's three largest parts consist of, and the share of single functions with all that they call.
 
-Usage: inside.py STACKS.json[.gz] TIMES.tsv[.gz]
+Usage: inside.py STACKS.json[.gz] TIMES.tsv[.gz] [--steps WHICH]     (see which.py)
 
 In the first tables a sample goes to the innermost function that a rule names. The last table counts a sample for every
 rule that names any of its functions, so its rows overlap.
@@ -22,6 +22,7 @@ import sys
 
 import boa_rules
 import parts
+import which
 
 SCANNING = [
     ("interner: hash, look up, compare", r"boa_interner"),
@@ -66,9 +67,7 @@ def main() -> None:
         data = json.load(handle)[config]
     with parts.opened(sys.argv[2]) as handle:
         every = [r for r in csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE) if r["step"] != "after"]
-    ended = {(r["position"], r["step"], r["config"], r["round"]) for r in every if r["outcome"] == "ok"}
-    runs = {(r["config"], r["round"]) for r in every}
-    good = {(p, s) for p, s, *_ in ended if all((p, s, *run) in ended for run in runs)}
+    good = which.steps(every)
     rows = [(weight, stack) for position, _, step, weight, stack in data["rows"] if (position, step) in good]
     names = data["names"]
     rules = [(part, re.compile(rule)) for part, rule in boa_rules.RULES]

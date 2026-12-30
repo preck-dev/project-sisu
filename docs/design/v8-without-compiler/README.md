@@ -18,11 +18,15 @@ They belong to [v8-without-compiler.md](../v8-without-compiler.md) (issue #561).
 | `parts.py`, `boa_rules.py` | Divide the samples by the kind of work |
 | `inside.py` | What Boa's largest parts consist of |
 | `amount.py` | How much text each engine reads in full |
+| `which.py` | The option `--steps` of the tables: the counted steps, the others, all, or single ones |
+| `one_script.py` | The script that nine sites share, with the stand-in's `atob` and with a real one |
 
 | Result | From |
 | --- | --- |
 | `results/times.txt`, `times.tsv` | Boa, the build for the samples and V8, five rounds |
 | `results/parts.txt`, `inside.txt` | The samples, four rounds, one for each millisecond |
+| `results/all-steps.txt` | The same rows and samples, with the 767 steps that throw as well |
+| `results/one-script.txt` | The same for the one script alone, and `one_script.py` on another machine (AMD Ryzen 7 5800X, shared), with `bin/pjm-pgo` of the table below |
 | `results/switches.txt`, `switches.tsv` | V8 with single features off, three rounds |
 | `results/trials.txt`, `trials.tsv` | The four trials in the fork, six rounds, built without a profile |
 | `results/amount.txt` | `amount.py`. Boa's counts come from a build with counters that is not kept here |
@@ -58,4 +62,10 @@ python3 gather.py samples samples.tsv samples.json
 python3 parts.py samples.json samples.tsv v8
 python3 parts.py samples.json samples.tsv boa-samples
 python3 inside.py samples.json samples.tsv
+```
+
+With `--steps all` at the end, `times.py`, `paired.py`, `parts.py` and `inside.py` make `all-steps.txt`. With `--steps 047/030.js,125/040.js,143/041.js,171/045.js,173/004.js,174/113.js,182/048.js,184/050.js,187/054.js` they make `one-script.txt`, and its end is from:
+
+```sh
+python3 one_script.py bin/pjm-pgo docs/measurements/boa-vs-spidermonkey/shim.js rec/scripts/047/030.js
 ```
