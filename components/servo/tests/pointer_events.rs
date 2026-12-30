@@ -125,7 +125,7 @@ fn test_click_of_the_mouse_is_a_pointer_event() {
     let point = DevicePoint::new(100., 50.);
     click_at_point(&webview, point, MouseButton::Primary);
     click_at_point(&webview, point, MouseButton::Primary);
-    click_at_point(&webview, point, MouseButton::Middle);
+    click_at_point(&webview, point, MouseButton::Auxiliary);
     servo_test.spin(|| webview.page_title().as_deref() != Some("4"));
 
     assert_eq!(
