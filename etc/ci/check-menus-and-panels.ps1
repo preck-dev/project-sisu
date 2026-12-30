@@ -58,7 +58,7 @@ $cases = @(
             Click '^Button Site information$'
             Look-At (Get-Box '^Window Site information$') 'panel' 'left', 'top' (Get-Box '^Text localhost') } }
     # The page takes a picture from another site (127.0.0.1 beside localhost), so the panel says
-    # that its cookies were refused (issue #2390).
+    # that its cookies and data were refused (issue #2390).
     @{ Name = 'site-panel-embedded'; Covers = 'Surface Panel'; Address = "${page}embedded"; Open = {
             Click '^Button Site information$'
             Look-At (Get-Box '^Window Site information$') 'panel' 'left', 'top' (Get-Box '^Button Allow on this site') } }

@@ -147,7 +147,7 @@ function settings() {
   s.text(cx, y, "What this mode sets", { size: 14, bold: true });
   const setsTop = y;
   y += 32;
-  s.text(cx + 12, y, "Cookies and data of a site shown inside another site", { size: 14 });
+  s.text(cx + 12, y, "Cookies of a site shown inside another site", { size: 14 });
   choice(s, right, y - 19, "Not stored and not sent");
   y = s.lines(
     cx + 28,

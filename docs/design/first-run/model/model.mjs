@@ -63,7 +63,7 @@ export const STRINGS = {
   no_choice: "Choose User-friendly or Privacy first to continue.",
   cmp_heading: "What each mode sets",
   cmp_col_what: "Setting",
-  cmp_embedded: "Cookies and data of a site shown inside another site",
+  cmp_embedded: "Cookies of a site shown inside another site",
   cmp_embedded_uf: "Kept apart for each site it is shown in",
   cmp_embedded_pf: "Not stored and not sent",
   cmp_close: "Cookies and site data when you close the browser",

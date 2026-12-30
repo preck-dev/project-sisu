@@ -511,7 +511,7 @@ The sentences are proposals in plain words. The tone of voice is the owner's; a 
 
 | Setting | User-friendly | Privacy first |
 | --- | --- | --- |
-| Cookies and data of a site shown inside another site | Kept apart for each site it is shown in | Not stored and not sent |
+| Cookies of a site shown inside another site | Kept apart for each site it is shown in | Not stored and not sent |
 | Cookies and site data when you close the browser | Kept | Deleted, except for sites you choose to keep |
 | Pages without encryption | Opened, marked "Not secure" | Tried with encryption first; opened without it only after you agree |
 | Blocking ads and trackers | On | On |
@@ -649,7 +649,7 @@ The switch itself deletes nothing, but it sets a deletion going that the person 
      Some sites will not work properly, and some logins will not ...
 
  The four settings of this mode
-   Cookies and data of a site shown inside another site       Not stored and not sent
+   Cookies of a site shown inside another site       Not stored and not sent
    Cookies and site data when you close the browser  Kept
                                          Changed by you   [ Put back ]
    Pages without encryption                           Tried with encryption ...
@@ -884,7 +884,7 @@ The table of every string, printed by the model from the list it uses for the dr
 | `no_choice` | Choose User-friendly or Privacy first to continue. | Step 2, shown and said when "Start browsing" is pressed with nothing chosen |
 | `cmp_heading` | What each mode sets | The comparison, heading |
 | `cmp_col_what` | Setting | The comparison, first column; the other two columns are headed by the names of the modes |
-| `cmp_embedded` | Cookies and data of a site shown inside another site | The comparison, row 1 |
+| `cmp_embedded` | Cookies of a site shown inside another site | The comparison, row 1 |
 | `cmp_embedded_uf` | Kept apart for each site it is shown in | The comparison, row 1 |
 | `cmp_embedded_pf` | Not stored and not sent | The comparison, row 1 |
 | `cmp_close` | Cookies and site data when you close the browser | The comparison, row 2 |

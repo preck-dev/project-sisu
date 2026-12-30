@@ -106,7 +106,7 @@
 == Section 6.4: the comparison ==
 | Setting | User-friendly | Privacy first |
 | --- | --- | --- |
-| Cookies and data of a site shown inside another site | Kept apart for each site it is shown in | Not stored and not sent |
+| Cookies of a site shown inside another site | Kept apart for each site it is shown in | Not stored and not sent |
 | Cookies and site data when you close the browser | Kept | Deleted, except for sites you choose to keep |
 | Pages without encryption | Opened, marked "Not secure" | Tried with encryption first; opened without it only after you agree |
 | Blocking ads and trackers | On | On |
@@ -268,7 +268,7 @@
 | `no_choice` | Choose User-friendly or Privacy first to continue. | Step 2, shown and said when "Start browsing" is pressed with nothing chosen |
 | `cmp_heading` | What each mode sets | The comparison, heading |
 | `cmp_col_what` | Setting | The comparison, first column; the other two columns are headed by the names of the modes |
-| `cmp_embedded` | Cookies and data of a site shown inside another site | The comparison, row 1 |
+| `cmp_embedded` | Cookies of a site shown inside another site | The comparison, row 1 |
 | `cmp_embedded_uf` | Kept apart for each site it is shown in | The comparison, row 1 |
 | `cmp_embedded_pf` | Not stored and not sent | The comparison, row 1 |
 | `cmp_close` | Cookies and site data when you close the browser | The comparison, row 2 |
