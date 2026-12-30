@@ -31,4 +31,8 @@ Iced asks for the new surface with the old one still there, so it is configured 
 
 `src/window/compositor.rs`, `without_waiting`: with `Fifo` and one picture in flight, showing a picture waited two to three pictures of the screen. The program that asks for it gets `Mailbox` where the surface has it, and says by the function that it hands in whether a picture may be shown now, since nothing else holds it back then; one that may not is left out, and the program has the window draw again. `ICED_PRESENT_MODE` still says the mode.
 
+## Merged layers keep their area (issue #2348)
+
+`src/layer.rs`, `Layer::merge`: an empty layer that others are moved into takes their area. Before the renderer draws, `iced_graphics` 0.14.0 merges layers (`layer::Stack::merge`), and where it has passed empty layers on the way, it moves the content into one of those and not into the layer that it compared with. Our empty places over the page have no area (`preck/shell/src/app/places.rs`), so the menu, the list under the address field and the other things that hang there were not drawn. `preck/shell/tests/merged_layers.rs` shows it, without a graphics device.
+
 The commit that added the folder holds the crate unchanged; compare with it.

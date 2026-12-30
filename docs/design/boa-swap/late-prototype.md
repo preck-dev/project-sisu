@@ -7,7 +7,7 @@
 # Boa: a function's prototype object is made when it is first asked for
 
 - **Issue:** [#2284](https://github.com/preck-dev/project-sisu/issues/2284).
-- **State, 29 December 2026:** built and measured in our fork ([pull request 205](https://github.com/Preckster/boa/pull/205)), not in the browser yet.
+- **State, 29 December 2026:** built and measured in our fork ([pull request 205](https://github.com/Preckster/boa/pull/205)), in the browser since the pin to `52c01cd1` (29 December).
 
 **In short.**
 
