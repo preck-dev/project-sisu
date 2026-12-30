@@ -1060,6 +1060,12 @@ impl From<SelectElementOption> for SelectElementOptionOrOptgroup {
     }
 }
 
+/// The reason of the crash report for a private web view that was not opened, because no private
+/// session could be made. It comes without a backtrace, and an embedder can tell it by that.
+pub const NO_PRIVATE_SESSION: &str = "The private window could not be opened: the system has no \
+                                      file left to open. Close other programs or windows and try \
+                                      again.";
+
 /// The address of a node. Layout sends these back. They must be validated via
 /// `from_untrusted_node_address` before they can be used, because we do not trust layout.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

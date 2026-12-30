@@ -523,8 +523,29 @@ impl<'a, 'tree, Handler: PaintTraversalHandler> PaintTraversal<'a, 'tree, Handle
         state: &TraversalState,
         box_fragment: &Arc<BoxFragment>,
     ) {
-        for child in &box_fragment.children {
+        self.traverse_replaced_children(state, box_fragment, &box_fragment.children);
+    }
+
+    /// `children` are those of `box_fragment`, or of a group among these.
+    fn traverse_replaced_children(
+        &mut self,
+        state: &TraversalState,
+        box_fragment: &Arc<BoxFragment>,
+        children: &[Fragment],
+    ) {
+        for child in children {
             match child {
+                // What an inline SVG paints as one group.
+                Fragment::Positioning(group) => {
+                    let opacity = group.style.borrow().slow_clone_opacity();
+                    let pushed = self.handler.enter_opacity_group(state, opacity);
+                    self.traverse_replaced_children(
+                        &state.push_positioning_fragment(group),
+                        box_fragment,
+                        &group.children,
+                    );
+                    self.handler.leave_opacity_group(pushed);
+                },
                 Fragment::LayoutRoot(layout_root_fragment) => {
                     self.traverse_stacking_container(
                         &state.without_text_decorations(),
@@ -589,6 +610,12 @@ pub(crate) trait PaintTraversalHandler {
         state: &TraversalState,
         stacking_context_state: Self::StackingContextState,
     );
+
+    /// What is visited until [`Self::leave_opacity_group`] is painted as one, with `opacity`.
+    fn enter_opacity_group(&mut self, _state: &TraversalState, _opacity: f32) -> usize {
+        0
+    }
+    fn leave_opacity_group(&mut self, _pushed: usize) {}
 
     fn visit_box(&mut self, state: &TraversalState, fragment: &BoxFragmentWithStyle<'_>);
     fn visit_iframe(&mut self, _state: &TraversalState, _fragment: &Arc<IFrameFragment>) {}

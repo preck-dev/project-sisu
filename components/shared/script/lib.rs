@@ -31,6 +31,7 @@ use malloc_size_of_derive::MallocSizeOf;
 use media::WindowGLContext;
 use net_traits::ResourceThreads;
 use net_traits::response::PendingRedirect;
+use net_traits::third_party::Above;
 use paint_api::{CrossProcessPaintApi, PinchZoomInfos};
 use pixels::PixelFormat;
 use profile_traits::mem;
@@ -112,6 +113,8 @@ pub struct NewPipelineInfo {
     /// `load_data.url`: the network answered the navigation of another process with it (issue
     /// #941).
     pub redirect: Option<Box<PendingRedirect>>,
+    /// What the pages above this one are (`net_traits::third_party`).
+    pub above: Box<Above>,
 }
 
 /// The history state of the entry that a document is shown for, sent to a document that may

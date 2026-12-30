@@ -131,7 +131,7 @@ impl<T: Serialize + for<'de> Deserialize<'de>> GenericReceiverSet<T> {
     ///
     ///  let (_, receiver_one) = generic_channel::channel::<()>().unwrap();
     ///  let (_, receiver_two) = generic_channel::channel::<()>().unwrap();
-    ///  let mut rx_set = GenericReceiverSet::<()>::new();
+    ///  let mut rx_set = GenericReceiverSet::<()>::new().expect("a receiver set");
     ///  let _select_idx_1 = rx_set.add(receiver_one);
     ///  let _select_idx_2 = rx_set.add(receiver_two);
     ///  // Build the Selector once, before the loop if all receivers are known in advance.

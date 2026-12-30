@@ -247,6 +247,35 @@ impl ElementStyle {
     }
 }
 
+/// Take the opacity off an element of a picture, after its styles have been written into it.
+pub(crate) fn make_opaque(cx: &mut JSContext, element: &Element) {
+    element.set_attribute(
+        cx,
+        &local_name!("opacity"),
+        AttrValue::String("1".to_owned()),
+    );
+    let Some(style) = element.get_attribute_string_value(&local_name!("style")) else {
+        return;
+    };
+    let (other_declarations, inline_properties) = split_inline_style(&style);
+    if inline_properties.contains(&"opacity") {
+        // The declarations that `ElementStyle::apply` wrote come first.
+        let written = style
+            .strip_suffix(other_declarations.as_str())
+            .unwrap_or_default();
+        let kept: String = written
+            .split_inclusive(';')
+            .filter(|declaration| !declaration.starts_with("opacity:"))
+            .collect();
+        set_style_attribute(
+            cx,
+            element,
+            kept + &other_declarations,
+            PropertyDeclarationBlock::new(),
+        );
+    }
+}
+
 /// Set the `style` attribute of an element that is made for a picture. Because the parsed block is
 /// there too, the engine does not take this for a new `style` attribute that the Content Security
 /// Policy has to allow and, if it does not, to report.

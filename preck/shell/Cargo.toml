@@ -6,7 +6,7 @@
 
 [package]
 name = "preck-shell"
-version = "0.8.1"
+version = "0.8.2"
 authors = ["Preck.Dev"]
 repository = "https://github.com/preck-dev/project-sisu"
 description = "A minimal browser window: the engine in an Iced window, with an address bar, back, forward and reload."
@@ -238,6 +238,9 @@ tiny-skia = { version = "0.11", default-features = false, features = ["std", "si
 gleam = { workspace = true }
 # Reads the marks of a private copy (`src/app/private_tests.rs`). `arboard` already holds it.
 clipboard-win = "5.5"
+# A real window for the test of the pointer's place (`tests/pointer_place.rs`, issue #2398). Iced
+# already holds the package, so the lock file gains none.
+winit = { workspace = true }
 
 # The page test of a system that cannot lock a content process down (`tests/no_lockdown_page.rs`)
 # takes the two kernel rules away from itself with a system call filter, with `libc` from above.
@@ -429,6 +432,11 @@ required-features = ["window"]
 # (issue #2348). The layers are recorded without a graphics device.
 [[test]]
 name = "merged_layers"
+required-features = ["window"]
+
+# The test of the pointer's place after it left the window (issue #2398, Windows).
+[[test]]
+name = "pointer_place"
 required-features = ["window"]
 
 # The test of the picture handed to the window as a shared texture (issue #1225, Windows).

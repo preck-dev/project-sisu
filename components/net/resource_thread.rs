@@ -70,7 +70,7 @@ use crate::fetch::methods::{
 use crate::filemanager_thread::FileManager;
 use crate::hsts::{self, HstsList};
 use crate::http_cache::{HttpCache, HttpCacheAssignment};
-use crate::http_loader::{HttpState, change_proxy, http_redirect_fetch};
+use crate::http_loader::{HttpState, change_proxy, http_redirect_fetch, wait_for_the_note};
 use crate::protocols::ProtocolRegistry;
 use crate::request_interceptor::RequestInterceptor;
 use crate::websocket_loader::create_handshake_request;
@@ -1446,6 +1446,7 @@ impl CoreResourceManager {
                 .set_scheme(scheme)
                 .unwrap_or_else(|_| panic!("Can't set scheme to {scheme}"));
 
+            wait_for_the_note(request.pipeline_id).await;
             match create_handshake_request(request, http_state.clone()) {
                 Ok(request) => {
                     let context = FetchContext {

@@ -4,9 +4,9 @@
 
 use app_units::Au;
 use atomic_refcell::AtomicRefCell;
-use layout_api::LayoutNode;
+use layout_api::{LayoutNode, SVGHtmlStep};
 use malloc_size_of_derive::MallocSizeOf;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use script::layout_dom::{ServoDangerousStyleElement, ServoLayoutNode};
 use servo_arc::Arc;
 use style::context::SharedStyleContext;
@@ -298,9 +298,21 @@ impl IndependentFormattingContext {
             return;
         };
 
+        let groups: FxHashSet<_> = content
+            .html
+            .cuts
+            .iter()
+            .filter(|cut| matches!(cut.step, SVGHtmlStep::GroupStart(_)))
+            .map(|cut| cut.node)
+            .collect();
         let mut found = FxHashMap::default();
         let mut nodes: Vec<_> = svg.flat_tree_children().collect();
         while let Some(node) = nodes.pop() {
+            if groups.contains(&node.opaque()) {
+                content
+                    .group_styles
+                    .insert(node.opaque(), node.style(&context.style_context));
+            }
             if content
                 .html
                 .boxes

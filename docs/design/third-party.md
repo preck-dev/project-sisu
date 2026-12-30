@@ -1,0 +1,48 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
+# Sites embedded in other sites (#2390)
+
+A site that is embedded in others could follow a person from one to the next with the same cookies everywhere. The first step is to refuse: **on by default**, until keeping apart is built (`cookies.third_party` in [the first-run screen](first-run.md)). Cookies and storage are refused now. A setting in the window is not built yet.
+
+## The rule
+
+A site is a scheme and a registered domain. Each page has what is **above** it: nothing (the page of a tab), one site, or several (`net_traits::third_party::Above`). The first process writes it, from its own tree, before it sends the page to its process, and it does not change: a page keeps its answer after the tab has moved on. An `about:` page counts by the origin it was given, and a page that is sandboxed without `allow-same-origin` counts as no site (a `sandbox` in a `Content-Security-Policy` header is not counted for the pages below it). A window that a page opens is the page of a tab. A shared worker asks in the name of the page that started it, so what is above a page that connected to one is kept until the worker's manager ends.
+
+Cookies go with a request, and are taken from its answer, if what is above the page, together with the origin that asks, is one site and that of the address. A navigation is judged by what is above the page it loads. Each address of a redirect is asked for itself. So a frame of another site gets none, nor does anything below it, also a frame of the top site again; nor does a picture or a `fetch` that a page takes from another site. A page of an opaque origin (`data:`, a sandboxed one) is no site.
+
+Such a request carries no HTTP authentication either: none from the address or the cache of passwords, and a `401` to it is not answered.
+
+`document.cookie` of such a document is empty and keeps nothing. Its `cookieStore` is empty, resolves a write without keeping it and sends no changes.
+
+## Storage and channels
+
+A document or worker that is embedded by the same rule does not reach what its site has as a site of its own. What it may use instead ends with the page. A tab's own page is never embedded, also with an opaque origin: a page at a `data:` address starts workers as before. In a private window the rule holds for storage and channels whatever the two settings below say.
+
+| | In an embedded document | Why |
+| --- | --- | --- |
+| `localStorage`, `sessionStorage` | In memory, its own alone, 5 MiB, gone with the document. A reload, a navigation or a second frame of the site begins empty, and no `storage` event is sent or heard | Pages use both without asking first, and many stop with an error where they throw |
+| BroadcastChannel | Heard by the embedded documents (and their workers) of the same origin in the same page, and by no others | It holds nothing, so there is nothing to refuse |
+| IndexedDB | `SecurityError` | The standard's way to say that there is no storage key; a database in memory is not built |
+| Cache API | Every method rejects with `SecurityError` | The same |
+| `navigator.storage` | Rejects with `TypeError` | The standard's answer where there is no storage shelf; an estimate would tell how much the site keeps |
+| Shared workers | The constructor throws `SecurityError` | A worker is shared by all of a site's pages; one for each embedding page is not built |
+| Service workers | `register` and `getRegistration` reject with `SecurityError` | An embedded document does not reach the worker that its site registered, nor registers one |
+
+An HSTS header is not taken from an answer to a request that carries no cookies by the rule, as the list of those hosts would name the person too.
+
+## With content processes
+
+The network is in the first process and reads what that process wrote. A content process is held to it too ([its check](process-broker/2390-embedded-cookies.md)): the first process refuses it the storage of a site that it shows only embedded, keeps the channels of embedded documents apart and connects none of them to a worker.
+
+## Exceptions
+
+- `network_cookies_third_party_blocked` (on): off, and nothing is refused.
+- `network_cookies_third_party_allowed_sites`: host names, separated by commas, each the registered domain of a site in the address field. In its pages embedded sites have their cookies and storage. The window has no control for it yet.
+
+## Not kept apart
+
+The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections.

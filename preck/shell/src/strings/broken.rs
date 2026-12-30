@@ -94,12 +94,25 @@ pub const NO_LOCKDOWN_B: &str = "This browser was started with --sandbox, and th
 /// What to do.
 pub const NO_LOCKDOWN_T: &str = "Turn on Landlock (Linux 5.13 or newer) or allow user namespaces, then start the browser again. You can also start it without --sandbox; pages then run with no lockdown.";
 
-/// The strings of the page for a system that cannot lock a content process down, which section
-/// 14 does not have.
-pub const OWN: [(&str, &str, Kind); 3] = [
+/// Heading of the page for a private window that could not be opened.
+pub const NO_PRIVATE_H: &str = "The private window could not be opened";
+
+/// What happened.
+pub const NO_PRIVATE_B: &str = "The system has no file left to open, so nothing was loaded.";
+
+/// What to do.
+pub const NO_PRIVATE_T: &str =
+    "Close other programs or windows, close this private window, then open a new one.";
+
+/// The strings of the pages for a system that cannot lock a content process down and for a
+/// private window that could not be opened, which section 14 does not have.
+pub const OWN: [(&str, &str, Kind); 6] = [
     ("no_lockdown_h", NO_LOCKDOWN_H, Kind::Heading),
     ("no_lockdown_b", NO_LOCKDOWN_B, Kind::Text),
     ("no_lockdown_t", NO_LOCKDOWN_T, Kind::Text),
+    ("no_private_h", NO_PRIVATE_H, Kind::Heading),
+    ("no_private_b", NO_PRIVATE_B, Kind::Text),
+    ("no_private_t", NO_PRIVATE_T, Kind::Text),
 ];
 
 /// Heading.

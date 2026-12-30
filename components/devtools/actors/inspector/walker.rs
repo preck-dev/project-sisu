@@ -511,7 +511,7 @@ pub fn find_child(
             tx,
         ))
         .unwrap();
-    let children = rx.recv().unwrap().ok_or(vec![])?;
+    let children = rx.recv().ok().flatten().ok_or(vec![])?;
 
     for child in children {
         let node_actor = NodeActor::register_or_update(

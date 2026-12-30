@@ -78,7 +78,7 @@ use net_traits::request::{InsecureRequestsPolicy, RequestId, UpgradeInsecureNavi
 use net_traits::response::ResponseInit;
 use net_traits::{
     FetchMetadata, FetchResponseMsg, Metadata, NetworkError, ResourceFetchTiming, ResourceThreads,
-    ResourceTimingType,
+    ResourceTimingType, third_party,
 };
 use paint_api::{CrossProcessPaintApi, PinchZoomInfos, PipelineExitSource};
 use percent_encoding::percent_decode;
@@ -3456,6 +3456,14 @@ impl ScriptThread {
     }
 
     pub(crate) fn spawn_pipeline(&self, cx: &mut JSContext, new_pipeline_info: NewPipelineInfo) {
+        third_party::note_page(
+            new_pipeline_info.new_pipeline_id,
+            (*new_pipeline_info.above).clone(),
+        );
+        // For the workers of the page, whose threads do not know their session.
+        if self.is_private {
+            third_party::note_private_page(new_pipeline_info.new_pipeline_id);
+        }
         self.profile_event(
             ScriptThreadEventCategory::SpawnPipeline,
             Some(new_pipeline_info.new_pipeline_id),
@@ -4100,6 +4108,7 @@ impl ScriptThread {
             .borrow_mut()
             .retain(|load| load.pipeline_id != pipeline_id);
 
+        third_party::page_is_gone(pipeline_id);
         debug!("{pipeline_id}: Sending PipelineExited message to constellation");
         self.senders
             .pipeline_to_constellation_sender

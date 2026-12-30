@@ -45,7 +45,7 @@ GENERICS = r"(?:::\s*<(?:[^<>;{}]|<(?:[^<>;{}]|<[^<>;{}]*>)*>)*>\s*)?"
 CALLS = re.compile(
     r"(?<!fn )(?:\b(?:channel|oneshot|webgl_channel|bytes_channel|new_blocking|new_in_group"
     r"|new_read_on_thread\w*|admit_paint_relay)\b"
-    r"|\b(?:GenericCallback|IpcOneShotServer|IpcReceiverSet)\s*" + GENERICS + r"::\s*new\b)"
+    r"|\b(?:GenericCallback|IpcOneShotServer|IpcReceiverSet|GenericReceiverSet)\s*" + GENERICS + r"::\s*new\b)"
     r"\s*" + GENERICS + r"\("
 )
 METHOD = re.compile(r"\s*(?:\?\s*)*\.\s*(\w+)\s*" + GENERICS)
@@ -182,9 +182,10 @@ def self_test() -> None:
     #[test]
     fn o() -> [u8; 2] { channel().unwrap(); }
     let p = channel().unwrap();
+    let q = GenericReceiverSet::<u32>::new().unwrap();
     """
     found = uses_in(planted)
-    assert found == [4, 5, 8, 9, 10, 11, 12, 13, 25], found
+    assert found == [4, 5, 8, 9, 10, 11, 12, 13, 25, 26], found
     assert problems_of({"a.rs": [4]}, {}), "a place that no line covers is reported"
     assert problems_of({"a.rs": [4, 9]}, {"a.rs": 1}), "one more than the line says is reported"
     assert problems_of({}, {"a.rs": 1}), "a line that covers nothing is reported"

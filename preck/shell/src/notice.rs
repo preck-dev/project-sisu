@@ -105,6 +105,8 @@ pub enum Which {
     Ask,
     /// The page for a system that cannot lock a content process down (`--sandbox`).
     NoLockdown,
+    /// The page for a private window that could not be opened.
+    NoPrivateSession,
     /// A load that the proxy made fail (`docs/design/proxy.md`, section 6).
     Proxy,
 }
@@ -293,6 +295,22 @@ fn no_lockdown_screen() -> Screen {
         sentences: vec![
             words::NO_LOCKDOWN_B.to_owned(),
             words::NO_LOCKDOWN_T.to_owned(),
+        ],
+        buttons: Vec::new(),
+        under: Vec::new(),
+        open: false,
+    }
+}
+
+/// The page of ours for a private window that the engine refused to open. It has no button: the
+/// engine has no view here that could be loaded again.
+fn no_private_session_screen() -> Screen {
+    Screen {
+        which: Which::NoPrivateSession,
+        heading: words::NO_PRIVATE_H.to_owned(),
+        sentences: vec![
+            words::NO_PRIVATE_B.to_owned(),
+            words::NO_PRIVATE_T.to_owned(),
         ],
         buttons: Vec::new(),
         under: Vec::new(),
@@ -617,6 +635,9 @@ impl State {
         // The engine's reason is what the crash left behind, which is for no page (NR12).
         if page.no_lockdown {
             return Some(no_lockdown_screen());
+        }
+        if page.no_private_session {
+            return Some(no_private_session_screen());
         }
         if page.crashed.is_some() {
             return Some(crash_screen(page.url.as_deref().unwrap_or_default()));

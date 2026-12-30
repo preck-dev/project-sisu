@@ -50,6 +50,7 @@ use net_traits::request::{
 };
 use net_traits::{
     CoreResourceMsg, CoreResourceThread, ReferrerPolicy, ResourceThreads, keep_alive_bytes_of_page,
+    third_party,
 };
 use profile_traits::{
     generic_callback as profile_generic_callback, generic_channel as profile_generic_channel,
@@ -430,6 +431,13 @@ impl GlobalScope {
         self.origin().immutable().clone()
     }
 
+    /// Whether this is a document, or a worker of one, that is embedded in another site
+    /// (`net_traits::third_party`). It has no storage and no channel that it shares with its own
+    /// site (`docs/design/third-party.md`). The first process checks it too.
+    pub(crate) fn is_embedded(&self) -> bool {
+        third_party::is_embedded(self.pipeline_id(), self.origin().immutable())
+    }
+
     /// <https://storage.spec.whatwg.org/#obtain-a-storage-key>
     pub(crate) fn obtain_storage_key(&self) -> Option<ImmutableOrigin> {
         // Step 1: Let key be the result of running obtain a storage key for non-storage purposes
@@ -442,7 +450,8 @@ impl GlobalScope {
         }
 
         // Step 3: If the user has disabled storage, then return failure.
-        if !pref!(dom_indexeddb_enabled) {
+        // Storage is off for a document that is embedded in another site.
+        if !pref!(dom_indexeddb_enabled) || self.is_embedded() {
             return None;
         }
 

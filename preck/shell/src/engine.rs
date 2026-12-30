@@ -36,12 +36,12 @@ use servo::{
     DeviceIntRect, DeviceIntSize, DevicePoint, DeviceVector2D, Download, DownloadEvent,
     DownloadFetch, EmbedderControl, EmbedderControlId, EventLoopWaker, Image, ImeEvent, InputEvent,
     InputEventId, InputEventResult, InputMethodType, JSValue, KeyboardEvent, LinkLoad, LoadStatus,
-    Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NavigationRequest,
-    Notification, Opts, PermissionFeature, PermissionRequest, PermissionSource, PipelineId,
-    PixelFormat, PrefValue, Preferences, RefreshDriver, RenderingContext, Servo, ServoBuilder,
-    ServoDelegate, ServoError, SoftwareRenderingContext, StringRequest, TraversalId,
-    WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate, WebViewId, WheelDelta, WheelEvent,
-    WheelMode,
+    Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
+    NO_PRIVATE_SESSION, NavigationRequest, Notification, Opts, PermissionFeature,
+    PermissionRequest, PermissionSource, PipelineId, PixelFormat, PrefValue, Preferences,
+    RefreshDriver, RenderingContext, Servo, ServoBuilder, ServoDelegate, ServoError,
+    SoftwareRenderingContext, StringRequest, TraversalId, WebResourceLoad, WebView, WebViewBuilder,
+    WebViewDelegate, WebViewId, WheelDelta, WheelEvent, WheelMode,
 };
 use url::Url;
 
@@ -911,6 +911,8 @@ struct Crash {
     reason: String,
     /// [`PageState::no_lockdown`].
     no_lockdown: bool,
+    /// [`PageState::no_private_session`].
+    no_private_session: bool,
 }
 
 impl Crash {
@@ -918,12 +920,14 @@ impl Crash {
     /// starting without `--sandbox`, so a content process must not be able to call it up. It
     /// writes the reason of its own panic itself, and such a report always comes with a
     /// backtrace; a process that could not be started is reported by the first process, without
-    /// one.
+    /// one. So is a private view that was refused.
     fn new(reason: String, backtrace: Option<&str>) -> Self {
         let no_lockdown = backtrace.is_none() && reason.contains(preck_process::NO_PATH_RULE);
+        let no_private_session = backtrace.is_none() && reason == NO_PRIVATE_SESSION;
         Self {
             reason,
             no_lockdown,
+            no_private_session,
         }
     }
 }
@@ -1186,6 +1190,12 @@ impl View {
                 .borrow()
                 .as_ref()
                 .is_some_and(|crash| crash.no_lockdown),
+            no_private_session: self
+                .shared
+                .crashed
+                .borrow()
+                .as_ref()
+                .is_some_and(|crash| crash.no_private_session),
             failure: self.shared.failure.borrow().clone(),
             reading_failure: self.reading_failure(),
             failure_read: self.shared.failure_read.get(),
@@ -2981,10 +2991,34 @@ mod crash_tests {
         let page = PageState {
             crashed: Some(crash.reason),
             no_lockdown: crash.no_lockdown,
+            no_private_session: crash.no_private_session,
             ..PageState::default()
         };
         let screen = notice::State::default().screen(&page);
         screen.expect("a page of ours").which
+    }
+
+    #[test]
+    fn a_refused_private_view_has_a_page_that_says_so_and_no_button() {
+        let reason = servo::NO_PRIVATE_SESSION;
+        assert_eq!(shown(reason, None), Which::NoPrivateSession);
+        // A content process's own panic with these words has the ordinary crash page.
+        for backtrace in ["", "at a frame"] {
+            assert_eq!(shown(reason, Some(backtrace)), Which::Failure(Kind::Crash));
+        }
+        let page = PageState {
+            crashed: Some(reason.to_owned()),
+            no_private_session: true,
+            ..PageState::default()
+        };
+        let screen = notice::State::default()
+            .screen(&page)
+            .expect("a page of ours");
+        assert_eq!(
+            screen.title(),
+            Some("The private window could not be opened")
+        );
+        assert!(screen.buttons.is_empty());
     }
 
     #[test]

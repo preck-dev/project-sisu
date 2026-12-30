@@ -1,0 +1,25 @@
+program	case	exit	seconds	output
+./d8-blood	a small script	0	0.00	2
+./d8-blood	a small script, --jitless	0	0.00	2
+./d8-blood	no new machine code	-11	0.00	blood crash: SIGSEGV (signal 11) addr=0x7f87cf52b040 / backtrace: /   #0 0x7f87cf52b040
+./d8-blood	no new machine code, --jitless	-11	0.01	blood crash: SIGSEGV (signal 11) addr=0x7faed174f040 / backtrace: /   #0 0x7faed174f040
+./d8-blood	no new machine code, --jitless, with a collection	-11	0.01	blood crash: SIGSEGV (signal 11) addr=0x7fb3e07ad040 / backtrace: /   #0 0x7fb3e07ad040
+./d8-blood	a worker in an endless loop is ended	0	0.31	ended
+./d8-blood	a heap over its limit of 64 MB	101	0.10	FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory / blood trap: assertion_failed in v8:v8.fatal#345433721565c138680bf76b49e21b527e9e28136c452e2b89b02ac6ac957c99 (expr 16) / backtrace:
+./d8-blood	array buffers without end	0	0.06	made 4000
+./d8-blood	a text of 2^30	0	0.01	caught RangeError: Invalid string length
+./d8-blood	endless recursion	0	0.01	caught RangeError: Maximum call stack size exceeded
+./d8-blood	Intl	0	0.00	undefined 1,234.5
+./d8-blood	WebAssembly	0	0.00	undefined
+d8/d8	a small script	0	0.01	2
+d8/d8	a small script, --jitless	0	0.01	2
+d8/d8	no new machine code	-5	0.03	# / # Fatal error / # Check failed: 12 == (*__errno_location ()).
+d8/d8	no new machine code, --jitless	0	0.01	2
+d8/d8	no new machine code, --jitless, with a collection	0	0.19	1000000 true
+d8/d8	a worker in an endless loop is ended	0	0.31	ended
+d8/d8	a heap over its limit of 64 MB	-5	0.10	<--- Last few GCs ---> /  / [70:0xc0039c000]       76 ms: Mark-Compact (reduce) 56.6 (58.5) -> 56.6 (58.5) MB, pooled: 0.0 MB, 1.67 / 0.00 ms (average mu = 0.031, current mu = 0.009) last resort; GC in old space requested
+d8/d8	array buffers without end	0	0.02	caught RangeError: Array buffer allocation failed after 15
+d8/d8	a text of 2^30	0	0.01	caught RangeError: Invalid string length
+d8/d8	endless recursion	0	0.01	caught RangeError: Maximum call stack size exceeded
+d8/d8	Intl	0	0.06	object 1.234,5
+d8/d8	WebAssembly	0	0.01	object

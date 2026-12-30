@@ -237,9 +237,29 @@ fn relevant_name_to_cache_map(
     Ok(proxy_map)
 }
 
+impl CacheStorage {
+    /// The answer to every method in a document that is embedded in another site, which has no
+    /// caches.
+    fn refusal(&self, cx: &mut JSContext) -> Option<RootedPromise> {
+        let global = self.global();
+        if !global.is_embedded() {
+            return None;
+        }
+        let promise = Promise::new(cx, &global);
+        promise.reject_error(
+            cx,
+            Error::Security(Some("An embedded document has no caches".to_owned())),
+        );
+        Some(promise)
+    }
+}
+
 impl CacheStorageMethods<crate::DomTypeHolder> for CacheStorage {
     /// <https://w3c.github.io/ServiceWorker/#cache-storage-has>
     fn Has(&self, cx: &mut JSContext, cache_name: DOMString) -> RootedPromise {
+        if let Some(refused) = self.refusal(cx) {
+            return refused;
+        }
         let global = self.global();
 
         // Step 1: Let promise be a new promise.
@@ -281,6 +301,9 @@ impl CacheStorageMethods<crate::DomTypeHolder> for CacheStorage {
 
     /// <https://w3c.github.io/ServiceWorker/#dom-cachestorage-open>
     fn Open(&self, cx: &mut JSContext, cache_name: DOMString) -> RootedPromise {
+        if let Some(refused) = self.refusal(cx) {
+            return refused;
+        }
         // Step 1: Let promise be a new promise.
         let global = self.global();
         let promise = Promise::new(cx, &global);
@@ -323,6 +346,9 @@ impl CacheStorageMethods<crate::DomTypeHolder> for CacheStorage {
 
     /// <https://w3c.github.io/ServiceWorker/#dom-cachestorage-delete>
     fn Delete(&self, cx: &mut JSContext, cache_name: DOMString) -> RootedPromise {
+        if let Some(refused) = self.refusal(cx) {
+            return refused;
+        }
         // Step 1: Let promise be the result of running the algorithm specified in has(cacheName) method with cacheName.
         // Step 2: Return the result of reacting to promise with a fulfillment handler that,
         // when called with argument cacheExists, performs the following substeps:
@@ -371,6 +397,9 @@ impl CacheStorageMethods<crate::DomTypeHolder> for CacheStorage {
 
     /// <https://w3c.github.io/ServiceWorker/#cache-storage-keys>
     fn Keys(&self, cx: &mut JSContext) -> RootedPromise {
+        if let Some(refused) = self.refusal(cx) {
+            return refused;
+        }
         let global = self.global();
 
         // Step 1: Let promise be a new promise.

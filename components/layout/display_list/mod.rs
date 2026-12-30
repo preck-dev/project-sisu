@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::atomic::Ordering;
@@ -85,7 +85,7 @@ mod clip;
 mod conversions;
 mod gradient;
 mod hit_test;
-mod interest;
+pub(crate) mod interest;
 mod mask;
 pub(crate) mod moving;
 mod paint_timing_handler;
@@ -251,7 +251,7 @@ pub(crate) struct DisplayListBuilder<'a> {
     left_out: Option<interest::LeftOut<'a>>,
 }
 
-/// What is listed of the page. `None` for all of it.
+/// What is left out of a list that is cut. `None` if all of the page is listed.
 fn left_out_of_this_list<'a>(
     paint_info: &PaintDisplayListInfo,
     highlighted_dom_node: Option<OpaqueNode>,
@@ -259,28 +259,14 @@ fn left_out_of_this_list<'a>(
     moving: &'a MovingBoxes,
 ) -> Option<interest::LeftOut<'a>> {
     // The inspector's box can be anywhere, so then everything is listed.
-    if pref!(layout_display_list_interest_area) != "always" || highlighted_dom_node.is_some() {
+    if highlighted_dom_node.is_some() {
         return None;
     }
-    let root = paint_info.root_scroll_node_id;
-    let SpatialTreeNodeInfo::Scroll(ref scroll) = paint_info.scroll_tree.get_node(root).info else {
-        return None;
-    };
-    let au = |x: f32, y: f32| Point2D::new(Au::from_f32_px(x), Au::from_f32_px(y));
-    let size = paint_info.viewport_details.size;
-    let viewport = PhysicalRect::new(
-        au(scroll.offset.x, scroll.offset.y),
-        au(size.width, size.height).to_vector().to_size(),
-    );
-    let content = scroll.content_rect;
-    let content = PhysicalRect::new(
-        au(content.min.x, content.min.y),
-        au(content.width(), content.height()).to_vector().to_size(),
-    );
+    let (viewport, content) = interest::view_of_page(paint_info, paint_info.viewport_details.size)?;
     let area = interest::area_around(viewport, content)?;
     Some(interest::LeftOut::new(
         area,
-        root,
+        paint_info.root_scroll_node_id,
         image_resolver.clone(),
         moving,
     ))
@@ -342,7 +328,8 @@ impl DisplayListBuilder<'_> {
         paint_timing_handler: &mut PaintTimingHandler,
         reflow_statistics: &mut ReflowStatistics,
         frame_focused: bool,
-        left_out_count: &Cell<u32>,
+        cut: bool,
+        last_list: &interest::LastList,
     ) -> BuiltDisplayList {
         // Build the rest of the display list which inclues all of the WebRender primitives.
         let paint_info = &mut stacking_context_tree.paint_info;
@@ -372,12 +359,16 @@ impl DisplayListBuilder<'_> {
         };
 
         let _span = profile_traits::trace_span!("DisplayListBuilder::build").entered();
-        let left_out = left_out_of_this_list(
-            paint_info,
-            highlighted_dom_node,
-            &image_resolver,
-            &stacking_context_tree.moving,
-        );
+        let left_out = cut
+            .then(|| {
+                left_out_of_this_list(
+                    paint_info,
+                    highlighted_dom_node,
+                    &image_resolver,
+                    &stacking_context_tree.moving,
+                )
+            })
+            .flatten();
         let mut builder = DisplayListBuilder {
             left_out,
             fragment_tree,
@@ -431,12 +422,7 @@ impl DisplayListBuilder<'_> {
         PaintTraversal::traverse(&stacking_context_tree.root_stacking_context, &mut builder);
         builder.paint_dom_inspector_highlight();
         builder.log_what_is_left_out();
-        left_out_count.set(
-            builder
-                .left_out
-                .as_ref()
-                .map_or(0, |left_out| left_out.count()),
-        );
+        last_list.record(builder.left_out.as_ref());
         builder.paint_info.depth = DisplayListDepth {
             embedded: std::mem::take(&mut builder.embedded),
             walks: builder.scene_work.walks(),
@@ -1187,6 +1173,35 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
         self.left_out
             .as_mut()
             .is_some_and(|left_out| left_out.leaves_out_stacking_context(stacking_context))
+    }
+
+    fn enter_opacity_group(&mut self, state: &TraversalState, opacity: f32) -> usize {
+        if self.scene_work.is_full() {
+            return 0;
+        }
+        let pushed_flat_context =
+            self.push_flat_webrender_stacking_context_if_necessary(state.spatial_id);
+        let spatial_id = self.spatial_id(state.spatial_id);
+        self.scene_work.push_stacking_context(None, true);
+        self.wr().push_stacking_context(
+            spatial_id,
+            PrimitiveFlags::default(),
+            None, // clip_chain_id
+            TransformStyle::Flat,
+            MixBlendMode::Normal,
+            &[wr::FilterOp::Opacity(opacity.into(), opacity)],
+            &[], // filter_datas
+            wr::RasterSpace::Screen,
+            StackingContextFlags::empty(),
+            None, // snapshot
+        );
+        1 + usize::from(pushed_flat_context)
+    }
+
+    fn leave_opacity_group(&mut self, pushed: usize) {
+        for _ in 0..pushed {
+            self.pop_stacking_context();
+        }
     }
 
     fn visit_stacking_context(

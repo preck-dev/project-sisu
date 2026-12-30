@@ -58,6 +58,7 @@ use js::typedarray::JSObjectStorage;
 use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
 use net_traits::ReferrerPolicy;
 use net_traits::request::Referrer;
+use net_traits::third_party::{self, Above};
 use script_bindings::cell::DomRefCell;
 #[cfg(not(feature = "spidermonkey"))]
 use script_bindings::codegen::GenericBindings::DissimilarOriginWindowBinding::DissimilarOriginWindowMethods;
@@ -709,6 +710,11 @@ impl WindowProxy {
             // WebViews start focused by default for now.
             has_system_focus: Cell::new(true),
         };
+
+        third_party::note_page(response.new_pipeline_id, Above::Nothing);
+        if ScriptThread::is_private() {
+            third_party::note_private_page(response.new_pipeline_id);
+        }
 
         let details = InitialBrowsingContextDetails {
             webview_state: &webview_state,

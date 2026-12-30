@@ -110,7 +110,13 @@ impl ProfilerChan {
         // Register the memory reporter.
         match GenericCallback::new(move |message| {
             // Just injects an appropriate event into the paint thread's queue.
-            let request: ReporterRequest = message.unwrap();
+            // It carries a sender, so it cannot arrive when the descriptor table is full.
+            let request: ReporterRequest = match message {
+                Ok(request) => request,
+                Err(error) => {
+                    return warn!("A request for a memory report did not arrive: {error}");
+                },
+            };
             channel_for_reporter.send(msg(request.reports_channel));
         }) {
             Ok(callback) => self.send(ProfilerMsg::RegisterReporter(

@@ -29,7 +29,7 @@ use crate::first_run_view::{self, Press};
 use crate::paint::Paint;
 use crate::settings::tree::Mode;
 use crate::settings::window as settings_window;
-use crate::{appearance, fonts, look, one_screen, strings};
+use crate::{appearance, fonts, look, one_screen, pointer_place, strings};
 
 /// The exit code that the program ends with.
 static CODE: AtomicU8 = AtomicU8::new(0);
@@ -331,7 +331,14 @@ impl FirstRun {
             },
             Message::Opened(id) => {
                 self.window = Some(id);
-                window::run(id, move |window| bridge::install(id, window)).map(Message::Attached)
+                window::run(id, move |window| {
+                    let attached = bridge::install(id, window);
+                    if let Err(error) = pointer_place::attach(window) {
+                        eprintln!("preck-shell: the pointer's place: {error}");
+                    }
+                    attached
+                })
+                .map(Message::Attached)
             },
             Message::Attached(result) => {
                 self.attached = result.unwrap_or_else(|error| {

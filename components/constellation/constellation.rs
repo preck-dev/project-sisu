@@ -123,9 +123,10 @@ use embedder_traits::{
     FocusSequenceNumber, GenericEmbedderProxy, InputEvent, InputEventAndId, InputEventOutcome,
     JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId, KeyboardEvent, LoadStatus,
     MediaSessionActionType, MediaSessionEvent, MediaSessionPlaybackState, MouseButtonAction,
-    MouseButtonEvent, NewWebViewDetails, PaintHitTestResult, PermissionFeature, Theme,
-    ViewportDetails, WakeLockDelegate, WakeLockType, WebDriverCommandMsg, WebDriverCookieCommand,
-    WebDriverLoadStatusMessage, WebDriverScriptCommand, files_of_send_keys, route_for_processes,
+    MouseButtonEvent, NO_PRIVATE_SESSION, NewWebViewDetails, PaintHitTestResult, PermissionFeature,
+    Theme, ViewportDetails, WakeLockDelegate, WakeLockType, WebDriverCommandMsg,
+    WebDriverCookieCommand, WebDriverLoadStatusMessage, WebDriverScriptCommand, files_of_send_keys,
+    route_for_processes,
 };
 use euclid::default::Size2D as UntypedSize2D;
 use fonts::SystemFontServiceProxy;
@@ -139,6 +140,7 @@ use net_traits::blob_url_store::BlobUrlTransferGuard;
 use net_traits::pub_domains::{is_same_site, registered_domain_name};
 use net_traits::request::{Referrer, UpgradeInsecureNavigations};
 use net_traits::response::PendingRedirect;
+use net_traits::third_party::{self, Above};
 use net_traits::{
     self, AsyncRuntime, CoreResourceMsg, FetchThread, ReferrerPolicy, ResourceThreads,
 };
@@ -924,10 +926,6 @@ pub struct InitialConstellationState {
 /// The number of warnings to include in each crash report.
 const WARNINGS_BUFFER_SIZE: usize = 32;
 
-/// What the person reads in a private window that cannot be opened.
-const NO_PRIVATE_SESSION: &str = "The private window could not be opened: the system has no file \
-                                  left to open. Close other programs or windows and try again.";
-
 /// The channel on which the thread `what` says that it has left, or `None`, with a line in the log.
 fn exit_channel(what: &str) -> Option<(GenericSender<()>, GenericReceiver<()>)> {
     let channel = generic_channel::channel();
@@ -1042,6 +1040,9 @@ where
                 };
 
                 let broken_image_icon_data = resources::read_bytes(Resource::BrokenImageIcon);
+
+                // Every page is noted as it is made (`net_traits::third_party`).
+                third_party::every_page_is_noted();
 
                 let mut constellation: Constellation<STF, SWF> = Constellation {
                     event_loops: Default::default(),
@@ -1585,7 +1586,15 @@ where
             .get(&webview_id)
             .and_then(|webview| webview.user_content_manager_id);
 
+        // Before the page is sent: the network judges its requests by this.
+        let above = Box::new(self.above_a_page_in(parent));
+        third_party::note_page(new_pipeline_id, (*above).clone());
+        if is_private {
+            third_party::note_private_page(new_pipeline_id);
+        }
+
         let new_pipeline_info = NewPipelineInfo {
+            above,
             webview_state,
             parent_info: parent_pipeline_id,
             new_pipeline_id,
@@ -2629,12 +2638,14 @@ where
                 else {
                     return warn!("Attempt to add channel name from an unexpected origin.");
                 };
+                let partition = self.channel_partition(source_pipeline_id, &origin);
                 self.broadcast_channels
                     .new_broadcast_channel_name_in_router(
                         router_id,
                         channel_name,
                         origin,
                         is_private,
+                        partition,
                     );
             },
             ScriptToConstellationMessage::RemoveBroadcastChannelNameInRouter(
@@ -2676,8 +2687,9 @@ where
                         "Attempt to schedule broadcast from an origin not matching the origin of the msg."
                     );
                 };
+                let partition = self.channel_partition(source_pipeline_id, &message.origin);
                 self.broadcast_channels
-                    .schedule_broadcast(router_id, message, is_private);
+                    .schedule_broadcast(router_id, message, is_private, partition);
             },
             ScriptToConstellationMessage::PipelineExited => {
                 self.handle_pipeline_exited(source_pipeline_id, PipelineExitSource::Constellation);
@@ -3030,6 +3042,9 @@ where
                 let Some(pipeline) = self.pipelines.get(&source_pipeline_id) else {
                     return warn!("DOMMessage for a service worker from a closed pipeline.");
                 };
+                if third_party::is_embedded(source_pipeline_id, &pipeline.origin()) {
+                    return warn!("DOMMessage for a service worker from an embedded document.");
+                }
                 let key = (scope_url.origin(), pipeline.event_loop.is_private());
                 if let Some(mgr) = self.sw_managers.get(&key) {
                     let _ = mgr
@@ -3299,8 +3314,11 @@ where
         }
         let origin = request.creation.init.origin.clone();
         // The origin is the requesting process's to say; the manager's record will hold its
-        // site. A process may ask only for an origin whose site it holds itself.
-        if !pipeline.event_loop.may_start_worker_of(&origin) {
+        // site. A process may ask only for an origin whose site it holds itself. An embedded
+        // document shares no worker with its site.
+        if !pipeline.event_loop.may_start_worker_of(&origin) ||
+            third_party::is_embedded(pipeline_id, &origin)
+        {
             self.reject_shared_worker_connection(*request);
             return;
         }
@@ -3405,6 +3423,8 @@ where
             manager.compile_share.claim(claim, tab, share, holder_left);
         }
         manager.owners.insert(pipeline_id);
+        // Its worker may ask in this page's name long after the page has closed.
+        third_party::note_worker_connection(manager.id, pipeline_id);
         manager.stays |= request.creation.options.extended_lifetime;
         let manager = &manager.sender;
         // The manager's process holds the port that the page gives the worker (check 65).
@@ -4502,6 +4522,26 @@ where
             );
         };
 
+        // An embedded document has nothing to do with the workers that its site registered.
+        if third_party::is_embedded(pipeline_id, &origin) {
+            return warn!("Attempt to use service workers from an embedded document.");
+        }
+
+        // The worker's requests name the page that registers it.
+        match &algorithm {
+            ServiceWorkerAlgorithm::StartRegister(job) => third_party::note_worker_registration(
+                &origin,
+                is_private,
+                &job.scope_url,
+                &job.script_url,
+                pipeline_id,
+            ),
+            ServiceWorkerAlgorithm::Unregister(job) => {
+                third_party::note_worker_unregistration(&origin, is_private, &job.scope_url)
+            },
+            ServiceWorkerAlgorithm::MatchServiceWorkerRegistration { .. } => {},
+        }
+
         // A manager's compiles count for the tab that it is started for, until a tab of its own
         // site uses it.
         let claim = self.manager_claim_of(pipeline_id, &origin);
@@ -4702,6 +4742,14 @@ where
 
         for pipeline in interested {
             if pipeline.id == pipeline_id || pipeline.origin() != origin {
+                continue;
+            }
+
+            // An embedded document keeps a storage of its own, which nothing else writes, and
+            // hears nothing of what its site keeps.
+            if third_party::is_embedded(pipeline_id, &origin) ||
+                third_party::is_embedded(pipeline.id, &origin)
+            {
                 continue;
             }
 
@@ -6265,6 +6313,7 @@ where
             !*is_private
         });
         self.service_workers_pending_update.private_session_ended();
+        third_party::private_session_ended();
         self.broadcast_channels.forget_private();
 
         // A new set of threads. What still holds a sender of the old one cannot reach it.
@@ -7020,6 +7069,13 @@ where
             .get(&webview_id)
             .is_none_or(|webview| webview.hidden());
         self.place_page(Some(parent_pipeline_id), new_pipeline_id, webview_id);
+        third_party::note_page(
+            new_pipeline_id,
+            self.above_a_page_in(Some(parent_pipeline_id)),
+        );
+        if is_private {
+            third_party::note_private_page(new_pipeline_id);
+        }
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             browsing_context_id,
@@ -7066,6 +7122,51 @@ where
         if activity != DocumentActivity::FullyActive {
             self.set_activity(new_pipeline_id, activity);
         }
+    }
+
+    /// What is above a page in a frame of `parent`, `None` for the page of a tab
+    /// (`net_traits::third_party`): from the constellation's own tree, not from what a process
+    /// says of its ancestors.
+    fn above_a_page_in(&self, parent: Option<PipelineId>) -> Above {
+        let Some(parent) = parent else {
+            return Above::Nothing;
+        };
+        let origin = self.pipelines.get(&parent).and_then(|parent| {
+            // A sandboxed page is of no site, whatever its address. A `sandbox` in a
+            // `Content-Security-Policy` header is not known here.
+            if parent
+                .sandboxing_flags
+                .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
+            {
+                return Some(ImmutableOrigin::new_opaque());
+            }
+            if parent.url().scheme() != "about" {
+                return Some(parent.url().origin());
+            }
+            match &parent.load_data.load_origin {
+                LoadOrigin::Script(origin) => Some(origin.immutable().clone()),
+                _ => None,
+            }
+        });
+        third_party::above_a_child_of(parent, origin.as_ref())
+    }
+
+    /// Which channels of `origin` the page `pipeline_id` speaks on: `None` for those of its
+    /// site. An embedded document has channels that end with the page it is embedded in, named
+    /// by the page at the top above it.
+    fn channel_partition(
+        &self,
+        pipeline_id: PipelineId,
+        origin: &ImmutableOrigin,
+    ) -> Option<PipelineId> {
+        if !third_party::is_embedded(pipeline_id, origin) {
+            return None;
+        }
+        let above = pages_above(pipeline_id, |page| {
+            let context = self.pipelines.get(&page)?.browsing_context_id;
+            self.browsing_contexts.get(&context)?.parent_pipeline_id
+        });
+        Some(above.last().copied().unwrap_or(pipeline_id))
     }
 
     /// What a page is told of the page `pipeline_id` above it.
@@ -7251,6 +7352,11 @@ where
                 },
             };
         let new_pipeline_id = PipelineId::new();
+        // The page of a tab: nothing is above it. Before the opener hears of it.
+        third_party::note_page(new_pipeline_id, Above::Nothing);
+        if is_opener_private {
+            third_party::note_private_page(new_pipeline_id);
+        }
         // The page that opened the window may copy its tab's session storage into it, once
         // (docs/design/process-broker.md, check 22); the copy is what the page asks for next.
         script_sender.allow_session_storage_copy(
@@ -12095,6 +12201,7 @@ where
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return warn!("fn close_pipeline: {pipeline_id}: Closing twice");
         };
+        third_party::page_is_gone(pipeline_id);
 
         // The page has left its tab, also if its process never says that it has exited.
         self.tell_processes_that_a_page_left_its_tab(pipeline);

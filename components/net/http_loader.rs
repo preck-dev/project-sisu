@@ -60,7 +60,7 @@ use net_traits::{
     ConnectionTimingInfo, CookieSource, DOCUMENT_ACCEPT_HEADER_VALUE, DiscardFetch, NetworkError,
     RedirectEndValue, RedirectStartValue, ReferrerPolicy, ResourceAttribute, ResourceFetchTiming,
     ResourceFetchTimingContainer, ResourceTimeValue, ResourceTimingType, ServoCipherSuite,
-    ServoNamedGroup, ServoProtocolVersion, TlsSecurityInfo, TlsSecurityState,
+    ServoNamedGroup, ServoProtocolVersion, TlsSecurityInfo, TlsSecurityState, third_party,
 };
 use parking_lot::{Mutex, RwLock};
 use profile_traits::mem::{Report, ReportKind};
@@ -71,7 +71,7 @@ use rustc_hash::FxHashMap;
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::generic_channel::GenericSharedMemory;
-use servo_base::id::HistoryStateId;
+use servo_base::id::{HistoryStateId, PipelineId};
 use servo_config::pref;
 use servo_url::origin::Scheme;
 use servo_url::{ImmutableOrigin, ServoUrl};
@@ -449,6 +449,52 @@ pub fn determine_requests_referrer(
         ReferrerPolicy::NoReferrerWhenDowngrade => {
             no_referrer_when_downgrade(referrer_source, current_url)
         },
+    }
+}
+
+/// Whether cookies go with `request` when it asks for `url`, and are taken from the answer
+/// (`net_traits::third_party`). Asked for each address of a redirect.
+pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl) -> bool {
+    let document = match (&request.mode, &request.origin) {
+        (RequestMode::Navigate, _) => None,
+        (_, Origin::Origin(origin)) => Some(origin),
+        (_, Origin::Client) => request
+            .client
+            .as_ref()
+            .and_then(|client| match &client.origin {
+                Origin::Origin(origin) => Some(origin),
+                Origin::Client => None,
+            }),
+    };
+    // A page that asks without saying who it is: not judged by the pages above it alone.
+    if document.is_none() &&
+        request.mode != RequestMode::Navigate &&
+        request.pipeline_id.is_some() &&
+        third_party::blocked()
+    {
+        return false;
+    }
+    third_party::cookies_allowed(request.pipeline_id, document, url)
+}
+
+/// How long a request waits for the note of its page ([`third_party::awaits_note`]). A page that
+/// is never noted gets no cookies, after this long.
+const NOTE_WAIT: Duration = Duration::from_secs(2);
+
+/// Waits until the constellation has noted the page that asks, or [`NOTE_WAIT`].
+pub(crate) async fn wait_for_the_note(page: Option<PipelineId>) {
+    let Some(page) = page else {
+        return;
+    };
+    let until = tokio::time::Instant::now() + NOTE_WAIT;
+    loop {
+        // Listen before looking, so that a note between the two is not missed.
+        let noted = third_party::noted().notified();
+        tokio::pin!(noted);
+        noted.as_mut().enable();
+        if !third_party::awaits_note(page) || tokio::time::timeout_at(until, noted).await.is_err() {
+            return;
+        }
     }
 }
 
@@ -1980,13 +2026,19 @@ async fn http_network_or_cache_fetch(
         // Substep 1
         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
         // XXXManishearth http_loader has block_cookies: support content blocking here too
-        set_request_cookies(
-            &current_url,
-            &mut http_request.headers,
-            &context.state.cookie_jar,
-        );
+        wait_for_the_note(http_request.pipeline_id).await;
+        // An embedded site is not told a password either: it would name the person as well as a
+        // cookie does.
+        let may_identify = may_use_cookies(http_request, &current_url);
+        if may_identify {
+            set_request_cookies(
+                &current_url,
+                &mut http_request.headers,
+                &context.state.cookie_jar,
+            );
+        }
         // Substep 2
-        if !http_request.headers.contains_key(header::AUTHORIZATION) {
+        if may_identify && !http_request.headers.contains_key(header::AUTHORIZATION) {
             // Substep 3
             let mut authorization_value = None;
 
@@ -2177,7 +2229,8 @@ async fn http_network_or_cache_fetch(
     if response.status.try_code() == Some(StatusCode::UNAUTHORIZED) &&
         !cors_flag &&
         include_credentials &&
-        response.headers.contains_key(WWW_AUTHENTICATE)
+        response.headers.contains_key(WWW_AUTHENTICATE) &&
+        may_use_cookies(&fetch_params.request, &fetch_params.request.current_url())
     {
         // TODO: Step 14.1 Spec says requires testing on multiple WWW-Authenticate headers
 
@@ -3037,14 +3090,18 @@ async fn http_network_fetch(
 
     // TODO this step isn't possible yet
     // Step 15
-    if credentials_flag {
+    if credentials_flag && may_use_cookies(request, &url) {
         set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar);
     }
-    context
-        .state
-        .hsts_list
-        .write()
-        .update_hsts_list_from_response(&url, &response.headers);
+    // An embedded site makes the browser keep nothing of it: a list of hosts that are asked
+    // over TLS from now on would name the person as a cookie does.
+    if may_use_cookies(request, &url) {
+        context
+            .state
+            .hsts_list
+            .write()
+            .update_hsts_list_from_response(&url, &response.headers);
+    }
 
     // TODO these steps
     // Step 16
