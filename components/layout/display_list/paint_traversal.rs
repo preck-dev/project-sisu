@@ -50,6 +50,10 @@ impl<'a, 'tree, Handler: PaintTraversalHandler> PaintTraversal<'a, 'tree, Handle
         state: &TraversalState,
         stacking_context: &'tree StackingContext,
     ) {
+        if self.handler.leaves_out_stacking_context(stacking_context) {
+            return;
+        }
+
         for foreign_object in &stacking_context.foreign_objects {
             if let Some(fragment) = foreign_object.fragment() {
                 self.foreign_objects
@@ -232,7 +236,7 @@ impl<'a, 'tree, Handler: PaintTraversalHandler> PaintTraversal<'a, 'tree, Handle
         state: &TraversalState,
         fragment: &Fragment,
     ) -> bool {
-        if fragment.is_hidden_from_painting() {
+        if fragment.is_hidden_from_painting() || self.handler.leaves_out(state, fragment) {
             return false;
         }
         let mut saw_inline_level_or_replaced = false;
@@ -361,7 +365,7 @@ impl<'a, 'tree, Handler: PaintTraversalHandler> PaintTraversal<'a, 'tree, Handle
         fragment: &Fragment,
         at_root_of_stacking_context: bool,
     ) {
-        if fragment.is_hidden_from_painting() {
+        if fragment.is_hidden_from_painting() || self.handler.leaves_out(state, fragment) {
             return;
         }
         match fragment {
@@ -425,7 +429,7 @@ impl<'a, 'tree, Handler: PaintTraversalHandler> PaintTraversal<'a, 'tree, Handle
         fragment: &Fragment,
         line_box_rect: PhysicalRect<Au>,
     ) {
-        if fragment.is_hidden_from_painting() {
+        if fragment.is_hidden_from_painting() || self.handler.leaves_out(state, fragment) {
             return;
         }
         match fragment {
@@ -566,6 +570,15 @@ impl<'a, 'tree, Handler: PaintTraversalHandler> PaintTraversal<'a, 'tree, Handle
 
 pub(crate) trait PaintTraversalHandler {
     type StackingContextState;
+
+    /// Whether `fragment` and what is painted with it is not visited at all.
+    fn leaves_out(&mut self, _state: &TraversalState, _fragment: &Fragment) -> bool {
+        false
+    }
+
+    fn leaves_out_stacking_context(&mut self, _stacking_context: &StackingContext) -> bool {
+        false
+    }
 
     fn visit_stacking_context(
         &mut self,

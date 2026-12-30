@@ -261,6 +261,11 @@ impl MovingBoxes {
         }
     }
 
+    /// Whether this box is to get a binding, whether or not the tree gave it one yet.
+    pub(crate) fn wants_binding(&self, fragment: &BoxFragment) -> bool {
+        key_of(fragment).is_some_and(|key| self.to_bind.contains(&key))
+    }
+
     /// The number of the opacity binding of this box, if it has one.
     pub(crate) fn opacity_place(&self, fragment: &Arc<BoxFragment>) -> Option<usize> {
         let moving = self.boxes.get(&key_of(fragment)?)?;
