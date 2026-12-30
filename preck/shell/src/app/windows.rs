@@ -196,12 +196,7 @@ impl Windows {
         let Some(app) = self.app(id) else {
             return Space::new().into();
         };
-        // The container says whose the widgets in it are (`Scoped`).
-        container(app.view().map(move |message| Routed::One(id, message)))
-            .id(mark(id))
-            .width(Fill)
-            .height(Fill)
-            .into()
+        marked(id, app.view().map(move |message| Routed::One(id, message)))
     }
 
     fn update(&mut self, routed: Routed) -> Task<Routed> {
@@ -365,8 +360,18 @@ fn when_open(id: window::Id, opened: Task<window::Id>, started: Task<Message>) -
         .chain(scoped(id, started))
 }
 
+/// The id of the outer container of every window, which tells an operation that the widgets of
+/// another window begin.
+const WINDOW_ID: &str = "window";
+
+/// What the window `id` draws, in the containers that say whose the widgets are (`Scoped`).
+pub(super) fn marked<'a, M: 'a>(id: window::Id, content: Element<'a, M>) -> Element<'a, M> {
+    let own = container(content).id(mark(id)).width(Fill).height(Fill);
+    container(own).id(WINDOW_ID).width(Fill).height(Fill).into()
+}
+
 /// The id of the container that holds all that the window `id` draws.
-fn mark(id: window::Id) -> widget::Id {
+pub(super) fn mark(id: window::Id) -> widget::Id {
     widget::Id::from(format!("window-{id:?}"))
 }
 
@@ -393,41 +398,41 @@ fn scoped(id: window::Id, task: Task<Message>) -> Task<Routed> {
     })
 }
 
-/// An operation on widgets that sees those inside the container with the id `mark`, and no
-/// others. Every operation that the window uses goes through the whole tree (`traverse` calls
-/// what it is given with itself), which is what this one does for it.
-struct Scoped<T> {
+/// An operation on widgets that sees those of the window whose container has the id `mark`, and
+/// no others. Iced goes through one window after the other: its tree, and then what hangs over
+/// it (the menu of a row, `popup.rs`), which is in no container of the tree. So what follows a
+/// window's mark is that window's, up to the next window.
+pub(super) struct Scoped<T> {
     mark: widget::Id,
     operation: Box<dyn Operation<T>>,
-    /// Whether the container that was just told of is the window's.
-    next: bool,
-    inside: bool,
+    /// Whether the next container is the one with a window's mark.
+    marker: bool,
+    mine: bool,
 }
 
 impl<T> Scoped<T> {
-    fn new(mark: widget::Id, operation: Box<dyn Operation<T>>) -> Scoped<T> {
+    pub(super) fn new(mark: widget::Id, operation: Box<dyn Operation<T>>) -> Scoped<T> {
         Scoped {
             mark,
             operation,
-            next: false,
-            inside: false,
+            marker: false,
+            mine: false,
         }
     }
 }
 
 impl<T: 'static> Operation<T> for Scoped<T> {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
-        let was = self.inside;
-        self.inside |= std::mem::take(&mut self.next);
         operate(self);
-        self.inside = was;
     }
 
     fn container(&mut self, id: Option<&widget::Id>, bounds: Rectangle) {
-        if self.inside {
+        if std::mem::take(&mut self.marker) {
+            self.mine = id == Some(&self.mark);
+        } else if id == Some(&widget::Id::new(WINDOW_ID)) {
+            self.marker = true;
+        } else if self.mine {
             self.operation.container(id, bounds);
-        } else {
-            self.next = id == Some(&self.mark);
         }
     }
 
@@ -439,14 +444,14 @@ impl<T: 'static> Operation<T> for Scoped<T> {
         translation: iced::Vector,
         state: &mut dyn Scrollable,
     ) {
-        if self.inside {
+        if self.mine {
             self.operation
                 .scrollable(id, bounds, content_bounds, translation, state);
         }
     }
 
     fn focusable(&mut self, id: Option<&widget::Id>, bounds: Rectangle, state: &mut dyn Focusable) {
-        if self.inside {
+        if self.mine {
             self.operation.focusable(id, bounds, state);
         }
     }
@@ -457,19 +462,19 @@ impl<T: 'static> Operation<T> for Scoped<T> {
         bounds: Rectangle,
         state: &mut dyn TextInput,
     ) {
-        if self.inside {
+        if self.mine {
             self.operation.text_input(id, bounds, state);
         }
     }
 
     fn text(&mut self, id: Option<&widget::Id>, bounds: Rectangle, text: &str) {
-        if self.inside {
+        if self.mine {
             self.operation.text(id, bounds, text);
         }
     }
 
     fn custom(&mut self, id: Option<&widget::Id>, bounds: Rectangle, state: &mut dyn Any) {
-        if self.inside {
+        if self.mine {
             self.operation.custom(id, bounds, state);
         }
     }
@@ -504,17 +509,16 @@ mod tests {
         let size = Size::new(600.0, 500.0);
         let limits = layout::Limits::new(Size::ZERO, size);
         let ids = [window::Id::unique(), window::Id::unique()];
+        // One operation goes through all windows, one after the other, as Iced runs it.
+        let mut operation = Scoped::new(
+            mark(ids[0]),
+            Box::new(focusable::focus::<()>(widget::Id::new("field"))),
+        );
         let focused = ids.map(|window| {
-            let mut view: Element<'_, (), iced::Theme, iced::Renderer> =
-                container(column![text_input("", "").id("field")])
-                    .id(mark(window))
-                    .into();
+            let mut view: Element<'_, ()> =
+                marked(window, column![text_input("", "").id("field")].into());
             let mut tree = Tree::new(&view);
             let node = view.as_widget_mut().layout(&mut tree, &renderer, &limits);
-            let mut operation = Scoped::new(
-                mark(ids[0]),
-                Box::new(focusable::focus::<()>(widget::Id::new("field"))),
-            );
             view.as_widget_mut()
                 .operate(&mut tree, Layout::new(&node), &renderer, &mut operation);
             // A container has the tree of what it holds: here the column's.

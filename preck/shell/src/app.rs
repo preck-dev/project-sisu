@@ -143,6 +143,8 @@ mod report;
 #[cfg(test)]
 mod restart_tests;
 mod reveal;
+#[cfg(test)]
+mod row_menu_tests;
 mod settings_page;
 mod sidebar;
 mod site_panel;
