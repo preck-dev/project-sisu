@@ -15,6 +15,7 @@
 //!
 //! On other systems nothing is attached.
 
+#[cfg(not(windows))]
 use iced::window::Window;
 
 /// Attaches to a window. Call it on the thread that owns the window.
@@ -162,9 +163,9 @@ mod platform {
                     // SAFETY: `point` outlives the call.
                     unsafe { ScreenToClient(hwnd, &mut point) }.as_bool();
                 if placed && client_holding(hwnd, point).is_some() {
+                    set_known(hwnd, true);
                     // SAFETY: this is the subclass procedure of `hwnd`.
                     unsafe { tell(hwnd, keys, point) };
-                    set_known(hwnd, true);
                 }
             },
             WM_NCDESTROY => {
