@@ -8,11 +8,13 @@
 
 # The build-check pictures of the SpiderMonkey and the Boa build, in one folder, are the same bytes (issue #2428,
 # docs/checks.md, "The required checks"). build-linux.yml runs it from the root of a checkout.
-set -euo pipefail
+set -o errexit
+set -o nounset
+set -o pipefail
 
 pictures="$1"
 check=docs/design/boa-swap/pictures/check-page.sh
-bash "$check" same "$pictures/spidermonkey.png" "$pictures/boa.png"
-bash "$check" same "$pictures/spidermonkey.png" "$pictures/boa-banned.png"
-bash "$check" same "$pictures/spidermonkey-slots.png" "$pictures/boa-slots.png"
-bash "$check" same "$pictures/spidermonkey-slots.png" "$pictures/boa-slots-banned.png"
+bash "${check}" same "${pictures}/spidermonkey.png" "${pictures}/boa.png"
+bash "${check}" same "${pictures}/spidermonkey.png" "${pictures}/boa-banned.png"
+bash "${check}" same "${pictures}/spidermonkey-slots.png" "${pictures}/boa-slots.png"
+bash "${check}" same "${pictures}/spidermonkey-slots.png" "${pictures}/boa-slots-banned.png"
