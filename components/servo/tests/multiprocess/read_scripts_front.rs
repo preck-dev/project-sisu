@@ -260,6 +260,8 @@ fn test_a_tab_in_the_back_keeps_its_scripts_when_another_one_loses_the_room() {
     // Another site, so another thread.
     let back = browser.tab_of("127.0.0.1", "small");
     browser.wait_for_kept(&back, "the first tab", is_about(small));
+    // A new tab takes the room only from one that is hidden.
+    back.hide();
     let front = browser.tab();
     browser.wait_for_kept(&front, "both tabs", is_about(small + long));
     front.hide();
