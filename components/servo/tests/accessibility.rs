@@ -1958,6 +1958,33 @@ fn test_accessibility_focus_moves() {
 }
 
 #[test]
+fn test_accessibility_every_text_run_has_a_value() {
+    let url = "data:text/html,<!DOCTYPE html>
+               <div> <span>shown</span> </div>
+               <div style='display: none'> <p>not shown</p> </div>";
+    let servo_test = build_test();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse(url).unwrap())
+        .build();
+    webview.set_accessibility_active(true);
+    let load_webview = webview.clone();
+    servo_test.spin(|| load_webview.load_status() != LoadStatus::Complete);
+
+    // As sent, not as a reader keeps them: our reader fills in a value that is not there.
+    let runs: Vec<_> = wait_for_min_updates(&servo_test, delegate, 3)
+        .into_iter()
+        .flat_map(|update| update.nodes)
+        .filter(|(_, node)| node.role() == Role::TextRun)
+        .collect();
+    assert!(!runs.is_empty());
+    for (id, run) in runs {
+        assert!(run.value().is_some(), "{id:?} has no value: {run:?}");
+    }
+}
+
+#[test]
 fn test_accessibility_only_irrelevant_whitespace_hidden_static() {
     let url = "data:text/html,<!DOCTYPE html>
                <div><a id='link' href='%23main'>Skip to main content</a></div>
