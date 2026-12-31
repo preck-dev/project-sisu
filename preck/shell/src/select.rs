@@ -239,21 +239,31 @@ impl List {
         } else {
             self.typed.clone()
         };
-        let enabled = self.enabled();
-        let at = enabled
+        // One walk over the rows: a page may give very many, and this runs on the window's
+        // thread.
+        let entries: Vec<(usize, &str)> = self
+            .rows
             .iter()
-            .position(|option| Some(*option) == self.current)
+            .filter_map(|row| match row {
+                Row::Option {
+                    index,
+                    label,
+                    enabled: true,
+                    ..
+                } => Some((*index, label.as_str())),
+                _ => None,
+            })
+            .collect();
+        let at = entries
+            .iter()
+            .position(|(option, _)| Some(*option) == self.current)
             .unwrap_or(0);
         // A new letter starts after the current entry; a longer word may stay on it.
         let start = if repeated { at + 1 } else { at };
-        let found = (0..enabled.len())
-            .map(|by| enabled[(start + by) % enabled.len()])
-            .find(|option| {
-                self.row_of(*option).is_some_and(|row| {
-                    matches!(&self.rows[row], Row::Option { label, .. }
-                        if label.trim_start().to_lowercase().starts_with(&wanted))
-                })
-            });
+        let found = (0..entries.len())
+            .map(|by| entries[(start + by) % entries.len()])
+            .find(|(_, label)| label.trim_start().to_lowercase().starts_with(&wanted))
+            .map(|(option, _)| option);
         if found.is_some() {
             self.current = found;
         }

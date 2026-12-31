@@ -48,6 +48,9 @@ impl App {
         // The menu of a row of downloads closes when the keyboard goes past it.
         let focus = self.leave_downloads_menu(focus);
         self.focus = focus;
+        if let Focus::Select(Some(option)) = focus {
+            self.select_moved_to(option);
+        }
         // The drop-down list closes when the keyboard goes anywhere else.
         if !matches!(focus, Focus::Select(_)) &&
             let Some(outcome) = self.select_leaving()

@@ -14,6 +14,7 @@
 use iced::widget::scrollable::AbsoluteOffset;
 
 use super::*;
+use crate::engine::SelectAsk;
 use crate::select::{List, Outcome, Place};
 use crate::select_view;
 
@@ -50,18 +51,38 @@ impl App {
     /// Opens the list that the shown page waits for, and closes the one that it no longer
     /// waits for.
     pub(super) fn follow_select(&mut self) -> Task<Message> {
-        let shows_the_page = self.tabs.active().content == Content::Web && self.ours().is_none();
         let asked = self.engine.as_ref().and_then(Engine::select_number);
+        // With its options only for a list that is not open yet.
+        let ask = match self.select {
+            Some(_) => None,
+            None => self.engine.as_ref().and_then(Engine::select_ask),
+        };
+        self.follow_select_of(asked, ask)
+    }
+
+    /// [`App::follow_select`], with what the engine said: the number that the shown tab waits
+    /// with, and the request itself while no list is open.
+    pub(super) fn follow_select_of(
+        &mut self,
+        asked: Option<u64>,
+        ask: Option<SelectAsk>,
+    ) -> Task<Message> {
+        // A site's question is never covered by a page's words.
+        let may_show = self.tabs.active().content == Content::Web &&
+            self.ours().is_none() &&
+            self.permissions.question().is_none();
         if let Some(open) = &self.select {
-            if Some(open.number) == asked && shows_the_page {
+            if Some(open.number) == asked && may_show {
                 return Task::none();
             }
             return self.close_select(Outcome::Cancel);
         }
-        let Some(ask) = self.engine.as_ref().and_then(Engine::select_ask) else {
+        let Some(ask) = ask else {
             return Task::none();
         };
-        if !shows_the_page {
+        // A list that comes late does not take the keyboard from the address field, or from
+        // wherever else the person has gone since the press.
+        if !may_show || self.focus != Focus::Page {
             self.answer_select(ask.number, None);
             return Task::none();
         }
@@ -209,6 +230,34 @@ impl App {
         }
     }
 
+    /// The keyboard was put on an option, by a key, a press or an assistive tool: Enter takes
+    /// that one.
+    pub(super) fn select_moved_to(&mut self, option: usize) {
+        if let Some(open) = self.select.as_mut() {
+            open.list.current = Some(option);
+        }
+    }
+
+    /// Whether the open list keeps this key event from the page: all presses while it is open,
+    /// and the press that it took last, which may come here after it has closed.
+    pub(super) fn select_keeps(&mut self, event: &keyboard::Event) -> bool {
+        match event {
+            keyboard::Event::KeyPressed { key, modifiers, .. } => {
+                let taken = self.select_took.is_some() &&
+                    self.select_took == keys::shortcut(key, *modifiers);
+                if taken {
+                    self.select_took = None;
+                }
+                taken || self.select.is_some()
+            },
+            keyboard::Event::KeyReleased { .. } => {
+                self.select_took = None;
+                false
+            },
+            _ => false,
+        }
+    }
+
     /// The list over the page area, while it is open.
     pub(super) fn select_layer(&self, focus: Focus) -> Option<Element<'_, Message>> {
         let open = self.select.as_ref()?;
@@ -232,3 +281,7 @@ impl App {
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "select_tests.rs"]
+mod tests;

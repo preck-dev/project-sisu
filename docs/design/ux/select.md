@@ -38,8 +38,8 @@ A page asks the engine for the list when a person presses on a `<select>`. The w
 | A press on an entry | takes it and closes | ticks or unticks it |
 | A press or the wheel beside the list | closes, nothing changes | closes and keeps the ticks |
 
-- **SL9. The list has the keyboard** while it is open, and the page is given no key. A key of the browser's own (with Ctrl or Alt, F5, F6 and the like) closes the list and does what it does.
-- **SL10. The list closes** when the keyboard goes anywhere else, when another tab is shown, when the page goes (a new page, a crash) and when the page takes its control away. A page in the back has no list.
+- **SL9. The list has the keyboard** while it is open, and the page is given no key. It opens only if the keyboard is still in the page when the page asks: a late list does not take it from the address field. A key of the browser's own (with Ctrl or Alt, F5, F6 and the like) closes the list and does what it does.
+- **SL10. The list closes** when the keyboard goes anywhere else, when another tab is shown, when the page goes (a new page, a crash), when the page takes its control away and while a site's question is shown, under which none opens either. A page in the back has no list.
 
 ## For assistive tools
 

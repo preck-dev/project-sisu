@@ -42,20 +42,9 @@ impl App {
     /// page gets it. A press that counts for the permission questions is a click on the page for
     /// them (rule PG1).
     pub(super) fn page_key(&mut self, event: &keyboard::Event) {
-        match event {
-            // A key that the drop-down list took, or takes, is not the page's.
-            keyboard::Event::KeyPressed { key, modifiers, .. } => {
-                let taken = self.select_took.is_some() &&
-                    self.select_took == keys::shortcut(key, *modifiers);
-                if taken {
-                    self.select_took = None;
-                }
-                if taken || self.select.is_some() {
-                    return;
-                }
-            },
-            keyboard::Event::KeyReleased { .. } => self.select_took = None,
-            _ => {},
+        // A key that the drop-down list took, or takes, is not the page's.
+        if self.select_keeps(event) {
+            return;
         }
         let on_page = self.page_has_keyboard();
         // Typing in the page ends what was said of the groups. Only there: the Enter that folded
