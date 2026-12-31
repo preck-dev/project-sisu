@@ -152,7 +152,9 @@ public static class Screen {
         var shape = new TextureDesc { Width = (uint)width, Height = (uint)rows, Mips = 1, Array = 1, Format = 87, Count = 1, Usage = 3, Cpu = 0x20000 };
         // Several textures in turns: reading one back waits for the card, which can be longer than
         // a picture of the screen, so a picture is read only when the next ones are on their way.
-        const int Turns = 4;
+        // Sixteen: a read-back of 28 ms is five pictures of a 180 Hz screen, and four textures
+        // then take at most 144 of its 180 pictures a second.
+        const int Turns = 16;
         var staging = new IntPtr[Turns];
         var when = new long[Turns];
         var passed = new int[Turns];
