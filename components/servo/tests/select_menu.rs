@@ -531,12 +531,12 @@ fn test_select_closes_when_its_frame_is_hidden() {
             };
             *response.body_mut() = make_body(body.into_bytes());
         };
+    // Servo comes first: it starts the async runtime, which the server then shares.
+    let servo_test = ServoTest::new();
+    servo_test.set_deadline(Duration::from_secs(120));
     let (server, url) = make_server(handler);
     let port = url.port().unwrap();
     let site = format!("http://localhost:{port}");
-
-    let servo_test = ServoTest::new();
-    servo_test.set_deadline(Duration::from_secs(120));
 
     let same_site = format!("srcdoc=\"{LIST}\"");
     let other_site = format!("src='{site}/list'");
