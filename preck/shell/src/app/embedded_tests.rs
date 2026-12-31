@@ -142,6 +142,22 @@ fn refuse_again_leaves_the_button_before_the_page_has_asked() {
     assert_eq!(app.access_state().focus, Focus::Panel(Control::Embedded));
 }
 
+/// Another page can come instead of the reload, after Stop or another address: it has asked no
+/// other site, and nothing says that it has (issue #2442).
+#[test]
+fn a_page_of_another_site_in_place_of_the_reload_says_nothing() {
+    let mut app = window(WindowKind::Ordinary);
+    show(&mut app, "https://example.org/");
+    let _ = app.toggle_site_panel();
+    app.site.see(Seen::NewDocument((1, 1)));
+    app.site.see(Seen::AnotherSite(Some((1, 1))));
+    let _ = app.panel_press(Control::Embedded);
+
+    show(&mut app, "https://example.net/");
+    app.site.see(Seen::NewDocument((1, 2)));
+    assert_eq!(section(&app), None);
+}
+
 #[test]
 fn a_private_window_offers_no_exception_and_keeps_none() {
     let mut app = window(WindowKind::Private);

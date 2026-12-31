@@ -38,7 +38,7 @@ impl App {
         let private = self.kind == WindowKind::Private;
         (private || settings_window::embedded(&loaded.profile, &self.context).refused).then(|| {
             crate::panel::Embedded {
-                refused: self.site.asked_another_site(),
+                refused: self.site.asked_another_site() || self.site.keeps_another_site(&site),
                 excepted: !private && loaded.profile.lists.excepted.contains(&site),
                 private,
             }
@@ -59,13 +59,13 @@ impl App {
         if sites.contains(&site) {
             sites.retain(|other| *other != site);
         } else {
-            sites.push(site);
+            sites.push(site.clone());
             sites.sort();
         }
         self.loaded.borrow_mut().keep(&profile);
         self.apply_embedded();
         self.settings_follow();
-        self.site.keep_another_site();
+        self.site.keep_another_site(&site);
         if let Some(engine) = &self.engine {
             engine.reload();
         }
