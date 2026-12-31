@@ -49,6 +49,9 @@
 //! exception pending). The rest of the code that runs after a panic is the caller's: a thread that panicked in
 //! script is not in a state to run more script.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use boa_engine::error::PanicError;
 use boa_engine::native_function::{NativeFunction, NativeFunctionPointer};
 use boa_engine::object::FunctionObjectBuilder;
@@ -142,12 +145,27 @@ impl Attributes {
 /// name of an operation is an identifier, so it cannot be mistaken for one).
 pub const ITERATOR_NAME: &str = "@@iterator";
 
+/// `prefix` and `name` of a table as one string, the same one for every realm of the thread. A page has many
+/// realms and each has all the members of all its interfaces; a string for each took tens of MiB (issue 2459).
+/// Both parts are from the generated tables, so there is a bounded number of them.
+fn shared_name(prefix: &'static str, name: &'static str) -> JsString {
+    thread_local! {
+        static NAMES: RefCell<HashMap<(&'static str, &'static str), JsString>> = RefCell::default();
+    }
+    NAMES.with_borrow_mut(|names| {
+        names
+            .entry((prefix, name))
+            .or_insert_with(|| JsString::from(format!("{prefix}{name}").as_str()))
+            .clone()
+    })
+}
+
 /// The key of the property that a member is: its name, or `Symbol.iterator` for [`ITERATOR_NAME`].
-fn member_key(name: &str) -> PropertyKey {
+fn member_key(name: &'static str) -> PropertyKey {
     if name == ITERATOR_NAME {
         PropertyKey::from(JsSymbol::iterator())
     } else {
-        PropertyKey::from(JsString::from(name))
+        PropertyKey::from(shared_name("", name))
     }
 }
 
@@ -253,7 +271,7 @@ pub fn define_members(
             Function::Method(function) => PropertyDescriptor::builder()
                 .value(function_object(
                     &realm,
-                    JsString::from(member.name),
+                    shared_name("", member.name),
                     member.length as usize,
                     function,
                 ))
@@ -262,7 +280,7 @@ pub fn define_members(
                 .configurable(attributes.configurable)
                 .build(),
             Function::Alias(target) => {
-                let target = PropertyKey::from(JsString::from(target));
+                let target = PropertyKey::from(shared_name("", target));
                 // The function object that the earlier row made: an own property of `object`.
                 if !object
                     .has_own_property(target.clone(), context)
@@ -283,7 +301,7 @@ pub fn define_members(
             Function::ArrayMethod(name) => {
                 let array_prototype = context.intrinsics().constructors().array().prototype();
                 let function = array_prototype
-                    .get(PropertyKey::from(JsString::from(name)), context)
+                    .get(PropertyKey::from(shared_name("", name)), context)
                     .expect("`%Array.prototype%` has its methods");
                 assert!(
                     function.is_callable(),
@@ -297,19 +315,9 @@ pub fn define_members(
                     .build()
             },
             Function::Accessor { getter, setter } => {
-                let getter = accessor_object(
-                    &realm,
-                    JsString::from(format!("get {}", member.name)),
-                    0,
-                    getter,
-                );
+                let getter = accessor_object(&realm, shared_name("get ", member.name), 0, getter);
                 let setter = setter.map(|setter| {
-                    accessor_object(
-                        &realm,
-                        JsString::from(format!("set {}", member.name)),
-                        1,
-                        setter,
-                    )
+                    accessor_object(&realm, shared_name("set ", member.name), 1, setter)
                 });
                 PropertyDescriptor::builder()
                     .get(getter)
@@ -602,7 +610,7 @@ pub fn define_constants(
                 .build();
             object
                 .define_property_or_throw(
-                    PropertyKey::from(JsString::from(constant.name)),
+                    PropertyKey::from(shared_name("", constant.name)),
                     descriptor,
                     cx.boa_context(),
                 )
