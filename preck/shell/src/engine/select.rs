@@ -18,7 +18,7 @@ use servo::{EmbedderControlId, SelectElement, SelectElementOptionOrOptgroup};
 
 use super::{Engine, InputArea};
 use crate::new_tab::Leave;
-use crate::select::{Choice, Group};
+use crate::select::{Choice, Group, changes};
 
 /// Counts the requests of all tabs of all windows, so that a number names one of them.
 static ASKED: AtomicU64 = AtomicU64::new(0);
@@ -135,19 +135,20 @@ impl Engine {
             };
             drop(open);
             if let Some(chosen) = chosen {
-                let mut before = select.selected_options();
-                let mut after = chosen.clone();
-                before.sort_unstable();
-                after.sort_unstable();
+                let options = groups(select.options())
+                    .iter()
+                    .map(|group| group.options.len())
+                    .sum();
+                let changed = changes(&select.selected_options(), &chosen, options);
                 select.select(chosen);
-                if before == after {
-                    select.submit();
-                } else {
+                if changed {
                     view.shared.leave.set(Leave::Given {
                         at: Instant::now(),
                         behind,
                         input: select.submit_for_user().into(),
                     });
+                } else {
+                    select.submit();
                 }
             }
             return;

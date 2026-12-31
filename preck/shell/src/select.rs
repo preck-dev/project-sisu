@@ -61,6 +61,18 @@ pub enum Outcome {
     Cancel,
 }
 
+/// The marked options as a list of `options` entries holds them: each once, and none past the
+/// last. The page's process names them, so they are not taken as they stand.
+fn held(marked: &[usize], options: usize) -> BTreeSet<usize> {
+    marked.iter().copied().filter(|at| *at < options).collect()
+}
+
+/// Whether choosing `chosen` changes what a list of `options` entries showed as marked, when the
+/// page's process had named `marked`.
+pub fn changes(marked: &[usize], chosen: &[usize], options: usize) -> bool {
+    held(marked, options) != held(chosen, options)
+}
+
 /// The open list.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct List {
@@ -100,7 +112,7 @@ impl List {
                 index += 1;
             }
         }
-        let chosen: BTreeSet<usize> = selected.iter().copied().filter(|at| *at < index).collect();
+        let chosen = held(selected, index);
         let mut list = List {
             rows,
             multiple,
