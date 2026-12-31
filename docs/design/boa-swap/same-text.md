@@ -71,7 +71,7 @@ Some pages have more scripts than fit into the 16 MiB of one thread, and then no
 
 - **Who has it:** the thread of the top-level page of the tab in front. With several windows that is the tab that was last shown or whose window last got the focus. Workers never have it, nor do frames that have a thread of their own.
 - **What it changes for the others:** nothing. The thread counts among the 32 MiB with its share, like any other, and the room comes on top: only what has no place in the share fills it. If the others come to need more, some of the share moves into the room, and it never moves back by itself. All threads together stay within the 32 MiB beside the room.
-- **When the room is taken back,** what filled it is dropped first and the room goes after that, so none of it ever counts among the 32 MiB, and no other thread has to drop anything. The share stays, as for any tab in the back, but for the rest of the last entry that goes. A page that keeps little loses nothing. The texts that an open page holds count when it leaves, as before.
+- **When the room is taken back,** what filled it is dropped first and the room goes after that, so none of it ever counts among the 32 MiB, and no other thread has to drop anything. The share stays, as for any tab in the back, but for the rest of the last entry that goes. If the others came to need more since the tab last looked, the share goes down to its bound of that moment, as it would at its next look. A page that keeps little loses nothing. The texts that an open page holds count when it leaves, as before.
 - **It is taken back at once, with all that filled it:**
   - when another tab is in front, or the tab is hidden;
   - after five minutes in which the thread read no script and called no function for the first time (`js_kept_scripts_idle_seconds`). The next page of the thread has it again;
@@ -90,7 +90,7 @@ A page that keeps more than 16 MiB of its own scripts, is left and comes again c
 - **About how much memory is available.** A page that takes more and more memory itself can see at which amount its scripts are gone. It learns that amount only roughly, since the browser looks every 30 seconds and other programs change it too, and only by using up nine tenths of the memory.
 - **A sign from one tab to another:** a page in the back that takes and frees that much memory can give the page in front one bit in each such step. Pages of two sites that work together have easier ways while both are open.
 
-Not visible: that another tab got or lost the room, but for the rest of one entry. When a page leaves, the others in its process can have less room, as before. Not visible either: what other sites have loaded. A page of another site in the same thread can push out entries as before, and with more room it does so later.
+Not visible: that another tab got or lost the room, but for the rest of one entry, and for a share that is over its bound since the others came to need more: they then get what is over at this moment instead of at the tab's next look. When a page leaves, the others in its process can have less room, as before. Not visible either: what other sites have loaded. A page of another site in the same thread can push out entries as before, and with more room it does so later.
 
 ## Memory
 
