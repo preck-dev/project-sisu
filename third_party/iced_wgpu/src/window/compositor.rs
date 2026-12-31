@@ -1,10 +1,11 @@
 //! Connect a window with a renderer.
-use crate::core::Color;
+use crate::core::{Color, Size};
 use crate::graphics::color;
 use crate::graphics::compositor;
 use crate::graphics::error;
 use crate::graphics::{self, Shell, Viewport};
 use crate::settings::{self, Settings};
+use crate::window::size;
 use crate::{Engine, Held, Renderer};
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -207,6 +208,9 @@ pub struct Surface {
     held: Option<Instant>,
     // The window, as Windows names it; 0 elsewhere.
     window: isize,
+    // The window is larger than the card allows, and its surface takes no smaller pictures:
+    // nothing is drawn until it has another size.
+    refused: bool,
 }
 
 /// A window graphics backend for iced powered by `wgpu`.
@@ -381,8 +385,7 @@ impl Compositor {
             .using_resolution(adapter.limits())];
 
         #[cfg(not(target_arch = "wasm32"))]
-        let limits =
-            [wgpu::Limits::default(), wgpu::Limits::downlevel_defaults()];
+        let limits = size::limits_to_ask(&adapter.limits());
 
         let limits = limits.into_iter().map(|limits| wgpu::Limits {
             max_bind_groups: 2,
@@ -633,6 +636,7 @@ impl graphics::Compositor for Compositor {
             present_mode: self.settings.present_mode,
             held: None,
             window: handle,
+            refused: false,
         };
 
         if !surface.waiting && width > 0 && height > 0 {
@@ -674,19 +678,50 @@ impl graphics::Compositor for Compositor {
         // The first picture of a surface configured anew is not to be left out: there is none
         // before it.
         surface.held = None;
+
+        // A window that is larger than the card allows is drawn smaller. Direct3D 12 stretches
+        // the pictures over the window. Where a surface refuses them, that is no error that
+        // ends the program.
+        let device = &self.engine.device;
+        let window = Size::new(width, height);
+        let drawn =
+            size::drawn_size(window, device.limits().max_texture_dimension_2d);
+        let is_smaller = drawn != window;
+
+        if is_smaller {
+            device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            device.push_error_scope(wgpu::ErrorFilter::Validation);
+        }
+
         raw.configure(
-            &self.engine.device,
+            device,
             &wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: self.format,
                 present_mode: surface.present_mode,
-                width,
-                height,
+                width: drawn.width,
+                height: drawn.height,
                 alpha_mode: self.alpha_mode,
                 view_formats: vec![],
                 desired_maximum_frame_latency: 1,
             },
         );
+
+        surface.refused = false;
+
+        if is_smaller {
+            // Both are taken back, whatever the first one says.
+            let errors = [device.pop_error_scope(), device.pop_error_scope()]
+                .map(futures::executor::block_on);
+
+            for error in errors.into_iter().flatten() {
+                eprintln!(
+                    "iced_wgpu: a window of {width} x {height} pixels is too large for the \
+                     graphics card and is not drawn: {error}"
+                );
+                surface.refused = true;
+            }
+        }
     }
 
     fn information(&self) -> compositor::Information {
@@ -726,6 +761,10 @@ impl graphics::Compositor for Compositor {
             self.configure_surface(surface, size.width, size.height);
         }
 
+        if surface.refused {
+            return Ok(());
+        }
+
         // What was drawn into the renderer of a lost device is gone: draw again.
         if renderer.generation() != Some(self.generation) {
             *renderer = self.create_renderer();
@@ -745,6 +784,13 @@ impl graphics::Compositor for Compositor {
         let Some(raw) = surface.raw.as_mut() else {
             return Err(compositor::SurfaceError::Lost);
         };
+
+        // As `configure_surface` has it.
+        let smaller = size::fitted(
+            viewport,
+            self.engine.device.limits().max_texture_dimension_2d,
+        );
+        let viewport = smaller.as_ref().unwrap_or(viewport);
 
         let taken = loss::due().then(|| self.engine.device.clone());
 
