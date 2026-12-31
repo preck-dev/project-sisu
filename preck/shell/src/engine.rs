@@ -109,7 +109,7 @@ pub fn ask_the_real_service_once() -> Option<Result<crate::permission::location:
             let found = match windows_location::ask(false) {
                 Ok(found) => found,
                 Err(error) => {
-                    eprintln!("preck-shell: the system's real service failed: {error}");
+                    note!("preck-shell: the system's real service failed: {error}");
                     windows_location::found(Err(error))
                 },
             };
@@ -1119,7 +1119,7 @@ fn read_failure(shared: &Rc<Shared>, webview: &WebView) {
                 .as_ref()
                 .and_then(|failure| load_error_line(failure, wanted))
             {
-                eprintln!("{line}");
+                note!("{line}");
             }
             if failure.is_some() {
                 shared.proxy_question.borrow_mut().failure_read(document);
@@ -1639,12 +1639,12 @@ fn page_context(
         .make_current()
         .map_err(|error| EngineError(format!("the rendering context is not usable: {error:?}")))?;
     if on_card {
-        eprintln!(
+        note!(
             "preck-shell: pages are drawn on the system's graphics adapter: {}",
             context.gleam_gl_api().get_string(GL_RENDERER)
         );
         if !cfg!(windows) {
-            eprintln!(
+            note!(
                 "preck-shell: the pages' graphics adapter: {}",
                 crate::drawing::adapters_note(None, None, false)
             );
@@ -1716,14 +1716,14 @@ impl Engine {
     fn lose_or_find_pages_card(&self) {
         match PAGES_CARD.load(Ordering::SeqCst) {
             PAGES_CARD_TO_LOSE if self.frames_taken.get() >= 2 => {
-                eprintln!("preck-shell: the pages' graphics device is taken away");
+                note!("preck-shell: the pages' graphics device is taken away");
                 PAGES_CARD.store(PAGES_CARD_LOST, Ordering::SeqCst);
                 self.context.lose_for_testing();
                 // The engine notices a loss when it next draws.
                 self.view().webview.paint();
             },
             PAGES_CARD_LOST if !self.context.is_device_lost() => {
-                eprintln!("preck-shell: a new graphics device draws the pages");
+                note!("preck-shell: a new graphics device draws the pages");
                 PAGES_CARD.store(PAGES_CARD_REPLACED, Ordering::SeqCst);
             },
             _ => {},
@@ -2500,7 +2500,7 @@ impl Engine {
     #[doc(hidden)]
     pub fn break_drawing_for_testing(&self) {
         // Says so in the log of a check: the panic that follows is not a fault (issue #1361).
-        eprintln!("preck-shell: ending drawing on purpose: WRSceneBuilder will panic");
+        note!("preck-shell: ending drawing on purpose: WRSceneBuilder will panic");
         crate::panics::drawing_ends_on_purpose();
         self.servo
             .break_drawing_thread_for_testing(&self.view().webview);
@@ -2997,7 +2997,7 @@ impl Engine {
         {
             SoftwareRenderingContext::draw_beside(window);
         }
-        eprintln!(
+        note!(
             "preck-shell: the pages' graphics adapter: {}",
             crate::drawing::adapters_note(window, Some(pages), processor)
         );
@@ -3104,7 +3104,7 @@ impl Engine {
         let after_the_clock = self.clock.since_last();
         let started = Instant::now();
         if let Err(error) = self.context.make_current() {
-            eprintln!("preck-shell: the rendering context is not usable: {error:?}");
+            note!("preck-shell: the rendering context is not usable: {error:?}");
             return None;
         }
         self.view().webview.paint();

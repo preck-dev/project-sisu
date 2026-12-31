@@ -49,7 +49,7 @@ impl App {
                 // The leak test of the proxy reads this line to see which page is shown
                 // (`etc/ci/check_proxy_leaks.py`, XT3). It names no address.
                 if screen.which == notice::Which::Proxy {
-                    eprintln!("preck-shell: {}", screen.sentences.join(" "));
+                    note!("preck-shell: {}", screen.sentences.join(" "));
                 }
                 self.set_focus(match screen.first_stop() {
                     Some(index) => Focus::Stop(index),

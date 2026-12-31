@@ -457,7 +457,7 @@ impl Gate {
 
 /// Names an update that was not handed over.
 pub fn left_out(why: &str) {
-    eprintln!("preck-shell: an update of the accessibility tree was left out: {why}");
+    note!("preck-shell: an update of the accessibility tree was left out: {why}");
 }
 
 #[cfg(test)]
