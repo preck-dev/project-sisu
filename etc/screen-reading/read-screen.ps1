@@ -173,6 +173,8 @@ public static class Screen {
         var before = new byte[bytes.Length];
         int changes = 0;
         var samples = new List<string>();
+        // Counted here: a lambda cannot write the `out` argument.
+        int lost = 0;
         // The reading starts half a second from now: the first pictures that the reader gets come late
         // by its own doing. The last one of them stands for what was on the screen at the start.
         long start = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 2;
@@ -204,7 +206,7 @@ public static class Screen {
             }
             double at = (when[first] - start) * 1000.0 / Stopwatch.Frequency;
             if (at < 0) { samples.Clear(); at = 0; }
-            else if (samples.Count > 0) missed += passed[first];
+            else if (samples.Count > 0) lost += passed[first];
             samples.Add(at.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + ":" + value);
             first = (first + 1) % Turns;
             waiting--;
@@ -233,6 +235,7 @@ public static class Screen {
             Check(done(copies), "ReleaseFrame");
         }
         while (take(true)) { }
+        missed = lost;
         read = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
         return string.Join(" ", samples.ToArray());
     }
