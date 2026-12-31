@@ -94,6 +94,8 @@ A frame of the page's own site is as before. So is a frame that asks to give the
 
 **How it differs.** It is stricter than Chrome and Firefox. A frame of another site that the person has not used, and that moves the keyboard to itself when the page sends it a message, does not get it: the page has to call `focus()` on the frame. We do not read the policy, so `allow="focus-without-user-activation"` gives a frame nothing. Use is kept for as long as the document lives, not only for the moment of transient activation. A refused frame's own script sees its `focus` event and then `blur`, as its process moves first and asks then.
 
+**Web platform tests.** Of `focus/` and `html/interaction/focus/`, one changes: `focus/hasfocus-different-site.html` now times out, and Chrome passes it. There a frame of another site, never used, focuses its own field when the page sends it a message. To the first process that message is like any other, and a page sends many to frames that are to have no keys, so it does not count as handing over.
+
 ## In the window
 
 - The setting `cookies.third_party`: `blocked` (the usual value in both protection modes) or `allowed`. Only `allowed` allows.
