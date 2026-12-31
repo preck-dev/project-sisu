@@ -8,7 +8,7 @@
 //! (`docs/design/ux/page-messages.md`): showing the box over the page area of its tab, its keys,
 //! and answering. What the box says is [`crate::page_message`]'s to say.
 
-use iced::widget::{mouse_area, opaque, scrollable, text_input};
+use iced::widget::{column, mouse_area, opaque, scrollable, text_input};
 
 use super::*;
 use crate::page_message::{Kind, LONGEST_VALUE, Pressed, Shown, Stop, clean};
