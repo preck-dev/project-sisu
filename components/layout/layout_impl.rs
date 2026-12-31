@@ -198,6 +198,9 @@ pub struct LayoutThread {
     /// layout trees remain the same.
     need_new_display_list: Cell<bool>,
 
+    /// Whether script ever added a `wheel` listener that is not passive in this document.
+    can_prevent_wheel: Cell<bool>,
+
     /// Whether a style traversal of this document has ever met a query container. Only
     /// then are the container sizes looked at after a layout.
     has_size_containers: Cell<bool>,
@@ -963,6 +966,12 @@ impl Layout for LayoutThread {
         self.need_new_display_list.set(true);
     }
 
+    fn note_listener_that_can_prevent_wheel(&self) {
+        if !self.can_prevent_wheel.replace(true) {
+            self.need_new_display_list.set(true);
+        }
+    }
+
     fn left_out_of_last_list(&self) -> u32 {
         self.last_list.left_out()
     }
@@ -1109,6 +1118,7 @@ impl LayoutThread {
             device_has_changed: false,
             need_containing_block_calculation: Cell::new(false),
             need_new_display_list: Cell::new(false),
+            can_prevent_wheel: Cell::new(false),
             has_size_containers: Cell::new(false),
             container_queries_pending: Cell::new(false),
             reflow_number: Cell::new(0),
@@ -2123,6 +2133,7 @@ impl LayoutThread {
             reflow_request.halt_lcp,
         );
         stacking_context_tree.paint_info.paint_timing_report = paint_timing_report;
+        stacking_context_tree.paint_info.can_prevent_wheel = self.can_prevent_wheel.get();
 
         if let Some(candidate) = &lcp_candidate {
             stacking_context_tree.paint_info.lcp_candidate = Some((candidate.id, candidate.size));

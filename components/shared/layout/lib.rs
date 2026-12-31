@@ -525,6 +525,9 @@ pub trait Layout {
     /// Marks that this layout needs to produce a new display list for rendering updates.
     fn set_needs_new_display_list(&self);
 
+    /// Script added a `wheel` listener that is not passive. The display lists from now on say so.
+    fn note_listener_that_can_prevent_wheel(&self);
+
     /// How many boxes the last display list left out as too far from the visible area, for
     /// tests.
     fn left_out_of_last_list(&self) -> u32;

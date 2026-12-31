@@ -544,7 +544,7 @@ impl WebViewRenderer {
         &mut self,
         render_api: &RenderApi,
         event: InputEventAndId,
-    ) -> bool {
+    ) -> Option<Option<PipelineId>> {
         let event_point = event
             .event
             .point()
@@ -566,7 +566,7 @@ impl WebViewRenderer {
                 .or_else(|| self.release_outside_the_page(&event.event, point));
                 if hit_test_result.is_none() {
                     warn!("Empty hit test result for input event, ignoring.");
-                    return false;
+                    return None;
                 }
                 hit_test_result
             },
@@ -610,13 +610,14 @@ impl WebViewRenderer {
             }
         }
 
+        let hit_pipeline = hit_test_result.as_ref().map(|hit| hit.pipeline_id);
         if let Err(error) = self.embedder_to_constellation_sender.send(
             EmbedderToConstellationMessage::ForwardInputEvent(self.id, event, hit_test_result),
         ) {
             warn!("Sending event to constellation failed ({error:?}).");
-            false
+            None
         } else {
-            true
+            Some(hit_pipeline)
         }
     }
 
@@ -630,12 +631,29 @@ impl WebViewRenderer {
             return self.on_touch_event(render_api, repaint_reason, touch_event, event_and_id.id);
         }
 
-        if let InputEvent::Wheel(wheel_event) = event_and_id.event {
-            self.pending_wheel_events
-                .insert(event_and_id.id, wheel_event);
-        }
+        let id = event_and_id.id;
+        let wheel_event = match event_and_id.event {
+            InputEvent::Wheel(wheel_event) => Some(wheel_event),
+            _ => None,
+        };
+        let sent = self.dispatch_input_event_with_hit_testing(render_api, event_and_id);
 
-        self.dispatch_input_event_with_hit_testing(render_api, event_and_id)
+        if let Some(wheel_event) = wheel_event {
+            // Where no script could prevent the scroll, it does not wait for script's answer,
+            // which comes late while script is busy.
+            let at_once = sent.flatten().is_some_and(|pipeline_id| {
+                self.pipelines
+                    .get(&pipeline_id)
+                    .is_some_and(|details| !details.can_prevent_wheel)
+            });
+            if at_once {
+                self.scroll_by_wheel(wheel_event);
+            } else {
+                // The answer is handled on this thread, so never before this.
+                self.pending_wheel_events.insert(id, wheel_event);
+            }
+        }
+        sent.is_some()
     }
 
     fn send_touch_event(
@@ -653,7 +671,9 @@ impl WebViewRenderer {
             id,
         };
 
-        let result = self.dispatch_input_event_with_hit_testing(render_api, input_event_and_id);
+        let result = self
+            .dispatch_input_event_with_hit_testing(render_api, input_event_and_id)
+            .is_some();
 
         // We only post-process events that are actually cancelable. Uncancelable ones
         // are processed immediately and can be ignored once they have been sent to the
@@ -1716,28 +1736,29 @@ impl WebViewRenderer {
         if let Some(wheel_event) = self.pending_wheel_events.remove(&id) &&
             !result.contains(InputEventResult::DefaultPrevented)
         {
-            // A scroll delta for a wheel event is the inverse of the wheel delta.
-            let scroll_delta =
-                DeviceVector2D::new(-wheel_event.delta.x as f32, -wheel_event.delta.y as f32);
-            let scroll = Scroll::Delta(scroll_delta.into());
-            // With less motion the page jumps. So does a page that is zoomed in with two
-            // fingers, where a scroll first moves what of it is looked at.
-            if wheel_event.glide &&
-                scroll_glides_allowed() &&
-                self.pinch_zoom.zoom_factor().0 == 1.0
-            {
-                let point = wheel_event
-                    .point
-                    .as_device_point(self.device_pixels_per_page_pixel());
-                self.pending_scroll_zoom_events
-                    .push(ScrollZoomEvent::Glide(ScrollEvent {
-                        scroll,
-                        point,
-                        scroll_type: ScrollType::InputEvents,
-                    }));
-            } else {
-                self.notify_scroll_event(scroll, wheel_event.point);
-            }
+            self.scroll_by_wheel(wheel_event);
+        }
+    }
+
+    fn scroll_by_wheel(&mut self, wheel_event: WheelEvent) {
+        // A scroll delta for a wheel event is the inverse of the wheel delta.
+        let scroll_delta =
+            DeviceVector2D::new(-wheel_event.delta.x as f32, -wheel_event.delta.y as f32);
+        let scroll = Scroll::Delta(scroll_delta.into());
+        // With less motion the page jumps. So does a page that is zoomed in with two
+        // fingers, where a scroll first moves what of it is looked at.
+        if wheel_event.glide && scroll_glides_allowed() && self.pinch_zoom.zoom_factor().0 == 1.0 {
+            let point = wheel_event
+                .point
+                .as_device_point(self.device_pixels_per_page_pixel());
+            self.pending_scroll_zoom_events
+                .push(ScrollZoomEvent::Glide(ScrollEvent {
+                    scroll,
+                    point,
+                    scroll_type: ScrollType::InputEvents,
+                }));
+        } else {
+            self.notify_scroll_event(scroll, wheel_event.point);
         }
     }
 
