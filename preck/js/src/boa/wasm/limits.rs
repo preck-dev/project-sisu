@@ -456,6 +456,12 @@ mod tests {
         drop(small);
         assert!(Code::take_or_collect(2000).is_none());
         assert_eq!(collections_for_limits(), collections + 3);
+        // A memory that comes back is another kind.
+        let mut store = Limits::default();
+        assert!(store.take_objects(1, 0, 0));
+        drop(store);
+        assert!(Code::take_or_collect(2000).is_none());
+        assert_eq!(collections_for_limits(), collections + 3);
         drop(large);
         let _again = Code::take(PROCESS_CODE).expect("all of it");
         assert!(Code::take_or_collect(2000).is_none());
