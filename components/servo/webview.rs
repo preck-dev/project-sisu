@@ -282,10 +282,12 @@ impl WebView {
 
     pub(crate) fn request_create_new(
         &self,
+        activation: Option<InputEventId>,
         response_sender: GenericSender<Option<NewWebViewDetails>>,
     ) {
         let request = CreateNewWebViewRequest {
             servo: self.servo(),
+            activation,
             responder: AutomaticResponder::new(response_sender, None),
         };
         self.delegate().request_create_new(self.clone(), request);

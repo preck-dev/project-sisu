@@ -49,6 +49,9 @@ impl FrontOrder {
     }
 }
 
+/// No preference gives more, so that the engine can add the room to its bound.
+const MOST_MIB: u64 = 1024;
+
 /// The thread that has the room.
 struct Given {
     event_loop: Weak<EventLoop>,
@@ -72,7 +75,7 @@ impl RoomForScripts {
     /// Gives the room to the thread of the page in front, and takes it from the one that had it. At each look the
     /// thread hears again that it has the room, so that it can see whether it used it in the meantime.
     pub(crate) fn settle(&mut self, front: Option<&Rc<EventLoop>>) {
-        let most = pref!(js_kept_scripts_front_mib) << 20;
+        let most = pref!(js_kept_scripts_front_mib).min(MOST_MIB) << 20;
         let Some(front) = front.filter(|_| most > 0) else {
             self.take_back();
             self.next_look = None;

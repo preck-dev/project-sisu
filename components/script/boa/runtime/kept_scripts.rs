@@ -93,7 +93,7 @@ pub(crate) fn share_with_documents_of_the_same_sites(cx: &mut JSContext, documen
 /// The constellation says how much room this thread has, and says it again from time to time while there is some.
 /// Without use since `js_kept_scripts_idle_seconds` the engine gets nothing of it.
 pub(crate) fn set_room(cx: &mut JSContext, given: u64) {
-    let given = usize::try_from(given).unwrap_or(usize::MAX);
+    let given = usize::try_from(given).unwrap_or_default();
     let mut room = ROOM.get();
     let uses = js::kept_scripts::uses(cx);
     let now = Instant::now();

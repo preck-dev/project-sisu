@@ -39,6 +39,10 @@ const MIB: f64 = 1024. * 1024.;
 /// each, a byte for each. Together that is more than the 16 MiB that a thread gets by itself.
 const LONG: usize = 9_500_000;
 
+/// The bytes that the process of a page keeps. A script's text counts only when the page that read it is collected,
+/// so each question asks for that too, for the next one.
+const KEPT: &str = "TestUtils.gc(); TestUtils.keptScriptBytes()";
+
 struct Browser {
     servo_test: ServoTest,
     _server: Server,
@@ -120,8 +124,7 @@ impl Browser {
         let last = Cell::new(f64::NAN);
         let limit = page_limit(Duration::from_secs(10));
         spin_for_at_most(&self.servo_test, limit, || {
-            let bytes =
-                evaluate_javascript(&self.servo_test, tab.clone(), "TestUtils.keptScriptBytes()");
+            let bytes = evaluate_javascript(&self.servo_test, tab.clone(), KEPT);
             if let Ok(JSValue::Number(bytes)) = bytes {
                 last.set(bytes);
             }
@@ -239,15 +242,16 @@ fn test_without_the_room_a_long_script_is_not_kept() {
     let limit = Duration::from_secs(2);
     let most = Cell::new(0.);
     spin_for_at_most(&browser.servo_test, limit, || {
-        let bytes = evaluate_javascript(
-            &browser.servo_test,
-            tab.clone(),
-            "TestUtils.keptScriptBytes()",
-        );
+        let bytes = evaluate_javascript(&browser.servo_test, tab.clone(), KEPT);
         if let Ok(JSValue::Number(bytes)) = bytes {
             most.set(bytes.max(most.get()));
         }
         true
     });
-    assert!(most.get() > 0. && is_short(most.get()), "{}", most.get());
+    // The text is kept, so the pages were collected, and there was no room for the function's code.
+    assert!(
+        most.get() > LONG as f64 && is_short(most.get()),
+        "{}",
+        most.get()
+    );
 }

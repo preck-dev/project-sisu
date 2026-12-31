@@ -129,7 +129,7 @@ Ten buttons and the like, twenty-odd form fields and nine images and drawings ar
 | 10 | Tables: rows, cells, headers, caption | `table`, `tr-head`, `th-1`, `td` | Generic containers | Nothing |
 | 11 | The content of a frame | `iframe` | A generic container with nothing below it | Nothing |
 | 12 | Text that CSS generates | `generated` | Not in the tree. The paragraph's own words are | Nothing |
-| 13 | Content hidden from everyone, or from assistive tools only | `invisible` (`visibility: hidden`), `hidden-aria` (`aria-hidden`) | **Present, with their words, as if visible** | Both paragraphs, as groups. Their words would follow the moment text does |
+| 13 | Content hidden from everyone, or from assistive tools only | `invisible` (`visibility: hidden`), `hidden-aria` (`aria-hidden`) | **Present, with their words, as if visible** at `71d2d19`. Since issues #2479 and #2510 the words and `aria-label` names of hidden content are left out | Both paragraphs, as groups. Their words would follow the moment text does |
 | 14 | Controls made with ARIA, and ARIA states | `div-button`, `aria-checkbox`, `aria-textbox`, `aria-listitem`, `button-pressed`, `button-expanded` | Generic containers. No state is read | Nothing. `aria-list` is a list with no items |
 | 15 | Which element has the keyboard | — | The tree records it, when the element is not a generic container | The window, whatever is done ([5.3](#53-requests-from-outside)) |
 | 16 | Requests from outside: press, type, select | — | Press, take the keyboard and scroll are carried out. The rest are dropped | Offered on links only |
@@ -139,7 +139,7 @@ Ten buttons and the like, twenty-odd form fields and nine images and drawings ar
 | 20 | Tooltips and descriptions | `p-title`, `img-title`, `input-described` | Not read | Nothing |
 | 21 | The role of some elements that depends on where they are | `banner`, `footer`, `text` | `header`, `footer` and `section` get one role wherever they stand | As in the tree |
 
-Row 13 is the one fault in this table that is not an absence. It does no harm today, because no words reach the platform. It turns into words read aloud that the page's author hid, on the day text is exposed.
+Row 13 was the one fault in this table that is not an absence. It did no harm while no words reached the platform, and would have turned into words read aloud that the page's author hid, on the day text is exposed. It is mended (#2479, #2510).
 
 ## 4. Where each missing kind would come from
 
