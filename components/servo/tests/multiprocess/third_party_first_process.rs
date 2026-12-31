@@ -9,6 +9,9 @@
 //! too, so the frame here is let through (its site is excepted), then keeps its script busy while
 //! the exception is taken back: its process has not heard of that when it asks, and the first
 //! process has.
+//!
+//! In one process the frame hears of it at once: `new SharedWorker` then throws, and nothing
+//! that the script says after that statement is sent (issue #2446).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -121,8 +124,7 @@ fn test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site()
                 "/top" => TOP,
                 "/embedded" => EMBEDDED,
                 "/own" => OWN,
-                // Slowly, so that the frame asks a few times only: thousands of requests in one
-                // go leave its later ones waiting.
+                // Slowly, so that the frame does not ask thousands of times while it waits.
                 "/released" => {
                     std::thread::sleep(Duration::from_millis(200));
                     if released.load(Ordering::SeqCst) {
