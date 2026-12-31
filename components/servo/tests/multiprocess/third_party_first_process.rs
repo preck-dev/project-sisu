@@ -121,8 +121,7 @@ fn test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site()
                 "/top" => TOP,
                 "/embedded" => EMBEDDED,
                 "/own" => OWN,
-                // Slowly, so that the frame asks a few times only: thousands of requests in one
-                // go leave its later ones waiting.
+                // Slowly, so that the frame does not ask thousands of times while it waits.
                 "/released" => {
                     std::thread::sleep(Duration::from_millis(200));
                     if released.load(Ordering::SeqCst) {
@@ -173,6 +172,7 @@ fn test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site()
 
     evaluate_javascript(
         &servo_test,
+        // The test keeps a handle: the tab closes with the last one, and its requests with it.
         top.clone(),
         "document.querySelector('iframe').contentWindow.postMessage('go', '*')",
     )
