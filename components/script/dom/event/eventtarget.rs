@@ -596,6 +596,23 @@ impl EventTarget {
         false
     }
 
+    /// For a listener that is not passive, added to this target. If it is for `wheel`, `Paint`
+    /// may no longer scroll the document before script has had the event. Nothing takes this
+    /// back: a listener that was removed only costs the time it cost before.
+    fn note_if_it_can_prevent_wheel(&self, ty: &Atom) {
+        if &**ty != "wheel" {
+            return;
+        }
+        // These are all that a wheel event passes on its way.
+        if let Some(window) = self.downcast::<Window>() {
+            window.layout().note_listener_that_can_prevent_wheel();
+        } else if let Some(node) = self.downcast::<Node>() {
+            node.owner_window()
+                .layout()
+                .note_listener_that_can_prevent_wheel();
+        }
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#event-handler-attributes:event-handlers-11>
     fn set_inline_event_listener(&self, ty: Atom, listener: &mut Option<InlineEventListener>) {
         let mut handlers = self.ensure_handlers();
@@ -630,6 +647,9 @@ impl EventTarget {
                         passive: self.default_passive_value(&ty),
                         removed: false,
                     })));
+                    if !self.default_passive_value(&ty) {
+                        self.note_if_it_can_prevent_wheel(&ty);
+                    }
                     self.notify_listener_added(&ty)
                 }
             },
@@ -1103,6 +1123,9 @@ impl EventTarget {
                 passive,
                 removed: false,
             })));
+            if !passive {
+                self.note_if_it_can_prevent_wheel(&ty);
+            }
             self.notify_listener_added(&ty);
         }
     }
