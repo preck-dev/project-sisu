@@ -24,6 +24,8 @@ use crate::multiprocess::sandboxing_flags::Popups;
 tests![
     test_a_tab_opened_with_noopener_stays_without_an_opener_in_one_process,
     test_a_tab_opened_with_noopener_stays_without_an_opener_in_several_processes,
+    test_closed_noopener_tabs_are_forgotten_by_their_opener_in_one_process,
+    test_closed_noopener_tabs_are_forgotten_by_their_opener_in_several_processes,
 ];
 
 /// How the first page opens the new tab. `opener` is the one that keeps the tie.
@@ -35,6 +37,80 @@ fn test_a_tab_opened_with_noopener_stays_without_an_opener_in_one_process() {
 
 fn test_a_tab_opened_with_noopener_stays_without_an_opener_in_several_processes() {
     open_tabs_and_load_in_them(true);
+}
+
+fn test_closed_noopener_tabs_are_forgotten_by_their_opener_in_one_process() {
+    close_tabs_and_count_in_the_opener(false);
+}
+
+fn test_closed_noopener_tabs_are_forgotten_by_their_opener_in_several_processes() {
+    close_tabs_and_count_in_the_opener(true);
+}
+
+fn close_tabs_and_count_in_the_opener(multiprocess: bool) {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut opts = opts::Opts::default();
+        opts.multiprocess = multiprocess;
+        let mut preferences = prefs::Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.dom_servo_helpers_enabled = true;
+        builder.opts(opts).preferences(preferences)
+    });
+    // After Servo: a server that is made first starts the async runtime, which Servo then cannot.
+    let (server, url) = make_server(
+        move |request: HyperRequest<Incoming>,
+              response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            let body = match request.uri().path() {
+                "/opener" => "<body><a href='/loaded' target=_blank>a</a>",
+                _ => "<body>loaded",
+            };
+            response
+                .headers_mut()
+                .insert(CONTENT_TYPE, HeaderValue::from_static("text/html"));
+            *response.body_mut() = make_body(body.as_bytes().to_vec());
+        },
+    );
+    let popups = Rc::new(Popups {
+        rendering_context: servo_test.rendering_context.clone(),
+        opened: RefCell::new(Vec::new()),
+    });
+    let opener = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(popups.clone())
+        .url(url.as_url().join("/opener").expect("an address"))
+        .build();
+    assert!(comes_true(
+        &servo_test,
+        &opener,
+        "document.readyState === 'complete'"
+    ));
+    let answer = |script: &str| evaluate_javascript(&servo_test, opener.clone(), script.to_owned());
+    let before = answer("window.before = ServoTestUtils.windowProxyCount(); true");
+    assert_eq!(before, Ok(JSValue::Boolean(true)));
+    for _ in 0..3 {
+        let clicked = answer("document.querySelector('a').click(); true");
+        assert_eq!(clicked, Ok(JSValue::Boolean(true)));
+        servo_test.spin(|| popups.opened.borrow().is_empty());
+        let tab = popups.opened.borrow()[0].clone();
+        assert!(comes_true(
+            &servo_test,
+            &tab,
+            "location.pathname === '/loaded' && document.readyState === 'complete'"
+        ));
+        // The last handle of the tab goes: the embedder closes it.
+        drop(tab);
+        popups.opened.borrow_mut().clear();
+    }
+    let forgotten = comes_true(
+        &servo_test,
+        &opener,
+        "ServoTestUtils.windowProxyCount() === window.before",
+    );
+    assert!(
+        forgotten,
+        "the opener still keeps closed tabs: {:?}",
+        answer("[window.before, ServoTestUtils.windowProxyCount()].join()")
+    );
+    let _ = server.close();
 }
 
 /// The first page of `case`, which opens `/tab` in a new tab named `tab-{case}` if it can name it.

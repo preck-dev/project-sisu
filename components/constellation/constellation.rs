@@ -6228,11 +6228,12 @@ where
             }
         }
 
-        let browsing_context_group = self.browsing_context_group_for_webview_id(&webview_id);
         for (id, event_loop) in event_loops {
-            // No new page may go to a thread that is exiting.
-            if let Some(group) = &browsing_context_group {
-                group
+            // No new page may go to a thread that is exiting. Any group may name it: the blank
+            // page of a tab opened with `noopener` is in a thread of its opener's group.
+            for webview in self.webviews.values() {
+                webview
+                    .browsing_context_group()
                     .borrow_mut()
                     .event_loops
                     .retain(|_, other| other.upgrade().is_none_or(|other| other.id() != id));
@@ -7414,6 +7415,7 @@ where
             &load_data,
             popup_sandboxing_flags,
         );
+        let blank_event_loop = Rc::downgrade(&script_sender);
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             new_browsing_context_id,
@@ -7465,6 +7467,7 @@ where
         new_webview.opened_by_page = true;
         new_webview.opened_with_noopener = noopener.then_some(OpenedWithNoopener {
             blank: new_pipeline_id,
+            blank_event_loop,
             name,
         });
 
@@ -11798,7 +11801,8 @@ where
 
     /// Tell every event loop of the tab's browsing context group that its handles to
     /// `browsing_context_id` are no use. Without this a `WindowProxy` for a frame of another
-    /// thread would stay after its frame.
+    /// thread would stay after its frame. For a tab that was opened with `noopener`, the event
+    /// loop of its blank page is told too: the opener's, which is not in the tab's group.
     fn tell_group_that_a_context_is_closed(
         &self,
         webview_id: WebViewId,
@@ -11808,21 +11812,25 @@ where
         if self.shutting_down {
             return;
         }
+        let blank_event_loop = self
+            .webviews
+            .get(&webview_id)
+            .and_then(|webview| webview.opened_with_noopener.as_ref())
+            .and_then(|opened| opened.blank_event_loop.upgrade());
+        let of_the_group = self
+            .pipelines
+            .values()
+            .filter(|pipeline| self.tabs_share_group(webview_id, pipeline.webview_id))
+            .map(|pipeline| &pipeline.event_loop);
         let mut told = FxHashSet::default();
-        for pipeline in self.pipelines.values() {
-            if !self.tabs_share_group(webview_id, pipeline.webview_id) ||
-                !told.insert(pipeline.event_loop.id())
-            {
+        for event_loop in of_the_group.chain(&blank_event_loop) {
+            if !told.insert(event_loop.id()) {
                 continue;
             }
-            if let Err(error) =
-                pipeline
-                    .event_loop
-                    .send(ScriptThreadMessage::BrowsingContextClosed(
-                        webview_id,
-                        browsing_context_id,
-                    ))
-            {
+            if let Err(error) = event_loop.send(ScriptThreadMessage::BrowsingContextClosed(
+                webview_id,
+                browsing_context_id,
+            )) {
                 debug!("Could not tell an event loop that a frame or tab is closed ({error}).");
             }
         }

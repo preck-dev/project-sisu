@@ -4,7 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -26,6 +26,7 @@ use crate::browsingcontext::{
     BrowsingContext, FullyActiveBrowsingContextsIterator, NewBrowsingContextInfo,
 };
 use crate::constellation::BrowsingContextGroup;
+use crate::event_loop::EventLoop;
 use crate::kept_history_states::KeptHistoryStates;
 use crate::pipeline::Pipeline;
 use crate::screenshot_readiness_request::{ScreenshotReadinessRequest, ScreenshotRequestState};
@@ -183,6 +184,9 @@ pub(crate) struct ConstellationWebView {
 pub(crate) struct OpenedWithNoopener {
     /// The blank page that the window began with, in its opener's event loop.
     pub blank: PipelineId,
+    /// That event loop, which is not one of the window's group and keeps a `WindowProxy` for
+    /// the window until it is told that the window is closed.
+    pub blank_event_loop: Weak<EventLoop>,
     /// The name that the window was opened under. The page that takes the blank one's place is
     /// in another event loop, which has to be told.
     pub name: Option<String>,
