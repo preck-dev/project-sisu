@@ -126,7 +126,7 @@ fn the_list_stays_while_the_page_waits_and_goes_with_the_request() {
 #[test]
 fn the_list_closes_when_the_window_shows_no_page_of_the_web() {
     let mut app = open();
-    app.tabs.active_mut().content = Content::NewTab;
+    app.tabs.active_mut().content = Content::Start(crate::start_page::StartPage::NewTab);
     let _ = app.follow_select_of(Some(1), None);
     assert!(app.select.is_none());
 }
