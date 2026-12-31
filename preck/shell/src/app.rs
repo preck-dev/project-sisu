@@ -128,6 +128,8 @@ mod location;
 mod menu;
 mod motion;
 mod moved;
+#[cfg(test)]
+mod new_tabs_tests;
 mod notices;
 mod open_tabs;
 mod page_area;

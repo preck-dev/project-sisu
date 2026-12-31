@@ -24,10 +24,15 @@ pub enum Leave {
     #[default]
     None,
     /// A click or a key press: one tab, `behind` the page if Ctrl was held.
-    Given { at: Instant, behind: bool },
+    Given {
+        at: Instant,
+        behind: bool,
+        /// The number of that input. Only a request that the engine says came of it counts.
+        input: u64,
+    },
     /// A press of the middle button. The window opens a link that it lands on by itself, so the
     /// engine's request that comes with it is not answered, and nothing is said of it.
-    Middle { at: Instant },
+    Middle { at: Instant, input: u64 },
 }
 
 /// What becomes of a page's request for a tab.
@@ -52,32 +57,34 @@ pub fn script_may_close(tabs: usize, by_page: bool) -> bool {
 }
 
 /// Answers a request made at `now` by a page whose tab holds `leave`, which is used up if it
-/// counts for that page. `reached`: the engine says that it does (the click was not merely around
-/// a frame of another site that asks). `allowed`:
+/// counts for that page. `click`: the number of the last input that the engine says reaches the
+/// page (none if the click was merely around a frame of another site that asks). The leave
+/// counts only if it is of that very input: a request made before it is not its own. `allowed`:
 /// the person allows the site to open tabs. `open_unasked`: how many tabs of the window were
 /// opened without a leave and are still open.
 pub fn answer(
     leave: &mut Leave,
-    reached: bool,
+    click: Option<u64>,
     now: Instant,
     allowed: bool,
     unasked: &mut Unasked,
     open_unasked: usize,
 ) -> Answer {
     // Left for the page that the click was on.
-    let held = if reached {
-        std::mem::take(leave)
-    } else {
-        Leave::None
+    let held = match *leave {
+        Leave::Given { input, .. } | Leave::Middle { input, .. } if click == Some(input) => {
+            std::mem::take(leave)
+        },
+        _ => Leave::None,
     };
     match held {
-        Leave::Given { at, behind } if now.saturating_duration_since(at) < LEAVE_LASTS => {
+        Leave::Given { at, behind, .. } if now.saturating_duration_since(at) < LEAVE_LASTS => {
             return Answer::Open {
                 front: !behind,
                 unasked: false,
             };
         },
-        Leave::Middle { at } if now.saturating_duration_since(at) < LEAVE_LASTS => {
+        Leave::Middle { at, .. } if now.saturating_duration_since(at) < LEAVE_LASTS => {
             return Answer::Ignored;
         },
         _ => {},
@@ -113,7 +120,7 @@ mod tests {
     };
 
     fn ask(leave: &mut Leave, now: Instant, allowed: bool) -> Answer {
-        answer(leave, true, now, allowed, &mut Unasked::default(), 0)
+        answer(leave, Some(1), now, allowed, &mut Unasked::default(), 0)
     }
 
     #[test]
@@ -129,12 +136,14 @@ mod tests {
         let mut leave = Leave::Given {
             at: now,
             behind: false,
+            input: 1,
         };
         assert_eq!(ask(&mut leave, now, false), FRONT);
         assert_eq!(ask(&mut leave, now, false), Answer::Blocked);
         let mut old = Leave::Given {
             at: now,
             behind: false,
+            input: 1,
         };
         assert_eq!(ask(&mut old, now + LEAVE_LASTS, false), Answer::Blocked);
     }
@@ -145,9 +154,15 @@ mod tests {
         let mut leave = Leave::Given {
             at: now,
             behind: false,
+            input: 1,
         };
         assert_eq!(
-            answer(&mut leave, false, now, false, &mut Unasked::default(), 0),
+            answer(&mut leave, None, now, false, &mut Unasked::default(), 0),
+            Answer::Blocked
+        );
+        // Nor does a request that came of an earlier input.
+        assert_eq!(
+            answer(&mut leave, Some(0), now, false, &mut Unasked::default(), 0),
             Answer::Blocked
         );
         assert_eq!(ask(&mut leave, now, false), FRONT);
@@ -159,6 +174,7 @@ mod tests {
         let mut ctrl = Leave::Given {
             at: now,
             behind: true,
+            input: 1,
         };
         assert_eq!(
             ask(&mut ctrl, now, false),
@@ -168,7 +184,7 @@ mod tests {
             }
         );
         assert_eq!(
-            ask(&mut Leave::Middle { at: now }, now, true),
+            ask(&mut Leave::Middle { at: now, input: 1 }, now, true),
             Answer::Ignored
         );
     }
@@ -179,21 +195,24 @@ mod tests {
         let mut unasked = Unasked::default();
         let mut none = Leave::None;
         for _ in 0..UNASKED_AT_ONCE {
-            assert_eq!(answer(&mut none, true, now, true, &mut unasked, 0), UNASKED);
+            assert_eq!(
+                answer(&mut none, Some(1), now, true, &mut unasked, 0),
+                UNASKED
+            );
         }
         assert_eq!(
-            answer(&mut none, true, now, true, &mut unasked, 0),
+            answer(&mut none, Some(1), now, true, &mut unasked, 0),
             Answer::Blocked
         );
         let later = now + UNASKED_WITHIN;
         assert_eq!(
-            answer(&mut none, true, later, true, &mut unasked, 0),
+            answer(&mut none, Some(1), later, true, &mut unasked, 0),
             UNASKED
         );
         assert_eq!(
             answer(
                 &mut none,
-                true,
+                Some(1),
                 later,
                 true,
                 &mut unasked,

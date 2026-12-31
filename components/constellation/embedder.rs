@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use embedder_traits::{
-    InputEventOutcome, JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId,
+    InputEventId, InputEventOutcome, JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId,
     MediaSessionEvent, NewWebViewDetails, TraversalId,
 };
 use servo_base::generic_channel::GenericSender;
@@ -36,8 +36,12 @@ pub enum ConstellationToEmbedderMsg {
         Result<JSValue, JavaScriptEvaluationError>,
     ),
     /// Whether or not to allow script to open a new tab/browser
-    /// The flag says whether the user's last click or key press counts for the page that asks.
-    AllowOpeningWebView(WebViewId, bool, GenericSender<Option<NewWebViewDetails>>),
+    /// With the user's last click or key press, if it counts for the page that asks.
+    AllowOpeningWebView(
+        WebViewId,
+        Option<InputEventId>,
+        GenericSender<Option<NewWebViewDetails>>,
+    ),
     /// Whether or not to allow a pipeline to load a url. The flag says whether the pipeline is
     /// the top-level document of the webview (and not one of its inner frames).
     AllowNavigationRequest(

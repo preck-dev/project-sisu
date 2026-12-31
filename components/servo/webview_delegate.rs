@@ -937,16 +937,18 @@ impl PromptDialog {
 /// Refer to the documentation of [`WebViewDelegate::request_create_new`] for more information.
 pub struct CreateNewWebViewRequest {
     pub(crate) servo: Servo,
-    pub(crate) activated: bool,
+    pub(crate) activation: Option<InputEventId>,
     pub(crate) responder: AutomaticResponder<Option<NewWebViewDetails>>,
 }
 
 impl CreateNewWebViewRequest {
-    /// Whether the user's last click or key press counts for the page that asks: it was on that
-    /// page, in a frame below it, or on a page of the same origin around it. Says nothing of when
-    /// that was; an embedder that blocks popups keeps the time itself.
-    pub fn activation_reaches_asker(&self) -> bool {
-        self.activated
+    /// The user's last click or key press, if it counts for the page that asks: it was on that
+    /// page, in a frame below it, or on a page of the same origin around it. It is the number
+    /// that [`crate::WebView::notify_input_event`] or
+    /// [`crate::Servo::forward_accessibility_action`] gave for it, so that an embedder that
+    /// blocks popups can tell it from a later one. Says nothing of when that was.
+    pub fn activation_reaching_asker(&self) -> Option<InputEventId> {
+        self.activation
     }
 
     /// Returns a [`WebViewBuilder`] that can be used to create a new auxiliary [`WebView`].

@@ -479,7 +479,13 @@ impl App {
         };
         // A script does not close a window that the person opened.
         if !crate::new_tab::script_may_close(self.tabs.len(), tab.by_page) {
-            return Task::none();
+            // The engine has taken the page away already: a new tab page takes its place.
+            let opened = self.open_in_front(String::new());
+            let closed = match self.tabs.place_of(id) {
+                Some(place) => self.close_tab(place),
+                None => Task::none(),
+            };
+            return Task::batch([opened, closed]);
         }
         let opener = tab.opener.and_then(|opener| self.tabs.place_of(opener));
         // Back to the page that opened it, if this one was in front.

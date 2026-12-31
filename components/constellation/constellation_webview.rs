@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use embedder_traits::user_contents::UserContentManagerId;
 use embedder_traits::{
-    InputEvent, LoadStatus, MouseButtonAction, MouseLeftViewportEvent, Theme, TouchEventType,
-    ViewportDetails,
+    InputEvent, InputEventId, LoadStatus, MouseButtonAction, MouseLeftViewportEvent, Theme,
+    TouchEventType, ViewportDetails,
 };
 use euclid::Size2D;
 use keyboard_types::{Key, KeyState, NamedKey};
@@ -48,6 +48,8 @@ fn is_activating(event: &InputEvent) -> bool {
         InputEvent::Touch(touch) => matches!(touch.event_type, TouchEventType::Up),
         InputEvent::Keyboard(keyboard) => {
             keyboard.event.state == KeyState::Down &&
+                // A key that is held down is one act.
+                !keyboard.event.repeat &&
                 !matches!(
                     keyboard.event.key,
                     Key::Named(
@@ -120,7 +122,8 @@ pub(crate) struct ConstellationWebView {
     /// The page that the user's last activating input was sent to: a press of a button, the end
     /// of a touch or a key press. Kept here, so that which pages a click reaches is not for a
     /// page's process to say.
-    pub activated_pipeline: Option<PipelineId>,
+    /// Which input that was is kept with it, so that an embedder can tell it from a later one.
+    pub last_activation: Option<(PipelineId, InputEventId)>,
 
     /// The joint session history for this webview.
     pub session_history: JointSessionHistory,
@@ -316,7 +319,7 @@ impl ConstellationWebView {
             browsing_context_group,
             focused_browsing_context_id,
             hovered_browsing_context_id: None,
-            activated_pipeline: None,
+            last_activation: None,
             session_history: JointSessionHistory::new(),
             session_history_traversal_request_queue: Default::default(),
             ongoing_history_traversal_request: None,
@@ -522,7 +525,7 @@ impl ConstellationWebView {
         // the page write to the clipboard for a while, and read it once (docs/design/
         // process-broker.md, checks 5 and 28).
         if is_activating(&event.event.event) {
-            self.activated_pipeline = Some(pipeline.id);
+            self.last_activation = Some((pipeline.id, event.event.id));
         }
         pipeline
             .event_loop

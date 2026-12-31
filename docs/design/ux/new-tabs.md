@@ -28,7 +28,9 @@ a form with a `target`, and `window.open` reach the window through
 - **NT5. One tab for each click or key press of the person.** The window keeps the record, not the
   page's process: a press of the main or right button on the page, or a key that counts for rule PG1,
   is one *leave*. It ends after 5 seconds, or when it is used. The release of the same click gives no
-  second one. The middle button gives none and takes away one that is left.
+  second one. The middle button gives none and takes away one that is left. A leave is of one input:
+  a request counts only if the engine says that it came of that very click or key press, so one
+  that was already on its way does not take the next. A press by a screen reader gives a leave too.
 - **NT6. Without a leave the request is refused** (`window.open` returns `null`), and the site button
   says "A new tab was blocked." with "Allow new tabs on this site".
 - **NT7. A site that was allowed** may open without a leave. Such a tab opens **behind**, never in front. The answer is kept for the site, in the profile, and "Block new tabs on this site" takes it
@@ -50,7 +52,8 @@ process.
   the standard's rule of what a script may close. The window then closes the tab, and shows the opener
   if that tab was in front and the opener is still there.
 - **NT10. The only tab of a window** is closed by a script only if a page opened it. Otherwise a page
-  given on the command line could close the window.
+  given on the command line could close the window. Its page is gone in the engine all the same, so
+  a new tab page takes its place.
 
 ## What the new tab is
 

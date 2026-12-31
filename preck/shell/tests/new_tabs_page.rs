@@ -17,10 +17,12 @@ use std::time::{Duration, Instant};
 #[path = "support/processes.rs"]
 mod processes;
 
+use accesskit::{Action, ActionRequest, Role};
 use dpi::PhysicalSize;
 use preck_shell::engine::{Engine, PageButton};
 use preck_shell::site_state::Seen;
 use preck_shell::window_kind::WindowKind;
+use servo::{Key, KeyState, KeyboardEvent};
 use url::Url;
 
 fn serve(listener: TcpListener) {
@@ -109,6 +111,24 @@ fn answer(mut stream: TcpStream, port: u16) {
              if (window.open('/child') === null) parent.postMessage('ask the page', '*'); };\
              onload = () => parent.postMessage('ready', '*');",
         ),
+        // A frame of another site that, once clicked, asks for tabs without end.
+        "/loop" => format!(
+            "<!doctype html><html><head><title>loop</title><style>\
+             iframe, button {{ position: fixed; top: 0; width: 50%; height: 100% }}\
+             iframe {{ left: 0; border: 0 }} button {{ right: 0 }}</style></head>\
+             <body><iframe src='http://localhost:{port}/looping'></iframe><button>go</button>\
+             <script>document.querySelector('button').onclick = () => window.open('/child');\
+             onmessage = e => document.title = e.data;</script></body></html>"
+        ),
+        "/looping" => page(
+            "looping",
+            "<button>go</button>",
+            "document.querySelector('button').onclick = () =>\
+             setInterval(() => window.open('/framed'), 1);\
+             onload = () => parent.postMessage('looping', '*');",
+        ),
+        "/framed" => page("framed", "", ""),
+        "/key" => page("key", "", "onkeyup = () => window.open('/child');"),
         "/child" => page(
             "child",
             "",
@@ -177,9 +197,9 @@ fn click(engine: &Engine, button: PageButton, behind: bool) {
 }
 
 fn click_at(engine: &Engine, button: PageButton, behind: bool, x: f32) {
-    engine.mouse_button(true, button, x, 100.0);
+    let input = engine.mouse_button(true, button, x, 100.0);
     if button == PageButton::Left {
-        engine.give_leave(behind);
+        engine.give_leave(input, behind);
     }
     engine.mouse_button(false, button, x, 100.0);
 }
@@ -187,24 +207,29 @@ fn click_at(engine: &Engine, button: PageButton, behind: bool, x: f32) {
 /// Waits for one tab that the first page asks for, puts it second and shows it if it comes in
 /// front. Says whether it did.
 fn take_tab(engine: &mut Engine) -> bool {
+    take_tab_of(engine, 0)
+}
+
+/// [`take_tab`] for the page of the tab `from`, which the new one comes after.
+fn take_tab_of(engine: &mut Engine, from: usize) -> bool {
     let started = Instant::now();
     loop {
         work(engine, Duration::from_millis(20));
         let mut asked = engine.take_new_tabs();
         if let Some((opener, tab)) = asked.pop() {
             assert!(asked.is_empty(), "one tab");
-            assert_eq!(opener, 0);
+            assert_eq!(opener, from);
             let front = tab.front;
-            engine.adopt_tab(1, tab);
+            engine.adopt_tab(from + 1, tab);
             if front {
-                engine.select_tab(1);
+                engine.select_tab(from + 1);
             }
             return front;
         }
         assert!(
             started.elapsed() < Duration::from_secs(60),
             "no tab was asked for: {:?}",
-            title(engine, 0)
+            title(engine, from)
         );
     }
 }
@@ -350,6 +375,65 @@ fn a_page_opens_a_tab_for_a_click_and_not_by_itself() {
     assert!(!blocked(&engine));
     close_second(&mut engine);
 
+    // A frame that was clicked once and asks without end does not get the next click that is
+    // made around it, also with a request that was on its way when the click came.
+    show(&engine, address("loop"), "looping");
+    click_at(&engine, PageButton::Left, false, 100.0);
+    assert!(take_tab(&mut engine), "the frame's one");
+    close_second(&mut engine);
+    work(&engine, Duration::from_millis(500));
+    assert!(engine.take_new_tabs().is_empty(), "one for one click");
+    click_at(&engine, PageButton::Left, false, 600.0);
+    assert!(take_tab(&mut engine), "the page's own");
+    wait_for(&engine, "the page's tab", |engine| {
+        title(engine, 1) == "child opened"
+    });
+    no_tab(&engine);
+    close_second(&mut engine);
+
+    // A key that is held down is one act: its repeats do not take the leave's input away.
+    show(&engine, address("key"), "key");
+    let key = |state| KeyboardEvent::from_state_and_key(state, Key::Character("a".to_owned()));
+    let input = engine.key(key(KeyState::Down));
+    engine.give_leave(input, false);
+    let mut held = key(KeyState::Down);
+    held.event.repeat = true;
+    engine.key(held);
+    engine.key(key(KeyState::Up));
+    assert!(take_tab(&mut engine), "in front");
+    close_second(&mut engine);
+
+    // A press by a screen reader is the person's act too.
+    show(&engine, address("link"), "link");
+    let tree = engine.start_page_tree().expect("a tree of the page");
+    let mut link = None;
+    let started = Instant::now();
+    while link.is_none() {
+        work(&engine, Duration::from_millis(20));
+        for update in engine.take_tree_updates() {
+            let found = update
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == Role::Link);
+            if let Some((node, _)) = found {
+                link = Some((update.tree_id, *node));
+            }
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "no link in the tree of {tree:?}"
+        );
+    }
+    let (target_tree, target_node) = link.expect("the link");
+    engine.forward_page_action(ActionRequest {
+        action: Action::Click,
+        target_tree,
+        target_node,
+        data: None,
+    });
+    assert!(take_tab(&mut engine), "in front");
+    close_second(&mut engine);
+
     // A site that is allowed opens without a click, behind.
     engine.set_popup_sites(&["127.0.0.1".to_owned()]);
     engine.load(address("unasked"));
@@ -365,4 +449,11 @@ fn a_page_opens_a_tab_for_a_click_and_not_by_itself() {
         title(engine, 1) == "refused"
     });
     no_tab(&engine);
+
+    // A tab that a click in a private page opens is private.
+    show(&engine, address("link"), "link");
+    click(&engine, PageButton::Left, false);
+    assert!(take_tab_of(&mut engine, 1), "in front");
+    assert!(engine.is_private_tab(2), "private");
+    assert!(!engine.is_private_tab(0));
 }

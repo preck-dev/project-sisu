@@ -62,18 +62,22 @@ impl App {
         let stops = event.event.key == servo::Key::Named(servo::NamedKey::Escape) &&
             event.event.state == servo::KeyState::Down &&
             self.can_stop();
-        if let Some(engine) = &self.engine {
+        let input = self.engine.as_ref().and_then(|engine| {
             if stops {
                 engine.escape_key(event);
+                None
             } else {
-                engine.key(event);
+                Some(engine.key(event))
             }
-        }
+        });
         if activation {
             self.permissions.click_on_page();
             // One tab for each press; a key that is held down gives no second one (rule NT5).
-            if !repeated && let Some(engine) = &self.engine {
-                engine.give_leave(self.zoom.ctrl);
+            if !repeated &&
+                let Some(input) = input &&
+                let Some(engine) = &self.engine
+            {
+                engine.give_leave(input, self.zoom.ctrl);
             }
         }
     }

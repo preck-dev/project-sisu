@@ -928,7 +928,7 @@ impl WebViewDelegate for Delegate {
         let mut leave = self.0.leave.get();
         let answer = new_tab::answer(
             &mut leave,
-            request.activation_reaches_asker(),
+            request.activation_reaching_asker().map(u64::from),
             Instant::now(),
             allowed,
             &mut home.unasked.borrow_mut(),
@@ -2023,13 +2023,19 @@ impl Engine {
 
     // ---------- the tabs that pages ask for and close (issue #2490) ----------
 
-    /// The person pressed a button or a key on the shown page: it may open one tab, `behind`
-    /// this one if Ctrl was held (rules NT2 and NT5).
-    pub fn give_leave(&self, behind: bool) {
+    /// The person pressed a button or a key on the shown page, which was the input `input`: it
+    /// may open one tab, `behind` this one if Ctrl was held (rules NT2 and NT5).
+    pub fn give_leave(&self, input: u64, behind: bool) {
         self.view().shared.leave.set(Leave::Given {
             at: Instant::now(),
             behind,
+            input,
         });
+    }
+
+    /// Whether the tab with this number is a private page.
+    pub fn is_private_tab(&self, index: usize) -> bool {
+        self.views.get(index).is_some_and(|view| view.private)
     }
 
     /// The sites that may open tabs without a leave, in every window (rule NT7).
@@ -2542,8 +2548,11 @@ impl Engine {
 
     /// Passes on to the page what an assistive tool asked of a node of its tree: press it, give
     /// it the keyboard.
+    /// A press is the person's act, and gives the leave that a click gives (rule NT5).
     pub fn forward_page_action(&self, request: ActionRequest) {
-        self.servo.forward_accessibility_action(request);
+        if let Some(input) = self.servo.forward_accessibility_action(request) {
+            self.give_leave(input.into(), false);
+        }
     }
 
     /// Loads `url`. It becomes a new entry in the history.
@@ -2679,23 +2688,25 @@ impl Engine {
     /// Passes a button on to the shown page. Returns the number of this event.
     pub fn mouse_button(&self, pressed: bool, button: PageButton, x: f32, y: f32) -> u64 {
         self.give_all();
-        // The window opens a link clicked with this button by itself (rule NT2).
-        if pressed && matches!(button, PageButton::Middle) {
-            self.view()
-                .shared
-                .leave
-                .set(Leave::Middle { at: Instant::now() });
-        }
         let action = if pressed {
             MouseButtonAction::Down
         } else {
             MouseButtonAction::Up
         };
         let event = MouseButtonEvent::new(action, button.into(), DevicePoint::new(x, y).into());
-        self.view()
+        let input: u64 = self
+            .view()
             .webview
             .notify_input_event(InputEvent::MouseButton(event))
-            .into()
+            .into();
+        // The window opens a link clicked with this button by itself (rule NT2).
+        if pressed && matches!(button, PageButton::Middle) {
+            self.view().shared.leave.set(Leave::Middle {
+                at: Instant::now(),
+                input,
+            });
+        }
+        input
     }
 
     /// The press of the middle button that the shown page has left to the window since this
@@ -2789,13 +2800,13 @@ impl Engine {
     }
 
     /// A key was pressed or released with the keyboard on the page (`keys.rs` decides which keys
-    /// come here). The page may use it, or not.
-    pub fn key(&self, event: KeyboardEvent) {
+    /// come here). The page may use it, or not. Returns the number of this event.
+    pub fn key(&self, event: KeyboardEvent) -> u64 {
         self.give_all();
-        let _ = self
-            .view()
+        self.view()
             .webview
-            .notify_input_event(InputEvent::Keyboard(event));
+            .notify_input_event(InputEvent::Keyboard(event))
+            .into()
     }
 
     /// Runs `script` in the shown page and hands `done` whether it answered `true`, once the

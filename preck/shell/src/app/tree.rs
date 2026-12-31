@@ -391,9 +391,13 @@ impl App {
             request.action
         );
         let keyboard = request.action == AccessAction::Focus;
+        let press = request.action == AccessAction::Click;
         engine.forward_page_action(request);
         if keyboard {
             self.set_focus(Focus::Page)
+        } else if press {
+            // A press by an assistive tool counts as a click on the page (rule PG1).
+            self.page_clicked()
         } else {
             Task::none()
         }
