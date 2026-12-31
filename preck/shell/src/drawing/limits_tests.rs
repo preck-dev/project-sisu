@@ -187,8 +187,14 @@ mod on_a_device {
                 &picture[start..start + 4]
             };
             for y in [2, height / 2, height - 3] {
-                assert_eq!(at(width / 4, y), [255, 0, 0, 255], "{width} x {height}");
-                assert_eq!(at(width * 3 / 4, y), [0, 0, 255, 255], "{width} x {height}");
+                // Near the middle too: content that is cut off instead of drawn smaller has
+                // its middle elsewhere.
+                for x in [width / 4, width / 2 - width / 16] {
+                    assert_eq!(at(x, y), [255, 0, 0, 255], "{x} of {width} x {height}");
+                }
+                for x in [width / 2 + width / 16, width * 3 / 4] {
+                    assert_eq!(at(x, y), [0, 0, 255, 255], "{x} of {width} x {height}");
+                }
             }
             // Drawn to the last column.
             assert_eq!(at(width - 3, height / 2), [0, 0, 255, 255]);
