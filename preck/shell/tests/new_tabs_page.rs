@@ -24,12 +24,13 @@ use preck_shell::window_kind::WindowKind;
 use url::Url;
 
 fn serve(listener: TcpListener) {
+    let port = listener.local_addr().expect("the port").port();
     for stream in listener.incoming().flatten() {
-        thread::spawn(move || answer(stream));
+        thread::spawn(move || answer(stream, port));
     }
 }
 
-fn answer(mut stream: TcpStream) {
+fn answer(mut stream: TcpStream, port: u16) {
     let mut reader = BufReader::new(stream.try_clone().expect("a second handle"));
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
@@ -85,6 +86,28 @@ fn answer(mut stream: TcpStream) {
             "document.querySelector('button').onclick = () => {\
              const a = window.open('/child'); const b = window.open('/child');\
              document.title = (a !== null) + ' ' + (b !== null); };",
+        ),
+        // A frame of another site on the left half, a button of this page on the right.
+        "/around" => format!(
+            "<!doctype html><html><head><title>around</title><style>\
+             iframe, button {{ position: fixed; top: 0; width: 50%; height: 100% }}\
+             iframe {{ left: 0; border: 0 }} button {{ right: 0 }}</style></head>\
+             <body><iframe src='http://localhost:{port}/inside'></iframe><button>go</button>\
+             <script>const frame = document.querySelector('iframe').contentWindow;\
+             document.querySelector('button').onclick = () => frame.postMessage('try', '*');\
+             onmessage = e => {{ if (e.data === 'ask the page') window.open('/child');\
+             else if (e.data === 'refused') {{ window.open('/child'); }}\
+             else document.title = e.data; }};</script></body></html>"
+        ),
+        // Asks for a tab when the page around it says so, and at a click on it.
+        "/inside" => page(
+            "inside",
+            "<button>go</button>",
+            "onmessage = () => { if (window.open('/child') === null) \
+             parent.postMessage('refused', '*'); else parent.postMessage('opened', '*'); };\
+             document.querySelector('button').onclick = () => {\
+             if (window.open('/child') === null) parent.postMessage('ask the page', '*'); };\
+             onload = () => parent.postMessage('ready', '*');",
         ),
         "/child" => page(
             "child",
@@ -150,11 +173,15 @@ fn show(engine: &Engine, url: Url, expected: &str) {
 
 /// A press and a release as the window passes them on.
 fn click(engine: &Engine, button: PageButton, behind: bool) {
-    engine.mouse_button(true, button, 100.0, 100.0);
+    click_at(engine, button, behind, 100.0);
+}
+
+fn click_at(engine: &Engine, button: PageButton, behind: bool, x: f32) {
+    engine.mouse_button(true, button, x, 100.0);
     if button == PageButton::Left {
         engine.give_leave(behind);
     }
-    engine.mouse_button(false, button, 100.0, 100.0);
+    engine.mouse_button(false, button, x, 100.0);
 }
 
 /// Waits for one tab that the first page asks for, puts it second and shows it if it comes in
@@ -301,6 +328,25 @@ fn a_page_opens_a_tab_for_a_click_and_not_by_itself() {
         title(engine, 0) == "true false"
     });
     assert!(blocked(&engine));
+    close_second(&mut engine);
+
+    // A click beside a frame of another site is not the frame's: it is refused, and the page
+    // that was clicked still has its tab.
+    show(&engine, address("around"), "ready");
+    engine.take_seen();
+    click_at(&engine, PageButton::Left, false, 600.0);
+    assert!(take_tab(&mut engine), "the page's own");
+    assert!(blocked(&engine), "the frame's was refused");
+    close_second(&mut engine);
+
+    // A click in the frame is its own.
+    show(&engine, address("link"), "link");
+    show(&engine, address("around"), "ready");
+    engine.take_seen();
+    click_at(&engine, PageButton::Left, false, 100.0);
+    assert!(take_tab(&mut engine), "the frame's");
+    no_tab(&engine);
+    assert!(!blocked(&engine));
     close_second(&mut engine);
 
     // A site that is allowed opens without a click, behind.

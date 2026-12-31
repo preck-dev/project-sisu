@@ -9,8 +9,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use embedder_traits::user_contents::UserContentManagerId;
-use embedder_traits::{InputEvent, LoadStatus, MouseLeftViewportEvent, Theme, ViewportDetails};
+use embedder_traits::{
+    InputEvent, LoadStatus, MouseButtonAction, MouseLeftViewportEvent, Theme, TouchEventType,
+    ViewportDetails,
+};
 use euclid::Size2D;
+use keyboard_types::{Key, KeyState, NamedKey};
 use log::{debug, warn};
 use paint_api::{PaintMessage, PaintProxy};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -36,6 +40,29 @@ use crate::session_history::{
 
 /// The next share of the WebAssembly compilers. 0 is the first process.
 static NEXT_COMPILE_SHARE: AtomicU64 = AtomicU64::new(1);
+
+/// <https://html.spec.whatwg.org/multipage/#activation-triggering-input-event>
+fn is_activating(event: &InputEvent) -> bool {
+    match event {
+        InputEvent::MouseButton(button) => matches!(button.action, MouseButtonAction::Down),
+        InputEvent::Touch(touch) => matches!(touch.event_type, TouchEventType::Up),
+        InputEvent::Keyboard(keyboard) => {
+            keyboard.event.state == KeyState::Down &&
+                !matches!(
+                    keyboard.event.key,
+                    Key::Named(
+                        NamedKey::Escape |
+                            NamedKey::Alt |
+                            NamedKey::AltGraph |
+                            NamedKey::Control |
+                            NamedKey::Meta |
+                            NamedKey::Shift
+                    )
+                )
+        },
+        _ => false,
+    }
+}
 
 /// The `Constellation`'s view of a `WebView` in the embedding layer. This tracks all of the
 /// `Constellation` state for this `WebView`.
@@ -89,6 +116,11 @@ pub(crate) struct ConstellationWebView {
     /// The [`BrowsingContextId`] of the currently hovered browsing context, to use for
     /// knowing which frame is currently receiving cursor events.
     pub hovered_browsing_context_id: Option<BrowsingContextId>,
+
+    /// The page that the user's last activating input was sent to: a press of a button, the end
+    /// of a touch or a key press. Kept here, so that which pages a click reaches is not for a
+    /// page's process to say.
+    pub activated_pipeline: Option<PipelineId>,
 
     /// The joint session history for this webview.
     pub session_history: JointSessionHistory,
@@ -284,6 +316,7 @@ impl ConstellationWebView {
             browsing_context_group,
             focused_browsing_context_id,
             hovered_browsing_context_id: None,
+            activated_pipeline: None,
             session_history: JointSessionHistory::new(),
             session_history_traversal_request_queue: Default::default(),
             ongoing_history_traversal_request: None,
@@ -488,6 +521,9 @@ impl ConstellationWebView {
         // The first process records what kind of act of the user this is, for this page: it lets
         // the page write to the clipboard for a while, and read it once (docs/design/
         // process-broker.md, checks 5 and 28).
+        if is_activating(&event.event.event) {
+            self.activated_pipeline = Some(pipeline.id);
+        }
         pipeline
             .event_loop
             .note_input_event(pipeline.id, &event.event.event);

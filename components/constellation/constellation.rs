@@ -209,7 +209,7 @@ use webgpu::canvas_context::WebGpuExternalImageMap;
 use webgpu_traits::{WebGPU, WebGPURequest};
 
 use super::embedder::ConstellationToEmbedderMsg;
-use crate::ancestors::{OriginDetails, details_to_tell, list_fits, pages_above};
+use crate::ancestors::{OriginDetails, click_reaches, details_to_tell, list_fits, pages_above};
 use crate::animation_providers::AnimationProviders;
 use crate::broadcastchannel::BroadcastChannels;
 use crate::browsingcontext::{
@@ -7234,6 +7234,27 @@ where
         Some(above.last().copied().unwrap_or(pipeline_id))
     }
 
+    /// Whether the user's last click or key press in the web view counts for the page `asker`.
+    fn last_activation_reaches(&self, webview_id: WebViewId, asker: PipelineId) -> bool {
+        let Some(clicked) = self
+            .webviews
+            .get(&webview_id)
+            .and_then(|webview| webview.activated_pipeline)
+        else {
+            return false;
+        };
+        let parent_of = |page: PipelineId| {
+            let context = self.pipelines.get(&page)?.browsing_context_id;
+            self.browsing_contexts.get(&context)?.parent_pipeline_id
+        };
+        click_reaches(clicked, asker, parent_of, || {
+            match (self.pipelines.get(&clicked), self.pipelines.get(&asker)) {
+                (Some(clicked), Some(asker)) => clicked.origin() == asker.origin(),
+                _ => false,
+            }
+        })
+    }
+
     /// What a page is told of the page `pipeline_id` above it.
     fn origin_details_of(&self, pipeline_id: PipelineId) -> Option<OriginDetails> {
         details_to_tell(
@@ -7377,6 +7398,7 @@ where
         self.constellation_to_embedder_proxy
             .send(ConstellationToEmbedderMsg::AllowOpeningWebView(
                 opener_webview_id,
+                self.last_activation_reaches(opener_webview_id, opener_pipeline_id),
                 webview_id_sender,
             ));
         let NewWebViewDetails {

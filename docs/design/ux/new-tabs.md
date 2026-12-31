@@ -37,9 +37,12 @@ a form with a `target`, and `window.open` reach the window through
   at most 20 tabs that were opened without a leave. Past either, the request is refused and said as
   in NT6. So a page cannot open without end, and cannot take the front without a click for each time.
 
-The leave is of the tab, not of the frame: a click on a page also lets a frame in it open a tab, once.
-Browsers give the frame's ancestors the click, not its children. Telling frames apart needs the
-engine to say which frame asks, and is left for later.
+**Which frame.** The click counts for the page that it was on, for the pages around it, and for the
+frames below it of the same origin, as in the HTML standard. A frame of another site gets nothing
+from a click on the page around it (an advertisement cannot use the person's click), and its request
+leaves the click to the page that was clicked. The first process records which page each click and
+key press went to (`CreateNewWebViewRequest::activation_reaches_asker`); it does not ask the page's
+process.
 
 ## Closing
 

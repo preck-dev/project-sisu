@@ -45,17 +45,25 @@ pub enum Answer {
 #[derive(Debug, Default)]
 pub struct Unasked(VecDeque<Instant>);
 
-/// Answers a request made at `now` by a page whose tab holds `leave`, which is used up. `allowed`:
+/// Answers a request made at `now` by a page whose tab holds `leave`, which is used up if it
+/// counts for that page. `reached`: the engine says that it does (the click was not merely around
+/// a frame of another site that asks). `allowed`:
 /// the person allows the site to open tabs. `open_unasked`: how many tabs of the window were
 /// opened without a leave and are still open.
 pub fn answer(
     leave: &mut Leave,
+    reached: bool,
     now: Instant,
     allowed: bool,
     unasked: &mut Unasked,
     open_unasked: usize,
 ) -> Answer {
-    let held = std::mem::take(leave);
+    // Left for the page that the click was on.
+    let held = if reached {
+        std::mem::take(leave)
+    } else {
+        Leave::None
+    };
     match held {
         Leave::Given { at, behind } if now.saturating_duration_since(at) < LEAVE_LASTS => {
             return Answer::Open {
@@ -99,7 +107,7 @@ mod tests {
     };
 
     fn ask(leave: &mut Leave, now: Instant, allowed: bool) -> Answer {
-        answer(leave, now, allowed, &mut Unasked::default(), 0)
+        answer(leave, true, now, allowed, &mut Unasked::default(), 0)
     }
 
     #[test]
@@ -116,6 +124,20 @@ mod tests {
             behind: false,
         };
         assert_eq!(ask(&mut old, now + LEAVE_LASTS, false), Answer::Blocked);
+    }
+
+    #[test]
+    fn a_click_that_does_not_reach_the_asker_is_left_for_another() {
+        let now = Instant::now();
+        let mut leave = Leave::Given {
+            at: now,
+            behind: false,
+        };
+        assert_eq!(
+            answer(&mut leave, false, now, false, &mut Unasked::default(), 0),
+            Answer::Blocked
+        );
+        assert_eq!(ask(&mut leave, now, false), FRONT);
     }
 
     #[test]
@@ -144,16 +166,26 @@ mod tests {
         let mut unasked = Unasked::default();
         let mut none = Leave::None;
         for _ in 0..UNASKED_AT_ONCE {
-            assert_eq!(answer(&mut none, now, true, &mut unasked, 0), UNASKED);
+            assert_eq!(answer(&mut none, true, now, true, &mut unasked, 0), UNASKED);
         }
         assert_eq!(
-            answer(&mut none, now, true, &mut unasked, 0),
+            answer(&mut none, true, now, true, &mut unasked, 0),
             Answer::Blocked
         );
         let later = now + UNASKED_WITHIN;
-        assert_eq!(answer(&mut none, later, true, &mut unasked, 0), UNASKED);
         assert_eq!(
-            answer(&mut none, later, true, &mut unasked, UNASKED_IN_A_WINDOW),
+            answer(&mut none, true, later, true, &mut unasked, 0),
+            UNASKED
+        );
+        assert_eq!(
+            answer(
+                &mut none,
+                true,
+                later,
+                true,
+                &mut unasked,
+                UNASKED_IN_A_WINDOW
+            ),
             Answer::Blocked
         );
     }

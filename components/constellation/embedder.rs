@@ -36,7 +36,8 @@ pub enum ConstellationToEmbedderMsg {
         Result<JSValue, JavaScriptEvaluationError>,
     ),
     /// Whether or not to allow script to open a new tab/browser
-    AllowOpeningWebView(WebViewId, GenericSender<Option<NewWebViewDetails>>),
+    /// The flag says whether the user's last click or key press counts for the page that asks.
+    AllowOpeningWebView(WebViewId, bool, GenericSender<Option<NewWebViewDetails>>),
     /// Whether or not to allow a pipeline to load a url. The flag says whether the pipeline is
     /// the top-level document of the webview (and not one of its inner frames).
     AllowNavigationRequest(

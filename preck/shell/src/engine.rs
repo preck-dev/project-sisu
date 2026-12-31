@@ -928,6 +928,7 @@ impl WebViewDelegate for Delegate {
         let mut leave = self.0.leave.get();
         let answer = new_tab::answer(
             &mut leave,
+            request.activation_reaches_asker(),
             Instant::now(),
             allowed,
             &mut home.unasked.borrow_mut(),
