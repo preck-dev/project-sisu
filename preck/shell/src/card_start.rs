@@ -8,6 +8,11 @@
 //! a folder that another window holds is that window's, and says nothing of how it ends. The
 //! mark is there before the card is asked anything, so that a driver that ends the program then
 //! is found by the next start. The ends are counted there for each driver.
+//!
+//! Where earlier ends are counted, the driver is looked at before the mark is written, to see
+//! whether it is still the same one. On Windows that makes a device on the card in this process.
+//! That is taken as acceptable: the window makes the same device a moment later, whichever way
+//! the pages are drawn.
 
 use crate::card_list::{Asks, Driver, Entry, System, Way, compare};
 use crate::card_mark::{self, Mark};
@@ -42,13 +47,13 @@ pub struct Start {
 
 /// `take` takes the folder: `None` where another window has taken the address, and then there
 /// is nothing more to do. `marks` says whether this run reads and writes the mark. `driver`
-/// names the driver that is there, or `None`; with `false` only if that is cheap and safe to
-/// ask in this process, with `true` in any safe way. `decide` calls its second argument before
-/// it asks the card anything, and gives back the way and the driver if it asked for it.
+/// names the driver that is there, or `None`; it is called only where earlier ends are counted.
+/// `decide` calls its second argument before it asks the card anything, and gives back the way
+/// and the driver if it asked for it.
 pub fn start(
     take: impl FnOnce() -> Option<Option<Held>>,
     marks: bool,
-    driver: impl Fn(bool) -> Option<Driver>,
+    driver: impl FnOnce() -> Option<Driver>,
     decide: impl FnOnce(Seen, &dyn Fn()) -> (Way, Option<Driver>),
 ) -> Option<Start> {
     let held = take()?;
@@ -61,7 +66,7 @@ pub fn start(
     let mut ends = record.ends.saturating_add(u32::from(ended_early));
     let mut noted = record.driver;
     // Only where there is something to compare with: a normal start looks at nothing.
-    let there = if ends > 0 { driver(true) } else { None };
+    let there = if ends > 0 { driver() } else { None };
     if let Some(there) = &there {
         let there = name(there);
         // Another driver, or another version of it: the count starts anew.
@@ -74,29 +79,17 @@ pub fn start(
         ended_early,
         ended_often: ends >= ENDS_TO_GIVE_UP,
     };
-    // The driver's name as far as it is known without a process of its own.
-    let known = |asked: Option<&Driver>| {
-        if !noted.is_empty() {
-            return noted.clone();
-        }
-        asked
-            .cloned()
-            .or_else(|| driver(false))
-            .map_or_else(String::new, |driver| name(&driver))
-    };
+    // Nothing is asked here for a name: where it is not noted yet, it stays empty.
     let (way, asked) = decide(seen, &|| {
         if let Some(folder) = folder {
-            Mark::put(folder, true, ends, &known(None));
+            Mark::put(folder, true, ends, &noted);
         }
     });
-    let mark = folder.and_then(|folder| {
-        let known = if way.card || ends > 0 {
-            known(asked.as_ref())
-        } else {
-            String::new()
-        };
-        Mark::put(folder, way.card, ends, &known)
-    });
+    // A name that is still empty is filled in by the start after an early end.
+    if noted.is_empty() {
+        noted = asked.as_ref().map_or_else(String::new, name);
+    }
+    let mark = folder.and_then(|folder| Mark::put(folder, way.card, ends, &noted));
     Some(Start {
         held,
         way,
@@ -161,7 +154,7 @@ mod tests {
         Mark::put(folder, true, 0, "")
     }
 
-    fn no_driver(_: bool) -> Option<Driver> {
+    fn no_driver() -> Option<Driver> {
         None
     }
 
@@ -255,6 +248,32 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_asked_for_a_name_where_no_run_ended_early() {
+        let (_directory, folder) = folder();
+        // With the card asked, and as with `--card-for-pages` on Windows, without.
+        for asks_the_card in [true, false] {
+            let start = start(
+                || Some(Some(held(&folder))),
+                true,
+                || panic!("the driver was looked at"),
+                |_, before_asking| {
+                    if asks_the_card {
+                        before_asking();
+                        assert!(card_mark::left_behind(&folder));
+                    }
+                    (way(true), asks_the_card.then(|| intel(1)))
+                },
+            )
+            .expect("a start");
+            // The name is that of the asking, and else empty.
+            let noted = card_mark::read(&folder).expect("a mark").driver;
+            let expected = asks_the_card.then(|| name(&intel(1)));
+            assert_eq!(noted, expected.unwrap_or_default());
+            start.mark.expect("a mark").take_away();
+        }
+    }
+
+    #[test]
     fn a_mark_that_is_found_in_the_held_folder_is_told() {
         let (_directory, folder) = folder();
         drop(held(&folder));
@@ -310,7 +329,7 @@ mod tests {
         let start = start(
             || Some(Some(held(folder))),
             true,
-            |_| Some(driver.clone()),
+            || Some(driver.clone()),
             |seen, before_asking| {
                 asks.ended_early = seen.ended_early;
                 asks.ended_often = seen.ended_often;

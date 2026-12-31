@@ -251,18 +251,16 @@ fn run() -> ExitCode {
         }
     };
     // `--software` and the switch load no driver.
-    let driver = |in_a_process: bool| {
+    let driver = || {
         if asks.software || asks.turned_off {
             None
         } else if !drawing::PROBE_FIRST {
             drawing::driver_beside_the_window()
-        } else if in_a_process {
+        } else {
             match drawing::ask_driver(fast) {
                 card_list::Asked::Driver(driver) => Some(driver),
                 _ => None,
             }
-        } else {
-            None
         }
     };
     let start = card_start::start(take, marks, driver, |seen, before_asking| {
