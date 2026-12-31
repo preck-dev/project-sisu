@@ -39,8 +39,10 @@ a form with a `target`, and `window.open` reach the window through
   open pages too), and "Your answers to sites" of "Clear browsing data" empties the list.
   **Whose the answer is:** it is for the site that the question named, the site of the page. That
   page and its frames of the same site have it (also an `about:blank` or `srcdoc` frame, which has
-  its parent's origin). A frame of another site in the page does not, and neither does a sandboxed
-  frame with an opaque origin: both need a click, as on a site that was not allowed. The first
+  its parent's origin). A frame of another site in the page does not, and neither does a frame that the
+  `sandbox` attribute gives an opaque origin: both need a click, as on a site that was not allowed.
+  A frame of the same site that only a response header (CSP `sandbox`) sandboxes still has the
+  answer. The first
   process says which origin asked (`CreateNewWebViewRequest::asker_origin`).
 - **NT8. Bounds.** An allowed site opens at most 3 tabs without a leave in 10 seconds. A window holds
   at most 20 tabs that were opened without a leave. Past either, the request is refused and said as
