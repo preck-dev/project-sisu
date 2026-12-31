@@ -169,6 +169,10 @@ pub enum FileManagerThreadMsg {
 
     GetTokenForFile(Uuid, GenericSender<GetTokenForFileReply>),
     RevokeTokenForFile(Uuid, Uuid),
+
+    /// Which pages the `blob:` URL of an entry of this origin is open to, none for no entry. The
+    /// first process asks, for a tab that is sent to the URL; a content process is refused.
+    PartitionsOfBlob(Uuid, ImmutableOrigin, GenericSender<Vec<BlobPartition>>),
 }
 
 #[derive(Debug, Deserialize, Serialize)]

@@ -300,6 +300,15 @@ fn check_2390_a_blob_url_is_of_the_site_that_a_page_of_the_process_is_below() {
     record.hold_pipeline(page(51), tab, &own);
     third_party::note_page(page(51), Above::Nothing.with(&top.origin()), false);
 
+    // Which sites have pages that made or hold a URL is the first process's own question.
+    let (reply, _answer) = generic_channel::channel().expect("a channel");
+    let asks = CoreResourceMsg::ToFileManager(FileManagerThreadMsg::PartitionsOfBlob(
+        uuid().parse().expect("a number"),
+        own.origin(),
+        reply,
+    ));
+    assert!(resource::check(&record, &asks).is_err());
+
     assert!(may_make_blob_url(&record, &own, Some(&top)));
     assert!(!may_make_blob_url(&record, &own, Some(&other)));
     assert!(!may_make_blob_url(&record, &own, None));

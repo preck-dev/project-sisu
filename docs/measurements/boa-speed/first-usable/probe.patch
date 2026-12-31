@@ -1,0 +1,502 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+diff --git a/components/paint/painter.rs b/components/paint/painter.rs
+index 04b1ebf2f3..a6cb4a5c5d 100644
+--- a/components/paint/painter.rs
++++ b/components/paint/painter.rs
+@@ -480,6 +480,14 @@ impl Painter {
+                 let (zoom, scroll_results) = webview_renderer
+                     .process_pending_scroll_and_pinch_zoom_events(&self.webrender_api);
+                 need_zoom = need_zoom || (zoom == PinchZoomResult::DidPinchZoom);
++                if !scroll_results.is_empty() {
++                    embedder_traits::probe::say(
++                        "MOVED",
++                        embedder_traits::probe::now(),
++                        0.0,
++                        String::new,
++                    );
++                }
+                 scroll_results
+             })
+             .collect();
+@@ -1850,6 +1858,9 @@ impl Painter {
+                 details.forget_list();
+             }
+         }
++        embedder_traits::probe::say("LIST", embedder_traits::probe::now(), 0.0, || {
++            format!("{pipeline_id:?} first={}", display_list_info.first_reflow)
++        });
+         let details = webview_renderer.ensure_pipeline_details(pipeline_id.into());
+ 
+         details.install_new_scroll_tree_and_iframes(
+diff --git a/components/paint/webview_renderer.rs b/components/paint/webview_renderer.rs
+index a8d2a126c4..5b5f69d8af 100644
+--- a/components/paint/webview_renderer.rs
++++ b/components/paint/webview_renderer.rs
+@@ -631,8 +631,21 @@ impl WebViewRenderer {
+         }
+ 
+         if let InputEvent::Wheel(wheel_event) = event_and_id.event {
+-            self.pending_wheel_events
+-                .insert(event_and_id.id, wheel_event);
++            use embedder_traits::probe;
++            probe::say("NOTCH", probe::now(), 0.0, || {
++                format!("{:?}", event_and_id.id)
++            });
++            if probe::trial_scroll() &&
++                !probe::WHEEL_LISTENER.load(std::sync::atomic::Ordering::Relaxed)
++            {
++                probe::say("ATONCE", probe::now(), 0.0, || {
++                    format!("{:?}", event_and_id.id)
++                });
++                self.scroll_by_wheel(wheel_event);
++            } else {
++                self.pending_wheel_events
++                    .insert(event_and_id.id, wheel_event);
++            }
+         }
+ 
+         self.dispatch_input_event_with_hit_testing(render_api, event_and_id)
+@@ -1713,8 +1726,18 @@ impl WebViewRenderer {
+                 );
+         }
+ 
+-        if let Some(wheel_event) = self.pending_wheel_events.remove(&id) &&
++        let pending = self.pending_wheel_events.remove(&id);
++        embedder_traits::probe::say("ANSWER", embedder_traits::probe::now(), 0.0, || {
++            format!("{id:?} wheel={} {result:?}", pending.is_some())
++        });
++        if let Some(wheel_event) = pending &&
+             !result.contains(InputEventResult::DefaultPrevented)
++        {
++            self.scroll_by_wheel(wheel_event);
++        }
++    }
++
++    fn scroll_by_wheel(&mut self, wheel_event: WheelEvent) {
+         {
+             // A scroll delta for a wheel event is the inverse of the wheel delta.
+             let scroll_delta =
+diff --git a/components/script/dom/document/document.rs b/components/script/dom/document/document.rs
+index e27593f732..3d223866c7 100644
+--- a/components/script/dom/document/document.rs
++++ b/components/script/dom/document/document.rs
+@@ -3077,8 +3077,16 @@ impl Document {
+             .asap_scripts_set
+             .safe_borrow_mut(cx)
+             .extract_if(.., |entry| entry.load.is_some())
++            .take(if embedder_traits::probe::trial_split() {
++                1
++            } else {
++                usize::MAX
++            })
+             .filter_map(|mut entry| entry.take_result())
+             .collect();
++        if embedder_traits::probe::trial_split() && !ready.is_empty() {
++            self.process_pending_scripts();
++        }
+ 
+         for (element, result) in ready {
+             element.execute(cx, result);
+@@ -3107,6 +3115,10 @@ impl Document {
+             .take_next_ready_to_be_executed()
+         {
+             element.execute(cx, result);
++            if embedder_traits::probe::trial_split() {
++                self.process_pending_scripts();
++                break;
++            }
+         }
+     }
+ 
+@@ -3148,6 +3160,10 @@ impl Document {
+                 // Step 5.2. Execute the script element given by the first script in the list of
+                 // scripts that will execute when the document has finished parsing.
+                 element.execute(cx, result);
++                if embedder_traits::probe::trial_split() && !self.deferred_scripts.is_empty() {
++                    self.process_pending_scripts();
++                    return;
++                }
+             } else {
+                 break;
+             }
+diff --git a/components/script/dom/document/document_event_handler.rs b/components/script/dom/document/document_event_handler.rs
+index e60d467e7d..8ab8a6765f 100644
+--- a/components/script/dom/document/document_event_handler.rs
++++ b/components/script/dom/document/document_event_handler.rs
+@@ -2622,7 +2622,11 @@ impl DocumentEventHandler {
+         let dom_event = dom_event.upcast::<Event>();
+         dom_event.set_trusted(true);
+         dom_event.set_composed(true);
++        let began = embedder_traits::probe::now();
+         dom_event.fire(cx, node.upcast());
++        embedder_traits::probe::say("WHEELEVENT", began, 0.0, || {
++            format!("can be prevented: {}", matches!(cancelable, EventCancelable::Cancelable))
++        });
+ 
+         dom_event.flags().into()
+     }
+diff --git a/components/script/dom/event/eventtarget.rs b/components/script/dom/event/eventtarget.rs
+index 97357c4b4a..1152a55948 100644
+--- a/components/script/dom/event/eventtarget.rs
++++ b/components/script/dom/event/eventtarget.rs
+@@ -560,6 +560,14 @@ impl EventTarget {
+         }
+     }
+ 
++    fn type_id_name(&self) -> String {
++        if self.is::<Window>() {
++            return "Window".to_string();
++        }
++        self.downcast::<Node>()
++            .map_or_else(|| "other".to_string(), |node| node.debug_str())
++    }
++
+     /// <https://dom.spec.whatwg.org/#default-passive-value>
+     fn default_passive_value(&self, ty: &Atom) -> bool {
+         // Return true if all of the following are true:
+@@ -1096,6 +1104,16 @@ impl EventTarget {
+             .iter()
+             .all(|entry| !entry.borrow().matches_additive(phase, &listener))
+         {
++            if !passive && (&*ty == "wheel" || &*ty == "mousewheel") {
++                embedder_traits::probe::WHEEL_LISTENER
++                    .store(true, std::sync::atomic::Ordering::Relaxed);
++                embedder_traits::probe::say(
++                    "WHEELLISTENER",
++                    embedder_traits::probe::now(),
++                    0.0,
++                    || format!("{} on {}", &*ty, self.type_id_name()),
++                );
++            }
+             entries.push(Rc::new(RefCell::new(EventListenerEntry {
+                 phase,
+                 listener: EventListenerType::Additive(listener.to_traced()),
+diff --git a/components/script/dom/html/scripting/htmlscriptelement.rs b/components/script/dom/html/scripting/htmlscriptelement.rs
+index be9130cc5f..99dfa22f5e 100644
+--- a/components/script/dom/html/scripting/htmlscriptelement.rs
++++ b/components/script/dom/html/scripting/htmlscriptelement.rs
+@@ -488,6 +488,8 @@ impl FetchResponseListener for ClassicContext {
+         // thread, whatever `dom_script_asynch` says.
+         // Step 5.7. Let script be the result of creating a classic script given
+         // sourceText, settingsObject, response's URL, options, mutedErrors, and url.
++        let began = embedder_traits::probe::now();
++        let words = format!("{} bytes={}", final_url, source_text.len());
+         let script = global.create_a_classic_script(
+             cx,
+             source_text,
+@@ -497,6 +499,7 @@ impl FetchResponseListener for ClassicContext {
+             Some(IntroductionType::SRC_SCRIPT),
+             1,
+         );
++        embedder_traits::probe::say("READ", began, 0.0, || words);
+ 
+         let load = Script::Classic(script);
+         *elem.result.borrow_mut() = Some(Ok(load.into()));
+@@ -1035,6 +1038,26 @@ impl HTMLScriptElement {
+ 
+     /// <https://html.spec.whatwg.org/multipage/#execute-the-script-element>
+     pub(crate) fn execute(&self, cx: &mut JSContext, result: ScriptResult) {
++        let began = embedder_traits::probe::now();
++        self.execute_unmeasured(cx, result);
++        embedder_traits::probe::say("SCRIPT", began, 0.0, || {
++            let element = self.upcast::<Element>();
++            let has = |name| element.get_attribute_string_ref(name).is_some();
++            format!(
++                "{} async={} defer={} parser={} line={} doc={}",
++                element
++                    .get_attribute_string_ref(&local_name!("src"))
++                    .map_or_else(|| "inline".to_string(), |src| src.to_string()),
++                has(&local_name!("async")),
++                has(&local_name!("defer")),
++                self.parser_inserted.get(),
++                self.line_number,
++                self.owner_document().url()
++            )
++        });
++    }
++
++    fn execute_unmeasured(&self, cx: &mut JSContext, result: ScriptResult) {
+         // Step 1. Let document be el's node document.
+         let doc = self.owner_document();
+ 
+diff --git a/components/script/dom/servoparser/mod.rs b/components/script/dom/servoparser/mod.rs
+index a2b8585d2f..39362fed1c 100644
+--- a/components/script/dom/servoparser/mod.rs
++++ b/components/script/dom/servoparser/mod.rs
+@@ -752,6 +752,7 @@ impl ServoParser {
+     where
+         F: Fn(&mut JSContext, &Tokenizer) -> TokenizerResult<DomRoot<HTMLScriptElement>>,
+     {
++        let began = embedder_traits::probe::now().0;
+         loop {
+             assert!(!self.suspended.get());
+             assert!(!self.aborted.get());
+@@ -789,6 +790,31 @@ impl ServoParser {
+             if self.aborted.get() {
+                 return;
+             }
++            // Trial: the rest of the document after the tasks that wait.
++            if script_nesting_level == 0 &&
++                !self.script_created_parser &&
++                embedder_traits::probe::trial_parse()
++                    .is_some_and(|limit| embedder_traits::probe::now().0 - began >= limit)
++            {
++                self.suspended.set(true);
++                let document = Trusted::new(&*self.document);
++                self.document
++                    .owner_global()
++                    .task_manager()
++                    .networking_task_source()
++                    .queue(task!(go_on_parsing: move |cx| {
++                        let document = document.root();
++                        let Some(parser) = document.get_current_parser() else {
++                            return;
++                        };
++                        if parser.aborted.get() || !parser.suspended.get() {
++                            return;
++                        }
++                        parser.suspended.set(false);
++                        parser.parse_sync(cx);
++                    }));
++                return;
++            }
+         }
+     }
+ 
+diff --git a/components/script/event_loop/script_thread.rs b/components/script/event_loop/script_thread.rs
+index 7766deb6cc..9e320caf0b 100644
+--- a/components/script/event_loop/script_thread.rs
++++ b/components/script/event_loop/script_thread.rs
+@@ -1352,6 +1352,13 @@ impl ScriptThread {
+     ///
+     /// Returns true if any reflows produced a new display list.
+     pub(crate) fn update_the_rendering(&self, cx: &mut JSContext) -> bool {
++        let began = embedder_traits::probe::now();
++        let built = self.update_the_rendering_unmeasured(cx);
++        embedder_traits::probe::say("RENDER", began, 1.0, || format!("{built}"));
++        built
++    }
++
++    fn update_the_rendering_unmeasured(&self, cx: &mut JSContext) -> bool {
+         self.last_render_opportunity_time.set(Some(Instant::now()));
+         self.cancel_scheduled_update_the_rendering();
+         self.needs_rendering_update.store(false, Ordering::Relaxed);
+@@ -2013,6 +2020,22 @@ impl ScriptThread {
+         }
+ 
+         let category = self.categorize_msg(&message);
++        let began = embedder_traits::probe::now();
++        let words = if embedder_traits::probe::on() {
++            let name =
++                match &message {
++                    MixedMessage::FromScript(MainThreadScriptMsg::Common(
++                        CommonScriptMsg::Task(_, task, ..),
++                    )) => task.name().to_string(),
++                    MixedMessage::FromScript(MainThreadScriptMsg::NavigationResponse {
++                        ..
++                    }) => "navigation-response".to_string(),
++                    _ => String::new(),
++                };
++            format!("{category:?} {name} {:?}", message.pipeline_id())
++        } else {
++            String::new()
++        };
+         let result = self.profile_event(category, message.pipeline_id(), || {
+             match message {
+                 MixedMessage::FromConstellation(ScriptThreadMessage::ExitScriptThread) => {
+@@ -2042,6 +2065,7 @@ impl ScriptThread {
+             self.perform_a_microtask_checkpoint(cx);
+             self.send_document_tree_children();
+         }
++        embedder_traits::probe::say("TASK", began, 1.0, || words);
+ 
+         result
+     }
+diff --git a/components/shared/embedder/lib.rs b/components/shared/embedder/lib.rs
+index ad5e38626c..b2b09b6792 100644
+--- a/components/shared/embedder/lib.rs
++++ b/components/shared/embedder/lib.rs
+@@ -11,6 +11,7 @@
+ pub mod embedder_controls;
+ pub mod geolocation;
+ pub mod input_events;
++pub mod probe;
+ pub mod resources;
+ pub mod user_contents;
+ pub mod webdriver;
+diff --git a/components/shared/embedder/probe.rs b/components/shared/embedder/probe.rs
+new file mode 100644
+index 0000000000..4c21853ec9
+--- /dev/null
++++ b/components/shared/embedder/probe.rs
+@@ -0,0 +1,84 @@
++/* Copyright (c) Preck.Dev
++ *
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++//! Measurement only.
++#![allow(unsafe_code, missing_docs)]
++
++use std::sync::OnceLock;
++use std::sync::atomic::AtomicBool;
++
++#[repr(C)]
++struct Timespec {
++    sec: i64,
++    nsec: i64,
++}
++
++unsafe extern "C" {
++    fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
++}
++
++fn clock(which: i32) -> f64 {
++    let mut time = Timespec { sec: 0, nsec: 0 };
++    // SAFETY: a valid pointer, and clocks that Linux has.
++    unsafe { clock_gettime(which, &mut time) };
++    time.sec as f64 * 1e3 + time.nsec as f64 / 1e6
++}
++
++/// Now, and the processor time of this thread.
++pub fn now() -> (f64, f64) {
++    (clock(1), clock(3))
++}
++
++pub fn on() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("FU").is_some())
++}
++
++/// A line about what began at `began`, if it took at least `least` ms.
++pub fn say(kind: &str, began: (f64, f64), least: f64, words: impl FnOnce() -> String) {
++    if !on() {
++        return;
++    }
++    let ended = now();
++    if ended.0 - began.0 >= least {
++        eprintln!(
++            "FU\t{kind}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}",
++            began.0,
++            ended.0,
++            ended.1 - began.1,
++            std::thread::current().name().unwrap_or("?"),
++            words().replace(['\t', '\n'], " ")
++        );
++    }
++}
++
++/// Some listener can prevent that a wheel scrolls.
++pub static WHEEL_LISTENER: AtomicBool = AtomicBool::new(false);
++
++pub fn trial_scroll() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("T_SCROLL").is_some())
++}
++
++pub fn trial_split() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("T_SPLIT").is_some())
++}
++
++pub fn trial_parse() -> Option<f64> {
++    static ON: OnceLock<Option<f64>> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var("T_PARSE").ok()?.parse().ok())
++}
++
++pub fn notch() -> Option<f64> {
++    static ON: OnceLock<Option<f64>> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var("T_NOTCH").ok()?.parse().ok())
++}
++
++pub fn no_wait() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("T_NOWAIT").is_some())
++}
+diff --git a/components/webdriver_server/actions.rs b/components/webdriver_server/actions.rs
+index 5731c1ce2d..5cf02fdc7d 100644
+--- a/components/webdriver_server/actions.rs
++++ b/components/webdriver_server/actions.rs
+@@ -330,6 +330,9 @@ impl Handler {
+ 
+     fn wait_for_input_event_handled(&mut self) -> Result<(), ErrorStatus> {
+         let pending_receivers = std::mem::take(&mut self.pending_input_event_receivers);
++        if embedder_traits::probe::no_wait() {
++            return Ok(());
++        }
+ 
+         for receiver in pending_receivers {
+             let _ = receiver.recv();
+diff --git a/ports/servoshell/running_app_state.rs b/ports/servoshell/running_app_state.rs
+index 85565a265f..8938ede354 100644
+--- a/ports/servoshell/running_app_state.rs
++++ b/ports/servoshell/running_app_state.rs
+@@ -275,6 +275,16 @@ impl RunningAppState {
+             .check_storage_sql_conformance
+             .then(|| servo.check_storage_sql_conformance());
+ 
++        if servo::probe::notch().is_some() {
++            servo::probe::say("START", servo::probe::now(), 0.0, String::new);
++            let waker = event_loop_waker.clone_box();
++            std::thread::spawn(move || {
++                loop {
++                    std::thread::sleep(std::time::Duration::from_millis(20));
++                    waker.wake();
++                }
++            });
++        }
+         let webdriver_receiver = servoshell_preferences.webdriver_port.get().map(|port| {
+             let (embedder_sender, embedder_receiver) = unbounded();
+             webdriver_server::start_server(
+@@ -480,11 +490,45 @@ impl RunningAppState {
+     ///   delegate methods.
+     ///
+     /// Returns true if the event loop should continue spinning and false if it should exit.
++    /// Measurement only: the wheel is turned by one notch every T_NOTCH ms, down and up again.
++    fn notch(&self) {
++        thread_local! {
++            static NEXT: Cell<(Option<std::time::Instant>, bool)> = const { Cell::new((None, false)) };
++        }
++        let Some(pause) = servo::probe::notch() else {
++            return;
++        };
++        let (last, up) = NEXT.get();
++        if last.is_some_and(|last| last.elapsed().as_secs_f64() * 1e3 < pause) {
++            return;
++        }
++        let Some(webview) = self
++            .windows
++            .borrow()
++            .first()
++            .and_then(|window| window.active_webview())
++        else {
++            return;
++        };
++        NEXT.set((Some(std::time::Instant::now()), !up));
++        webview.notify_input_event(InputEvent::Wheel(servo::WheelEvent::new(
++            servo::WheelDelta {
++                x: 0.0,
++                y: if up { 60.0 } else { -60.0 },
++                z: 0.0,
++                mode: servo::WheelMode::DeltaPixel,
++            },
++            servo::WebViewPoint::Page(euclid::Point2D::new(600.0, 450.0)),
++            servo::Modifiers::empty(),
++        )));
++    }
++
+     pub(crate) fn spin_event_loop(
+         self: &Rc<Self>,
+         create_platform_window: Option<&dyn Fn(Url) -> Rc<dyn PlatformWindow>>,
+     ) -> bool {
+         self.handle_webdriver_messages(create_platform_window);
++        self.notch();
+ 
+         self.servo.spin_event_loop();
+ 

@@ -208,6 +208,8 @@ fn open_a_window(
         load_data: LoadData::new_for_no_page(url(OWN)),
         opener_webview_id: tab,
         opener_pipeline_id: page,
+        noopener: false,
+        name: None,
         response_sender: answer,
     })
 }

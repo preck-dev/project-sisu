@@ -1347,6 +1347,11 @@ pub struct PaintDisplayListInfo {
     /// key and original color value so that the painter can animate the caret.
     pub caret_property_binding: Option<(PropertyBindingKey<ColorF>, ColorF)>,
 
+    /// Whether a `wheel` listener that is not passive was ever added in the document, so that
+    /// `Paint` may not scroll until script has had a wheel event
+    /// (`docs/design/wheel-without-script.md`).
+    pub can_prevent_wheel: bool,
+
     /// What layout counted for painting: only the clips, [`DisplayListDepth::walks`] and
     /// [`DisplayListDepth::work`]. Of use only if layout is in the same process. Otherwise painting
     /// takes what the first process counted itself.
@@ -1408,6 +1413,7 @@ impl PaintDisplayListInfo {
             paint_timing_report: PaintTimingReport::default(),
             paint_timing_info: PaintTimingInfo::now(),
             caret_property_binding: Default::default(),
+            can_prevent_wheel: false,
             depth: Default::default(),
         }
     }

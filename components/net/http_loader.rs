@@ -485,7 +485,7 @@ pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl, private: bool) 
 const NOTE_WAIT: Duration = Duration::from_secs(2);
 
 /// Waits until the constellation has noted the page that asks, or [`NOTE_WAIT`].
-pub(crate) async fn wait_for_the_note(page: Option<PipelineId>, private: bool) {
+pub(crate) async fn wait_for_the_note(page: Option<PipelineId>) {
     let Some(page) = page else {
         return;
     };
@@ -495,9 +495,7 @@ pub(crate) async fn wait_for_the_note(page: Option<PipelineId>, private: bool) {
         let noted = third_party::noted().notified();
         tokio::pin!(noted);
         noted.as_mut().enable();
-        if !third_party::awaits_note(page, private) ||
-            tokio::time::timeout_at(until, noted).await.is_err()
-        {
+        if !third_party::awaits_note(page) || tokio::time::timeout_at(until, noted).await.is_err() {
             return;
         }
     }
@@ -2031,7 +2029,7 @@ async fn http_network_or_cache_fetch(
         // Substep 1
         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
         // XXXManishearth http_loader has block_cookies: support content blocking here too
-        wait_for_the_note(http_request.pipeline_id, context.state.is_private).await;
+        wait_for_the_note(http_request.pipeline_id).await;
         // An embedded site is not told a password either: it would name the person as well as a
         // cookie does.
         let may_identify = may_use_cookies(http_request, &current_url, context.state.is_private);

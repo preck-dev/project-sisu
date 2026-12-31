@@ -136,8 +136,9 @@ use layout_api::{LayoutFactory, ScriptThreadFactory};
 use log::{debug, error, info, trace, warn};
 use media::WindowGLContext;
 use net::image_cache::ImageCacheFactoryImpl;
-use net_traits::blob_url_store::BlobUrlTransferGuard;
-use net_traits::pub_domains::{is_same_site, registered_domain_name};
+use net_traits::blob_url_store::{BlobUrlTransferGuard, parse_blob_url};
+use net_traits::filemanager_thread::FileManagerThreadMsg;
+use net_traits::pub_domains::{Site, is_same_site, registered_domain_name};
 use net_traits::request::{Referrer, UpgradeInsecureNavigations};
 use net_traits::response::PendingRedirect;
 use net_traits::third_party::{self, Above};
@@ -216,6 +217,7 @@ use crate::browsingcontext::{
 };
 use crate::constellation_webview::{
     ConstellationWebView, LostPage, ManagerClaim, ManagerShare, OngoingHistoryTraversalRequest,
+    OpenedWithNoopener,
 };
 use crate::crash::{crash_load_data, load_from_history, restored_after_crash};
 use crate::event_loop::{EventLoop, place_page};
@@ -1465,6 +1467,23 @@ where
         })
     }
 
+    /// The name that `webview_id` was opened under with `noopener`, while it still shows the
+    /// blank page that it began with.
+    fn name_for_first_page(&self, webview_id: WebViewId) -> Option<String> {
+        let opened = self
+            .webviews
+            .get(&webview_id)?
+            .opened_with_noopener
+            .as_ref()?;
+        let shown = self
+            .browsing_contexts
+            .get(&BrowsingContextId::from(webview_id))?
+            .pipeline_id;
+        (shown == opened.blank)
+            .then(|| opened.name.clone())
+            .flatten()
+    }
+
     /// Helper function for creating a pipeline
     #[expect(clippy::too_many_arguments)]
     fn new_pipeline(
@@ -1482,7 +1501,7 @@ where
         mut load_data: LoadData,
         is_private: bool,
         mut target_snapshot_params: TargetSnapshotParams,
-        name: Option<String>,
+        mut name: Option<String>,
         // Set for a page that is made in another browsing context group than its tab's, in an
         // event loop of its own.
         other_group: Option<&Rc<RefCell<BrowsingContextGroup>>>,
@@ -1504,6 +1523,11 @@ where
             };
             (webview.hidden(), webview.state())
         };
+        // The first page after the blank one of a window that was opened with `noopener` has no
+        // other way to get the window's name.
+        if parent_pipeline_id.is_none() {
+            name = name.or_else(|| self.name_for_first_page(webview_id));
+        }
 
         // A frame's page has no fewer limits than the page that embeds the frame, whatever
         // that page's process states. Which page that is, the frame's context says. This comes
@@ -1587,7 +1611,10 @@ where
             .and_then(|webview| webview.user_content_manager_id);
 
         // Before the page is sent: the network judges its requests by this.
-        let above = Box::new(self.above_a_page_in(parent));
+        let above = Box::new(match (parent, &load_data.site_above) {
+            (None, Some(site)) => Above::SeveralSites(site.clone()),
+            _ => self.above_a_page_in(parent),
+        });
         third_party::note_page(new_pipeline_id, (*above).clone(), is_private);
         // A content process is not given the list of excepted sites, only the answer for this
         // page. With one process the list is read where it is, so that a change holds at once.
@@ -2776,10 +2803,12 @@ where
             ),
             // Ask the embedder for permission to load a new page.
             ScriptToConstellationMessage::LoadUrl(
-                load_data,
+                mut load_data,
                 history_handling,
                 target_snapshot_params,
             ) => {
+                // Not a content process's to say (with one process it arrives as it was sent).
+                load_data.site_above = None;
                 if !self.was_asked_to_close(source_pipeline_id) &&
                     self.may_load_in_place_of(source_pipeline_id, &load_data)
                 {
@@ -6205,11 +6234,12 @@ where
             }
         }
 
-        let browsing_context_group = self.browsing_context_group_for_webview_id(&webview_id);
         for (id, event_loop) in event_loops {
-            // No new page may go to a thread that is exiting.
-            if let Some(group) = &browsing_context_group {
-                group
+            // No new page may go to a thread that is exiting. Any group may name it: the blank
+            // page of a tab opened with `noopener` is in a thread of its opener's group.
+            for webview in self.webviews.values() {
+                webview
+                    .browsing_context_group()
                     .borrow_mut()
                     .event_loops
                     .retain(|_, other| other.upgrade().is_none_or(|other| other.id() != id));
@@ -7137,24 +7167,53 @@ where
         let Some(parent) = parent else {
             return Above::Nothing;
         };
-        let origin = self.pipelines.get(&parent).and_then(|parent| {
-            // A sandboxed page is of no site, whatever its address. A `sandbox` in a
-            // `Content-Security-Policy` header is not known here.
-            if parent
-                .sandboxing_flags
-                .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
-            {
-                return Some(ImmutableOrigin::new_opaque());
-            }
-            if parent.url().scheme() != "about" {
-                return Some(parent.url().origin());
-            }
-            match &parent.load_data.load_origin {
-                LoadOrigin::Script(origin) => Some(origin.immutable().clone()),
-                _ => None,
-            }
-        });
-        third_party::above_a_child_of(parent, origin.as_ref())
+        third_party::above_a_child_of(parent, self.origin_for_third_party(parent).as_ref())
+    }
+
+    /// The origin that the page `pipeline_id` counts by (`net_traits::third_party`). An `about:`
+    /// page with no origin of its own gives `None`.
+    fn origin_for_third_party(&self, pipeline_id: PipelineId) -> Option<ImmutableOrigin> {
+        let pipeline = self.pipelines.get(&pipeline_id)?;
+        // A sandboxed page is of no site, whatever its address. A `sandbox` in a
+        // `Content-Security-Policy` header is not known here.
+        if pipeline
+            .sandboxing_flags
+            .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
+        {
+            return Some(ImmutableOrigin::new_opaque());
+        }
+        if pipeline.url().scheme() != "about" {
+            return Some(pipeline.url().origin());
+        }
+        match &pipeline.load_data.load_origin {
+            LoadOrigin::Script(origin) => Some(origin.immutable().clone()),
+            _ => None,
+        }
+    }
+
+    /// [`third_party::site_above_an_opened_blob`] for a load of a tab, by what the constellation
+    /// knows of the page that asks for it and the file manager of the address.
+    fn site_above_a_tab(&self, load_data: &LoadData, is_private: bool) -> Option<Site> {
+        if load_data.url.scheme() != "blob" {
+            return None;
+        }
+        let asker = load_data.creator_pipeline_id?;
+        let origin = self.origin_for_third_party(asker)?;
+        let id = parse_blob_url(&load_data.url).ok()?;
+        let threads = if is_private {
+            &self.private_resource_threads
+        } else {
+            &self.public_resource_threads
+        };
+        let (sender, receiver) = generic_channel::channel()?;
+        threads
+            .core_thread
+            .send(CoreResourceMsg::ToFileManager(
+                FileManagerThreadMsg::PartitionsOfBlob(id, load_data.url.origin(), sender),
+            ))
+            .ok()?;
+        let open_to = receiver.recv().ok()?;
+        third_party::site_above_an_opened_blob(asker, &origin, &load_data.url, &open_to)
     }
 
     /// Which channels of `origin` the page `pipeline_id` speaks on: `None` for those of its
@@ -7280,12 +7339,15 @@ where
     #[servo_tracing::instrument(skip_all)]
     fn handle_script_new_auxiliary(&mut self, load_info: AuxiliaryWebViewCreationRequest) {
         let AuxiliaryWebViewCreationRequest {
-            load_data,
+            mut load_data,
             opener_webview_id,
             opener_pipeline_id,
+            noopener,
+            name,
             response_sender,
         } = load_info;
 
+        load_data.site_above = None;
         // A new window has no document whose place a script's result could take.
         if self.was_asked_to_close(opener_pipeline_id) || load_data.js_eval_result.is_some() {
             let _ = response_sender.send(None);
@@ -7389,11 +7451,14 @@ where
             &load_data,
             popup_sandboxing_flags,
         );
+        let blank_event_loop = Rc::downgrade(&script_sender);
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             new_browsing_context_id,
             new_webview_id,
-            Some(opener_browsing_context_id),
+            // Every later page of the tab gets its opener from the page before it, so what is
+            // left out here is never there.
+            (!noopener).then_some(opener_browsing_context_id),
             script_sender,
             self.paint_proxy.clone(),
             // New auxiliary WebViews start out as visible. The embedder can still
@@ -7416,6 +7481,15 @@ where
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
 
+        // With `noopener` the window is in a group of its own, so that its pages share no event
+        // loop with the opener's, where the two would find each other by name. The blank page
+        // that it begins with is in the opener's event loop all the same.
+        let browsing_context_group = if noopener {
+            Default::default()
+        } else {
+            browsing_context_group
+        };
+
         let mut new_webview = ConstellationWebView::new(
             new_webview_id,
             browsing_context_group,
@@ -7427,6 +7501,11 @@ where
         // Kept by the window: its opener may close, and it may open windows of its own.
         new_webview.compile_share = self.compile_share_of(opener_webview_id);
         new_webview.opened_by_page = true;
+        new_webview.opened_with_noopener = noopener.then_some(OpenedWithNoopener {
+            blank: new_pipeline_id,
+            blank_event_loop,
+            name,
+        });
 
         // Inherit the opener's theme, which is also what script does. This
         // ensures that the two states are in sync.
@@ -8095,6 +8174,10 @@ where
         }
 
         load_data.inherited_upgrade_insecure_navigations_set = upgrade_insecure_navigations_set;
+        // A load that the constellation kept has its answer already.
+        if parent_pipeline_id.is_none() && load_data.site_above.is_none() {
+            load_data.site_above = self.site_above_a_tab(&load_data, is_private);
+        }
 
         #[cfg(feature = "devtools")]
         if let Some(ref chan) = self.devtools_sender {
@@ -8262,6 +8345,9 @@ where
                 // The tab may have ties, or get some before the page is there, which is looked
                 // at then. So the page gets an event loop that the tab's group does not know:
                 // a page of the same site that the old page opens meanwhile must not share it.
+                // A tab at what only frames made has no tie to any other.
+                let cuts_ties = cuts_ties ||
+                    (load_data.site_above.is_some() && self.has_ties(webview_id, opener));
                 let cuts_ties = cuts_ties.then(|| TiesCut {
                     group: Default::default(),
                 });
@@ -11758,7 +11844,8 @@ where
 
     /// Tell every event loop of the tab's browsing context group that its handles to
     /// `browsing_context_id` are no use. Without this a `WindowProxy` for a frame of another
-    /// thread would stay after its frame.
+    /// thread would stay after its frame. For a tab that was opened with `noopener`, the event
+    /// loop of its blank page is told too: the opener's, which is not in the tab's group.
     fn tell_group_that_a_context_is_closed(
         &self,
         webview_id: WebViewId,
@@ -11768,21 +11855,25 @@ where
         if self.shutting_down {
             return;
         }
+        let blank_event_loop = self
+            .webviews
+            .get(&webview_id)
+            .and_then(|webview| webview.opened_with_noopener.as_ref())
+            .and_then(|opened| opened.blank_event_loop.upgrade());
+        let of_the_group = self
+            .pipelines
+            .values()
+            .filter(|pipeline| self.tabs_share_group(webview_id, pipeline.webview_id))
+            .map(|pipeline| &pipeline.event_loop);
         let mut told = FxHashSet::default();
-        for pipeline in self.pipelines.values() {
-            if !self.tabs_share_group(webview_id, pipeline.webview_id) ||
-                !told.insert(pipeline.event_loop.id())
-            {
+        for event_loop in of_the_group.chain(&blank_event_loop) {
+            if !told.insert(event_loop.id()) {
                 continue;
             }
-            if let Err(error) =
-                pipeline
-                    .event_loop
-                    .send(ScriptThreadMessage::BrowsingContextClosed(
-                        webview_id,
-                        browsing_context_id,
-                    ))
-            {
+            if let Err(error) = event_loop.send(ScriptThreadMessage::BrowsingContextClosed(
+                webview_id,
+                browsing_context_id,
+            )) {
                 debug!("Could not tell an event loop that a frame or tab is closed ({error}).");
             }
         }

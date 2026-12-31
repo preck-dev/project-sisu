@@ -512,6 +512,13 @@ impl DocumentEventHandler {
                 coalesced_mouse_move_event_ids.len() +
                 coalesced_wheel_event_ids.len(),
         );
+        // The answers to the wheel do not wait with the others: a scroll waits for them.
+        let wheel_ids: Vec<_> = pending_input_events
+            .iter()
+            .filter(|event| matches!(event.event.event, InputEvent::Wheel(_)))
+            .map(|event| event.event.id)
+            .chain(coalesced_wheel_event_ids.iter().copied())
+            .collect();
         // TODO: For some of these we still aren't properly calculating whether or not
         // the event was handled or if `preventDefault()` was called on it. Each of
         // these cases needs to be examined and some of them either fire more than one
@@ -577,7 +584,28 @@ impl DocumentEventHandler {
             });
         }
 
-        self.notify_embedder_that_events_were_handled(input_event_outcomes);
+        let (wheel_outcomes, other_outcomes): (Vec<_>, Vec<_>) = input_event_outcomes
+            .into_iter()
+            .partition(|outcome| wheel_ids.contains(&outcome.id));
+        if !wheel_outcomes.is_empty() {
+            // Sent here, not after the tasks that already wait, which may run for seconds.
+            drop(self.events_handled_notice(wheel_outcomes));
+        }
+        if !other_outcomes.is_empty() {
+            self.notify_embedder_that_events_were_handled(other_outcomes);
+        }
+    }
+
+    fn events_handled_notice(&self, outcomes: Vec<InputEventOutcome>) -> EventsHandledNotice {
+        EventsHandledNotice {
+            sender: self
+                .window
+                .as_global_scope()
+                .script_to_embedder_chan()
+                .clone(),
+            webview_id: self.window.webview_id(),
+            outcomes,
+        }
     }
 
     fn notify_embedder_that_events_were_handled(
@@ -587,15 +615,7 @@ impl DocumentEventHandler {
         // Wait to to notify the embedder that the event was handled until all pending DOM
         // event processing is finished. A handler may have removed its own frame, and the task
         // of such a page is dropped without being run, so the notice is sent when it is dropped.
-        let notice = EventsHandledNotice {
-            sender: self
-                .window
-                .as_global_scope()
-                .script_to_embedder_chan()
-                .clone(),
-            webview_id: self.window.webview_id(),
-            outcomes: input_event_outcomes,
-        };
+        let notice = self.events_handled_notice(input_event_outcomes);
         self.window
             .as_global_scope()
             .task_manager()
@@ -3890,6 +3910,9 @@ impl DocumentEventHandler {
             } else {
                 load_data = of_the_page;
             }
+        } else if url.scheme() == "blob" {
+            // What only frames made is shown to a tab by the page that sends it there (#2450).
+            load_data.creator_pipeline_id = Some(self.window.pipeline_id());
         } else if opens_a_file {
             // Nobody's still, and a local file's: `navigate` asks this of a `file:` load.
             load_data.load_origin = LoadOrigin::Script(

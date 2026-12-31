@@ -41,6 +41,9 @@ struct Server {
     reached: Mutex<Vec<String>>,
     /// The requests under `/held-` wait while this is false.
     released: AtomicBool,
+    /// The pictures of `/away` and of the frames of `/leave`, and with them the loads of those
+    /// pages, wait while this is false.
+    pictures_may_load: AtomicBool,
 }
 
 impl Server {
@@ -138,6 +141,7 @@ fn answer(mut stream: TcpStream, port: u16, server: Arc<Server>) {
                  navigator.sendBeacon('/held-beacon-{run}', 'x');\
                  fetch('/held-keepalive-{run}', {{ method: 'POST', body: 'x', keepalive: true,\
                    mode: 'no-cors' }});\
+                 addEventListener('pageshow', () => fetch('/shown-{run}', {{ keepalive: true }}));\
                  addEventListener('pagehide', () => fetch('{other}/closing-{run}', {{\
                    method: 'POST', body: new Blob(['x']), keepalive: true, mode: 'no-cors' }}));\
                  const shared = new SharedWorker('/shared.js?{run}', 'kept-{run}');\
@@ -149,9 +153,10 @@ fn answer(mut stream: TcpStream, port: u16, server: Arc<Server>) {
         "/away" => {
             kind = "text/html";
             "<!doctype html><title>away</title><script>\
+             addEventListener('pageshow', () => fetch('/shown-away', { keepalive: true }));\
              addEventListener('pagehide', () => fetch('/left', {\
                method: 'POST', body: new Blob(['x']), keepalive: true }));\
-             </script>"
+             </script><img src='/picture?away'>"
                 .to_owned()
         },
         // The frames of `/leave`, one of another site and one sandboxed: neither knows the
@@ -159,9 +164,16 @@ fn answer(mut stream: TcpStream, port: u16, server: Arc<Server>) {
         "/framed" | "/boxed" => {
             kind = "text/html";
             format!(
-                "<!doctype html><script>navigator.sendBeacon('/held-{}-{run}', 'x');</script>",
+                "<!doctype html><script>navigator.sendBeacon('/held-{}-{run}', 'x');</script>\
+                 <img src='/picture?{run}'>",
                 path.trim_start_matches('/')
             )
+        },
+        "/picture" => {
+            while !server.pictures_may_load.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            String::new()
         },
         // The second tab: it connects to the shared worker of `/leave`, and asks it for a
         // request when the test says so (the server changes what `/go` answers). Its title
@@ -408,9 +420,22 @@ fn requests_that_are_easy_to_miss_go_through_the_blocker() {
     engine.load(address("/away"));
     assert!(
         work(&engine, &mut seen, Duration::from_secs(60), || {
-            engine.page().title.as_deref() == Some("away") && engine.page().loaded
+            engine.page().title.as_deref() == Some("away")
         }),
         "the page to go away from"
+    );
+    // It hears `pagehide` only once it has been shown, as `/leave` below. Its title can be there
+    // before that, when `loaded` may still be that of the page before (issue #2464). Its picture
+    // keeps it so here, until the test lets it go.
+    assert!(
+        !server.reached("/shown-away"),
+        "the page has loaded too early"
+    );
+    server.pictures_may_load.store(true, Ordering::SeqCst);
+    assert!(
+        work(&engine, &mut seen, Duration::from_secs(60), || server
+            .reached("/shown-away")),
+        "the page to go away from was not shown"
     );
     engine.load(address("/elsewhere"));
     assert!(
@@ -430,6 +455,7 @@ fn requests_that_are_easy_to_miss_go_through_the_blocker() {
     ] {
         off.store(switched_off, Ordering::SeqCst);
         server.released.store(false, Ordering::SeqCst);
+        server.pictures_may_load.store(false, Ordering::SeqCst);
         let leave = engine.open_tab(address(&format!("/leave?{run}")));
         engine.select_tab(leave);
         let title = |engine: &Engine| engine.page().title.unwrap_or_default();
@@ -450,6 +476,19 @@ fn requests_that_are_easy_to_miss_go_through_the_blocker() {
                 "the {name} request to hold back was not made"
             );
         }
+
+        // A page hears `pagehide` only if it has been shown, which is when it has loaded (HTML,
+        // "page showing"). All of the above can be there before that: it was, now and then, on a
+        // busy machine, and the closed page sent nothing (issue #2464). The frames' pictures
+        // keep it so here, until the test lets them go.
+        let shown = format!("/shown-{run}");
+        assert!(!server.reached(&shown), "the page has loaded too early");
+        server.pictures_may_load.store(true, Ordering::SeqCst);
+        assert!(
+            work(&engine, &mut seen, Duration::from_secs(60), || server
+                .reached(&shown)),
+            "the page to leave was not shown"
+        );
 
         // The second tab joins the shared worker before the first is closed.
         engine.select_tab(stay);

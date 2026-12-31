@@ -2167,8 +2167,25 @@ impl GlobalScope {
         };
         let id = Uuid::new_v4();
         let partition = self.blob_partition();
-        let msg = FileManagerThreadMsg::PromoteMemory(id, blob_buf, set_valid, origin, partition);
+        let msg = FileManagerThreadMsg::PromoteMemory(
+            id,
+            blob_buf,
+            set_valid,
+            origin.clone(),
+            partition.clone(),
+        );
         self.send_to_file_manager(msg);
+        // The first process asks which pages a frame's URL is open to when a new tab is sent
+        // there (#2450), on another way than this message's, so the entry has to be there when
+        // the page has the URL. This is answered behind it, and changes nothing of the entry.
+        if set_valid && partition.is_some() {
+            self.resource_threads().activate_blob_url(
+                id,
+                origin,
+                partition,
+                self.time_profiler_chan().clone(),
+            );
+        }
         id
     }
 

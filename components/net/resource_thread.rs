@@ -1448,7 +1448,7 @@ impl CoreResourceManager {
                 .set_scheme(scheme)
                 .unwrap_or_else(|_| panic!("Can't set scheme to {scheme}"));
 
-            wait_for_the_note(request.pipeline_id, http_state.is_private).await;
+            wait_for_the_note(request.pipeline_id).await;
             match create_handshake_request(request, http_state.clone()) {
                 Ok(request) => {
                     let context = FetchContext {

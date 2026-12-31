@@ -2229,4 +2229,69 @@ Counters of the script thread, the build before (with a profile), mean of three 
 
 **What kind of change can save time.** At 89, probably one that shortens a chain of work in which each step waits for the last, not one that removes instructions beside it: fewer instructions saved nothing, and the schedulers were full more often. This is a guess, not a result; which chain it is, is not known. At 57, also probably: fewer mispredicted indirect branches and data that stays nearer. A count of instructions does not tell either.
 
-**The cheapest trial of whether the dispatch sets the pace** (not made). Make the chain longer by a known amount: four additions of zero, each on the result of the one before, between the load of the opcode's byte and the load from the jump table (inline assembly, in a throwaway branch only). Build it and the unchanged tree with a profile, replay 89 five times each in turns. At 4.6 G dispatches this is 18 G more cycles, a fifth of all, if the chain sets the pace. The extra instructions alone cost about 3 G (4%) on a core that takes six in a cycle. A rise near a fifth: every cycle taken out of the dispatch is worth about 6% at 89, so try loading the next handler's address early or joining opcodes. A rise near 4% or less: loading the next handler's address early is not worth trying. This says nothing on joined opcodes, which also save the decoding of operands and mispredicted branches; the trial measures neither.
+**The cheapest trial of whether the dispatch sets the pace** (made since: [the next section](#what-sets-the-pace-of-the-loop-two-trials-issue-2453-31-december-2026)). Make the chain longer by a known amount: four additions of zero, each on the result of the one before, between the load of the opcode's byte and the load from the jump table (inline assembly, in a throwaway branch only). Build it and the unchanged tree with a profile, replay 89 five times each in turns. At 4.6 G dispatches this is 18 G more cycles, a fifth of all, if the chain sets the pace. The extra instructions alone cost about 3 G (4%) on a core that takes six in a cycle. A rise near a fifth: every cycle taken out of the dispatch is worth about 6% at 89, so try loading the next handler's address early or joining opcodes. A rise near 4% or less: loading the next handler's address early is not worth trying. This says nothing on joined opcodes, which also save the decoding of operands and mispredicted branches; the trial measures neither.
+
+## What sets the pace of the loop: two trials (issue 2453), 31 December 2026
+
+Positions 57 and 89, replays of the recorded visits, an AMD Ryzen 7 5800X. Three programs, each built with its own recorded profile: the tree with the Boa of fork pull request 213 (**before**), and two throwaway changes to that Boa, which are not merged. Every visit is in [loop-trials.tsv](../measurements/boa-speed/loop-trials.tsv). The traces, the samples and the scripts that read them are not in the repository.
+
+- **Longer chain:** the trial described above, four additions of zero between the load of the opcode's byte and the load from the jump table (seen in the machine code).
+- **Frame in place:** an ordinary call writes its call frame straight into its place in the list of frames. Before, the frame is put together on the stack and then copied. The engine's tests pass with it.
+
+### Loads that could not take their data from a store
+
+The processor's counter for such loads (event `0x24`, mask `0x02`), script thread, three visits: **2.5 G at 89** and **1.6 G at 57**.
+
+**Where they are.** Samples on this counter were tried first. They fall like samples of cycles (at 89, 57% in the loop, most on the instruction after the load from the jump table), so they seem to be taken some way after the load, and they were not used. Instead, short windows of the script thread were run one instruction at a time, and each load was compared with the stores of the 100 instructions before it. A small program on the same processor showed the rule that was applied: a stored value is handed on only if the load begins where the one store begins and is no wider.
+
+**This finds only a part of what the counter counts:** 3.5 for a thousand instructions at 89, about 0.9 G of the 2.5 G, and 4.4 at 57, about 0.45 G of the 1.6 G. The rest has no known place. The counter may count one load more than once; this was not checked. These traces are of one visit for each position, with an earlier build with a profile.
+
+| Share of the loads found, by function | 57 | 89 |
+| --- | ---: | ---: |
+| A call (`handle_call`) | 34% | 6% |
+| The C library (copies) | 17% | 27% |
+| `ordinary_get` | 9% | below 1% |
+| The parser, many functions | 4% | 26% |
+| The browser's timers and messages | below 1% | 25% |
+| The loop itself (`Context::run`) | 2% | 0.7% |
+
+By opcode (the last one dispatched in the window; approximate, since the script that reads the traces also counts a jump through a table on a value's type as a dispatch): at 57 a call 35%, `GetFunction` 12%, `GetPropertyByValue` 10%, none 30%; at 89 none 87% (outside the loop, mostly parsing, timers and messages), a call 6%, `GetFunction` 2%.
+
+| Where | What does not fit |
+| --- | --- |
+| A call | The frame is stored on the stack in fields of 4 and 8 bytes and then copied with loads of 8 and 16: a value written in two halves and read in one |
+| Timers and messages | 8 bytes stored, 16 loaded; 16 stored, 8 loaded from the middle; 16 stored, 16 loaded a few bytes beside |
+| C library | 32 bytes stored, 32 loaded 8 to 24 bytes beside |
+| Parser | 16 bytes stored, 4 or 8 loaded from inside them |
+
+A value of JavaScript is one word of 8 bytes in this build, and the loop's loads and stores of registers showed almost none of these. Because the samples could not place the events and the traces find only a part, this does not rule the registers out.
+
+**The trial mends a call**, the largest place in the engine at 57. At 89 it is not: the parser, the timers and messages and the C library's copies are each much larger. Traced at 57, the share of `handle_call` falls from 35% to 12% of the loads found, and all loads found from 4.8 to 3.7 for a thousand instructions. The counter falls from 1.57 to 1.34 G at 57 (all three visits lower). At 89 no visible fall was to be expected, since a call's 6% of the 0.9 G found is about 0.05 G. The counter rose there, from 2.49 to 2.82 with the change (2.61 to 3.05); why is not known.
+
+### Results
+
+Cycles of the script thread in G, five rounds in turns, the order rotating, each round begun at a load of 6 or lower. The interval is of the differences within a round (95%).
+
+| | 57 | 89 |
+| --- | ---: | ---: |
+| Before | 56.4 (51.6 to 59.6) | 88.6 (85.5 to 89.7) |
+| Longer chain | 55.5, -1.6% ± 9.9 | 90.2, +1.8% ± 4.5 |
+| Frame in place | 52.8, -6.5% ± 7.6 | 86.0, -2.9% ± 6.0 |
+
+**The load was not even.** It was 6 or lower when each round began, but at the end of a visit it was on average higher for the unchanged program in these five rounds: at 57, 8.7 before, 5.2 with the longer chain and 6.2 with the frame in place; at 89, 7.4, 5.8 and 6.0. That favours both changes.
+
+The three visits that counted failed loads also give cycles, with every counter on and at a lower load (1.4 to 4.2 at the end of a visit): the frame in place took -2.3% at 57 and -3.3% at 89, and was lower in 3 of 3 pairs at each.
+
+Times move the same way (the frame in place: -6.7% at 57, -2.8% at 89). The longer chain runs 15.0 G more instructions at 89; the frame in place runs as many as before.
+
+**The frame in place was then run for five more rounds**, against the unchanged program only, the two in turns. Over all ten: -3.1% ± 7.5 at 57 (lower in 8 of 10) and -2.0% ± 4.4 at 89 (lower in 7 of 10). In the last round other work on the machine started after the round had begun (load up to 18, one visit at 73 G cycles). Without that round, chosen after seeing it: -6.2% ± 3.7 at 57 and -3.3% ± 3.7 at 89.
+
+**The dispatch does not set the pace at 89.** The 15.0 G more instructions are four for each of about 3.7 G dispatches. If the dispatch set the pace, the longer chain would have cost about as many cycles, 15 G or 17%. It cost 1.6 G, with an upper end of about 6%. At 57 the trial cannot tell: the same count expects 7% (4.1 G), and the result is -1.6% ± 9.9. By the reading fixed above, loading the next handler's address early is not worth trying. Joined opcodes are not judged by this.
+
+**The frame in place shows no gain beyond the spread** in the rounds as planned. It does what it was made for (fewer failed loads in a call, at 57), and the cycles lean the expected way.
+
+### What is worth building
+
+**Build the call frame in its place, and measure it again; it is a small change with a modest gain to expect: about 2% to 6% of the script's cycles at 57, and 0% to 1% at 89.** The figure for 89 is from the places found: about 0.05 G loads at some 14 cycles each is under 1% of the cycles there. The -2.9% measured at 89 is within the spread. Neither figure is proven: by the rule for a change of speed (cycles fall beyond the spread at a site and rise nowhere), the first five rounds would not land it. The kind of change is a value or a record written once, where it is read, without a copy in between. It should not be expected to help where no calls are made.
+
+**The next suspect at 89** is the way of a value from one opcode to the next through the registers in memory: a store and, a few instructions later, a load that waits for it, also when the value is handed on. This is a guess. The traces do not measure it, since such loads do not fail. A trial would keep the result of one opcode in a processor register for the next in one frequent pair, and read the cycles.

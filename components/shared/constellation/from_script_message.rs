@@ -24,6 +24,7 @@ use http::{HeaderMap, Method};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::image_cache::ImageCacheFactory;
 use net_traits::policy_container::PolicyContainer;
+use net_traits::pub_domains::Site;
 use net_traits::request::{
     Destination, InsecureRequestsPolicy, Referrer, RequestBody, UpgradeInsecureNavigations,
 };
@@ -159,7 +160,7 @@ pub struct LoadData {
     pub url: ServoUrl,
     /// <https://html.spec.whatwg.org/multipage/#concept-document-about-base-url>
     pub about_base_url: Option<ServoUrl>,
-    /// The creator pipeline id if this is an about:blank load.
+    /// The page that made the load or asks for it, if the load names one.
     pub creator_pipeline_id: Option<PipelineId>,
     /// The method.
     #[serde(
@@ -212,6 +213,11 @@ pub struct LoadData {
     /// another process.
     #[serde(skip)]
     pub before_crash: Option<Box<LoadData>>,
+    /// For a tab at a `blob:` address that a frame made: the site that its page counts as being
+    /// below (`net_traits::third_party::site_above_an_opened_blob`). Only the constellation sets
+    /// it, so it is never sent to another process, and it stays with the load in the history.
+    #[serde(skip)]
+    pub site_above: Option<Site>,
     /// Destination, used for CSP checks
     pub destination: Destination,
     /// The "creation sandboxing flag set" that this Pipeline should use when it is created.
@@ -266,6 +272,7 @@ impl LoadData {
             inherited_secure_context,
             crash: None,
             before_crash: None,
+            site_above: None,
             inherited_insecure_requests_policy,
             inherited_upgrade_insecure_navigations_set,
             has_trustworthy_ancestor_origin,
@@ -638,6 +645,11 @@ pub struct AuxiliaryWebViewCreationRequest {
     pub opener_webview_id: WebViewId,
     /// The pipeline opener browsing context.
     pub opener_pipeline_id: PipelineId,
+    /// <https://html.spec.whatwg.org/multipage/#link-type-noopener>: the new window gets no
+    /// opener, and a browsing context group of its own.
+    pub noopener: bool,
+    /// The name that the window is opened under, if it has one.
+    pub name: Option<String>,
     /// Sender for the constellation’s response to our request.
     pub response_sender: GenericSender<Option<AuxiliaryWebViewCreationResponse>>,
 }

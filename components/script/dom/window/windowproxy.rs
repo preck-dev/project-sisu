@@ -314,6 +314,10 @@ pub(crate) struct WindowProxy {
     /// <https://html.spec.whatwg.org/multipage/#is-created-by-web-content>
     is_created_by_web_content: Cell<bool>,
 
+    /// Made with `noopener`, so of a browsing context group of its own: no other tab finds it
+    /// by name. Its blank page is in this thread all the same.
+    made_with_no_opener: Cell<bool>,
+
     /// If the containing `<iframe>` of this [`WindowProxy`] is from a same-origin page,
     /// this will be the [`Element`] of the `<iframe>` element in the realm of the
     /// parent page. Otherwise, it is `None`.
@@ -409,6 +413,7 @@ impl WindowProxy {
             is_popup: Cell::new(false),
             is_closing: Cell::new(false),
             is_created_by_web_content: Cell::new(false),
+            made_with_no_opener: Cell::new(false),
             frame_element: frame_element.map(Dom::from_ref),
             parent: parent.map(Dom::from_ref),
             delaying_load_events_mode: Cell::new(false),
@@ -695,6 +700,8 @@ impl WindowProxy {
             load_data,
             opener_webview_id: window.webview_id(),
             opener_pipeline_id: self.currently_active.get().unwrap(),
+            noopener,
+            name: (!name.eq_ignore_ascii_case("_blank")).then(|| name.to_string()),
             response_sender,
         };
         let constellation_msg = ScriptToConstellationMessage::CreateAuxiliaryWebView(load_info);
@@ -709,6 +716,7 @@ impl WindowProxy {
             theme: Cell::new(window.webview_theme()),
             // WebViews start focused by default for now.
             has_system_focus: Cell::new(true),
+            closable_by_script: noopener,
         };
 
         third_party::note_page(
@@ -773,7 +781,11 @@ impl WindowProxy {
         // TODO
 
         // Step 13. Return traversable.
-        document.browsing_context()
+        let traversable = document.browsing_context();
+        if noopener && let Some(traversable) = &traversable {
+            traversable.made_with_no_opener.set(true);
+        }
+        traversable
     }
 
     /// <https://html.spec.whatwg.org/multipage/#delaying-load-events-mode>
@@ -933,8 +945,15 @@ impl WindowProxy {
             // Step 9. Let noopener be the result of getting noopener for window open with sourceDocument,
             // tokenizedFeatures, and urlRecord.
             // Step 11. Let referrerPolicy be the empty string.
+            let of_another_site = url_record.as_ref().is_some_and(|url| {
+                third_party::is_blob_of_another_site(
+                    source_document.window().pipeline_id(),
+                    source_document.origin().immutable(),
+                    url,
+                )
+            });
             (
-                parse_open_feature_boolean(&tokenized_features, "noopener"),
+                of_another_site || parse_open_feature_boolean(&tokenized_features, "noopener"),
                 ReferrerPolicy::EmptyString,
             )
         };
@@ -1290,7 +1309,8 @@ impl WindowProxy {
         for window_proxy in top_level_window_proxies {
             // Step 7.1. If currentTopLevelBrowsingContext is topLevelBrowsingContext, then
             // continue.
-            if &*window_proxy == top {
+            // A tab made with `noopener` is of another group, so not one of this set.
+            if &*window_proxy == top || window_proxy.made_with_no_opener.get() {
                 continue;
             }
             // Step 7.2. Let documentToSearch be topLevelBrowsingContext's active document.

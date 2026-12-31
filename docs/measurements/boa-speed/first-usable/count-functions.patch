@@ -1,0 +1,418 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+diff --git a/core/engine/src/builtins/function/mod.rs b/core/engine/src/builtins/function/mod.rs
+index 90f40040e..7ac9bb2ee 100644
+--- a/core/engine/src/builtins/function/mod.rs
++++ b/core/engine/src/builtins/function/mod.rs
+@@ -1268,7 +1268,10 @@ fn finished_code(
+     let Some(late) = &code.late else {
+         return Ok(code.clone());
+     };
+-    let code = late.compiled(realm, context)?;
++    crate::vm::opcode::simple::heat::native(crate::js_string!("(read late)"));
++    let code = late.compiled(realm, context);
++    crate::vm::opcode::simple::heat::native_end();
++    let code = code?;
+     if let Some(mut function) = function.downcast_mut::<OrdinaryFunction>() {
+         function.code = code.clone();
+     }
+diff --git a/core/engine/src/bytecompiler/mod.rs b/core/engine/src/bytecompiler/mod.rs
+index f5f38c78e..44424e941 100644
+--- a/core/engine/src/bytecompiler/mod.rs
++++ b/core/engine/src/bytecompiler/mod.rs
+@@ -2922,6 +2922,7 @@ impl<'ctx> ByteCompiler<'ctx> {
+             global_vars: self.global_vars.into_boxed_slice(),
+             global_block_fns: self.global_block_fns.into_boxed_slice(),
+             debug_id: CodeBlock::get_next_codeblock_id(),
++            heat: Cell::new(None),
+             late: None,
+             #[cfg(feature = "trace")]
+             traced: Cell::new(false),
+diff --git a/core/engine/src/vm/code_block.rs b/core/engine/src/vm/code_block.rs
+index 659398849..138a94f93 100644
+--- a/core/engine/src/vm/code_block.rs
++++ b/core/engine/src/vm/code_block.rs
+@@ -194,6 +194,9 @@ pub struct CodeBlock {
+     // Used for identifying anonymous functions in compiled output and call frames.
+     pub(crate) debug_id: u64,
+ 
++    #[unsafe_ignore_trace]
++    pub(crate) heat: Cell<Option<&'static crate::vm::opcode::simple::heat::Heat>>,
++
+     /// Set if the function was not parsed yet: then there are no instructions here.
+     pub(crate) late: Option<Box<LateFunction>>,
+ 
+@@ -236,6 +239,7 @@ impl CodeBlock {
+             global_vars: Box::default(),
+             global_block_fns: Box::default(),
+             debug_id: CodeBlock::get_next_codeblock_id(),
++            heat: Cell::new(None),
+             late: None,
+             operator_body: None,
+             #[cfg(feature = "trace")]
+diff --git a/core/engine/src/vm/mod.rs b/core/engine/src/vm/mod.rs
+index 74d166d59..c42bd48c9 100644
+--- a/core/engine/src/vm/mod.rs
++++ b/core/engine/src/vm/mod.rs
+@@ -761,6 +761,7 @@ impl Vm {
+             frame.active_runnable.clone_from(&current.active_runnable);
+         }
+ 
++        opcode::simple::heat::called(&frame.code_block);
+         self.frames.push(frame);
+     }
+ 
+@@ -781,6 +782,7 @@ impl Vm {
+         if self.frames.len() <= 1 {
+             return None;
+         }
++        opcode::simple::heat::left();
+         self.frames.pop()
+     }
+ 
+@@ -795,6 +797,7 @@ impl Vm {
+         let (frame, spare) = self.frame_and_spare();
+         frame.environments.recycle(spare);
+         self.frames.truncate(self.frames.len() - 1);
++        opcode::simple::heat::left();
+     }
+ 
+     /// Pops a frame that ends without a `return` or a `throw` of its code, and drops its values.
+@@ -1214,12 +1217,18 @@ impl Context {
+ 
+     pub(crate) fn run(&mut self) -> CompletionRecord {
+         while let Some((opcode, pc)) = self.next_opcode() {
++            opcode::simple::heat::to_handler(opcode as u8);
+             match self.execute_one(
+                 |context, opcode| OPCODE_HANDLERS[opcode as usize](context, pc),
+                 opcode,
+             ) {
+                 ControlFlow::Continue(()) => {}
+-                ControlFlow::Break(()) => return self.take_completion(),
++                ControlFlow::Break(()) => {
++                    if self.vm.frames.len() <= 2 {
++                        opcode::simple::heat::rest();
++                    }
++                    return self.take_completion();
++                }
+             }
+         }
+ 
+diff --git a/core/engine/src/vm/opcode/mod.rs b/core/engine/src/vm/opcode/mod.rs
+index 823fa5521..c397ae5b6 100644
+--- a/core/engine/src/vm/opcode/mod.rs
++++ b/core/engine/src/vm/opcode/mod.rs
+@@ -45,7 +45,7 @@ mod push;
+ mod rest_parameter;
+ mod set;
+ #[cfg(not(any(feature = "trace", feature = "fuzz")))]
+-mod simple;
++pub(crate) mod simple;
+ mod switch;
+ mod templates;
+ mod to;
+diff --git a/core/engine/src/vm/opcode/simple.rs b/core/engine/src/vm/opcode/simple.rs
+index 3cc5bc5ba..e85a9a907 100644
+--- a/core/engine/src/vm/opcode/simple.rs
++++ b/core/engine/src/vm/opcode/simple.rs
+@@ -49,6 +49,8 @@ impl Context {
+         let frame = self.vm.frame();
+         let mut pc = frame.pc as usize;
+         let rp = frame.rp as usize;
++        let heat = heat::of(&frame.code_block);
++        let mut last = pc;
+         let code: *const [u8] = &raw const *frame.code_block.bytecode.bytes;
+         // SAFETY: The frame holds its code block, whose code does not change, and no opcode below changes the
+         // frames.
+@@ -156,6 +158,11 @@ impl Context {
+ 
+         loop {
+             let opcode = Opcode::decode(*code.get(pc)?);
++            if pc < last {
++                heat.back();
++            }
++            last = pc;
++            heat.ran(opcode as u8);
+             match opcode {
+                 Opcode::Move => {
+                     let ([dst, src], next) = read::<[u32; 2]>(code, pc + 1);
+@@ -447,3 +454,255 @@ impl Context {
+         }
+     }
+ }
++
++/// MEASUREMENT ONLY: which opcodes run in which function, and how hot the function was then.
++#[allow(clippy::all, clippy::pedantic, unsafe_code)]
++pub(crate) mod heat {
++    use crate::vm::CodeBlock;
++    use std::{
++        cell::{Cell, RefCell},
++        collections::HashMap,
++        fmt::Write,
++        time::{Duration, Instant},
++    };
++
++    #[derive(Debug)]
++    pub(crate) struct Heat {
++        calls: Cell<u64>,
++        backs: Cell<u64>,
++        step: Cell<usize>,
++        ran: [[Cell<u32>; 256]; 4],
++        bytes: usize,
++        own: Cell<u64>,
++        below: Cell<u64>,
++        natives: RefCell<HashMap<boa_string::JsString, (u64, u64)>>,
++        source: crate::vm::source_info::SourceInfo,
++    }
++
++    thread_local! {
++        static ALL: RefCell<Vec<&'static Heat>> = const { RefCell::new(Vec::new()) };
++        static WRITTEN: Cell<Option<(Instant, Duration)>> = const { Cell::new(None) };
++        static RUNNING: RefCell<Vec<(&'static Heat, Option<boa_string::JsString>)>> = const { RefCell::new(Vec::new()) };
++        static LAST: Cell<u64> = const { Cell::new(0) };
++        static OUTER: Cell<(f64, f64)> = const { Cell::new((0.0, 0.0)) };
++        static FIRST: Cell<Option<(u64, Instant)>> = const { Cell::new(None) };
++        static TO_HANDLER: [Cell<u64>; 256] = const { [const { Cell::new(0) }; 256] };
++    }
++
++    impl Heat {
++        #[inline(always)]
++        pub(crate) fn ran(&self, opcode: u8) {
++            let count = &self.ran[self.step.get() & 3][opcode as usize];
++            count.set(count.get().saturating_add(1));
++        }
++
++        fn warmer(&self) {
++            let step = match self.calls.get() + self.backs.get() {
++                0..=100 => 0,
++                101..=1_000 => 1,
++                1_001..=10_000 => 2,
++                _ => 3,
++            };
++            self.step.set(step);
++        }
++
++        pub(crate) fn back(&self) {
++            self.backs.set(self.backs.get() + 1);
++            self.warmer();
++        }
++    }
++
++    pub(crate) fn of(code: &CodeBlock) -> &'static Heat {
++        if let Some(heat) = code.heat.get() {
++            return heat;
++        }
++        let heat: &'static Heat = Box::leak(Box::new(Heat {
++            calls: Cell::new(0),
++            backs: Cell::new(0),
++            step: Cell::new(0),
++            ran: [const { [const { Cell::new(0) }; 256] }; 4],
++            bytes: code.bytecode.bytes.len(),
++            own: Cell::new(0),
++            below: Cell::new(0),
++            natives: RefCell::default(),
++            source: code.source_info.clone(),
++        }));
++        code.heat.set(Some(heat));
++        ALL.with_borrow_mut(|all| all.push(heat));
++        heat
++    }
++
++    /// A frame of this code was pushed.
++    pub(crate) fn called(code: &CodeBlock) {
++        let heat = of(code);
++        heat.calls.set(heat.calls.get() + 1);
++        heat.warmer();
++        charge();
++        RUNNING.with_borrow_mut(|running| {
++            if running.is_empty() {
++                OUTER.set((clock(1), clock(3)));
++            }
++            running.push((heat, None));
++        });
++    }
++
++    #[repr(C)]
++    struct Timespec {
++        sec: i64,
++        nsec: i64,
++    }
++    unsafe extern "C" {
++        fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
++    }
++    fn clock(which: i32) -> f64 {
++        let mut time = Timespec { sec: 0, nsec: 0 };
++        // SAFETY: a valid pointer, and clocks that Linux has.
++        unsafe { clock_gettime(which, &mut time) };
++        time.sec as f64 * 1e3 + time.nsec as f64 / 1e6
++    }
++    fn ticks() -> u64 {
++        // SAFETY: every x86-64 processor has it.
++        unsafe { std::arch::x86_64::_rdtsc() }
++    }
++
++    /// The time since the last call goes to what was running.
++    fn charge() {
++        let now = ticks();
++        let spent = now - LAST.replace(now);
++        RUNNING.with_borrow(|running| match running.last() {
++            None => {}
++            Some((heat, None)) => heat.own.set(heat.own.get() + spent),
++            Some((heat, Some(name))) => {
++                heat.below.set(heat.below.get() + spent);
++                heat.natives.borrow_mut().entry(name.clone()).or_default().1 += spent;
++            }
++        });
++    }
++
++    /// A built-in, or something else that is not the function's own, begins.
++    pub(crate) fn native(name: boa_string::JsString) {
++        charge();
++        RUNNING.with_borrow_mut(|running| {
++            if let Some((heat, _)) = running.last() {
++                let heat = *heat;
++                heat.natives.borrow_mut().entry(name.clone()).or_default().0 += 1;
++                running.push((heat, Some(name)));
++            }
++        });
++    }
++
++    /// The end of what `native` began. Without a function around it nothing was begun.
++    pub(crate) fn native_end() {
++        charge();
++        RUNNING.with_borrow_mut(|running| {
++            if matches!(running.last(), Some((_, Some(_)))) {
++                running.pop();
++            }
++        });
++    }
++
++    fn place(heat: &Heat) -> String {
++        let map = heat.source.map();
++        let at = map
++            .entries()
++            .iter()
++            .find_map(|e| e.position())
++            .map_or_else(|| "?".to_string(), |p| format!("{}:{}", p.line_number(), p.column_number()));
++        format!("{}\t{at}\t{}", map.path(), heat.source.function_name().to_std_string_escaped()).replace('\n', " ")
++    }
++
++    /// A frame has gone.
++    pub(crate) fn left() {
++        charge();
++        let outermost = RUNNING.with_borrow_mut(|running| {
++            let last = running.pop();
++            last.filter(|_| running.is_empty())
++        });
++        if let Some((heat, _)) = outermost {
++            let (began, spent) = OUTER.get();
++            let now = clock(1);
++            if now - began > 2.0 && std::env::var_os("FU").is_some() {
++                eprintln!(
++                    "FU\tRUN\t{began:.2}\t{now:.2}\t{:.2}\t{}\t{}",
++                    clock(3) - spent,
++                    std::thread::current().name().unwrap_or("?"),
++                    place(heat).replace('\t', " ")
++                );
++            }
++        }
++    }
++
++    fn write_functions(dir: &str) {
++        let (tick, at) = FIRST.get().unwrap_or_else(|| {
++            let first = (ticks(), Instant::now());
++            FIRST.set(Some(first));
++            first
++        });
++        let rate = (ticks() - tick) as f64 / (at.elapsed().as_secs_f64() * 1e3).max(1e-6);
++        let mut text = format!("clock\t{rate:.0}\n");
++        let mut sources = String::new();
++        ALL.with_borrow(|all| {
++            let mut dear: Vec<_> = all.iter().filter(|h| h.own.get() + h.below.get() > 1_000_000).collect();
++            dear.sort_by_key(|h| std::cmp::Reverse(h.own.get() + h.below.get()));
++            for (number, heat) in dear.iter().enumerate() {
++                let mut natives: Vec<_> = heat.natives.borrow().iter().map(|(k, v)| (k.to_std_string_escaped(), *v)).collect();
++                natives.sort_by_key(|(_, (_, spent))| std::cmp::Reverse(*spent));
++                natives.truncate(12);
++                let natives: Vec<_> = natives.iter().map(|(k, (n, t))| format!("{}|{n}|{t}", k.replace(['|', ',', '\t', '\n'], " "))).collect();
++                let _ = writeln!(
++                    text,
++                    "F\t{}\t{}\t{}\t{}\t{}\t{}",
++                    heat.own.get(), heat.below.get(), heat.calls.get(), heat.backs.get(), place(heat), natives.join(",")
++                );
++                if number < 40 {
++                    let source = heat.source.text_spanned().to_code_points()
++                        .map(|c| String::from_utf16_lossy(&c[..c.len().min(6000)])).unwrap_or_default();
++                    let _ = writeln!(sources, "{}\t{}", place(heat), source.replace(['\t', '\n', '\r'], " "));
++                }
++            }
++        });
++        let thread = format!("{:?}", std::thread::current().id()).replace(['(', ')'], "");
++        let _ = std::fs::write(format!("{dir}/{}-{thread}-{:.0}.fn.tsv", std::process::id(), clock(1) / 1e3), text);
++        let _ = std::fs::write(format!("{dir}/{}-{thread}.src.tsv", std::process::id()), sources);
++    }
++
++    pub(crate) fn to_handler(opcode: u8) {
++        TO_HANDLER.with(|t| t[opcode as usize].set(t[opcode as usize].get() + 1));
++    }
++
++    /// The outermost run ends: writes the file if the last time was long ago, measured by what writing costs.
++    pub(crate) fn rest() {
++        let now = Instant::now();
++        if let Some((at, took)) = WRITTEN.get()
++            && now - at < (took * 20).max(Duration::from_millis(300))
++        {
++            return;
++        }
++        let Ok(dir) = std::env::var("OPCOUNT_DIR") else {
++            return;
++        };
++        let mut text = String::from("opcodes");
++        TO_HANDLER.with(|t| {
++            for (i, n) in t.iter().enumerate() {
++                let _ = write!(text, "\t{i}:{:?}:{}", super::Opcode::decode(i as u8), n.get());
++            }
++        });
++        text.push('\n');
++        ALL.with_borrow(|all| {
++            for heat in all {
++                let _ = write!(text, "{}\t{}\t{}", heat.calls.get(), heat.backs.get(), heat.bytes);
++                for step in &heat.ran {
++                    text.push('\t');
++                    for (i, n) in step.iter().enumerate().filter(|(_, n)| n.get() > 0) {
++                        let _ = write!(text, "{i}:{},", n.get());
++                    }
++                }
++                text.push('\n');
++            }
++        });
++        write_functions(&dir);
++        let thread = format!("{:?}", std::thread::current().id()).replace(['(', ')'], "");
++        let _ = std::fs::write(format!("{dir}/{}-{thread}.tsv", std::process::id()), text);
++        WRITTEN.set(Some((Instant::now(), now.elapsed())));
++    }
++}
+diff --git a/core/engine/src/vm/shadow_stack.rs b/core/engine/src/vm/shadow_stack.rs
+index e456749fb..c014126c9 100644
+--- a/core/engine/src/vm/shadow_stack.rs
++++ b/core/engine/src/vm/shadow_stack.rs
+@@ -182,6 +182,7 @@ impl ShadowStack {
+         source_info: NativeSourceInfo,
+     ) {
+         self.patch_last_native(frames, source_info);
++        super::opcode::simple::heat::native(function_name.clone());
+         self.natives.push(NativeCall {
+             frames,
+             function_name,
+@@ -191,6 +192,7 @@ impl ShadowStack {
+ 
+     /// Leaves the function of the host that was entered last.
+     pub(crate) fn pop_native(&mut self) {
++        super::opcode::simple::heat::native_end();
+         self.natives.pop();
+     }
+ 

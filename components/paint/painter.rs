@@ -1857,6 +1857,7 @@ impl Painter {
             display_list_info.iframes,
         );
         details.viewport_scale = Some(display_list_info.viewport_details.hidpi_scale_factor);
+        details.can_prevent_wheel = display_list_info.can_prevent_wheel;
         details.list_number = display_list_info.list_number;
         // The new list says its own values: those that were given to the old one must go.
         let had_updated_values = !std::mem::take(&mut details.updated_values).is_empty();
