@@ -140,5 +140,5 @@ fn a_value_from_an_assistive_tool_does_not_move_the_keyboard() {
     let _ = app.set_focus(Focus::Address);
     let _ = app.message_value_set("Grace");
     assert_eq!(app.focus, Focus::Address);
-    assert_eq!(app.page_message.expect("the box").value, "Grace");
+    assert_eq!(app.page_message.as_ref().expect("the box").value, "Grace");
 }
