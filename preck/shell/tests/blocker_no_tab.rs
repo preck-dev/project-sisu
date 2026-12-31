@@ -41,9 +41,9 @@ struct Server {
     reached: Mutex<Vec<String>>,
     /// The requests under `/held-` wait while this is false.
     released: AtomicBool,
-    /// The pictures of the frames of `/leave`, and with them the load of that page, wait while
-    /// this is false.
-    frames_may_load: AtomicBool,
+    /// The pictures of `/away` and of the frames of `/leave`, and with them the loads of those
+    /// pages, wait while this is false.
+    pictures_may_load: AtomicBool,
 }
 
 impl Server {
@@ -153,9 +153,10 @@ fn answer(mut stream: TcpStream, port: u16, server: Arc<Server>) {
         "/away" => {
             kind = "text/html";
             "<!doctype html><title>away</title><script>\
+             addEventListener('pageshow', () => fetch('/shown-away', { keepalive: true }));\
              addEventListener('pagehide', () => fetch('/left', {\
                method: 'POST', body: new Blob(['x']), keepalive: true }));\
-             </script>"
+             </script><img src='/picture?away'>"
                 .to_owned()
         },
         // The frames of `/leave`, one of another site and one sandboxed: neither knows the
@@ -169,7 +170,7 @@ fn answer(mut stream: TcpStream, port: u16, server: Arc<Server>) {
             )
         },
         "/picture" => {
-            while !server.frames_may_load.load(Ordering::SeqCst) {
+            while !server.pictures_may_load.load(Ordering::SeqCst) {
                 thread::sleep(Duration::from_millis(10));
             }
             String::new()
@@ -419,9 +420,22 @@ fn requests_that_are_easy_to_miss_go_through_the_blocker() {
     engine.load(address("/away"));
     assert!(
         work(&engine, &mut seen, Duration::from_secs(60), || {
-            engine.page().title.as_deref() == Some("away") && engine.page().loaded
+            engine.page().title.as_deref() == Some("away")
         }),
         "the page to go away from"
+    );
+    // It hears `pagehide` only once it has been shown, as `/leave` below. Its title can be there
+    // before that, when `loaded` may still be that of the page before (issue #2464). Its picture
+    // keeps it so here, until the test lets it go.
+    assert!(
+        !server.reached("/shown-away"),
+        "the page has loaded too early"
+    );
+    server.pictures_may_load.store(true, Ordering::SeqCst);
+    assert!(
+        work(&engine, &mut seen, Duration::from_secs(60), || server
+            .reached("/shown-away")),
+        "the page to go away from was not shown"
     );
     engine.load(address("/elsewhere"));
     assert!(
@@ -441,7 +455,7 @@ fn requests_that_are_easy_to_miss_go_through_the_blocker() {
     ] {
         off.store(switched_off, Ordering::SeqCst);
         server.released.store(false, Ordering::SeqCst);
-        server.frames_may_load.store(false, Ordering::SeqCst);
+        server.pictures_may_load.store(false, Ordering::SeqCst);
         let leave = engine.open_tab(address(&format!("/leave?{run}")));
         engine.select_tab(leave);
         let title = |engine: &Engine| engine.page().title.unwrap_or_default();
@@ -469,7 +483,7 @@ fn requests_that_are_easy_to_miss_go_through_the_blocker() {
         // keep it so here, until the test lets them go.
         let shown = format!("/shown-{run}");
         assert!(!server.reached(&shown), "the page has loaded too early");
-        server.frames_may_load.store(true, Ordering::SeqCst);
+        server.pictures_may_load.store(true, Ordering::SeqCst);
         assert!(
             work(&engine, &mut seen, Duration::from_secs(60), || server
                 .reached(&shown)),
