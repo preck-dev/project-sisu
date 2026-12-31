@@ -235,8 +235,8 @@ fn the_page_hands_the_keyboard_to_a_frame(multiprocess: bool) {
 
     // The Tab key: into a frame, and from it over the page into the next one.
     tab.take_back();
-    tab.tab_to("other");
-    assert_eq!(tab.press("m"), "other");
+    tab.tab_to("again");
+    assert_eq!(tab.press("m"), "again");
     tab.tab_to("third");
     assert_eq!(tab.press("n"), "third");
 
