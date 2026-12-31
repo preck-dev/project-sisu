@@ -45,6 +45,12 @@ pub enum Answer {
 #[derive(Debug, Default)]
 pub struct Unasked(VecDeque<Instant>);
 
+/// Whether a script may close its tab in a window of `tabs` tabs (rule NT10): the only tab of a
+/// window, and with it the window, only if a page opened it.
+pub fn script_may_close(tabs: usize, by_page: bool) -> bool {
+    tabs > 1 || by_page
+}
+
 /// Answers a request made at `now` by a page whose tab holds `leave`, which is used up if it
 /// counts for that page. `reached`: the engine says that it does (the click was not merely around
 /// a frame of another site that asks). `allowed`:
@@ -108,6 +114,13 @@ mod tests {
 
     fn ask(leave: &mut Leave, now: Instant, allowed: bool) -> Answer {
         answer(leave, true, now, allowed, &mut Unasked::default(), 0)
+    }
+
+    #[test]
+    fn a_script_does_not_close_a_window_that_the_person_opened() {
+        assert!(!script_may_close(1, false));
+        assert!(script_may_close(1, true));
+        assert!(script_may_close(2, false));
     }
 
     #[test]

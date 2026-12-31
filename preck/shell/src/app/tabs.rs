@@ -478,7 +478,7 @@ impl App {
             return Task::none();
         };
         // A script does not close a window that the person opened.
-        if self.tabs.len() < 2 && !tab.by_page {
+        if !crate::new_tab::script_may_close(self.tabs.len(), tab.by_page) {
             return Task::none();
         }
         let opener = tab.opener.and_then(|opener| self.tabs.place_of(opener));

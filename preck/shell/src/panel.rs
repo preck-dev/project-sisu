@@ -810,6 +810,33 @@ mod tests {
     }
 
     #[test]
+    fn new_tabs_has_a_section_where_one_was_blocked_or_the_site_is_allowed() {
+        let panel = || {
+            Panel::new(&facts(
+                "https://www.example.org/guide/start",
+                Connection::Encrypted,
+                Some(Blocking::On),
+                0,
+            ))
+        };
+        let button = |panel: &Panel| panel.controls().contains(&Control::NewTabs);
+        assert_eq!(panel().with_new_tabs(false, false, false), panel());
+
+        let blocked = panel().with_new_tabs(true, false, false);
+        assert!(button(&blocked));
+        assert!(texts(&blocked).contains(&strings::NEW_TAB_BLOCKED.to_owned()));
+
+        let allowed = panel().with_new_tabs(false, true, false);
+        assert!(button(&allowed));
+        assert!(texts(&allowed).contains(&strings::NEW_TAB_ALLOWED.to_owned()));
+
+        // A private window has no way to allow a site.
+        let private = panel().with_new_tabs(true, false, true);
+        assert!(!button(&private));
+        assert!(texts(&private).contains(&strings::NEW_TAB_PRIVATE.to_owned()));
+    }
+
+    #[test]
     fn the_panel_of_section_5_1_has_its_sections_in_their_fixed_order() {
         let panel = Panel::new(&facts(
             "https://www.example.org/guide/start",
