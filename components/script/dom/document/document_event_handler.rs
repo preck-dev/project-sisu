@@ -3890,6 +3890,9 @@ impl DocumentEventHandler {
             } else {
                 load_data = of_the_page;
             }
+        } else if url.scheme() == "blob" {
+            // What only frames made is shown to a tab by the page that sends it there (#2450).
+            load_data.creator_pipeline_id = Some(self.window.pipeline_id());
         } else if opens_a_file {
             // Nobody's still, and a local file's: `navigate` asks this of a `file:` load.
             load_data.load_origin = LoadOrigin::Script(

@@ -933,8 +933,15 @@ impl WindowProxy {
             // Step 9. Let noopener be the result of getting noopener for window open with sourceDocument,
             // tokenizedFeatures, and urlRecord.
             // Step 11. Let referrerPolicy be the empty string.
+            let of_another_site = url_record.as_ref().is_some_and(|url| {
+                third_party::is_blob_of_another_site(
+                    source_document.window().pipeline_id(),
+                    source_document.origin().immutable(),
+                    url,
+                )
+            });
             (
-                parse_open_feature_boolean(&tokenized_features, "noopener"),
+                of_another_site || parse_open_feature_boolean(&tokenized_features, "noopener"),
                 ReferrerPolicy::EmptyString,
             )
         };

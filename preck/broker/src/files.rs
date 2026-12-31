@@ -261,6 +261,12 @@ pub fn check(record: &ProcessRecord, message: &FileManagerThreadMsg) -> Result<(
              gate that the first process gave for it"
                 .to_owned(),
         )),
+        // The first process's own question: which sites have pages that made or hold the URL.
+        FileManagerThreadMsg::PartitionsOfBlob(..) => Err(Refused::new(
+            "PartitionsOfBlob",
+            "it asked which pages a blob URL is open to, which only the first process asks"
+                .to_owned(),
+        )),
     }
 }
 
@@ -280,7 +286,8 @@ pub(crate) fn too_late(record: &ProcessRecord, message: &FileManagerThreadMsg) -
         FileManagerThreadMsg::ActivateBlobURL(..) |
         FileManagerThreadMsg::RevokeBlobURL(..) |
         FileManagerThreadMsg::GetTokenForFile(..) |
-        FileManagerThreadMsg::RevokeTokenForFile(..) => false,
+        FileManagerThreadMsg::RevokeTokenForFile(..) |
+        FileManagerThreadMsg::PartitionsOfBlob(..) => false,
     }
 }
 
@@ -309,7 +316,8 @@ pub(crate) fn refusal(message: FileManagerThreadMsg) -> Option<Owed> {
         FileManagerThreadMsg::GetTokenForFile(..) |
         FileManagerThreadMsg::PromoteMemory(..) |
         FileManagerThreadMsg::SetBlobURLPolicy(..) |
-        FileManagerThreadMsg::RevokeTokenForFile(..) => None,
+        FileManagerThreadMsg::RevokeTokenForFile(..) |
+        FileManagerThreadMsg::PartitionsOfBlob(..) => None,
     }
 }
 
