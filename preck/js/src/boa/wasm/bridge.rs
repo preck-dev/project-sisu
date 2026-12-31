@@ -60,6 +60,8 @@ use self::objects::{Buffer, Item, type_error};
 use self::values::{Crossing, Externals, to_crossing};
 use super::limits::{Limits, met};
 use super::{Kind, Module, engine, key};
+use crate::boa::context::JSContext;
+use crate::boa::dom::ContextAccess;
 use crate::boa::object::object_to_raw;
 
 /// How many calls into Wasm may run inside each other. Boa's limit counts the frames of script,
@@ -68,6 +70,14 @@ const DEPTH_LIMIT: usize = 256;
 
 /// No entry is made with less of the thread's stack left than this.
 const STACK_LEFT: usize = 512 * 1024;
+
+/// How many realms of `context` have a store. For tests.
+#[must_use]
+pub fn stores(cx: &mut JSContext) -> usize {
+    cx.boa_context().get_data::<States>().map_or(0, |states| {
+        states.0.borrow().iter().filter_map(WeakGc::upgrade).count()
+    })
+}
 
 /// The names of the three error types, in the order of [`ErrorKind`].
 const ERRORS: [&str; 3] = ["CompileError", "LinkError", "RuntimeError"];
@@ -119,13 +129,82 @@ fn error_prototype(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsRe
     let kind = args.get_or_undefined(1).to_u32(context)? as usize;
     let realm = target.get_function_realm(context)?;
     let asking = context.enter_realm(realm);
-    let constructor = State::of(context).errors[kind].clone();
+    let constructor = Prelude::of(context).errors[kind].clone();
     context.enter_realm(asking);
     constructor.get(JsString::from("prototype"), context)
 }
 
-/// What a realm has of WebAssembly. It is in the realm's host data and owns the store: nothing
-/// drops the store while something holds the state.
+/// What the [`PRELUDE`] made in a realm. Every realm that has the namespace has one; it needs no
+/// store.
+#[derive(Trace, Finalize)]
+pub(super) struct Prelude {
+    errors: Vec<JsObject>,
+    to_list: JsObject,
+    freeze: JsObject,
+}
+
+#[derive(Trace, Finalize, JsData)]
+struct RealmPrelude(Gc<Prelude>);
+
+impl Prelude {
+    /// The prelude's functions of the current realm, made at the first use.
+    pub(super) fn of(context: &mut Context) -> Gc<Prelude> {
+        if let Some(prelude) = context.realm().host_defined().get::<RealmPrelude>() {
+            return prelude.0.clone();
+        }
+        let prelude = Prelude::new(context);
+        context
+            .realm()
+            .host_defined_mut()
+            .insert(RealmPrelude(prelude.clone()));
+        prelude
+    }
+
+    fn new(context: &mut Context) -> Gc<Prelude> {
+        let fallback = NativeFunction::from_fn_ptr(error_prototype).to_js_function(context.realm());
+        let made = {
+            let unstopped = Unstopped::new(context);
+            let prelude = unstopped
+                .context
+                .eval(Source::from_bytes(PRELUDE))
+                .expect("the prelude of WebAssembly runs in a new realm");
+            prelude
+                .as_callable()
+                .expect("the prelude is a function")
+                .call(&JsValue::undefined(), &[fallback.into()], unstopped.context)
+                .expect("the prelude of WebAssembly runs in a new realm")
+        };
+        let made = made.as_object().expect("the prelude gives an array");
+        let mut item = |index: u32| {
+            made.get(index, context)
+                .ok()
+                .and_then(|value| value.as_object())
+                .expect("the prelude's array holds functions")
+        };
+        Gc::new(Prelude {
+            errors: vec![item(0), item(1), item(2)],
+            to_list: item(3),
+            freeze: item(4),
+        })
+    }
+
+    pub(super) fn error_constructors(&self) -> impl Iterator<Item = (&'static str, JsObject)> {
+        ERRORS.into_iter().zip(self.errors.iter().cloned())
+    }
+
+    /// A new error of one of the three types.
+    pub(super) fn error(&self, kind: ErrorKind, message: &str, context: &mut Context) -> JsError {
+        let message = JsValue::from(JsString::from(message));
+        match self.errors[kind as usize].construct(&[message], None, context) {
+            Ok(error) => JsError::from_opaque(error.into()),
+            Err(error) => error,
+        }
+    }
+}
+
+/// What a realm has in a store: made at the first memory, table, global, tag or instance, not
+/// with the realm, so that a realm that uses none has no store. It is in the realm's host data
+/// and owns the store: nothing drops the store while something holds the state.
 #[derive(Trace, Finalize)]
 pub(super) struct State {
     /// The store of the realm's instances. It holds no JavaScript value.
@@ -160,9 +239,7 @@ pub(super) struct State {
     #[unsafe_ignore_trace]
     js_tag: Cell<Option<usize>>,
     js_tag_object: GcRefCell<Option<JsObject>>,
-    errors: Vec<JsObject>,
-    to_list: JsObject,
-    freeze: JsObject,
+    prelude: Gc<Prelude>,
 }
 
 #[derive(Trace, Finalize)]
@@ -354,28 +431,7 @@ impl State {
     }
 
     fn new(context: &mut Context) -> Gc<State> {
-        let fallback = NativeFunction::from_fn_ptr(error_prototype).to_js_function(context.realm());
-        let made = {
-            let unstopped = Unstopped::new(context);
-            let prelude = unstopped
-                .context
-                .eval(Source::from_bytes(PRELUDE))
-                .expect("the prelude of WebAssembly runs in a new realm");
-            prelude
-                .as_callable()
-                .expect("the prelude is a function")
-                .call(&JsValue::undefined(), &[fallback.into()], unstopped.context)
-                .expect("the prelude of WebAssembly runs in a new realm")
-        };
-        let made = made.as_object().expect("the prelude gives an array");
-        let mut item = |index: u32| {
-            made.get(index, context)
-                .ok()
-                .and_then(|value| value.as_object())
-                .expect("the prelude's array holds functions")
-        };
-        let errors = vec![item(0), item(1), item(2)];
-        let (to_list, freeze) = (item(3), item(4));
+        let prelude = Prelude::of(context);
         let exceptions = JsWeakMap::new(context);
 
         let interrupt = context.interrupt_flag();
@@ -404,23 +460,13 @@ impl State {
             exceptions,
             js_tag: Cell::default(),
             js_tag_object: GcRefCell::new(None),
-            errors,
-            to_list,
-            freeze,
+            prelude,
         })
-    }
-
-    pub(super) fn error_constructors(&self) -> impl Iterator<Item = (&'static str, JsObject)> {
-        ERRORS.into_iter().zip(self.errors.iter().cloned())
     }
 
     /// A new error of one of the three types.
     pub(super) fn error(&self, kind: ErrorKind, message: &str, context: &mut Context) -> JsError {
-        let message = JsValue::from(JsString::from(message));
-        match self.errors[kind as usize].construct(&[message], None, context) {
-            Ok(error) => JsError::from_opaque(error.into()),
-            Err(error) => error,
-        }
+        self.prelude.error(kind, message, context)
     }
 
     /// Runs `body` with the store: through the `Caller` of the top-most entry of this realm that
@@ -665,6 +711,7 @@ fn call_script(
         [ty] => Ok(vec![to_crossing(state, &returned, ty, context)?]),
         _ => {
             let list = state
+                .prelude
                 .to_list
                 .call(&JsValue::undefined(), &[returned], context)?;
             let list = list.as_object().expect("a spread gives an array");
@@ -998,6 +1045,7 @@ pub(super) fn instantiate(
         exports.create_data_property_or_throw(key(export.name()), object, context)?;
     }
     state
+        .prelude
         .freeze
         .call(&JsValue::undefined(), &[exports.clone().into()], context)?;
     Ok(exports)

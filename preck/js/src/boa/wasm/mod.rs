@@ -28,7 +28,7 @@ use boa_gc::{Finalize, Trace};
 pub use bridge::{
     ValueKind, Wrap, WrapException, bind, exception_bind, exception_get_arg, exception_is,
     exception_new, global_get, global_new, global_set, js_tag, memory_buffer, memory_fixed_buffer,
-    memory_grow, memory_new, memory_resizable_buffer, memory_size, set_wrapper, table_get,
+    memory_grow, memory_new, memory_resizable_buffer, memory_size, set_wrapper, stores, table_get,
     table_grow, table_length, table_new, table_set, tag_new,
 };
 pub use compile::{
@@ -253,7 +253,7 @@ fn build(bytes: &[u8], wanted: &dyn Fn() -> bool) -> Result<Module, Refusal> {
 /// Leaves a `WebAssembly.CompileError` with `message` pending.
 pub fn throw_compile_error(cx: &mut JSContext, message: &str) {
     let ctx = cx.boa_context();
-    let error = bridge::State::of(ctx).error(bridge::ErrorKind::Compile, message, ctx);
+    let error = bridge::Prelude::of(ctx).error(bridge::ErrorKind::Compile, message, ctx);
     cx.set_pending(error);
 }
 
@@ -390,8 +390,8 @@ pub fn define_namespace_errors(cx: &mut JSContext, constructor_id: u16) {
         .object()
         .prototype();
     namespace.set_prototype(Some(object_prototype));
-    let state = bridge::State::of(cx.boa_context());
-    for (name, constructor) in state.error_constructors() {
+    let prelude = bridge::Prelude::of(cx.boa_context());
+    for (name, constructor) in prelude.error_constructors() {
         define_value(
             cx,
             &namespace,
