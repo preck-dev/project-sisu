@@ -12,6 +12,15 @@ set -o errexit
 set -o nounset
 set -o pipefail
 
+# The link with fat LTO needs more than the runner's 16 GB (run 52978867037: rustc was killed).
+free -h
+sudo fallocate -l 16G /swap-link
+sudo chmod 600 /swap-link
+sudo mkswap /swap-link
+sudo swapon /swap-link
+free -h
+df -h /
+
 tools="${PWD}/etc/ci/linux-release/run.sh"
 git clone --quiet --depth 1 --branch v0.8.3 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" "${RUNNER_TEMP}/tag"
 git -C "${RUNNER_TEMP}/tag" log -1 --format='Building %H (%s)'
