@@ -34,6 +34,13 @@ Fedora:
 Vulkan (libvulkan1 or vulkan-loader, with the card's driver) is used to draw the window where it
 is there.
 
+Optional; the browser starts without them:
+
+- The button that chooses a bookmarks file uses the desktop's file portal, through libdbus-1.so.3
+  (libdbus-1-3 on Ubuntu and Debian, dbus-libs on Fedora), or else zenity. With neither, type the
+  place of the file.
+- Opening a download or its folder needs xdg-open (the package xdg-utils).
+
 preck-shell        looks for the libraries and starts the program
 preck-shell.bin    the browser window, with tabs, bookmarks, history, downloads and settings
 LICENCES.html      the licences of the parts it is built from, and the tag its source is at;

@@ -91,6 +91,8 @@ try_system() {
     step "x11-check" pass "${x11[@]}" -- ./preck-shell --check
     step "x11-check-software" pass "${x11[@]}" -- ./preck-shell --check --software
     step "x11-check-wgpu" any "${x11[@]}" --env ICED_BACKEND=wgpu -- ./preck-shell --check
+    # What drew the window is said at the start, above the end that `step` prints.
+    grep -E 'iced_wgpu|drawn (by|in|on)' /tmp/step.txt || echo "Nothing says what drew the window."
     step "x11-https" pass "${x11[@]}" -- ./preck-shell --no-profile --screenshot "/results/${name}-x11.png" https://example.org/
     step "wayland-check" pass "${wayland[@]}" -- ./preck-shell --check
     step "wayland-check-software" pass "${wayland[@]}" -- ./preck-shell --check --software
@@ -104,7 +106,7 @@ try_system() {
             libXcursor.so.1 libXi.so.6 libxkbcommon-x11.so.0)
         if [[ "${display}" == wayland ]]; then
             options=("${wayland[@]}")
-            libraries=(libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1)
+            libraries=(libwayland-client.so.0)
         fi
         for library in "${libraries[@]}"; do
             path="$(docker exec app sh -c "PATH=\${PATH}:/sbin:/usr/sbin ldconfig -p | grep 'x86-64' | grep -F '${library} (' | head -n 1 | sed 's/.* => //'")"

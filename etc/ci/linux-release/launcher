@@ -38,7 +38,7 @@ if [ "${PRECK_SKIP_LIBRARY_CHECK:-}" != 1 ]; then
     cache=$(ldconfig -p 2>/dev/null | sed -n 's/^[[:space:]]*\([^ ]*\) (.*x86-64.*/\1/p')
     if [ "$window" = yes ] && [ -n "$cache" ]; then
         if [ -n "${WAYLAND_DISPLAY:-}${WAYLAND_SOCKET:-}" ]; then
-            needed="libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libEGL.so.1"
+            needed="libwayland-client.so.0 libxkbcommon.so.0 libEGL.so.1"
         elif [ -n "${DISPLAY:-}" ]; then
             needed="libX11.so.6 libX11-xcb.so.1 libXcursor.so.1 libXi.so.6 libxkbcommon.so.0 libxkbcommon-x11.so.0 libEGL.so.1"
         else

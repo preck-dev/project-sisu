@@ -99,6 +99,8 @@ From `readelf -d` of a debug build of `servoshell` (`./mach build --media-stack 
 
 The X11, Wayland, xkbcommon, EGL and OpenGL libraries are opened at run time (`x11-dl`, `wayland-sys`, `xkbcommon-dl`, `libloading`), and come from the system or the graphics driver.
 
+`preck-shell` also opens `libdbus-1.so.3` (AFL 2.1 or GPL 2 or later), through `rfd`, for the desktop's file window (the file portal). It is optional: without it the program starts, and the file window is `zenity`'s where that is installed. Opening a download runs `xdg-open`. Neither `zenity` nor `xdg-open` is in the archive.
+
 ### 2.2 Code compiled into the programs
 
 The same as [section 1.2](#12-code-compiled-into-the-programs), with these differences:

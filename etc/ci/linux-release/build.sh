@@ -27,7 +27,7 @@ apt-get install -y --no-install-recommends ca-certificates curl git python3 sudo
 # What the program opens when it runs: the training of the recorded profile draws the window.
 apt-get install -y xvfb xauth libegl1 libgl1 libgl1-mesa-dri libegl-mesa0 mesa-vulkan-drivers \
     libvulkan1 libx11-6 libx11-xcb1 libxcursor1 libxrandr2 libxi6 libxkbcommon0 libxkbcommon-x11-0 \
-    libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 fonts-dejavu-core
+    libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libdbus-1-3 fonts-dejavu-core
 
 # The same version and sum as in build-linux.yml.
 uv_version=0.11.16
@@ -131,6 +131,8 @@ objdump -T "${stage}/preck-shell.bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tai
 opened=(libX11.so.6 libX11-xcb.so.1 libXcursor.so.1 libXrandr.so.2 libXi.so.6 libxkbcommon.so.0
     libxkbcommon-x11.so.0 libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1
     libEGL.so.1 libGL.so.1 libvulkan.so.1)
+# Opened too, but the browser starts without it: the file window of the desktop.
+optional=(libdbus-1.so.3)
 list="${stage}/licences/SYSTEM-LIBRARIES.txt"
 {
     echo "Libraries that this download brings: none."
@@ -158,6 +160,9 @@ for library in ${needed}; do
 done
 for library in "${opened[@]}"; do
     add_library "${library}" opened
+done
+for library in "${optional[@]}"; do
+    add_library "${library}" optional
 done
 # Mesa draws where there is no driver of a card's maker.
 cp /usr/share/doc/libgl1-mesa-dri/copyright "${stage}/licences/system/mesa.txt"

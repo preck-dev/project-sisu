@@ -7,8 +7,9 @@
 # Release build (issue #234): when a release is published, a release build of the
 # browser window for Windows is made from the release's tag, zipped with the licence
 # texts and SOURCE.txt, started once from the unzipped copy, and attached to the
-# release together with a SHA-256 file. It can also be run by hand for a tag whose
-# release exists. A run by hand with `trial` builds the commit it is started from in the
+# release together with a SHA-256 file. A second job does the same for Linux (x86-64): an
+# archive made from the tag, tried in containers and attached with its SHA-256 file (issue
+# #2498). It can also be run by hand for a tag whose release exists. A run by hand with `trial` builds the commit it is started from in the
 # same way, without a tag or a release, and attaches nothing (issue #2162). It may name the
 # engine (`engine`), and keeps the zip for a few days as a result of the run (issue #2119).
 # See docs/checks.md, "Releases".
@@ -39,7 +40,7 @@ on:
         default: false
 
 # The one permission that this workflow needs more than the others: to attach files to
-# a release. Nothing else is granted. The token is given (as GH_TOKEN) only to the two
+# a release. Nothing else is granted. The token is given (as GH_TOKEN) only to the four
 # steps that run `gh`, never to the steps that run the build, whose scripts and build
 # scripts come from the tag and its dependencies.
 permissions:
