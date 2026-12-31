@@ -1048,10 +1048,14 @@ async fn above_the_limit_of_bytes_what_was_used_longest_ago_leaves() {
     );
     store_and_trim(&cache, "i", 100).await;
 
+    // Down to seven eighths of the limit, so two leave.
     assert_eq!(
         held(&cache, &["a", "b", "c", "d", "e", "f", "g", "h", "i"]).await,
-        ["a", "c", "d", "e", "f", "g", "h", "i"]
+        ["a", "d", "e", "f", "g", "h", "i"]
     );
+    // The next fits, and nothing more leaves for it.
+    store_and_trim(&cache, "j", 100).await;
+    assert_eq!(cache.len(), 8);
 }
 
 #[tokio::test]
@@ -1064,6 +1068,13 @@ async fn one_large_answer_does_not_push_out_the_rest() {
     store_and_trim(&cache, "large", 101).await;
 
     assert_eq!(held(&cache, &["a", "b", "large"]).await, ["a", "b"]);
+
+    // Nor from a cache that is at its limit without it.
+    for name in ["c", "d", "e", "f", "g", "h"] {
+        store_and_trim(&cache, name, 100).await;
+    }
+    store_and_trim(&cache, "large", 101).await;
+    assert_eq!(cache.len(), 8);
 }
 
 #[tokio::test]
@@ -1091,8 +1102,8 @@ async fn a_body_that_is_arriving_or_being_read_stays() {
     }
 
     assert_eq!(
-        held(&cache, &["arriving", "read", "a", "b", "c", "d", "j"]).await,
-        ["arriving", "read", "d", "j"]
+        held(&cache, &["arriving", "read", "a", "b", "c", "d", "e", "j"]).await,
+        ["arriving", "read", "e", "j"]
     );
     drop(reader);
 }
