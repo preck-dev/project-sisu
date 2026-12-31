@@ -19,8 +19,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use js::context::JSContext;
-use js::jsapi::GCReason;
-use js::rust::wrappers2::JS_GC;
 use net_traits::pub_domains::Site;
 use rustc_hash::FxHashMap;
 use servo_config::pref;
@@ -121,21 +119,13 @@ fn have_room_again(cx: &mut JSContext) {
     }
 }
 
+/// What is over is freed at once: nothing that is kept is in the collector's heap.
 fn take(cx: &mut JSContext, bytes: usize) {
     let mut room = ROOM.get();
-    if room.taken == bytes {
-        return;
-    }
-    room.taken = bytes;
-    ROOM.set(room);
-    let before = js::kept_scripts::bytes();
-    js::kept_scripts::set_more(cx, bytes);
-    if js::kept_scripts::bytes() < before {
-        // What was kept is only gone once it is collected.
-        #[expect(unsafe_code)]
-        unsafe {
-            JS_GC(cx, GCReason::API);
-        }
+    if room.taken != bytes {
+        room.taken = bytes;
+        ROOM.set(room);
+        js::kept_scripts::set_more(cx, bytes);
     }
 }
 
