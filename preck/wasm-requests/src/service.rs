@@ -298,6 +298,7 @@ fn run(setup: &Setup, reply: GenericSender<Option<CompilerChannels>>, ended: Rec
         Ok(gone) => {
             if reply.send(Some(channels)).is_ok() {
                 let asked = Instant::now();
+                let mut unread = false;
                 loop {
                     let left = setup.wall_time.saturating_sub(asked.elapsed());
                     if left.is_zero() {
@@ -307,12 +308,24 @@ fn run(setup: &Setup, reply: GenericSender<Option<CompilerChannels>>, ended: Rec
                         recv(gone) -> _ => break,
                         recv(ended) -> _ => break,
                         default(left.min(THREADS_LOOK)) => {
-                            if let Some((threads, limit)) = process.threads_over_limit() {
-                                warn!(
-                                    "A WebAssembly compiler has {threads} threads, more than \
-                                     the {limit} that it may have; it is ended"
-                                );
-                                break;
+                            match (process.threads(), process.thread_limit()) {
+                                (Some(threads), Some(limit)) if threads > limit => {
+                                    warn!(
+                                        "A WebAssembly compiler has {threads} threads, more \
+                                         than the {limit} that it may have; it is ended"
+                                    );
+                                    break;
+                                },
+                                // It goes on: the wall time and its job still hold. A compiler
+                                // that has just ended has no number either, and is no news.
+                                (None, Some(_)) if !unread && !process.has_ended() => {
+                                    unread = true;
+                                    warn!(
+                                        "The threads of a WebAssembly compiler cannot be \
+                                         counted; their limit is not held while that lasts"
+                                    );
+                                },
+                                _ => {},
                             }
                         },
                     }

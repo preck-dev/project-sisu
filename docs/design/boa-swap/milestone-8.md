@@ -172,7 +172,7 @@ Tests: `preck/js/tests/wasm_limits.rs`: `memories_and_tables_are_refused_at_the_
 | Memory of one compiler | 2 GiB | Linux: `RLIMIT_DATA`; Windows: the job of the process |
 | Processor time of one compiler | 60 s | Linux: `RLIMIT_CPU`; Windows: the job of the process |
 | Wall time of one compiler | 180 s | The first process |
-| Threads of one compiler | Linux: 1 | Linux: its system call filter refuses a new one. Windows: no limit beside the job's memory |
+| Threads of one compiler | Linux: 1. Windows: 16 | Linux: its system call filter refuses a new one. Windows: the first process counts them every 100 ms ([what that does not hold](../process-broker/1990-compiler.md)) |
 | Compiled code that is sent and loaded | 256 MiB | The compiler, which sends no more, and the asker |
 | Compilers at once | 2 in the browser; 2 of one process running or waiting | The first process |
 

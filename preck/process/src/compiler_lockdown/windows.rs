@@ -15,7 +15,8 @@
 //! against one that was taken over and lets them end sooner: between two looks only the job's
 //! memory and the first process's wall time bound what it makes. The job's processor time
 //! counts every thread's time in the process's own code, and not the system's time for making
-//! them.
+//! them. A count that cannot be read ends nothing: the first process logs it, once for each
+//! compiler, and the compiler goes on.
 
 use std::io;
 use std::process::Command;

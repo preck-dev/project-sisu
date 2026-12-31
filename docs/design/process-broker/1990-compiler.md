@@ -25,6 +25,7 @@ Two compilers run at once in the whole browser. A share is given a second only w
 | Against a compiler that was taken over | |
 | --- | --- |
 | Threads that stay, more than 16 | Ended at the next look. |
+| A count that the first process cannot read | **Not held** while that lasts: the compiler goes on, and the log says so once for each compiler. The job and the wall time still hold. |
 | Threads that end before the next look | **Not held** by the count. The job's memory and the wall time bound them. |
 | Another process | Held by Windows: the job allows one. |
 | Memory, and processor time of all threads in the process's own code | Held by Windows: the job. |

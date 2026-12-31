@@ -142,6 +142,7 @@ fn a_compiler_is_not_dumpable_and_has_its_limits() {
 fn a_compiler_stays_within_its_limit_of_threads() {
     let (mut process, bytes, reply) = start(CompilerLockdown::new());
     let limit = process.thread_limit().expect("a limit of threads");
+    assert_eq!(limit, if cfg!(windows) { 16 } else { 1 }, "the stated limit");
     bytes.send(module(20, 20_000)).unwrap();
     let mut most = 0;
     loop {
