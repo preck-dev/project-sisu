@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Tries the Linux archive in a container of each system that its README.txt names (issue #2498).
+# The displays (a virtual X server, and a Wayland compositor without a screen) are in a container
+# of their own, so that the container of a system holds only what the README says to install.
+#
+#   test.sh OUT ASSET VERSION
+
+set -o errexit
+set -o nounset
+set -o pipefail
+
+out_dir="${1}"
+asset="${2}"
+version="${3}"
+results="${out_dir}/tests"
+mkdir -p "${results}"
+
+(cd "${out_dir}" && sha256sum -c "${asset}.tar.gz.sha256")
+
+docker rm --force display app > /dev/null 2>&1 || true
+docker run --detach --name display --ipc shareable --volume x11:/tmp/.X11-unix --volume wayland:/run/wayland \
+    ubuntu:24.04 sleep infinity > /dev/null
+docker exec display bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb weston > /dev/null'
+docker exec --detach display Xvfb :99 -screen 0 1280x960x24 -ac -nolisten tcp
+docker exec --detach --env XDG_RUNTIME_DIR=/run/wayland display bash -c \
+    'chmod 700 /run/wayland && weston --backend=headless --socket=wayland-test --width=1280 --height=960 > /run/weston.log 2>&1'
+sleep 5
+docker exec display test -S /tmp/.X11-unix/X99
+docker exec display test -S /run/wayland/wayland-test
+
+failed=0
+x11=(--env DISPLAY=:99)
+wayland=(--env XDG_RUNTIME_DIR=/run/wayland --env WAYLAND_DISPLAY=wayland-test)
+
+# step NAME EXPECTED(pass|any) [docker exec options] -- COMMAND
+step() {
+    local name="${1}" expected="${2}" status=0
+    shift 2
+    local options=()
+    while [[ "${1}" != "--" ]]; do
+        options+=("${1}")
+        shift
+    done
+    shift
+    echo "--- ${name}: ${*}"
+    docker exec "${options[@]}" --workdir "/opt/${asset}" app timeout 240 "${@}" > /tmp/step.txt 2>&1 || status=$?
+    tail -n 30 /tmp/step.txt
+    echo "--- ${name}: exit ${status}"
+    if [[ "${expected}" == "pass" && "${status}" != 0 ]]; then
+        failed=1
+        echo "FAILED: ${system}: ${name} (exit ${status})" | tee -a "${results}/failures.txt"
+    fi
+}
+
+try_system() {
+    system="${1}"
+    local name="${system//[:\/]/-}"
+    echo "=================== ${system}"
+    docker rm --force app > /dev/null 2>&1 || true
+    docker run --detach --name app --ipc container:display --volume x11:/tmp/.X11-unix \
+        --volume wayland:/run/wayland --volume "${out_dir}:/out:ro" --volume "${results}:/results" \
+        "${system}" sleep infinity > /dev/null
+    docker exec app sh -c "tar -xzf /out/${asset}.tar.gz -C /opt && cat /etc/os-release | head -n 2 && ldd --version | head -n 1"
+
+    echo "--- before anything is installed"
+    step "bare-version" any -- ./preck-shell --version
+    step "bare-start" any "${x11[@]}" -- ./preck-shell --check
+
+    # What README.txt says to install, taken from it: the words of the command for this system.
+    local command=apt
+    [[ "${system}" == fedora* ]] && command=dnf
+    local packages
+    packages="$(docker exec app sh -c "sed -n '/sudo ${command} install/,/^\$/p' /opt/${asset}/README.txt" |
+        tr -d '\\' | sed "s/sudo ${command} install//" | tr '\n' ' ')"
+    echo "Installing: ${packages}"
+    if [[ "${command}" == apt ]]; then
+        docker exec app bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ${packages} > /dev/null"
+    else
+        docker exec app bash -c "dnf install -y -q --setopt=install_weak_deps=False ${packages}"
+    fi
+
+    step "ldd" any -- sh -c 'ldd preck-shell.bin; ! ldd preck-shell.bin | grep -q "not found"'
+    step "version" pass -- sh -c "test \"\$(./preck-shell --version)\" = 'preck-shell ${version}' && ./preck-shell --version"
+    step "x11-check" pass "${x11[@]}" -- ./preck-shell --check
+    step "x11-check-software" pass "${x11[@]}" -- ./preck-shell --check --software
+    step "x11-check-wgpu" any "${x11[@]}" --env ICED_BACKEND=wgpu -- ./preck-shell --check
+    step "x11-https" pass "${x11[@]}" -- ./preck-shell --no-profile --screenshot "/results/${name}-x11.png" https://example.org/
+    step "wayland-check" pass "${wayland[@]}" -- ./preck-shell --check
+    step "wayland-check-software" pass "${wayland[@]}" -- ./preck-shell --check --software
+    step "wayland-https" pass "${wayland[@]}" -- ./preck-shell --no-profile --screenshot "/results/${name}-wayland.png" https://example.org/
+
+    # A library that is taken away: what the script says, and what the program itself says.
+    local display library path
+    for display in x11 wayland; do
+        local options=("${x11[@]}")
+        local libraries=(libfontconfig.so.1 libEGL.so.1 libxkbcommon.so.0 libX11.so.6 libX11-xcb.so.1
+            libXcursor.so.1 libXi.so.6 libxkbcommon-x11.so.0)
+        if [[ "${display}" == wayland ]]; then
+            options=("${wayland[@]}")
+            libraries=(libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1)
+        fi
+        for library in "${libraries[@]}"; do
+            path="$(docker exec app sh -c "PATH=\$PATH:/sbin:/usr/sbin ldconfig -p | grep 'x86-64' | grep -F '${library} (' | head -n 1 | sed 's/.* => //'")"
+            # The link and the file it names, and the loader's list made again, as after an uninstall.
+            local real
+            real="$(docker exec app readlink -f "${path}")"
+            docker exec app sh -c "mv '${real}' /tmp/taken && rm -f '${path}' && PATH=\$PATH:/sbin:/usr/sbin ldconfig"
+            step "without-${library}" any "${options[@]}" -- ./preck-shell --no-profile --check
+            grep -q "does not have the library.*${library}" /tmp/step.txt || {
+                failed=1
+                echo "FAILED: ${system}: no sentence without ${library}" | tee -a "${results}/failures.txt"
+            }
+            step "bin-without-${library}" any "${options[@]}" -- ./preck-shell.bin --no-profile --check
+            docker exec app sh -c "mv /tmp/taken '${real}' && PATH=\$PATH:/sbin:/usr/sbin ldconfig"
+        done
+    done
+}
+
+for image in ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13 fedora:latest; do
+    try_system "${image}" 2>&1 | tee "${results}/${image//[:\/]/-}.txt"
+    grep -q "^FAILED" "${results}/${image//[:\/]/-}.txt" && failed=1
+done
+docker rm --force display app > /dev/null
+
+[[ -f "${results}/failures.txt" ]] && failed=1
+cat "${results}/failures.txt" 2> /dev/null || echo "Every step that had to pass passed."
+exit "${failed}"

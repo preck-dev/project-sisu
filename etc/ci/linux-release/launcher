@@ -1,0 +1,54 @@
+#!/bin/sh
+
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Starts the browser window (preck-shell.bin, beside this file), after looking for the libraries of
+# the system that it needs, so that a missing one is named in a sentence (issue #2498). To start it
+# without looking: PRECK_SKIP_LIBRARY_CHECK=1.
+
+here=$(dirname -- "$(readlink -f -- "$0")")
+program="$here/preck-shell.bin"
+
+say_missing() {
+    echo "preck-shell cannot start: this system does not have the library $1." >&2
+    echo "README.txt, beside this program, says which packages to install." >&2
+    exit 1
+}
+
+if [ "${PRECK_SKIP_LIBRARY_CHECK:-}" != 1 ]; then
+    # The libraries that the program names. The system's loader says which are not there.
+    missing=$(ldd "$program" 2>/dev/null | sed -n 's/^[[:space:]]*\([^ ]*\) => not found.*/\1/p')
+    # shellcheck disable=SC2086 # one word for each library
+    [ -z "$missing" ] || say_missing "$(echo $missing)"
+
+    window=yes
+    for argument in "$@"; do
+        case $argument in
+            --help | -h | --version | -V | --write-licences) window=no ;;
+        esac
+    done
+
+    # Those that it opens while it runs, which the loader does not know of. Without `ldconfig`
+    # there is no list to look in, and nothing is said.
+    PATH="$PATH:/sbin:/usr/sbin"
+    cache=$(ldconfig -p 2>/dev/null | sed -n 's/^[[:space:]]*\([^ ]*\) (.*x86-64.*/\1/p')
+    if [ "$window" = yes ] && [ -n "$cache" ]; then
+        if [ -n "${WAYLAND_DISPLAY:-}${WAYLAND_SOCKET:-}" ]; then
+            needed="libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libEGL.so.1"
+        elif [ -n "${DISPLAY:-}" ]; then
+            needed="libX11.so.6 libX11-xcb.so.1 libXcursor.so.1 libXi.so.6 libxkbcommon.so.0 libxkbcommon-x11.so.0 libEGL.so.1"
+        else
+            echo "preck-shell cannot start: there is no display (neither DISPLAY nor WAYLAND_DISPLAY is set)." >&2
+            exit 1
+        fi
+        for library in $needed; do
+            printf '%s\n' "$cache" | grep -qxF "$library" || say_missing "$library"
+        done
+    fi
+fi
+
+exec "$program" "$@"
