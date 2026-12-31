@@ -74,6 +74,7 @@ mod find;
 mod select;
 pub use select::SelectAsk;
 mod location;
+mod page_message;
 mod page_size;
 mod stop;
 mod websites;
@@ -268,6 +269,8 @@ struct Shared {
     input_method: RefCell<Option<(EmbedderControlId, InputArea)>>,
     /// The `<select>` whose list the page waits for (`engine/select.rs`).
     select: select::Selects,
+    /// The `alert`, `confirm` or `prompt` that the page waits for (`engine/page_message.rs`).
+    message: page_message::PageMessages,
     /// The notifications that pages were allowed to show and that the window has not taken yet,
     /// in order (`Engine::take_notifications`).
     notifications: RefCell<Vec<Incoming>>,
@@ -693,6 +696,7 @@ impl WebViewDelegate for Delegate {
         // The field of the old document has gone with it, and so has its list.
         *self.0.input_method.borrow_mut() = None;
         self.0.select.drop_all();
+        self.0.message.new_document(document);
         // A new document replaces the one on screen (the site button's rule SN3).
         self.0
             .seen
@@ -750,6 +754,7 @@ impl WebViewDelegate for Delegate {
         if crate::broken::line::cannot_open(&address).is_some() {
             request.deny();
             if top_level {
+                self.0.message.no_document();
                 self.0.refused.borrow_mut().push(address);
                 self.0.changed();
             }
@@ -859,17 +864,22 @@ impl WebViewDelegate for Delegate {
     /// DL1). The page stays; the file goes in the queue that the window takes
     /// (`Engine::take_downloads`). Nothing is read until the window does.
     fn request_download(&self, _webview: WebView, download: Download) {
+        self.0.message.no_document();
         self.0.downloads.borrow_mut().push(download);
         self.0.changed();
     }
 
     /// A field of the page took the keyboard and wants the system's input method beside it, or a
-    /// `<select>` wants its list (`engine/select.rs`). The other kinds of control (a colour, a
-    /// file, a dialog of the page, a menu) are not drawn by the window yet and are left
-    /// unanswered, which the engine takes as no answer (`docs/shell.md`).
+    /// `<select>` wants its list (`engine/select.rs`), or the page has a message to show
+    /// (`engine/page_message.rs`). The other kinds of control (a colour, a file, a menu) are not
+    /// drawn by the window yet and are left unanswered, which the engine takes as no answer
+    /// (`docs/shell.md`).
     fn show_embedder_control(&self, _webview: WebView, control: EmbedderControl) {
         if let EmbedderControl::SelectElement(select) = control {
             self.0.select.show(select);
+            self.0.changed();
+        } else if let EmbedderControl::SimpleDialog(dialog) = control {
+            self.0.message.show(dialog);
             self.0.changed();
         } else if let EmbedderControl::InputMethod(method) = control {
             let area = method.position();
@@ -931,11 +941,15 @@ impl WebViewDelegate for Delegate {
         };
         let private = self.0.private;
         // A private window keeps no answer for a site (rule NT7).
+        // The answer is for the site that the question named, the page's: a frame of another
+        // site in that page does not have it.
+        let asker = request.asker_origin();
         let allowed = !private &&
-            parent
-                .url()
-                .and_then(|url| crate::site::site_key(url.as_str()))
-                .is_some_and(|site| home.core.popup_sites.borrow().contains(&site));
+            parent.url().zip(asker).is_some_and(|(page, asker)| {
+                !crate::site::of_another_site(asker.as_str(), page.as_str()) &&
+                    crate::site::site_key(page.as_str())
+                        .is_some_and(|site| home.core.popup_sites.borrow().contains(&site))
+            });
         let mut leave = self.0.leave.get();
         let answer = new_tab::answer(
             &mut leave,
@@ -972,6 +986,7 @@ impl WebViewDelegate for Delegate {
 
     fn notify_crashed(&self, _webview: WebView, reason: String, backtrace: Option<String>) {
         self.0.select.drop_all();
+        self.0.message.drop_all();
         *self.0.crashed.borrow_mut() = Some(Crash::new(reason, backtrace.as_deref()));
         *self.0.failure.borrow_mut() = None;
         self.0.asked_after_crash.set(false);
@@ -2082,6 +2097,12 @@ impl Engine {
         *self.popup_sites.borrow_mut() = sites.to_vec();
     }
 
+    /// What [`Engine::set_popup_sites`] was last told.
+    #[cfg(test)]
+    pub(crate) fn popup_sites(&self) -> Vec<String> {
+        self.core.popup_sites.borrow().clone()
+    }
+
     /// The tabs that pages asked for, each with the number of the tab that asked.
     pub fn take_new_tabs(&self) -> Vec<(usize, NewTab)> {
         let mut taken = Vec::new();
@@ -2599,6 +2620,8 @@ impl Engine {
 
     /// Loads `url`. It becomes a new entry in the history.
     pub fn load(&self, url: Url) {
+        // A page that waits for an answer cannot be left.
+        self.view().shared.message.person_leaves(true);
         self.view()
             .shared
             .requested
@@ -2611,6 +2634,7 @@ impl Engine {
 
     pub fn go_back(&self) {
         if self.view().webview.can_go_back() {
+            self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
             let _ = self.view().webview.go_back(1);
@@ -2619,6 +2643,7 @@ impl Engine {
 
     pub fn go_forward(&self) {
         if self.view().webview.can_go_forward() {
+            self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
             let _ = self.view().webview.go_forward(1);
@@ -2626,6 +2651,7 @@ impl Engine {
     }
 
     pub fn reload(&self) {
+        self.view().shared.message.person_leaves(true);
         self.ask_after_crash();
         self.forget_escape();
         self.view().webview.reload();

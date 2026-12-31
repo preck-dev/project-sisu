@@ -67,10 +67,12 @@ impl App {
         asked: Option<u64>,
         ask: Option<SelectAsk>,
     ) -> Task<Message> {
-        // A site's question is never covered by a page's words.
+        // A site's question is never covered by a page's words, and the box of a page's message
+        // lies over its list.
         let may_show = self.tabs.active().content == Content::Web &&
             self.ours().is_none() &&
-            self.permissions.question().is_none();
+            self.permissions.question().is_none() &&
+            self.page_message.is_none();
         if let Some(open) = &self.select {
             if Some(open.number) == asked && may_show {
                 return Task::none();

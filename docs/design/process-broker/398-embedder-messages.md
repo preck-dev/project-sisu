@@ -25,7 +25,7 @@ Section 5.6 of [The first process checks what a content process asks for](../pro
 | `ChangePageTitle` | **Yes** | window (26); the process holds a page at the top of it that is the window's page now or is loading, not only an iframe or a page that was left (26) |
 | `MoveTo` | **Yes, the window only** | window (26). The size and place of the window are what the window decides (F29) |
 | `ResizeTo` | **Yes, the window only** | window (26), as `MoveTo` (F29) |
-| `ShowSimpleDialog` | **Yes** | window (26); the dialog's control is a page of the process (26), in the same window as the dialog. A refused dialog is answered (an alert is "ok", a confirm and a prompt "cancel"). How often a page may show one is the window's (F29) |
+| `ShowSimpleDialog` | **Yes** | window (26); the dialog's control is a page of the process (26), in the same window as the dialog; the origin that it names, by which the window names the site, is one whose site the process holds, or `null` (`check_26_a_dialog_names_only_an_origin_of_the_process`); it says that a frame asks exactly when the constellation made the document one, and a frame's passes only from a process that holds the window's top page now (`check_26_a_dialog_of_a_frame_comes_from_the_process_of_the_top_page`). A refused dialog is answered (an alert is "ok", a confirm and a prompt "cancel"). How often a page may show one is the window's (F29) |
 | `AllowProtocolHandlerRequest` | **Yes, the window only** | window (26); a refused request is answered "deny" |
 | `AllowUnload` | **Yes** | window (26); a refused request is answered "allow", so that a page cannot hold a tab open |
 | `ClearClipboard` | **Yes** | window (26); an activation of a page of the window, or a copy or cut command, in the last 5 seconds (28) |

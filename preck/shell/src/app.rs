@@ -134,6 +134,7 @@ mod notices;
 mod open_tabs;
 mod page_area;
 mod page_input;
+mod page_message;
 mod permissions;
 mod places;
 mod private;
@@ -292,7 +293,7 @@ impl Area {
         match part {
             Part::DownloadsPanelStop(_) | Part::DownloadsPanelRow(_) => Some(Area::DownloadsPanel),
             Part::MenuLine | Part::MenuStop(_) => Some(Area::Menu),
-            Part::SelectOption(_) => Some(Area::Select),
+            Part::SelectOption(_) | Part::SelectGroup(_) => Some(Area::Select),
             Part::TabMenuStop(_) => Some(Area::TabMenu),
             Part::GroupMenuStop(_) => Some(Area::GroupMenu),
             Part::PanelHeading | Part::PanelControl(_) => Some(Area::SitePanel),
@@ -738,6 +739,14 @@ enum Message {
     SelectPressed(usize),
     SelectScrolled(f32),
     LeaveSelect,
+    /// The box of a page's message (`app/page_message.rs`): answered with OK or Cancel, typed
+    /// into, ticked, and a press on the page beside it.
+    PageMessageAnswer(bool),
+    PageMessageTyped(String),
+    PageMessageTicked,
+    PageMessageBeside,
+    /// Whether the field of a `prompt` has the keyboard (`app/page_message.rs`).
+    PageMessageFocused(bool),
     TabMenuPressed(crate::tab_menu::Stop),
     /// A click outside the menu of a tab, which closes it.
     CloseTabMenu,
@@ -979,6 +988,8 @@ struct App {
     /// key press that it took last, which the page is not given.
     select: Option<select::Open>,
     select_took: Option<Shortcut>,
+    /// The box of the shown page's `alert`, `confirm` or `prompt` (`app/page_message.rs`).
+    page_message: Option<crate::page_message::Shown>,
     /// The menu of a tab, while it is open (`app/tab_menu.rs`).
     tab_menu: Option<tab_menu::Open>,
     /// What the last download to end said, for the line at the foot of the page, until the next
@@ -1137,6 +1148,7 @@ impl App {
         };
         // The drop-down list that the shown page waits for (`app/select.rs`).
         let task = Task::batch([task, self.follow_select()]);
+        let task = Task::batch([task, self.follow_page_message()]);
         // A control that had the keyboard may have gone (a button that was disabled).
         let task = match self.settle_focus() {
             Some(moved) => Task::batch([task, moved]),
@@ -1379,6 +1391,14 @@ impl App {
             Message::SelectPressed(option) => self.select_press(option),
             Message::SelectScrolled(offset) => self.select_scrolled(offset),
             Message::LeaveSelect => self.leave_select(),
+            Message::PageMessageAnswer(accept) => self.answer_shown_message(accept),
+            Message::PageMessageTyped(value) => self.message_typed(&value),
+            Message::PageMessageTicked => self.message_ticked(),
+            Message::PageMessageBeside => self.message_pressed_beside(),
+            Message::PageMessageFocused(focused) => {
+                self.message_focused(focused);
+                Task::none()
+            },
             Message::TabMenuPressed(stop) => self.tab_menu_press(stop),
             Message::CloseTabMenu => self.close_tab_menu(),
             Message::GroupMenuPressed(stop) => self.group_menu_press(stop),
@@ -1443,6 +1463,7 @@ impl App {
                 let address = operation::is_focused(ADDRESS_ID).map(Message::AddressFocused);
                 // The find bar's field is Iced's own as well: a click on it gives it the keyboard.
                 let address = Task::batch([address, self.find_probe(), self.group_name_probe()]);
+                let address = Task::batch([address, self.message_probe()]);
                 // The description is Iced's own field too: a click on it gives it the keyboard.
                 if self.tabs.active().content == Content::Report {
                     Task::batch([

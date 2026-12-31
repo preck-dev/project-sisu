@@ -22,8 +22,9 @@ Each of the two has both:
 
 Bodies are kept as they are used, that is unpacked, not as they were received.
 
-Above the limit of bytes, the addresses used longest ago leave first. A body that is still
-arriving or that is being read stays, so the cache can be above the limit for a while. An
+Above the limit of bytes, the addresses used longest ago leave first, until the bodies take no
+more than seven eighths of it. A body that is still arriving or that is being read stays, so
+the cache can be above the limit for a while. An
 address whose bodies take more than an eighth of the limit does not stay, so that one large
 answer does not push out the rest. A body that broke off is not kept: nobody is answered with
 it. An answer that has left is fetched again when it is next needed.

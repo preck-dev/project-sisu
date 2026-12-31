@@ -7448,6 +7448,9 @@ where
             .send(ConstellationToEmbedderMsg::AllowOpeningWebView(
                 opener_webview_id,
                 self.last_activation_reaching(opener_webview_id, opener_pipeline_id),
+                self.pipelines
+                    .get(&opener_pipeline_id)
+                    .map(|pipeline| pipeline.origin()),
                 webview_id_sender,
             ));
         let NewWebViewDetails {

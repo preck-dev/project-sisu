@@ -1134,10 +1134,14 @@ impl Window {
 
         // Step 2: If window's relevant settings object's origin and window's relevant settings
         // object's top-level origin are not same origin-domain, then return true.
-        //
-        // TODO: This check doesn't work currently because it seems that comparing two
-        // opaque domains doesn't work between GlobalScope::top_level_creation_url and
-        // Document::origin().
+        // The documents' origins are compared, without `document.domain`: a frame of another
+        // origin shows nothing over the tab.
+        let document = self.Document();
+        if !self.is_top_level() &&
+            document.top_level_origin().as_ref() != Some(document.origin().immutable())
+        {
+            return true;
+        }
 
         // Step 3: If window's relevant agent's event loop's termination nesting level is nonzero,
         // then optionally return true.
@@ -1151,6 +1155,23 @@ impl Window {
 
         // Step 5: Return false.
         false
+    }
+
+    /// The page that a dialog of this window belongs to: the one at the top of the tree that its
+    /// document is in, and `None` if it shows none. It is found by the document's own ancestors,
+    /// not by what the tab shows now, so that a frame of a page that was left names that page.
+    /// A frame with an ancestor in another script thread cannot name it and shows none.
+    fn page_of_a_simple_dialog(&self) -> Option<PipelineId> {
+        if self.cannot_show_simple_dialogs() {
+            return None;
+        }
+        let mut page = self.pipeline_id();
+        let mut parent = self.parent_info;
+        while let Some(pipeline) = parent {
+            parent = ScriptThread::find_window(pipeline)?.parent_info;
+            page = pipeline;
+        }
+        Some(page)
     }
 
     /// <https://html.spec.whatwg.org/multipage/#notify-the-close-watcher-manager-about-user-activation>
@@ -1437,9 +1458,9 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
     /// <https://html.spec.whatwg.org/multipage/#dom-alert>
     fn Alert(&self, mut message: DOMString) {
         // Step 1: If we cannot show simple dialogs for this, then return.
-        if self.cannot_show_simple_dialogs() {
+        let Some(page) = self.page_of_a_simple_dialog() else {
             return;
-        }
+        };
 
         // Step 2 is handled in the other variant of this method.
         //
@@ -1473,6 +1494,13 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Alert {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
+            page,
             message: String::from(message),
             response_sender: sender,
         };
@@ -1496,9 +1524,9 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
     /// <https://html.spec.whatwg.org/multipage/#dom-confirm>
     fn Confirm(&self, mut message: DOMString) -> bool {
         // Step 1: If we cannot show simple dialogs for this, then return false.
-        if self.cannot_show_simple_dialogs() {
+        let Some(page) = self.page_of_a_simple_dialog() else {
             return false;
-        }
+        };
 
         // Step 2: Set message to the result of normalizing newlines given message.
         message.normalize_newlines();
@@ -1512,6 +1540,13 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Confirm {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
+            page,
             message: String::from(message),
             response_sender: sender,
         };
@@ -1545,9 +1580,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
     /// <https://html.spec.whatwg.org/multipage/#dom-prompt>
     fn Prompt(&self, mut message: DOMString, default: DOMString) -> Option<DOMString> {
         // Step 1: If we cannot show simple dialogs for this, then return null.
-        if self.cannot_show_simple_dialogs() {
-            return None;
-        }
+        let page = self.page_of_a_simple_dialog()?;
 
         // Step 2: Set message to the result of normalizing newlines given message.
         message.normalize_newlines();
@@ -1563,6 +1596,13 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Prompt {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
+            page,
             message: String::from(message),
             default: String::from(default),
             response_sender: sender,

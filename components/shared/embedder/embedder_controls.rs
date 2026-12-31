@@ -205,16 +205,31 @@ pub struct SelectedFile {
 pub enum SimpleDialogRequest {
     Alert {
         id: EmbedderControlId,
+        /// The origin of the document that asks, serialized.
+        origin: String,
+        /// The page at the top of the tree that the document is in: the document itself, unless
+        /// a frame asks.
+        page: PipelineId,
         message: String,
         response_sender: GenericSender<AlertResponse>,
     },
     Confirm {
         id: EmbedderControlId,
+        /// The origin of the document that asks, serialized.
+        origin: String,
+        /// The page at the top of the tree that the document is in: the document itself, unless
+        /// a frame asks.
+        page: PipelineId,
         message: String,
         response_sender: GenericSender<ConfirmResponse>,
     },
     Prompt {
         id: EmbedderControlId,
+        /// The origin of the document that asks, serialized.
+        origin: String,
+        /// The page at the top of the tree that the document is in: the document itself, unless
+        /// a frame asks.
+        page: PipelineId,
         message: String,
         default: String,
         response_sender: GenericSender<PromptResponse>,
