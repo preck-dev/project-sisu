@@ -356,7 +356,7 @@ impl AccessibilityNode {
             self.set_properties_from_dom_element(&dom_element)
         } else if dom_node.is_text_node() {
             let mut local_damage = self.set_role(None, Role::TextRun);
-            // A text run always has a value, also one that is never laid out.
+            // A text run always has a value.
             if self.value().is_none() {
                 local_damage.insert(self.set_value(""));
             }

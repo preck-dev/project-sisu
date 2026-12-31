@@ -58,6 +58,99 @@ path = "{repository}/etc/licences/iced-LICENSE"
 license = "MIT"
 checksum = "fc9086ba4eba4b77e4c603906362742bc3715ffa2c7810c6074fe7780d3a0398"
 
+# AccessKit's packages hold no licence file. Some of their sources are derived from Chromium, under a
+# BSD licence whose notice goes with programs too. The copies in etc/licences are the files of AccessKit's
+# repository (https://github.com/AccessKit/accesskit) at the commit 6d0a5fef47a2.
+[accesskit.clarify]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+
+[[accesskit.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+
+[[accesskit.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE-MIT"
+license = "MIT"
+checksum = "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+
+[[accesskit.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE.chromium"
+license = "BSD-3-Clause"
+checksum = "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+
+[accesskit_atspi_common.clarify]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+
+[[accesskit_atspi_common.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+
+[[accesskit_atspi_common.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE-MIT"
+license = "MIT"
+checksum = "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+
+[[accesskit_atspi_common.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE.chromium"
+license = "BSD-3-Clause"
+checksum = "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+
+[accesskit_consumer.clarify]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+
+[[accesskit_consumer.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+
+[[accesskit_consumer.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE-MIT"
+license = "MIT"
+checksum = "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+
+[[accesskit_consumer.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE.chromium"
+license = "BSD-3-Clause"
+checksum = "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+
+[accesskit_macos.clarify]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+
+[[accesskit_macos.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+
+[[accesskit_macos.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE-MIT"
+license = "MIT"
+checksum = "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+
+[[accesskit_macos.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE.chromium"
+license = "BSD-3-Clause"
+checksum = "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+
+[accesskit_windows.clarify]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+
+[[accesskit_windows.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+
+[[accesskit_windows.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE-MIT"
+license = "MIT"
+checksum = "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+
+[[accesskit_windows.clarify.files]]
+path = "{repository}/etc/licences/accesskit-LICENSE.chromium"
+license = "BSD-3-Clause"
+checksum = "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+
 [iced_debug.clarify]
 license = "MIT"
 

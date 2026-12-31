@@ -125,10 +125,11 @@ fn read(node: NodeRef<'_>) {
 
 #[test]
 fn a_text_run_without_a_value_is_read_as_empty() {
-    // As the engine sent the text of an element that is not shown.
-    let mut hidden = Node::new(Role::TextRun);
-    hidden.set_hidden();
-    let tree = Tree::new(update(Role::Label, vec![hidden, run("words")], None), false);
+    let empty = Node::new(Role::TextRun);
+    let tree = Tree::new(
+        update(Role::TextInput, vec![empty, run("words")], None),
+        false,
+    );
     assert_eq!(field(&tree).document_range().text(), "words");
     assert_eq!(field(&tree).value().as_deref(), Some("words"));
     read(field(&tree));
@@ -206,6 +207,53 @@ fn with_another(runs: Vec<Node>, selection: Option<TextSelection>) -> TreeUpdate
     two.nodes.push((OTHER, other));
     two.nodes.push((OTHER_RUN, run("elsewhere")));
     two
+}
+
+#[test]
+fn a_line_link_into_another_element_ends_the_line() {
+    // Forward, out of the first element.
+    let mut runs = vec![run("one "), run("two")];
+    runs[1].set_next_on_line(OTHER_RUN);
+    let tree = Tree::new(with_another(runs, None), false);
+    let end = field(&tree).document_end();
+    assert!(end.is_line_end());
+    assert!(end.forward_to_line_end() == end);
+    read(field(&tree));
+
+    // Back, out of the second one.
+    let mut two = with_another(vec![run("one "), run("two")], None);
+    two.nodes
+        .iter_mut()
+        .find(|(id, _)| *id == OTHER_RUN)
+        .unwrap()
+        .1
+        .set_previous_on_line(NodeId(FIRST_RUN));
+    let tree = Tree::new(two, false);
+    let other = || tree.state().root().children().nth(1).unwrap();
+    let start = other().document_start();
+    assert!(start.is_line_start());
+    assert!(other().document_end().backward_to_line_start() == start);
+    read(other());
+}
+
+#[test]
+fn a_label_or_a_controlled_node_that_is_not_there_is_passed_over() {
+    let gone = NodeId(999);
+    let mut two = update(Role::Button, vec![], None);
+    two.nodes[0].1.set_children(vec![FIELD, OTHER]);
+    two.nodes[1].1.set_labelled_by(vec![gone, OTHER, gone]);
+    two.nodes[1].1.set_controls(vec![gone, OTHER, gone]);
+    let mut label = Node::new(Role::Label);
+    label.set_value("words");
+    two.nodes.push((OTHER, label));
+    let tree = Tree::new(two, false);
+    let button = field(&tree);
+    assert_eq!(button.labelled_by().size_hint().0, 0);
+    assert_eq!(button.labelled_by().count(), 1);
+    assert_eq!(button.labelled_by().rev().count(), 1);
+    assert_eq!(button.controls().count(), 1);
+    assert_eq!(button.controls().rev().count(), 1);
+    assert_eq!(button.label().as_deref(), Some("words"));
 }
 
 #[test]

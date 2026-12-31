@@ -91,20 +91,20 @@ impl<'a> InnerPosition<'a> {
         self.character_index == 0
     }
 
-    fn is_line_start(&self) -> bool {
-        self.is_run_start() && previous_on_line(&self.node).is_none()
+    fn is_line_start(&self, root_node: &NodeRef) -> bool {
+        self.is_run_start() && previous_on_line(&self.node, root_node).is_none()
     }
 
     fn is_run_end(&self) -> bool {
         self.character_index == self.node.data().character_lengths().len()
     }
 
-    fn is_line_end(&self) -> bool {
-        self.is_run_end() && next_on_line(&self.node).is_none()
+    fn is_line_end(&self, root_node: &NodeRef) -> bool {
+        self.is_run_end() && next_on_line(&self.node, root_node).is_none()
     }
 
-    fn is_paragraph_end(&self) -> bool {
-        self.is_line_end() && self.node.data().value().unwrap().ends_with('\n')
+    fn is_paragraph_end(&self, root_node: &NodeRef) -> bool {
+        self.is_line_end(root_node) && self.node.data().value().unwrap().ends_with('\n')
     }
 
     fn is_document_start(&self, root_node: &NodeRef) -> bool {
@@ -157,9 +157,9 @@ impl<'a> InnerPosition<'a> {
         )
     }
 
-    fn line_start(&self) -> Self {
+    fn line_start(&self, root_node: &NodeRef) -> Self {
         let mut node = self.node;
-        while let Some(previous) = previous_on_line(&node) {
+        while let Some(previous) = previous_on_line(&node, root_node) {
             node = previous;
         }
         Self {
@@ -168,9 +168,9 @@ impl<'a> InnerPosition<'a> {
         }
     }
 
-    fn line_end(&self) -> Self {
+    fn line_end(&self, root_node: &NodeRef) -> Self {
         let mut node = self.node;
-        while let Some(next) = next_on_line(&node) {
+        while let Some(next) = next_on_line(&node, root_node) {
             node = next;
         }
         Self {
@@ -203,23 +203,41 @@ fn place_in_tree(node: &NodeRef) -> Vec<usize> {
     node.relative_index_path(node.tree_state.root_id())
 }
 
-/// The text run that `id` names, if it is one. A link to anything else, to a run
-/// that has gone, or one that goes the wrong way (and so could go round for
-/// ever) ends the line.
-fn linked_run<'a>(node: &NodeRef<'a>, id: Option<NodeId>, wanted: Ordering) -> Option<NodeRef<'a>> {
+/// The text run that `id` names, if it is one below `root_node`, the element whose
+/// text is read. A link to anything else, out of the element, to a run that has
+/// gone, or one that goes the wrong way (and so could go round for ever) ends
+/// the line.
+fn linked_run<'a>(
+    node: &NodeRef<'a>,
+    root_node: &NodeRef,
+    id: Option<NodeId>,
+    wanted: Ordering,
+) -> Option<NodeRef<'a>> {
     let other = node
         .tree_state
         .node_by_id(node.id.with_same_tree(id?))?;
-    (other.role() == Role::TextRun && place_in_tree(&other).cmp(&place_in_tree(node)) == wanted)
+    (other.role() == Role::TextRun &&
+        is_below(&other, root_node.id()) &&
+        place_in_tree(&other).cmp(&place_in_tree(node)) == wanted)
         .then_some(other)
 }
 
-fn previous_on_line<'a>(node: &NodeRef<'a>) -> Option<NodeRef<'a>> {
-    linked_run(node, node.data().previous_on_line(), Ordering::Less)
+fn previous_on_line<'a>(node: &NodeRef<'a>, root_node: &NodeRef) -> Option<NodeRef<'a>> {
+    linked_run(
+        node,
+        root_node,
+        node.data().previous_on_line(),
+        Ordering::Less,
+    )
 }
 
-fn next_on_line<'a>(node: &NodeRef<'a>) -> Option<NodeRef<'a>> {
-    linked_run(node, node.data().next_on_line(), Ordering::Greater)
+fn next_on_line<'a>(node: &NodeRef<'a>, root_node: &NodeRef) -> Option<NodeRef<'a>> {
+    linked_run(
+        node,
+        root_node,
+        node.data().next_on_line(),
+        Ordering::Greater,
+    )
 }
 
 impl PartialEq for InnerPosition<'_> {
@@ -275,21 +293,21 @@ impl<'a> Position<'a> {
     }
 
     pub fn is_line_start(&self) -> bool {
-        self.inner.is_line_start()
+        self.inner.is_line_start(&self.root_node)
     }
 
     pub fn is_line_end(&self) -> bool {
-        self.inner.is_line_end()
+        self.inner.is_line_end(&self.root_node)
     }
 
     pub fn is_paragraph_start(&self) -> bool {
         self.is_document_start()
             || (self.is_line_start()
-                && self.inner.biased_to_end(&self.root_node).is_paragraph_end())
+                && self.inner.biased_to_end(&self.root_node).is_paragraph_end(&self.root_node))
     }
 
     pub fn is_paragraph_end(&self) -> bool {
-        self.is_document_end() || self.inner.is_paragraph_end()
+        self.is_document_end() || self.inner.is_paragraph_end(&self.root_node)
     }
 
     pub fn is_paragraph_separator(&self) -> bool {
@@ -601,7 +619,7 @@ impl<'a> Position<'a> {
     pub fn forward_to_line_start(&self) -> Self {
         Self {
             root_node: self.root_node,
-            inner: self.inner.line_end().biased_to_start(&self.root_node),
+            inner: self.inner.line_end(&self.root_node).biased_to_start(&self.root_node),
         }
     }
 
@@ -609,7 +627,7 @@ impl<'a> Position<'a> {
         let pos = self.inner.biased_to_start(&self.root_node);
         Self {
             root_node: self.root_node,
-            inner: pos.line_end(),
+            inner: pos.line_end(&self.root_node),
         }
     }
 
@@ -617,7 +635,7 @@ impl<'a> Position<'a> {
         let pos = self.inner.biased_to_end(&self.root_node);
         Self {
             root_node: self.root_node,
-            inner: pos.line_start().biased_to_start(&self.root_node),
+            inner: pos.line_start(&self.root_node).biased_to_start(&self.root_node),
         }
     }
 
@@ -629,7 +647,7 @@ impl<'a> Position<'a> {
                 || current
                     .inner
                     .biased_to_end(&self.root_node)
-                    .is_paragraph_end()
+                    .is_paragraph_end(&self.root_node)
             {
                 break;
             }
@@ -641,7 +659,7 @@ impl<'a> Position<'a> {
         let mut current = *self;
         loop {
             current = current.forward_to_line_end();
-            if current.is_document_end() || current.inner.is_paragraph_end() {
+            if current.is_document_end() || current.inner.is_paragraph_end(&self.root_node) {
                 break;
             }
         }

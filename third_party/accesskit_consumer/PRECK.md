@@ -14,3 +14,8 @@ The crate as published on crates.io (MIT or Apache-2.0), without its `Cargo.lock
 
 - `src/tree.rs`, `src/text.rs` (`repair_text_run`): a text run is kept with a value, and with character lengths, positions, widths and word starts that fit it.
 - `src/text.rs`: a line link or a selection that does not point at a fitting text run is taken as none; empty runs are passed over; no step leaves the text.
+- `src/iterators.rs`, `src/node.rs`: an id in `labelled_by` or `controls` that is not in the tree is passed over.
+
+## Licence texts
+
+`LICENSE-APACHE`, `LICENSE-MIT` and `LICENSE.chromium` are not in the published package. They are from AccessKit's repository at 6d0a5fef47a2, the commit that the package names.
