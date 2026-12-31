@@ -31,7 +31,7 @@ fn wait_for(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
 
 fn one_run() {
     let folder = tempfile::tempdir().expect("a folder");
-    let page = "data:text/html,<title>gone</title><script>onload = () => close()</script>";
+    let page = "data:text/html,<title>gone</title><script>onload=()=>close()</script>";
     let options = Options {
         profile: Some(folder.path().to_owned()),
         address: Some(page.to_owned()),

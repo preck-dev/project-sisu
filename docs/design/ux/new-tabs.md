@@ -43,7 +43,7 @@ a form with a `target`, and `window.open` reach the window through
 frames below it of the same origin, as in the HTML standard. A frame of another site gets nothing
 from a click on the page around it (an advertisement cannot use the person's click), and its request
 leaves the click to the page that was clicked. The first process records which page each click and
-key press went to (`CreateNewWebViewRequest::activation_reaches_asker`); it does not ask the page's
+key press went to (`CreateNewWebViewRequest::activation_reaching_asker`); it does not ask the page's
 process.
 
 ## Closing
