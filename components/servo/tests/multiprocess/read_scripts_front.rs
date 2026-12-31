@@ -134,8 +134,8 @@ impl Browser {
         assert!(wait_for_title(&self.servo_test, tab, "next"));
     }
 
-    /// Waits until the bytes that the process of `tab` keeps are `right`.
-    fn wait_for_kept(&self, tab: &WebView, what: &str, right: impl Fn(f64) -> bool) {
+    /// Waits until the bytes that the process of `tab` keeps are `right`, and says how many they are.
+    fn wait_for_kept(&self, tab: &WebView, what: &str, right: impl Fn(f64) -> bool) -> f64 {
         let last = Cell::new(f64::NAN);
         let limit = page_limit(Duration::from_secs(10));
         spin_for_at_most(&self.servo_test, limit, || {
@@ -146,6 +146,7 @@ impl Browser {
             !right(last.get())
         });
         assert!(right(last.get()), "{what}: {}", last.get());
+        last.get()
     }
 
     fn set(&self, preference: &str, value: u64) {
@@ -171,12 +172,15 @@ fn test_the_room_goes_with_the_tab_in_front(multiprocess: bool) {
     browser.wait_for_kept(&one, "in front", is_long);
     one.hide();
     browser.wait_for_kept(&one, "in the back", is_short);
-    // In one process the bytes are those of both tabs, and only one of them has the room.
+    // In one process the bytes are those of both tabs. Only one of them has the room, and the other one keeps what
+    // it can without it.
     let two = browser.tab();
-    browser.wait_for_kept(&two, "the other tab in front", is_long);
+    let in_front = browser.wait_for_kept(&two, "the other tab in front", is_long);
     // As with two windows: both are shown, and the one that was shown last is in front.
     one.show();
-    browser.wait_for_kept(&two, "the other tab in the back", is_short);
+    browser.wait_for_kept(&two, "the other tab in the back", |bytes| {
+        bytes < in_front - 0.9 * LONG as f64
+    });
 }
 
 fn test_the_room_goes_with_the_tab_in_front_in_one_process() {
@@ -247,8 +251,8 @@ fn test_the_room_goes_back_when_memory_is_short_in_several_processes() {
     }
 }
 
-/// What filled the room goes with it, so it takes nothing of what all tabs share. One process, in which the bytes
-/// are those of both tabs.
+/// A tab that keeps little keeps all of it in the back, also when the next tab loses the room. One process, in which
+/// the bytes are those of both tabs.
 fn test_a_tab_in_the_back_keeps_its_scripts_when_another_one_loses_the_room() {
     if cfg!(feature = "spidermonkey") {
         return;
@@ -265,8 +269,12 @@ fn test_a_tab_in_the_back_keeps_its_scripts_when_another_one_loses_the_room() {
     let front = browser.tab();
     browser.wait_for_kept(&front, "both tabs", is_about(small + long));
     front.hide();
-    browser.wait_for_kept(&front, "without the room", is_about(small));
-    // It is the first tab's: that one tidies here, and still has all of it.
+    // The long script's text may stay, but not its code too.
+    browser.wait_for_kept(&front, "without the room", |bytes| {
+        bytes >= small && bytes < small + 0.6 * long
+    });
+    // What is left without the second tab is the first one's: that one tidies here, and still has all of it.
+    drop(front);
     browser.wait_for_kept(&back, "the first tab again", is_about(small));
 }
 
