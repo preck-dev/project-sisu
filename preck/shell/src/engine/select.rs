@@ -12,11 +12,13 @@
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use servo::{EmbedderControlId, SelectElement, SelectElementOptionOrOptgroup};
 
 use super::{Engine, InputArea};
-use crate::select::{Choice, Group};
+use crate::new_tab::Leave;
+use crate::select::{Choice, Group, changes};
 
 /// Counts the requests of all tabs of all windows, so that a number names one of them.
 static ASKED: AtomicU64 = AtomicU64::new(0);
@@ -120,8 +122,9 @@ impl Engine {
     }
 
     /// Answers the request with this number, of whichever tab: with these options chosen, or,
-    /// with `None`, with the choice as it was.
-    pub fn answer_select(&self, asked: u64, chosen: Option<Vec<usize>>) {
+    /// with `None`, with the choice as it was. A choice that changes what was selected is the
+    /// person's act on that page and may open one tab, `behind` it if Ctrl was held (rule NT5).
+    pub fn answer_select(&self, asked: u64, chosen: Option<Vec<usize>>, behind: bool) {
         for view in &self.views {
             let mut open = view.shared.select.open.borrow_mut();
             if !open.as_ref().is_some_and(|(number, _)| *number == asked) {
@@ -132,8 +135,21 @@ impl Engine {
             };
             drop(open);
             if let Some(chosen) = chosen {
+                let options = groups(select.options())
+                    .iter()
+                    .map(|group| group.options.len())
+                    .sum();
+                let changed = changes(&select.selected_options(), &chosen, options);
                 select.select(chosen);
-                select.submit();
+                if changed {
+                    view.shared.leave.set(Leave::Given {
+                        at: Instant::now(),
+                        behind,
+                        input: select.submit_for_user().into(),
+                    });
+                } else {
+                    select.submit();
+                }
             }
             return;
         }

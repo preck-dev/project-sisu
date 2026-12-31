@@ -968,7 +968,8 @@ impl Document {
         }
 
         // If any element has requested to open a control, we should hide all of them
-        self.embedder_controls().hide_all_embedder_controls();
+        self.embedder_controls()
+            .hide_all_embedder_controls(cx.no_gc());
 
         self.event_handler().clear_custom_cursors();
     }
@@ -1279,6 +1280,7 @@ impl Document {
         if activity != DocumentActivity::FullyActive {
             // A frame of a page that is left is not unloaded, so it learns it only here.
             self.release_all_wake_locks(cx);
+            self.embedder_controls().close_select_lists(cx.no_gc());
 
             if !self.window_detached() {
                 self.window().suspend(cx);

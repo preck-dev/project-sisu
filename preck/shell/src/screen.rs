@@ -133,6 +133,19 @@ pub fn draw_again(_window: isize, _at: std::time::Instant, _again: std::time::Du
 #[cfg(not(windows))]
 pub fn shown(_window: isize) {}
 
+/// The name of the graphics card that drives the monitor of `window`, on Windows.
+pub fn card_of_the_screen(window: isize) -> Option<String> {
+    #[cfg(windows)]
+    {
+        windows_screen::card_of_the_screen(window)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        None
+    }
+}
+
 #[cfg(windows)]
 mod windows_screen {
     use std::ffi::c_void;
@@ -236,6 +249,34 @@ mod windows_screen {
         };
         // 0 and 1 stand for "the hardware's own", which is no figure.
         (asked.as_bool() && mode.dmDisplayFrequency > 1).then(|| f64::from(mode.dmDisplayFrequency))
+    }
+
+    pub(super) fn card_of_the_screen(window: isize) -> Option<String> {
+        let window = HWND(window as *mut c_void);
+        // SAFETY: a window that is not there is answered with the nearest monitor.
+        let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+        // SAFETY: makes a new factory, which knows the outputs as they are now.
+        let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
+        // SAFETY (the calls below): they are asked until they say that there is no more.
+        (0..)
+            .map_while(|index| unsafe { factory.EnumAdapters1(index) }.ok())
+            .find(|adapter| {
+                (0..)
+                    .map_while(|index| unsafe { adapter.EnumOutputs(index) }.ok())
+                    .any(|output| {
+                        unsafe { output.GetDesc() }
+                            .is_ok_and(|description| description.Monitor == monitor)
+                    })
+            })
+            .and_then(|adapter| unsafe { adapter.GetDesc1() }.ok())
+            .map(|description| {
+                let name = description.Description;
+                let end = name
+                    .iter()
+                    .position(|&unit| unit == 0)
+                    .unwrap_or(name.len());
+                String::from_utf16_lossy(&name[..end])
+            })
     }
 
     /// The output of the graphics card that shows `monitor`.

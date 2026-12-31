@@ -28,5 +28,6 @@ mod parsing;
 mod properties;
 mod rule_tree;
 mod str;
+mod stray_brace;
 mod stylesheets;
 mod stylist;

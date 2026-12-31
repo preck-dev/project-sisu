@@ -3062,7 +3062,10 @@ async fn http_network_fetch(
     let gate = answering_road.map(|road| road.gate.clone());
     let aborted = response.aborted.clone();
     let end_unknown = response.end_unknown.clone();
+    let state = context.state.clone();
     spawn_task(async move {
+        let body = response_body.clone();
+        let (cut_off, unknown) = (aborted.clone(), end_unknown.clone());
         handle_response_stream(
             response_stream,
             url2,
@@ -3077,7 +3080,11 @@ async fn http_network_fetch(
             #[cfg(feature = "devtools")]
             devtools_context,
         )
-        .await
+        .await;
+        state.http_cache.trim(
+            &body,
+            cut_off.load(Ordering::Acquire) || unknown.load(Ordering::Acquire),
+        );
     });
 
     // TODO these substeps aren't possible yet

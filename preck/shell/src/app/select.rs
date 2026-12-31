@@ -108,7 +108,7 @@ impl App {
 
     fn answer_select(&self, number: u64, chosen: Option<Vec<usize>>) {
         if let Some(engine) = &self.engine {
-            engine.answer_select(number, chosen);
+            engine.answer_select(number, chosen, self.zoom.ctrl);
         }
     }
 

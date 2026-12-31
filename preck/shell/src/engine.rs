@@ -3027,6 +3027,41 @@ impl Engine {
         false
     }
 
+    /// The pictures a second of the screen that the window is on, if the system says.
+    pub fn screen_rate(&self) -> Option<f64> {
+        self.clock.timing().rate
+    }
+
+    /// For `--stats`: what draws the window and the pages, and the card that the screen hangs
+    /// on. Where the window's card is another, each picture crosses from one to the other.
+    pub fn drawn_by(&self, window_handle: isize) -> Vec<String> {
+        let window = match crate::drawing::said() {
+            Some(crate::drawing::Drawer::Processor) => "the processor".to_string(),
+            _ => crate::drawing::adapter().map_or("not known".to_string(), |adapter| adapter.name),
+        };
+        let pages = if self.context.draws_on_card() {
+            format!(
+                "the graphics card ({})",
+                crate::drawing::adapters_note(
+                    iced_wgpu::adapter_luid(),
+                    self.context.adapter_luid(),
+                    crate::drawing::said() == Some(crate::drawing::Drawer::Processor),
+                )
+            )
+        } else {
+            "the processor".to_string()
+        };
+        vec![
+            format!("the window is drawn by: {window}"),
+            format!("the pages are drawn by: {pages}"),
+            format!(
+                "the screen hangs on: {}",
+                crate::screen::card_of_the_screen(window_handle)
+                    .unwrap_or_else(|| "not known".to_string())
+            ),
+        ]
+    }
+
     /// The next picture of the page, if the engine has drawn something new since the last call.
     pub fn take_frame(&self) -> Option<Frame> {
         self.follow_window_adapter();
