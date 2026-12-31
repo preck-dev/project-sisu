@@ -328,6 +328,9 @@ impl FileManager {
                 }
                 let _ = sender.send(result);
             },
+            FileManagerThreadMsg::PartitionsOfBlob(id, origin, sender) => {
+                let _ = sender.send(self.store.partitions_of(&id, &origin));
+            },
             FileManagerThreadMsg::GetTokenForFile(id, sender) => {
                 let token = match self.get_token_for_file(&id, false) {
                     FileTokenCheck::Required(token) => Some(token),
@@ -1061,6 +1064,15 @@ impl FileManagerStore {
         {
             entry.partitions.push(partition);
         }
+    }
+
+    fn partitions_of(&self, id: &Uuid, origin_in: &ImmutableOrigin) -> Vec<BlobPartition> {
+        self.entries
+            .read()
+            .get(id)
+            .filter(|entry| entry.origin == *origin_in)
+            .map(|entry| entry.partitions.clone())
+            .unwrap_or_default()
     }
 
     fn is_open_to(&self, id: &Uuid, partition: &BlobPartition) -> bool {

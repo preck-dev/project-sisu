@@ -2384,7 +2384,8 @@ fn is_counted(message: &FileManagerThreadMsg) -> bool {
         FileManagerThreadMsg::ReadFile(..) |
         FileManagerThreadMsg::SetBlobURLPolicy(..) |
         FileManagerThreadMsg::GetTokenForFile(..) |
-        FileManagerThreadMsg::RevokeTokenForFile(..) => false,
+        FileManagerThreadMsg::RevokeTokenForFile(..) |
+        FileManagerThreadMsg::PartitionsOfBlob(..) => false,
     }
 }
 

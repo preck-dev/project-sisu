@@ -791,6 +791,11 @@ impl WebView {
 
         // Events with a `point` first go to `Paint` for hit testing.
         if event.event.point().is_some() {
+            // `Paint` may scroll for a wheel event at once, and no answer of script, which may
+            // be busy, then has to wake the embedder for the picture of it.
+            if matches!(event.event, InputEvent::Wheel(_)) {
+                servo.event_loop_waker().wake();
+            }
             if !servo.paint().notify_input_event(self.id(), event) {
                 servo.add_pending_handled_input_event(PendingHandledInputEvent {
                     event_id,

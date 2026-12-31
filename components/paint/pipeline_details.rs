@@ -110,6 +110,10 @@ pub(crate) struct PipelineDetails {
     /// nodes in `Paint` before forwarding new offsets to WebRender.
     pub scroll_tree: ScrollTree,
 
+    /// Whether a wheel event over this pipeline waits for script, which may prevent the scroll:
+    /// what the last display list said, and `true` before the first one.
+    pub can_prevent_wheel: bool,
+
     /// The paint metric status of the first paint.
     pub first_paint_metric: PaintMetricState,
 
@@ -166,6 +170,7 @@ impl PipelineDetails {
             parent_pipeline_id: None,
             children: Default::default(),
             iframes: Default::default(),
+            can_prevent_wheel: true,
             viewport_scale: None,
             animations_running: false,
             animation_callbacks_running: false,
