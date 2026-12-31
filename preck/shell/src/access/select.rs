@@ -39,9 +39,10 @@ pub(super) fn select_nodes(list: &List, layout: &Layout, nodes: &mut Vec<(NodeId
             Row::Heading(label) => {
                 finish(&mut group, nodes);
                 let id = NodeId(SELECT_GROUP + groups);
-                groups += 1;
                 let mut node = Node::new(Role::Group);
                 node.set_label(label.clone());
+                set_bounds(&mut node, layout, Part::SelectGroup(groups as usize));
+                groups += 1;
                 children.push(id);
                 group = Some((id, node, Vec::new()));
             },

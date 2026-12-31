@@ -103,7 +103,7 @@ impl App {
                 }
             },
             Err(error) => {
-                eprintln!("preck-shell: {error}");
+                note!("preck-shell: {error}");
                 app.problem = Some(error.to_string());
                 if app.script.is_some() {
                     EXIT_CODE.store(1, Ordering::Relaxed);
@@ -212,7 +212,7 @@ impl App {
                 app.apply_place();
             },
             Some(Err(error)) => {
-                eprintln!("preck-shell: {error}");
+                note!("preck-shell: {error}");
                 app.problem = Some(error.to_string());
             },
             // Only in the tests, which run without an engine.
@@ -379,6 +379,7 @@ impl App {
             downloads_search: String::new(),
             menu: menu::MenuState::default(),
             select: None,
+            page_message: None,
             select_took: None,
             tab_menu: None,
             downloads_said: None,
@@ -419,7 +420,7 @@ impl App {
             let Err(error) = self.start_tabs_check(run)
         {
             self.problem = Some(error);
-            eprintln!(
+            note!(
                 "preck-shell: {}",
                 self.problem.as_deref().unwrap_or_default()
             );
@@ -430,7 +431,7 @@ impl App {
             let Err(error) = self.start_typing_check()
         {
             self.problem = Some(error);
-            eprintln!(
+            note!(
                 "preck-shell: {}",
                 self.problem.as_deref().unwrap_or_default()
             );
@@ -441,7 +442,7 @@ impl App {
             let Err(error) = self.start_downloads_check()
         {
             self.problem = Some(error);
-            eprintln!(
+            note!(
                 "preck-shell: {}",
                 self.problem.as_deref().unwrap_or_default()
             );
@@ -452,7 +453,7 @@ impl App {
             let Err(error) = self.start_stop_check()
         {
             self.problem = Some(error);
-            eprintln!(
+            note!(
                 "preck-shell: {}",
                 self.problem.as_deref().unwrap_or_default()
             );
@@ -463,7 +464,7 @@ impl App {
             let Err(error) = self.start_place_check()
         {
             self.problem = Some(error);
-            eprintln!(
+            note!(
                 "preck-shell: {}",
                 self.problem.as_deref().unwrap_or_default()
             );
@@ -491,7 +492,7 @@ impl App {
                 },
                 Err(error) => {
                     self.problem = Some(format!("the test pages could not be written: {error}"));
-                    eprintln!(
+                    note!(
                         "preck-shell: {}",
                         self.problem.as_deref().unwrap_or_default()
                     );
@@ -511,7 +512,7 @@ impl App {
                     return page;
                 },
                 Err(error) => {
-                    eprintln!("preck-shell: the test page could not be written: {error}");
+                    note!("preck-shell: the test page could not be written: {error}");
                     EXIT_CODE.store(1, Ordering::Relaxed);
                 },
             }
@@ -655,7 +656,7 @@ impl App {
                 url
             },
             Err(error) => {
-                eprintln!("{}", refused_line(&error));
+                note!("{}", refused_line(&error));
                 if let AddressError::CannotOpen(_) = error {
                     // NM8: an address of a kind that the browser cannot open, given to a tab
                     // that had no page. The tab shows the new tab page, and the line says so.
@@ -688,8 +689,8 @@ impl App {
         {
             self.access.page_tree = engine.start_page_tree();
             match self.access.page_tree {
-                Some(_) => eprintln!("preck-shell: the engine is asked to build the page's tree"),
-                None => eprintln!("preck-shell: the engine would not build the page's tree"),
+                Some(_) => note!("preck-shell: the engine is asked to build the page's tree"),
+                None => note!("preck-shell: the engine would not build the page's tree"),
             }
         }
     }

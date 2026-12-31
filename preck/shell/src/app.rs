@@ -134,6 +134,7 @@ mod notices;
 mod open_tabs;
 mod page_area;
 mod page_input;
+mod page_message;
 mod permissions;
 mod places;
 mod private;
@@ -292,7 +293,7 @@ impl Area {
         match part {
             Part::DownloadsPanelStop(_) | Part::DownloadsPanelRow(_) => Some(Area::DownloadsPanel),
             Part::MenuLine | Part::MenuStop(_) => Some(Area::Menu),
-            Part::SelectOption(_) => Some(Area::Select),
+            Part::SelectOption(_) | Part::SelectGroup(_) => Some(Area::Select),
             Part::TabMenuStop(_) => Some(Area::TabMenu),
             Part::GroupMenuStop(_) => Some(Area::GroupMenu),
             Part::PanelHeading | Part::PanelControl(_) => Some(Area::SitePanel),
@@ -505,8 +506,6 @@ struct Access {
     page_tree: Option<TreeId>,
     /// Whether the engine's first tree of the page has been handed over.
     page_sent: bool,
-    /// How many tree updates of the page have been handed over.
-    page_updates: u64,
     /// AccessKit's reader, given what the adapter is given. Only the self-check has one: it is
     /// how it finds what a screen reader would find on systems that have no adapter.
     reader: Option<Reader>,
@@ -738,6 +737,14 @@ enum Message {
     SelectPressed(usize),
     SelectScrolled(f32),
     LeaveSelect,
+    /// The box of a page's message (`app/page_message.rs`): answered with OK or Cancel, typed
+    /// into, ticked, and a press on the page beside it.
+    PageMessageAnswer(bool),
+    PageMessageTyped(String),
+    PageMessageTicked,
+    PageMessageBeside,
+    /// Whether the field of a `prompt` has the keyboard (`app/page_message.rs`).
+    PageMessageFocused(bool),
     TabMenuPressed(crate::tab_menu::Stop),
     /// A click outside the menu of a tab, which closes it.
     CloseTabMenu,
@@ -979,6 +986,8 @@ struct App {
     /// key press that it took last, which the page is not given.
     select: Option<select::Open>,
     select_took: Option<Shortcut>,
+    /// The box of the shown page's `alert`, `confirm` or `prompt` (`app/page_message.rs`).
+    page_message: Option<crate::page_message::Shown>,
     /// The menu of a tab, while it is open (`app/tab_menu.rs`).
     tab_menu: Option<tab_menu::Open>,
     /// What the last download to end said, for the line at the foot of the page, until the next
@@ -1035,7 +1044,7 @@ fn start_blocker(options: &Options) -> (Option<Hook>, SiteState, Option<Arc<Atom
     let (waiter, flag) = (blocker.clone(), failed.clone());
     std::thread::spawn(move || {
         if let State::NotWorking(why) = waiter.wait_for_start() {
-            eprintln!("preck-shell: the content blocker is not working, nothing is blocked: {why}");
+            note!("preck-shell: the content blocker is not working, nothing is blocked: {why}");
             flag.store(true, Ordering::SeqCst);
             wake();
         }
@@ -1137,6 +1146,7 @@ impl App {
         };
         // The drop-down list that the shown page waits for (`app/select.rs`).
         let task = Task::batch([task, self.follow_select()]);
+        let task = Task::batch([task, self.follow_page_message()]);
         // A control that had the keyboard may have gone (a button that was disabled).
         let task = match self.settle_focus() {
             Some(moved) => Task::batch([task, moved]),
@@ -1379,6 +1389,14 @@ impl App {
             Message::SelectPressed(option) => self.select_press(option),
             Message::SelectScrolled(offset) => self.select_scrolled(offset),
             Message::LeaveSelect => self.leave_select(),
+            Message::PageMessageAnswer(accept) => self.answer_shown_message(accept),
+            Message::PageMessageTyped(value) => self.message_typed(&value),
+            Message::PageMessageTicked => self.message_ticked(),
+            Message::PageMessageBeside => self.message_pressed_beside(),
+            Message::PageMessageFocused(focused) => {
+                self.message_focused(focused);
+                Task::none()
+            },
             Message::TabMenuPressed(stop) => self.tab_menu_press(stop),
             Message::CloseTabMenu => self.close_tab_menu(),
             Message::GroupMenuPressed(stop) => self.group_menu_press(stop),
@@ -1443,6 +1461,7 @@ impl App {
                 let address = operation::is_focused(ADDRESS_ID).map(Message::AddressFocused);
                 // The find bar's field is Iced's own as well: a click on it gives it the keyboard.
                 let address = Task::batch([address, self.find_probe(), self.group_name_probe()]);
+                let address = Task::batch([address, self.message_probe()]);
                 // The description is Iced's own field too: a click on it gives it the keyboard.
                 if self.tabs.active().content == Content::Report {
                     Task::batch([
@@ -1677,11 +1696,11 @@ impl App {
                     // AccessKit's adapter first: it must be attached before the window is shown.
                     let attached = bridge::install(id, window);
                     if own_title_bar && let Err(error) = frame::install(id, window) {
-                        eprintln!("preck-shell: the title bar: {error}");
+                        note!("preck-shell: the title bar: {error}");
                     }
                     // After the title bar, so that it sees each message first.
                     if let Err(error) = pointer_place::attach(window) {
-                        eprintln!("preck-shell: the pointer's place: {error}");
+                        note!("preck-shell: the pointer's place: {error}");
                     }
                     attached
                 })
@@ -1693,13 +1712,13 @@ impl App {
                 let attached = match result {
                     Ok(attached) => attached,
                     Err(error) => {
-                        eprintln!("preck-shell: no screen reader can read the window: {error}");
+                        note!("preck-shell: no screen reader can read the window: {error}");
                         false
                     },
                 };
                 self.access.attached = attached;
                 if attached {
-                    eprintln!("preck-shell: AccessKit's adapter is attached to the window");
+                    note!("preck-shell: AccessKit's adapter is attached to the window");
                 }
                 // The window was opened hidden for the adapter's sake. Show it now.
                 limit::step("showing the window");
@@ -1751,7 +1770,7 @@ impl App {
                 }
             },
             Message::Platform(FromPlatform::Activated) => {
-                eprintln!("preck-shell: an assistive tool asked for the window's tree");
+                note!("preck-shell: an assistive tool asked for the window's tree");
                 // Only now does the engine build the tree of the page (issue #119), and the
                 // window's tree is made again with the node that it hangs from, before
                 // anything of the page is handed over.

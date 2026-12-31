@@ -121,7 +121,7 @@ pub fn card_or_processor<T, E: std::fmt::Debug>(
         Ok(Err(error)) => format!("{error:?}"),
         Err(_) => "the driver failed".to_string(),
     };
-    eprintln!("preck-shell: the card cannot draw the pages ({why}); the processor draws them");
+    note!("preck-shell: the card cannot draw the pages ({why}); the processor draws them");
     processor().map(|made| (made, false))
 }
 
@@ -157,7 +157,7 @@ pub fn run_probe_if_asked() -> Option<std::process::ExitCode> {
                 std::process::ExitCode::SUCCESS
             },
             Err(error) => {
-                eprintln!("preck-shell: no context on the card: {error:?}");
+                note!("preck-shell: no context on the card: {error:?}");
                 std::process::ExitCode::FAILURE
             },
         },
@@ -412,7 +412,7 @@ impl Draws for iced::Renderer {
 #[cfg(feature = "window")]
 pub fn say(drawer: Drawer) {
     SAID.get_or_init(|| {
-        eprintln!("{}", drawer.line());
+        note!("{}", drawer.line());
         drawer
     });
 }

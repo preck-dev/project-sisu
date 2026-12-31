@@ -626,6 +626,9 @@ impl App {
                 },
             }
         }
+        // The box of a page's message lies on the page, under all that the browser hangs over
+        // it: a page's words never cover the browser's.
+        let page = page_area::under_toolbar(page, self.page_message_layer(focus));
         let page = layered(page, hung);
         // The drop-down list of a `<select>` lies over all that hangs over the page, and only
         // over the page area: never over the address field or the tabs.
