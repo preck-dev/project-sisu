@@ -12,7 +12,7 @@ The workflows follow `docs/decisions/0001-servo-fork-layout.md`, section 6 ("Wha
 
 ## The checks
 
-The rulesets of `dev` and `main` require 15 checks, one for each job of these six workflows ([The required checks](checks/branch-protection.md#the-required-checks) has the names).
+The ruleset of `dev` requires 16 checks and that of `main` 15, each the name of a job of these six workflows ([The required checks](checks/branch-protection.md#the-required-checks) has the names, and which one `main` leaves out).
 
 | Workflow | Workflow file | What it looks at | Typical run time |
 | --- | --- | --- | --- |
@@ -42,7 +42,7 @@ What `Windows build and test` looks at:
 
 A check has the `name:` of its job.
 `Style`, `Dependencies`, `Sign-off` and `Clippy` are one job each (`Clippy` passes without linting when nothing needed building, [Documents only](#documents-only)).
-`Linux build and test` and `Windows build and test` are names of workflows and not of checks: each is a first job that says what has to be built (`Linux changed files`, `Windows changed files`) and the **parts that run at the same time** ([The parts of the two build workflows](#the-parts-of-the-two-build-workflows), issue #477), and each of these jobs is required by its own name.
+`Linux build and test` and `Windows build and test` are names of workflows and not of checks: each is a first job that says what has to be built (`Linux changed files`, `Windows changed files`) and the **parts that run at the same time** ([The parts of the two build workflows](#the-parts-of-the-two-build-workflows), issue #477), and each of these jobs is required by its own name. On `dev` so is `Linux build-check pictures compared`, a job of `Linux build and test` that compares the build-check pictures when neither part did and is skipped otherwise.
 A push to a pull request takes 15 runners (Linux 6, Windows 5, `Clippy` 1, and the three others), and a change of documents only takes 6 (the two first jobs, `Clippy`, and the three others).
 Do not rename a job without changing the rulesets with it.
 
@@ -126,7 +126,7 @@ Which part runs what, and how to add a test step: [The parts of the two build wo
 
 ### The required checks
 
-The rulesets of `dev` and `main` require 15 checks, by the names of the jobs. The list, and how to change the rulesets with it: [The required checks](checks/branch-protection.md#the-required-checks).
+The ruleset of `dev` requires 16 checks and that of `main` 15, by the names of the jobs. The list, and how to change the rulesets with it: [The required checks](checks/branch-protection.md#the-required-checks).
 
 ### Linux build and test
 
