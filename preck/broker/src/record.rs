@@ -2369,6 +2369,11 @@ impl ProcessRecord {
         self.held().private_session = true;
     }
 
+    /// Whether [`Self::set_private_session`] was called.
+    pub(crate) fn is_private_session(&self) -> bool {
+        self.held().private_session
+    }
+
     /// The process is the manager of the service workers of `origin`.
     pub fn serves_service_workers_of(&self, origin: &ImmutableOrigin) {
         self.held().service_workers_of = Some(origin.clone());

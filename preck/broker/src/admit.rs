@@ -65,7 +65,7 @@ pub fn admit(
     if private {
         record.set_private_session();
     }
-    trail::note_admitted(record.label(), private);
+    trail::note_admitted(record.label(), record.is_private_session());
     // With this preference, which WebDriver turns on, a page's script may ask for files by their
     // paths. It is given none that WebDriver did not name, and the asking is not held against the
     // process (check 25).
@@ -384,7 +384,7 @@ pub fn admit_worker(
     if private {
         record.set_private_session();
     }
-    trail::note_admitted(record.label(), private);
+    trail::note_admitted(record.label(), record.is_private_session());
     // The first message that passes on each channel of the manager is logged, so that the smoke
     // test sees that the manager's channels are its own (check 37).
     record.announce_passes();
