@@ -1477,7 +1477,12 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Alert {
             id: self.Document().embedder_controls().next_control_id(),
-            origin: self.Document().origin().immutable().ascii_serialization(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
             message: String::from(message),
             response_sender: sender,
         };
@@ -1517,7 +1522,12 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Confirm {
             id: self.Document().embedder_controls().next_control_id(),
-            origin: self.Document().origin().immutable().ascii_serialization(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
             message: String::from(message),
             response_sender: sender,
         };
@@ -1569,7 +1579,12 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Prompt {
             id: self.Document().embedder_controls().next_control_id(),
-            origin: self.Document().origin().immutable().ascii_serialization(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
             message: String::from(message),
             default: String::from(default),
             response_sender: sender,

@@ -291,7 +291,7 @@ impl Area {
         match part {
             Part::DownloadsPanelStop(_) | Part::DownloadsPanelRow(_) => Some(Area::DownloadsPanel),
             Part::MenuLine | Part::MenuStop(_) => Some(Area::Menu),
-            Part::SelectOption(_) => Some(Area::Select),
+            Part::SelectOption(_) | Part::SelectGroup(_) => Some(Area::Select),
             Part::TabMenuStop(_) => Some(Area::TabMenu),
             Part::GroupMenuStop(_) => Some(Area::GroupMenu),
             Part::PanelHeading | Part::PanelControl(_) => Some(Area::SitePanel),

@@ -639,6 +639,7 @@ pub enum Part {
     /// The open drop-down list of a `<select>` and an option of it.
     SelectList,
     SelectOption(usize),
+    SelectGroup(usize),
     /// The open menu of a tab and an entry of it.
     TabMenu,
     TabMenuStop(crate::tab_menu::Stop),
