@@ -48,6 +48,7 @@ use js::rust::{CustomAutoRooterGuard, HandleValue, MutableHandleValue};
 use js::structured_clone::{CloneError, HostObject};
 use rustc_hash::FxHashMap;
 use script_bindings::conversions::IDLInterface;
+use script_bindings::js::JS_ClearPendingException;
 #[cfg(feature = "spidermonkey")]
 use script_bindings::js::JS_IsExceptionPending;
 #[cfg(feature = "boa")]
@@ -832,6 +833,21 @@ pub(crate) fn read(
         }
         Ok(message_ports)
     }
+}
+
+/// [`read`] for a caller that has no script to throw to, and answers a failure itself (with a
+/// `messageerror` event, say). The engine's exception is discarded: it would otherwise meet
+/// whatever runs next on the thread.
+pub(crate) fn read_or_clear(
+    cx: &mut JSContext,
+    global: &GlobalScope,
+    data: StructuredSerializedData,
+    rval: MutableHandleValue,
+) -> Result<Vec<DomRoot<MessagePort>>, ()> {
+    read(cx, global, data, rval).map_err(|_| {
+        // SAFETY: a live context.
+        unsafe { JS_ClearPendingException(cx) }
+    })
 }
 
 /// Runs `$body` with `$T` as the type of the transferable interface `$interface`.

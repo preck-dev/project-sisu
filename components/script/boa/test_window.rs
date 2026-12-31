@@ -60,6 +60,7 @@ use profile_traits::mem::ProfilerMsg;
 pub use script_bindings::interface::{
     DefinitionPhase, observe_definition_of_all_interfaces as observe_definition,
 };
+use script_bindings::js::{JS_ClearPendingException, JS_IsExceptionPending};
 use script_bindings::reflector::DomObject;
 use script_traits::{InitialScriptState, NewPipelineInfo, ScriptThreadMessage, WebViewState};
 use servo_base::generic_channel::{self, GenericReceiver, GenericSender};
@@ -453,6 +454,39 @@ impl RealWindow<'_> {
             Err(Error::DataClone(_)) => false,
             Err(error) => panic!("{error:?}"),
         }
+    }
+
+    /// Reads a message that fails with an exception in the engine, a value nested too deeply, and gives whether
+    /// `structuredclone::read` and `structuredclone::read_or_clear` leave an exception pending.
+    ///
+    /// # Panics
+    /// If one of them reads the message.
+    #[expect(unsafe_code)]
+    pub fn exceptions_left_by_an_unreadable_message(&mut self) -> (bool, bool) {
+        let window = self.window.clone();
+        let mut realm = enter_auto_realm(&mut *self.cx, &*window);
+        let cx = &mut realm.current_realm();
+        // Version 1: tag 18 and the count 1 for each of the sets, one inside the other, and `true`.
+        let mut serialized = b"SCLN\x01\0\0\0".to_vec();
+        serialized.extend([18, 1, 0, 0, 0].repeat(60_000));
+        serialized.push(3);
+        let data = || StructuredSerializedData {
+            serialized: serialized.clone(),
+            ..Default::default()
+        };
+        rooted!(&in(cx) let mut result = UndefinedValue());
+        let global = window.upcast::<GlobalScope>();
+
+        assert!(structuredclone::read(cx, global, data(), result.handle_mut()).is_err());
+        // SAFETY: a live context.
+        let after_read = unsafe { JS_IsExceptionPending(cx) };
+        // SAFETY: as above.
+        unsafe { JS_ClearPendingException(cx) };
+
+        assert!(structuredclone::read_or_clear(cx, global, data(), result.handle_mut()).is_err());
+        // SAFETY: as above.
+        let after_read_or_clear = unsafe { JS_IsExceptionPending(cx) };
+        (after_read, after_read_or_clear)
     }
 
     /// The URL of the window's document.

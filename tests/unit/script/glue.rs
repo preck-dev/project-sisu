@@ -979,6 +979,19 @@ fn a_message_with_transferred_objects_is_not_read() {
     });
 }
 
+/// Where a message that cannot be read is answered with `messageerror`, the engine's exception is discarded
+/// (issue #2524).
+#[test]
+fn an_unreadable_message_leaves_no_exception() {
+    in_a_window(|page| {
+        // `read` leaves it, for the caller that throws; `read_or_clear` does not.
+        assert_eq!(
+            page.exceptions_left_by_an_unreadable_message(),
+            (true, false)
+        );
+    });
+}
+
 /// One message with a transferred and a copied platform object beside a moved buffer (issue #916).
 #[test]
 fn a_message_holds_transferred_and_copied_objects() {
