@@ -518,14 +518,19 @@ mod tests {
 
     /// Code that a removed frame holds: garbage that no collection has taken yet.
     #[derive(boa_gc::Trace, boa_gc::Finalize)]
-    struct Held(#[unsafe_ignore_trace] Code);
+    struct Held {
+        #[unsafe_ignore_trace]
+        _code: Code,
+    }
 
     #[test]
     fn code_that_is_garbage_is_collected_before_a_module_is_refused() {
         let _all = ALL_CODE.lock().unwrap_or_else(PoisonError::into_inner);
         let _alone = alone();
         let mut context = Context::default();
-        let held = Gc::new(Held(Code::take(PROCESS_CODE).expect("all of it")));
+        let held = Gc::new(Held {
+            _code: Code::take(PROCESS_CODE).expect("all of it"),
+        });
         // While it is held, the module is refused.
         let refused = compile_in(&mut context, EMPTY).expect_err("all the code is held");
         assert!(refused.to_string().contains(CODE_FULL), "{refused}");
