@@ -1077,6 +1077,25 @@ fn test_accessibility_content_of_inline_svg_is_hidden() {
 }
 
 #[test]
+fn test_accessibility_names_in_inline_svg() {
+    let url = "data:text/html,<!DOCTYPE html><svg width='20' height='20'>\
+               <a href='%23' aria-label='child'></a>\
+               <g><a href='%23' aria-label='deeper'></a></g>\
+               <g aria-hidden='true'><a href='%23' aria-label='aria'></a></g>\
+               <g style='display:none'><a href='%23' aria-label='none'></a></g>\
+               <g visibility='hidden'><a href='%23' aria-label='unseen'></a></g></svg>";
+    let (_servo_test, _delegate, _webview, tree) = build_webview_and_tree(url);
+
+    let root = assert_tree_structure_and_get_root_web_area(&tree);
+    let links =
+        find_all_matching_nodes_in_tree_order(root, |node| node.data().html_tag() == Some("a"));
+    assert_eq!(links.len(), 5);
+    let mut labels: Vec<_> = links.iter().filter_map(|node| node.label()).collect();
+    labels.sort();
+    assert_eq!(labels, ["child", "deeper"]);
+}
+
+#[test]
 fn test_accessibility_html_in_inline_svg_is_shown() {
     let url = "data:text/html,<!DOCTYPE html><style>body{margin:0}svg{display:block}</style>\
                <svg width='300' height='100'><g><switch>\
