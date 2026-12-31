@@ -11,6 +11,8 @@
 //! The list has the keyboard while it is open ([`Focus::Select`]), and closes when the keyboard
 //! goes anywhere else.
 
+use iced::widget::scrollable::AbsoluteOffset;
+
 use super::*;
 use crate::select::{List, Outcome, Place};
 use crate::select_view;
@@ -184,11 +186,11 @@ impl App {
             place.height,
         );
         open.offset = select_view::scrolled_to(from, row, open.list.rows.len(), place.height);
-        widget::operation::scroll_to(
+        operation::scroll_to(
             widget::Id::new(select_view::SCROLL_ID),
-            widget::operation::AbsoluteOffset {
-                x: 0.0,
-                y: open.offset,
+            AbsoluteOffset {
+                x: None,
+                y: Some(open.offset),
             },
         )
     }
