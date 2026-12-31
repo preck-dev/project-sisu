@@ -1104,8 +1104,10 @@ impl VirtualMethods for HTMLSelectElement {
 
     fn handle_event(&self, cx: &mut js::context::JSContext, event: &Event) {
         self.super_type().unwrap().handle_event(cx, event);
+        // The list closes when the element loses the focus. Not when it gets it: the press that
+        // opens the list is also the one that focuses the element, after the list was asked for.
         if let Some(event) = event.downcast::<FocusEvent>() &&
-            *event.upcast::<Event>().type_() != *"blur"
+            *event.upcast::<Event>().type_() == *"blur"
         {
             self.owner_document()
                 .embedder_controls()
