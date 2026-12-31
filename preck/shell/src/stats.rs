@@ -24,9 +24,9 @@ pub enum Handed {
         wait: Duration,
         draw: Duration,
         hand_over: Duration,
-        /// The swap chain's number of the last picture that the screen has shown, where
-        /// it says.
-        on_screen: Option<u32>,
+        /// The swap chain's numbers of the last picture that the screen has shown and of
+        /// the refresh that showed it, where it says.
+        on_screen: Option<(u32, u32)>,
     },
 }
 
@@ -105,6 +105,8 @@ struct Second {
     /// whether it said anything at all.
     shown: u64,
     left_out: u64,
+    /// The screen's refreshes that went by, as the same numbers count them.
+    refreshes: u64,
     screen_said: bool,
 }
 
@@ -113,8 +115,8 @@ pub struct Stats {
     /// When the first second began.
     began: Option<Instant>,
     seconds: BTreeMap<u64, Second>,
-    /// The number of the last picture that each window's screen showed.
-    on_screen: HashMap<isize, u32>,
+    /// The numbers of the last picture that each window's screen showed, and of its refresh.
+    on_screen: HashMap<isize, (u32, u32)>,
     /// What draws, in the report's words.
     drawn_by: Vec<String>,
     /// The window whose picture was handed over last; 0 before there is one.
@@ -200,15 +202,21 @@ impl Stats {
             return;
         };
         self.window = window;
-        // The screen's last picture is asked after each one that is handed over. A number that
-        // was not seen before is a new picture on the screen; the numbers that were jumped over
-        // were replaced before the screen showed them.
-        let new = on_screen.and_then(|number| {
-            match self.on_screen.insert(window, number) {
-                Some(before) if before == number => None,
-                Some(before) if before < number => Some(u64::from(number - before - 1)),
+        // The screen's last picture is asked after each one that is handed over, and two
+        // refreshes can lie between two askings. So of the pictures since the last asking, as
+        // many count as shown as there were refreshes; the others were replaced before the
+        // screen showed them.
+        let new = on_screen.and_then(|(number, refresh)| {
+            match self.on_screen.insert(window, (number, refresh)) {
+                Some((before, _)) if before == number => None,
+                Some((before, then)) if before < number => {
+                    let pictures = u64::from(number - before);
+                    let refreshes = u64::from(refresh.wrapping_sub(then));
+                    let shown = pictures.min(refreshes.max(1));
+                    Some((shown, pictures - shown, refreshes))
+                },
                 // The first, or a new swap chain, which counts from the start again.
-                _ => Some(0),
+                _ => Some((1, 0, 0)),
             }
         });
         let second = self.second(at);
@@ -217,9 +225,10 @@ impl Stats {
         second.draw.add(draw);
         second.hand_over.add(hand_over);
         second.screen_said |= on_screen.is_some();
-        if let Some(left_out) = new {
-            second.shown += 1;
+        if let Some((shown, left_out, refreshes)) = new {
+            second.shown += shown;
             second.left_out += left_out;
+            second.refreshes += refreshes;
         }
     }
 
@@ -229,7 +238,10 @@ impl Stats {
         }
         for (number, second) in &self.seconds {
             let screen = if second.screen_said {
-                format!("{} new, {} left out", second.shown, second.left_out)
+                format!(
+                    "{} new, {} left out, in {} refreshes",
+                    second.shown, second.left_out, second.refreshes
+                )
             } else {
                 "not said".to_string()
             };
@@ -326,7 +338,7 @@ mod tests {
         assert!(report.contains("2.00 ms on average"));
     }
 
-    fn over(window: isize, on_screen: Option<u32>) -> Handed {
+    fn over(window: isize, on_screen: Option<(u32, u32)>) -> Handed {
         Handed::HandedOver {
             window,
             wait: Duration::from_millis(1),
@@ -349,26 +361,36 @@ mod tests {
             Some(180.0),
             (1100, 759),
         );
-        // 7 again is no new picture; from 7 to 10, two were never shown.
-        for (ms, number) in [(10, 7), (20, 7), (30, 10), (40, 11)] {
-            stats.record_handed(at(ms), over(1, Some(number)));
+        // 7 again is no new picture. From 7 to 10 in one refresh, two were never shown. From
+        // 11 to 13 in two refreshes, both were, though only the second was asked about.
+        for (ms, numbers) in [
+            (10, (7, 100)),
+            (20, (7, 100)),
+            (30, (10, 101)),
+            (40, (11, 103)),
+            (45, (13, 105)),
+        ] {
+            stats.record_handed(at(ms), over(1, Some(numbers)));
         }
         stats.record_handed(at(50), Handed::HeldBack);
         // Another window counts for itself, and a new swap chain starts again without a gap.
-        stats.record_handed(at(1100), over(2, Some(500)));
-        stats.record_handed(at(1200), over(1, Some(2)));
+        stats.record_handed(at(1100), over(2, Some((500, 900))));
+        stats.record_handed(at(1200), over(1, Some((2, 3))));
         let report = stats.report();
         assert!(report.contains("the window's card: one\n"), "{report}");
         assert!(
             report.contains(
-                "second 0: on the screen 3 new, 2 left out; handed over 4, held back 1, pages 1; \
+                "second 0: on the screen 5 new, 2 left out, in 5 refreshes; handed over 5, \
+                 held back 1, pages 1; \
                  painting 4.0/4.0, copying 6.0/6.0, waiting 1.0/1.0, drawing 3.0/3.0, \
                  handing over 2.0/2.0 (ms, mean/most); 180 Hz, page 1100x759"
             ),
             "{report}"
         );
         assert!(
-            report.contains("second 1: on the screen 2 new, 0 left out; handed over 2"),
+            report.contains(
+                "second 1: on the screen 2 new, 0 left out, in 0 refreshes; handed over 2"
+            ),
             "{report}"
         );
     }

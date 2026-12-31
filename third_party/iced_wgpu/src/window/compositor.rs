@@ -40,8 +40,9 @@ pub enum Picture {
         /// The call that hands the buffer over.
         hand_over: Duration,
         /// Direct3D 12 only: the swap chain's number of the last picture that the screen has
-        /// shown (`GetFrameStatistics`), which is an earlier one as a rule.
-        on_screen: Option<u32>,
+        /// shown (`GetFrameStatistics`), which is an earlier one as a rule, and the number of
+        /// the screen's refresh at which it showed it.
+        on_screen: Option<(u32, u32)>,
     },
 }
 
@@ -52,10 +53,11 @@ pub fn measure_pictures(told: fn(Picture)) {
     let _ = MEASURE.set(told);
 }
 
-/// The swap chain's number of the last picture that the screen has shown.
+/// The swap chain's numbers of the last picture that the screen has shown and of the refresh
+/// that showed it.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn last_on_screen(surface: &wgpu::Surface<'_>) -> Option<u32> {
+fn last_on_screen(surface: &wgpu::Surface<'_>) -> Option<(u32, u32)> {
     use windows::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS;
 
     // SAFETY: the raw surface is only asked for its swap chain.
@@ -64,11 +66,11 @@ fn last_on_screen(surface: &wgpu::Surface<'_>) -> Option<u32> {
     // SAFETY: the swap chain is a counted reference, and only its counts are read. The first
     // call after a change of the swap chain or of the screen is refused.
     unsafe { chain.GetFrameStatistics(&mut statistics) }.ok()?;
-    Some(statistics.PresentCount)
+    Some((statistics.PresentCount, statistics.PresentRefreshCount))
 }
 
 #[cfg(not(windows))]
-fn last_on_screen(_surface: &wgpu::Surface<'_>) -> Option<u32> {
+fn last_on_screen(_surface: &wgpu::Surface<'_>) -> Option<(u32, u32)> {
     None
 }
 
