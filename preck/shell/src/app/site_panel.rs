@@ -30,6 +30,41 @@ impl App {
         }
     }
 
+    /// The site of the address in the field.
+    fn page_address_site(&self) -> Option<String> {
+        crate::site::site_key(&self.page_address())
+    }
+
+    /// Tells the engine which sites may open tabs by themselves.
+    pub(super) fn apply_popup_sites(&self) {
+        if let Some(engine) = &self.engine {
+            engine.set_popup_sites(&self.loaded.borrow().profile.lists.popups);
+        }
+    }
+
+    /// The button of the section "New tabs": the site in the address field is allowed to open
+    /// tabs by itself, or that is taken back.
+    fn turn_new_tabs(&mut self) -> Task<Message> {
+        let Some(site) = self.page_address_site() else {
+            return Task::none();
+        };
+        if self.kind == WindowKind::Private {
+            return Task::none();
+        }
+        let mut profile = self.loaded.borrow().profile.clone();
+        let sites = &mut profile.lists.popups;
+        if sites.contains(&site) {
+            sites.retain(|other| *other != site);
+        } else {
+            sites.push(site);
+            sites.sort();
+        }
+        self.loaded.borrow_mut().keep(&profile);
+        self.apply_popup_sites();
+        self.settings_follow();
+        self.set_focus(Focus::Panel(Control::NewTabs))
+    }
+
     /// What the panel says of the sites embedded in the page: nothing while they are allowed
     /// everywhere. A private window always refuses them, whatever the settings say.
     fn embedded_state(&self) -> Option<crate::panel::Embedded> {
@@ -116,6 +151,9 @@ impl App {
         if control == Control::Embedded {
             return self.turn_embedded();
         }
+        if control == Control::NewTabs {
+            return self.turn_new_tabs();
+        }
         let address = self.page_address();
         let pressed = self.site.press(control, &address);
         self.keep_off_sites();
@@ -151,6 +189,15 @@ impl App {
         let panel = self.site.panel(&self.page_address())?;
         Some(
             if self.tabs.active().content == Content::Web && self.ours().is_none() {
+                let panel = match self.page_address_site() {
+                    Some(site) => {
+                        let private = self.kind == WindowKind::Private;
+                        let allowed =
+                            !private && self.loaded.borrow().profile.lists.popups.contains(&site);
+                        panel.with_new_tabs(self.site.tab_blocked(), allowed, private)
+                    },
+                    None => panel,
+                };
                 let panel = match self.embedded_state() {
                     Some(embedded) => panel.with_embedded(embedded),
                     None => panel,

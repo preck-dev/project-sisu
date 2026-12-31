@@ -110,6 +110,10 @@ pub struct Tab {
     /// The address of a page that is not loaded until the person goes to the tab: one that was
     /// open when the window asked to be started again (issue #1032).
     pub unloaded: Option<String>,
+    /// The tab whose page asked for this one, while it is in the same window.
+    pub opener: Option<TabId>,
+    /// A page asked for this tab (rule NT10).
+    pub by_page: bool,
 }
 
 /// What the history was told of a tab's page: the number of loads then, its address and title.
@@ -435,9 +439,26 @@ impl Tabs {
     pub fn open(&mut self, mut tab: Tab) -> usize {
         tab.id = self.next_id;
         tab.group = None;
+        // A number that came with the tab is another window's.
+        tab.opener = None;
         self.next_id += 1;
         self.list.push(tab);
         self.list.len() - 1
+    }
+
+    /// Puts a tab that the page in the tab `opener` asked for right after it and in its group
+    /// (rule NT1 of `docs/design/ux/new-tabs.md`), after the last if the opener is gone, and
+    /// returns its place. It is not made active.
+    pub fn open_after(&mut self, opener: TabId, tab: Tab) -> usize {
+        let at = self.place_of(opener);
+        let group = at.and_then(|at| self.list[at].group);
+        let last = self.open(tab);
+        let to = at.map_or(last, |at| at + 1);
+        self.shift(last, to);
+        self.list[to].group = group;
+        self.list[to].opener = at.map(|_| opener);
+        self.list[to].by_page = true;
+        to
     }
 
     /// Makes the tab in this place the active one, and opens its group if it is folded (rule
@@ -1022,6 +1043,21 @@ mod tests {
         assert_eq!(tabs.place_by_number(Some(4)), None);
         assert_eq!(tabs.place_by_number(Some(0)), None);
         assert_eq!(tabs.place_by_number(None), Some(2));
+    }
+
+    #[test]
+    fn a_tab_that_a_page_asked_for_stands_after_it_and_the_shown_tab_stays() {
+        let mut tabs = three();
+        assert!(tabs.select(2));
+        let shown = tabs.active().id;
+        let opener = tabs.get(0).expect("the first").id;
+        assert_eq!(tabs.open_after(opener, Tab::default()), 1);
+        assert_eq!(tabs.active().id, shown);
+        let asked = tabs.get(1).expect("the new one");
+        assert_eq!((asked.opener, asked.by_page), (Some(opener), true));
+        // An opener that is gone: after the last, and no tab is named.
+        assert_eq!(tabs.open_after(999, Tab::default()), 4);
+        assert_eq!(tabs.get(4).expect("the last").opener, None);
     }
 
     /// A page of the web as the engine reports it: loaded, the `loads`-th time.

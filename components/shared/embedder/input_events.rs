@@ -21,6 +21,11 @@ impl InputEventId {
     fn new() -> Self {
         Self(INPUT_EVENT_ID.fetch_add(1, Ordering::Relaxed))
     }
+
+    /// A number for an act of the user that is no [`InputEvent`]: a press by an assistive tool.
+    pub fn of_an_action() -> Self {
+        Self::new()
+    }
 }
 
 impl From<InputEventId> for u64 {
