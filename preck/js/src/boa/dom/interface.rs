@@ -60,7 +60,7 @@ use boa_engine::error::PanicError;
 use boa_engine::native_function::{NativeFunction, NativeFunctionPointer};
 use boa_engine::object::FunctionObjectBuilder;
 pub use boa_engine::object::JsObject;
-use boa_engine::object::late::{self, LateProperties};
+use boa_engine::object::late::{self, LateObject, LateProperties};
 use boa_engine::property::{PropertyDescriptor, PropertyKey};
 use boa_engine::realm::Realm;
 pub use boa_engine::{Context, JsResult, JsString, JsValue};
@@ -275,7 +275,10 @@ pub fn define_members(
             Function::ArrayMethod(name) => Some(array_method(context, name)),
             _ => None,
         };
-        if let Some(descriptor) = descriptor_of(&realm, object, member, array_method) {
+        let descriptor = descriptor_of(&realm, member, array_method, |key| {
+            object.borrow().properties().get(key)
+        });
+        if let Some(descriptor) = descriptor {
             object
                 .define_property_or_throw(member_key(member.name), descriptor, context)
                 .expect("a member is defined on an ordinary object");
@@ -296,14 +299,14 @@ fn array_method(context: &mut Context, name: &'static str) -> JsValue {
     function
 }
 
-/// The property that `member` of `object` is, with function objects of `realm`; `None` for an alias of a member
-/// that `object` does not have. `array_method` is the function of a [`Function::ArrayMethod`] row. No script
-/// runs: `object` has its members as data properties and accessors.
+/// The property that `member` is, with function objects of `realm`; `None` for an alias of a member that the
+/// object does not have. `array_method` is the function of a [`Function::ArrayMethod`] row, and `earlier` gives
+/// a property that the object has already. No script runs: its members are data properties and accessors.
 fn descriptor_of(
     realm: &Realm,
-    object: &JsObject,
     member: &Member,
     array_method: Option<JsValue>,
+    earlier: impl FnOnce(&PropertyKey) -> Option<PropertyDescriptor>,
 ) -> Option<PropertyDescriptor> {
     let attributes = member.attributes;
     let data = |value: JsValue| {
@@ -325,11 +328,8 @@ fn descriptor_of(
             .into(),
         ),
         Function::Alias(target) => {
-            // The function object that the earlier row made: an own property of `object`.
-            let target = object
-                .borrow()
-                .properties()
-                .get(&PropertyKey::from(shared_name("", target)))?;
+            // The function object that the earlier row made: an own property of the object.
+            let target = earlier(&PropertyKey::from(shared_name("", target)))?;
             data(
                 target
                     .value()
@@ -344,7 +344,8 @@ fn descriptor_of(
                 .map(|setter| accessor_object(realm, shared_name("set ", member.name), 1, setter));
             PropertyDescriptor::builder()
                 .get(getter)
-                .maybe_set(setter)
+                // `undefined` if there is none, as WebIDL has it, not no field.
+                .set(setter.map_or(JsValue::undefined(), Into::into))
                 .enumerable(attributes.enumerable)
                 .configurable(attributes.configurable)
                 .build()
@@ -394,7 +395,7 @@ impl LateMembers {
 }
 
 impl LateProperties for LateMembers {
-    fn make(&self, object: &JsObject) {
+    fn make(&self, object: &LateObject<'_>) {
         let mut skipped = self.skipped.iter().peekable();
         let mut array_methods = self.array_methods.iter();
         for (row, member) in self.members.iter().enumerate() {
@@ -405,8 +406,10 @@ impl LateProperties for LateMembers {
                 Function::ArrayMethod(_) => array_methods.next().cloned(),
                 _ => None,
             };
-            if let Some(descriptor) = descriptor_of(&self.realm, object, member, array_method) {
-                object.insert_property(member_key(member.name), descriptor);
+            let descriptor =
+                descriptor_of(&self.realm, member, array_method, |key| object.get(key));
+            if let Some(descriptor) = descriptor {
+                object.add(member_key(member.name), descriptor);
             }
         }
     }

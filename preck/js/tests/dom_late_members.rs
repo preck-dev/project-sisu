@@ -178,6 +178,7 @@ fn members_are_made_when_the_prototype_object_is_asked() {
              child.entries !== parent.entries && child.zeta.name === 'zeta' && child.zeta.length === 0 && \
              Object.getOwnPropertyDescriptor(child, 'alpha').get.name === 'get alpha' && \
              Object.getOwnPropertyDescriptor(child, 'alpha').set === undefined && \
+             'set' in Object.getOwnPropertyDescriptor(child, 'alpha') && \
              child.constructor === Child && child.FIRST === 1",
         );
     });
