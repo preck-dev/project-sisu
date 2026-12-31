@@ -4,15 +4,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The first process's side: it starts a compiler for each compile, holds its wall time and ends
-//! it. It keeps neither end of the channel between the asker and the compiler, and reads nothing
-//! that a compiler says.
+//! The first process's side: it starts a compiler for each compile, holds its wall time and its
+//! limit on threads, and ends it. It keeps neither end of the channel between the asker and the
+//! compiler, and reads nothing that a compiler says.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
 use ipc_channel::ipc;
@@ -34,6 +34,8 @@ pub const PROGRAM: &str = if cfg!(windows) {
 const MOST_RUNNING: usize = 2;
 /// The longest that a compiler lives.
 const WALL_TIME: Duration = Duration::from_secs(180);
+/// How often the threads of a running compiler are counted.
+const THREADS_LOOK: Duration = Duration::from_millis(100);
 /// How long each step of a compiler's start may take.
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -295,10 +297,25 @@ fn run(setup: &Setup, reply: GenericSender<Option<CompilerChannels>>, ended: Rec
         // The asker's ends leave this process with the answer: it keeps neither.
         Ok(gone) => {
             if reply.send(Some(channels)).is_ok() {
-                select! {
-                    recv(gone) -> _ => {},
-                    recv(ended) -> _ => {},
-                    default(setup.wall_time) => {},
+                let asked = Instant::now();
+                loop {
+                    let left = setup.wall_time.saturating_sub(asked.elapsed());
+                    if left.is_zero() {
+                        break;
+                    }
+                    select! {
+                        recv(gone) -> _ => break,
+                        recv(ended) -> _ => break,
+                        default(left.min(THREADS_LOOK)) => {
+                            if let Some((threads, limit)) = process.threads_over_limit() {
+                                warn!(
+                                    "A WebAssembly compiler has {threads} threads, more than \
+                                     the {limit} that it may have; it is ended"
+                                );
+                                break;
+                            }
+                        },
+                    }
                 }
             }
         },
