@@ -1,0 +1,265 @@
+// Copyright (c) Preck.Dev
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Who may move the keyboard into a frame (issue #2521, `docs/design/third-party.md`).
+//! `a.localhost` is in the address field and frames `b.localhost`, `c.localhost` and itself. A
+//! key is pressed after each move, and the page hears which document got it.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use http::header::{self, HeaderValue};
+use http_body_util::combinators::BoxBody;
+use hyper::body::{Bytes, Incoming};
+use hyper::{Request as HyperRequest, Response as HyperResponse};
+use net::test_util::{Server, make_body, make_server, replace_host_table};
+use servo::{
+    InputEvent, JSValue, Key, KeyState, KeyboardEvent, MouseButton, WebView, WebViewBuilder,
+};
+use servo_config::opts;
+use url::Url;
+
+use crate::common::{
+    ServoTest, click_at_point, evaluate_javascript, show_webview_and_wait_for_rendering_to_be_ready,
+};
+use crate::{page_limit, spin_for_at_most};
+
+tests![
+    test_a_frame_of_another_site_does_not_take_the_keyboard_in_one_process,
+    test_a_frame_of_another_site_does_not_take_the_keyboard_in_several_processes,
+    test_the_page_hands_the_keyboard_to_a_frame_in_one_process,
+    test_the_page_hands_the_keyboard_to_a_frame_in_several_processes,
+    test_a_frame_that_was_clicked_takes_the_keyboard_in_one_process,
+    test_a_frame_that_was_clicked_takes_the_keyboard_in_several_processes,
+];
+
+/// The page of the tab. `run` moves the focus and then hears from a frame, which it can only once
+/// the constellation has had what the move sent.
+const TOP: &str = "<!DOCTYPE html><body style='margin:0'><input id=own><script>
+const port = location.port;
+window.log = [];
+onmessage = (event) => log.push(event.data);
+onkeydown = (event) => log.push(`top:${event.key}`);
+for (const [name, host, left] of [['other', 'b', 0], ['third', 'c', 200], ['same', 'a', 400]]) {
+  const frame = document.createElement('iframe');
+  frame.id = frame.name = name;
+  frame.style = `position:fixed;top:100px;left:${left}px;width:180px;height:100px;border:0`;
+  frame.src = `http://${host}.localhost:${port}/frame?${name}`;
+  document.body.append(frame);
+}
+</script>";
+
+/// A frame. It does what the page tells it to and says where a key press arrived.
+const FRAME: &str = "<!DOCTYPE html><body><input id=field><script>
+const name = location.search.slice(1);
+const say = (what) => top.postMessage(what, '*');
+onkeydown = (event) => say(`${name}:${event.key}`);
+onmessage = (event) => {
+  if (event.data === 'take') field.focus();
+  if (event.data === 'window') window.focus();
+  if (event.data === 'push') top.frames.third.focus();
+  if (event.data === 'again') location.search = '?again';
+  say(`${name} did ${event.data}`);
+};
+say(`${name} ready`);
+if (name === 'again') field.focus();
+</script>";
+
+struct Tab {
+    servo_test: ServoTest,
+    webview: WebView,
+    _server: Server,
+}
+
+impl Tab {
+    fn new(multiprocess: bool) -> Self {
+        let servo_test = ServoTest::new_with_builder(|builder| {
+            let mut opts = opts::Opts::default();
+            opts.multiprocess = multiprocess;
+            let mut preferences = servo::Preferences::default();
+            preferences.network_proxy_mode = "none".into();
+            builder.opts(opts).preferences(preferences)
+        });
+        replace_host_table(HashMap::from(
+            ["a.localhost", "b.localhost", "c.localhost"]
+                .map(|host| (host.to_owned(), "127.0.0.1".parse().unwrap())),
+        ));
+        let (server, url) = make_server(
+            move |request: HyperRequest<Incoming>,
+                  response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+                let body = match request.uri().path() {
+                    "/top" => TOP,
+                    "/frame" => FRAME,
+                    _ => "",
+                };
+                response
+                    .headers_mut()
+                    .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
+                *response.body_mut() = make_body(body.as_bytes().to_vec());
+            },
+        );
+        let mut address: Url = url.url().into_url();
+        address.set_host(Some("a.localhost")).unwrap();
+        let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .url(address.join("top").unwrap())
+            .build();
+        let tab = Tab {
+            servo_test,
+            webview,
+            _server: server,
+        };
+        for name in ["other", "third", "same"] {
+            tab.hear(&format!("{name} ready"));
+        }
+        show_webview_and_wait_for_rendering_to_be_ready(&tab.servo_test, &tab.webview);
+        tab
+    }
+
+    fn run(&self, script: &str) -> JSValue {
+        evaluate_javascript(&self.servo_test, self.webview.clone(), script)
+            .expect("the script did not run")
+    }
+
+    /// Waits for a line of the log that begins with `start`, takes the log and gives the line.
+    fn hear(&self, start: &str) -> String {
+        let script = format!("window.log?.find((line) => line.startsWith('{start}')) ?? null");
+        let mut heard = None;
+        let limit = page_limit(Duration::from_secs(10));
+        spin_for_at_most(&self.servo_test, limit, || {
+            if let JSValue::String(line) = self.run(&script) {
+                heard = Some(line);
+            }
+            heard.is_none()
+        });
+        let heard = heard.unwrap_or_else(|| {
+            panic!("nothing said of {start}: {:?}", self.run("window.log"));
+        });
+        self.run("log.length = 0");
+        heard
+    }
+
+    /// Tells the frame `name` to do `what` and waits until it has.
+    fn tell(&self, name: &str, what: &str) {
+        self.run(&format!("{name}.contentWindow.postMessage('{what}', '*')"));
+        self.hear(&format!("{name} did {what}"));
+    }
+
+    /// The page takes the keyboard back.
+    fn take_back(&self) {
+        self.run("own.focus()");
+        self.tell("third", "nothing");
+    }
+
+    /// Presses `key` and gives the name of the document that got it.
+    fn press(&self, key: &str) -> String {
+        self.webview
+            .notify_input_event(InputEvent::Keyboard(KeyboardEvent::from_state_and_key(
+                KeyState::Down,
+                Key::Character(key.to_owned()),
+            )));
+        for name in ["top", "other", "third", "same", "again"] {
+            let script =
+                format!("window.log.some((line) => line === '{name}:{key}') ? '{name}' : null");
+            if let JSValue::String(_) = self.run(&script) {
+                return name.to_owned();
+            }
+        }
+        let limit = page_limit(Duration::from_secs(10));
+        let mut got = None;
+        spin_for_at_most(&self.servo_test, limit, || {
+            let script = format!(
+                "window.log.find((line) => line.endsWith(':{key}'))?.split(':')[0] ?? null"
+            );
+            if let JSValue::String(name) = self.run(&script) {
+                got = Some(name);
+            }
+            got.is_none()
+        });
+        got.unwrap_or_else(|| panic!("no document got {key}"))
+    }
+}
+
+fn a_frame_of_another_site_does_not_take_the_keyboard(multiprocess: bool) {
+    let tab = Tab::new(multiprocess);
+    tab.take_back();
+
+    tab.tell("other", "take");
+    assert_eq!(tab.press("q"), "top", "a field of the frame took it");
+    tab.tell("other", "window");
+    assert_eq!(tab.press("r"), "top", "the frame's window took it");
+    tab.tell("other", "push");
+    assert_eq!(tab.press("s"), "top", "the frame gave it to another");
+
+    // A frame of the page's own site takes it, as before.
+    tab.tell("same", "take");
+    assert_eq!(tab.press("t"), "same");
+}
+
+fn the_page_hands_the_keyboard_to_a_frame(multiprocess: bool) {
+    let tab = Tab::new(multiprocess);
+    tab.take_back();
+
+    // The frame element. The frame may then move it among its own fields, also after it has
+    // gone to another document.
+    tab.run("other.focus()");
+    tab.tell("other", "nothing");
+    assert_eq!(tab.press("u"), "other");
+    tab.tell("other", "take");
+    assert_eq!(tab.press("v"), "other");
+    tab.tell("other", "again");
+    tab.hear("again ready");
+    assert_eq!(tab.press("w"), "again");
+
+    // The frame's window, which the page reaches only through the constellation.
+    tab.take_back();
+    tab.run("third.contentWindow.focus()");
+    tab.tell("third", "nothing");
+    assert_eq!(tab.press("x"), "third");
+}
+
+fn a_frame_that_was_clicked_takes_the_keyboard(multiprocess: bool) {
+    let tab = Tab::new(multiprocess);
+    click_at_point(
+        &tab.webview,
+        webrender_api::units::DevicePoint::new(90., 180.),
+        MouseButton::Primary,
+    );
+    tab.tell("other", "nothing");
+    assert_eq!(
+        tab.press("y"),
+        "other",
+        "the click did not move the keyboard"
+    );
+
+    tab.take_back();
+    assert_eq!(tab.press("z"), "top");
+    tab.tell("other", "take");
+    assert_eq!(tab.press("k"), "other");
+}
+
+fn test_a_frame_of_another_site_does_not_take_the_keyboard_in_one_process() {
+    a_frame_of_another_site_does_not_take_the_keyboard(false);
+}
+
+fn test_a_frame_of_another_site_does_not_take_the_keyboard_in_several_processes() {
+    a_frame_of_another_site_does_not_take_the_keyboard(true);
+}
+
+fn test_the_page_hands_the_keyboard_to_a_frame_in_one_process() {
+    the_page_hands_the_keyboard_to_a_frame(false);
+}
+
+fn test_the_page_hands_the_keyboard_to_a_frame_in_several_processes() {
+    the_page_hands_the_keyboard_to_a_frame(true);
+}
+
+fn test_a_frame_that_was_clicked_takes_the_keyboard_in_one_process() {
+    a_frame_that_was_clicked_takes_the_keyboard(false);
+}
+
+fn test_a_frame_that_was_clicked_takes_the_keyboard_in_several_processes() {
+    a_frame_that_was_clicked_takes_the_keyboard(true);
+}

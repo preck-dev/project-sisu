@@ -1621,7 +1621,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         }
 
         // Step 3. If the allow focus steps given current's active document return false, then return.
-        // TODO: Implement this.
+        // The constellation decides it, when these steps ask it for the keyboard.
 
         // Step 4. Run the focusing steps with current.
         document
