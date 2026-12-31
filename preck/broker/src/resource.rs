@@ -27,7 +27,7 @@ use net_traits::request::{
 use net_traits::response::{PendingRedirect, ResponseInit};
 use net_traits::{
     CookieSource, CoreResourceMsg, FetchChannels, FetchResponseMsg, NetworkError,
-    ResourceFetchTiming, ResourceTimingType, WebSocketNetworkEvent,
+    ResourceFetchTiming, ResourceTimingType, WebSocketNetworkEvent, third_party,
 };
 use profile_traits::generic_callback::GenericCallback as ProfileCallback;
 use servo_base::generic_channel::{
@@ -684,6 +684,11 @@ pub(crate) fn history_state_that_is_free(
 /// process writes is the one that decides whose file it reads. A process may make the request only
 /// if it holds that origin's site, and may claim an address only with a token that the first
 /// process gave it, for that file. Every address of the request counts (see [`addresses`]).
+///
+/// The network also goes by the page that the request names (`net_traits::third_party`), to keep
+/// apart what was made below different sites in the address field. So a process names none, or a
+/// tab's page, only if it shows the site as a site of its own, and otherwise a page it may speak
+/// for.
 fn blob_of_a_held_site(
     record: &ProcessRecord,
     message: &'static str,
@@ -703,6 +708,21 @@ fn blob_of_a_held_site(
                     claim.url(),
                     origin.ascii_serialization(),
                     record.sites()
+                ),
+            ));
+        }
+        let speaks_for_the_page = match builder.pipeline_id {
+            Some(page) if third_party::blob_partition(page, &origin).is_some() => {
+                builder.mode == RequestMode::Navigate || record.may_use_the_cookies_of_page(page)
+            },
+            _ => !record.shows_only_embedded(&origin),
+        };
+        if !speaks_for_the_page {
+            return Err(Refused::asked_by_a_page(
+                message,
+                format!(
+                    "it asked for {} in the name of a page that is not its",
+                    claim.url()
                 ),
             ));
         }

@@ -77,6 +77,10 @@ const FORGOTTEN_AFTER: Duration = Duration::from_secs(60);
 /// registration failed. A page that registers the same again is forgotten as any other.
 const MOST_KEPT_REGISTRANTS: usize = 4;
 
+/// The most pages that are gone and still remembered in the first process. More go at once, the
+/// one that went first before the others; a page that is forgotten is refused.
+const MOST_GONE_PAGES: usize = 16_384;
+
 /// The pages that registered the service workers of one origin, by scope and script.
 type Registrants = FxHashMap<(ServoUrl, ServoUrl), Vec<PipelineId>>;
 
@@ -102,12 +106,17 @@ struct Pages {
     connected: FxHashMap<ScriptEventLoopId, FxHashSet<PipelineId>>,
     /// The pages whose time was up while a manager or a registration held them.
     outlived: FxHashSet<PipelineId>,
+    /// The bound on `gone`. `None` where a page that is not known is let through: such a
+    /// process must not forget a page early.
+    most_gone: Option<usize>,
 }
 
 impl Pages {
     fn forget(&mut self, now: Instant) {
         while let Some(&(page, at)) = self.gone.front() {
-            if now.saturating_duration_since(at) <= FORGOTTEN_AFTER {
+            if now.saturating_duration_since(at) <= FORGOTTEN_AFTER &&
+                self.most_gone.is_none_or(|most| self.gone.len() <= most)
+            {
                 break;
             }
             self.gone.pop_front();
@@ -218,6 +227,7 @@ pub fn noted() -> &'static Notify {
 /// From now on every page is noted before it asks for anything.
 pub fn every_page_is_noted() {
     EVERY_PAGE_IS_NOTED.store(true, Ordering::Relaxed);
+    write().most_gone = Some(MOST_GONE_PAGES);
 }
 
 fn write() -> std::sync::RwLockWriteGuard<'static, Pages> {
@@ -389,6 +399,23 @@ pub fn cookies_allowed(
 pub fn is_embedded(page: PipelineId, origin: &ImmutableOrigin) -> bool {
     // A tab's own page is inside no other, also with an opaque origin (a `data:` address).
     above(page) != Some(Above::Nothing) && !has_storage_of(page, origin, origin)
+}
+
+/// Which `blob:` URLs the document or worker of `origin` in `page` shares. `None`: those of its
+/// site as a site of its own. An embedded one has those of the site in the address field only.
+pub type BlobPartition = Option<Site>;
+
+/// The [`BlobPartition`] of `origin` in `page`. A page that is embedded and not known shares
+/// with nobody.
+pub fn blob_partition(page: PipelineId, origin: &ImmutableOrigin) -> BlobPartition {
+    is_embedded(page, origin)
+        .then(|| top_of(page).unwrap_or_else(|| Site::from_origin(&ImmutableOrigin::new_opaque())))
+}
+
+/// The site in the address field above `page`, `None` for the page of a tab and for one that is
+/// not known.
+pub fn top_of(page: PipelineId) -> Option<Site> {
+    read().above.get(&page).and_then(Above::top).cloned()
 }
 
 /// Whether the document or worker of `document` in `page` has the storage of `origin` as a site
@@ -601,6 +628,30 @@ mod tests {
         assert_eq!(pages.above.len(), MOST_KEPT_REGISTRANTS);
         pages.forget(later + 2 * FORGOTTEN_AFTER);
         assert!(pages.above.is_empty());
+    }
+
+    #[test]
+    fn the_first_process_remembers_only_so_many_pages_that_are_gone() {
+        let now = Instant::now();
+        let mut pages = Pages {
+            most_gone: Some(2),
+            ..Pages::default()
+        };
+        let ordinary = (url("https://a.com/").origin(), false);
+        pages.register(&ordinary, job("/", "/sw.js"), numbered(1));
+        for index in 1..=4 {
+            pages.above.insert(numbered(index), Above::Nothing);
+            pages.private.insert(numbered(index));
+            pages.gone.push_back((numbered(index), now));
+            pages.forget(now);
+        }
+        assert_eq!(pages.gone.len(), 2);
+        // The one that registered a service worker stays, the next oldest goes.
+        assert!(pages.above.contains_key(&numbered(1)));
+        assert!(!pages.above.contains_key(&numbered(2)));
+        assert!(!pages.private.contains(&numbered(2)));
+        assert!(pages.above.contains_key(&numbered(3)));
+        assert!(pages.above.contains_key(&numbered(4)));
     }
 
     fn numbered(index: u32) -> PipelineId {

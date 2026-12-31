@@ -30,6 +30,7 @@ A document or worker that is embedded by the same rule does not reach what its s
 | Cache API | Every method rejects with `SecurityError` | The same |
 | `navigator.storage` | Rejects with `TypeError` | The standard's answer where there is no storage shelf; an estimate would tell how much the site keeps |
 | Shared workers | The constructor throws `SecurityError` | A worker is shared by all of a site's pages; one for each embedding page is not built |
+| `blob:` URLs | Read by the embedded documents (and their workers) of the same origin below the same site in the address field, in any tab, and by no others. A tab opened at one from such a document shows nothing | The address could be passed to the site's server and read below another site. The first process goes by the page that asks |
 | Service workers | `register` and `getRegistration` reject with `SecurityError` | An embedded document does not reach the worker that its site registered, nor registers one |
 
 An HSTS header is not taken from an answer to a request that carries no cookies by the rule, as the list of those hosts would name the person too.
@@ -58,4 +59,4 @@ A private session always refuses, whatever the two preferences say (`net_traits:
 
 ## Not kept apart
 
-The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections. `blob:` addresses are compared by their origin alone. With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.
+The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections. With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.

@@ -46,6 +46,7 @@ use servo_url::{ImmutableOrigin, ServoUrl};
 use uuid::Uuid;
 
 use crate::response::RedirectTaint;
+use crate::third_party::BlobPartition;
 pub use crate::turns::{MOST_FETCHES_AHEAD, MOST_FETCHES_AT_ONCE};
 use crate::turns::{Turns, goes_ahead};
 
@@ -732,6 +733,7 @@ impl ResourceThreads {
         rel_pos: RelativePos,
         type_string: String,
         origin: ImmutableOrigin,
+        partition: BlobPartition,
         time_profiler: ProfilerChan,
     ) -> Option<Uuid> {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
@@ -739,7 +741,14 @@ impl ResourceThreads {
             return None;
         };
         let _ = self.core_thread.send(CoreResourceMsg::ToFileManager(
-            FileManagerThreadMsg::AddSlicedURLEntry(parent, rel_pos, type_string, sender, origin),
+            FileManagerThreadMsg::AddSlicedURLEntry(
+                parent,
+                rel_pos,
+                type_string,
+                sender,
+                origin,
+                partition,
+            ),
         ));
         receiver.recv().ok()?.ok()
     }
@@ -749,6 +758,7 @@ impl ResourceThreads {
         &self,
         id: Uuid,
         origin: ImmutableOrigin,
+        partition: BlobPartition,
         time_profiler: ProfilerChan,
     ) -> bool {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
@@ -756,18 +766,24 @@ impl ResourceThreads {
             return false;
         };
         let _ = self.core_thread.send(CoreResourceMsg::ToFileManager(
-            FileManagerThreadMsg::ActivateBlobURL(id, sender, origin),
+            FileManagerThreadMsg::ActivateBlobURL(id, sender, origin, partition),
         ));
         matches!(receiver.recv(), Ok(Ok(())))
     }
 
-    pub fn revoke_blob_url(&self, id: Uuid, origin: ImmutableOrigin, time_profiler: ProfilerChan) {
+    pub fn revoke_blob_url(
+        &self,
+        id: Uuid,
+        origin: ImmutableOrigin,
+        partition: BlobPartition,
+        time_profiler: ProfilerChan,
+    ) {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
             log::warn!("A blob URL is not revoked: no channel could be made");
             return;
         };
         let _ = self.core_thread.send(CoreResourceMsg::ToFileManager(
-            FileManagerThreadMsg::RevokeBlobURL(id, origin, sender),
+            FileManagerThreadMsg::RevokeBlobURL(id, origin, sender, partition),
         ));
         let _ = receiver.recv();
     }
