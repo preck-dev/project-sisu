@@ -377,7 +377,6 @@ pub struct AdmittedWorker {
 pub fn admit_worker(
     label: String,
     origin: &ImmutableOrigin,
-    private: bool,
     resource_threads: &ResourceThreads,
     private: bool,
 ) -> AdmittedWorker {
