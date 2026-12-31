@@ -221,6 +221,40 @@ fn control_shown(
     )
 }
 
+/// **Check 26, a dialog of a frame.** The window words and places a dialog by whether a frame
+/// asks, so the process says so as the constellation made the document (as for a permission
+/// question, [`document_that_asks`]). A frame that may show one is of the same origin as the page
+/// at the top of its window, so it lives in that page's process: its dialog is passed on only
+/// from a process that holds the window's top page now ([`top_page_held`]). `timing` is what was
+/// found of the frame itself.
+fn dialog_of_a_frame(
+    record: &ProcessRecord,
+    message: &'static str,
+    id: &EmbedderControlId,
+    page: PipelineId,
+    timing: Timing,
+) -> Result<Timing, Refused> {
+    let frame = page != id.pipeline_id;
+    if let Some(is_frame) = record.is_frame(id.pipeline_id) &&
+        is_frame != frame
+    {
+        return Err(Refused::new(
+            message,
+            format!(
+                "it said that the page {:?} {} a frame, and the constellation made it {}",
+                id.pipeline_id,
+                if frame { "is" } else { "is not" },
+                if is_frame { "one" } else { "a page at the top" },
+            ),
+        ));
+    }
+    // A frame that is late itself is dropped as it is.
+    if frame && timing == Timing::InTime {
+        return top_page_held(record, message, id.webview_id);
+    }
+    Ok(timing)
+}
+
 /// As [`window_held`], for a message that names the web view in an `Option`: `None` is a message
 /// that is for no window (a service worker's), and goes on.
 fn optional_window_held(
@@ -656,9 +690,15 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
             optional_window_held(record, name, *webview)?;
         },
         EmbedderMsg::ShowSimpleDialog(webview, dialog) => {
-            let (SimpleDialogRequest::Alert { id, origin, .. } |
-            SimpleDialogRequest::Confirm { id, origin, .. } |
-            SimpleDialogRequest::Prompt { id, origin, .. }) = dialog;
+            let (SimpleDialogRequest::Alert {
+                id, origin, page, ..
+            } |
+            SimpleDialogRequest::Confirm {
+                id, origin, page, ..
+            } |
+            SimpleDialogRequest::Prompt {
+                id, origin, page, ..
+            }) = dialog;
             window_held(record, name, *webview).map_err(not_counted_if_closed(
                 record,
                 id.pipeline_id,
@@ -684,7 +724,7 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
                     ),
                 ));
             }
-            return Ok(timing);
+            return dialog_of_a_frame(record, name, id, *page, timing);
         },
         EmbedderMsg::ShowEmbedderControl(id, ..) => return control_shown(record, name, id),
         // It takes away what the page itself has shown, also when the page has been left.

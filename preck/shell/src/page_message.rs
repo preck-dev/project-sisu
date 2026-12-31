@@ -128,7 +128,16 @@ pub fn heading(origin: &str) -> String {
 /// A page's words as they are shown: no control characters but the line break, none that turn
 /// the direction of the writing, and no longer than `longest`.
 pub fn clean(words: &str, longest: usize) -> String {
-    let mut cleaned: String = words
+    let mut cleaned: String = plain(words).take(longest + 1).collect();
+    if cleaned.chars().count() > longest {
+        cleaned.pop();
+        cleaned.push('\u{2026}');
+    }
+    cleaned
+}
+
+fn plain(words: &str) -> impl Iterator<Item = char> + '_ {
+    words
         .chars()
         .filter(|character| !matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
         .map(|character| match character {
@@ -136,13 +145,28 @@ pub fn clean(words: &str, longest: usize) -> String {
             other if other.is_control() => ' ',
             other => other,
         })
-        .take(longest + 1)
-        .collect();
-    if cleaned.chars().count() > longest {
-        cleaned.pop();
-        cleaned.push('\u{2026}');
-    }
-    cleaned
+}
+
+/// A page's default text as the field of a `prompt` shows it: cleaned as words are, and cut
+/// with no mark, so that no mark is sent back.
+pub fn field(default: &str) -> String {
+    plain(default).take(LONGEST_VALUE).collect()
+}
+
+/// What a person puts in the field: as it is, as far as the field is long.
+pub fn typed(value: &str) -> String {
+    value.chars().take(LONGEST_VALUE).collect()
+}
+
+/// What the field's `value` changes of the page's default: `None` where the person changed
+/// nothing, so that the default goes back as the page wrote it.
+pub fn changed<'a>(value: &'a str, default: &str) -> Option<&'a str> {
+    (value != field(default)).then_some(value)
+}
+
+/// What a site's boxes are counted by: the site of its origin, or the origin where it has none.
+fn counted_as(origin: &str) -> String {
+    crate::site::site_key(origin).unwrap_or_else(|| origin.to_owned())
 }
 
 /// What one tab remembers of the messages of the sites in it.
@@ -153,19 +177,20 @@ pub struct Record {
 }
 
 impl Record {
-    /// A box of this origin is about to be shown: `None` if the person has stopped them,
+    /// A box of this origin's site is about to be shown: `None` if the person has stopped them,
     /// otherwise whether it offers to stop further ones, as all but the first do.
     pub fn admit(&mut self, origin: &str) -> Option<bool> {
-        if self.stopped.contains(origin) {
+        let site = counted_as(origin);
+        if self.stopped.contains(&site) {
             return None;
         }
-        let shown = self.shown.entry(origin.to_owned()).or_default();
+        let shown = self.shown.entry(site).or_default();
         *shown = shown.saturating_add(1);
         Some(*shown > 1)
     }
 
     pub fn stop(&mut self, origin: &str) {
-        self.stopped.insert(origin.to_owned());
+        self.stopped.insert(counted_as(origin));
     }
 
     /// The person loads or reloads: every site begins again.

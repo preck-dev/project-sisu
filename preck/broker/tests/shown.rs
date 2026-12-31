@@ -332,7 +332,7 @@ fn all_that_show(
             Embedder(EmbedderMsg::ShowSimpleDialog(
                 tab,
                 SimpleDialogRequest::Alert {
-                    is_frame: false,
+                    page,
                     origin: "http://www.own.example".to_owned(),
                     id: control(tab, page),
                     message: "hello".to_owned(),
@@ -789,7 +789,7 @@ fn check_44_what_comes_too_late_is_answered() {
 
     let (response_sender, answer) = channel::<AlertResponse>().expect("a channel");
     let dialog = SimpleDialogRequest::Alert {
-        is_frame: false,
+        page: id.pipeline_id,
         origin: "http://www.own.example".to_owned(),
         id,
         message: message(),
@@ -800,7 +800,7 @@ fn check_44_what_comes_too_late_is_answered() {
 
     let (response_sender, answer) = channel::<ConfirmResponse>().expect("a channel");
     let dialog = SimpleDialogRequest::Confirm {
-        is_frame: false,
+        page: id.pipeline_id,
         origin: "http://www.own.example".to_owned(),
         id,
         message: message(),
@@ -811,7 +811,7 @@ fn check_44_what_comes_too_late_is_answered() {
 
     let (response_sender, answer) = channel::<PromptResponse>().expect("a channel");
     let dialog = SimpleDialogRequest::Prompt {
-        is_frame: false,
+        page: id.pipeline_id,
         origin: "http://www.own.example".to_owned(),
         id,
         message: message(),

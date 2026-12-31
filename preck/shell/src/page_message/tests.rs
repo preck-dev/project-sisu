@@ -88,6 +88,19 @@ fn a_page_cannot_turn_the_writing_round_or_hide_in_control_characters() {
 }
 
 #[test]
+fn what_is_typed_goes_as_it_is_and_a_default_is_cut_with_no_mark() {
+    assert_eq!(typed("a\tb\u{202e}"), "a\tb\u{202e}");
+    let long = "x".repeat(LONGEST_VALUE + 1);
+    assert_eq!(typed(&long), long[1..]);
+    assert_eq!(field(&long), long[1..]);
+    assert_eq!(field("a\tb\u{202e}"), "a b");
+    // An unchanged default is not sent back in the field's form.
+    assert_eq!(changed("a b", "a\tb"), None);
+    assert_eq!(changed(&long[1..], &long), None);
+    assert_eq!(changed("a  b", "a\tb"), Some("a  b"));
+}
+
+#[test]
 fn from_the_second_box_of_a_site_it_can_be_stopped() {
     let mut record = Record::default();
     assert_eq!(record.admit("https://a.example"), Some(false));

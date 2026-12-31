@@ -6,10 +6,10 @@
 
 //! What waits to be shown in one tab. A request that is dropped is answered with "cancel".
 //!
-//! A page's script can ask before the engine has announced its document (an `alert` in a
-//! script that runs while the page is read). Such a request waits for the announcement, as in
-//! `permission/waiting.rs`. A frame's names a document that is never announced, but a frame is
-//! made after the page that it is in was announced, so it does not wait.
+//! A request goes by the page that its document is in: the document itself, or for a frame the
+//! page at the top of the frame's own tree. A page's script can ask before the engine has
+//! announced its document (an `alert` in a script that runs while the page is read). Such a
+//! request waits for the announcement, as in `permission/waiting.rs`.
 
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -18,7 +18,7 @@ use super::{Record, Shown};
 
 /// A request that waits, and its box.
 struct Pending<D, R> {
-    document: D,
+    page: D,
     origin: String,
     request: R,
     shown: Shown,
@@ -30,7 +30,7 @@ struct Pending<D, R> {
 pub struct Tab<D, R> {
     /// The request that can be shown.
     pending: Option<Pending<D, R>>,
-    /// The request of a page whose document has not been announced.
+    /// The request of a page that has not been announced.
     early: Option<Pending<D, R>>,
     record: Record,
     /// The tab's document, and those that it had before.
@@ -54,20 +54,20 @@ impl<D, R> Default for Tab<D, R> {
 }
 
 impl<D: Copy + Eq + Hash, R> Tab<D, R> {
-    /// The document `document` of this origin asks for a box.
-    pub fn ask(&mut self, document: D, is_frame: bool, origin: String, shown: Shown, request: R) {
-        // A page that has gone shows none.
-        if self.gone.contains(&document) {
+    /// A document of this origin in the page `page` asks for a box.
+    pub fn ask(&mut self, page: D, origin: String, shown: Shown, request: R) {
+        // A page that has gone shows none, and neither do its frames.
+        if self.gone.contains(&page) {
             return;
         }
         let waiting = Some(Pending {
-            document,
+            page,
             origin,
             request,
             shown,
             seen: false,
         });
-        if is_frame || self.document == Some(document) {
+        if self.document == Some(page) {
             self.pending = waiting;
         } else {
             self.early = waiting;
@@ -87,10 +87,7 @@ impl<D: Copy + Eq + Hash, R> Tab<D, R> {
         {
             self.gone.insert(before);
         }
-        self.pending = self
-            .early
-            .take()
-            .filter(|waiting| waiting.document == document);
+        self.pending = self.early.take().filter(|waiting| waiting.page == document);
     }
 
     pub fn drop_all(&mut self) {
@@ -102,7 +99,19 @@ impl<D: Copy + Eq + Hash, R> Tab<D, R> {
     /// load or a reload, the sites' counts begin again with the page that comes.
     pub fn leave(&mut self, anew: bool) {
         self.drop_all();
-        self.anew |= anew;
+        self.anew = anew;
+    }
+
+    /// The person stops the load: what the page that was coming asked for is dropped, and the
+    /// counts stay as they are.
+    pub fn stopped(&mut self) {
+        self.early = None;
+        self.no_document();
+    }
+
+    /// A load ended with no new document: the counts stay as they are.
+    pub fn no_document(&mut self) {
+        self.anew = false;
     }
 
     /// The box of the tab in front, which is counted when it is first taken.

@@ -11,7 +11,7 @@
 use iced::widget::{column, mouse_area, opaque, scrollable, text_input};
 
 use super::*;
-use crate::page_message::{Kind, LONGEST_VALUE, Pressed, Shown, Stop, clean};
+use crate::page_message::{Kind, Pressed, Shown, Stop, typed};
 
 /// The ids that the survey finds the parts by, and the field's.
 pub(super) const BOX_ID: &str = "page-message";
@@ -72,7 +72,12 @@ impl App {
         if !new {
             return Task::none();
         }
-        match &self.page_message {
+        // The box lies over an open list of the page's, which is closed.
+        let closed = match &self.page_message {
+            Some(_) => self.leave_select(),
+            None => Task::none(),
+        };
+        let focused = match &self.page_message {
             // The keyboard is taken from the page only: not from the address field, or from
             // wherever else the person is.
             Some(shown)
@@ -86,7 +91,8 @@ impl App {
             },
             None if matches!(self.focus, Focus::Message(_)) => self.set_focus(Focus::Page),
             _ => Task::none(),
-        }
+        };
+        closed.chain(focused)
     }
 
     fn answer_page_message_of(&self, number: u64, accept: bool) {
@@ -121,7 +127,7 @@ impl App {
 
     /// What an assistive tool puts in the field. The keyboard stays where it is.
     pub(super) fn message_value_set(&mut self, value: &str) -> Task<Message> {
-        self.change_message(|shown| shown.value = clean(value, LONGEST_VALUE));
+        self.change_message(|shown| shown.value = typed(value));
         Task::none()
     }
 

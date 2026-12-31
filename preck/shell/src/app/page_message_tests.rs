@@ -142,3 +142,38 @@ fn a_value_from_an_assistive_tool_does_not_move_the_keyboard() {
     assert_eq!(app.focus, Focus::Address);
     assert_eq!(app.page_message.as_ref().expect("the box").value, "Grace");
 }
+
+#[test]
+fn a_box_lies_over_an_open_list_and_none_opens_over_it() {
+    let ask = |number| {
+        Some(crate::engine::SelectAsk {
+            number,
+            groups: vec![crate::select::Group {
+                label: None,
+                choices: vec![crate::select::Choice {
+                    id: 0,
+                    label: "One".to_owned(),
+                    disabled: false,
+                }],
+            }],
+            selected: vec![0],
+            multiple: false,
+            area: crate::engine::InputArea {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 20.0,
+                secret: false,
+            },
+        })
+    };
+    let mut app = window();
+    let _ = app.follow_select_of(Some(1), ask(1));
+    assert!(app.select.is_some());
+    let _ = app.follow_page_message_of(message(1, Kind::Confirm));
+    assert!(app.select.is_none());
+    assert_eq!(app.focus, Focus::Message(Stop::Accept));
+    let _ = app.set_focus(Focus::Page);
+    let _ = app.follow_select_of(Some(2), ask(2));
+    assert!(app.select.is_none());
+}

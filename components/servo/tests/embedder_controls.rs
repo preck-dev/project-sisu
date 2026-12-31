@@ -297,10 +297,11 @@ fn test_a_dialog_names_its_origin_and_a_frame_of_another_origin_shows_none() {
     let origin = url.as_url().origin().ascii_serialization();
     let dialog = SimpleDialog::Alert(dialog);
     assert_eq!(dialog.origin(), origin);
-    assert!(!dialog.is_frame());
+    let page = dialog.id().pipeline_id;
+    assert_eq!(dialog.page(), page);
     drop(dialog);
 
-    // A frame says that it is one: the window does not hold its box for an announcement.
+    // A frame names the page that it is in: the window judges its box by that page.
     webview.evaluate_javascript(
         "setTimeout(() => { const frame = document.createElement('iframe'); \
          document.body.append(frame); frame.contentWindow.alert('from the frame') })",
@@ -312,7 +313,8 @@ fn test_a_dialog_names_its_origin_and_a_frame_of_another_origin_shows_none() {
         .borrow_mut()
         .take()
         .expect("an alert");
-    assert!(dialog.is_frame());
+    assert_ne!(dialog.id().pipeline_id, page);
+    assert_eq!(dialog.page(), page);
     drop(dialog);
 
     let _ = server.close();

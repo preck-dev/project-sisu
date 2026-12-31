@@ -754,6 +754,7 @@ impl WebViewDelegate for Delegate {
         if crate::broken::line::cannot_open(&address).is_some() {
             request.deny();
             if top_level {
+                self.0.message.no_document();
                 self.0.refused.borrow_mut().push(address);
                 self.0.changed();
             }
@@ -863,6 +864,7 @@ impl WebViewDelegate for Delegate {
     /// DL1). The page stays; the file goes in the queue that the window takes
     /// (`Engine::take_downloads`). Nothing is read until the window does.
     fn request_download(&self, _webview: WebView, download: Download) {
+        self.0.message.no_document();
         self.0.downloads.borrow_mut().push(download);
         self.0.changed();
     }
