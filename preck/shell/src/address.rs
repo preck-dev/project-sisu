@@ -98,6 +98,33 @@ pub fn shown_address(address: &str) -> String {
     }
 }
 
+/// What a page that has no title is called: the host of its address and the last part of its
+/// path (`example.org/report.pdf`), or the host alone. Both stay as the address holds them, so
+/// that the name says nothing that the address field would not. An address with no host is the
+/// file's name, or, with no file either, the whole address.
+pub fn page_name(address: &str) -> String {
+    let Ok(url) = Url::parse(address) else {
+        return shown_address(address);
+    };
+    let last = url
+        .path_segments()
+        .and_then(|mut parts| parts.rfind(|part| !part.is_empty()));
+    match (url.host_str(), last) {
+        (Some(host), last) => {
+            let port = url
+                .port()
+                .map(|port| format!(":{port}"))
+                .unwrap_or_default();
+            match last {
+                Some(last) => format!("{host}{port}/{last}"),
+                None => format!("{host}{port}"),
+            }
+        },
+        (None, Some(last)) if url.scheme() == "file" => last.to_owned(),
+        _ => shown_address(address),
+    }
+}
+
 /// The search address of the engine, with the text in its parameter `q` (section 5.3). Nothing
 /// else is added: no code that names this browser or a partner (section 5.5). Qwant is the one
 /// engine there is so far, and the setting `search.engine` has no other value.

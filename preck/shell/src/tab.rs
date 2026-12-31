@@ -221,13 +221,27 @@ impl Tab {
                 Some(report) => report.screen().heading.to_string(),
                 None => empty.to_string(),
             },
-            Content::Web => match self.page.title.as_deref() {
-                Some(title) if !title.is_empty() => title.to_string(),
-                // A page that has not been loaded has no title yet: its address says which.
-                _ if self.unloaded.is_some() => self.address.clone(),
-                _ => empty.to_string(),
-            },
+            Content::Web => self.web_name().unwrap_or_else(|| empty.to_string()),
         }
+    }
+
+    /// What a tab of a page of the web is called: the page's title, or, of a page that has none,
+    /// the host and the last part of its address. `None` with neither.
+    pub fn web_name(&self) -> Option<String> {
+        if let Some(title) = self.page.title.as_deref() &&
+            !title.trim().is_empty()
+        {
+            return Some(title.to_string());
+        }
+        // A page that has not been loaded yet is on the engine's blank page, or on none: the
+        // field says where it goes, unless the person has typed in it since.
+        let address = self
+            .unloaded
+            .as_deref()
+            .or_else(|| self.page.url.as_deref().filter(|url| *url != "about:blank"))
+            .or_else(|| (!self.address_edited).then_some(self.address.as_str()))
+            .filter(|address| !address.is_empty())?;
+        Some(address::page_name(address))
     }
 
     /// Takes what the engine now says of the tab's page. A page of the web that came to be on
@@ -944,6 +958,27 @@ mod tests {
     }
 
     #[test]
+    fn a_page_without_a_title_is_called_by_its_address() {
+        let mut tab = Tab {
+            content: Content::Web,
+            address: "https://example.org/docs/report.pdf?page=2".to_owned(),
+            ..Tab::default()
+        };
+        // While it loads, the engine has no address of it yet.
+        assert_eq!(tab.label("New tab"), "example.org/report.pdf");
+        for title in [None, Some(""), Some("  ")] {
+            tab.page.url = Some("https://example.org/supported_browsers".to_owned());
+            tab.page.title = title.map(str::to_owned);
+            assert_eq!(tab.label("New tab"), "example.org/supported_browsers");
+        }
+        // What is typed into the field is not the page's.
+        tab.page.url = None;
+        tab.address_edited = true;
+        assert_eq!(tab.label("New tab"), "New tab");
+        assert_eq!(tab.web_name(), None);
+    }
+
+    #[test]
     fn a_tab_that_is_not_loaded_keeps_and_shows_its_address() {
         // The field leaves out a user name and a password (rule D3); what is loaded, offered
         // and kept is the whole address.
@@ -961,7 +996,7 @@ mod tests {
             ..PageState::default()
         });
         assert_eq!(tab.content, Content::Web);
-        assert_eq!(tab.label("New tab"), "https://example.org/a");
+        assert_eq!(tab.label("New tab"), "example.org/a");
         assert_eq!(
             tab.open_address().as_deref(),
             Some("https://ana:secret@example.org/a")

@@ -10,23 +10,27 @@
 //! All rows are of one height, so only those in sight are built: a page may give a list
 //! thousands of entries.
 
+use std::cmp::Reverse;
+
 use iced::advanced::widget::Id;
-use iced::widget::{Space, button, column, container, mouse_area, row, scrollable, text};
+use iced::widget::{Space, button, column, container, mouse_area, row, scrollable};
 use iced::{Element, Fill, Length, Padding};
 
 use crate::access::{Part, State};
 use crate::icons::{Icon, Picture};
 use crate::paint::Paint;
 use crate::select::{List, Measures, Place, Row};
-use crate::{look, tap};
+use crate::{fonts, list_view, look, tap};
 
 /// The ids that the survey finds the parts by.
 pub const LIST_ID: &str = "select-list";
 pub const SCROLL_ID: &str = "select-scroll";
 
-/// The narrowest and the widest list, in logical pixels.
+/// The narrowest list, in logical pixels.
 const NARROWEST: f32 = 200.0;
-const WIDEST: f32 = 480.0;
+/// How many entries are measured for the width of the list: a page may give very many, and this
+/// runs on the window's thread.
+const MEASURED: usize = 200;
 /// Rows that are built beyond those in sight.
 const SPARE_ROWS: usize = 4;
 
@@ -38,8 +42,43 @@ pub fn option_id(option: usize) -> Id {
 /// The room of the card round its rows, above and below together.
 const FRAME: f32 = 2.0 * look::MENU_PADDING;
 
-/// Where the list stands in a page area of this size, for a `<select>` at `anchor`.
-pub fn place(list: &List, anchor: Place, area_width: f32, area_height: f32) -> Place {
+/// The words of a row, and the width that stands beside them.
+fn words_of(row: &Row) -> (&str, f32) {
+    let sides = 2.0 * (look::MENU_PADDING + look::MENU_ROW_SIDE);
+    match row {
+        Row::Heading(label) => (label, sides),
+        Row::Option { label, grouped, .. } => {
+            let indent = if *grouped { look::MENU_ROW_SIDE } else { 0.0 };
+            let mark = look::ICON_TICK + look::MENU_ROW_GAP;
+            (label, sides + indent + mark)
+        },
+    }
+}
+
+/// The width at which the longest entry is whole. Only the [`MEASURED`] longest by their
+/// characters are measured, a character that is not ASCII counting as two.
+pub fn wanted_width(list: &List) -> f32 {
+    let mut rows: Vec<&Row> = list.rows.iter().collect();
+    if rows.len() > MEASURED {
+        rows.select_nth_unstable_by_key(MEASURED, |row| {
+            let (words, _) = words_of(row);
+            let length: usize = words.chars().map(|c| 2 - usize::from(c.is_ascii())).sum();
+            Reverse(length)
+        });
+        rows.truncate(MEASURED);
+    }
+    rows.into_iter()
+        .map(|row| {
+            let (words, beside) = words_of(row);
+            // A pixel to spare, so that rounding does not cut the longest.
+            beside + list_view::width_of(words, look::TEXT, fonts::REGULAR).ceil() + 1.0
+        })
+        .fold(0.0, f32::max)
+}
+
+/// Where the list stands in a page area of this size, for a `<select>` at `anchor`, with
+/// entries that are whole at the width `wanted`.
+pub fn place(list: &List, anchor: Place, wanted: f32, area_width: f32, area_height: f32) -> Place {
     crate::select::place(
         anchor,
         list.rows.len().max(1) as f32 * look::MENU_ROW + FRAME,
@@ -48,7 +87,7 @@ pub fn place(list: &List, anchor: Place, area_width: f32, area_height: f32) -> P
             area_height,
             margin: look::GAP,
             narrowest: NARROWEST,
-            widest: WIDEST,
+            wanted,
             least_height: 3.0 * look::MENU_ROW + FRAME,
         },
     )
@@ -84,11 +123,11 @@ fn line<'a, M: Clone + 'static>(
     press: &impl Fn(usize) -> M,
 ) -> Element<'a, M> {
     let words = |words: &str| {
-        container(
-            text(words.to_owned())
-                .size(look::TEXT)
-                .wrapping(text::Wrapping::None),
-        )
+        container(list_view::line(
+            words.to_owned(),
+            look::TEXT,
+            fonts::REGULAR,
+        ))
         .width(Fill)
         .center_y(Fill)
         .clip(true)
@@ -230,6 +269,76 @@ pub fn wanted(state: &State) -> Vec<(Id, Part)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The words that the rows of a list of this width draw.
+    fn drawn(list: &List, width: f32) -> Vec<String> {
+        use iced::advanced::widget::operation::{Operation, Outcome};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        struct Words(Vec<String>);
+        impl Operation<()> for Words {
+            fn traverse(&mut self, on: &mut dyn FnMut(&mut dyn Operation<()>)) {
+                on(self);
+            }
+            fn text(&mut self, _: Option<&Id>, _: iced::Rectangle, words: &str) {
+                self.0.push(words.to_owned());
+            }
+            fn finish(&self) -> Outcome<()> {
+                Outcome::None
+            }
+        }
+
+        let place = Place {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height: 200.0,
+        };
+        let handlers = Handlers {
+            press: |_| (),
+            scrolled: |_| (),
+            inside: (),
+            outside: (),
+        };
+        let colours = look::Colours::new(
+            look::Scheme::default(),
+            look::Variant::Light,
+            &look::System::default(),
+        );
+        let element = layer(Paint::new(colours), list, place, 0.0, 1.0, handlers);
+        let mut renderer =
+            crate::drawing::processor_renderer(fonts::REGULAR, iced::Pixels(look::TEXT));
+        let mut interface = UserInterface::build(
+            element,
+            iced::Size::new(2000.0, 600.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut words = Words(Vec::new());
+        interface.operate(&renderer, &mut words);
+        words.0
+    }
+
+    #[test]
+    fn what_does_not_fit_ends_in_the_mark() {
+        let long = "Beauty & Personal Care ".repeat(4);
+        let group = crate::select::Group {
+            label: Some(long.clone()),
+            options: vec![crate::select::Choice {
+                label: long.clone(),
+                disabled: false,
+            }],
+        };
+        let list = List::new(&[group], &[], false);
+        let narrow = drawn(&list, 200.0);
+        assert_eq!(narrow.len(), 2, "{narrow:?}");
+        for words in narrow {
+            let start = words.strip_suffix('…').expect("the mark at the end");
+            assert!(long.starts_with(start), "{words}");
+        }
+        // At the width that the list asks for, the whole of both is there.
+        assert_eq!(drawn(&list, wanted_width(&list)), [long.clone(), long]);
+    }
 
     #[test]
     fn the_list_is_scrolled_only_as_far_as_the_row_needs() {
