@@ -79,9 +79,10 @@ $cases = @(
     @{ Name = 'select-list'; Covers = 'fn select_layer'; Address = "${page}select"; Open = {
             Click '^Group Page$'
             Look-At (Get-Box '^List Choices$') 'background' 'left', 'bottom' (Get-Box '^ListItem Cherry') } }
-    # The box of a page's `alert`, which the page shows by itself.
+    # The box of a page's `alert`, which the page shows by itself. Its lower edge can fall
+    # between two rows of pixels and be blurred over both, so the upper one is looked at.
     @{ Name = 'page-message'; Covers = 'fn page_message_layer'; Address = "${page}message"; Open = {
-            Look-At (Get-Box '^Window .* says$') 'panel' 'left', 'bottom' (Get-Box '^Button OK') } }
+            Look-At (Get-Box '^Window .* says$') 'panel' 'left', 'top' (Get-Box '^Button OK') } }
     @{ Name = 'downloads'; Covers = 'Surface Downloads', 'Popup download_view'; Address = $page; Open = {
             Keys '^l'
             Keys "${page}file.bin{ENTER}"
