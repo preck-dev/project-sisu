@@ -79,5 +79,8 @@ preck/shell/data/fonts/LICENSE.txt | the licence of the Inter typeface (SIL Open
 # Iced's GPU renderer, taken into the tree with a change of ours (issue #1221).
 third_party/iced_wgpu/* | the crate iced_wgpu 0.14.0 as its project publishes it, under the MIT licence in the folder; PRECK.md there says what is ours
 
+# AccessKit's reader of trees, taken into the tree with changes of ours (issue #2458).
+third_party/accesskit_consumer/* | the crate accesskit_consumer 0.39.3 as its project publishes it, under MIT or Apache-2.0; PRECK.md there says what is ours
+
 # surfman, taken into the tree with a change of ours (issue #1416).
 third_party/surfman/* | the crate surfman 0.14.0 as its project publishes it, under MIT, Apache-2.0 or MPL-2.0 (the files in the folder); PRECK.md there says what is ours
