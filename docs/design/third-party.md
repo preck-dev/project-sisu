@@ -43,8 +43,9 @@ A document or worker that is embedded by the same rule does not reach what its s
 | --- | --- |
 | A frame of the address's own site, below the site where it was made | Shown, embedded |
 | The page of a tab of that site in the address field | Shown, embedded |
-| The page of a tab of the address's own site | Shown, embedded |
-| A frame of another site, the site's frame below another site, a tab of a third site | An empty tab |
+| A frame of another site, the site's frame below another site, a tab of any other site, the address's own site too | An empty tab |
+
+A tab of the address's own site is not below the site where the frame made the address, so it gets an empty tab: keeping the two apart goes first. Chrome shows it, and the web platform test `cross-partition-self-fetch` asks for that; we expect it to time out.
 
 An address that a page made in a tab of its own is shown as before, to whoever opens it. No click is asked for: there is no blocker for windows yet. "Open in new tab" and a middle click that the engine turns into a tab count as the page of the link.
 

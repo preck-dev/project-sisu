@@ -438,9 +438,9 @@ pub fn is_blob_of_another_site(page: PipelineId, origin: &ImmutableOrigin, url: 
 /// nothing else of its site's.
 ///
 /// `None`, an ordinary tab, for an entry that pages of its site made in tabs of their own, and
-/// for whoever may not show one that only frames made: a frame of another site, or the site's
-/// frame below another site. The page of a tab shows what frames below its site made, and the
-/// page of a tab of the address's own site what frames of that site made anywhere.
+/// for whoever may not show one that only frames made: a frame of another site, the site's frame
+/// below another site, or the page of a tab of a site below which no frame made it, the address's
+/// own site too. The page of a tab shows what frames below its site made.
 pub fn site_above_an_opened_blob(
     asker: PipelineId,
     origin: &ImmutableOrigin,
@@ -452,24 +452,11 @@ pub fn site_above_an_opened_blob(
     }
     let above = above(asker)?;
     let of_the_asker = Site::from_origin(origin);
-    let of_a_tab = above == Above::Nothing;
-    let of_the_address = of_the_asker == Site::from_origin(&url.origin());
-    if !of_a_tab && !of_the_address {
+    if above != Above::Nothing && of_the_asker != Site::from_origin(&url.origin()) {
         return None;
     }
     let top = above.top().unwrap_or(&of_the_asker);
-    open_to
-        .iter()
-        .flatten()
-        .find(|&site| site == top)
-        .or_else(|| {
-            open_to
-                .iter()
-                .flatten()
-                .next()
-                .filter(|_| of_a_tab && of_the_address)
-        })
-        .cloned()
+    open_to.iter().flatten().find(|&site| site == top).cloned()
 }
 
 /// Whether the document or worker of `document` in `page` has the storage of `origin` as a site
@@ -778,10 +765,11 @@ mod tests {
             site_above_an_opened_blob(numbered(page), &origin(document), &blob, open_to)
         };
         let shown = Some(site("https://a.com/"));
-        // The frame that made it, the page of the tab, and a tab of the address's own site.
+        // The frame that made it and the page of the tab.
         assert_eq!(asked(31, "https://b.com/", &below_a), shown);
         assert_eq!(asked(30, "https://a.com/", &below_a), shown);
-        assert_eq!(asked(30, "https://b.com/", &below_a), shown);
+        // A tab of the address's own site is below no other site.
+        assert_eq!(asked(30, "https://b.com/", &below_a), None);
         // A frame of another site, also of the one in the address field; the site's frame below
         // another site; a tab of a third site; and a page that is not known.
         assert_eq!(asked(31, "https://c.com/", &below_a), None);

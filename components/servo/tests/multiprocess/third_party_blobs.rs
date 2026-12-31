@@ -386,6 +386,34 @@ fn test_a_tab_opened_at_a_frames_blob_url_shows_it(multiprocess: bool, private: 
         assert_eq!(sites.said(&format!("{how}_again-")), ALONE);
     }
     assert_eq!(sites.said("window_handle-"), "true");
+
+    let url = sites.said("window_url-");
+    let open = format!("/openurl?url={url}");
+    let (path, query) = open.split_once('?').unwrap();
+    // The page of the tab may open what its frame made: the page that it gets is alone all the
+    // same.
+    sites.forget_what_was_said();
+    assert!(sites.shows(|sites| sites.open("a.localhost", path, Some(query))));
+    assert_eq!(sites.said("window_first-"), ALONE);
+    // The site in a tab of its own is not below the site where its frame made it.
+    assert!(!sites.shows(|sites| sites.open("b.localhost", path, Some(query))));
+    // A frame of another site, also of the one in the address field.
+    let port = sites.url.port().unwrap();
+    for other in ["a.localhost", "c.localhost"] {
+        let address = format!("http://{other}:{port}{open}");
+        assert!(
+            !sites.shows(|sites| sites.visit("a.localhost", &address)),
+            "{other}"
+        );
+    }
+    // The site's frame below another tab, and a tab of another site.
+    assert!(!sites.shows(|sites| sites.visit("c.localhost", &open)));
+    assert!(!sites.shows(|sites| sites.open("c.localhost", path, Some(query))));
+    // What a page made in a tab of its own opens as ever, also from a frame of another site.
+    sites.open("a.localhost", "/own", None);
+    let url = sites.said("tabs_url-");
+    let open = format!("http://b.localhost:{port}/openurl?url={url}");
+    assert!(sites.shows(|sites| sites.visit("a.localhost", &open)));
 }
 
 /// A middle click, which the engine makes a tab of its own for.
