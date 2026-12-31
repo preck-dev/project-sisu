@@ -253,9 +253,9 @@ pub struct Options {
     pub no_profile: bool,
     /// Why nothing is kept, set at the start, and not by the command line.
     pub keeps_nothing: Option<Nothing>,
-    /// Not an option: the pages are drawn by the processor because the program ended last time
-    /// while the card drew them, and the window says so (`card_mark.rs`).
-    pub say_ended_early: bool,
+    /// Not an option: what the window says at the start of why the processor draws the pages
+    /// after the program ended early (`card_start.rs`).
+    pub say_of_card: Option<&'static str>,
     /// The window holds its folder, and takes what a second start hands over. Set at the start.
     pub takes_second_starts: bool,
     /// The size of the window, in logical pixels.
@@ -332,7 +332,7 @@ impl Default for Options {
             profile: None,
             no_profile: false,
             keeps_nothing: None,
-            say_ended_early: false,
+            say_of_card: None,
             takes_second_starts: false,
             size: (1100, 800),
             system_title_bar: false,
@@ -438,7 +438,7 @@ impl Options {
             check_private: None,
             lose_card: false,
             // The first window has said it.
-            say_ended_early: false,
+            say_of_card: None,
             ..self.clone()
         }
     }
@@ -957,10 +957,10 @@ mod tests {
     #[test]
     fn another_window_does_not_say_again_that_the_browser_ended_early() {
         let first = Options {
-            say_ended_early: true,
+            say_of_card: Some("said"),
             ..Options::default()
         };
-        assert!(!first.for_another_window().say_ended_early);
+        assert_eq!(first.for_another_window().say_of_card, None);
     }
 
     #[test]

@@ -250,6 +250,8 @@ pub struct Asks {
     pub turned_off: bool,
     /// The program ended last time while the card drew the pages.
     pub ended_early: bool,
+    /// It has ended so more than once with this driver (`card_start.rs`).
+    pub ended_often: bool,
     /// `--multiprocess`: the card's driver would run beside what content processes are kept
     /// from, so the card is not taken by itself.
     pub multiprocess: bool,
@@ -260,6 +262,11 @@ impl Asks {
     fn holds_back(self) -> Option<&'static str> {
         if self.turned_off {
             Some("the graphics card is turned off in Settings")
+        } else if self.ended_often {
+            Some(
+                "the browser ended more than once while the card drew them; turn \"Draw pages \
+                 with the graphics card\" off and on in Settings to try again",
+            )
         } else if self.ended_early {
             Some("the browser ended last time while the card drew them")
         } else if self.multiprocess {
@@ -505,7 +512,7 @@ mod tests {
     }
 
     /// The three that keep a listed driver from being taken by itself.
-    fn held_back() -> [(Asks, &'static str); 3] {
+    fn held_back() -> [(Asks, &'static str); 4] {
         let none = Asks::default();
         [
             (
@@ -521,6 +528,13 @@ mod tests {
                     ..none
                 },
                 "ended last time",
+            ),
+            (
+                Asks {
+                    ended_often: true,
+                    ..none
+                },
+                "more than once",
             ),
             (
                 Asks {

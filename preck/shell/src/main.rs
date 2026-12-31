@@ -237,6 +237,7 @@ fn run() -> ExitCode {
         card_for_pages: options.card_for_pages,
         turned_off,
         ended_early: false,
+        ended_often: false,
         multiprocess: options.multiprocess,
     };
     let (marks, check_smooth) = (!options.has_time_limit(), options.check_smooth);
@@ -249,12 +250,29 @@ fn run() -> ExitCode {
             Some(None)
         }
     };
-    let start = card_start::start(take, marks, |ended_early, before_asking| {
+    // `--software` and the switch load no driver.
+    let driver = |in_a_process: bool| {
+        if asks.software || asks.turned_off {
+            None
+        } else if !drawing::PROBE_FIRST {
+            drawing::driver_beside_the_window()
+        } else if in_a_process {
+            match drawing::ask_driver(fast) {
+                card_list::Asked::Driver(driver) => Some(driver),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    };
+    let start = card_start::start(take, marks, driver, |seen, before_asking| {
         let asks = card_list::Asks {
-            ended_early,
+            ended_early: seen.ended_early,
+            ended_often: seen.ended_often,
             ..asks
         };
-        drawing::pages_on_the_card(
+        let mut answer = None;
+        let way = drawing::pages_on_the_card(
             || {
                 let needed = card_list::needs_asking(
                     card_list::TRIED,
@@ -274,27 +292,31 @@ fn run() -> ExitCode {
                 let way = card_list::decide(card_list::TRIED, system, asks, &asked);
                 eprintln!("preck-shell: {way}");
                 card_list::keep(card_list::report_lines(&asked, &way));
+                if let card_list::Asked::Driver(driver) = asked {
+                    answer = Some(driver);
+                }
                 way
             },
             || {
                 // SAFETY: the program has started no thread yet.
                 unsafe { servo::SoftwareRenderingContext::ask_for_software_rendering() }
             },
-        )
+        );
+        (way, answer)
     });
     // `None`: the window that is open has the address now.
-    let Some(card_start::Start {
-        held: _held,
-        way,
-        ended_early,
-        mark,
-    }) = start
-    else {
+    let Some(start) = start else {
         eprintln!("preck-shell: the address was given to the window that is open");
         return ExitCode::SUCCESS;
     };
     // The card may be why the last run ended: this one says that the processor draws.
-    options.say_ended_early = ended_early && !way.card && !asks.software && !asks.turned_off;
+    options.say_of_card = card_start::say(card_list::TRIED, system, asks, &start);
+    let card_start::Start {
+        held: _held,
+        way,
+        mark,
+        ..
+    } = start;
     // Its thread starts after the last change of the environment above.
     #[cfg(windows)]
     if let Some(mark) = &mark {

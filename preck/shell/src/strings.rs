@@ -169,6 +169,8 @@ pub const PAGES_BY_PROCESSOR: &str =
     "The graphics card stopped working. Pages are now drawn by the processor, which may be slower.";
 /// Stands there at a start after the program ended while the card drew the pages (issue #2541).
 pub const PAGES_AFTER_EARLY_END: &str = "The browser ended unexpectedly last time. This time pages are drawn by the processor, which may be slower.";
+/// Stands there once, after it ended so for the second time with the same driver.
+pub const PAGES_AFTER_EARLY_ENDS: &str = "The browser has ended unexpectedly more than once while the graphics card drew pages, so the processor draws them now. To try the card again, turn “Draw pages with the graphics card” off and on in Settings.";
 /// What the window says once the engine draws no more.
 pub fn drawing_stopped(tabs_come_back: bool) -> &'static str {
     if tabs_come_back {
