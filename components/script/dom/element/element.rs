@@ -2270,10 +2270,14 @@ impl Element {
             textarea.disabled_state_changed(cx.no_gc());
         }
 
-        if actually_disabled && (self.is::<HTMLInputElement>() || self.is::<HTMLSelectElement>()) {
-            self.owner_document()
-                .embedder_controls()
-                .hide_embedder_control_for_element(self);
+        if actually_disabled {
+            if let Some(select) = self.downcast::<HTMLSelectElement>() {
+                select.close_list(cx.no_gc());
+            } else if self.is::<HTMLInputElement>() {
+                self.owner_document()
+                    .embedder_controls()
+                    .hide_embedder_control_for_element(self);
+            }
         }
     }
 

@@ -7,6 +7,7 @@
 //! What a `<select>` shows the embedder, and what its answer sets (issue #2509).
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use euclid::Point2D;
 use servo::{
@@ -249,4 +250,215 @@ fn test_select_multiple_keeps_what_the_page_selected_while_open() {
         selection_and_events(&servo_test, &webview),
         "b,c,e | input:b,change:b"
     );
+}
+
+/// What `script` returns, which has to be a string.
+fn text_of(servo_test: &ServoTest, webview: &WebView, script: &str) -> String {
+    match evaluate_javascript(servo_test, webview.clone(), script) {
+        Ok(JSValue::String(result)) => result,
+        other => panic!("Unexpected result: {other:?}"),
+    }
+}
+
+/// Whether the list matches `:open`.
+fn is_open(servo_test: &ServoTest, webview: &WebView) -> bool {
+    text_of(servo_test, webview, "String(select.matches(':open'))") == "true"
+}
+
+/// Issue #2518: a choice brings the validity up to date before `input` and `change` are sent.
+#[test]
+fn test_select_validity_is_right_after_a_choice() {
+    let servo_test = ServoTest::new();
+    let (webview, delegate) = select_page(
+        &servo_test,
+        "const form = document.body.appendChild(document.createElement('form'));\
+         form.append(select);\
+         select.required = true;\
+         make(select, 'option', '');\
+         make(select, 'option', 'a');\
+         var states = [];\
+         for (const type of ['input', 'change']) {\
+             select.addEventListener(type, () => states.push([\
+                 select.matches(':valid'), select.matches(':invalid'), select.validity.valid,\
+                 select.checkValidity(), select.matches(':user-valid'),\
+                 select.matches(':user-invalid'), form.matches(':invalid')].map(Number).join('')));\
+         }",
+    );
+
+    for (id, expected) in [(1, "1011100"), (0, "0100011"), (1, "1011100")] {
+        let menu = open_select(&servo_test, &webview, &delegate);
+        choose(menu, &[id]);
+        wait_for_events(&servo_test, &webview);
+        assert_eq!(
+            text_of(
+                &servo_test,
+                &webview,
+                "log.splice(0); states.splice(0).join()"
+            ),
+            format!("{expected},{expected}")
+        );
+    }
+}
+
+/// Issue #2518: however a list closes, `:open` ends and the embedder hides what it shows.
+#[test]
+fn test_select_is_not_open_after_its_list_closes() {
+    let servo_test = ServoTest::new();
+    servo_test.set_deadline(Duration::from_secs(120));
+    let (webview, delegate) = select_page(
+        &servo_test,
+        "make(select, 'option', 'a'); make(select, 'option', 'b');\
+         const box = document.body.appendChild(document.createElement('div'));\
+         box.append(select);\
+         const fields = document.body.appendChild(document.createElement('fieldset'));\
+         fields.style.border = fields.style.margin = fields.style.padding = 0;\
+         fields.append(box);",
+    );
+
+    // The answers: a choice, and closing without one, as with Escape.
+    for choice in [true, false] {
+        let menu = open_select(&servo_test, &webview, &delegate);
+        assert!(is_open(&servo_test, &webview));
+        if choice {
+            choose(menu, &[1]);
+        } else {
+            drop(menu);
+        }
+        assert!(!is_open(&servo_test, &webview), "choice: {choice}");
+    }
+
+    // The page closes it: the embedder is told, and need not answer.
+    for (close, undo) in [
+        ("select.blur()", ""),
+        ("select.remove()", "box.append(select)"),
+        ("box.remove()", "fields.append(box)"),
+        ("select.disabled = true", "select.disabled = false"),
+        ("fields.disabled = true", "fields.disabled = false"),
+        ("select.hidden = true", "select.hidden = false"),
+        ("select.style.display = 'none'", "select.style.display = ''"),
+        ("box.style.display = 'none'", "box.style.display = ''"),
+        (
+            "select.style.visibility = 'hidden'",
+            "select.style.visibility = ''",
+        ),
+        (
+            "box.style.visibility = 'hidden'",
+            "box.style.visibility = ''",
+        ),
+    ] {
+        let menu = open_select(&servo_test, &webview, &delegate);
+        assert!(is_open(&servo_test, &webview), "{close}");
+        let hidden = delegate.number_of_controls_hidden.get();
+        run_script(&servo_test, &webview, close);
+        servo_test.spin_for(
+            || format!("the list to be hidden after {close}"),
+            || delegate.number_of_controls_hidden.get() == hidden,
+        );
+        assert!(!is_open(&servo_test, &webview), "{close}");
+        drop(menu);
+        run_script(&servo_test, &webview, undo);
+    }
+
+    // Hidden by the press that opens it, so that it never gets the focus and no `blur`.
+    run_script(
+        &servo_test,
+        &webview,
+        "select.blur(); \
+         select.addEventListener('mousedown', () => select.style.display = 'none')",
+    );
+    let hidden = delegate.number_of_controls_hidden.get();
+    let menu = open_select(&servo_test, &webview, &delegate);
+    servo_test.spin_for(
+        || "the list of a select that the press hid".to_owned(),
+        || delegate.number_of_controls_hidden.get() == hidden,
+    );
+    assert!(!is_open(&servo_test, &webview));
+    drop(menu);
+}
+
+/// A second press asks for the list anew: the answer to the first request closes nothing.
+#[test]
+fn test_select_stays_open_when_an_earlier_request_is_answered() {
+    let servo_test = ServoTest::new();
+    let (webview, delegate) = select_page(&servo_test, "make(select, 'option', 'a');");
+
+    let first = open_select(&servo_test, &webview, &delegate);
+    let second = open_select(&servo_test, &webview, &delegate);
+    drop(first);
+    assert!(is_open(&servo_test, &webview));
+    drop(second);
+    assert!(!is_open(&servo_test, &webview));
+}
+
+/// Issue #2518: a page that is left has no open list, and neither have its frames, when one
+/// comes back to them.
+#[test]
+fn test_select_is_not_open_after_the_page_is_left() {
+    let servo_test = ServoTest::new();
+    servo_test.set_deadline(Duration::from_secs(120));
+    let list = "<select id=select style='position: absolute; top: 0; left: 0; width: 100px; \
+                height: 100px'><option>a</option></select>";
+    let frame = format!(
+        "<iframe style='position: absolute; top: 0; left: 0; width: 200px; height: 200px; \
+         border: 0' srcdoc=\"{list}\"></iframe>"
+    );
+    for (page, document) in [(list.to_owned(), "document"), (frame, "frames[0].document")] {
+        let delegate = Rc::new(WebViewDelegateImpl::default());
+        let mut url = Url::parse("data:text/html,").unwrap();
+        url.set_path(&format!("text/html,<!DOCTYPE html>{page}"));
+        let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(url.clone())
+            .build();
+        show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+        let matches = format!("String({document}.querySelector('select').matches(':open'))");
+
+        let menu = open_select(&servo_test, &webview, &delegate);
+        assert_eq!(text_of(&servo_test, &webview, &matches), "true");
+        let next = Url::parse("data:text/html,next").unwrap();
+        webview.load(next.clone());
+        servo_test.spin_for(
+            || format!("the next page and the list to be hidden ({document})"),
+            || webview.url() != Some(next.clone()) || delegate.number_of_controls_hidden.get() == 0,
+        );
+        webview.go_back(1);
+        servo_test.spin_for(
+            || format!("the page that was left ({document})"),
+            || webview.url() != Some(url.clone()),
+        );
+        servo_test.spin_for(
+            || format!("`:open` to end ({document})"),
+            || text_of(&servo_test, &webview, &matches) != "false",
+        );
+        drop(menu);
+    }
+}
+
+/// Issue #2518: the list of a frame that is removed closes, also for who still holds the `<select>`.
+#[test]
+fn test_select_is_not_open_after_its_frame_is_removed() {
+    let servo_test = ServoTest::new();
+    servo_test.set_deadline(Duration::from_secs(120));
+    let (webview, delegate) = select_page(
+        &servo_test,
+        "select.remove();\
+         const frame = document.body.appendChild(document.createElement('iframe'));\
+         frame.style = 'position: absolute; top: 0; left: 0; width: 200px; height: 200px; border: 0';\
+         const inner = frame.contentDocument.body.appendChild(\
+             frame.contentDocument.createElement('select'));\
+         inner.style = 'position: absolute; top: 0; left: 0; width: 100px; height: 100px';\
+         inner.add(new frame.contentWindow.Option('a'));\
+         window.held = inner;",
+    );
+
+    let menu = open_select(&servo_test, &webview, &delegate);
+    let open = "String(held.matches(':open'))";
+    assert_eq!(text_of(&servo_test, &webview, open), "true");
+    run_script(&servo_test, &webview, "frame.remove()");
+    servo_test.spin_for(
+        || "the list of the removed frame to be hidden".to_owned(),
+        || delegate.number_of_controls_hidden.get() == 0,
+    );
+    assert_eq!(text_of(&servo_test, &webview, open), "false");
+    drop(menu);
 }
