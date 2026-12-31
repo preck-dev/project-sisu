@@ -1731,6 +1731,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             let is_script_closable = (self.is_top_level() && history_length == 1) ||
                 is_auxiliary ||
                 is_created_by_web_content ||
+                (self.is_top_level() && self.webview_state.closable_by_script) ||
                 pref!(dom_allow_scripts_to_close_windows);
 
             // TODO: rest of Step 3:

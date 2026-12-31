@@ -217,6 +217,7 @@ use crate::browsingcontext::{
 };
 use crate::constellation_webview::{
     ConstellationWebView, LostPage, ManagerClaim, ManagerShare, OngoingHistoryTraversalRequest,
+    OpenedWithNoopener,
 };
 use crate::crash::{crash_load_data, load_from_history, restored_after_crash};
 use crate::event_loop::{EventLoop, place_page};
@@ -1466,6 +1467,23 @@ where
         })
     }
 
+    /// The name that `webview_id` was opened under with `noopener`, while it still shows the
+    /// blank page that it began with.
+    fn name_for_first_page(&self, webview_id: WebViewId) -> Option<String> {
+        let opened = self
+            .webviews
+            .get(&webview_id)?
+            .opened_with_noopener
+            .as_ref()?;
+        let shown = self
+            .browsing_contexts
+            .get(&BrowsingContextId::from(webview_id))?
+            .pipeline_id;
+        (shown == opened.blank)
+            .then(|| opened.name.clone())
+            .flatten()
+    }
+
     /// Helper function for creating a pipeline
     #[expect(clippy::too_many_arguments)]
     fn new_pipeline(
@@ -1483,7 +1501,7 @@ where
         mut load_data: LoadData,
         is_private: bool,
         mut target_snapshot_params: TargetSnapshotParams,
-        name: Option<String>,
+        mut name: Option<String>,
         // Set for a page that is made in another browsing context group than its tab's, in an
         // event loop of its own.
         other_group: Option<&Rc<RefCell<BrowsingContextGroup>>>,
@@ -1505,6 +1523,11 @@ where
             };
             (webview.hidden(), webview.state())
         };
+        // The first page after the blank one of a window that was opened with `noopener` has no
+        // other way to get the window's name.
+        if parent_pipeline_id.is_none() {
+            name = name.or_else(|| self.name_for_first_page(webview_id));
+        }
 
         // A frame's page has no fewer limits than the page that embeds the frame, whatever
         // that page's process states. Which page that is, the frame's context says. This comes
@@ -6211,11 +6234,12 @@ where
             }
         }
 
-        let browsing_context_group = self.browsing_context_group_for_webview_id(&webview_id);
         for (id, event_loop) in event_loops {
-            // No new page may go to a thread that is exiting.
-            if let Some(group) = &browsing_context_group {
-                group
+            // No new page may go to a thread that is exiting. Any group may name it: the blank
+            // page of a tab opened with `noopener` is in a thread of its opener's group.
+            for webview in self.webviews.values() {
+                webview
+                    .browsing_context_group()
                     .borrow_mut()
                     .event_loops
                     .retain(|_, other| other.upgrade().is_none_or(|other| other.id() != id));
@@ -7318,6 +7342,8 @@ where
             mut load_data,
             opener_webview_id,
             opener_pipeline_id,
+            noopener,
+            name,
             response_sender,
         } = load_info;
 
@@ -7425,11 +7451,14 @@ where
             &load_data,
             popup_sandboxing_flags,
         );
+        let blank_event_loop = Rc::downgrade(&script_sender);
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             new_browsing_context_id,
             new_webview_id,
-            Some(opener_browsing_context_id),
+            // Every later page of the tab gets its opener from the page before it, so what is
+            // left out here is never there.
+            (!noopener).then_some(opener_browsing_context_id),
             script_sender,
             self.paint_proxy.clone(),
             // New auxiliary WebViews start out as visible. The embedder can still
@@ -7452,6 +7481,15 @@ where
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
 
+        // With `noopener` the window is in a group of its own, so that its pages share no event
+        // loop with the opener's, where the two would find each other by name. The blank page
+        // that it begins with is in the opener's event loop all the same.
+        let browsing_context_group = if noopener {
+            Default::default()
+        } else {
+            browsing_context_group
+        };
+
         let mut new_webview = ConstellationWebView::new(
             new_webview_id,
             browsing_context_group,
@@ -7463,6 +7501,11 @@ where
         // Kept by the window: its opener may close, and it may open windows of its own.
         new_webview.compile_share = self.compile_share_of(opener_webview_id);
         new_webview.opened_by_page = true;
+        new_webview.opened_with_noopener = noopener.then_some(OpenedWithNoopener {
+            blank: new_pipeline_id,
+            blank_event_loop,
+            name,
+        });
 
         // Inherit the opener's theme, which is also what script does. This
         // ensures that the two states are in sync.
@@ -11801,7 +11844,8 @@ where
 
     /// Tell every event loop of the tab's browsing context group that its handles to
     /// `browsing_context_id` are no use. Without this a `WindowProxy` for a frame of another
-    /// thread would stay after its frame.
+    /// thread would stay after its frame. For a tab that was opened with `noopener`, the event
+    /// loop of its blank page is told too: the opener's, which is not in the tab's group.
     fn tell_group_that_a_context_is_closed(
         &self,
         webview_id: WebViewId,
@@ -11811,21 +11855,25 @@ where
         if self.shutting_down {
             return;
         }
+        let blank_event_loop = self
+            .webviews
+            .get(&webview_id)
+            .and_then(|webview| webview.opened_with_noopener.as_ref())
+            .and_then(|opened| opened.blank_event_loop.upgrade());
+        let of_the_group = self
+            .pipelines
+            .values()
+            .filter(|pipeline| self.tabs_share_group(webview_id, pipeline.webview_id))
+            .map(|pipeline| &pipeline.event_loop);
         let mut told = FxHashSet::default();
-        for pipeline in self.pipelines.values() {
-            if !self.tabs_share_group(webview_id, pipeline.webview_id) ||
-                !told.insert(pipeline.event_loop.id())
-            {
+        for event_loop in of_the_group.chain(&blank_event_loop) {
+            if !told.insert(event_loop.id()) {
                 continue;
             }
-            if let Err(error) =
-                pipeline
-                    .event_loop
-                    .send(ScriptThreadMessage::BrowsingContextClosed(
-                        webview_id,
-                        browsing_context_id,
-                    ))
-            {
+            if let Err(error) = event_loop.send(ScriptThreadMessage::BrowsingContextClosed(
+                webview_id,
+                browsing_context_id,
+            )) {
                 debug!("Could not tell an event loop that a frame or tab is closed ({error}).");
             }
         }

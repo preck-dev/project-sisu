@@ -78,6 +78,9 @@ pub struct WebViewState {
     /// Whether or not the `WebView` has system focus. More than one `WebView` may have
     /// system focus at one time.
     pub has_system_focus: Cell<bool>,
+    /// A page opened this `WebView` with `noopener`: its pages have no opener, and script may
+    /// close it all the same (<https://html.spec.whatwg.org/multipage/#script-closable>).
+    pub closable_by_script: bool,
 }
 
 /// The initial data required to create a new `Pipeline` attached to an existing `ScriptThread`.
