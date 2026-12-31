@@ -437,11 +437,42 @@ impl AccessibilityNode {
             )),
         }
 
-        if NAME_FROM_AUTHOR_ROLES.contains(&self.role()) {
-            local_damage.insert(self.set_name_from_author(name_from_author(element).as_deref()));
-        }
+        local_damage.insert(self.update_name_from_author(element));
 
         local_damage
+    }
+
+    /// Give this node the name which its author gave the element, or take it away while
+    /// [`Flags::NameWithheld`] says that the element is hidden.
+    fn update_name_from_author(
+        &mut self,
+        element: &ServoLayoutElement,
+    ) -> LocalAccessibilityDamage {
+        // https://www.w3.org/TR/html-aam-1.0/#text-level-element-accessible-name-computation
+        // > If the element has an aria-label or an aria-labelledby attribute the accessible name is
+        // to be calculated using the algorithm defined in Accessible Name and Description:
+        // Computation and API Mappings.
+        // This is so for a `<br>` without another role, which is a run of text.
+        let is_plain_line_break = *element.local_name() == local_name!("br") &&
+            role_from_role_attribute(element).is_none();
+        if !is_plain_line_break && !NAME_FROM_AUTHOR_ROLES.contains(&self.role()) {
+            return LocalAccessibilityDamage::empty();
+        }
+        let name = if self.flags.contains(Flags::NameWithheld) {
+            None
+        } else {
+            name_from_author(element)
+        };
+        self.set_name_from_author(name.as_deref())
+    }
+
+    fn set_name_withheld(
+        &mut self,
+        withheld: bool,
+        element: &ServoLayoutElement,
+    ) -> LocalAccessibilityDamage {
+        self.flags.set(Flags::NameWithheld, withheld);
+        self.update_name_from_author(element)
     }
 
     fn set_properties_from_anchor_element(
@@ -492,11 +523,7 @@ impl AccessibilityNode {
         if aria_role.is_some() {
             return local_damage;
         }
-        // https://www.w3.org/TR/html-aam-1.0/#text-level-element-accessible-name-computation
-        // > If the element has an aria-label or an aria-labelledby attribute the accessible name is
-        // to be calculated using the algorithm defined in Accessible Name and Description:
-        // Computation and API Mappings.
-        local_damage.insert(self.set_name_from_author(name_from_author(element).as_deref()));
+        local_damage.insert(self.update_name_from_author(element));
 
         // https://www.w3.org/TR/html-aam-1.0/#el-br
         // > May be exposed as '\n' character by the platform interface.
@@ -556,17 +583,20 @@ impl AccessibilityNode {
             return LocalAccessibilityDamage::empty();
         }
 
-        // Don't update bounds on nodes in hidden subtrees, but take their text away.
+        // Don't update bounds on nodes in hidden subtrees, but take their text and names away.
         if hidden {
             let is_line_break = self.role() == Role::TextRun &&
                 dom_node
                     .as_element()
                     .is_some_and(|element| *element.local_name() == local_name!("br"));
-            return if dom_node.is_text_node() || is_line_break {
-                self.hide_text()
-            } else {
-                LocalAccessibilityDamage::empty()
-            };
+            let mut local_damage = LocalAccessibilityDamage::empty();
+            if let Some(dom_element) = dom_node.as_element() {
+                local_damage.insert(self.set_name_withheld(true, &dom_element));
+            }
+            if dom_node.is_text_node() || is_line_break {
+                local_damage.insert(self.hide_text());
+            }
+            return local_damage;
         }
 
         if let Some(dom_element) = dom_node.as_element() {
@@ -600,11 +630,15 @@ impl AccessibilityNode {
         // A `<br>` is a run of text itself, so `visibility` takes it away like any other.
         let is_line_break =
             self.role() == Role::TextRun && *dom_element.local_name() == local_name!("br");
-        if style.get_display().is_none() ||
+        let visible = style.get_inherited_box().visibility == Visibility::Visible;
+        let left_out = style.get_display().is_none() ||
             is_in_inline_svg_picture(dom_node) ||
             is_aria_hidden(dom_element) ||
-            (is_line_break && style.get_inherited_box().visibility != Visibility::Visible)
-        {
+            (is_line_break && !visible);
+        // An element which `visibility` hides stays in the tree, as a child of it may be seen,
+        // but the name which its author gave it is not to be read.
+        local_damage.insert(self.set_name_withheld(left_out || !visible, dom_element));
+        if left_out {
             self.clear_bounds();
             if is_line_break {
                 local_damage.insert(self.hide_text());
@@ -1330,6 +1364,9 @@ bitflags! {
         /// Whether the label for this node was computed from an author-provided name (e.g.
         /// aria-label), indicating that the name should not be computed from descendant content.
         const GotNameFromAuthor = 1 << 0;
+        /// Whether the element is hidden, so that the name which its author gave it is left out.
+        /// Layout damage says so; it is kept for updates which bring no layout damage.
+        const NameWithheld = 1 << 1;
     }
 }
 static HTML_ELEMENT_ROLE_MAPPINGS: LazyLock<FxHashMap<LocalName, Role>> = LazyLock::new(|| {

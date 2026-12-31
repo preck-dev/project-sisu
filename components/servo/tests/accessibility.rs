@@ -1776,6 +1776,120 @@ fn test_accessibility_text_hidden_from_the_start_and_changed_while_hidden() {
     assert_nothing_hidden_is_read(&read_text(&tree), "the link is back");
 }
 
+/// The elements below `doc` which have a name, as `id=name`, sorted.
+fn read_names(tree: &accesskit_consumer::Tree) -> Vec<String> {
+    let root = assert_tree_structure_and_get_root_web_area(tree);
+    let document =
+        find_first_matching_node(root, |node| node.data().html_id() == Some("doc")).unwrap();
+    let mut names: Vec<_> = find_all_matching_nodes_in_tree_order(document, |_| true)
+        .iter()
+        .filter_map(|node| {
+            let label = node.data().label().filter(|label| !label.is_empty())?;
+            Some(format!("{}={label}", node.data().html_id()?))
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+const NAMES_SHOWN: [&str; 4] = ["b=break", "g=group", "h=heading", "l=link"];
+
+fn check_names_hidden_after_they_were_shown(hide: &str, show: &str) {
+    let url = "data:text/html,<!DOCTYPE html>\
+        <div role='document' id='doc'>\
+          <div id='w'>\
+            <a href='/' id='l' aria-label='link'></a>\
+            <h1 id='h' aria-label='heading'></h1>\
+            <div role='group' id='g' aria-label='group'></div>\
+            <br id='b' aria-label='break'>\
+          </div>\
+        </div>";
+    let (servo_test, delegate, webview, mut tree) = build_webview_and_tree(url);
+    assert_eq!(read_names(&tree), NAMES_SHOWN);
+
+    // The elements themselves, and then an element above them.
+    for targets in ["[l, h, g, b]", "[w]"] {
+        let mut run = |script: String| {
+            run_and_settle(&servo_test, &delegate, &webview, &mut tree, &script);
+            read_names(&tree)
+        };
+        let names = run(format!("for (const x of {targets}) {{ {hide}; }}"));
+        assert_eq!(names, Vec::<String>::new(), "{targets} hidden");
+
+        // Only the element itself is damaged by this, not its layout.
+        let names = run("for (const x of [l, h, g, b]) { x.ariaLabel += ' again'; }".into());
+        assert_eq!(
+            names,
+            Vec::<String>::new(),
+            "{targets} changed while hidden"
+        );
+
+        let names = run(format!("for (const x of {targets}) {{ {show}; }}"));
+        assert_eq!(
+            names,
+            [
+                "b=break again",
+                "g=group again",
+                "h=heading again",
+                "l=link again"
+            ],
+            "{targets} shown"
+        );
+
+        let names = run(
+            "for (const x of [l, h, g, b]) { x.ariaLabel = x.ariaLabel.split(' ')[0]; }".into(),
+        );
+        assert_eq!(names, NAMES_SHOWN, "{targets} renamed");
+    }
+}
+
+#[test]
+fn test_accessibility_names_hidden_by_display_none() {
+    check_names_hidden_after_they_were_shown("x.style.display = 'none'", "x.style.display = ''");
+}
+
+#[test]
+fn test_accessibility_names_hidden_by_visibility() {
+    check_names_hidden_after_they_were_shown(
+        "x.style.visibility = 'hidden'",
+        "x.style.visibility = ''",
+    );
+}
+
+#[test]
+fn test_accessibility_names_hidden_by_aria_hidden() {
+    check_names_hidden_after_they_were_shown(
+        "x.setAttribute('aria-hidden', 'true')",
+        "x.removeAttribute('aria-hidden')",
+    );
+}
+
+#[test]
+fn test_accessibility_names_hidden_from_the_start_and_visible_children() {
+    let url = "data:text/html,<!DOCTYPE html>\
+        <div role='document' id='doc'>\
+          <div style='display: none'><div role='group' id='a' aria-label='secret'></div></div>\
+          <div aria-hidden='true'><div role='group' id='b' aria-label='secret'></div></div>\
+          <div role='group' id='p' aria-label='parent' style='visibility: hidden'>\
+            <div role='group' id='c' aria-label='child' style='visibility: visible'></div>\
+          </div>\
+          <a href='/' id='l' aria-label='secret' style='visibility: hidden'>\
+            <span style='visibility: visible'>seen</span></a>\
+        </div>";
+    let (servo_test, delegate, webview, mut tree) = build_webview_and_tree(url);
+    // A link which is hidden itself is named by what can be seen in it.
+    assert_eq!(read_names(&tree), ["c=child", "l=seen"]);
+
+    run_and_settle(
+        &servo_test,
+        &delegate,
+        &webview,
+        &mut tree,
+        "p.style.visibility = ''; l.style.visibility = '';",
+    );
+    assert_eq!(read_names(&tree), ["c=child", "l=secret", "p=parent"]);
+}
+
 #[test]
 fn test_accessibility_display_none_change_scroll() {
     let url = "data:text/html,<!DOCTYPE html>\
