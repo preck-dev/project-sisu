@@ -2938,14 +2938,10 @@ where
                     .get(&focused_browsing_context_id)
                     .is_some_and(|target| {
                         self.tabs_share_group(webview_id, target.webview_id) &&
-                            keyboard_focus::may_ask_for_a_move(
+                            self.may_ask_for_a_move(
                                 source_pipeline_id,
                                 target.pipeline_id,
-                                matches!(
-                                    remote_focus_operation,
-                                    RemoteFocusOperation::Sequential(..)
-                                ),
-                                |sender, target| self.may_move_keyboard(sender, target),
+                                &remote_focus_operation,
                             )
                     })
                 {
@@ -6157,21 +6153,21 @@ where
         self.browsing_contexts.get(&context)?.parent_pipeline_id
     }
 
+    /// The page that has the keyboard in the web view of the page `of`.
+    fn keyboard_holder(&self, of: PipelineId) -> Option<PipelineId> {
+        let webview = self.webviews.get(&self.pipelines.get(&of)?.webview_id)?;
+        let context = self
+            .browsing_contexts
+            .get(&webview.focused_browsing_context_id)?;
+        Some(context.pipeline_id)
+    }
+
     /// [`keyboard_focus::may_move_keyboard`] by what the constellation knows.
     fn may_move_keyboard(&self, sender: PipelineId, target: PipelineId) -> bool {
-        let holder = self
-            .pipelines
-            .get(&target)
-            .and_then(|pipeline| self.webviews.get(&pipeline.webview_id))
-            .and_then(|webview| {
-                self.browsing_contexts
-                    .get(&webview.focused_browsing_context_id)
-            })
-            .map(|context| context.pipeline_id);
         keyboard_focus::may_move_keyboard(
             sender,
             target,
-            holder,
+            self.keyboard_holder(target),
             |page| self.parent_page_of(page),
             |page| self.keyboard_site_of(page),
             |page| {
@@ -6179,6 +6175,38 @@ where
                     .get(&page)
                     .is_some_and(|pipeline| pipeline.used_by_person)
             },
+        )
+    }
+
+    /// [`keyboard_focus::may_ask_for_a_move`] by what the constellation knows.
+    fn may_ask_for_a_move(
+        &self,
+        sender: PipelineId,
+        target: PipelineId,
+        operation: &RemoteFocusOperation,
+    ) -> bool {
+        let tab_key = match operation {
+            RemoteFocusOperation::Sequential(_, start) => Some(match start {
+                None => keyboard_focus::TabStart::Edge,
+                Some(context)
+                    if self
+                        .pipelines
+                        .get(&sender)
+                        .is_some_and(|page| page.browsing_context_id == *context) =>
+                {
+                    keyboard_focus::TabStart::SendersFrame
+                },
+                Some(_) => keyboard_focus::TabStart::Elsewhere,
+            }),
+            _ => None,
+        };
+        keyboard_focus::may_ask_for_a_move(
+            sender,
+            target,
+            self.keyboard_holder(target),
+            tab_key,
+            |page| self.parent_page_of(page),
+            |sender, target| self.may_move_keyboard(sender, target),
         )
     }
 
@@ -10647,11 +10675,15 @@ where
         let focused_browsing_context_id =
             focused_child_browsing_context_id.unwrap_or(browsing_context_id);
 
-        let target = self
-            .browsing_contexts
-            .get(&focused_browsing_context_id)
-            .map(|context| context.pipeline_id);
-        if target.is_some_and(|target| !self.may_move_keyboard(pipeline_id, target)) {
+        let context = self.browsing_contexts.get(&focused_browsing_context_id);
+        let not_its_frame = focused_child_browsing_context_id.is_some() &&
+            context.is_some_and(|context| {
+                !keyboard_focus::is_frame_of(pipeline_id, context.parent_pipeline_id)
+            });
+        let target = context.map(|context| context.pipeline_id);
+        if not_its_frame ||
+            target.is_some_and(|target| !self.may_move_keyboard(pipeline_id, target))
+        {
             self.restore_focus_state(pipeline_id);
             return;
         }
@@ -12850,7 +12882,11 @@ where
             let Some(webview) = self.webviews.get_mut(&pipeline.webview_id)
         {
             webview.last_activation = Some((pipeline_id, input));
+            self.note_use_by_person(pipeline_id);
         }
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
+            return;
+        };
 
         // A choice that the user made in a menu of the window may write to the clipboard (copy
         // the address of a link): the first process counts it as an act of the user.

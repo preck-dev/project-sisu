@@ -308,7 +308,16 @@ fn a_frame_that_was_clicked_takes_the_keyboard(multiprocess: bool) {
 
 fn a_frame_that_is_not_shown_gets_no_keyboard(multiprocess: bool) {
     let tab = Tab::new(multiprocess);
-    tab.add_frame("mid", "/mid", "inner");
+    // Loaded by a form: the history keeps such a document with its frames when it is left.
+    tab.run(
+        "const mid = document.createElement('iframe'); mid.name = 'mid'; \
+         document.body.append(mid); mid.onload = () => log.push('mid loaded'); \
+         const form = document.createElement('form'); form.method = 'post'; \
+         form.action = '/mid'; form.target = 'mid'; document.body.append(form); \
+         form.submit()",
+    );
+    tab.hear("inner ready");
+    tab.hear("mid loaded");
     // The page keeps a handle to the inner frame, whose document goes into the history.
     let entries = tab.run("history.length");
     tab.run("window.kept = frames.mid.frames[0]; frames.mid.location = '/frame?next'");

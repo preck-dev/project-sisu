@@ -59,16 +59,47 @@ pub(crate) fn may_move_keyboard<Site: PartialEq>(
     holder == Some(sender) && (above_target.contains(&sender) || above_sender.contains(&target))
 }
 
-/// [`may_move_keyboard`] for a message in which `sender` names another page. With `moves_on`
-/// (the Tab key) `target` then moves the keyboard further in its own name, so `sender` must be
-/// one that can have it itself.
+/// Where the page that is named for the Tab key is to search from.
+#[derive(Clone, Copy)]
+pub(crate) enum TabStart {
+    /// From its beginning or end: a page sends the key into a frame of its own.
+    Edge,
+    /// From the frame of the sender: a frame sends the key on to the page around it.
+    SendersFrame,
+    /// Anything else. No page asks for that.
+    Elsewhere,
+}
+
+/// [`may_move_keyboard`] for a message in which `sender` names the page `target`. With
+/// `tab_key`, `target` then moves the keyboard further in its own name: `sender` must have the
+/// keyboard, or a frame inside it must, and the key goes one step, into a frame of `sender` or
+/// to the page around it.
 pub(crate) fn may_ask_for_a_move(
     sender: PipelineId,
     target: PipelineId,
-    moves_on: bool,
+    holder: Option<PipelineId>,
+    tab_key: Option<TabStart>,
+    parent_of: impl Fn(PipelineId) -> Option<PipelineId>,
     may: impl Fn(PipelineId, PipelineId) -> bool,
 ) -> bool {
-    may(sender, target) && (!moves_on || may(sender, sender))
+    let Some(start) = tab_key else {
+        return may(sender, target);
+    };
+    let sender_has_it = holder.is_some_and(|holder| {
+        holder == sender || pages_above(holder, &parent_of).contains(&sender)
+    });
+    let one_step = match start {
+        TabStart::Edge => parent_of(target) == Some(sender),
+        TabStart::SendersFrame => parent_of(sender) == Some(target),
+        TabStart::Elsewhere => false,
+    };
+    sender_has_it && one_step && may(sender, target)
+}
+
+/// Whether the page `sender` may name, as the frame of its own that has the focus, a frame
+/// that the page `parent` holds.
+pub(crate) fn is_frame_of(sender: PipelineId, parent: Option<PipelineId>) -> bool {
+    parent == Some(sender)
 }
 
 #[cfg(test)]
@@ -180,26 +211,65 @@ mod tests {
         assert!(!may(3, 3, 5, &[]));
     }
 
-    #[test]
-    fn a_frame_does_not_send_the_tab_key_on_from_the_page() {
-        let ask = |sender, target, moves_on, holder| {
-            may_ask_for_a_move(page(sender), page(target), moves_on, |sender, target| {
+    /// Whether `sender` may name `target`, with `holder` having the keyboard.
+    fn ask(sender: u32, target: u32, holder: u32, used: &[u32], tab_key: Option<TabStart>) -> bool {
+        may_ask_for_a_move(
+            page(sender),
+            page(target),
+            Some(page(holder)),
+            tab_key,
+            parent_of,
+            |sender_page, target_page| {
                 may_move_keyboard(
-                    sender,
-                    target,
+                    sender_page,
+                    target_page,
                     Some(page(holder)),
                     parent_of,
                     site_of,
-                    |_| false,
+                    |asked| used.iter().any(|index| page(*index) == asked),
                 )
-            })
-        };
+            },
+        )
+    }
+
+    #[test]
+    fn a_frame_does_not_send_the_tab_key_on_from_the_page() {
+        use TabStart::SendersFrame;
         // It may give the keyboard to the page, but not have the page pass it on.
-        assert!(ask(3, 1, false, 2));
-        assert!(!ask(3, 1, true, 2));
-        // The frame that has it sends the Tab key to the page.
-        assert!(ask(2, 1, true, 2));
-        assert!(ask(1, 2, true, 1));
+        assert!(ask(3, 1, 2, &[], None));
+        assert!(!ask(3, 1, 2, &[], Some(SendersFrame)));
+        // Not even one that the person has used, as long as it does not have the keyboard.
+        assert!(!ask(3, 1, 2, &[3], Some(SendersFrame)));
+        assert!(!ask(3, 1, 1, &[3], Some(SendersFrame)));
+    }
+
+    #[test]
+    fn the_tab_key_goes_one_step_from_the_page_that_has_the_keyboard() {
+        use TabStart::{Edge, Elsewhere, SendersFrame};
+        // Into a frame, and on to the page around it.
+        assert!(ask(1, 2, 2, &[], Some(Edge)));
+        assert!(ask(1, 2, 1, &[], Some(Edge)));
+        assert!(ask(2, 1, 2, &[], Some(SendersFrame)));
+        // From a page around the one that has it.
+        assert!(ask(2, 1, 5, &[], Some(SendersFrame)));
+        assert!(ask(1, 3, 2, &[], Some(Edge)));
+        // Only from the starting point that belongs to the step.
+        assert!(!ask(2, 1, 2, &[], Some(Edge)));
+        assert!(!ask(2, 1, 2, &[], Some(Elsewhere)));
+        assert!(!ask(1, 2, 2, &[], Some(SendersFrame)));
+        assert!(!ask(1, 2, 2, &[], Some(Elsewhere)));
+        // And only one step: not beside the sender, not past the next page.
+        assert!(!ask(2, 3, 2, &[3], Some(Edge)));
+        assert!(!ask(1, 5, 1, &[], Some(Edge)));
+        assert!(!ask(5, 1, 5, &[], Some(SendersFrame)));
+    }
+
+    #[test]
+    fn a_page_names_only_its_own_frames() {
+        assert!(is_frame_of(page(1), parent_of(page(2))));
+        assert!(!is_frame_of(page(1), parent_of(page(5))));
+        assert!(!is_frame_of(page(3), parent_of(page(2))));
+        assert!(!is_frame_of(page(2), parent_of(page(1))));
     }
 
     #[test]
