@@ -63,10 +63,11 @@ onkeydown = (event) => say(`${name}:${event.key}`);
 onmessage = (event) => {
   if (event.data === 'take') field.focus();
   if (event.data === 'window') window.focus();
-  if (event.data === 'push') top.frames.third.focus();
+  if (event.data === 'push') top.frames[1].focus();
   if (event.data === 'again') location.search = '?again';
   say(`${name} did ${event.data}`);
 };
+onclick = () => say(`${name} clicked`);
 say(`${name} ready`);
 if (name === 'again') field.focus();
 </script>";
@@ -229,7 +230,8 @@ fn a_frame_that_was_clicked_takes_the_keyboard(multiprocess: bool) {
         webrender_api::units::DevicePoint::new(90., 180.),
         MouseButton::Primary,
     );
-    tab.tell("other", "nothing");
+    // The click has moved the keyboard by now: its focus steps run before its `click` event.
+    tab.hear("other clicked");
     assert_eq!(
         tab.press("y"),
         "other",
