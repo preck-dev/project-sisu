@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) Preck.Dev
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Message page</title>
+<style>
+  body { margin: 0; font-size: 24px; }
+  button { display: block; width: 100%; height: 30vh; font-size: 24px; }
+</style>
+</head>
+<body>
+<h1 id="said">Nothing answered</h1>
+<button onclick="said.textContent = 'confirm: ' + confirm('Delete the draft?\nThis cannot be undone.')">Confirm</button>
+<button onclick="said.textContent = 'prompt: ' + prompt('Your name?', 'Ada')">Prompt</button>
+</body>
+</html>

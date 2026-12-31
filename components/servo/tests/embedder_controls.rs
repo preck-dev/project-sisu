@@ -6,9 +6,13 @@
 use std::rc::Rc;
 
 use euclid::Point2D;
+use http_body_util::combinators::BoxBody;
+use hyper::body::{Bytes, Incoming};
+use hyper::{Request as HyperRequest, Response as HyperResponse};
+use net::test_util::{make_body, make_server};
 use servo::{
-    DeviceIntPoint, EmbedderControl, InputMethodType, MouseButton, Scroll, WebViewBuilder,
-    WebViewPoint, WebViewVector,
+    DeviceIntPoint, EmbedderControl, InputMethodType, MouseButton, Scroll, SimpleDialog,
+    WebViewBuilder, WebViewPoint, WebViewVector,
 };
 use url::Url;
 use webrender_api::units::{DeviceIntSize, DevicePoint};
@@ -252,4 +256,46 @@ fn test_a_select_keeps_its_list_on_the_press_that_focuses_it() {
     // It is hidden when the element loses the focus.
     click_at_point(&webview, Point2D::new(300., 300.), MouseButton::Primary);
     servo_test.spin(|| delegate.number_of_controls_hidden.get() != 1);
+}
+
+/// A dialog carries the origin of the document that asks, and a frame of another origin than
+/// the tab's page shows none (<https://html.spec.whatwg.org/multipage/#cannot-show-simple-dialogs>).
+#[test]
+fn test_a_dialog_names_its_origin_and_a_frame_of_another_origin_shows_none() {
+    let servo_test = ServoTest::new();
+    static PAGE: &[u8] = b"<!DOCTYPE html>\
+        <script>onmessage = event => { document.title = 'frame got ' + event.data }</script>\
+        <iframe sandbox='allow-scripts allow-modals' \
+            srcdoc=\"<script>parent.postMessage(String(confirm('from the frame')), '*')</script>\">\
+        </iframe>";
+    let handler =
+        move |_: HyperRequest<Incoming>,
+              response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            *response.body_mut() = make_body(PAGE.to_vec());
+        };
+    let (server, url) = make_server(handler);
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(url.as_url().clone())
+        .build();
+
+    // The frame is sandboxed without `allow-same-origin`: its origin is its own, and `confirm`
+    // answers at once. A dialog that was shown instead ends the wait too, and fails below.
+    servo_test.spin(|| {
+        delegate.active_dialog.borrow().is_none() &&
+            webview.page_title().as_deref() != Some("frame got false")
+    });
+    assert!(delegate.active_dialog.borrow().is_none());
+
+    webview.evaluate_javascript("setTimeout(() => alert('from the page'))", |_| {});
+    servo_test.spin(|| delegate.active_dialog.borrow().is_none());
+    let Some(SimpleDialog::Alert(dialog)) = delegate.active_dialog.borrow_mut().take() else {
+        unreachable!("Expected an alert");
+    };
+    assert_eq!(dialog.message(), "from the page");
+    let origin = url.as_url().origin().ascii_serialization();
+    assert_eq!(SimpleDialog::Alert(dialog).origin(), origin);
+
+    let _ = server.close();
 }
