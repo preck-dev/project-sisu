@@ -1237,6 +1237,15 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test permission_page
 
+      # Issue #2444: with no file descriptor left the engine refuses the next private page, and the
+      # window shows its page that says so. It needs no display.
+      - name: A private window that is refused (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test private_refused_page
+
       # A second start on a folder that a window holds hands its address over and ends (issue
       # #1126, docs/checks.md). The test stands for the first window; no display is needed.
       - name: A second start hands over its address (cargo test)

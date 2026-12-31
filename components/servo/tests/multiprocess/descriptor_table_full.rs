@@ -83,13 +83,13 @@ fn set_soft_limit(soft: u64) {
 }
 
 /// The descriptor table of this program, full but for `room` numbers, until it is dropped.
-struct FullTable {
+pub(crate) struct FullTable {
     _held: Vec<File>,
     before: u64,
 }
 
 impl FullTable {
-    fn but_for(room: u64) -> Self {
+    pub(crate) fn but_for(room: u64) -> Self {
         let before = limit().rlim_cur;
         // Well above what is open, so that the limit stays above the number of descriptors that
         // are on their way through sockets (`too_many_unix_fds`).
@@ -105,6 +105,17 @@ impl FullTable {
         set_soft_limit(highest + 1 + room);
         Self {
             _held: held,
+            before,
+        }
+    }
+
+    /// No number at all, also not one that is given back while the table is held: the limit is
+    /// below every number but those of the three standard streams, which stay open.
+    pub(crate) fn and_nothing_given_back() -> Self {
+        let before = limit().rlim_cur;
+        set_soft_limit(3);
+        Self {
+            _held: Vec::new(),
             before,
         }
     }

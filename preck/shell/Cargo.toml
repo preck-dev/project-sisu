@@ -251,6 +251,12 @@ seccompiler = { workspace = true }
 [lints]
 workspace = true
 
+# The page test of a private window that is refused for want of file descriptors (issue #2444):
+# the window shows its page that says so. Linux.
+[[test]]
+name = "private_refused_page"
+required-features = ["window"]
+
 # The page test of the setting that asks websites for less motion (issue #852).
 [[test]]
 name = "less_motion_page"
