@@ -18,10 +18,11 @@
 //! **The rule of issue #72** (`docs/checks.md`, "The page census") applies to what the window
 //! shows as it does to the engine's tree: the characters of a password must not be in any node,
 //! and the words of text that the page hides from everyone or from assistive tools must not be in
-//! a node that a reader keeps, nor in or under a node that offers text. They may be in the
-//! engine's tree, in text runs that the reader passes over: a platform is never given those, and
-//! the census check says so (`components/servo/tests/accessibility_census.rs`). The words are
-//! those of the test page of the self-check, `tests/pages/two.html`.
+//! a node that a reader keeps, nor in or under a node that offers text. The engine leaves hidden
+//! text out of its tree; the rule would still let it stand in a text run that the reader passes
+//! over, which a platform is never given, as the census check does
+//! (`components/servo/tests/accessibility_census.rs`). The words are those of the test page of
+//! the self-check, `tests/pages/two.html`.
 
 use accesskit::{NodeId, Role, TreeId, TreeUpdate};
 use accesskit_consumer::{FilterResult, NodeRef, Tree, TreeChangeHandler, common_filter};
@@ -171,8 +172,8 @@ fn what_a_node_says(node: &NodeRef) -> String {
 fn breaches(node: NodeRef, found: &mut Vec<String>) {
     let says = what_a_node_says(&node);
     // The password: in any node. The hidden words: in a node that a reader keeps, and in a node
-    // that offers text (whose text is that of everything below it); a text run that is passed
-    // over, below a node that offers none, is where Servo leaves them today.
+    // that offers text (whose text is that of everything below it). The rule does not reach into
+    // a text run that is passed over, below a node that offers none.
     let kept = common_filter(&node) == FilterResult::Include;
     let words: &[&str] = if kept || node.supports_text_ranges() {
         &FORBIDDEN
@@ -340,8 +341,8 @@ mod tests {
 
     #[test]
     fn hidden_words_in_a_text_run_that_is_passed_over_are_not_a_breach_but_a_password_is() {
-        // As Servo's tree is today: the words are in a text run below a group, which a reader
-        // passes over, and a platform is not given.
+        // A text run below a group is passed over by a reader, and a platform is not given it.
+        // Servo sends hidden text no longer, so this holds the limit of the rule only.
         for words in ["Words that are invisible", "Words that are hidden-aria"] {
             let mut run = Node::new(Role::TextRun);
             run.set_value(words);
