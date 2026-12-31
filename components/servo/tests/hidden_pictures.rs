@@ -61,10 +61,11 @@ impl ImageCodec for Stripes {
 const PAGE: &str = "data:text/html,<!DOCTYPE html><style>body { margin: 0 }</style>\
     <img src=\"data:image/png;base64,iVBORw0KGgo=\">";
 
-const READ: &str = "const image = document.querySelector('img'); \
+/// In a function of its own: it is run more than once in the same page.
+const READ: &str = "(() => { const image = document.querySelector('img'); \
     const context = document.createElement('canvas').getContext('2d'); \
     context.drawImage(image, 0, 0); \
-    `${image.complete} ${image.naturalWidth} ${context.getImageData(0, 0, 1, 1).data}`";
+    return `${image.complete} ${image.naturalWidth} ${context.getImageData(0, 0, 1, 1).data}`; })()";
 
 #[test]
 fn test_pictures_of_a_hidden_webview_are_given_back() {
