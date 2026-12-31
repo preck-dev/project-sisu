@@ -1,0 +1,151 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
+# What a call costs, and which of its steps could go
+
+- **Status:** measured with a trial; one step proposed (section 5), nothing built
+- **Date:** 31 December 2026; the sites (section 4) in the night to 1 January 2027
+- **Issue:** [#561](https://github.com/preck-dev/project-sisu/issues/561). It follows [#2245](https://github.com/preck-dev/project-sisu/issues/2245) (a trial of frames that borrow) and goes beside [#2476](https://github.com/preck-dev/project-sisu/issues/2476) (the frame written in place, in work).
+- **Code of the trial:** branch `spike/bare-call-561` of the fork, on `dab28f42d`. **Not for merging.**
+- **Tools and figures:** [`measurements/boa-speed/calls/`](../../measurements/boa-speed/calls/README.md). Sites are named by their position in [the list](../../measurements/compatibility-target-sites.csv).
+
+**In short.**
+
+- **A call of a one-line function costs 298 cycles, V8 without its compilers 52.** The gap is three decisions: V8 does not count what is on its stack, its frame holds only what the return needs, and what a function is stands in one word.
+- **A crude call that does only the needed steps costs about half of today's.** On the sites it takes **9.7 % ± 2.7 of the script thread's cycles off at position 57**; the number of calls explains about half of that. At 89 it is 4.1 % ± 3.2, but calls explain only 0.5 % there. At 100 (2.9 % ± 3.7) a gain is **not shown**.
+- **Nearly all of it comes from one thing: the call and the return stay in the machine's loop,** with the frame written in place. Borrowing the frame's pointers, making `this` later and an opcode that names registers each win nothing that stands out of the spread.
+- **So one step is worth building, not three,** and for sites like 57. For 89 and 100 I would not build it: calls are too few there.
+
+## 1. Today: 298 cycles for a call, V8 without compilers 52
+
+The call is `one(i)` with `function one(a) { return a; }` in sloppy code, in a loop of a million rounds; the same loop without the call is taken off. Boa is the fork at `dab28f42d`, in a small program with the browser's features, fat link-time optimisation and one codegen unit, **without a recorded profile**. V8 is the one of Node 22.23.3 with `--jitless`. The processor's own counters, five runs in turns, medians; the machine (Ryzen 7 5800X, 16 threads) had other work, load 4 to 5. V8's figure moved between 52 and 64 from one series to the next, Boa's by one cycle.
+
+Instructions come from running single steps, cycles from the processor's precise samples. **Cycles for a single step are a guide, not a measurement:** a processor works on many steps at once.
+
+| Step in Boa | Instructions | Cycles | V8 in the same place | Can it go? |
+| --- | ---: | ---: | --- | --- |
+| Pushing `this`, function and argument; reading the argument | 214 | 56 | Pushes three values, 3 instructions. It counts no references, and the argument is read where it was pushed | Cheaper. The argument can move to its register while the call is made: no opcode of its own |
+| Leaving the machine's loop for a handler and coming back, three times | 85 | 42 | Nothing: each handler jumps to the next | **Goes** for calls and returns. The third time is the check of the loop itself |
+| Making the frame and moving it to its place | 97 | 39 | Seven pushes | Cheaper: written in place (#2476), and most fields are constant |
+| The result: register, accumulator, stack, the caller's register | 76 | 34 | Stays in one machine register | **Goes** but for one move |
+| `this` of sloppy code | 101 | 25 | About 10 instructions: one flag of the function, then the global object is loaded | **Goes** where the function does not read `this`: worked out when it is first read |
+| Dropping `this`, function, arguments and registers | 114 | 24 | One addition to the stack pointer | Stays, as long as values on the stack are counted |
+| Counting code, realm, script and environments up | 80 | 21 | Nothing: its collector finds them by walking the stack | **Goes**: the function object is on the stack and holds all four |
+| Is it a function, which kind, is it a class, is it compiled | 75 | 20 | Two tests: the object's type, and one word of flags | **Goes** but for one test: one flag, worked out when the function is compiled |
+| Finding the function (`GetName`) | 68 | 15 | One load from the outer function's variables, 16 instructions | Cheaper; it is not part of the call. Not looked at here ([outer-variables.md](outer-variables.md)) |
+| Dropping the frame | 48 | 10 | Nothing: `leave` | **Goes** if nothing in it was counted and its lists are empty |
+| Interrupt and the two limits | 22 | 5 | Two comparisons with one stack pointer; an interrupt changes the limit | Stays; three tests in place of four instructions each |
+| `undefined` into the registers | 22 | 4 | The same, a loop of pushes | Stays |
+| Not attributed | 12 | 2 | | |
+| **All** | **1,014** | **298** | **187 instructions, 52 cycles** | |
+
+**Why V8 need not do it.** Three decisions, not many small ones:
+
+1. **Its stack is not counted.** The collector walks the stack and finds what is alive, so pushing, borrowing and dropping cost nothing. Boa's collector counts handles; each value that is pushed or dropped may need a count.
+2. **The frame is only what the return needs:** the caller's place, the function, its variables, its bytecode, the number of arguments. Boa's frame also holds rare things in every call: open iterators, a second list for bindings, a loop counter, a replaced realm.
+3. **What a function is gets decided once,** when it is compiled, and stands in one word.
+
+V8 also does something that Boa does not: it notes at each call which function was called, for its compilers. That is most of the 31 instructions of its call opcode.
+
+## 2. What the trial of #2245 saved, and what has landed since
+
+That trial changed only the counts: the frame borrowed its four pointers. **It saved about 40 instructions of a call and lost them again,** because the larger frame was built first and then copied; calls became 1 to 6 % slower, and replays showed nothing. Its verdict named the cheaper way: fewer opcodes around a call.
+
+| From its list | State at `dab28f42d` |
+| --- | --- |
+| One opcode that returns a register; the result written into the caller's register; an argument read straight into its variable; the realm no longer counted for a body of one operator | In the fork, topic `call-bytecode` |
+| `this` and reads that the cache answers stay in the loop | In the fork, topic `cheap-reads` |
+| Frames that borrow | Not taken up; tried again here, this time written in place |
+| The frame written in place | #2476, in work: written in place with safe code only; failed store forwards at 57 fell from about 1.44 to 1.15 G (three visits each). Cycles in ten rounds: −5.4 % ± 5.6 at 57, −3.0 % ± 4.0 at 89, neither beyond the spread; a series of twenty rounds is running |
+| A call and a return that stay in the loop | Not begun before this trial |
+
+## 3. The crude call
+
+It does what the table says and nothing else. A call from script of an ordinary function that is compiled stays in the loop; everything else (constructors, generators, async functions, built-ins, proxies, functions with a name of their own in a scope) goes the old way after one test.
+
+- **One flag** says that the function is plain, set when it is compiled.
+- **The frame is written field by field into its place** and borrows code, realm, script and environments from the function object below it. Whoever changes or keeps such a frame first makes the four its own.
+- **`this` of sloppy code** is made an object by whoever reads it first.
+- **The arguments move** into their registers during the call, and the opcodes for that are passed over.
+- **A return** drops the values, takes the frame's length back by one and hands the result to the caller's register.
+
+Cycles for one call, the empty loop taken off, median of five. Four forms were built: the call as a function or put into the loop, and with or without a new opcode that takes its values from registers:
+
+| Loop | Today | Crude, a function | Crude, in the loop | V8 `--jitless` |
+| --- | ---: | ---: | ---: | ---: |
+| `one(i)`, returns its argument | 298 | 162 | 153 | 52 |
+| the same in strict code | 245 | 162 | 150 | 50 |
+| no argument, no result | 274 | 137 | 121 | 60 |
+| three arguments | 366 | 207 | 217 | 68 |
+| `o.m(i)`, reads `this.k` | 366 | 288 | 256 | 89 |
+| a body of one operator, `a + b` | 185 | 170 | 159 | 69 |
+| a call that makes a closure | 1,435 | 1,305 | 1,319 | 133 |
+
+The second column is the form that the browser of section 4 was built with (with the new opcode); the third is without it. Instructions for `one(i)`: 1,014 today, 660 and 635 crude, 187 in V8.
+
+- **The crude call takes about half of today's cycles and stays three times as dear as V8's.** What is left of its 162 cycles: 53 for the call, 44 for four opcodes and the pushing, 28 for dropping values, 23 for the return, 14 for finding the function.
+- **The new opcode for values in registers wins nothing.** It takes 12 to 43 instructions off most calls and no cycles that stand out of the spread. It is not worth its place among the 256.
+- **A call that makes a closure hardly gains:** its 1,300 cycles are the scope and the function object, not the call.
+
+**Which part wins it.** The crude call was taken apart in three more forms and measured beside today's and the whole one, ten runs each in two series, load 7 to 9. The figures are a little higher than above because the machine was busier; compare only within this table.
+
+| | Pointers of the frame | `this` of sloppy code | `one(i)`, cycles | no argument | three arguments | `o.m(i)` | `one(i)`, instructions |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Today | counted | at the call | 324 | 300 | 400 | 418 | 1,014 |
+| **In the loop, nothing else** | counted | at the call | **185** | **160** | **236** | **306** | 773 |
+| | counted | when read | 179 | 151 | 251 | 311 | 725 |
+| | borrowed | at the call | 176 | 158 | 249 | 296 | 720 |
+| Whole crude call | borrowed | when read | 182 | 148 | 233 | 313 | 672 |
+
+The last four rows cannot be told apart in cycles: single runs of one form lie 40 and more apart. Borrowing and the later `this` take 100 instructions off, but no cycles that can be shown. That agrees with #2245, where borrowing alone won nothing. Borrowing is also the only part whose safety rests on what else the collector and the function object do. **It should not be built.** In the table of section 1 these two steps *can* go; it does not pay to make them go.
+
+**Correct as far as looked at.** All loops give V8's results. A script of 40 kinds of calls (unwinding, generators, proxies, `arguments`, `eval`, `with`, the limit of depth) prints the same with and without. The engine's tests pass but for one, which counts results by a counter that the crude way does not raise. **Not shown:** Test262, a sanitizer, and that borrowing is sound with a collection at every allocation.
+
+## 4. On the sites
+
+Two browsers with a recorded profile each, `dab28f42d` and the same with the whole crude call (borrowed pointers, `this` when read, the opcode for registers). Recorded visits without a network, in turns, ten rounds, the busiest script thread. The change is the mean of the pairs with its 95 % range.
+
+| Position | Cycles today | Cycles | Seconds | Instructions | Missed indirect jumps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 57 | 55.1 G | **−9.7 % ± 2.7** | −9.5 % ± 3.1 | −5.3 % ± 0.0 | −21.7 % ± 1.3 |
+| 100 | 52.6 G | −2.9 % ± 3.7 | −2.6 % ± 3.9 | −2.2 % ± 0.7 | −20.5 % ± 0.7 |
+| 89 | 89.4 G | −4.1 % ± 3.2 | −3.8 % ± 3.6 | **+3.1 % ± 0.1** | −18.4 % ± 2.3 |
+
+- **What the small loop leads one to expect** is 136 cycles for each call with a frame: 19.0 million calls at 57, 12.6 at 100 and 3.3 at 89 (counted earlier) make 4.7, 3.3 and 0.5 %. At 100 that lies within the range. **At 57 and 89 more was measured than the calls explain.** Fewer missed indirect jumps, which the small loop does not show, may be a part of it: at 57 they are 0.07 G fewer, at 89 0.02 G. The rest is not explained, and with one build of each program it may be the layout of the code. **So I would count on 4 to 5 % at 57, not on 9, and on nothing at 89.**
+- **At 89 the program runs more instructions.** Loops without any call do so too: the empty small loop has 261 in place of 255 a round, spread over lines that did not change. Probably the compiler keeps fewer values in registers once the call's code is in the loop's function; this is a reading, not shown. Whoever builds it should look at this first.
+- **Calls of built-ins still go the old way.** The steps of a call fall from 13.5 to 11.2 % of the samples at 57, from 7.4 to 6.6 at 100, and hardly at 89 (3.8 to 3.5; means of the ten profiles). What stays in the old handler of calls is 1.2, 2.0 and 2.3 %.
+- **Limits of this measurement.** Other work ran on the machine. Each pair ran under a lock that all replays on this host take. One doubt is left: just before round 7 another card's visit was broken off, and the lock does not hold a browser that is left over, so one may have run beside that round. Without round 7 the changes are −9.6 % ± 3.0, −2.8 % ± 4.2 (100) and −3.7 % ± 3.6 (89). A pair in which a visit began or ended above load 9 was put away and repeated. A first series of ten rounds was thrown away whole, because other replays or counts had run beside 22 of its 30 pairs. Position 100 never comes to rest, and its visits are cut after 25 s, so the two programs need not have done the same work there. One build of each program: how the compiler happened to lay out the code is part of the difference.
+
+**Where the script thread's time goes today** (one profile each with `dab28f42d`, share of the samples; so 1 to 2 points either way mean nothing):
+
+| | 57 | 100 | 89 |
+| --- | ---: | ---: | ---: |
+| The steps of a call and a return outside the loop | 13.5 % | 7.9 % | 3.7 % |
+| All of calls and returns, with pushing, arguments and built-ins called | 24.2 % | 15.1 % | 6.7 % |
+| From one opcode to the next, and out of the loop to a handler and back | 15.8 % | 8.7 % | 20.6 % |
+| Properties and elements | 15.3 % | 13.5 % | 17.5 % |
+| Variables of outer functions | 10.6 % | 5.4 % | 3.6 % |
+| Collector | 3.8 % | 9.8 % | 1.6 % |
+| The browser itself: DOM, style, layout | 1.8 % | 13.8 % | 4.7 % |
+
+The third row overlaps with no other: `by_kind.py` counts it under numbers, tests and jumps.
+
+## 5. What to build
+
+**One step: a call and its return stay in the loop.** For an ordinary script function that is compiled, called by script:
+
+1. One flag, set when the function is compiled, says that it is plain. Everything else goes to today's handler after one test.
+2. The frame is written into its place, **with counted pointers** and with `this` made at the call, as today. It builds on #2476, which has the frame in place with safe code only.
+3. The arguments move into their registers during the call, and the return hands its result straight to the caller's register.
+
+It is done when `one(i)` costs 200 cycles or less in the small program that needs 298 today; loops without a call run no more instructions than before; Test262 is unchanged; and replays at 57, 89 and 100 are in the pull request. Expected: 4 to 5 % at 57, up to 3 % at 100, nothing that calls explain at 89. **This exact form was measured only on the small loops**; the browser of section 4 had the whole crude call. If #2476 shows a gain at 57, part of this one is already in it.
+
+**Not proposed:** frames that borrow, `this` made when it is read, and the opcode that names registers (section 3). A short way for calls of built-ins could win at most the 2 % that is left in the handler at 89 and 100, and so stays under 3 % by itself.
+
+**Where to look for 89 and 100 instead**, by their share of the time today, which is not what can be won:
+
+- **89:** from one opcode to the next and out to a handler, 20.6 %, and properties, 17.5 %. The first needs care: a trial for #2453 made the chain longer and found that dispatch does not set the pace there. So **properties first**.
+- **100:** the browser itself, 13.8 %, properties, 13.5 %, and the collector, 9.8 %. Its wait before the page can be used is in [first-usable.md](first-usable.md).
