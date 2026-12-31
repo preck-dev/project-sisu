@@ -47,7 +47,8 @@ fn storage_of(
     origin: &ImmutableOrigin,
 ) -> Result<(), Refused> {
     if record.holds_site_of_origin(origin) {
-        // An honest embedded document does not ask (`GlobalScope::is_embedded`).
+        // An honest embedded document asks only if an exception was removed since its load
+        // (`GlobalScope::is_embedded`).
         if record.shows_only_embedded(origin) {
             return Err(Refused::asked_by_a_page(
                 message,
@@ -200,7 +201,7 @@ pub fn web_storage_rule(
     match checked {
         Ok(()) => Some(message),
         Err(refused) => {
-            record.refuse(WEB_STORAGE, refused.message, refused.reason);
+            record.turn_away(WEB_STORAGE, &refused);
             answer_web_storage_refusal(message);
             None
         },
@@ -301,7 +302,7 @@ pub fn indexed_db_rule(
         Ok(()) => Some(message),
         // Dropped: the reply channel in the message closes, and what waits for it sees that.
         Err(refused) => {
-            record.refuse(INDEXED_DB, refused.message, refused.reason);
+            record.turn_away(INDEXED_DB, &refused);
             None
         },
     }

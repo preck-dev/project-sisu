@@ -497,8 +497,8 @@ pub struct Preferences {
     /// A site that is embedded in another one gets and sets no cookies, and keeps no storage
     /// (`docs/design/third-party.md`).
     pub network_cookies_third_party_blocked: bool,
-    /// The sites in whose pages embedded sites have their cookies all the same: host names,
-    /// separated by commas. Each is the registered domain of a site in the address field.
+    /// The sites in whose pages embedded sites have their cookies all the same. Each is the registered
+    /// domain of a site in the address field, as a host name.
     pub network_cookies_third_party_allowed_sites: Vec<String>,
     /// How long, in seconds, the process that writes the body of a request may say nothing of
     /// it before the request ends as a network error. Each chunk starts the time again, so a
