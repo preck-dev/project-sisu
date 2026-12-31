@@ -1,3 +1,9 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
 # A short way for `for`-`in` over an ordinary object (#2435)
 
 A loop over an ordinary object no longer records each name as met. It ends after the object's own names when every
@@ -40,7 +46,8 @@ a prototype with 500 hidden names and then one to list, 530,174 to 549,613 (+4 %
 ## Replays
 
 Two programs built with a recorded profile that differ only by this change, run in turns on recorded visits of the
-sites 14, 77 and 100 of the list. CPU cycles of the page's script thread.
+sites 14, 77 and 100 of the list. Both programs are on `cf9ce1201` (fork pull request 214, which did not land), so the
+absolute figures are not those of `dev`. CPU cycles of the page's script thread.
 
 First set, 5 pairs for each site (median):
 
