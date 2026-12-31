@@ -11739,6 +11739,13 @@ where
                         );
                         webview.focused_browsing_context_id = parent_pipeline.browsing_context_id;
                     }
+
+                    // A pointer that was over it is over its parent now, which is told when
+                    // the pointer leaves the window.
+                    if webview.hovered_browsing_context_id == Some(browsing_context_id) {
+                        webview.hovered_browsing_context_id =
+                            Some(parent_pipeline.browsing_context_id);
+                    }
                 },
             };
         }
