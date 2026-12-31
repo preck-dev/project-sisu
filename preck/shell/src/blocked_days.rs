@@ -89,7 +89,7 @@ impl BlockedDays {
                 Err(_) => this.unreadable = true,
             }
             if this.unreadable {
-                eprintln!(
+                note!(
                     "preck-shell: the count of blocked requests could not be read, and is left \
                      as it is"
                 );
@@ -111,7 +111,7 @@ impl BlockedDays {
             let Err(error) = std::fs::remove_file(file) &&
             error.kind() != io::ErrorKind::NotFound
         {
-            eprintln!("preck-shell: the count of blocked requests was not removed: {error}");
+            note!("preck-shell: the count of blocked requests was not removed: {error}");
         }
     }
 
@@ -167,7 +167,7 @@ impl BlockedDays {
         self.changed = false;
         self.written = Some(Instant::now());
         if let Err(error) = write(file, &self.days) {
-            eprintln!("preck-shell: the count of blocked requests was not written: {error}");
+            note!("preck-shell: the count of blocked requests was not written: {error}");
         }
     }
 }

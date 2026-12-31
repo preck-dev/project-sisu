@@ -146,9 +146,7 @@ impl App {
             match licences::Shown::write() {
                 Ok(shown) => self.licences = Some(shown),
                 Err(error) => {
-                    eprintln!(
-                        "preck-shell: the licences could not be written for the window: {error}"
-                    );
+                    note!("preck-shell: the licences could not be written for the window: {error}");
                     self.tabs.active_mut().notice =
                         Some(strings::settings::LICENCES_NOT_OPENED.to_owned());
                     return;
@@ -216,7 +214,7 @@ impl App {
         else {
             return Task::none();
         };
-        eprintln!("{}", node_action_line(request.action, &item));
+        note!("{}", node_action_line(request.action, &item));
         match request.action {
             AccessAction::Click if item.act != SettingsAct::None => self.settings_act(item.act),
             AccessAction::Focus => {

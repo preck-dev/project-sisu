@@ -363,7 +363,7 @@ impl App {
                 match result {
                     Ok(()) => println!("preck-shell: the check passed"),
                     Err(reason) => {
-                        eprintln!("preck-shell: the check failed: {reason}");
+                        note!("preck-shell: the check failed: {reason}");
                         EXIT_CODE.store(1, Ordering::Relaxed);
                     },
                 }

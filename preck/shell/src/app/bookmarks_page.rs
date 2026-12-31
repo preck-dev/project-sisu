@@ -93,7 +93,7 @@ impl App {
         if let Err(error) =
             bookmarks::write_changes(&mut self.bookmarks, self.bookmarks_store.as_ref())
         {
-            eprintln!("preck-shell: the bookmarks could not be written: {error}");
+            note!("preck-shell: the bookmarks could not be written: {error}");
             self.tabs.active_mut().notice = Some(strings::bookmarks::NOT_KEPT.to_owned());
         }
     }
@@ -217,8 +217,8 @@ impl App {
     /// The system's file window was closed, with the file the person chose or without one.
     pub(super) fn file_chosen(&mut self, place: Option<String>) -> Task<Message> {
         match &place {
-            Some(_) => eprintln!("preck-shell: the file window gave a file"),
-            None => eprintln!("preck-shell: the file window gave no file"),
+            Some(_) => note!("preck-shell: the file window gave a file"),
+            None => note!("preck-shell: the file window gave no file"),
         }
         self.bookmarks.chosen(place.as_deref());
         let moved = self.set_focus(Focus::Page);
@@ -274,7 +274,7 @@ impl App {
         else {
             return Task::none();
         };
-        eprintln!(
+        note!(
             "preck-shell: an assistive tool asked {:?} of {stop:?} on the bookmarks page",
             request.action
         );
