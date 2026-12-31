@@ -8,9 +8,12 @@
 //! The numbers are fixed until a content process has a memory budget of its own.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::thread::ThreadId;
 
+use preck_wasm_compiler::ARTIFACT_BYTES;
 use wasmtime::ResourceLimiter;
 
 /// Bytes of one module. What compiling it may take is bounded by the compiler's process.
@@ -34,40 +37,80 @@ const GLOBALS: usize = 100_000;
 static MEMORY_IN_USE: AtomicUsize = AtomicUsize::new(0);
 static MEMORIES_IN_USE: AtomicUsize = AtomicUsize::new(0);
 static CODE_IN_USE: AtomicUsize = AtomicUsize::new(0);
-/// Bytes of compiled code that is loaded, found no room in [`PROCESS_CODE`] and waits for the
-/// script's thread to collect.
-static CODE_WAITING: AtomicUsize = AtomicUsize::new(0);
+/// Bytes of compiled code that is loaded, found no room in [`PROCESS_CODE`] and waits for a
+/// script's thread to collect: what the modules of each thread have.
+static CODE_WAITING: LazyLock<Mutex<HashMap<ThreadId, usize>>> = LazyLock::new(Mutex::default);
+/// The most of it for one thread, which is what one module's code may have, and for all.
+const THREAD_WAITING: usize = ARTIFACT_BYTES;
+const PROCESS_WAITING: usize = 4 * THREAD_WAITING;
+
+/// What the process may hold and the collector gives back.
+#[derive(Clone, Copy)]
+enum Share {
+    Bytes,
+    Memories,
+    Code,
+}
+
+impl Share {
+    /// The count of the process, and its limit.
+    fn of_process(self) -> (&'static AtomicUsize, usize) {
+        match self {
+            Share::Bytes => (&MEMORY_IN_USE, PROCESS_MEMORY),
+            Share::Memories => (&MEMORIES_IN_USE, PROCESS_MEMORIES),
+            Share::Code => (&CODE_IN_USE, PROCESS_CODE),
+        }
+    }
+}
 
 thread_local! {
-    /// How often something of this thread did not fit in what the process may hold, since a
-    /// realm of this thread last gave its share back.
-    static FULL: Cell<u32> = const { Cell::new(0) };
+    /// For each [`Share`]: how often this thread found no room in it since the count began, and
+    /// what it asked for the last time.
+    static FULL: [Cell<(u32, usize)>; 3] = const { [const { Cell::new((0, 0)) }; 3] };
     /// The collections that this thread has made because of it.
     static COLLECTIONS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Tries `take`, which takes a share of what the process may hold. What removed frames and pages
-/// that were left have of it comes back only when the collector takes their realms, so if there
-/// is no room the thread's heap is collected and `take` is tried once more.
+/// Takes `more` of `share` from what the process may hold. What removed frames and pages that
+/// were left have of it comes back only when the collector takes their realms, so if there is
+/// no room the thread's heap is collected and it is tried once more.
 ///
-/// A page can ask in a loop. So only the 1st, 2nd, 4th, 8th, ... time that there is no room
-/// collects, and the count begins anew when a realm's share is given back.
+/// A page can ask in a loop. So only the 1st, 2nd, 4th, 8th, ... time that there is no room for
+/// a kind of share collects, and the count begins anew only when a realm gives back some of that
+/// kind and what was asked then fits ([`given_back`]). A page can make and drop realms that
+/// hold something else, or less than it asks for: those do not begin the count anew.
 ///
 /// The collection may run inside a call from Wasm (`memory.grow`), as one can at any allocation
 /// of a script that Wasm has called: the state of the realm whose store runs is rooted by its
 /// entry, and what a collection frees are other stores.
-fn take_or_collect(mut take: impl FnMut() -> bool) -> bool {
-    if take() {
+fn take_or_collect(share: Share, more: usize) -> bool {
+    let (used, limit) = share.of_process();
+    if take(used, more, limit) {
         return true;
     }
-    let full = FULL.get().saturating_add(1);
-    FULL.set(full);
-    if !full.is_power_of_two() {
+    let times = FULL.with(|full| {
+        let times = full[share as usize].get().0.saturating_add(1);
+        full[share as usize].set((times, more));
+        times
+    });
+    if !times.is_power_of_two() {
         return false;
     }
     COLLECTIONS.set(COLLECTIONS.get() + 1);
     boa_gc::force_collect();
-    take()
+    take(used, more, limit)
+}
+
+/// Some of `share` has come back on this thread: if what was last refused now fits, the count of
+/// refusals begins anew.
+fn given_back(share: Share) {
+    let (used, limit) = share.of_process();
+    FULL.with(|full| {
+        let asked = full[share as usize].get().1;
+        if used.load(Ordering::Relaxed).saturating_add(asked) <= limit {
+            full[share as usize].set((0, 0));
+        }
+    });
 }
 
 /// The collections that the limits of the process have made on this thread. For tests.
@@ -89,35 +132,50 @@ impl Code {
     /// [`take`](Self::take), and once more after a collection ([`take_or_collect`]). Only for
     /// the script's thread: a compile thread has no heap that holds anything.
     pub(super) fn take_or_collect(bytes: usize) -> Option<Code> {
-        let mut code = None;
-        take_or_collect(|| {
-            code = Code::take(bytes);
-            code.is_some()
-        });
-        code
+        take_or_collect(Share::Code, bytes).then(|| Code(bytes))
     }
 }
 
 impl Drop for Code {
     fn drop(&mut self) {
         CODE_IN_USE.fetch_sub(self.0, Ordering::Relaxed);
+        given_back(Share::Code);
     }
 }
 
-/// The room of one compiled module that waits for a collection. All of them together have at
-/// most what one module's code may have, so that what is loaded and not counted stays bounded.
-pub(super) struct CodeWaiting(usize);
+/// The room of one compiled module that waits for a collection, out of what the thread that
+/// asked for it may have. A thread that is busy and does not come to its modules so keeps
+/// no more than its own room from the others. All together stay bounded, as what is loaded and
+/// not counted must.
+pub(super) struct CodeWaiting(ThreadId, usize);
 
 impl CodeWaiting {
-    pub(super) fn take(bytes: usize) -> Option<CodeWaiting> {
-        take(&CODE_WAITING, bytes, preck_wasm_compiler::ARTIFACT_BYTES).then(|| CodeWaiting(bytes))
+    pub(super) fn take(asker: ThreadId, bytes: usize) -> Option<CodeWaiting> {
+        let mut waiting = code_waiting();
+        let all: usize = waiting.values().sum();
+        let own = waiting.get(&asker).copied().unwrap_or(0);
+        if own + bytes > THREAD_WAITING || all + bytes > PROCESS_WAITING {
+            return None;
+        }
+        waiting.insert(asker, own + bytes);
+        Some(CodeWaiting(asker, bytes))
     }
 }
 
 impl Drop for CodeWaiting {
     fn drop(&mut self) {
-        CODE_WAITING.fetch_sub(self.0, Ordering::Relaxed);
+        let mut waiting = code_waiting();
+        if let Some(bytes) = waiting.get_mut(&self.0) {
+            *bytes -= self.1;
+            if *bytes == 0 {
+                waiting.remove(&self.0);
+            }
+        }
     }
+}
+
+fn code_waiting() -> MutexGuard<'static, HashMap<ThreadId, usize>> {
+    CODE_WAITING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What the store of one realm has taken. Wasmtime does not say when a memory or a store is
@@ -201,7 +259,7 @@ impl Limits {
         let fits = self.taken.tables.saturating_add(tables) <= TABLES &&
             self.taken.globals.saturating_add(globals) <= GLOBALS &&
             self.taken.memories.saturating_add(memories) <= REALM_MEMORIES &&
-            take_or_collect(|| take(&MEMORIES_IN_USE, memories, PROCESS_MEMORIES));
+            take_or_collect(Share::Memories, memories);
         if fits {
             self.taken.tables += tables;
             self.taken.globals += globals;
@@ -247,7 +305,7 @@ impl ResourceLimiter for Limits {
             return Ok(false);
         }
         let fits = self.taken.memory.saturating_add(more) <= REALM_MEMORY &&
-            take_or_collect(|| take(&MEMORY_IN_USE, more, PROCESS_MEMORY));
+            take_or_collect(Share::Bytes, more);
         if fits {
             self.taken.memory += more;
             self.growing = more;
@@ -307,10 +365,12 @@ impl Drop for Limits {
     fn drop(&mut self) {
         MEMORY_IN_USE.fetch_sub(self.taken.memory, Ordering::Relaxed);
         MEMORIES_IN_USE.fetch_sub(self.taken.memories, Ordering::Relaxed);
-        // A store goes only with its realm, which the collector takes. A module's code alone
-        // does not count: a page can drop one in every turn of a loop.
-        if self.taken.memory > 0 || self.taken.memories > 0 || !self.code.is_empty() {
-            FULL.set(0);
+        // The code says so itself, when the last that holds it goes.
+        if self.taken.memory > 0 {
+            given_back(Share::Bytes);
+        }
+        if self.taken.memories > 0 {
+            given_back(Share::Memories);
         }
     }
 }
@@ -379,5 +439,48 @@ mod tests {
         limits.give_back(before);
         assert_eq!((limits.taken.memories, limits.taken.memory), (1, 0));
         assert_eq!((limits.taken.instances, limits.taken.tables), (1, 1));
+    }
+
+    #[test]
+    fn code_that_comes_back_begins_the_count_anew_once_what_was_asked_fits() {
+        let _all = ALL_CODE.lock().unwrap_or_else(PoisonError::into_inner);
+        let large = Code::take(PROCESS_CODE - 1000).expect("there is room");
+        let small = Code::take(1000).expect("the rest");
+        let collections = collections_for_limits();
+        // At the 1st, 2nd and 4th.
+        for _ in 0..5 {
+            assert!(Code::take_or_collect(2000).is_none());
+        }
+        assert_eq!(collections_for_limits(), collections + 3);
+        // Not enough for what was asked.
+        drop(small);
+        assert!(Code::take_or_collect(2000).is_none());
+        assert_eq!(collections_for_limits(), collections + 3);
+        drop(large);
+        let _again = Code::take(PROCESS_CODE).expect("all of it");
+        assert!(Code::take_or_collect(2000).is_none());
+        assert_eq!(collections_for_limits(), collections + 4);
+    }
+
+    #[test]
+    fn a_thread_that_holds_all_its_room_for_code_leaves_the_others_theirs() {
+        let _all = ALL_CODE.lock().unwrap_or_else(PoisonError::into_inner);
+        let thread = || {
+            std::thread::spawn(|| std::thread::current().id())
+                .join()
+                .unwrap()
+        };
+        let busy = thread();
+        let held = CodeWaiting::take(busy, THREAD_WAITING).expect("its room");
+        assert!(CodeWaiting::take(busy, 1).is_none());
+        // Three more threads have theirs, and then the process has none left.
+        let others: Vec<_> = (0..3)
+            .map(|_| CodeWaiting::take(thread(), THREAD_WAITING).expect("its own room"))
+            .collect();
+        assert!(CodeWaiting::take(thread(), 1).is_none());
+        drop(held);
+        assert!(CodeWaiting::take(busy, THREAD_WAITING).is_some());
+        drop(others);
+        assert!(code_waiting().is_empty());
     }
 }
