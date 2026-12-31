@@ -136,6 +136,32 @@ fn a_compiler_is_not_dumpable_and_has_its_limits() {
     process.kill();
 }
 
+/// The limit on threads (issue #2124) must not end an honest compiler. On Linux there is one
+/// thread; on Windows the system starts some of its own, which are printed here.
+#[test]
+fn a_compiler_stays_within_its_limit_of_threads() {
+    let (mut process, bytes, reply) = start(CompilerLockdown::new());
+    let limit = process.thread_limit().expect("a limit of threads");
+    assert_eq!(
+        limit,
+        if cfg!(windows) { 16 } else { 1 },
+        "the stated limit"
+    );
+    bytes.send(module(20, 20_000)).unwrap();
+    let mut most = 0;
+    loop {
+        most = most.max(process.threads().unwrap_or(0));
+        match reply.try_recv_timeout(Duration::from_millis(5)) {
+            Ok(Reply::Compiled { .. }) => break,
+            Err(ipc_channel::TryRecvError::Empty) => {},
+            other => panic!("not compiled: {:?}", other.map(|_| "another reply")),
+        }
+    }
+    process.kill();
+    println!("the most threads of a compiler that was seen: {most}, of at most {limit}");
+    assert!((1..=limit).contains(&most), "{most} threads");
+}
+
 #[test]
 fn a_compile_over_the_memory_limit_ends_the_compiler() {
     let (_process, bytes, reply) = start(CompilerLockdown::new().max_memory(32 << 20));

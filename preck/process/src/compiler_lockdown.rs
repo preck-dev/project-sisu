@@ -9,7 +9,9 @@
 //! The process runs a compiler on bytes that a page chose. It is given its channels after it has
 //! locked itself down. Its **limits** are held by the system: its memory and its processor time.
 //! At either the process ends, or its allocation fails and it aborts. The wall time is held by
-//! whoever started it. How the rest is held is each system's: [`linux.rs`] and [`windows.rs`].
+//! whoever started it, and so is the limit on its threads on Windows
+//! ([`ChildProcess::threads_over_limit`](crate::ChildProcess::threads_over_limit)). How the rest
+//! is held is each system's: [`linux.rs`] and [`windows.rs`].
 //!
 //! [`linux.rs`]: ../src/compiler_lockdown/linux.rs
 //! [`windows.rs`]: ../src/compiler_lockdown/windows.rs

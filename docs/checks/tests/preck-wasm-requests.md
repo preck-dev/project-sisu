@@ -15,3 +15,4 @@ The `cargo test` steps of this crate in the two build workflows, one row for eac
 ## `cargo test -p preck-wasm-requests --features service`
 
 - `src/service.rs`: a share is given a second compiler only while no other waits for its first, and the processes of one share have one turn between them (issue #2070).
+- `tests/threads.rs` (Windows; it does nothing elsewhere): the service ends a compiler that has more threads than it may have, and leaves one with a few (issue #2124). The test program is itself the compiler.
