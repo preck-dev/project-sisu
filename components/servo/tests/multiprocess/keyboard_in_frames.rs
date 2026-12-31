@@ -17,7 +17,7 @@ use http::header::{self, HeaderValue};
 use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
-use net::test_util::{Server, make_body, make_server, replace_host_table};
+use net::test_util::{Server, make_body, make_server, make_ssl_server, replace_host_table};
 use servo::{
     InputEvent, JSValue, Key, KeyState, KeyboardEvent, MouseButton, NamedKey, WebView,
     WebViewBuilder,
@@ -40,8 +40,8 @@ tests![
     test_a_frame_that_was_clicked_takes_the_keyboard_in_several_processes,
     test_a_frame_that_is_not_shown_gets_no_keyboard_in_one_process,
     test_a_frame_that_is_not_shown_gets_no_keyboard_in_several_processes,
-    test_the_page_focuses_a_sandboxed_frame_in_one_process,
-    test_the_page_focuses_a_sandboxed_frame_in_several_processes,
+    test_the_page_focuses_an_https_frame_of_its_host_in_one_process,
+    test_the_page_focuses_an_https_frame_of_its_host_in_several_processes,
 ];
 
 /// The page of the tab. `run` moves the focus and then hears from a frame, which it can only once
@@ -89,7 +89,25 @@ document.body.append(frame);
 struct Tab {
     servo_test: ServoTest,
     webview: WebView,
-    _server: Server,
+    /// The same host over `https`: another origin and another site, in one script thread.
+    secure: Url,
+    _servers: [Server; 2],
+}
+
+fn serve(
+    request: HyperRequest<Incoming>,
+    response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>,
+) {
+    let body = match request.uri().path() {
+        "/top" => TOP,
+        "/mid" => MID,
+        "/frame" => FRAME,
+        _ => "",
+    };
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
+    *response.body_mut() = make_body(body.as_bytes().to_vec());
 }
 
 impl Tab {
@@ -97,6 +115,7 @@ impl Tab {
         let servo_test = ServoTest::new_with_builder(|builder| {
             let mut opts = opts::Opts::default();
             opts.multiprocess = multiprocess;
+            opts.ignore_certificate_errors = true;
             let mut preferences = servo::Preferences::default();
             preferences.network_proxy_mode = "none".into();
             builder.opts(opts).preferences(preferences)
@@ -105,29 +124,15 @@ impl Tab {
             ["a.localhost", "b.localhost", "c.localhost"]
                 .map(|host| (host.to_owned(), "127.0.0.1".parse().unwrap())),
         ));
-        let (server, url) = make_server(
-            move |request: HyperRequest<Incoming>,
-                  response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
-                if request.uri().path() == "/boxed" {
-                    response.headers_mut().insert(
-                        header::CONTENT_SECURITY_POLICY,
-                        HeaderValue::from_static("sandbox allow-scripts"),
-                    );
-                }
-                let body = match request.uri().path() {
-                    "/top" => TOP,
-                    "/mid" => MID,
-                    "/frame" | "/boxed" => FRAME,
-                    _ => "",
-                };
-                response
-                    .headers_mut()
-                    .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
-                *response.body_mut() = make_body(body.as_bytes().to_vec());
-            },
-        );
-        let mut address: Url = url.url().into_url();
-        address.set_host(Some("a.localhost")).unwrap();
+        let (server, url) = make_server(serve);
+        let (secure_server, secure_url) = make_ssl_server(serve);
+        let on_a = |url: Url| {
+            let mut url = url;
+            url.set_host(Some("a.localhost")).unwrap();
+            url
+        };
+        let address = on_a(url.url().into_url());
+        let secure = on_a(secure_url.url().into_url());
         let delegate = Rc::new(WebViewDelegateImpl::default());
         let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
             .delegate(delegate.clone())
@@ -136,7 +141,8 @@ impl Tab {
         let tab = Tab {
             servo_test,
             webview,
-            _server: server,
+            secure,
+            _servers: [server, secure_server],
         };
         for name in ["other", "third", "same"] {
             tab.hear(&format!("{name} ready"));
@@ -249,6 +255,13 @@ fn the_page_hands_the_keyboard_to_a_frame(multiprocess: bool) {
     let tab = Tab::new(multiprocess);
     tab.take_back();
 
+    // The frame's window, which the page reaches only through the constellation. First, while
+    // nobody has used the frame.
+    tab.run("frames.third.focus()");
+    tab.tell("third", "nothing");
+    assert_eq!(tab.press("x"), "third");
+    tab.take_back();
+
     // The frame element. The frame may then move it among its own fields, also after it has
     // gone to another document.
     tab.run("document.getElementById('other').focus()");
@@ -266,12 +279,6 @@ fn the_page_hands_the_keyboard_to_a_frame(multiprocess: bool) {
     assert_eq!(tab.press("m"), "again");
     tab.tab_to("third");
     assert_eq!(tab.press("n"), "third");
-
-    // The frame's window, which the page reaches only through the constellation.
-    tab.take_back();
-    tab.run("frames.third.focus()");
-    tab.tell("third", "nothing");
-    assert_eq!(tab.press("x"), "third");
 }
 
 fn a_frame_that_was_clicked_takes_the_keyboard(multiprocess: bool) {
@@ -298,6 +305,8 @@ fn a_frame_that_was_clicked_takes_the_keyboard(multiprocess: bool) {
 fn a_frame_that_is_not_shown_gets_no_keyboard(multiprocess: bool) {
     let tab = Tab::new(multiprocess);
     tab.add_frame("mid", "/mid", "inner");
+    // A frame that goes elsewhere before it has loaded leaves no entry in the history.
+    while tab.run("frames.mid.document.readyState") != JSValue::String("complete".into()) {}
     // The page keeps a handle to the inner frame, whose document goes into the history.
     tab.run("window.kept = frames.mid.frames[0]; frames.mid.location = '/frame?next'");
     tab.hear("next ready");
@@ -308,15 +317,15 @@ fn a_frame_that_is_not_shown_gets_no_keyboard(multiprocess: bool) {
     assert_eq!(tab.press("q"), "top");
 }
 
-fn the_page_focuses_a_sandboxed_frame(multiprocess: bool) {
+fn the_page_focuses_an_https_frame_of_its_host(multiprocess: bool) {
     let tab = Tab::new(multiprocess);
-    // Of an origin of its own only by its header, so in the script thread of the page.
-    tab.add_frame("boxed", "/boxed?boxed", "boxed");
+    let address = tab.secure.join("frame?secure").unwrap();
+    tab.add_frame("secure", address.as_str(), "secure");
     tab.take_back();
 
-    tab.run("frames.boxed.focus()");
-    tab.tell("boxed", "nothing");
-    assert_eq!(tab.press("j"), "boxed");
+    tab.run("frames.secure.focus()");
+    tab.tell("secure", "nothing");
+    assert_eq!(tab.press("j"), "secure");
 }
 
 fn test_a_frame_that_is_not_shown_gets_no_keyboard_in_one_process() {
@@ -327,12 +336,12 @@ fn test_a_frame_that_is_not_shown_gets_no_keyboard_in_several_processes() {
     a_frame_that_is_not_shown_gets_no_keyboard(true);
 }
 
-fn test_the_page_focuses_a_sandboxed_frame_in_one_process() {
-    the_page_focuses_a_sandboxed_frame(false);
+fn test_the_page_focuses_an_https_frame_of_its_host_in_one_process() {
+    the_page_focuses_an_https_frame_of_its_host(false);
 }
 
-fn test_the_page_focuses_a_sandboxed_frame_in_several_processes() {
-    the_page_focuses_a_sandboxed_frame(true);
+fn test_the_page_focuses_an_https_frame_of_its_host_in_several_processes() {
+    the_page_focuses_an_https_frame_of_its_host(true);
 }
 
 fn test_a_frame_of_another_site_does_not_take_the_keyboard_in_one_process() {
