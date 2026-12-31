@@ -4,7 +4,7 @@
 use std::cell::{Cell, Ref};
 
 use app_units::Au;
-use embedder_traits::MouseButton;
+use embedder_traits::{MouseButton, ScriptBlocks};
 use euclid::num::Zero;
 use euclid::{Point2D, Rect};
 use html5ever::local_name;
@@ -25,6 +25,7 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::str::DOMString;
 use crate::dom::element::Element;
 use crate::dom::event::Event;
+use crate::dom::eventtarget::EventTarget;
 use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
 use crate::dom::html::form_controls::input_type::{SpecificInputType, ValueChangeEvents};
 use crate::dom::htmlformelement::HTMLFormElement;
@@ -258,6 +259,18 @@ impl SpecificInputType for RangeInputType {
     }
 
     fn update_shadow_tree(&self, cx: &mut JSContext, input: &HTMLInputElement) {
+        // A finger drags the thumb and the page must stay, so a scroll from here waits for
+        // script like one under a listener. A wheel does not move the thumb.
+        input.owner_window().layout().set_blocks_of_node(
+            input.upcast::<Node>().to_opaque(),
+            input
+                .upcast::<EventTarget>()
+                .blocked_scrolls()
+                .union(ScriptBlocks {
+                    wheel: false,
+                    touch: true,
+                }),
+        );
         self.ensure_shadow_tree(cx, input.upcast())
             .update(cx, self, input)
     }

@@ -2863,15 +2863,10 @@ impl Node {
                 // Step 3.1. Set inclusiveDescendant’s node document to document.
                 descendant.set_owner_doc(document);
 
-                // A listener moves with its node, to a document that may not have had one.
-                if descendant
-                    .upcast::<EventTarget>()
-                    .has_non_passive_listener(&"wheel".into())
-                {
-                    document
-                        .window()
-                        .layout()
-                        .note_listener_that_can_prevent_wheel();
+                // A listener moves with its node, to the layout of another document.
+                let events = descendant.upcast::<EventTarget>();
+                if events.blocked_scrolls() != Default::default() {
+                    events.tell_layout_of_blocked_scrolls();
                 }
 
                 // Step 3.2. If inclusiveDescendant is a shadow root and if any of the following

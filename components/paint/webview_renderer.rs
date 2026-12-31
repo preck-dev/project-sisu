@@ -5,13 +5,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 use embedder_traits::{
     AnimationState, InputEvent, InputEventAndId, InputEventId, InputEventResult, MouseButton,
-    MouseButtonAction, PaintHitTestResult, Scroll, TouchAction, TouchEvent, TouchEventType,
-    ViewportDetails, WebViewPoint, WheelEvent,
+    MouseButtonAction, PaintHitTestResult, ScriptBlocks, Scroll, TouchAction, TouchEvent,
+    TouchEventType, ViewportDetails, WebViewPoint, WheelEvent,
 };
 use euclid::{Box2D, Rect, Scale, Size2D, Vector2D};
 use log::{debug, warn};
@@ -118,7 +118,10 @@ pub(crate) struct WebViewRenderer {
     /// A map of pending wheel events. These are events that have been sent to script,
     /// but are waiting for processing. When they are handled by script, they may trigger
     /// scroll events depending on whether `preventDefault()` was called on the event.
-    pending_wheel_events: FxHashMap<InputEventId, WheelEvent>,
+    pending_wheel_events: FxHashMap<InputEventId, (WheelEvent, Instant)>,
+    /// How long input that has just begun to wait for script waits at most, until the timer
+    /// for it is set.
+    new_script_wait: Option<Duration>,
     /// The mouse buttons that were pressed on the page and not yet released, each with what
     /// was hit and where the viewport of that document began. A release outside the page
     /// hits nothing, and goes to the document of the press.
@@ -190,6 +193,7 @@ impl WebViewRenderer {
             touch_handler: TouchHandler::new(webview_id),
             pending_scroll_zoom_events: Default::default(),
             pending_wheel_events: Default::default(),
+            new_script_wait: None,
             pressed_buttons: Default::default(),
             scroll_glides: Default::default(),
             observing_scroll_glides: false,
@@ -544,7 +548,7 @@ impl WebViewRenderer {
         &mut self,
         render_api: &RenderApi,
         event: InputEventAndId,
-    ) -> Option<Option<PipelineId>> {
+    ) -> Option<Option<(PipelineId, ScriptBlocks)>> {
         let event_point = event
             .event
             .point()
@@ -610,14 +614,24 @@ impl WebViewRenderer {
             }
         }
 
-        let hit_pipeline = hit_test_result.as_ref().map(|hit| hit.pipeline_id);
+        // What a scroll over this place waits for: the listeners there and around it.
+        let hit_place = hit_test_result.as_ref().map(|hit| {
+            let everywhere = self
+                .pipelines
+                .get(&hit.pipeline_id)
+                .map_or(ScriptBlocks::ALL, |details| details.blocks_everywhere);
+            (hit.pipeline_id, everywhere.union(hit.blocks))
+        });
+        if is_touch_down && let Some((_, blocks)) = hit_place {
+            self.touch_handler.note_touch_down_place(blocks.touch);
+        }
         if let Err(error) = self.embedder_to_constellation_sender.send(
             EmbedderToConstellationMessage::ForwardInputEvent(self.id, event, hit_test_result),
         ) {
             warn!("Sending event to constellation failed ({error:?}).");
             None
         } else {
-            Some(hit_pipeline)
+            Some(hit_place)
         }
     }
 
@@ -641,16 +655,14 @@ impl WebViewRenderer {
         if let Some(wheel_event) = wheel_event {
             // Where no script could prevent the scroll, it does not wait for script's answer,
             // which comes late while script is busy.
-            let at_once = sent.flatten().is_some_and(|pipeline_id| {
-                self.pipelines
-                    .get(&pipeline_id)
-                    .is_some_and(|details| !details.can_prevent_wheel)
-            });
+            let at_once = sent.flatten().is_some_and(|(_, blocks)| !blocks.wheel);
             if at_once {
                 self.scroll_by_wheel(wheel_event);
             } else {
                 // The answer is handled on this thread, so never before this.
-                self.pending_wheel_events.insert(id, wheel_event);
+                let deadline = self.begin_script_wait();
+                self.pending_wheel_events
+                    .insert(id, (wheel_event, deadline));
             }
         }
         sent.is_some()
@@ -679,8 +691,18 @@ impl WebViewRenderer {
         // are processed immediately and can be ignored once they have been sent to the
         // Constellation. Moves within the slop are not post-processed either.
         if cancelable && !suppressed && result {
-            self.touch_handler
-                .add_pending_touch_input_event(id, event.touch_id, event_type);
+            // Only what may still hold a scroll back has a time limit.
+            let deadline = (matches!(event_type, TouchEventType::Down | TouchEventType::Move) &&
+                !self
+                    .touch_handler
+                    .move_allowed(self.touch_handler.current_sequence_id))
+            .then(|| self.begin_script_wait());
+            self.touch_handler.add_pending_touch_input_event(
+                id,
+                event.touch_id,
+                event_type,
+                deadline,
+            );
         }
 
         result
@@ -817,11 +839,17 @@ impl WebViewRenderer {
             sequence_id,
             event_type,
             touch_id,
+            ..
         } = pending_touch_input_event;
+
+        // A move that was allowed because script took too long stays allowed.
+        let too_late = self.touch_handler.scrolls_regardless(sequence_id);
 
         // A touch is left to the paint side only if neither script nor a
         // user agent widget processed it.
-        if result.intersects(InputEventResult::DefaultPrevented | InputEventResult::Consumed) {
+        if result.intersects(InputEventResult::DefaultPrevented | InputEventResult::Consumed) &&
+            !(too_late && matches!(event_type, TouchEventType::Move))
+        {
             debug!(
                 "Touch event {:?} in sequence {:?} prevented or consumed",
                 event_type, sequence_id
@@ -1208,6 +1236,7 @@ impl WebViewRenderer {
                         external_scroll_id: node,
                         // Nothing was touched. No restriction.
                         touch_action: TouchAction::Auto,
+                        blocks: Default::default(),
                     },
                     external_scroll_id: node,
                     offset,
@@ -1295,6 +1324,7 @@ impl WebViewRenderer {
                 external_scroll_id: node,
                 // Nothing was touched. No restriction.
                 touch_action: TouchAction::Auto,
+                blocks: Default::default(),
             },
             external_scroll_id: node,
             offset,
@@ -1389,6 +1419,7 @@ impl WebViewRenderer {
                 external_scroll_id: node,
                 // Nothing was touched. No restriction.
                 touch_action: TouchAction::Auto,
+                blocks: Default::default(),
             },
             external_scroll_id: node,
             offset,
@@ -1541,6 +1572,7 @@ impl WebViewRenderer {
             external_scroll_id,
             // No display list hit test item. No restriction.
             touch_action: TouchAction::Auto,
+            blocks: Default::default(),
         };
 
         self.scroll_glides
@@ -1733,10 +1765,54 @@ impl WebViewRenderer {
                 );
         }
 
-        if let Some(wheel_event) = self.pending_wheel_events.remove(&id) &&
+        if let Some((wheel_event, _)) = self.pending_wheel_events.remove(&id) &&
             !result.contains(InputEventResult::DefaultPrevented)
         {
             self.scroll_by_wheel(wheel_event);
+        }
+    }
+
+    /// Note that input now waits for script, and return until when it does at most.
+    fn begin_script_wait(&mut self) -> Instant {
+        let limit = Duration::from_millis(pref!(input_event_script_wait_ms).max(0) as u64);
+        self.new_script_wait = Some(limit);
+        Instant::now() + limit
+    }
+
+    /// The time for which a timer is to be set, if input has begun to wait for script since
+    /// this was asked the last time.
+    pub(crate) fn take_new_script_wait(&mut self) -> Option<Duration> {
+        self.new_script_wait.take()
+    }
+
+    /// Scroll for the input that has waited for script for too long. What script answers
+    /// later no longer changes the scroll.
+    pub(crate) fn stop_waiting_for_script(
+        &mut self,
+        now: Instant,
+        repaint_reason: &Cell<RepaintReason>,
+    ) {
+        let mut late: Vec<_> = self
+            .pending_wheel_events
+            .iter()
+            .filter(|(_, (_, deadline))| *deadline <= now)
+            .map(|(id, (_, deadline))| (*deadline, *id))
+            .collect();
+        late.sort_by_key(|(deadline, _)| *deadline);
+        for (_, id) in late {
+            if let Some((wheel_event, _)) = self.pending_wheel_events.remove(&id) {
+                self.scroll_by_wheel(wheel_event);
+            }
+        }
+
+        let allowed = self.touch_handler.allow_what_waited_too_long(now);
+        if !allowed.is_empty() {
+            self.pending_scroll_zoom_events.extend(allowed);
+            self.touch_handler
+                .add_touch_move_refresh_observer_if_necessary(
+                    self.refresh_driver.clone(),
+                    repaint_reason,
+                );
         }
     }
 

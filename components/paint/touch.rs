@@ -4,6 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Instant;
 
 use embedder_traits::{
     InputEventId, PaintHitTestResult, Scroll, TouchEventType, TouchId, TouchPointerType,
@@ -194,6 +195,10 @@ pub struct TouchSequenceInfo {
     /// Once the first move has been processed by script, we can transition to
     /// non-cancellable events, and directly perform the pan without waiting for script.
     pub prevent_move: TouchMoveAllowed,
+    /// Script took too long, so the scroll goes on whatever it answers.
+    scrolls_regardless: bool,
+    /// Moves are allowed only because no listener was where the finger went down.
+    allowed_by_place: bool,
     /// Move operation waiting to be processed in the touch sequence.
     ///
     /// This is only used while the first touch move is processed in script.
@@ -311,6 +316,8 @@ impl TouchHandler {
             touch_ids_in_move: FxHashSet::default(),
             prevent_click: false,
             prevent_move: TouchMoveAllowed::Pending,
+            scrolls_regardless: false,
+            allowed_by_place: false,
             pending_touch_move_actions: vec![],
             hit_test_result_cache: None,
             pan_policy_input: None,
@@ -367,7 +374,9 @@ impl TouchHandler {
 
     pub(crate) fn prevent_move(&mut self, sequence_id: TouchSequenceId) {
         if let Some(sequence) = self.touch_sequence_map.get_mut(&sequence_id) {
-            sequence.prevent_move = TouchMoveAllowed::Prevented;
+            if !sequence.scrolls_regardless {
+                sequence.prevent_move = TouchMoveAllowed::Prevented;
+            }
         } else {
             warn!("TouchSequenceInfo corresponding to the sequence number has been deleted.");
         }
@@ -379,6 +388,59 @@ impl TouchHandler {
         self.touch_sequence_map
             .get(&sequence_id)
             .is_none_or(|sequence| sequence.prevent_move == TouchMoveAllowed::Allowed)
+    }
+
+    /// A finger went down at a place where a listener could (`held`) or could not prevent the
+    /// scroll. Where none could, moves do not wait for script.
+    pub(crate) fn note_touch_down_place(&mut self, held: bool) {
+        let Some(sequence) = self.try_get_current_touch_sequence_mut() else {
+            return;
+        };
+        if !held {
+            if sequence.touch_count() == 1 && sequence.prevent_move == TouchMoveAllowed::Pending {
+                sequence.prevent_move = TouchMoveAllowed::Allowed;
+                sequence.allowed_by_place = true;
+            }
+        } else if sequence.allowed_by_place {
+            // Another finger on a place with a listener: wait for script from now on.
+            sequence.allowed_by_place = false;
+            sequence.prevent_move = TouchMoveAllowed::Pending;
+        }
+    }
+
+    /// Whether script took too long to answer for this sequence.
+    pub(crate) fn scrolls_regardless(&self, sequence_id: TouchSequenceId) -> bool {
+        self.touch_sequence_map
+            .get(&sequence_id)
+            .is_some_and(|sequence| sequence.scrolls_regardless)
+    }
+
+    /// Allow the moves of the sequences whose events have waited for script for too long, and
+    /// return the moves that were held back.
+    pub(crate) fn allow_what_waited_too_long(&mut self, now: Instant) -> Vec<ScrollZoomEvent> {
+        let late: Vec<_> = self
+            .pending_touch_input_events
+            .borrow()
+            .values()
+            .filter(|event| event.deadline.is_some_and(|deadline| deadline <= now))
+            .map(|event| event.sequence_id)
+            .collect();
+        let mut actions = Vec::new();
+        for sequence_id in late {
+            let Some(sequence) = self.touch_sequence_map.get_mut(&sequence_id) else {
+                continue;
+            };
+            if sequence.prevent_move != TouchMoveAllowed::Pending {
+                continue;
+            }
+            sequence.prevent_move = TouchMoveAllowed::Allowed;
+            sequence.scrolls_regardless = true;
+            if let TouchSequenceState::PendingFling { velocity, point } = sequence.state {
+                sequence.state = TouchSequenceState::Flinging { velocity, point };
+            }
+            actions.append(&mut sequence.pending_touch_move_actions);
+        }
+        actions
     }
 
     /// How a `touchmove` that produced no scroll action should be forwarded.
@@ -494,6 +556,8 @@ impl TouchHandler {
                     touch_ids_in_move: FxHashSet::default(),
                     prevent_click: false,
                     prevent_move: TouchMoveAllowed::Pending,
+                    scrolls_regardless: false,
+                    allowed_by_place: false,
                     pending_touch_move_actions: vec![],
                     hit_test_result_cache: None,
                     pan_policy_input: None,
@@ -859,10 +923,12 @@ impl TouchHandler {
         id: InputEventId,
         touch_id: TouchId,
         event_type: TouchEventType,
+        deadline: Option<Instant>,
     ) {
         self.pending_touch_input_events.borrow_mut().insert(
             id,
             PendingTouchInputEvent {
+                deadline,
                 event_type,
                 sequence_id: self.current_sequence_id,
                 touch_id,
@@ -909,6 +975,8 @@ impl TouchHandler {
 /// sent from the Renderer to the Constellation, so that they can finish processing
 /// once their DOM events are fired.
 pub(crate) struct PendingTouchInputEvent {
+    /// Until when the sequence waits for the answer at most, if this event can hold it.
+    deadline: Option<Instant>,
     pub event_type: TouchEventType,
     pub sequence_id: TouchSequenceId,
     pub touch_id: TouchId,
