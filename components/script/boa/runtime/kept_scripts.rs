@@ -71,6 +71,13 @@ pub(crate) fn share_with_documents_of_the_same_sites(cx: &mut JSContext, documen
     js::kept_scripts::share_with(&mut realm, number);
 }
 
+/// Keeps what `document` compiled for the next page of its site, while there is room. Call it when a top-level
+/// document leaves for good, and its thread has other documents: else the thread goes, and all that is kept with it.
+pub(crate) fn keep_code_of(cx: &mut JSContext, document: &Document) {
+    let mut realm = enter_auto_realm(cx, document);
+    js::kept_scripts::keep_code(&mut realm);
+}
+
 /// Drops all that is kept, for "Clear browsing data", with the sites that were seen.
 pub(crate) fn forget(cx: &mut JSContext) {
     PAIRS.with_borrow_mut(|pairs| pairs.clear());

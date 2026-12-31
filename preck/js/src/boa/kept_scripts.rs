@@ -26,6 +26,14 @@ pub fn number(cx: &mut JSContext) -> Option<NonZeroU64> {
     cx.state().ctx.realm().reader_group_number()
 }
 
+/// Keeps the scripts and functions that the current realm and those with its number compiled, while there is room,
+/// for when they are read again. Call it before the page leaves for good: its code goes with it.
+pub fn keep_code(cx: &mut JSContext) {
+    let context = &mut cx.state().ctx;
+    let realm = context.realm().clone();
+    context.keep_code_of(&realm);
+}
+
 /// Drops all that is kept in this process. No context uses any of it from now on. This thread's lets go of it
 /// here, the others when they next run something.
 pub fn forget(cx: &mut JSContext) {

@@ -4077,6 +4077,11 @@ impl ScriptThread {
 
             self.documents.borrow_mut().remove(pipeline_id);
 
+            #[cfg(not(feature = "spidermonkey"))]
+            if window.is_top_level() && self.documents.borrow().iter().next().is_some() {
+                crate::boa::runtime::kept_scripts::keep_code_of(cx, &document);
+            }
+
             if !document.window_detached() {
                 debug!("{pipeline_id}: Shutting down layout");
                 document.window().layout_mut().exit_now();

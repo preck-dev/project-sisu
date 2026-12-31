@@ -31,6 +31,8 @@ tests![
     test_a_late_frame_keeps_the_pair_of_its_own_page_in_several_processes,
     test_read_scripts_are_forgotten_in_one_process,
     test_read_scripts_are_forgotten_in_several_processes,
+    test_the_code_of_a_page_that_leaves_is_kept_in_one_process,
+    test_the_code_of_a_page_that_leaves_is_kept_in_several_processes,
 ];
 
 /// A document that tells the server the number it shares by, under the name in its address.
@@ -53,6 +55,14 @@ struct Tab {
 
 impl Tab {
     fn new(multiprocess: bool) -> Self {
+        Self::with_kept_pages(
+            multiprocess,
+            servo::Preferences::default().session_history_max_kept_pages,
+        )
+    }
+
+    /// So many pages that were left stay in the history.
+    fn with_kept_pages(multiprocess: bool, kept_pages: i64) -> Self {
         let servo_test = ServoTest::new_with_builder(|builder| {
             let mut opts = opts::Opts::default();
             opts.multiprocess = multiprocess;
@@ -60,6 +70,7 @@ impl Tab {
             let mut preferences = servo::Preferences::default();
             preferences.network_proxy_mode = "none".into();
             preferences.dom_testutils_enabled = true;
+            preferences.session_history_max_kept_pages = kept_pages;
             builder.opts(opts).preferences(preferences)
         });
         let told = Arc::new(Mutex::new(Vec::new()));
@@ -91,13 +102,17 @@ impl Tab {
                         )
                     },
                     "/clear" => CLEAR.to_owned(),
+                    "/once" => "<!DOCTYPE html><script src='/long.js'></script>".to_owned(),
                     "/worker.js" => {
                         kind = "text/javascript";
                         WORKER.to_owned()
                     },
                     "/long.js" => {
                         kind = "text/javascript";
-                        format!("long(); function long() {{}} //{}", "-".repeat(LONG))
+                        format!(
+                            "long(); function long() {{ return '{}'; }}",
+                            "-".repeat(LONG)
+                        )
                     },
                     _ => {
                         if let Some((name, number)) = path
@@ -165,6 +180,21 @@ impl Tab {
     fn evaluate(&self, script: &str) -> JSValue {
         evaluate_javascript(&self.servo_test, self.webview.clone(), script)
             .unwrap_or_else(|error| panic!("{script}: {error:?}"))
+    }
+
+    /// Runs the script in the page again and again until its number is `right`.
+    fn wait_for_number(&self, script: &str, right: &dyn Fn(f64) -> bool) {
+        let last = RefCell::new(f64::NAN);
+        let limit = page_limit(Duration::from_secs(15));
+        spin_for_at_most(&self.servo_test, limit, || {
+            match self.evaluate(script) {
+                JSValue::Number(number) => last.replace(number),
+                other => panic!("{script}: {other:?}"),
+            };
+            !right(*last.borrow())
+        });
+        let last = last.into_inner();
+        assert!(right(last), "{script}: {last}");
     }
 }
 
@@ -297,8 +327,9 @@ fn test_a_late_frame_keeps_the_pair_of_its_own_page_in_several_processes() {
     }
 }
 
-/// How many characters the long script has at least. What is kept of it takes two bytes for each, and at most a
-/// tenth more. A note of a script that was read once takes far less.
+/// How many characters the text has that the function of the long script returns. The finished code of the function
+/// holds it, with a byte for each. The script itself counts only when no page holds it any more. A note of a script
+/// that was read once takes far less.
 const LONG: usize = 60_000;
 
 /// A page and a worker that both read the long script twice: the first reading only leaves a note, the second one
@@ -317,25 +348,12 @@ const WORKER: &str =
 fn test_read_scripts_are_forgotten(multiprocess: bool) {
     let tab = Tab::new(multiprocess);
     tab.load("localhost", "/clear");
-    let number = |script: &str| match tab.evaluate(script) {
-        JSValue::Number(number) => number,
-        other => panic!("{script}: {other:?}"),
-    };
-    let wait = |script: &str, right: &dyn Fn(f64) -> bool| {
-        let last = RefCell::new(f64::NAN);
-        let limit = page_limit(Duration::from_secs(15));
-        spin_for_at_most(&tab.servo_test, limit, || {
-            last.replace(number(script));
-            !right(*last.borrow())
-        });
-        let last = last.into_inner();
-        assert!(right(last), "{script}: {last}");
-    };
+    let wait = |script: &str, right: &dyn Fn(f64) -> bool| tab.wait_for_number(script, right);
     wait("globalThis.answers ?? 0", &|answers| answers > 0.);
     first_page_seen();
     let bytes = "TestUtils.keptScriptBytes()";
-    // More than one text takes: the page and the worker share nothing, so each keeps its own.
-    wait(bytes, &|bytes| bytes > 3. * LONG as f64);
+    // More than one takes: the page and the worker share nothing, so each keeps its own.
+    wait(bytes, &|bytes| bytes > 1.5 * LONG as f64);
 
     tab.servo_test
         .servo()
@@ -357,5 +375,33 @@ fn test_read_scripts_are_forgotten_in_one_process() {
 fn test_read_scripts_are_forgotten_in_several_processes() {
     if !cfg!(feature = "spidermonkey") {
         test_read_scripts_are_forgotten(true);
+    }
+}
+
+/// A page that reads the long script once leaves only a note. When it leaves for good, its code is kept for the next
+/// page of the site.
+fn test_the_code_of_a_page_that_leaves_is_kept(multiprocess: bool) {
+    let tab = Tab::with_kept_pages(multiprocess, 0);
+    tab.load("localhost", "/once");
+    // The function is there and has run, or there would be nothing to keep.
+    tab.wait_for_number("typeof long === 'function' ? 1 : 0", &|there| there == 1.);
+    first_page_seen();
+    let bytes = "TestUtils.keptScriptBytes()";
+    tab.wait_for_number(bytes, &|bytes| bytes > 0. && bytes < 0.1 * LONG as f64);
+    // The page goes there itself: an address that the window loads can get another script thread.
+    tab.evaluate("location.href = '/tells?name=next'; ''");
+    tab.number("next");
+    tab.wait_for_number(bytes, &|bytes| bytes > LONG as f64);
+}
+
+fn test_the_code_of_a_page_that_leaves_is_kept_in_one_process() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_code_of_a_page_that_leaves_is_kept(false);
+    }
+}
+
+fn test_the_code_of_a_page_that_leaves_is_kept_in_several_processes() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_code_of_a_page_that_leaves_is_kept(true);
     }
 }

@@ -816,6 +816,8 @@ impl RuntimeJobs {
             .module_loader(Rc::new(HostModules))
             .build()
             .expect("a context");
+        // A later page of the site finds it (`js::kept_scripts`).
+        context.set_keep_what_is_read_once(true);
         *hooks.first_realm.borrow_mut() = Some(context.realm().clone());
         context.insert_data(RuntimeJobs {
             jobs,
