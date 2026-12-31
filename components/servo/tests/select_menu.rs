@@ -153,13 +153,9 @@ fn test_select_options_added_and_removed_while_open() {
         "for (const name of ['a', 'b', 'c']) { make(select, 'option', name); }",
     );
 
-    // The chosen option moves; the number must not.
+    // An option is added while the list is open: the choice is still `c`.
     let menu = open_select(&servo_test, &webview, &delegate);
-    run_script(
-        &servo_test,
-        &webview,
-        "select.options[1].remove(); select.prepend(new Option('new'))",
-    );
+    run_script(&servo_test, &webview, "select.prepend(new Option('new'))");
     choose(menu, &[2]);
     wait_for_events(&servo_test, &webview);
     assert_eq!(
@@ -167,12 +163,23 @@ fn test_select_options_added_and_removed_while_open() {
         "c | input:c,change:c"
     );
 
-    // The chosen option is gone.
+    // The chosen option is removed: nothing else is chosen in its place.
     let menu = open_select(&servo_test, &webview, &delegate);
-    assert_eq!(shown(&menu), "new=0 a=1 c=2");
+    assert_eq!(shown(&menu), "new=0 a=1 b=2 c=3");
     run_script(&servo_test, &webview, "select.options[1].remove()");
     choose(menu, &[1]);
     assert_eq!(selection_and_events(&servo_test, &webview), "c | ");
+
+    // An option before the chosen one is removed: the choice is still `b`.
+    let menu = open_select(&servo_test, &webview, &delegate);
+    assert_eq!(shown(&menu), "new=0 b=1 c=2");
+    run_script(&servo_test, &webview, "select.options[0].remove()");
+    choose(menu, &[1]);
+    wait_for_events(&servo_test, &webview);
+    assert_eq!(
+        selection_and_events(&servo_test, &webview),
+        "b | input:b,change:b"
+    );
 }
 
 #[test]
