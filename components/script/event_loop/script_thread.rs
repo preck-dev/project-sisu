@@ -218,9 +218,6 @@ const CLOSED_TAB_WAIT: Duration = Duration::from_secs(3);
 /// passed.
 const LATE_REQUEST_WAIT: Duration = Duration::from_millis(500);
 
-/// How long after the last finished load the freed memory is given back.
-const MEMORY_TRIM_DELAY: Duration = Duration::from_secs(10);
-
 thread_local!(static SCRIPT_THREAD_ROOT: Cell<Option<*const ScriptThread>> = const { Cell::new(None) });
 
 fn with_optional_script_thread<R>(f: impl FnOnce(Option<&ScriptThread>) -> R) -> R {
@@ -497,10 +494,6 @@ pub struct ScriptThread {
     /// also do this when animating. Renderer-based calls always take precedence.
     #[no_trace]
     scheduled_update_the_rendering: RefCell<Option<TimerId>>,
-
-    /// The timer that gives freed memory back to the system, set again by each load that finishes.
-    #[no_trace]
-    scheduled_memory_trim: Cell<Option<TimerId>>,
 
     /// Whether an animation tick or ScriptThread-triggered rendering update is pending. This might
     /// either be because the Servo renderer is managing animations and the [`ScriptThread`] has
@@ -802,19 +795,6 @@ impl ScriptThread {
     /// Schedule a [`TimerEventRequest`] on this [`ScriptThread`]'s [`TimerScheduler`].
     pub(crate) fn schedule_timer(&self, request: TimerEventRequest) -> TimerId {
         self.timer_scheduler.borrow_mut().schedule_timer(request)
-    }
-
-    /// Gives freed memory back to the system once no load has finished for [`MEMORY_TRIM_DELAY`]: most of
-    /// what loading needed is free by then, and it is not taken again at once.
-    pub(crate) fn schedule_memory_trim(&self) {
-        if let Some(timer_id) = self.scheduled_memory_trim.take() {
-            self.cancel_timer(timer_id);
-        }
-        let timer_id = self.schedule_timer(TimerEventRequest {
-            callback: Box::new(servo_allocator::give_free_memory_back),
-            duration: MEMORY_TRIM_DELAY,
-        });
-        self.scheduled_memory_trim.set(Some(timer_id));
     }
 
     /// Cancel a the [`TimerEventRequest`] for the given [`TimerId`] on this
@@ -1236,7 +1216,6 @@ impl ScriptThread {
                     gpu_id_hub,
                     layout_factory,
                     scheduled_update_the_rendering: Default::default(),
-                    scheduled_memory_trim: Default::default(),
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global

@@ -42,16 +42,171 @@ pub use crate::platform::*;
 
 type EnclosingSizeFn = unsafe extern "C" fn(*const c_void) -> usize;
 
-/// Gives the pages of freed memory back to the system, where the C library keeps them: glibc's `free` gives
-/// back little but the end of a heap, so what a page freed stays with the process. Does nothing elsewhere.
+/// To be called when a page has finished loading. Once no load has finished in this process for ten
+/// seconds, and at the latest a minute after the first load that waits, the pages of freed memory are given
+/// back to the system, where the C library keeps them: glibc's `free` gives back little but the end of a
+/// heap, so what a page freed stays with the process. Does nothing elsewhere.
 ///
 /// The C library's allocator is that of the whole program without the feature `use-jemalloc`, and that of
 /// the C and C++ libraries with it.
-pub fn give_free_memory_back() {
+pub fn give_free_memory_back_after_a_load() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        use std::time::Duration;
+
+        static TRIM: delayed::Delayed<fn()> = delayed::Delayed::new(
+            Duration::from_secs(10),
+            Duration::from_secs(60),
+            give_free_memory_back,
+        );
+        TRIM.ask();
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn give_free_memory_back() {
     // SAFETY: `malloc_trim` may be called at any time, from any thread.
     unsafe {
         libc::malloc_trim(0);
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod delayed {
+    use std::sync::{Mutex, PoisonError};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    #[derive(Clone, Copy)]
+    struct Waiting {
+        /// When the action runs, unless it is asked for again before.
+        due: Instant,
+        /// Asking again does not put it off beyond this.
+        latest: Instant,
+    }
+
+    /// An action that runs once it has not been asked for during `quiet`, and at the latest `bound` after
+    /// the first time that it was, on a thread of its own, which ends with it.
+    pub(crate) struct Delayed<A> {
+        quiet: Duration,
+        bound: Duration,
+        action: A,
+        waiting: Mutex<Option<Waiting>>,
+    }
+
+    impl<A: Fn() + Sync> Delayed<A> {
+        pub(crate) const fn new(quiet: Duration, bound: Duration, action: A) -> Self {
+            Self {
+                quiet,
+                bound,
+                action,
+                waiting: Mutex::new(None),
+            }
+        }
+
+        pub(crate) fn ask(&'static self) {
+            let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Instant::now();
+            if let Some(waiting) = waiting.as_mut() {
+                waiting.due = (now + self.quiet).min(waiting.latest);
+                return;
+            }
+            *waiting = Some(Waiting {
+                due: now + self.quiet,
+                latest: now + self.bound,
+            });
+            let thread = thread::Builder::new()
+                .name("MemoryTrim".to_owned())
+                .spawn(move || self.wait_and_run());
+            if let Err(error) = thread {
+                log::warn!("No thread to give freed memory back: {error}");
+                *waiting = None;
+            }
+        }
+
+        fn wait_and_run(&self) {
+            loop {
+                let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+                let Some(Waiting { due, .. }) = *waiting else {
+                    return;
+                };
+                let left = due.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    // Cleared before the action: what is asked for from now on gets a run of its own.
+                    *waiting = None;
+                    break;
+                }
+                drop(waiting);
+                thread::sleep(left);
+            }
+            (self.action)();
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod delayed_tests {
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::{Duration, Instant};
+
+    use super::delayed::Delayed;
+
+    /// Long enough for a busy machine.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// A `Delayed` whose action sends the time at which it ran.
+    fn delayed(
+        quiet: Duration,
+        bound: Duration,
+    ) -> (&'static Delayed<impl Fn() + Sync>, Receiver<Instant>) {
+        let (sender, receiver) = channel();
+        let action = move || sender.send(Instant::now()).unwrap();
+        (
+            Box::leak(Box::new(Delayed::new(quiet, bound, action))),
+            receiver,
+        )
+    }
+
+    #[test]
+    fn two_loads_give_one_run() {
+        let quiet = Duration::from_millis(200);
+        let (delayed, runs) = delayed(quiet, PATIENCE);
+        delayed.ask();
+        delayed.ask();
+        runs.recv_timeout(PATIENCE).unwrap();
+        assert!(runs.recv_timeout(quiet * 3).is_err());
+    }
+
+    #[test]
+    fn a_load_puts_the_run_off() {
+        let quiet = Duration::from_millis(500);
+        let (delayed, runs) = delayed(quiet, PATIENCE);
+        delayed.ask();
+        std::thread::sleep(quiet / 2);
+        let second = Instant::now();
+        delayed.ask();
+        let ran = runs.recv_timeout(PATIENCE).unwrap();
+        assert!(ran >= second + quiet, "ran {:?} after", ran - second);
+    }
+
+    #[test]
+    fn a_load_after_a_run_gives_another() {
+        let (delayed, runs) = delayed(Duration::from_millis(50), PATIENCE);
+        delayed.ask();
+        runs.recv_timeout(PATIENCE).unwrap();
+        delayed.ask();
+        runs.recv_timeout(PATIENCE).unwrap();
+    }
+
+    #[test]
+    fn loads_that_never_pause_do_not_put_the_run_off_beyond_the_bound() {
+        let (delayed, runs) = delayed(Duration::from_secs(2), Duration::from_secs(3));
+        let began = Instant::now();
+        while runs.try_recv().is_err() {
+            assert!(began.elapsed() < PATIENCE, "no run while loads go on");
+            delayed.ask();
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
