@@ -6,8 +6,40 @@
 
 //! What `--stats` measures: the cost of getting each picture of the page into the window.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+/// The most seconds that the report lists: the latest ones.
+const SECONDS_KEPT: usize = 600;
+
+/// What became of one picture of a window, as the drawing with the card tells it.
+#[derive(Clone, Copy, Debug)]
+pub enum Handed {
+    /// Left out, so that no more are handed over than the screen shows.
+    HeldBack,
+    HandedOver {
+        window: isize,
+        wait: Duration,
+        draw: Duration,
+        hand_over: Duration,
+        /// The swap chain's number of the last picture that the screen has shown, where
+        /// it says.
+        on_screen: Option<u32>,
+    },
+}
+
+/// What the drawing told since the window last looked.
+static HANDED: Mutex<Vec<(Instant, Handed)>> = Mutex::new(Vec::new());
+
+/// Keeps `handed` until [`Stats::take_handed`].
+pub fn handed(handed: Handed) {
+    HANDED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((Instant::now(), handed));
+}
 
 /// How long the two parts of getting one picture out of the engine took.
 #[derive(Clone, Copy, Debug, Default)]
@@ -31,6 +63,17 @@ impl Series {
         self.largest = self.largest.max(value);
     }
 
+    fn short(&self, count: u64) -> String {
+        if count == 0 {
+            return "-".to_string();
+        }
+        format!(
+            "{:.1}/{:.1}",
+            self.total.as_secs_f64() * 1000.0 / count as f64,
+            self.largest.as_secs_f64() * 1000.0
+        )
+    }
+
     fn describe(&self, count: u64) -> String {
         if count == 0 {
             return "-".to_string();
@@ -43,8 +86,39 @@ impl Series {
     }
 }
 
+/// What happened in one second.
+#[derive(Debug, Default)]
+struct Second {
+    /// Pictures of the page taken from the engine.
+    pages: u64,
+    paint: Series,
+    copy: Series,
+    /// The screen's rate and the page's size at the last of them.
+    rate: Option<f64>,
+    size: (u32, u32),
+    handed: u64,
+    held_back: u64,
+    wait: Series,
+    draw: Series,
+    hand_over: Series,
+    /// Pictures that the screen was seen to show, those that it was seen to pass over, and
+    /// whether it said anything at all.
+    shown: u64,
+    left_out: u64,
+    screen_said: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Stats {
+    /// When the first second began.
+    began: Option<Instant>,
+    seconds: BTreeMap<u64, Second>,
+    /// The number of the last picture that each window's screen showed.
+    on_screen: HashMap<isize, u32>,
+    /// What draws, in the report's words.
+    drawn_by: Vec<String>,
+    /// The window whose picture was handed over last; 0 before there is one.
+    window: isize,
     frames: u64,
     width: u32,
     height: u32,
@@ -66,6 +140,119 @@ impl Stats {
         self.paint.add(timing.paint);
         self.read_back.add(timing.read_back);
         self.image.add(image);
+    }
+
+    fn second(&mut self, at: Instant) -> &mut Second {
+        let began = *self.began.get_or_insert(at);
+        let number = at.saturating_duration_since(began).as_secs();
+        while self.seconds.len() >= SECONDS_KEPT && !self.seconds.contains_key(&number) {
+            self.seconds.pop_first();
+        }
+        self.seconds.entry(number).or_default()
+    }
+
+    /// What draws the window and the pages, and the card of the screen. The last call counts.
+    pub fn drawn_by(&mut self, lines: Vec<String>) {
+        self.drawn_by = lines;
+    }
+
+    /// The handle of the window whose picture was handed over last; 0 before there is one.
+    pub fn window(&self) -> isize {
+        self.window
+    }
+
+    /// A picture of the page was taken at `at`, on a screen of `rate`; `copy` is all that it
+    /// took to get it out of the engine and into the window's image.
+    pub fn record_second(
+        &mut self,
+        at: Instant,
+        paint: Duration,
+        copy: Duration,
+        rate: Option<f64>,
+        size: (u32, u32),
+    ) {
+        let second = self.second(at);
+        second.pages += 1;
+        second.paint.add(paint);
+        second.copy.add(copy);
+        second.rate = rate;
+        second.size = size;
+    }
+
+    /// Takes in what [`handed`] has kept.
+    pub fn take_handed(&mut self) {
+        let kept = std::mem::take(&mut *HANDED.lock().unwrap_or_else(PoisonError::into_inner));
+        for (at, handed) in kept {
+            self.record_handed(at, handed);
+        }
+    }
+
+    fn record_handed(&mut self, at: Instant, handed: Handed) {
+        let Handed::HandedOver {
+            window,
+            wait,
+            draw,
+            hand_over,
+            on_screen,
+        } = handed
+        else {
+            self.second(at).held_back += 1;
+            return;
+        };
+        self.window = window;
+        // The screen's last picture is asked after each one that is handed over. A number that
+        // was not seen before is a new picture on the screen; the numbers that were jumped over
+        // were replaced before the screen showed them.
+        let new = on_screen.and_then(|number| {
+            match self.on_screen.insert(window, number) {
+                Some(before) if before == number => None,
+                Some(before) if before < number => Some(u64::from(number - before - 1)),
+                // The first, or a new swap chain, which counts from the start again.
+                _ => Some(0),
+            }
+        });
+        let second = self.second(at);
+        second.handed += 1;
+        second.wait.add(wait);
+        second.draw.add(draw);
+        second.hand_over.add(hand_over);
+        second.screen_said |= on_screen.is_some();
+        if let Some(left_out) = new {
+            second.shown += 1;
+            second.left_out += left_out;
+        }
+    }
+
+    fn report_seconds(&self, out: &mut String) {
+        for line in &self.drawn_by {
+            let _ = writeln!(out, "{line}");
+        }
+        for (number, second) in &self.seconds {
+            let screen = if second.screen_said {
+                format!("{} new, {} left out", second.shown, second.left_out)
+            } else {
+                "not said".to_string()
+            };
+            let rate = second
+                .rate
+                .map_or("?".to_string(), |rate| format!("{rate:.0}"));
+            let _ = writeln!(
+                out,
+                "second {number}: on the screen {screen}; handed over {}, held back {}, \
+                 pages {}; painting {}, copying {}, waiting {}, drawing {}, handing over {} \
+                 (ms, mean/most); {rate} Hz, page {}x{}",
+                second.handed,
+                second.held_back,
+                second.pages,
+                second.paint.short(second.pages),
+                second.copy.short(second.pages),
+                second.wait.short(second.handed),
+                second.draw.short(second.handed),
+                second.hand_over.short(second.handed),
+                second.size.0,
+                second.size.1,
+            );
+        }
     }
 
     /// Records the time one redraw of the whole window took.
@@ -110,6 +297,7 @@ impl Stats {
             self.redraws,
             self.redraw.describe(self.redraws)
         );
+        self.report_seconds(&mut out);
         out
     }
 }
@@ -136,6 +324,75 @@ mod tests {
         );
         assert!(report.contains("4.00 ms on average"));
         assert!(report.contains("2.00 ms on average"));
+    }
+
+    fn over(window: isize, on_screen: Option<u32>) -> Handed {
+        Handed::HandedOver {
+            window,
+            wait: Duration::from_millis(1),
+            draw: Duration::from_millis(3),
+            hand_over: Duration::from_millis(2),
+            on_screen,
+        }
+    }
+
+    #[test]
+    fn each_second_says_what_the_screen_showed_and_left_out() {
+        let mut stats = Stats::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        stats.drawn_by(vec!["the window's card: one".to_string()]);
+        stats.record_second(
+            at(0),
+            Duration::from_millis(4),
+            Duration::from_millis(6),
+            Some(180.0),
+            (1100, 759),
+        );
+        // 7 again is no new picture; from 7 to 10, two were never shown.
+        for (ms, number) in [(10, 7), (20, 7), (30, 10), (40, 11)] {
+            stats.record_handed(at(ms), over(1, Some(number)));
+        }
+        stats.record_handed(at(50), Handed::HeldBack);
+        // Another window counts for itself, and a new swap chain starts again without a gap.
+        stats.record_handed(at(1100), over(2, Some(500)));
+        stats.record_handed(at(1200), over(1, Some(2)));
+        let report = stats.report();
+        assert!(report.contains("the window's card: one\n"), "{report}");
+        assert!(
+            report.contains(
+                "second 0: on the screen 3 new, 2 left out; handed over 4, held back 1, pages 1; \
+                 painting 4.0/4.0, copying 6.0/6.0, waiting 1.0/1.0, drawing 3.0/3.0, \
+                 handing over 2.0/2.0 (ms, mean/most); 180 Hz, page 1100x759"
+            ),
+            "{report}"
+        );
+        assert!(
+            report.contains("second 1: on the screen 2 new, 0 left out; handed over 2"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn a_screen_that_says_nothing_is_not_counted_as_nothing_new() {
+        let mut stats = Stats::default();
+        stats.record_handed(Instant::now(), over(1, None));
+        assert!(
+            stats
+                .report()
+                .contains("second 0: on the screen not said; handed over 1")
+        );
+    }
+
+    #[test]
+    fn only_the_latest_seconds_are_kept() {
+        let mut stats = Stats::default();
+        let start = Instant::now();
+        for second in 0..SECONDS_KEPT as u64 + 2 {
+            stats.record_handed(start + Duration::from_secs(second), Handed::HeldBack);
+        }
+        assert_eq!(stats.seconds.len(), SECONDS_KEPT);
+        assert_eq!(stats.seconds.keys().next(), Some(&2));
     }
 
     #[test]

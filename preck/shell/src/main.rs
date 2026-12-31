@@ -186,6 +186,9 @@ fn run() -> ExitCode {
     // What draws the window, which Iced reads from the environment.
     // SAFETY: the program has started no thread yet.
     unsafe { drawing::choose(options.software) };
+    if options.stats {
+        drawing::measure_pictures();
+    }
 
     // What the engine draws the pages with: before the first display is initialised, which on
     // Linux is when that is settled.

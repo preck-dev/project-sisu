@@ -10,6 +10,10 @@ import argparse
 import collections
 import sys
 
+# With a larger share of the screen's pictures not read, the reader cannot say what the screen left
+# out.
+MOST_MISSED = 0.05
+
 
 def field(head: str, name: str) -> str:
     """The value of `name=value` before the samples of a line, or "" without it."""
@@ -28,6 +32,8 @@ def figures(line: str, hz: float = 60) -> dict:
     if not samples or (not read and len(samples) < 2):
         # The window was covered or the row holds no box: there is no figure to give.
         return {"label": head.split()[0], "seconds": 0}
+    # The pictures that the screen got and the reader did not.
+    missed = int(field(head, "missed") or 0)
     # A line without `read=` says nothing of the time before its first and after its last picture.
     start, end = (0.0, read) if read else (samples[0][0], samples[-1][0])
     seconds = (end - start) / 1000
@@ -57,7 +63,9 @@ def figures(line: str, hz: float = 60) -> dict:
         "seconds": seconds,
         "hz": hz,
         "to_the_end": bool(read),
-        "pictures": (len(samples) - 1) / seconds,
+        "pictures": (len(samples) - 1 + missed) / seconds,
+        # The share of the screen's pictures that the reader did not get.
+        "missed": missed / max(1, len(samples) - 1 + missed),
         "new": (len(samples) - 1 - steps[0]) / seconds,
         "steps": dict(sorted(steps.items())),
     }
@@ -97,6 +105,11 @@ def main() -> None:
                     f"{f['steps'].get(0, 0)} pictures with nothing new; "
                     f"{f['clean']} of {f['whole']} seconds without either"
                 )
+                if f["missed"] > MOST_MISSED:
+                    print(
+                        f"    the reader did not get {f['missed']:.0%} of the screen's pictures: "
+                        "\"new\" is at least this, and the gaps say nothing"
+                    )
                 if not f["to_the_end"]:
                     print("    this log does not say how long the screen was read: first to last picture only")
             elif "pictures of the page" in line:

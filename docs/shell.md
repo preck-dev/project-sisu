@@ -321,6 +321,12 @@ The check sends the same commands that the address bar's Enter key, the three bu
 
 The automated checks run it, in the Linux job in a virtual display.
 
+### What the screen showed, second by second (issue #2497)
+
+`preck-shell --stats` prints at the end, besides the means, what draws the window and the pages, which card the screen hangs on, and one line for each second in which a picture was taken or handed over (the latest 600): the pictures that the screen showed as new and those that it left out, those handed over, those that the window held back itself, the pages' pictures, the screen's rate, the page's size, and the times (mean and most, in ms) of painting, copying, waiting for the surface's buffer, drawing the window and handing over.
+
+What the screen showed is read from the swap chain (`GetFrameStatistics`), so only on Windows with the window drawn by the card; elsewhere it says "not said". The swap chain is asked after each picture that is handed over: a number not seen before counts as new, and numbers jumped over count as left out. So the screen's last picture before the window comes to rest is not counted, and two that it showed between two askings count as one new and one left out. The pictures are the window's, not only the page's. To know whether what they showed had moved, read the screen ([`etc/screen-reading`](../etc/screen-reading/README.md)).
+
 ### How smooth it is (issue #1220)
 
 A change that is meant to make movement smoother is also judged by what the screen shows, with [`etc/screen-reading`](../etc/screen-reading/README.md): the program's own counts do not say how many pictures were new.

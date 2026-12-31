@@ -109,6 +109,8 @@ public static class Screen {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Map(IntPtr self, IntPtr what, uint sub, int type, uint flags, out Mapped m);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void Unmap(IntPtr self, IntPtr what, uint sub);
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void Flush(IntPtr self);
+
     static T Method<T>(IntPtr o, int slot) {
         IntPtr entry = Marshal.ReadIntPtr(Marshal.ReadIntPtr(o), slot * IntPtr.Size);
         return (T)(object)Marshal.GetDelegateForFunctionPointer(entry, typeof(T));
@@ -148,7 +150,15 @@ public static class Screen {
         if (mode.Denominator == 0 || mode.Numerator == 0) throw new Exception("the screen says no rate");
         hz = (double)mode.Numerator / mode.Denominator;
         var shape = new TextureDesc { Width = (uint)width, Height = (uint)rows, Mips = 1, Array = 1, Format = 87, Count = 1, Usage = 3, Cpu = 0x20000 };
-        IntPtr staging; Check(Method<MakeTexture>(device, 5)(device, ref shape, IntPtr.Zero, out staging), "CreateTexture2D");
+        // Several textures in turns: reading one back waits for the card, which can be longer than
+        // a picture of the screen, so a picture is read only when the next ones are on their way.
+        const int Turns = 4;
+        var staging = new IntPtr[Turns];
+        var when = new long[Turns];
+        var passed = new int[Turns];
+        for (int i = 0; i < Turns; i++)
+            Check(Method<MakeTexture>(device, 5)(device, ref shape, IntPtr.Zero, out staging[i]), "CreateTexture2D");
+        int first = 0, waiting = 0;
         var box = new Box {
             Left = (uint)(left - desc.Where.L), Top = (uint)(row - desc.Where.T), Front = 0,
             Right = (uint)(left - desc.Where.L + width), Bottom = (uint)(row - desc.Where.T + rows), Back = 1 };
@@ -158,6 +168,7 @@ public static class Screen {
         var copy = Method<CopyPart>(context, 46);
         var map = Method<Map>(context, 14);
         var unmap = Method<Unmap>(context, 15);
+        var flush = Method<Flush>(context, 111);
         var bytes = new byte[width * 4 * rows];
         var before = new byte[bytes.Length];
         int changes = 0;
@@ -166,24 +177,18 @@ public static class Screen {
         // by its own doing. The last one of them stands for what was on the screen at the start.
         long start = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 2;
         long end = start + (long)(seconds * Stopwatch.Frequency);
-        while (Stopwatch.GetTimestamp() < end) {
-            FrameInfo info; IntPtr resource;
-            int result = acquire(copies, 100, out info, out resource);
-            if (result == unchecked((int)0x887A0027)) continue; // nothing new within the wait
-            Check(result, "AcquireNextFrame");
-            // A time of zero: only the pointer moved.
-            if (info.Presented != 0) {
-                IntPtr texture; Check(Method<Query>(resource, 0)(resource, ref textureId, out texture), "ID3D11Texture2D");
-                copy(context, staging, 0, 0, 0, 0, texture, 0, ref box);
-                Marshal.Release(texture);
-            }
-            Marshal.Release(resource);
-            Check(done(copies), "ReleaseFrame");
-            if (info.Presented == 0) continue;
-            Mapped m; Check(map(context, staging, 0, 1, 0, out m), "Map");
+        // Takes the oldest picture that was copied and not yet read; with `now` false only if the
+        // card is done with it.
+        Func<bool, bool> take = now => {
+            if (waiting == 0) return false;
+            Mapped m;
+            // 0x100000: D3D11_MAP_FLAG_DO_NOT_WAIT.
+            int mapped = map(context, staging[first], 0, 1, now ? 0u : 0x100000u, out m);
+            if (mapped == unchecked((int)0x887A000A)) return false; // still drawing
+            Check(mapped, "Map");
             for (int line = 0; line < rows; line++)
                 Marshal.Copy(new IntPtr(m.Data.ToInt64() + (long)line * m.RowPitch), bytes, line * width * 4, width * 4);
-            unmap(context, staging, 0);
+            unmap(context, staging[first], 0);
             int value = -1;
             if (rows > 1) {
                 for (int i = 0; i < bytes.Length; i++)
@@ -197,11 +202,37 @@ public static class Screen {
                 int middle = width / 2 * 4;
                 value = bytes[middle] + bytes[middle + 1] + bytes[middle + 2];
             }
-            double at = (info.Presented - start) * 1000.0 / Stopwatch.Frequency;
+            double at = (when[first] - start) * 1000.0 / Stopwatch.Frequency;
             if (at < 0) { samples.Clear(); at = 0; }
-            else if (samples.Count > 0) missed += (int)info.Accumulated - 1;
+            else if (samples.Count > 0) missed += passed[first];
             samples.Add(at.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + ":" + value);
+            first = (first + 1) % Turns;
+            waiting--;
+            return true;
+        };
+        while (Stopwatch.GetTimestamp() < end) {
+            while (take(false)) { }
+            FrameInfo info; IntPtr resource;
+            // A short wait while something is still to be read.
+            int result = acquire(copies, waiting > 0 ? 1u : 100u, out info, out resource);
+            if (result == unchecked((int)0x887A0027)) continue; // nothing new within the wait
+            Check(result, "AcquireNextFrame");
+            // A time of zero: only the pointer moved.
+            if (info.Presented != 0) {
+                if (waiting == Turns) take(true);
+                int free = (first + waiting) % Turns;
+                IntPtr texture; Check(Method<Query>(resource, 0)(resource, ref textureId, out texture), "ID3D11Texture2D");
+                copy(context, staging[free], 0, 0, 0, 0, texture, 0, ref box);
+                Marshal.Release(texture);
+                flush(context);
+                when[free] = info.Presented;
+                passed[free] = (int)info.Accumulated - 1;
+                waiting++;
+            }
+            Marshal.Release(resource);
+            Check(done(copies), "ReleaseFrame");
         }
+        while (take(true)) { }
         read = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
         return string.Join(" ", samples.ToArray());
     }

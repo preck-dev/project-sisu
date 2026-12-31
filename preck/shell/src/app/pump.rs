@@ -77,6 +77,17 @@ impl App {
             self.frames += 1;
             let image = started.elapsed();
             self.stats.record(timing, image, width, height);
+            if self.options.stats {
+                let rate = self.engine.as_ref().and_then(Engine::screen_rate);
+                self.stats.record_second(
+                    started,
+                    timing.paint,
+                    timing.read_back + image,
+                    rate,
+                    (width, height),
+                );
+                self.note_drawing();
+            }
             if let Some(run) = self.smooth.as_deref_mut() {
                 run.page(
                     (width, height),
@@ -491,9 +502,21 @@ impl App {
         self.scale * self.text_scale
     }
 
+    /// Tells `--stats` what draws, and takes in what became of the window's pictures.
+    fn note_drawing(&mut self) {
+        self.stats.take_handed();
+        // Asking for the screen's card walks the adapters: not at every picture.
+        if (self.frames < 10 || self.frames % 200 == 0) &&
+            let Some(engine) = &self.engine
+        {
+            self.stats.drawn_by(engine.drawn_by(self.stats.window()));
+        }
+    }
+
     pub(super) fn print_stats(&mut self) {
         if self.options.stats && !self.stats_printed {
             self.stats_printed = true;
+            self.stats.take_handed();
             print!("{}", self.stats.report());
         }
     }
