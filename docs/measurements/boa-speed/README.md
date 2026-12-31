@@ -89,6 +89,7 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `shorter-step.md` | The way from one opcode to the next (issue 2330): what a step does instruction by instruction, the designs tried, and replays at positions 14, 26, 57, 89 and 100 before and after |
 | `cheap-builtins.py` | The instructions of one turn of small loops around built-ins and `instanceof` (issue 2382), for two or more builds of the engine |
 | `cheap-builtins.md`, `cheap-builtins-turns.tsv`, `cheap-builtins-replays.tsv` | What it gave before and after a change for that issue that is not in the browser (30 December 2026), and the replays at positions 14, 26, 28, 89 and 100 ([cheap-builtins.md](cheap-builtins.md)) |
+| `for-in-short.md` | What a `for`-`in` loop cost, and the short way for ordinary objects (issue 2435): instructions per loop before and after, and replays at positions 14, 77 and 100 |
 
 A site is named by its position in [`compatibility-target-sites.csv`](../compatibility-target-sites.csv).
 
