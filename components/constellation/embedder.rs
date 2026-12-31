@@ -9,7 +9,7 @@ use embedder_traits::{
 use servo_base::generic_channel::GenericSender;
 use servo_base::id::{PipelineId, WebViewId};
 use servo_constellation_traits::NavigationRequestNumber;
-use servo_url::ServoUrl;
+use servo_url::{ImmutableOrigin, ServoUrl};
 
 /// Messages sent from the `Constellation` to the embedder.
 pub enum ConstellationToEmbedderMsg {
@@ -36,10 +36,12 @@ pub enum ConstellationToEmbedderMsg {
         Result<JSValue, JavaScriptEvaluationError>,
     ),
     /// Whether or not to allow script to open a new tab/browser
-    /// With the user's last click or key press, if it counts for the page that asks.
+    /// With the user's last click or key press, if it counts for the page that asks, and the
+    /// origin of that page.
     AllowOpeningWebView(
         WebViewId,
         Option<InputEventId>,
+        Option<ImmutableOrigin>,
         GenericSender<Option<NewWebViewDetails>>,
     ),
     /// Whether or not to allow a pipeline to load a url. The flag says whether the pipeline is

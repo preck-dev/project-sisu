@@ -19,6 +19,7 @@ use paint_api::rendering_context::RenderingContext;
 use servo_base::generic_channel::{GenericSender, SendError};
 use servo_base::id::{CursorId, PipelineId};
 use servo_constellation_traits::{EmbedderToConstellationMessage, NavigationRequestNumber};
+use servo_url::ImmutableOrigin;
 use tokio::sync::mpsc::UnboundedSender as TokioSender;
 use tokio::sync::oneshot::Sender;
 use url::Url;
@@ -938,6 +939,7 @@ impl PromptDialog {
 pub struct CreateNewWebViewRequest {
     pub(crate) servo: Servo,
     pub(crate) activation: Option<InputEventId>,
+    pub(crate) asker: Option<ImmutableOrigin>,
     pub(crate) responder: AutomaticResponder<Option<NewWebViewDetails>>,
 }
 
@@ -949,6 +951,13 @@ impl CreateNewWebViewRequest {
     /// blocks popups can tell it from a later one. Says nothing of when that was.
     pub fn activation_reaching_asker(&self) -> Option<InputEventId> {
         self.activation
+    }
+
+    /// The origin of the page or frame that asks, as an address, by what the first process
+    /// knows of it. `None` for an opaque origin, as a sandboxed frame has.
+    pub fn asker_origin(&self) -> Option<Url> {
+        let origin = self.asker.as_ref().filter(|origin| origin.is_tuple())?;
+        Url::parse(&origin.ascii_serialization()).ok()
     }
 
     /// Returns a [`WebViewBuilder`] that can be used to create a new auxiliary [`WebView`].

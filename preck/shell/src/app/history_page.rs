@@ -75,18 +75,21 @@ impl App {
     }
 
     /// Takes away every answer that was given to a site, and what was taken back and not
-    /// answered since (the list "Your answers to sites" of Settings), and lets the permissions
-    /// and the page of Settings, if one is open, know.
+    /// answered since (the list "Your answers to sites" of Settings), and the sites that may
+    /// open tabs by themselves (issue #2511), and lets the permissions and the page of
+    /// Settings, if one is open, know.
     fn forget_the_answers(&mut self) {
         let mut profile = self.loaded.borrow().profile.clone();
         profile.lists.answers.clear();
         profile.lists.taken_back.clear();
+        profile.lists.popups.clear();
         self.apply_profile(&profile);
         // What private windows were told is kept beside the profile (rule PV6).
         self.program.answers.forget_private();
         if let Some(page) = self.settings.as_mut() {
             page.profile.lists.answers.clear();
             page.profile.lists.taken_back.clear();
+            page.profile.lists.popups.clear();
             page.revision += 1;
         }
     }

@@ -929,11 +929,15 @@ impl WebViewDelegate for Delegate {
         };
         let private = self.0.private;
         // A private window keeps no answer for a site (rule NT7).
+        // The answer is for the site that the question named, the page's: a frame of another
+        // site in that page does not have it.
+        let asker = request.asker_origin();
         let allowed = !private &&
-            parent
-                .url()
-                .and_then(|url| crate::site::site_key(url.as_str()))
-                .is_some_and(|site| home.core.popup_sites.borrow().contains(&site));
+            parent.url().zip(asker).is_some_and(|(page, asker)| {
+                !crate::site::of_another_site(asker.as_str(), page.as_str()) &&
+                    crate::site::site_key(page.as_str())
+                        .is_some_and(|site| home.core.popup_sites.borrow().contains(&site))
+            });
         let mut leave = self.0.leave.get();
         let answer = new_tab::answer(
             &mut leave,
@@ -2051,6 +2055,12 @@ impl Engine {
     /// The sites that may open tabs without a leave, in every window (rule NT7).
     pub fn set_popup_sites(&self, sites: &[String]) {
         *self.popup_sites.borrow_mut() = sites.to_vec();
+    }
+
+    /// What [`Engine::set_popup_sites`] was last told.
+    #[cfg(test)]
+    pub(crate) fn popup_sites(&self) -> Vec<String> {
+        self.core.popup_sites.borrow().clone()
     }
 
     /// The tabs that pages asked for, each with the number of the tab that asked.
