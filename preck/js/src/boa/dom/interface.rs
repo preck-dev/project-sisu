@@ -28,7 +28,11 @@
 //! that `wrap` and `GetProtoObject` find them. [`create_callback_interface_object`] and
 //! [`create_namespace_object`] make the objects of the other two kinds of interface. Every one of them is
 //! defined on the global at the end. They are made eagerly, for every interface that a global exposes (decision
-//! D7): there is no resolve hook on a global to make them lazily.
+//! D7): there is no resolve hook on a global to make them lazily. **The function objects of a prototype object's
+//! members are not** (issue 2485): they are made, all of one prototype object at once, when script or the host
+//! first asks that object for a property (`boa_engine::object::late`), so an interface that a page never uses has
+//! none. Which members there are is decided with the rest, when the realm gets the interface. The members of
+//! interface objects, namespaces and global objects and the `[LegacyUnforgeable]` ones are made at once.
 //!
 //! What a member is, by WebIDL: an operation is a method (writable, enumerable, configurable) whose `name` is
 //! the operation's and whose `length` is the number of its required arguments; an attribute is an accessor
@@ -56,10 +60,12 @@ use boa_engine::error::PanicError;
 use boa_engine::native_function::{NativeFunction, NativeFunctionPointer};
 use boa_engine::object::FunctionObjectBuilder;
 pub use boa_engine::object::JsObject;
+use boa_engine::object::late::{self, LateProperties};
 use boa_engine::property::{PropertyDescriptor, PropertyKey};
 use boa_engine::realm::Realm;
 pub use boa_engine::{Context, JsResult, JsString, JsValue};
 use boa_engine::{JsNativeError, JsSymbol};
+use boa_gc::{Finalize, Trace};
 
 use super::reflector::DomObject;
 use super::world::{
@@ -265,71 +271,144 @@ pub fn define_members(
             continue;
         }
         let context = cx.boa_context();
-        let key = member_key(member.name);
-        let attributes = member.attributes;
-        let descriptor = match member.function {
-            Function::Method(function) => PropertyDescriptor::builder()
-                .value(function_object(
-                    &realm,
-                    shared_name("", member.name),
-                    member.length as usize,
-                    function,
-                ))
-                .writable(attributes.writable)
+        let array_method = match member.function {
+            Function::ArrayMethod(name) => Some(array_method(context, name)),
+            _ => None,
+        };
+        if let Some(descriptor) = descriptor_of(&realm, object, member, array_method) {
+            object
+                .define_property_or_throw(member_key(member.name), descriptor, context)
+                .expect("a member is defined on an ordinary object");
+        }
+    }
+}
+
+/// The function `name` of the `%Array.prototype%` of the current realm, as it is now.
+fn array_method(context: &mut Context, name: &'static str) -> JsValue {
+    let array_prototype = context.intrinsics().constructors().array().prototype();
+    let function = array_prototype
+        .get(PropertyKey::from(shared_name("", name)), context)
+        .expect("`%Array.prototype%` has its methods");
+    assert!(
+        function.is_callable(),
+        "`%Array.prototype%` has a function {name}"
+    );
+    function
+}
+
+/// The property that `member` of `object` is, with function objects of `realm`; `None` for an alias of a member
+/// that `object` does not have. `array_method` is the function of a [`Function::ArrayMethod`] row. No script
+/// runs: `object` has its members as data properties and accessors.
+fn descriptor_of(
+    realm: &Realm,
+    object: &JsObject,
+    member: &Member,
+    array_method: Option<JsValue>,
+) -> Option<PropertyDescriptor> {
+    let attributes = member.attributes;
+    let data = |value: JsValue| {
+        PropertyDescriptor::builder()
+            .value(value)
+            .writable(attributes.writable)
+            .enumerable(attributes.enumerable)
+            .configurable(attributes.configurable)
+            .build()
+    };
+    Some(match member.function {
+        Function::Method(function) => data(
+            function_object(
+                realm,
+                shared_name("", member.name),
+                member.length as usize,
+                function,
+            )
+            .into(),
+        ),
+        Function::Alias(target) => {
+            // The function object that the earlier row made: an own property of `object`.
+            let target = object
+                .borrow()
+                .properties()
+                .get(&PropertyKey::from(shared_name("", target)))?;
+            data(
+                target
+                    .value()
+                    .expect("an operation is a data property")
+                    .clone(),
+            )
+        },
+        Function::ArrayMethod(_) => data(array_method.expect("the caller has read it")),
+        Function::Accessor { getter, setter } => {
+            let getter = accessor_object(realm, shared_name("get ", member.name), 0, getter);
+            let setter = setter
+                .map(|setter| accessor_object(realm, shared_name("set ", member.name), 1, setter));
+            PropertyDescriptor::builder()
+                .get(getter)
+                .maybe_set(setter)
                 .enumerable(attributes.enumerable)
                 .configurable(attributes.configurable)
-                .build(),
-            Function::Alias(target) => {
-                let target = PropertyKey::from(shared_name("", target));
-                // The function object that the earlier row made: an own property of `object`.
-                if !object
-                    .has_own_property(target.clone(), context)
-                    .expect("an ordinary object answers whether it has a property")
-                {
-                    continue;
-                }
-                let function = object
-                    .get(target, context)
-                    .expect("the data property of an ordinary object is read");
-                PropertyDescriptor::builder()
-                    .value(function)
-                    .writable(attributes.writable)
-                    .enumerable(attributes.enumerable)
-                    .configurable(attributes.configurable)
-                    .build()
-            },
-            Function::ArrayMethod(name) => {
-                let array_prototype = context.intrinsics().constructors().array().prototype();
-                let function = array_prototype
-                    .get(PropertyKey::from(shared_name("", name)), context)
-                    .expect("`%Array.prototype%` has its methods");
-                assert!(
-                    function.is_callable(),
-                    "`%Array.prototype%` has a function {name}"
-                );
-                PropertyDescriptor::builder()
-                    .value(function)
-                    .writable(attributes.writable)
-                    .enumerable(attributes.enumerable)
-                    .configurable(attributes.configurable)
-                    .build()
-            },
-            Function::Accessor { getter, setter } => {
-                let getter = accessor_object(&realm, shared_name("get ", member.name), 0, getter);
-                let setter = setter.map(|setter| {
-                    accessor_object(&realm, shared_name("set ", member.name), 1, setter)
-                });
-                PropertyDescriptor::builder()
-                    .get(getter)
-                    .maybe_set(setter)
-                    .enumerable(attributes.enumerable)
-                    .configurable(attributes.configurable)
-                    .build()
-            },
-        };
-        object
-            .define_property_or_throw(key, descriptor, context)
-            .expect("a member is defined on an ordinary object");
+                .build()
+        },
+    })
+}
+
+/// The members of a prototype object whose function objects are not made yet (issue 2485). Which members the
+/// realm has, and what `%Array.prototype%` had for them, was decided when the realm got the interface.
+#[derive(Trace, Finalize)]
+struct LateMembers {
+    realm: Realm,
+    #[unsafe_ignore_trace]
+    members: &'static [Member],
+    /// The rows of `members` whose condition said no, in order.
+    #[unsafe_ignore_trace]
+    skipped: Box<[usize]>,
+    /// The functions of the [`Function::ArrayMethod`] rows that are not skipped, in order.
+    array_methods: Box<[JsValue]>,
+}
+
+impl LateMembers {
+    /// Asks what `define_members` of `object` would ask now.
+    fn new(
+        cx: &mut JSContext,
+        object: &JsObject,
+        global: &JsObject,
+        members: &'static [Member],
+    ) -> LateMembers {
+        let realm = cx.boa_context().realm().clone();
+        let mut skipped = Vec::new();
+        let mut array_methods = Vec::new();
+        for (row, member) in members.iter().enumerate() {
+            if !condition_holds(cx, member.condition, object, global) {
+                skipped.push(row);
+            } else if let Function::ArrayMethod(name) = member.function {
+                array_methods.push(array_method(cx.boa_context(), name));
+            }
+        }
+        LateMembers {
+            realm,
+            members,
+            skipped: skipped.into(),
+            array_methods: array_methods.into(),
+        }
+    }
+}
+
+impl LateProperties for LateMembers {
+    fn make(&self, object: &JsObject) {
+        let mut skipped = self.skipped.iter().peekable();
+        let mut array_methods = self.array_methods.iter();
+        for (row, member) in self.members.iter().enumerate() {
+            if skipped.next_if_eq(&&row).is_some() {
+                continue;
+            }
+            let array_method = match member.function {
+                Function::ArrayMethod(_) => array_methods.next().cloned(),
+                _ => None,
+            };
+            if let Some(descriptor) = descriptor_of(&self.realm, object, member, array_method) {
+                object.insert_property(member_key(member.name), descriptor);
+            }
+        }
     }
 }
 
@@ -769,7 +848,7 @@ pub struct InterfaceSpec<'a> {
     /// The interface object of the parent interface; `Function.prototype` if there is none.
     pub parent_interface: Option<&'a JsObject>,
     /// The operations and attributes of the prototype object.
-    pub members: &'a [Member],
+    pub members: &'static [Member],
     /// The static operations and attributes of the interface object.
     pub static_members: &'a [Member],
     /// The constants, defined on the prototype object and on the interface object.
@@ -844,8 +923,18 @@ pub fn create_interface(
                 .prototype(),
         ),
     };
-    let parent = spec.parent_prototype.cloned().or(base);
-    let prototype = prototype_object(cx, global, parent.as_ref(), spec.members);
+    let parent = spec.parent_prototype.cloned().or(base).unwrap_or_else(|| {
+        cx.boa_context()
+            .intrinsics()
+            .constructors()
+            .object()
+            .prototype()
+    });
+    // The members are made when script first asks this object for a property (issue 2485). What the realm gets
+    // now is put on it before `late::defer`, which keeps the members in front.
+    let prototype = late::object(Some(parent));
+    let members =
+        (!spec.members.is_empty()).then(|| LateMembers::new(cx, &prototype, global, spec.members));
     define_to_string_tag(cx, &prototype, spec.name);
     define_constants(cx, &prototype, global, spec.constants);
     set_world_prototype(cx, spec.prototype_id, &prototype);
@@ -870,6 +959,10 @@ pub fn create_interface(
         }
         interface
     });
+    // Last: a property defined after this makes the members.
+    if let Some(members) = members {
+        late::defer(&prototype, Box::new(members));
+    }
     InterfaceObjects {
         prototype,
         interface,
