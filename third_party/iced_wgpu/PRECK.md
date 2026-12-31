@@ -35,4 +35,16 @@ Iced asks for the new surface with the old one still there, so it is configured 
 
 `src/layer.rs`, `Layer::merge`: an empty layer that others are moved into takes their area. Before the renderer draws, `iced_graphics` 0.14.0 merges layers (`layer::Stack::merge`), and where it has passed empty layers on the way, it moves the content into one of those and not into the layer that it compared with. Our empty places over the page have no area (`preck/shell/src/app/places.rs`), so the menu, the list under the address field and the other things that hang there were not drawn. `preck/shell/tests/merged_layers.rs` shows it, without a graphics device.
 
+## What became of each picture (issue #2497)
+
+`src/window/compositor.rs`, `measure_pictures`: for `preck-shell --stats`, the times of waiting for the surface's buffer, drawing and handing over, and on Direct3D 12 the swap chain's own numbers (`GetFrameStatistics`), from which the program tells which pictures the screen showed. Nothing is asked where nobody measures.
+
+## Windows larger than 8192 pixels (issue #2504)
+
+- **The card's own limit.** The published crate asks the card for textures of at most 8192 pixels, or 2048 where the card does not offer the first set of limits, and a larger window ended the program. `src/window/size.rs`, `limits_to_ask`, asks for as much as the card can do. This is Iced's own change, by Luca Stefani: [commit bad80440c6](https://github.com/iced-rs/iced/commit/bad80440c6a5bf6adddc14ecdc6fab209b258f2b), "Set resolution limits as defined by adapter for non-wasm32" (MIT licence, as the crate). A version of Iced that has it needs this part no more.
+- **A window that is larger even so** is drawn smaller, in its own shape (ours; `drawn_size` and `fitted`). Direct3D 12 stretches the pictures over the window. Vulkan and GL on Linux do not promise that, and may show the smaller picture in a part of the window. A surface that refuses the smaller pictures is left undrawn until the window has another size, with a line on standard error. The software renderer cannot take over: Iced chooses the renderer only at the start.
+- `src/lib.rs`: a screenshot of such a window is drawn smaller and enlarged, and the area of a primitive is never a rounding error longer than the limit, which `wgpu` takes for a fault.
+
+`preck/shell/src/drawing/limits_tests.rs` tries it. The page's picture is made by the engine, with a limit of its own that uses `drawn_size` too (`preck/shell/src/engine/page_size.rs`).
+
 The commit that added the folder holds the crate unchanged; compare with it.

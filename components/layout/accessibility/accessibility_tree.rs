@@ -26,7 +26,7 @@ use style::dom::{OpaqueNode, TDocument};
 use webrender_api::ExternalScrollId;
 use webrender_api::units::LayoutVector2D;
 
-use super::accessibility_node::{AccessibilityNode, DirtyState};
+use super::accessibility_node::{AccessibilityNode, DirtyState, FromAncestors};
 use crate::ArcRefCell;
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap};
 
@@ -268,14 +268,20 @@ impl AccessibilityTree {
         };
         let damage_root = self.assert_node_for_id(&damage_root_id);
         // The update may begin below an element which hides its subtree.
-        let hidden = damage_root
-            .borrow()
-            .ancestors()
-            .any(|ancestor| ancestor.borrow().is_hidden());
+        let from_ancestors = FromAncestors {
+            hidden: damage_root
+                .borrow()
+                .ancestors()
+                .any(|ancestor| ancestor.borrow().is_hidden()),
+            names_withheld: damage_root
+                .borrow()
+                .ancestors()
+                .any(|ancestor| ancestor.borrow().withholds_names_in_subtree()),
+        };
         let local_damage = damage_root.borrow_mut().update_subtree(
             damage_root.clone(),
             AccessibilityDamage::empty(),
-            hidden,
+            from_ancestors,
             context,
             self,
             update,

@@ -198,7 +198,7 @@ impl App {
             SmoothEvent::Tick(step) => step.arrived(),
         };
         if self.engine.is_none() {
-            eprintln!("preck-shell: the check failed: the engine did not start");
+            note!("preck-shell: the check failed: the engine did not start");
             EXIT_CODE.store(1, Ordering::Relaxed);
             return exit();
         }
@@ -294,7 +294,7 @@ impl App {
         print!("{}", smooth::report(&facts, &run.record));
         // The program's own page must move; a person's page may be too short to.
         if self.options.address.is_none() && !run.record.page_moved() {
-            eprintln!("preck-shell: the check failed: the page did not move");
+            note!("preck-shell: the check failed: the page did not move");
             EXIT_CODE.store(1, Ordering::Relaxed);
         }
         exit()

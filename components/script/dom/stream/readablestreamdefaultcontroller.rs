@@ -651,7 +651,7 @@ impl ReadableStreamDefaultController {
                     Err(error) => {
                         // If result is an abrupt completion,
                         rooted!(&in(cx) let mut rval = UndefinedValue());
-                        unsafe { assert!(JS_GetPendingException(cx, rval.handle_mut())) };
+                        unsafe { JS_GetPendingException(cx, rval.handle_mut()) };
 
                         // Perform ! ReadableStreamDefaultControllerError(controller, result.[[Value]]).
                         self.error(cx, rval.handle());
@@ -684,7 +684,7 @@ impl ReadableStreamDefaultController {
                     // Then, get a handle to the JS val for the exception,
                     // and use that to error the stream.
                     rooted!(&in(cx) let mut rval = UndefinedValue());
-                    unsafe { assert!(JS_GetPendingException(cx, rval.handle_mut())) };
+                    unsafe { JS_GetPendingException(cx, rval.handle_mut()) };
 
                     // Perform ! ReadableStreamDefaultControllerError(controller, enqueueResult.[[Value]]).
                     self.error(cx, rval.handle());

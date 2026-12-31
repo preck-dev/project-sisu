@@ -565,6 +565,9 @@ impl HTMLSelectElement {
             multiple: self.Multiple(),
         };
 
+        // A second press on an open list asks anew. The answer to the first request must not
+        // count as the closing of the second list.
+        self.close_list(cx.no_gc());
         self.owner_document()
             .embedder_controls()
             .show_embedder_control(
@@ -578,6 +581,15 @@ impl HTMLSelectElement {
                 None,
             );
         self.upcast::<Element>().set_open_state(cx.no_gc(), true);
+    }
+
+    /// Close the list that is open, if any: `:open` ends, and the embedder is told to hide
+    /// what it shows. An answer that still comes for it is dropped.
+    pub(crate) fn close_list(&self, no_gc: &NoGC) {
+        self.upcast::<Element>().set_open_state(no_gc, false);
+        self.owner_document_unrooted(no_gc)
+            .embedder_controls()
+            .hide_embedder_control_for_element(self.upcast());
     }
 
     /// Apply the embedder's answer to the menu that showed `menu`. The answer is about the
@@ -649,6 +661,8 @@ impl HTMLSelectElement {
         }
 
         if selection_did_change {
+            // Before `input` and `change`: their handlers see the new validity.
+            self.update_related_validity_states(cx);
             self.update_shadow_tree(cx);
             self.send_update_notifications();
         }
@@ -984,6 +998,7 @@ impl HTMLSelectElementMethods<crate::DomTypeHolder> for HTMLSelectElement {
         }
 
         if selection_did_change {
+            self.update_related_validity_states(cx);
             self.update_shadow_tree(cx);
         }
     }
@@ -1070,17 +1085,13 @@ impl VirtualMethods for HTMLSelectElement {
             _ => {},
         }
         if could_have_had_embedder_control && !self.may_have_embedder_control() {
-            self.owner_document()
-                .embedder_controls()
-                .hide_embedder_control_for_element(self.upcast());
+            self.close_list(cx.no_gc());
         }
     }
 
     fn unbind_from_tree(&self, cx: &mut JSContext, context: &UnbindContext) {
         self.super_type().unwrap().unbind_from_tree(cx, context);
-        self.owner_document_unrooted(cx.no_gc())
-            .embedder_controls()
-            .hide_embedder_control_for_element(self.upcast());
+        self.close_list(cx.no_gc());
     }
 
     fn children_changed(&self, cx: &mut JSContext, mutation: &ChildrenMutation) {
@@ -1108,9 +1119,7 @@ impl VirtualMethods for HTMLSelectElement {
         if let Some(event) = event.downcast::<FocusEvent>() &&
             *event.upcast::<Event>().type_() == *"blur"
         {
-            self.owner_document()
-                .embedder_controls()
-                .hide_embedder_control_for_element(self.upcast());
+            self.close_list(cx.no_gc());
         }
 
         // https://html.spec.whatwg.org/multipage/#select-open-picker

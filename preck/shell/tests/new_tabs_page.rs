@@ -52,6 +52,28 @@ fn answer(mut stream: TcpStream, port: u16) {
             "",
             "document.title = window.open('/child') === null ? 'refused' : 'opened';",
         ),
+        // A page whose only script is in a frame of its own site, or of another one.
+        "/own-frame" => page(
+            "own-frame",
+            "<iframe src='/asks'></iframe>",
+            "onmessage = e => document.title = e.data;",
+        ),
+        "/other-frame" => page(
+            "other-frame",
+            &format!("<iframe src='http://localhost:{port}/asks'></iframe>"),
+            "onmessage = e => document.title = e.data;",
+        ),
+        "/asks" => page(
+            "asks",
+            "",
+            "parent.postMessage(window.open('/child') === null ? 'refused' : 'opened', '*');",
+        ),
+        "/on-key" => page(
+            "on-key",
+            "",
+            "onkeydown = () => document.title = \
+             window.open('/child') === null ? 'refused' : 'opened';",
+        ),
         "/link" => page("link", "<a href='/child' target='_blank'>go</a>", ""),
         "/form" => page(
             "form",
@@ -128,6 +150,46 @@ fn answer(mut stream: TcpStream, port: u16) {
              onload = () => parent.postMessage('looping', '*');",
         ),
         "/framed" => page("framed", "", ""),
+        // Opens tabs from the choice in its list.
+        "/select" => page(
+            "select",
+            "<select><option>one</option><option>go to</option></select>",
+            "document.querySelector('select').onchange = () => {\
+             const a = window.open('/child'); const b = window.open('/child');\
+             document.title = (a !== null) + ' ' + (b !== null); };",
+        ),
+        // Asks for a tab two seconds after the press that opens its list.
+        "/unchanged" => page(
+            "unchanged",
+            "<select><option>one</option><option>two</option></select>",
+            "document.querySelector('select').onmousedown = () => setTimeout(() =>\
+             document.title = window.open('/child') === null ? 'refused' : 'opened', 2000);",
+        ),
+        // Tries to open its list by itself, and takes away the one that a press opened.
+        "/itself" => page(
+            "itself",
+            "<select><option>one</option><option>two</option></select>",
+            "const s = document.querySelector('select');\
+             s.focus(); s.click();\
+             s.dispatchEvent(new MouseEvent('mousedown', {button: 0, bubbles: true}));\
+             s.blur();\
+             s.onmousedown = () => setTimeout(() => { s.remove();\
+             document.title = window.open('/child') === null ? 'refused' : 'opened'; }, 500);",
+        ),
+        // A list in a frame of another site: the choice reaches that frame.
+        "/select-around" => format!(
+            "<!doctype html><html><head><title>select-around</title><style>\
+             iframe {{ position: fixed; inset: 0; width: 100%; height: 100%; border: 0 }}\
+             </style></head><body><iframe src='http://localhost:{port}/select-inside'></iframe>\
+             <script>onmessage = e => document.title = e.data;</script></body></html>"
+        ),
+        "/select-inside" => page(
+            "select-inside",
+            "<select><option>one</option><option>go to</option></select>",
+            "document.querySelector('select').onchange = () =>\
+             parent.postMessage('asked ' + (window.open('/child') !== null), '*');\
+             onload = () => parent.postMessage('ready', '*');",
+        ),
         "/key" => page("key", "", "onkeyup = () => window.open('/child');"),
         "/child" => page(
             "child",
@@ -148,7 +210,7 @@ fn answer(mut stream: TcpStream, port: u16) {
 fn page(title: &str, body: &str, script: &str) -> String {
     format!(
         "<!doctype html><html><head><title>{title}</title><style>\
-         a, button {{ position: fixed; inset: 0; width: 100%; height: 100%; display: block }}\
+         a, button, select {{ position: fixed; inset: 0; width: 100%; height: 100%; display: block }}\
          </style></head><body>{body}<script>{script}</script></body></html>"
     )
 }
@@ -202,6 +264,15 @@ fn click_at(engine: &Engine, button: PageButton, behind: bool, x: f32) {
         engine.give_leave(input, behind);
     }
     engine.mouse_button(false, button, x, 100.0);
+}
+
+/// A press that opens the list of the shown page. Returns the number of the request.
+fn open_list(engine: &Engine) -> u64 {
+    click(engine, PageButton::Left, false);
+    wait_for(engine, "the list", |engine| {
+        engine.select_number().is_some()
+    });
+    engine.select_number().expect("a list")
 }
 
 /// Waits for one tab that the first page asks for, puts it second and shows it if it comes in
@@ -434,12 +505,99 @@ fn a_page_opens_a_tab_for_a_click_and_not_by_itself() {
     assert!(take_tab(&mut engine), "in front");
     close_second(&mut engine);
 
+    // A choice in a list is the person's act, also long after the press that opened it: one tab.
+    show(&engine, address("select"), "select");
+    engine.take_seen();
+    let list = open_list(&engine);
+    work(&engine, Duration::from_secs(10));
+    engine.answer_select(list, Some(vec![1]), false);
+    assert!(take_tab(&mut engine), "in front");
+    wait_for(&engine, "both answers", |engine| {
+        title(engine, 0) == "true false"
+    });
+    assert!(blocked(&engine));
+    no_tab(&engine);
+    close_second(&mut engine);
+
+    // A list that is closed without a choice, or with the entry that was chosen before, gives
+    // nothing. The press is passed on without its own leave, to see only what the list gives.
+    for chosen in [None, Some(vec![0])] {
+        show(&engine, address("link"), "link");
+        show(&engine, address("unchanged"), "unchanged");
+        engine.mouse_button(true, PageButton::Left, 100.0, 100.0);
+        engine.mouse_button(false, PageButton::Left, 100.0, 100.0);
+        wait_for(&engine, "the list", |engine| {
+            engine.select_number().is_some()
+        });
+        let list = engine.select_number().expect("a list");
+        engine.answer_select(list, chosen, false);
+        wait_for(&engine, "the refusal", |engine| {
+            title(engine, 0) == "refused"
+        });
+        no_tab(&engine);
+    }
+
+    // A page does not open its list by itself, and one that it takes away gives nothing.
+    show(&engine, address("itself"), "itself");
+    assert!(engine.select_number().is_none(), "no list without a press");
+    engine.mouse_button(true, PageButton::Left, 100.0, 100.0);
+    engine.mouse_button(false, PageButton::Left, 100.0, 100.0);
+    wait_for(&engine, "the refusal", |engine| {
+        title(engine, 0) == "refused"
+    });
+    assert!(engine.select_number().is_none(), "the list is gone");
+    no_tab(&engine);
+
+    // The choice reaches the frame that holds the list, of another site. With Ctrl held: behind.
+    show(&engine, address("select-around"), "ready");
+    let list = open_list(&engine);
+    work(&engine, Duration::from_secs(6));
+    engine.answer_select(list, Some(vec![1]), true);
+    assert!(!take_tab(&mut engine), "behind");
+    wait_for(&engine, "the frame's answer", |engine| {
+        title(engine, 0) == "asked true"
+    });
+    no_tab(&engine);
+    close_second(&mut engine);
+
     // A site that is allowed opens without a click, behind.
     engine.set_popup_sites(&["127.0.0.1".to_owned()]);
     engine.load(address("unasked"));
     assert!(!take_tab(&mut engine), "never in front");
     wait_for(&engine, "the answer", |engine| title(engine, 0) == "opened");
     close_second(&mut engine);
+
+    // The answer is the page's site's: its own frame has it, a frame of another site not.
+    engine.load(address("own-frame"));
+    assert!(!take_tab(&mut engine), "the own frame's, behind");
+    wait_for(&engine, "the frame's answer", |engine| {
+        title(engine, 0) == "opened"
+    });
+    close_second(&mut engine);
+    engine.take_seen();
+    show(&engine, address("other-frame"), "refused");
+    no_tab(&engine);
+    assert!(blocked(&engine));
+
+    // Taking the site off the list counts at once, in a page that is open already.
+    let press = |engine: &Engine| {
+        let a = || Key::Character("a".to_owned());
+        engine.key(KeyboardEvent::from_state_and_key(KeyState::Down, a()));
+        engine.key(KeyboardEvent::from_state_and_key(KeyState::Up, a()));
+    };
+    show(&engine, address("on-key"), "on-key");
+    press(&engine);
+    assert!(!take_tab(&mut engine), "allowed");
+    wait_for(&engine, "the answer", |engine| title(engine, 0) == "opened");
+    close_second(&mut engine);
+    show(&engine, address("on-key"), "on-key");
+    engine.set_popup_sites(&[]);
+    press(&engine);
+    wait_for(&engine, "the refusal", |engine| {
+        title(engine, 0) == "refused"
+    });
+    no_tab(&engine);
+    engine.set_popup_sites(&["127.0.0.1".to_owned()]);
 
     // A private page: the answer for the site does not hold there.
     engine.set_window_kind(WindowKind::Private);

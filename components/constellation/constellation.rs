@@ -2398,8 +2398,8 @@ where
                     );
                 }
             },
-            EmbedderToConstellationMessage::EmbedderControlResponse(id, response) => {
-                self.handle_embedder_control_response(id, response);
+            EmbedderToConstellationMessage::EmbedderControlResponse(id, response, input) => {
+                self.handle_embedder_control_response(id, response, input);
             },
             EmbedderToConstellationMessage::UserContentManagerAction(
                 user_content_manager_id,
@@ -6652,6 +6652,7 @@ where
         for IFrameVisiblePart {
             browsing_context_id,
             visible_part,
+            frame_hidden,
         } in parts
         {
             // Only a frame has a part to be told, and only while the page that embeds it is there.
@@ -6672,6 +6673,7 @@ where
                 .send(ScriptThreadMessage::SetVisiblePart(
                     pipeline.id,
                     visible_part,
+                    frame_hidden,
                 ));
         }
     }
@@ -7539,6 +7541,9 @@ where
             .send(ConstellationToEmbedderMsg::AllowOpeningWebView(
                 opener_webview_id,
                 self.last_activation_reaching(opener_webview_id, opener_pipeline_id),
+                self.pipelines
+                    .get(&opener_pipeline_id)
+                    .map(|pipeline| pipeline.origin()),
                 webview_id_sender,
             ));
         let NewWebViewDetails {
@@ -12828,15 +12833,24 @@ where
     }
 
     fn handle_embedder_control_response(
-        &self,
+        &mut self,
         id: EmbedderControlId,
         response: EmbedderControlResponse,
+        input: Option<InputEventId>,
     ) {
         let pipeline_id = id.pipeline_id;
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             warn!("Not sending embedder control response for unknown pipeline {pipeline_id:?}");
             return;
         };
+
+        // A choice that the user made in a list of the window is an act of theirs on the page
+        // that holds the list, like a click on it.
+        if let Some(input) = input &&
+            let Some(webview) = self.webviews.get_mut(&pipeline.webview_id)
+        {
+            webview.last_activation = Some((pipeline_id, input));
+        }
 
         // A choice that the user made in a menu of the window may write to the clipboard (copy
         // the address of a link): the first process counts it as an act of the user.

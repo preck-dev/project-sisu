@@ -79,6 +79,10 @@ $cases = @(
     @{ Name = 'select-list'; Covers = 'fn select_layer'; Address = "${page}select"; Open = {
             Click '^Group Page$'
             Look-At (Get-Box '^List Choices$') 'background' 'left', 'bottom' (Get-Box '^ListItem Cherry') } }
+    # The box of a page's `alert`, which the page shows by itself. Its lower edge can fall
+    # between two rows of pixels and be blurred over both, so the upper one is looked at.
+    @{ Name = 'page-message'; Covers = 'fn page_message_layer'; Address = "${page}message"; Open = {
+            Look-At (Get-Box '^Window .* says$') 'panel' 'left', 'top' (Get-Box '^Button OK') } }
     @{ Name = 'downloads'; Covers = 'Surface Downloads', 'Popup download_view'; Address = $page; Open = {
             Keys '^l'
             Keys "${page}file.bin{ENTER}"
@@ -219,6 +223,8 @@ function Get-Element([string]$pattern) {
     for ($i = 0; $i -lt 40; $i++) {
         foreach ($element in (Elements)) {
             $now = $element.Current
+            # An element that left the tree since it was listed has no type any more.
+            if ($null -eq $now.ControlType) { continue }
             $said = $now.ControlType.ProgrammaticName.Substring(12) + ' ' + $now.Name
             if ($said -match $pattern -and -not $now.BoundingRectangle.IsEmpty) { return $element }
         }
@@ -392,6 +398,9 @@ $server = Start-Job -ArgumentList $Port -ScriptBlock {
             }
             if ($path -eq '/select') {
                 $html += '<select style="display:block;width:100%;height:80vh"><option>Apple<option>Cherry<option>Plum</select>'
+            }
+            if ($path -eq '/message') {
+                $html += '<script>setTimeout(function () { alert("A message of the page") }, 500)</script>'
             }
             if ($path -eq '/notify') {
                 $html += '<script>document.addEventListener("click", function () { Notification.requestPermission().then(function (a) { if (a == "granted") new Notification("Notification shown", { body: "The page was allowed to show this." }) }) })</script>'

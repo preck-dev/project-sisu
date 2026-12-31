@@ -46,6 +46,7 @@ pub const SHOWN: &[&str] = &[
     "protection.mode",
     "cookies.third_party",
     "cookies.third_party_sites",
+    "windows.popup_sites",
     "blocking.enabled",
     "blocking.off_for_sites",
     "blocking.update_lists",
@@ -72,6 +73,9 @@ pub const SHOWN: &[&str] = &[
 
 /// The list of the sites whose embedded sites keep their cookies (issue #2390).
 pub const EXCEPTED: &str = "cookies.third_party_sites";
+
+/// The list of the sites that may open tabs without a click (issue #2511).
+pub const POPUPS: &str = "windows.popup_sites";
 
 /// What the engine is told of cookies of embedded sites (`docs/design/third-party.md`).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -236,7 +240,7 @@ impl Loaded {
             return;
         }
         if let Err(error) = store.write(profile) {
-            eprintln!("preck-shell: the settings could not be written: {error}");
+            note!("preck-shell: the settings could not be written: {error}");
             self.not_kept = true;
         }
     }
@@ -257,7 +261,7 @@ impl Loaded {
         if !opens_last_tabs(&self.profile, &context()) || windows.iter().all(SavedTabs::is_empty) {
             self.forget_tabs();
         } else if let Err(error) = store.write_last_tabs(windows) {
-            eprintln!("preck-shell: the tabs could not be remembered: {error}");
+            note!("preck-shell: the tabs could not be remembered: {error}");
         }
     }
 
@@ -285,7 +289,7 @@ impl Loaded {
         match written {
             Ok(written) => written && count(&kept) == count(windows),
             Err(error) => {
-                eprintln!("preck-shell: the tabs could not be kept for the next start: {error}");
+                note!("preck-shell: the tabs could not be kept for the next start: {error}");
                 false
             },
         }
@@ -313,7 +317,7 @@ impl Loaded {
             self.unreadable.is_none() &&
             let Err(error) = store.clear_last_tabs()
         {
-            eprintln!("preck-shell: the file of the tabs could not be removed: {error}");
+            note!("preck-shell: the file of the tabs could not be removed: {error}");
         }
     }
 
@@ -321,7 +325,7 @@ impl Loaded {
     pub fn facts(&self) -> Facts {
         let mut notices = Vec::new();
         if let Some(why) = &self.unreadable {
-            eprintln!("preck-shell: the file of the settings could not be read: {why}");
+            note!("preck-shell: the file of the settings could not be read: {why}");
             notices.push(words::PROFILE_UNREADABLE.to_owned());
         } else if self.store.is_none() {
             notices.push(words::PROFILE_NONE.to_owned());

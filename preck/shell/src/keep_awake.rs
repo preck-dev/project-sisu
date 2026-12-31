@@ -29,7 +29,7 @@ impl KeepAwake {
         let run = move || {
             for on in receiver {
                 if let Err(error) = screen.keep_on(on) {
-                    eprintln!("the screen may not stay on as asked: {error}");
+                    note!("the screen may not stay on as asked: {error}");
                 }
             }
             // The engine is gone.

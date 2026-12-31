@@ -339,6 +339,12 @@ required-features = ["window"]
 name = "typing_page"
 required-features = ["window"]
 
+# The page test of a page larger than any texture (issue #2504): it is drawn smaller, and a
+# click, the wheel and the place of a field are where the window has them.
+[[test]]
+name = "large_page"
+required-features = ["window"]
+
 # The test that the program exports none of zlib's names (issue #1251).
 [[test]]
 name = "zlib_names"

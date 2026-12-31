@@ -913,7 +913,10 @@ fn run_text_data_algorithm(bytes: &[u8]) -> Fallible<FetchedData> {
 
 #[expect(unsafe_code)]
 /// <https://fetch.spec.whatwg.org/#ref-for-concept-body-consume-body%E2%91%A3>
-fn run_json_data_algorithm(cx: &mut js::context::JSContext, bytes: &[u8]) -> Fallible<FetchedData> {
+pub(crate) fn run_json_data_algorithm(
+    cx: &mut js::context::JSContext,
+    bytes: &[u8],
+) -> Fallible<FetchedData> {
     // The JSON spec allows implementations to either ignore UTF-8 BOM or treat it as an error.
     // `JS_ParseJSON` treats this as an error, so it is necessary for us to strip it if present.
     //
@@ -928,7 +931,8 @@ fn run_json_data_algorithm(cx: &mut js::context::JSContext, bytes: &[u8]) -> Fal
             rval.handle_mut(),
         ) {
             rooted!(&in(cx) let mut exception = UndefinedValue());
-            assert!(JS_GetPendingException(cx, exception.handle_mut()));
+            // False for a stop, which leaves no value to take.
+            JS_GetPendingException(cx, exception.handle_mut());
             JS_ClearPendingException(cx);
             return Ok(FetchedData::JSException(RootedTraceableBox::from_box(
                 Heap::boxed(exception.get()),

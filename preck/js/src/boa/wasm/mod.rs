@@ -19,6 +19,7 @@ mod limits;
 mod sections;
 
 use std::sync::{Arc, OnceLock};
+use std::thread::ThreadId;
 
 use boa_engine::object::builtins::{JsArray, JsArrayBuffer, JsPromise};
 use boa_engine::{
@@ -28,7 +29,7 @@ use boa_gc::{Finalize, Trace};
 pub use bridge::{
     ValueKind, Wrap, WrapException, bind, exception_bind, exception_get_arg, exception_is,
     exception_new, global_get, global_new, global_set, js_tag, memory_buffer, memory_fixed_buffer,
-    memory_grow, memory_new, memory_resizable_buffer, memory_size, set_wrapper, table_get,
+    memory_grow, memory_new, memory_resizable_buffer, memory_size, set_wrapper, stores, table_get,
     table_grow, table_length, table_new, table_set, tag_new,
 };
 pub use compile::{
@@ -207,8 +208,9 @@ fn wasmtime_refuses(bytes: &[u8]) -> bool {
 }
 
 /// Has a module compiled, and loads it. Only the threads of [`compile`](self::compile) do, and
-/// they wait here. `wanted` says whether anybody still waits for the module.
-fn build(bytes: &[u8], wanted: &dyn Fn() -> bool) -> Result<Module, Refusal> {
+/// they wait here. `wanted` says whether anybody still waits for the module, and `asker` is the
+/// thread that does.
+fn build(bytes: &[u8], wanted: &dyn Fn() -> bool, asker: ThreadId) -> Result<Module, Refusal> {
     // No compiler is asked for what is no module.
     if let Err(error) = Validator::new_with_features(FEATURES_ON).validate_all(bytes) {
         return Err(Refusal::Invalid(error.to_string()));
@@ -222,7 +224,7 @@ fn build(bytes: &[u8], wanted: &dyn Fn() -> bool) -> Result<Module, Refusal> {
             let waiting = match code {
                 Some(_) => None,
                 None => Some(
-                    limits::CodeWaiting::take(artifact.len())
+                    limits::CodeWaiting::take(asker, artifact.len())
                         .ok_or(Refusal::Limit(compile::CODE_FULL))?,
                 ),
             };
@@ -253,7 +255,7 @@ fn build(bytes: &[u8], wanted: &dyn Fn() -> bool) -> Result<Module, Refusal> {
 /// Leaves a `WebAssembly.CompileError` with `message` pending.
 pub fn throw_compile_error(cx: &mut JSContext, message: &str) {
     let ctx = cx.boa_context();
-    let error = bridge::State::of(ctx).error(bridge::ErrorKind::Compile, message, ctx);
+    let error = bridge::Prelude::of(ctx).error(bridge::ErrorKind::Compile, message, ctx);
     cx.set_pending(error);
 }
 
@@ -390,8 +392,8 @@ pub fn define_namespace_errors(cx: &mut JSContext, constructor_id: u16) {
         .object()
         .prototype();
     namespace.set_prototype(Some(object_prototype));
-    let state = bridge::State::of(cx.boa_context());
-    for (name, constructor) in state.error_constructors() {
+    let prelude = bridge::Prelude::of(cx.boa_context());
+    for (name, constructor) in prelude.error_constructors() {
         define_value(
             cx,
             &namespace,

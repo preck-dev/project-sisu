@@ -1496,6 +1496,9 @@ impl ScriptThread {
             // > focusing steps for doc's viewport, and set doc's relevant global object's navigation API's
             // > focus changed during ongoing navigation to false.
             document.focus_handler().perform_focus_fixup_rule(cx);
+            document
+                .embedder_controls()
+                .close_lists_of_hidden_selects(cx);
 
             // TODO: Perform pending transition operations from
             // https://drafts.csswg.org/css-view-transitions/#perform-pending-transition-operations.
@@ -2376,8 +2379,8 @@ impl ScriptThread {
             ScriptThreadMessage::HidePage(pipeline_id, left) => {
                 self.handle_hide_page(cx, pipeline_id, left)
             },
-            ScriptThreadMessage::SetVisiblePart(id, visible_part) => {
-                self.handle_set_visible_part(id, visible_part)
+            ScriptThreadMessage::SetVisiblePart(id, visible_part, frame_hidden) => {
+                self.handle_set_visible_part(id, visible_part, frame_hidden)
             },
             ScriptThreadMessage::ResizeInactive(id, new_size) => {
                 self.handle_resize_inactive_msg(id, new_size)
@@ -3873,13 +3876,19 @@ impl ScriptThread {
     }
 
     /// The page that embeds `id`, which runs in another script thread, says what part of it
-    /// can be seen.
-    fn handle_set_visible_part(&self, id: PipelineId, visible_part: Option<Rect<f32, CSSPixel>>) {
+    /// can be seen and whether its frame is hidden.
+    fn handle_set_visible_part(
+        &self,
+        id: PipelineId,
+        visible_part: Option<Rect<f32, CSSPixel>>,
+        frame_hidden: bool,
+    ) {
         let documents = self.documents.borrow();
         let Some(window) = documents.find_window(id) else {
             return;
         };
-        if !window.set_visible_part(visible_part) {
+        // Both are set, whether or not the first one changed.
+        if !(window.set_visible_part(visible_part) | window.set_hidden_by_embedder(frame_hidden)) {
             return;
         }
         // The frames below this one are seen through it, whether they run here or elsewhere.

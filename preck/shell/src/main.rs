@@ -102,6 +102,7 @@ fn take_folder(options: &mut Options) -> Option<Option<Held>> {
 
 fn main() -> ExitCode {
     let code = run();
+    preck_shell::error_output::flush();
     // A check fails when a thread panicked while it ran (`panics.rs`).
     preck_shell::panics::verdict(code)
 }
@@ -186,6 +187,9 @@ fn run() -> ExitCode {
     // What draws the window, which Iced reads from the environment.
     // SAFETY: the program has started no thread yet.
     unsafe { drawing::choose(options.software) };
+    if options.stats {
+        drawing::measure_pictures();
+    }
 
     // What the engine draws the pages with: before the first display is initialised, which on
     // Linux is when that is settled.

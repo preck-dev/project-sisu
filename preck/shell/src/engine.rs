@@ -74,6 +74,8 @@ mod find;
 mod select;
 pub use select::SelectAsk;
 mod location;
+mod page_message;
+mod page_size;
 mod stop;
 mod websites;
 
@@ -83,6 +85,7 @@ mod windows_location;
 mod zoom;
 
 pub(crate) use self::location::WATCH_EVERY;
+use self::page_size::Drawn;
 
 /// Opens the system's own settings at the page of the location, which the person is sent to when
 /// the system does not let this program use it (the button of rule LS4 of
@@ -106,7 +109,7 @@ pub fn ask_the_real_service_once() -> Option<Result<crate::permission::location:
             let found = match windows_location::ask(false) {
                 Ok(found) => found,
                 Err(error) => {
-                    eprintln!("preck-shell: the system's real service failed: {error}");
+                    note!("preck-shell: the system's real service failed: {error}");
                     windows_location::found(Err(error))
                 },
             };
@@ -266,6 +269,8 @@ struct Shared {
     input_method: RefCell<Option<(EmbedderControlId, InputArea)>>,
     /// The `<select>` whose list the page waits for (`engine/select.rs`).
     select: select::Selects,
+    /// The `alert`, `confirm` or `prompt` that the page waits for (`engine/page_message.rs`).
+    message: page_message::PageMessages,
     /// The notifications that pages were allowed to show and that the window has not taken yet,
     /// in order (`Engine::take_notifications`).
     notifications: RefCell<Vec<Incoming>>,
@@ -691,6 +696,7 @@ impl WebViewDelegate for Delegate {
         // The field of the old document has gone with it, and so has its list.
         *self.0.input_method.borrow_mut() = None;
         self.0.select.drop_all();
+        self.0.message.new_document(document);
         // A new document replaces the one on screen (the site button's rule SN3).
         self.0
             .seen
@@ -748,6 +754,7 @@ impl WebViewDelegate for Delegate {
         if crate::broken::line::cannot_open(&address).is_some() {
             request.deny();
             if top_level {
+                self.0.message.no_document();
                 self.0.refused.borrow_mut().push(address);
                 self.0.changed();
             }
@@ -857,17 +864,22 @@ impl WebViewDelegate for Delegate {
     /// DL1). The page stays; the file goes in the queue that the window takes
     /// (`Engine::take_downloads`). Nothing is read until the window does.
     fn request_download(&self, _webview: WebView, download: Download) {
+        self.0.message.no_document();
         self.0.downloads.borrow_mut().push(download);
         self.0.changed();
     }
 
     /// A field of the page took the keyboard and wants the system's input method beside it, or a
-    /// `<select>` wants its list (`engine/select.rs`). The other kinds of control (a colour, a
-    /// file, a dialog of the page, a menu) are not drawn by the window yet and are left
-    /// unanswered, which the engine takes as no answer (`docs/shell.md`).
+    /// `<select>` wants its list (`engine/select.rs`), or the page has a message to show
+    /// (`engine/page_message.rs`). The other kinds of control (a colour, a file, a menu) are not
+    /// drawn by the window yet and are left unanswered, which the engine takes as no answer
+    /// (`docs/shell.md`).
     fn show_embedder_control(&self, _webview: WebView, control: EmbedderControl) {
         if let EmbedderControl::SelectElement(select) = control {
             self.0.select.show(select);
+            self.0.changed();
+        } else if let EmbedderControl::SimpleDialog(dialog) = control {
+            self.0.message.show(dialog);
             self.0.changed();
         } else if let EmbedderControl::InputMethod(method) = control {
             let area = method.position();
@@ -929,11 +941,15 @@ impl WebViewDelegate for Delegate {
         };
         let private = self.0.private;
         // A private window keeps no answer for a site (rule NT7).
+        // The answer is for the site that the question named, the page's: a frame of another
+        // site in that page does not have it.
+        let asker = request.asker_origin();
         let allowed = !private &&
-            parent
-                .url()
-                .and_then(|url| crate::site::site_key(url.as_str()))
-                .is_some_and(|site| home.core.popup_sites.borrow().contains(&site));
+            parent.url().zip(asker).is_some_and(|(page, asker)| {
+                !crate::site::of_another_site(asker.as_str(), page.as_str()) &&
+                    crate::site::site_key(page.as_str())
+                        .is_some_and(|site| home.core.popup_sites.borrow().contains(&site))
+            });
         let mut leave = self.0.leave.get();
         let answer = new_tab::answer(
             &mut leave,
@@ -970,6 +986,7 @@ impl WebViewDelegate for Delegate {
 
     fn notify_crashed(&self, _webview: WebView, reason: String, backtrace: Option<String>) {
         self.0.select.drop_all();
+        self.0.message.drop_all();
         *self.0.crashed.borrow_mut() = Some(Crash::new(reason, backtrace.as_deref()));
         *self.0.failure.borrow_mut() = None;
         self.0.asked_after_crash.set(false);
@@ -1102,7 +1119,7 @@ fn read_failure(shared: &Rc<Shared>, webview: &WebView) {
                 .as_ref()
                 .and_then(|failure| load_error_line(failure, wanted))
             {
-                eprintln!("{line}");
+                note!("{line}");
             }
             if failure.is_some() {
                 shared.proxy_question.borrow_mut().failure_read(document);
@@ -1454,11 +1471,16 @@ pub struct Engine {
     active: usize,
     core: Rc<Core>,
     context: Rc<SoftwareRenderingContext>,
+    /// Pixels of the page's picture to one of the window: 1, or less where the page is too
+    /// large to be drawn as it is (`engine/page_size.rs`).
+    shrink: Cell<f32>,
+    /// The longest side of a picture that `context` can draw.
+    largest: u32,
     /// With `--share-picture`: what hands this window's picture to it as a shared texture.
     #[cfg(windows)]
     shared: Option<SharedPicture>,
-    /// What every page is given when it is made: the scale, the zoom, and whether the page of the
-    /// window has the keyboard.
+    /// What every page is given when it is made: the scale (the window's, made smaller by
+    /// `shrink`), the zoom, and whether the page of the window has the keyboard.
     scale: Rc<Cell<f32>>,
     zoom: Rc<Cell<f32>>,
     /// What the pages of this window are made from.
@@ -1599,9 +1621,11 @@ pub fn pages_card_replaced() -> bool {
 /// What the engine draws the pages into: in software, unless the card was asked for. Either way
 /// `driver` times the pictures.
 fn page_context(
-    size: PhysicalSize<u32>,
+    room: PhysicalSize<u32>,
     driver: Rc<dyn RefreshDriver>,
-) -> Result<Rc<SoftwareRenderingContext>, EngineError> {
+) -> Result<PageContext, EngineError> {
+    // What it can draw is known only once it is there.
+    let size = Drawn::within(room, page_size::ALWAYS).size;
     let processor = || SoftwareRenderingContext::new_with_refresh_driver(size, driver.clone());
     let (context, on_card) = match CARD_FOR_PAGES.get() {
         Some(&fast) => crate::drawing::card_or_processor(
@@ -1615,18 +1639,32 @@ fn page_context(
         .make_current()
         .map_err(|error| EngineError(format!("the rendering context is not usable: {error:?}")))?;
     if on_card {
-        eprintln!(
+        note!(
             "preck-shell: pages are drawn on the system's graphics adapter: {}",
             context.gleam_gl_api().get_string(GL_RENDERER)
         );
         if !cfg!(windows) {
-            eprintln!(
+            note!(
                 "preck-shell: the pages' graphics adapter: {}",
                 crate::drawing::adapters_note(None, None, false)
             );
         }
     }
-    Ok(Rc::new(context))
+    let largest = page_size::largest_of(&context);
+    let drawn = Drawn::within(room, largest);
+    context.resize(drawn.size);
+    Ok(PageContext {
+        context: Rc::new(context),
+        largest,
+        shrink: drawn.shrink,
+    })
+}
+
+/// The three are fields of [`Engine`].
+struct PageContext {
+    context: Rc<SoftwareRenderingContext>,
+    largest: u32,
+    shrink: f32,
 }
 
 const GL_RENDERER: u32 = 0x1F01;
@@ -1678,14 +1716,14 @@ impl Engine {
     fn lose_or_find_pages_card(&self) {
         match PAGES_CARD.load(Ordering::SeqCst) {
             PAGES_CARD_TO_LOSE if self.frames_taken.get() >= 2 => {
-                eprintln!("preck-shell: the pages' graphics device is taken away");
+                note!("preck-shell: the pages' graphics device is taken away");
                 PAGES_CARD.store(PAGES_CARD_LOST, Ordering::SeqCst);
                 self.context.lose_for_testing();
                 // The engine notices a loss when it next draws.
                 self.view().webview.paint();
             },
             PAGES_CARD_LOST if !self.context.is_device_lost() => {
-                eprintln!("preck-shell: a new graphics device draws the pages");
+                note!("preck-shell: a new graphics device draws the pages");
                 PAGES_CARD.store(PAGES_CARD_REPLACED, Ordering::SeqCst);
             },
             _ => {},
@@ -1931,7 +1969,11 @@ impl Engine {
     /// A window's part of the engine, with no page yet.
     fn over(
         core: Rc<Core>,
-        context: Rc<SoftwareRenderingContext>,
+        PageContext {
+            context,
+            largest,
+            shrink,
+        }: PageContext,
         clock: Clock,
         scale: f32,
         zoom: f32,
@@ -1947,7 +1989,7 @@ impl Engine {
         let home = Rc::new(Home {
             core: core.clone(),
             context: context.clone(),
-            scale: Rc::new(Cell::new(scale)),
+            scale: Rc::new(Cell::new(scale * shrink)),
             zoom: Rc::new(Cell::new(zoom)),
             proxy_password: Rc::default(),
             unasked: RefCell::default(),
@@ -1961,6 +2003,8 @@ impl Engine {
             active: 0,
             core,
             context,
+            shrink: Cell::new(shrink),
+            largest,
             scale: home.scale.clone(),
             zoom: home.zoom.clone(),
             home,
@@ -2051,6 +2095,12 @@ impl Engine {
     /// The sites that may open tabs without a leave, in every window (rule NT7).
     pub fn set_popup_sites(&self, sites: &[String]) {
         *self.popup_sites.borrow_mut() = sites.to_vec();
+    }
+
+    /// What [`Engine::set_popup_sites`] was last told.
+    #[cfg(test)]
+    pub(crate) fn popup_sites(&self) -> Vec<String> {
+        self.core.popup_sites.borrow().clone()
     }
 
     /// The tabs that pages asked for, each with the number of the tab that asked.
@@ -2450,7 +2500,7 @@ impl Engine {
     #[doc(hidden)]
     pub fn break_drawing_for_testing(&self) {
         // Says so in the log of a check: the panic that follows is not a fault (issue #1361).
-        eprintln!("preck-shell: ending drawing on purpose: WRSceneBuilder will panic");
+        note!("preck-shell: ending drawing on purpose: WRSceneBuilder will panic");
         crate::panics::drawing_ends_on_purpose();
         self.servo
             .break_drawing_thread_for_testing(&self.view().webview);
@@ -2570,6 +2620,8 @@ impl Engine {
 
     /// Loads `url`. It becomes a new entry in the history.
     pub fn load(&self, url: Url) {
+        // A page that waits for an answer cannot be left.
+        self.view().shared.message.person_leaves(true);
         self.view()
             .shared
             .requested
@@ -2582,6 +2634,7 @@ impl Engine {
 
     pub fn go_back(&self) {
         if self.view().webview.can_go_back() {
+            self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
             let _ = self.view().webview.go_back(1);
@@ -2590,6 +2643,7 @@ impl Engine {
 
     pub fn go_forward(&self) {
         if self.view().webview.can_go_forward() {
+            self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
             let _ = self.view().webview.go_forward(1);
@@ -2597,6 +2651,7 @@ impl Engine {
     }
 
     pub fn reload(&self) {
+        self.view().shared.message.person_leaves(true);
         self.ask_after_crash();
         self.forget_escape();
         self.view().webview.reload();
@@ -2611,16 +2666,38 @@ impl Engine {
             .set(shared.crashed.borrow().is_some());
     }
 
-    /// Makes the page `size` physical pixels, at `scale` physical pixels to a logical one.
+    /// Gives the page a room of `size` physical pixels, at `scale` physical pixels to a logical
+    /// one. A page too large to be drawn like that is drawn smaller (`engine/page_size.rs`);
+    /// the window sees it only in the size of the pictures.
     pub fn resize(&self, size: PhysicalSize<u32>, scale: f32) {
+        let drawn = Drawn::within(size, self.largest);
+        self.shrink.set(drawn.shrink);
+        let scale = scale * drawn.shrink;
         self.scale.set(scale);
         for view in &self.views {
             view.webview.set_hidpi_scale_factor(Scale::new(scale));
         }
         // The pages share one rendering context, so one resize is the size of all of them.
-        self.view()
-            .webview
-            .resize(PhysicalSize::new(size.width.max(1), size.height.max(1)));
+        self.view().webview.resize(drawn.size);
+    }
+
+    /// The place `x`, `y` of the window's page area in the page's picture.
+    fn in_picture(&self, x: f32, y: f32) -> DevicePoint {
+        let shrink = self.shrink.get();
+        DevicePoint::new(x * shrink, y * shrink)
+    }
+
+    /// The other way: a place that the engine named in the page's picture, in the window's page
+    /// area.
+    fn in_window(&self, area: InputArea) -> InputArea {
+        let shrink = self.shrink.get();
+        InputArea {
+            x: area.x / shrink,
+            y: area.y / shrink,
+            width: area.width / shrink,
+            height: area.height / shrink,
+            secret: area.secret,
+        }
     }
 
     /// What times the pictures: the window tells it which screen it is on.
@@ -2691,7 +2768,7 @@ impl Engine {
     }
 
     fn give_move(&self, x: f32, y: f32) {
-        let event = MouseMoveEvent::new(DevicePoint::new(x, y).into());
+        let event = MouseMoveEvent::new(self.in_picture(x, y).into());
         let _ = self
             .view()
             .webview
@@ -2706,7 +2783,7 @@ impl Engine {
         } else {
             MouseButtonAction::Up
         };
-        let event = MouseButtonEvent::new(action, button.into(), DevicePoint::new(x, y).into());
+        let event = MouseButtonEvent::new(action, button.into(), self.in_picture(x, y).into());
         let input: u64 = self
             .view()
             .webview
@@ -2753,7 +2830,7 @@ impl Engine {
     pub fn start_autoscroll(&self, x: f32, y: f32) -> Option<(bool, bool)> {
         self.view()
             .webview
-            .start_autoscroll(DevicePoint::new(x, y))
+            .start_autoscroll(self.in_picture(x, y))
             .map(|axes| (axes.sideways, axes.up_and_down))
     }
 
@@ -2761,7 +2838,7 @@ impl Engine {
     pub fn set_autoscroll_speed(&self, x: f32, y: f32) {
         self.view()
             .webview
-            .set_autoscroll_speed(DeviceVector2D::new(x, y));
+            .set_autoscroll_speed(DeviceVector2D::new(x, y) * self.shrink.get());
     }
 
     /// Ends it, in whichever tab it was.
@@ -2799,12 +2876,12 @@ impl Engine {
             PageWheel::Pixels { x, y } => (x, y),
         };
         let delta = WheelDelta {
-            x: f64::from(dx),
-            y: f64::from(dy),
+            x: f64::from(dx * self.shrink.get()),
+            y: f64::from(dy * self.shrink.get()),
             z: 0.0,
             mode: WheelMode::DeltaPixel,
         };
-        let mut event = WheelEvent::new(delta, DevicePoint::new(x, y).into(), Modifiers::default());
+        let mut event = WheelEvent::new(delta, self.in_picture(x, y).into(), Modifiers::default());
         event.glide = wheel.is_a_step();
         let _ = self
             .view()
@@ -2844,11 +2921,8 @@ impl Engine {
 
     /// Where the field of the page that has the keyboard is, if one does and it takes text.
     pub fn input_area(&self) -> Option<InputArea> {
-        self.view()
-            .shared
-            .input_method
-            .borrow()
-            .map(|(_, area)| area)
+        let (_, area) = (*self.view().shared.input_method.borrow())?;
+        Some(self.in_window(area))
     }
 
     /// Whether the page has the keyboard: it is told when the keyboard goes into the window's own
@@ -2923,7 +2997,7 @@ impl Engine {
         {
             SoftwareRenderingContext::draw_beside(window);
         }
-        eprintln!(
+        note!(
             "preck-shell: the pages' graphics adapter: {}",
             crate::drawing::adapters_note(window, Some(pages), processor)
         );
@@ -2963,6 +3037,41 @@ impl Engine {
         false
     }
 
+    /// The pictures a second of the screen that the window is on, if the system says.
+    pub fn screen_rate(&self) -> Option<f64> {
+        self.clock.timing().rate
+    }
+
+    /// For `--stats`: what draws the window and the pages, and the card that the screen hangs
+    /// on. Where the window's card is another, each picture crosses from one to the other.
+    pub fn drawn_by(&self, window_handle: isize) -> Vec<String> {
+        let window = match crate::drawing::said() {
+            Some(crate::drawing::Drawer::Processor) => "the processor".to_string(),
+            _ => crate::drawing::adapter().map_or("not known".to_string(), |adapter| adapter.name),
+        };
+        let pages = if self.context.draws_on_card() {
+            format!(
+                "the graphics card ({})",
+                crate::drawing::adapters_note(
+                    iced_wgpu::adapter_luid(),
+                    self.context.adapter_luid(),
+                    crate::drawing::said() == Some(crate::drawing::Drawer::Processor),
+                )
+            )
+        } else {
+            "the processor".to_string()
+        };
+        vec![
+            format!("the window is drawn by: {window}"),
+            format!("the pages are drawn by: {pages}"),
+            format!(
+                "the screen hangs on: {}",
+                crate::screen::card_of_the_screen(window_handle)
+                    .unwrap_or_else(|| "not known".to_string())
+            ),
+        ]
+    }
+
     /// The next picture of the page, if the engine has drawn something new since the last call.
     pub fn take_frame(&self) -> Option<Frame> {
         self.follow_window_adapter();
@@ -2995,7 +3104,7 @@ impl Engine {
         let after_the_clock = self.clock.since_last();
         let started = Instant::now();
         if let Err(error) = self.context.make_current() {
-            eprintln!("preck-shell: the rendering context is not usable: {error:?}");
+            note!("preck-shell: the rendering context is not usable: {error:?}");
             return None;
         }
         self.view().webview.paint();

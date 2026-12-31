@@ -163,6 +163,24 @@ fn a_list_of_several_marks_entries_and_keeps_them() {
 }
 
 #[test]
+fn a_list_left_untouched_changes_nothing_whatever_numbers_the_page_named() {
+    // `fruit` has four options.
+    for named in [&[99][..], &[0, 0], &[3, 0, 3, 4]] {
+        let mut list = fruit(named, true);
+        let Outcome::Choose(chosen) = list.leave() else {
+            panic!("a list of several keeps what is marked");
+        };
+        assert!(!changes(named, &chosen, 4), "{named:?}");
+
+        list.press(2);
+        let Outcome::Choose(chosen) = list.leave() else {
+            panic!("a list of several keeps what is marked");
+        };
+        assert!(changes(named, &chosen, 4), "{named:?}");
+    }
+}
+
+#[test]
 fn a_press_on_a_list_of_one_takes_the_entry_unless_it_cannot_be_chosen() {
     let mut list = fruit(&[], false);
     assert_eq!(list.press(1), Outcome::Stay);

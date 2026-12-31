@@ -252,7 +252,7 @@ pub enum ScriptThreadMessage {
     /// The part of this frame's viewport that the person can see, as the page that embeds the
     /// frame says, in the frame's own coordinates. Sent only to a frame whose parent runs in
     /// another script thread.
-    SetVisiblePart(PipelineId, Option<Rect<f32, CSSPixel>>),
+    SetVisiblePart(PipelineId, Option<Rect<f32, CSSPixel>>, bool),
     /// Window switched from fullscreen mode.
     ExitFullScreen(PipelineId),
     /// Notifies the script that the document associated with this pipeline should 'unload'.

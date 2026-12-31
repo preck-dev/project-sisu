@@ -93,6 +93,7 @@ impl App {
             downloads_page: self.downloads_screen(),
             menu: self.open_menu_data(),
             select: self.select_data(),
+            page_message: self.page_message.clone(),
             tab_menu: self.tab_menu_data(),
             group_menu: self.group_menu_data(),
             close_question: self.close_question,
@@ -152,6 +153,7 @@ impl App {
         );
         wanted.extend(menu_view::wanted(&self.surveyable_state()));
         wanted.extend(crate::select_view::wanted(&self.surveyable_state()));
+        wanted.extend(page_message::wanted(self.page_message.as_ref()));
         wanted.extend(crate::tab_menu_view::wanted(&self.surveyable_state()));
         wanted.extend(crate::group_menu_view::wanted(&self.surveyable_state()));
         wanted.extend(self.sidebar().into_iter().flat_map(|side| {
@@ -265,7 +267,7 @@ impl App {
         if self.access.survey_retries >= LIMIT {
             if self.access.survey_retries == LIMIT {
                 self.access.survey_retries += 1;
-                eprintln!(
+                note!(
                     "preck-shell: the window found the place of {found} of {wanted} items of the \
                      settings page"
                 );
@@ -273,7 +275,7 @@ impl App {
             return Task::none();
         }
         if self.access.survey_retries == 0 {
-            eprintln!(
+            note!(
                 "preck-shell: the look at the window found the place of {found} of {wanted} items \
                  of the settings page; it is made again"
             );
@@ -332,7 +334,7 @@ impl App {
         };
         let handed_over = bridge::publish(window, vec![update]);
         if self.access.handed_over != Some(handed_over) {
-            eprintln!("preck-shell: the window's tree was handed to the adapter: {handed_over:?}");
+            note!("preck-shell: the window's tree was handed to the adapter: {handed_over:?}");
             self.access.handed_over = Some(handed_over);
         }
     }
@@ -350,7 +352,6 @@ impl App {
             return;
         };
         let first = updates.iter().any(|update| update.tree_id == id);
-        self.access.page_updates += updates.len() as u64;
         // The node that the tree hangs from comes first, whatever changed it.
         self.publish_tree(false);
         let mut read = false;
@@ -367,12 +368,8 @@ impl App {
         {
             taken = bridge::publish_page(window, updates) == bridge::Published::Sent || read;
         }
-        if first && taken && !self.access.page_sent {
+        if first && taken {
             self.access.page_sent = true;
-            eprintln!(
-                "preck-shell: the page's tree was handed to the adapter ({} updates so far)",
-                self.access.page_updates
-            );
         }
         self.publish_tree(false);
     }
@@ -388,7 +385,7 @@ impl App {
         if self.access.page_tree.is_none() {
             return Task::none();
         }
-        eprintln!(
+        note!(
             "preck-shell: an assistive tool asked the page for {:?}",
             request.action
         );
@@ -455,7 +452,7 @@ impl App {
                 AccessAction::Expand if open => Task::none(),
                 AccessAction::Collapse if !open => Task::none(),
                 _ => {
-                    eprintln!("preck-shell: an assistive tool pressed the menu button");
+                    note!("preck-shell: an assistive tool pressed the menu button");
                     self.toggle_menu(true)
                 },
             };
@@ -463,13 +460,13 @@ impl App {
         if request.action == AccessAction::Click &&
             let Some(stop) = access::menu_stop_of(request.target_node)
         {
-            eprintln!("preck-shell: an assistive tool pressed {stop:?} of the menu");
+            note!("preck-shell: an assistive tool pressed {stop:?} of the menu");
             return self.menu_press(stop);
         }
         if request.action == AccessAction::Click &&
             let Some(stop) = access::group_menu_stop_of(request.target_node)
         {
-            eprintln!("preck-shell: an assistive tool pressed {stop:?} of the menu of a group");
+            note!("preck-shell: an assistive tool pressed {stop:?} of the menu of a group");
             return self.group_menu_press(stop);
         }
         if request.action == AccessAction::SetValue &&
@@ -481,17 +478,36 @@ impl App {
                 _ => Task::none(),
             };
         }
+        if let Some(stop) = access::page_message_stop_of(request.target_node) {
+            match (request.action, stop, &request.data) {
+                (AccessAction::Click, crate::page_message::Stop::Accept, _) => {
+                    return self.answer_shown_message(true);
+                },
+                (AccessAction::Click, crate::page_message::Stop::Cancel, _) => {
+                    return self.answer_shown_message(false);
+                },
+                (AccessAction::Click, crate::page_message::Stop::Tick, _) => {
+                    return self.message_ticked();
+                },
+                (
+                    AccessAction::SetValue,
+                    crate::page_message::Stop::Field,
+                    Some(ActionData::Value(value)),
+                ) => return self.message_value_set(value),
+                _ => {},
+            }
+        }
         // Before the menu of a tab, whose numbers have no upper end.
         if request.action == AccessAction::Click &&
             let Some(option) = access::select_option_of(request.target_node)
         {
-            eprintln!("preck-shell: an assistive tool pressed option {option} of a list");
+            note!("preck-shell: an assistive tool pressed option {option} of a list");
             return self.select_press(option);
         }
         if request.action == AccessAction::Click &&
             let Some(stop) = access::tab_menu_stop_of(request.target_node)
         {
-            eprintln!("preck-shell: an assistive tool pressed {stop:?} of the menu of a tab");
+            note!("preck-shell: an assistive tool pressed {stop:?} of the menu of a tab");
             return self.tab_menu_press(stop);
         }
         match request.action {
@@ -503,11 +519,11 @@ impl App {
                     .map_or_else(Task::none, |button| self.window_button(button))
             },
             AccessAction::Click if request.target_node == access::STAR => {
-                eprintln!("preck-shell: an assistive tool pressed the star");
+                note!("preck-shell: an assistive tool pressed the star");
                 self.bookmark_this_page()
             },
             AccessAction::Click if request.target_node == access::ENTER_LINE => {
-                eprintln!("preck-shell: an assistive tool pressed the Enter line");
+                note!("preck-shell: an assistive tool pressed the Enter line");
                 let opened = self.submit_address();
                 Task::batch([opened, self.set_focus(Focus::Page)])
             },
@@ -522,16 +538,14 @@ impl App {
             AccessAction::Click if access::answer_of(request.target_node).is_some() => {
                 match access::answer_of(request.target_node) {
                     Some(answer) => {
-                        eprintln!("preck-shell: an assistive tool pressed the answer {answer:?}");
+                        note!("preck-shell: an assistive tool pressed the answer {answer:?}");
                         self.answer_question(answer)
                     },
                     None => Task::none(),
                 }
             },
             AccessAction::Click if request.target_node == access::BLOCKED => {
-                eprintln!(
-                    "preck-shell: an assistive tool pressed the label after a blocked request"
-                );
+                note!("preck-shell: an assistive tool pressed the label after a blocked request");
                 self.blocked_press()
             },
             // The downloads button, and the buttons of its panel and of its page: what a press does
@@ -544,7 +558,7 @@ impl App {
                     AccessAction::Expand if open => Task::none(),
                     AccessAction::Collapse if !open => Task::none(),
                     _ => {
-                        eprintln!("preck-shell: an assistive tool pressed the downloads button");
+                        note!("preck-shell: an assistive tool pressed the downloads button");
                         self.handle(Message::DownloadsButton)
                     },
                 }
@@ -578,7 +592,7 @@ impl App {
                         if (request.action == AccessAction::Expand) !=
                             (self.downloads_menu == Some(id)) =>
                     {
-                        eprintln!("preck-shell: an assistive tool pressed the menu of a download");
+                        note!("preck-shell: an assistive tool pressed the menu of a download");
                         self.handle(message)
                     },
                     _ => Task::none(),
@@ -588,7 +602,7 @@ impl App {
                 if access::download_panel_stop_of(request.target_node).is_some() =>
             {
                 let index = access::download_panel_stop_of(request.target_node).unwrap_or_default();
-                eprintln!(
+                note!(
                     "preck-shell: an assistive tool pressed button {index} of the downloads panel"
                 );
                 self.handle(Message::DownloadsPanelPressed(index))
@@ -598,17 +612,17 @@ impl App {
                     access::ours_button_of(request.target_node).is_some() =>
             {
                 let index = access::ours_button_of(request.target_node).unwrap_or_default();
-                eprintln!(
+                note!(
                     "preck-shell: an assistive tool pressed button {index} of the downloads page"
                 );
                 self.handle(Message::DownloadsPagePressed(index))
             },
             AccessAction::Click if request.target_node == access::NOTIFICATION_CLOSE => {
-                eprintln!("preck-shell: an assistive tool pressed Close on a notification");
+                note!("preck-shell: an assistive tool pressed Close on a notification");
                 self.close_notification()
             },
             AccessAction::Click if request.target_node == access::SITE_BUTTON => {
-                eprintln!("preck-shell: an assistive tool pressed the site button");
+                note!("preck-shell: an assistive tool pressed the site button");
                 self.toggle_site_panel()
             },
             // The button keeps a state (its panel is open or not), so UI Automation gives it
@@ -621,7 +635,7 @@ impl App {
                 if wanted == self.site.is_open() {
                     return Task::none();
                 }
-                eprintln!(
+                note!(
                     "preck-shell: an assistive tool {} the site panel",
                     if wanted { "opened" } else { "closed" }
                 );
@@ -651,7 +665,7 @@ impl App {
                             .panel
                             .is_some_and(|panel| panel.controls().contains(&control)) =>
                     {
-                        eprintln!(
+                        note!(
                             "preck-shell: an assistive tool pressed {:?} of the panel",
                             control.id()
                         );
@@ -664,7 +678,7 @@ impl App {
                 let Some(index) = access::line_button_of(request.target_node) else {
                     return Task::none();
                 };
-                eprintln!("preck-shell: an assistive tool pressed button {index} of the line");
+                note!("preck-shell: an assistive tool pressed button {index} of the line");
                 self.line_press(index)
             },
             // The controls of the report page. A choice of "What goes wrong?" is a node of its
@@ -679,7 +693,7 @@ impl App {
                 let problem = kind.and_then(|kind| Problem::of(kind).get(at).copied());
                 match problem {
                     Some(problem) => {
-                        eprintln!("preck-shell: an assistive tool chose {problem:?} on the report");
+                        note!("preck-shell: an assistive tool chose {problem:?} on the report");
                         self.handle(Message::ReportChoose(problem))
                     },
                     None => Task::none(),
@@ -693,7 +707,7 @@ impl App {
             {
                 match request.data {
                     Some(ActionData::Value(value)) => {
-                        eprintln!(
+                        note!(
                             "preck-shell: an assistive tool wrote {} characters in the report's \
                              description",
                             value.chars().count()
@@ -713,7 +727,7 @@ impl App {
                 if request.action != AccessAction::Click {
                     return Task::none();
                 }
-                eprintln!("preck-shell: an assistive tool pressed stop {index} of the report");
+                note!("preck-shell: an assistive tool pressed stop {index} of the report");
                 self.handle(Message::ReportPressed(index))
             },
             // The buttons of a page of ours: "Details" and "More" keep a state, so that
@@ -739,7 +753,7 @@ impl App {
                     },
                     _ => {},
                 }
-                eprintln!("preck-shell: an assistive tool pressed button {index} of the page");
+                note!("preck-shell: an assistive tool pressed button {index} of the page");
                 self.notice_press(index)
             },
             // A label folds or opens its group (rule GR13).
@@ -755,7 +769,7 @@ impl App {
                         if request.action == AccessAction::Click ||
                             (request.action == AccessAction::Expand) == group.folded =>
                     {
-                        eprintln!("preck-shell: an assistive tool pressed a group of tabs");
+                        note!("preck-shell: an assistive tool pressed a group of tabs");
                         self.toggle_group(id)
                     },
                     _ => Task::none(),
@@ -770,7 +784,7 @@ impl App {
                 // A tab is chosen, as a screen reader's user chooses it (rule TB6).
                 match access::focus_of(request.target_node, self.tabs.len()) {
                     Some(Focus::Tab(index)) => {
-                        eprintln!("preck-shell: an assistive tool chose tab {}", index + 1);
+                        note!("preck-shell: an assistive tool chose tab {}", index + 1);
                         self.show_tab(index)
                     },
                     _ => Task::none(),
@@ -779,7 +793,7 @@ impl App {
             AccessAction::Click if access::side_entry_of(request.target_node).is_some() => {
                 match access::side_entry_of(request.target_node) {
                     Some(entry) if self.sidebar().is_some() => {
-                        eprintln!(
+                        note!(
                             "preck-shell: an assistive tool pressed {:?} of the sidebar",
                             entry
                         );
@@ -790,7 +804,7 @@ impl App {
             },
             AccessAction::Click => match access::command_of(request.target_node) {
                 Some(command) if self.access_state().enabled(command) => {
-                    eprintln!(
+                    note!(
                         "preck-shell: an assistive tool pressed {:?}",
                         command.name()
                     );
@@ -808,7 +822,7 @@ impl App {
                             (matches!(focus, Focus::Question(_)) &&
                                 state.question.is_some()) =>
                     {
-                        eprintln!("preck-shell: an assistive tool moved the keyboard to {focus:?}");
+                        note!("preck-shell: an assistive tool moved the keyboard to {focus:?}");
                         self.set_focus(focus)
                     },
                     _ => Task::none(),

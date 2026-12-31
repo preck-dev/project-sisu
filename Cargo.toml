@@ -61,8 +61,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "521cef21516286075d9005998698fb1b18f44921", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "521cef21516286075d9005998698fb1b18f44921", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "fabbef69bbf96759b6c0e1ed8acd3988e7b5652b", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "fabbef69bbf96759b6c0e1ed8acd3988e7b5652b", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -154,7 +154,7 @@ imsz = "0.4"
 indexmap = { version = "2.14.0", features = ["std"] }
 inventory = "0.3.24"
 # Our fork of ipc-channel 0.23.1. See docs/decisions/0004-windows-transport.md.
-ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "96e559b421aafdaa9e78c12f6384ea89069f8a42" }
+ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "5d1d9943b48f0c0d1332c352a3bff732d8d021d1" }
 ipnet = "2"
 itertools = "0.16"
 jiff = "1.0.0"
@@ -576,11 +576,11 @@ surfman = { path = "third_party/surfman" }
 # the window goes on (issue #1221; third_party/iced_wgpu/PRECK.md). It goes away with a
 # release of Iced that does this itself.
 iced_wgpu = { path = "third_party/iced_wgpu" }
-# Our fork of cssparser, pinned by full revision: 0.38.0, its newest release, with one
-# correction of Servo's that no release has yet (PRECK.md there). A patch, so that Stylo gets
-# the same copy. It goes away with the first release that has the correction. See
+# Our fork of cssparser, pinned by full revision: 0.38.0, its newest release, with two
+# corrections of Servo's that no release has yet (PRECK.md there). A patch, so that Stylo gets
+# the same copy. It goes away with the first release that has both. See
 # docs/decisions/0001-servo-fork-layout.md, "Our other forks have to move along".
-cssparser = { git = "https://github.com/Preckster/rust-cssparser", rev = "5792b30f5f851e172349cb97b34fff98aaf31590" }
+cssparser = { git = "https://github.com/Preckster/rust-cssparser", rev = "95951df30930d9c513c7197868f26321e3bc6a95" }
 # Our fork of mozangle, pinned by full revision: the branch `preck-0.7.1` of
 # Preckster/mozangle, which is mozangle 0.7.1 with a limit for the work of ANGLE's shader
 # translator (PRECK.md there). See docs/design/process-broker/1579-bounds-for-the-translation.md.
