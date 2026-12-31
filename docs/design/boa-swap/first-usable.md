@@ -6,22 +6,22 @@
 
 # The way to the first usable moment, at two sites
 
-- **Status:** measured; nothing in the browser changes. Four of the five steps in [section 5](#5-what-to-do) have an issue; the third has none yet.
+- **Status:** measured at `dbeb78715c`, **before [pull request 2470](https://github.com/preck-dev/project-sisu/pull/2470)**. That one landed the same day and holds step 1 and the first part of step 2 of [section 5](#5-what-to-do), for the wheel ([its design](../wheel-without-script.md)). What it brings at these sites is not measured yet. Step 3 has no issue yet.
 - **Date:** 31 December 2026
 - **Issue:** [#561](https://github.com/preck-dev/project-sisu/issues/561). It follows a trial of the whole browser on Windows. There position 100 moved under the wheel after 10.5 and 16.2 s with Boa, after 1.6 and 2.8 s with SpiderMonkey; position 53 after 8.6 and 10.2 s against 5.6 and 4.5.
 - **Tools and figures:** [`measurements/boa-speed/first-usable/`](../../measurements/boa-speed/first-usable/README.md).
 
-**In short.**
+**In short.** What follows is the browser before 2470, unless it says otherwise.
 
 - **Position 100 is painted after half a second and then hardly moves under the wheel for eight more.** Its script thread is busy 98 to 99 % of the time until second 10, and six tasks make up nearly nine tenths of that. The longest, 3.1 s, is React making the page live, in one piece.
-- **Nothing of this is needed to read or scroll the page.** The wheel waits only because the browser asks the script thread before each notch, although nothing on this page could prevent the scrolling. Scrolled without asking, the page moves from the first picture on, with the same engine.
-- **New: the answer to a notch waits twice.** Once until the wheel event runs, and then again behind all waiting tasks before Paint is told. Without the second wait the longest wait at 100 would fall from 4.7 to about 3.0 s and the mean wait from 1.6 to 0.8 s (worked out, not built). It is a small change, and it also helps pages that do listen to the wheel.
+- **Nothing of this is needed to read or scroll the page.** The wheel waited only because the browser asked the script thread before each notch, although nothing on this page could prevent the scrolling. Scrolled without asking (a trial), the page moves from the first picture on, with the same engine. Since 2470 `dev` does not ask on such a page.
+- **The answer to a notch waited twice.** Once until the wheel event ran, and then again behind all waiting tasks before Paint was told. Without the second wait the longest wait at 100 would fall from 4.7 to about 3.0 s and the mean wait from 1.6 to 0.8 s (worked out from the visits, not measured). 2470 takes the second wait away for the wheel; that helps pages that do listen to it. Touch, clicks and keys still go the old way.
 - **Position 53 is another case.** Its scripts build the page, so there is nothing to scroll for about 3 s. Mostly a faster engine helps there.
 - **No single function is the cause at 100.** The first three have 8 % of the script time together. The largest gains are in the browser, not in the engine.
 
 ## 1. What was measured
 
-Both sites were recorded once and replayed without a network ([how](../../measurements/boa-speed/replay/README.md)), on Linux, without a window, each visit cut after 25 s. The browser is `dev` with the pin `af9f2752`, built with a recorded profile. Three visits for each site and each way, in turns, on 31 December 2026; tables give the median and, in brackets, the least and the most. A visit that began or ended with a load above 6 (16 processors) was repeated, three times at most; other people's work ran on the machine.
+Both sites were recorded once and replayed without a network ([how](../../measurements/boa-speed/replay/README.md)), on Linux, without a window, each visit cut after 25 s. The browser is `dev` at `dbeb78715c` with the pin `af9f2752`, built with a recorded profile. Three visits for each site and each way, in turns, on 31 December 2026; tables give the median and, in brackets, the least and the most. A visit that began or ended with a load above 6 (16 processors) was repeated, three times at most; other people's work ran on the machine.
 
 - **The wheel is turned by one notch every 0.3 s**, down and up in turns, from the start on. A notch has its answer when Paint has moved the page, or has been told what became of the wheel event. **"Wait" is the time from the notch to that answer.**
 - **The browser says what its script threads do:** each task, each script and each picture, with begin, end and processor time.
@@ -49,20 +49,27 @@ Then the script thread is busy almost without a break:
 - **The wheel does not cause it.** In two visits without a notch the long tasks were there all the same.
 - **What the thread does,** by samples until about second 10 (two visits): running scripts 68 to 70 %, collections 11 to 12 %, reading scripts 7 to 8 %, style and layout 3 to 4 %, regular expressions and the DOM about 3 % each.
 
-### Why the wheel waits
+### Why the wheel waited
 
-1. **Every notch waits for the script thread,** also on a page where no listener could prevent the scrolling. At 100 there is no such listener.
-2. **The answer waits a second time.** The wheel event runs with the next picture, and that comes right after the long task: waiting input already goes before other tasks. But the answer is then queued as a new task **behind everything that waits already** (`notify_embedder_that_events_were_handled`), and often the next long task is there. In one visit an event ran at 1.17 s, and Paint had the answer at 4.64 s.
+This is the state at `dbeb78715c`, before 2470:
 
-The second was not known. It is a third of the longest wait and half of the mean:
+1. **Every notch waited for the script thread,** also on a page where no listener could prevent the scrolling. At 100 there is no such listener.
+2. **The answer waited a second time.** The wheel event runs with the next picture, and that comes right after the long task: waiting input already goes before other tasks. But the answer was then queued as a new task **behind everything that waited already** (`notify_embedder_that_events_were_handled`), and often the next long task was there. In one visit an event ran at 1.17 s, and Paint had the answer at 4.64 s.
 
-| Position 100 | As it is | If the answer went at once |
+The second is a third of the longest wait and half of the mean:
+
+| Position 100 | As it was | If the answer went at once |
 | --- | ---: | ---: |
 | Longest wait of a notch, s | 4.7 (4.7 to 5.4) | 3.0 (3.0 to 3.4) |
 | Mean wait, first picture to second 12, s | 1.6 (1.6 to 2.0) | 0.8 (0.8 to 0.95) |
 | Notches that waited over 0.45 s, of 38 | 27 (27 to 31) | 20 (20 to 23) |
 
-"If the answer went at once" is worked out from the same visits: the answer is taken to arrive when the wheel event has run. It was not built.
+"If the answer went at once" is worked out from the same visits: the answer is taken to arrive when the wheel event has run. It is not a measurement of 2470.
+
+**What [pull request 2470](https://github.com/preck-dev/project-sisu/pull/2470) changed** ([design](../wheel-without-script.md)):
+
+- **The first cause, for whole documents:** Paint scrolls at once in a document that never had a `wheel` listener that is not passive. 100 is such a page, so its wait should be gone, as in the trial of [section 4](#4-what-the-browser-could-let-go-first).
+- **The second cause, for the wheel:** where such a listener exists, the answer goes to Paint as soon as the event has run. The first wait, for the running task, stays there.
 
 ## 3. Position 53: the page itself comes late
 
@@ -75,13 +82,13 @@ Here scripts build what is seen. A first picture is there after 0.4 to 0.8 s, bu
 | 2.0 to 2.1 | 0.5 to 0.6 | The cookie question's script |
 | 3 to 6 | 0.2 to 0.4 each | The page's own scripts: answers of the server, timers |
 
-| Position 53 | As it is | If the answer went at once |
+| Position 53 | As it was | If the answer went at once |
 | --- | ---: | ---: |
 | Longest wait of a notch, s | 0.50 (0.42 to 0.59) | 0.49 (0.41 to 0.55) |
 | Mean wait, first picture to second 12, s | 0.09 (0.06 to 0.11) | 0.05 (0.04 to 0.07) |
 
 - **Scrolling at once brings little here:** there is nothing to scroll before the scripts have run, and after that a notch rarely waits half a second.
-- **Two elements at 53 have a listener that can prevent the wheel.** By the page's script they are most likely the tracks of its own scroll bars, not the content (read, not checked in the page). A rule for the whole page would lose the gain at such sites; it has to know the place under the pointer.
+- **Some elements at 53 have a listener that can prevent the wheel.** Each visit as it was adds four, all to a `div`: two after 1.2 to 1.4 s and two more after 2.9 to 3.2 s. Whether the later two are on the same elements was not recorded. By the page's script they are most likely on the tracks of its own scroll bars, not on the content (read, not checked in the page). The rule of 2470 is for the whole document, so 53 asks the script thread again from the first of them on; to gain there it has to know the place under the pointer.
 - **What remains is the pace of the engine.** This page needs its scripts before it is a page.
 
 ## 4. What the browser could let go first
@@ -90,33 +97,33 @@ Trials in a throwaway build, switched on one by one:
 
 | Way | Longest wait at 100, s | Longest wait at 53, s | Cookie question's script has run at 100, s | at 53, s |
 | --- | ---: | ---: | ---: | ---: |
-| As it is | 4.7 (4.7 to 5.4) | 0.50 (0.42 to 0.59) | 10.0 (9.9 to 10.8) | 2.6 (2.5 to 2.7) |
+| As it was | 4.7 (4.7 to 5.4) | 0.50 (0.42 to 0.59) | 10.0 (9.9 to 10.8) | 2.6 (2.5 to 2.7) |
 | Scrolled without the script thread | **0** | 0.47 (0.41 to 0.53) | 10.2 (9.3 to 10.4) | 2.8 (2.6 to 3.2) |
 | One script for each task | 5.1 (5.0 to 5.9) | 0.79 (0.66 to 0.79) | **4.9 (1.7 to 5.6)** | 3.5 (3.2 to 3.9) |
 | The same, and the parser takes a break after 50 ms | 5.1 (4.1 to 5.7) | 0.82 (0.43 to 0.88) | 5.5 (5.4 to 8.9) | 3.5 (3.5 to 4.1) |
 | All three | **0** | 0.54 (0.54 to 1.04) | 5.2 (1.6 to 11.2) | 3.6 (3.2 to 3.8) |
 
-At 53 the trial goes back to asking the script thread as soon as the two listeners are there.
+At 53 the trial goes back to asking the script thread as soon as the first listener is there.
 
-- **Scrolling without the script thread** takes the whole wait away at 100, from the first picture on. The scripts take as long as before; the wheel no longer notices. This is [#2467](https://github.com/preck-dev/project-sisu/issues/2467).
-- **One script for each task** does not shorten the longest wait, because the longest task is one call. It does change what comes first. The cookie question is made by three scripts, each fetched by the one before. At 100 today the first just misses its turn before React and waits behind it, and the next wait behind later tasks. With one script for each task the question's script had run five seconds earlier, **but at 53 about one second later**, and the spread is large. Over a real network the scripts arrive at other times. This is a reason for a trial at more sites, not yet for a change.
+- **Scrolling without the script thread** takes the whole wait away at 100, from the first picture on. The scripts take as long as before; the wheel no longer notices. This is [#2467](https://github.com/preck-dev/project-sisu/issues/2467); 2470 has it for documents without such a listener.
+- **One script for each task** does not shorten the longest wait at 100, because the longest task is one call, **and at 53 it makes it longer: 0.79 s (0.66 to 0.79) in place of 0.50 (0.42 to 0.59).** It does change what comes first. The cookie question is made by three scripts, each fetched by the one before. At 100 as it was, the first just misses its turn before React and waits behind it, and the next wait behind later tasks. With one script for each task the question's script had run five seconds earlier by the median, **but at 53 about one second later**. The five seconds are not steady: of the nine visits at 100 with this switch on (the last three rows), seven had run it after 1.6 to 5.6 s, and two only after 8.9 and 11.2 s, about as late as without it. Over a real network the scripts arrive at other times. This is a reason for a trial at more sites, not yet for a change.
 - **Breaks in the parser** add nothing to that at these two sites.
 - **Less urgent scripts later: not tried.** At 100 the first five seconds are the page's own React, not third parties. Putting off the tag manager would shorten the time until all is quiet, not the first long wait, and the browser would have to guess which script matters.
 - **A click still waits for the script thread,** up to the longest task. No order of tasks changes that; only a faster engine does.
 
 ## 5. What to do
 
-By gain for effort. The gains are those at 100 in the replay.
+By gain for effort. The gains are those at 100 in the replay, against the browser before 2470.
 
 | | Step | Gain | Effort | State |
 | ---: | --- | --- | --- | --- |
-| 1 | **Tell Paint at once when a wheel event has run,** not in a task behind all others; the same for touch, if its answer allows it | Longest wait 4.7 to 3.0 s, mean wait halved (worked out). Also on pages with a listener | Small: one place in `document_event_handler.rs`. A handler that removes its own frame must still be answered | With #2467 |
-| 2 | **Scroll without the script thread** where no listener can prevent it, by the place under the pointer | The whole wait: 4.7 to 0 s | Middle: Paint has to know the place | #2467, begun |
-| 3 | **One script for each task, tried at ten sites or more** | The cookie question at 100 five seconds earlier; at 53 one later | The change is small, the trial is the work | New |
+| 1 | **Tell Paint at once when an input event has run,** not in a task behind all others | For the wheel: longest wait 4.7 to 3.0 s, mean wait halved (worked out); it counts on pages with a listener, step 2 does more on the others. For touch, clicks and keys not looked at | Small: one place in `document_event_handler.rs` | **Built for the wheel** (2470). Left: touch, clicks and keys, if their answers allow it ([#2467](https://github.com/preck-dev/project-sisu/issues/2467)) |
+| 2 | **Scroll without the script thread** where no listener can prevent it, by the place under the pointer | The whole wait: 4.7 to 0 s | Middle: Paint has to know the place | **Built for whole documents** (2470). Left: areas, which 53 needs, the limit of 400 ms, and touch ([#2467](https://github.com/preck-dev/project-sisu/issues/2467)) |
+| 3 | **One script for each task, tried at ten sites or more** | The cookie question at 100 five seconds earlier by the median, but not in two of nine visits. **Cost at 53:** the question one second later, and the longest wait up from 0.50 to 0.79 s | The change is small, the trial is the work | New |
 | 4 | **`test` without building the match,** and without a second, wider copy of a one-byte text | At most 0.3 to 0.45 s of 10 to 13 | Small, in the fork | [#2481](https://github.com/preck-dev/project-sisu/issues/2481) |
 | 5 | **`slice`, `concat` and `filter` of an ordinary array** without asking for `constructor` and `species`; `Object.keys` from the shape in one go | At most 0.4 s of 13, and 0.17 for `Object.keys` | Small, in the fork | [#2481](https://github.com/preck-dev/project-sisu/issues/2481) |
 
-Steps 1 and 2 change what a person feels at 100. Steps 4 and 5 are a few per cent at most and are here because they are cheap.
+Step 2 changes what a person feels at 100, and the part that does it is in `dev` since 2470; step 1 does the same, in part, for pages with a listener. What is left of both helps other pages and other input. Steps 4 and 5 are a few per cent at most and are here because they are cheap.
 
 **Left out on purpose:** `for`-`in` over small objects. It was the slowest of the small loops below, and `dev` has a short way for it since pull request 2469, which is newer than this measurement. At 100 that saved 1.2 % of the cycles, within the spread.
 
@@ -157,7 +164,7 @@ By reading the code of the pin:
 ## 7. How sure this is
 
 - **Measured:** the tasks, the waits, the trials, the times of functions and small loops. Three visits for each way are few; the times of the functions come from one visit.
-- **Worked out, not built:** the gain of step 1.
-- **By reading only:** why React does not give way, what the two listeners at 53 are, and what `test`, `slice` and `keys` do.
+- **Worked out, not measured:** the gain of step 1. **Nothing here was measured with 2470,** neither at 100 nor at 53. That measurement, by replay and on Windows, is open in [#2467](https://github.com/preck-dev/project-sisu/issues/2467).
+- **By reading only:** why React does not give way, what the listeners at 53 are on, and what `test`, `slice` and `keys` do.
 - **Not looked at:** Windows, `--multiprocess`, frames that scroll by themselves, touch, and a real network. The trial for the wheel is one flag for the whole program and is not fit to land.
 - **The replay does not explain all of the 8.6 and 10.2 s at 53 on Windows.** Here the page moves after about 3 s. How much of the rest is the network and how much the machine was not measured.
