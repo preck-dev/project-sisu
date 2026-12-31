@@ -157,7 +157,10 @@ fn start(multiprocess: bool, allowed_sites: &str, blocked: bool) -> (ServoTest, 
         opts.multiprocess = multiprocess;
         let mut preferences = servo::Preferences::default();
         preferences.network_proxy_mode = "none".into();
-        preferences.network_cookies_third_party_allowed_sites = allowed_sites.into();
+        preferences.network_cookies_third_party_allowed_sites = allowed_sites
+            .split_terminator(',')
+            .map(str::to_owned)
+            .collect();
         preferences.network_cookies_third_party_blocked = blocked;
         builder.opts(opts).preferences(preferences)
     });

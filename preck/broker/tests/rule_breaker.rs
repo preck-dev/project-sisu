@@ -454,6 +454,7 @@ fn the_embedder_drops_what_a_rule_breaker_sends() {
     let (embedder, port) = unbounded();
     let admitted = admit(
         "rule breaker".to_owned(),
+        false,
         &ResourceThreads::new(resources),
         &StorageThreads::new(
             storage,

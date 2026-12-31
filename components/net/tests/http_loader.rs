@@ -2691,7 +2691,7 @@ fn test_an_embedded_page_is_sent_no_password() {
             namespace_id: PipelineNamespaceId(2390),
             index: Index::new(index).unwrap(),
         };
-        third_party::note_page(page, above);
+        third_party::note_page(page, above, false);
         let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
             .method(Method::GET)
             .destination(Destination::Document)
@@ -2780,7 +2780,7 @@ fn test_a_request_waits_for_the_note_of_its_page() {
         let note = noted_after.map(|after| {
             std::thread::spawn(move || {
                 std::thread::sleep(after);
-                third_party::note_page(page, Above::Nothing);
+                third_party::note_page(page, Above::Nothing, false);
             })
         });
         fetch_with_context(request, &mut context);
@@ -2828,7 +2828,7 @@ fn test_no_hsts_is_taken_from_an_embedded_site() {
             namespace_id: PipelineNamespaceId(2392),
             index: Index::new(index).unwrap(),
         };
-        third_party::note_page(page, above);
+        third_party::note_page(page, above, false);
         let request = RequestBuilder::new(
             Some(TEST_WEBVIEW_ID),
             UrlWithBlobClaim::from_url_without_having_claimed_blob(url.clone()),
@@ -2872,7 +2872,7 @@ fn test_an_embedded_websocket_is_sent_no_password() {
             namespace_id: PipelineNamespaceId(2393),
             index: Index::new(index).unwrap(),
         };
-        third_party::note_page(page, above);
+        third_party::note_page(page, above, false);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = ServoUrl::parse(&format!(
             "ws://name:word@{}/",

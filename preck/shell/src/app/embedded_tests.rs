@@ -272,7 +272,7 @@ fn one_run(folder: &Path) {
             prefs.network_cookies_third_party_allowed_sites.clone(),
         )
     };
-    assert_eq!(told(), (true, "kept.example".to_owned()));
+    assert_eq!(told(), (true, vec!["kept.example".to_owned()]));
     // What the engine asks for reaches the panel.
     let deadline = Instant::now() + Duration::from_secs(60);
     while !app.site.asked_another_site() {
@@ -283,7 +283,13 @@ fn one_run(folder: &Path) {
     // The panel.
     show(&mut app, "https://example.org/");
     let _ = app.panel_press(Control::Embedded);
-    assert_eq!(told(), (true, "example.org,kept.example".to_owned()));
+    assert_eq!(
+        told(),
+        (
+            true,
+            vec!["example.org".to_owned(), "kept.example".to_owned()]
+        )
+    );
     // The settings page.
     let mut profile = app.loaded.borrow().profile.clone();
     profile.lists.excepted.clear();
@@ -291,7 +297,7 @@ fn one_run(folder: &Path) {
         .own
         .insert("cookies.third_party".to_owned(), "allowed".to_owned());
     app.apply_profile(&profile);
-    assert_eq!(told(), (false, String::new()));
+    assert_eq!(told(), (false, Vec::new()));
 }
 
 #[test]
