@@ -2613,7 +2613,7 @@ impl DocumentEventHandler {
 
         // The nodes that the event passes: a slotted node goes on to its slot, and a shadow
         // root to its host.
-        let mut path = std::iter::successors(Some(DomRoot::from_ref(&*node)), |node| {
+        let mut path = std::iter::successors(Some(DomRoot::from_ref(node)), |node| {
             node.assigned_slot()
                 .map(DomRoot::upcast::<Node>)
                 .or_else(|| {
