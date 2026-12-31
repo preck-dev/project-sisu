@@ -7283,6 +7283,7 @@ where
             load_data,
             opener_webview_id,
             opener_pipeline_id,
+            noopener,
             response_sender,
         } = load_info;
 
@@ -7393,7 +7394,9 @@ where
             new_pipeline_id,
             new_browsing_context_id,
             new_webview_id,
-            Some(opener_browsing_context_id),
+            // Every later page of the tab gets its opener from the page before it, so what is
+            // left out here is never there.
+            (!noopener).then_some(opener_browsing_context_id),
             script_sender,
             self.paint_proxy.clone(),
             // New auxiliary WebViews start out as visible. The embedder can still
@@ -7415,6 +7418,15 @@ where
 
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
+
+        // With `noopener` the window is in a group of its own, so that its pages share no event
+        // loop with the opener's, where the two would find each other by name. The blank page
+        // that it begins with is in the opener's event loop all the same.
+        let browsing_context_group = if noopener {
+            Default::default()
+        } else {
+            browsing_context_group
+        };
 
         let mut new_webview = ConstellationWebView::new(
             new_webview_id,

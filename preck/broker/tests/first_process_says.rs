@@ -151,6 +151,7 @@ fn new_window(world: &World, load_data: LoadData) -> constellation::Message {
             load_data,
             opener_webview_id: world.webview,
             opener_pipeline_id: world.page,
+            noopener: false,
             response_sender,
         }),
     )

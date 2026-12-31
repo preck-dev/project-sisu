@@ -638,6 +638,9 @@ pub struct AuxiliaryWebViewCreationRequest {
     pub opener_webview_id: WebViewId,
     /// The pipeline opener browsing context.
     pub opener_pipeline_id: PipelineId,
+    /// <https://html.spec.whatwg.org/multipage/#link-type-noopener>: the new window gets no
+    /// opener, and a browsing context group of its own.
+    pub noopener: bool,
     /// Sender for the constellation’s response to our request.
     pub response_sender: GenericSender<Option<AuxiliaryWebViewCreationResponse>>,
 }
