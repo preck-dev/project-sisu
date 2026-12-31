@@ -56,6 +56,9 @@ pub const SHOWN: &[&str] = &[
     "appearance.palette",
     "appearance.theme",
     "appearance.text_size",
+    // There is a list of drivers for these two systems (`card_list.rs`).
+    #[cfg(any(windows, target_os = "linux"))]
+    "appearance.graphics_card",
     "keys.changed",
     "accessibility.motion",
     "accessibility.motion_pages",
@@ -386,6 +389,12 @@ pub fn reduces_motion(profile: &Profile, context: &Context, system: bool) -> boo
     system || profile.in_force(context, "accessibility.motion") == "reduce"
 }
 
+/// Whether the card may draw the pages (the setting `appearance.graphics_card`). It is read at
+/// the start of the program.
+pub fn draws_on_card(profile: &Profile, context: &Context) -> bool {
+    profile.in_force(context, "appearance.graphics_card") != "off"
+}
+
 /// Whether web pages are told that the person wants less motion (the setting
 /// `accessibility.motion_pages`).
 pub fn asks_less_motion(profile: &Profile, context: &Context) -> bool {
@@ -642,6 +651,26 @@ mod tests {
         assert!(!asks_less_motion(&page.profile, &context));
         page.click(switch);
         assert!(asks_less_motion(&page.profile, &context));
+    }
+
+    #[test]
+    fn the_card_is_on_until_the_person_turns_it_off_in_appearance() {
+        use crate::settings::page::{OpenAt, Page, Stop};
+        use crate::settings::tree::Cat;
+        let context = context();
+        let mut page = Page::open(
+            context.clone(),
+            keymap(),
+            Profile::new(&context),
+            Facts::default(),
+            OpenAt::Menu,
+        );
+        page.show_category(Cat::Appearance);
+        let switch = Stop::Thing("appearance.graphics_card");
+        assert!(page.stops().contains(&switch), "no switch");
+        assert!(draws_on_card(&page.profile, &context));
+        page.click(switch);
+        assert!(!draws_on_card(&page.profile, &context));
     }
 
     #[test]

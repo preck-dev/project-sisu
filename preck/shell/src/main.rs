@@ -19,7 +19,9 @@ use std::process::ExitCode;
 
 use preck_shell::cli::{self, Command, Options};
 use preck_shell::data_folder::{self, Held, Nothing, Opened};
-use preck_shell::{address, card_list, content_process, drawing, first_run, licences, limit};
+use preck_shell::{
+    address, card_list, card_mark, content_process, drawing, first_run, licences, limit,
+};
 
 /// The folder of this run, or why there is none. Looking writes nothing.
 fn folder_of(options: &Options) -> Result<PathBuf, Nothing> {
@@ -31,6 +33,14 @@ fn folder_of(options: &Options) -> Result<PathBuf, Nothing> {
         .clone()
         .or_else(|| data_folder::default_folder(|name| std::env::var_os(name)))
         .ok_or(Nothing::NoPlace)
+}
+
+/// Whether the person turned the card off in Settings, or the file beside the program did.
+fn card_turned_off(folder: &Path) -> bool {
+    use preck_shell::settings::window;
+    let fixed = window::fixed_file_beside_the_program();
+    let loaded = window::load(Some(folder), fixed.as_deref(), &Default::default());
+    !window::draws_on_card(&loaded.profile, &window::context())
 }
 
 /// Whether the first-run screen comes before the window: it was asked for (or is on by default,
@@ -194,13 +204,23 @@ fn run() -> ExitCode {
     // Linux is when that is settled.
     let fast = drawing::fast_card_preferred();
     let system = card_list::System::this();
+    // Read before the folder is taken; written only by the program that has it.
+    let kept = folder_of(&options)
+        .ok()
+        .filter(|_| !options.has_time_limit() && !options.first_run_screen);
+    let asks = card_list::Asks {
+        software: options.software,
+        card_for_pages: options.card_for_pages,
+        turned_off: kept.as_deref().is_some_and(card_turned_off),
+        ended_early: kept.as_deref().is_some_and(card_mark::left_behind),
+        multiprocess: options.multiprocess,
+    };
     let way = drawing::pages_on_the_card(
         || {
             let needed = card_list::needs_asking(
                 card_list::TRIED,
                 system,
-                options.software,
-                options.card_for_pages,
+                asks,
                 options.check_smooth,
                 drawing::PROBE_FIRST,
             );
@@ -211,13 +231,7 @@ fn run() -> ExitCode {
             } else {
                 card_list::Asked::Not
             };
-            let way = card_list::decide(
-                card_list::TRIED,
-                system,
-                options.software,
-                options.card_for_pages,
-                &asked,
-            );
+            let way = card_list::decide(card_list::TRIED, system, asks, &asked);
             eprintln!("preck-shell: {way}");
             card_list::keep(card_list::report_lines(&asked, &way));
             way
@@ -234,7 +248,9 @@ fn run() -> ExitCode {
         }
         drawing::draw_pages_beside_the_window();
     }
-    if options.share_picture {
+    // Wherever the card draws, the picture stays on it; where that cannot be done, it is
+    // copied as before (`shared_picture.rs`, Windows only).
+    if way.card {
         preck_shell::engine::share_the_picture();
     }
 
@@ -350,6 +366,18 @@ fn run() -> ExitCode {
         return ExitCode::SUCCESS;
     };
 
+    // The card may be why the last run ended: this one says that the processor draws.
+    options.say_ended_early = asks.ended_early && !way.card && !asks.software && !asks.turned_off;
+    let mark = options
+        .profile
+        .as_deref()
+        .filter(|_| !options.has_time_limit())
+        .and_then(|folder| card_mark::Mark::put(folder, way.card));
+    #[cfg(windows)]
+    if let Some(mark) = &mark {
+        preck_shell::session_end::remove_at_the_end_of_the_session(mark.file().to_owned());
+    }
+
     // After the screen: the window opens on the welcome page (rule FH1), and an address that was
     // given opens in a second tab, in front (rule FH3). A check of the screen opens what it was
     // given and nothing else.
@@ -374,6 +402,9 @@ fn run() -> ExitCode {
     if let Err(error) = preck_shell::app::run(options) {
         eprintln!("preck-shell: the window could not be opened: {error}");
         return ExitCode::from(2);
+    }
+    if let Some(mark) = mark {
+        mark.take_away();
     }
     limit::step("ending the program");
     let code = preck_shell::app::exit_code() as u8;

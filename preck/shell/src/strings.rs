@@ -167,6 +167,8 @@ pub const DRAWING_STOPPED_TABS_KEPT: &str = "Pages can no longer be drawn. Close
 /// the processor has taken over (issue #1416).
 pub const PAGES_BY_PROCESSOR: &str =
     "The graphics card stopped working. Pages are now drawn by the processor, which may be slower.";
+/// Stands there at a start after the program ended while the card drew the pages (issue #2541).
+pub const PAGES_AFTER_EARLY_END: &str = "The browser ended unexpectedly last time. Pages are drawn by the processor until you next start it, which may be slower.";
 /// What the window says once the engine draws no more.
 pub fn drawing_stopped(tabs_come_back: bool) -> &'static str {
     if tabs_come_back {

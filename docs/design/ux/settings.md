@@ -268,6 +268,7 @@ Appearance
     Colours  [choice, `appearance.theme`]
     Text size of the browser's own windows  [choice, `appearance.text_size`]
   Show the bookmarks bar  [choice, `appearance.bookmarks_bar`]
+  Draw pages with the graphics card  [switch, `appearance.graphics_card`]
 Keyboard
   Commands and their keys  [list, `keys.changed`]
 Accessibility
@@ -292,7 +293,7 @@ About
 Put all settings back  [button, at the end of General]
 ```
 
-Forty-nine things have a place on the page: thirty-four settings, five lists, and ten lines, buttons and pages (changed with the proxy, #539, the palette, #550, #852, #1126 and #1227). The button at the end of General is the last line of the tree and is not counted among them. A build shows those of the forty-nine that it can carry out ([EE10](#41-the-rules)). Two more have a place and are in no build yet. The tree names the kind of each thing; the tables of section 5 name its control.
+Fifty things have a place on the page: thirty-five settings, five lists, and ten lines, buttons and pages (changed with the proxy, #539, the palette, #550, #852, #1126, #1227 and #2541). The button at the end of General is the last line of the tree and is not counted among them. A build shows those of the fifty that it can carry out ([EE10](#41-the-rules)). Two more have a place and are in no build yet. The tree names the kind of each thing; the tables of section 5 name its control.
 
 ### 3.4 Beside the other browsers
 
@@ -556,6 +557,7 @@ The drawing shows a person in User-friendly who had turned on, by hand, the aski
 | `appearance.theme` | Colours (choice) | Sets the colours of the browser's own windows; web pages are not changed. | `system`: The same as the system | `system`: The same as the system | Nothing | [the UX direction](../ux-direction.md#59-settings), section 5.9, "light, dark or the system's" |
 | `appearance.text_size` | Text size of the browser's own windows (choice) | Makes the text of tabs, menus, panels and the browser's own pages larger, on top of the size the system sets; it does not change web pages. | `100`: 100% | `100`: 100% | Nothing | [the UX direction](../ux-direction.md#59-settings), section 5.9, "text size" |
 | `appearance.bookmarks_bar` | Show the bookmarks bar (choice) | The bookmarks bar is a row of your bookmarks under the toolbar. | `new_tab`: On the new tab page only | `new_tab`: On the new tab page only | Nothing | [the UX direction](../ux-direction.md#52-layout), section 5.2: "unless the person asks for it always". Shown when the browser has bookmarks |
+| `appearance.graphics_card` | Draw pages with the graphics card (switch) | Makes scrolling smoother where the card's driver has been tried with this browser. Turn it off if pages look wrong or the browser ends by itself. It takes effect when you next start the browser. | `on`: On | `on`: On | Nothing | issue #2541. Shown on Windows and Linux |
 
 **EV0. The palette is one of four,** each with its name, one sentence and a small sample of its background, surface, raised and accent colours ([palette.md](palette.md#3-the-palettes-and-the-variants)). A new profile has Fjord. A change shows at once, without a restart. A value in the file that is not one of the four is Fjord. **Pages are not told which palette is on:** nothing of it reaches the engine, so it cannot help to tell one person from another; `etc/ci/check_pages_not_told_palette.py` holds this. While Windows has a contrast theme on, the page says that the system's colours are used.
 
@@ -1002,6 +1004,7 @@ Rows 7, 12 and 14 are the cases in which the question has no rows: only a settin
 | `appearance.theme` | Put back to its usual value |
 | `appearance.text_size` | Left alone, unless the box is ticked; then put back to its usual value |
 | `appearance.bookmarks_bar` | Put back to its usual value |
+| `appearance.graphics_card` | Put back to its usual value |
 | `keys.changed` | Put back to its usual value |
 | `accessibility.motion` | Left alone, unless the box is ticked; then put back to its usual value |
 | `accessibility.motion_pages` | Left alone, unless the box is ticked; then put back to its usual value |

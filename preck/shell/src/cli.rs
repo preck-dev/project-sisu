@@ -149,10 +149,9 @@ Options:
   --card-for-pages     Draw the pages on the graphics card too. Without it the processor draws
                        them, unless the card's driver is on the list of those tried, which is
                        still empty. Only on Windows does a page's WebGL survive the loss of
-                       the card.
-  --share-picture      With --card-for-pages, on Windows: hand the page's picture to the window
-                       on the graphics card, without a copy through memory. Where that cannot
-                       be done, it is copied.
+                       the card. On Windows the page's picture then stays on the card.
+  --share-picture      With --card-for-pages. Changes nothing: the picture stays on the card
+                       without it.
   --lose-card          With --check: take the graphics device away under the window, which must
                        go on with a new one; with --card-for-pages the pages' device too.
   --multiprocess       Run pages in content processes of their own, apart from the window. Off
@@ -254,6 +253,9 @@ pub struct Options {
     pub no_profile: bool,
     /// Why nothing is kept, set at the start, and not by the command line.
     pub keeps_nothing: Option<Nothing>,
+    /// Not an option: the pages are drawn by the processor because the program ended last time
+    /// while the card drew them, and the window says so (`card_mark.rs`).
+    pub say_ended_early: bool,
     /// The window holds its folder, and takes what a second start hands over. Set at the start.
     pub takes_second_starts: bool,
     /// The size of the window, in logical pixels.
@@ -330,6 +332,7 @@ impl Default for Options {
             profile: None,
             no_profile: false,
             keeps_nothing: None,
+            say_ended_early: false,
             takes_second_starts: false,
             size: (1100, 800),
             system_title_bar: false,
