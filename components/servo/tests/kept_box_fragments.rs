@@ -154,19 +154,18 @@ fn test_a_kept_box_is_moved_by_position_relative_once() {
 }
 
 /// A box that is positioned further out is handed to the parents by the layout of `#box`, so
-/// that layout has to run again with theirs.
+/// that layout has to run again with theirs: `#pinned` stands at the bottom of `#wrap`, which
+/// grows with `#after`.
 #[test]
-fn test_a_fixed_box_inside_stays() {
+fn test_a_box_positioned_further_out_is_placed_again() {
     let (test, webview) = open(&page(
-        "",
+        "position: relative",
         "height: 20px",
-        "<div id=fixed style='position: fixed; left: 0; top: 200px; width: 50px; height: 50px'>\
-         </div>",
+        "<div id=pinned style='position: absolute; bottom: 0; height: 5px'></div>",
     ));
-    for _ in 0..2 {
-        let script = format!("{AGAIN}; String(document.elementFromPoint(10, 210)?.id)");
-        assert_eq!(text(&test, &webview, &script), "fixed");
-    }
+    let top = "String(document.getElementById('pinned').offsetTop)";
+    assert_eq!(text(&test, &webview, &format!("{AGAIN}; {top}")), "26");
+    assert_eq!(text(&test, &webview, &format!("{AGAIN}; {top}")), "25");
 }
 
 #[test]
