@@ -6173,13 +6173,39 @@ where
             target,
             holder,
             |page| self.parent_page_of(page),
-            |page| Some(Site::from_origin(&self.pipelines.get(&page)?.origin())),
+            |page| self.keyboard_site_of(page),
             |page| {
                 self.pipelines
                     .get(&page)
                     .is_some_and(|pipeline| pipeline.used_by_person)
             },
         )
+    }
+
+    /// What [`Self::may_move_keyboard`] compares pages by: the site of the origin of `page`, or,
+    /// for an opaque origin, the outermost frame or page that it was inherited from. So a blank
+    /// frame in a `data:` page is of that page's site. [`Pipeline::origin`] cannot say this, so
+    /// it is taken from what the two documents say, and only of two in one event loop: a process
+    /// can say it of its own documents alone.
+    fn keyboard_site_of(&self, mut page: PipelineId) -> Option<(Option<Site>, Option<PipelineId>)> {
+        let opaque_claim = |pipeline: &Pipeline| {
+            let (origin, _) = pipeline.document_origin_details.as_ref()?;
+            let origin = origin.immutable();
+            (!origin.is_tuple()).then(|| (pipeline.event_loop.id(), origin.clone()))
+        };
+        while let Some(parent) = self.parent_page_of(page) {
+            let claim = self.pipelines.get(&page).and_then(opaque_claim);
+            if claim.is_none() || claim != self.pipelines.get(&parent).and_then(opaque_claim) {
+                break;
+            }
+            page = parent;
+        }
+        let origin = self.pipelines.get(&page)?.origin();
+        Some(if origin.is_tuple() {
+            (Some(Site::from_origin(&origin)), None)
+        } else {
+            (None, Some(page))
+        })
     }
 
     /// A page ran its focusing steps and was refused the keyboard: give it back the focus state
