@@ -264,6 +264,7 @@ preck-broker = { workspace = true }
 # The tests of IndexedDB damage a stored record.
 rusqlite = { workspace = true }
 rustls = { workspace = true, default-features = false }
+servo-allocator = { workspace = true }
 # This must always be a path dependency, we don't want to add a dependency on a
 # crates.io version of ourselves - we want to enable a feature of ourselves.
 servo = { path = ".", features = ["subtlecrypto", "testbinding", "tracing", "webgl", "webgpu"] }

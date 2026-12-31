@@ -42,26 +42,32 @@ pub use crate::platform::*;
 
 type EnclosingSizeFn = unsafe extern "C" fn(*const c_void) -> usize;
 
-/// To be called when a page has finished loading. Once no load has finished in this process for ten
-/// seconds, and at the latest a minute after the first load that waits, the pages of freed memory are given
-/// back to the system, where the C library keeps them: glibc's `free` gives back little but the end of a
-/// heap, so what a page freed stays with the process. Does nothing elsewhere.
+/// To be called when a page has finished loading, and when a page goes. Once neither has happened in this
+/// process for ten seconds, and at the latest a minute after the first that waits, the pages of freed memory
+/// are given back to the system, where the C library keeps them: glibc's `free` gives back little but the
+/// end of a heap, so what a page freed stays with the process. Does nothing elsewhere.
 ///
 /// The C library's allocator is that of the whole program without the feature `use-jemalloc`, and that of
 /// the C and C++ libraries with it.
-pub fn give_free_memory_back_after_a_load() {
+pub fn give_free_memory_back_later() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        use std::time::Duration;
-
-        static TRIM: delayed::Delayed<fn()> = delayed::Delayed::new(
-            Duration::from_secs(10),
-            Duration::from_secs(60),
-            give_free_memory_back,
-        );
-        TRIM.ask();
-    }
+    TRIM.ask();
 }
+
+/// Whether a call of [`give_free_memory_back_later`] is still to be answered. For the tests.
+pub fn free_memory_waits_to_be_given_back() -> bool {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    return TRIM.is_waiting();
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    false
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+static TRIM: delayed::Delayed<fn()> = delayed::Delayed::new(
+    std::time::Duration::from_secs(10),
+    std::time::Duration::from_secs(60),
+    give_free_memory_back,
+);
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn give_free_memory_back() {
@@ -122,6 +128,13 @@ mod delayed {
                 log::warn!("No thread to give freed memory back: {error}");
                 *waiting = None;
             }
+        }
+
+        pub(crate) fn is_waiting(&self) -> bool {
+            self.waiting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some()
         }
 
         fn wait_and_run(&self) {

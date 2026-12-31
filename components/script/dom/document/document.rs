@@ -2788,7 +2788,7 @@ impl Document {
 
         // Step 2. Set document's completely loaded time to the current time.
         self.completely_loaded.set(true);
-        servo_allocator::give_free_memory_back_after_a_load();
+        servo_allocator::give_free_memory_back_later();
         // Step 3. Let container be document's node navigable's container.
         // TODO
 

@@ -4113,6 +4113,8 @@ impl ScriptThread {
 
                 debug!("{pipeline_id}: Clearing JavaScript runtime");
                 window.clear_js_runtime();
+                // What the page held is free now.
+                servo_allocator::give_free_memory_back_later();
             }
         }
 
