@@ -167,13 +167,16 @@ pub const CONTENT_PROCESS_PREFIXES: &[&str] = &[
 ];
 
 /// The preferences that a content process is given and that are not in a group of
-/// [`CONTENT_PROCESS_PREFIXES`]: the one of the developer tools that script reads, the colour
-/// behind the page, the thread pools of the content process itself, and the user agent that
-/// `navigator` reports. Not given, so that only the first process has them: the whole `network_`
-/// group, the proxies among them, `gfx_`, the address of the developer tools' server, the size of
-/// the session history, the log filter and the embedder's name.
+/// [`CONTENT_PROCESS_PREFIXES`]: the one of the developer tools that script reads, the delay
+/// after which a hidden page gives back its pictures, the colour behind the page, the thread
+/// pools of the content process itself, and the user agent that `navigator` reports. Not given,
+/// so that only the first process has them: the whole `network_` group, the proxies among them,
+/// `gfx_`, the address of the developer tools' server, the size of the session history, the log
+/// filter and the embedder's name.
 pub const CONTENT_PROCESS_NAMES: &[&str] = &[
     "devtools_server_enabled",
+    // Read by the script thread when its page is hidden. The rest of `image_` is not given.
+    "image_hidden_release_delay_ms",
     // `document.cookie`, `cookieStore` and the storage of an embedded document. The list of
     // excepted sites is not given: a page is told the answer for itself
     // (`net_traits::third_party::excepts`).
@@ -1181,6 +1184,7 @@ mod content_process_tests {
         // content process; the list was found by searching their source for each name.
         for name in [
             "dom_webgpu_enabled",
+            "image_hidden_release_delay_ms",
             "js_ion_enabled",
             "layout_threads",
             "layout_css_columns_enabled",
