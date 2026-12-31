@@ -766,6 +766,15 @@ impl SimpleDialog {
         }
     }
 
+    /// Whether a frame of the page asks, and not the page itself.
+    pub fn is_frame(&self) -> bool {
+        match self {
+            SimpleDialog::Alert(alert_dialog) => alert_dialog.is_frame,
+            SimpleDialog::Confirm(confirm_dialog) => confirm_dialog.is_frame,
+            SimpleDialog::Prompt(prompt_dialog) => prompt_dialog.is_frame,
+        }
+    }
+
     /// The id of this dialog, which says which document asks.
     pub fn id(&self) -> EmbedderControlId {
         match self {
@@ -782,11 +791,13 @@ impl From<SimpleDialogRequest> for SimpleDialog {
             SimpleDialogRequest::Alert {
                 id,
                 origin,
+                is_frame,
                 message,
                 response_sender,
             } => Self::Alert(AlertDialog {
                 id,
                 origin,
+                is_frame,
                 message,
                 response_sender,
                 response_sent: false,
@@ -794,11 +805,13 @@ impl From<SimpleDialogRequest> for SimpleDialog {
             SimpleDialogRequest::Confirm {
                 id,
                 origin,
+                is_frame,
                 message,
                 response_sender,
             } => Self::Confirm(ConfirmDialog {
                 id,
                 origin,
+                is_frame,
                 message,
                 response_sender,
                 response_sent: false,
@@ -806,12 +819,14 @@ impl From<SimpleDialogRequest> for SimpleDialog {
             SimpleDialogRequest::Prompt {
                 id,
                 origin,
+                is_frame,
                 message,
                 default,
                 response_sender,
             } => Self::Prompt(PromptDialog {
                 id,
                 origin,
+                is_frame,
                 message,
                 current_value: default,
                 response_sender,
@@ -828,6 +843,7 @@ impl From<SimpleDialogRequest> for SimpleDialog {
 pub struct AlertDialog {
     id: EmbedderControlId,
     origin: String,
+    is_frame: bool,
     message: String,
     response_sender: GenericSender<AlertResponse>,
     response_sent: bool,
@@ -861,6 +877,7 @@ impl AlertDialog {
 pub struct ConfirmDialog {
     id: EmbedderControlId,
     origin: String,
+    is_frame: bool,
     message: String,
     response_sender: GenericSender<ConfirmResponse>,
     response_sent: bool,
@@ -904,6 +921,7 @@ impl Drop for ConfirmDialog {
 pub struct PromptDialog {
     id: EmbedderControlId,
     origin: String,
+    is_frame: bool,
     message: String,
     current_value: String,
     response_sender: GenericSender<PromptResponse>,

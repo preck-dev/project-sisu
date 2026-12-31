@@ -120,3 +120,25 @@ fn a_page_of_ours_shows_no_message_of_the_page_that_it_replaced() {
     let _ = app.follow_page_message_of(message(1, Kind::Alert));
     assert!(app.page_message.is_none());
 }
+
+#[test]
+fn a_click_in_the_field_moves_the_keyboard_there() {
+    let mut app = window();
+    let _ = app.follow_page_message_of(message(1, Kind::Prompt));
+    let _ = app.set_focus(Focus::Message(Stop::Accept));
+    app.message_focused(true);
+    assert_eq!(app.focus, Focus::Message(Stop::Field));
+    // So Space is the field's, and does not press OK.
+    assert!(app.message_key(pressed(Key::Space)).is_none());
+    assert!(app.page_message.is_some());
+}
+
+#[test]
+fn a_value_from_an_assistive_tool_does_not_move_the_keyboard() {
+    let mut app = window();
+    let _ = app.follow_page_message_of(message(1, Kind::Prompt));
+    let _ = app.set_focus(Focus::Address);
+    let _ = app.message_value_set("Grace");
+    assert_eq!(app.focus, Focus::Address);
+    assert_eq!(app.page_message.expect("the box").value, "Grace");
+}

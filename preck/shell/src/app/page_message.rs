@@ -119,9 +119,40 @@ impl App {
         }
     }
 
-    pub(super) fn message_typed(&mut self, value: &str) -> Task<Message> {
+    /// What an assistive tool puts in the field. The keyboard stays where it is.
+    pub(super) fn message_value_set(&mut self, value: &str) -> Task<Message> {
         self.change_message(|shown| shown.value = clean(value, LONGEST_VALUE));
-        // A press in the field gives it the keyboard.
+        Task::none()
+    }
+
+    /// Asks whether Iced's field of a `prompt` has the keyboard: a click on it takes it.
+    pub(super) fn message_probe(&self) -> Task<Message> {
+        if self.has_message_field() {
+            operation::is_focused(FIELD_ID).map(Message::PageMessageFocused)
+        } else {
+            Task::none()
+        }
+    }
+
+    fn has_message_field(&self) -> bool {
+        self.page_message
+            .as_ref()
+            .is_some_and(|shown| shown.kind == Kind::Prompt)
+    }
+
+    /// The answer to [`App::message_probe`].
+    pub(super) fn message_focused(&mut self, focused: bool) {
+        if focused && self.has_message_field() {
+            self.site.close_panel();
+            self.focus = Focus::Message(Stop::Field);
+        } else if !focused && self.focus == Focus::Message(Stop::Field) {
+            self.focus = Focus::Page;
+        }
+    }
+
+    pub(super) fn message_typed(&mut self, value: &str) -> Task<Message> {
+        let _ = self.message_value_set(value);
+        // What is typed is typed in the field.
         if self.page_message.is_some() && self.focus != Focus::Message(Stop::Field) {
             self.focus = Focus::Message(Stop::Field);
         }

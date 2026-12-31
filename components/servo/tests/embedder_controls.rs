@@ -295,7 +295,25 @@ fn test_a_dialog_names_its_origin_and_a_frame_of_another_origin_shows_none() {
     };
     assert_eq!(dialog.message(), "from the page");
     let origin = url.as_url().origin().ascii_serialization();
-    assert_eq!(SimpleDialog::Alert(dialog).origin(), origin);
+    let dialog = SimpleDialog::Alert(dialog);
+    assert_eq!(dialog.origin(), origin);
+    assert!(!dialog.is_frame());
+    drop(dialog);
+
+    // A frame says that it is one: the window does not hold its box for an announcement.
+    webview.evaluate_javascript(
+        "setTimeout(() => { const frame = document.createElement('iframe'); \
+         document.body.append(frame); frame.contentWindow.alert('from the frame') })",
+        |_| {},
+    );
+    servo_test.spin(|| delegate.active_dialog.borrow().is_none());
+    let dialog = delegate
+        .active_dialog
+        .borrow_mut()
+        .take()
+        .expect("an alert");
+    assert!(dialog.is_frame());
+    drop(dialog);
 
     let _ = server.close();
 }

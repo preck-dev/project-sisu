@@ -1483,6 +1483,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
                 .immutable()
                 .ascii_serialization()
                 .into_owned(),
+            is_frame: !self.is_top_level(),
             message: String::from(message),
             response_sender: sender,
         };
@@ -1528,6 +1529,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
                 .immutable()
                 .ascii_serialization()
                 .into_owned(),
+            is_frame: !self.is_top_level(),
             message: String::from(message),
             response_sender: sender,
         };
@@ -1585,6 +1587,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
                 .immutable()
                 .ascii_serialization()
                 .into_owned(),
+            is_frame: !self.is_top_level(),
             message: String::from(message),
             default: String::from(default),
             response_sender: sender,

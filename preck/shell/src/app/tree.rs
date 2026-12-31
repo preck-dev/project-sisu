@@ -487,7 +487,7 @@ impl App {
                     AccessAction::SetValue,
                     crate::page_message::Stop::Field,
                     Some(ActionData::Value(value)),
-                ) => return self.message_typed(value),
+                ) => return self.message_value_set(value),
                 _ => {},
             }
         }

@@ -743,6 +743,8 @@ enum Message {
     PageMessageTyped(String),
     PageMessageTicked,
     PageMessageBeside,
+    /// Whether the field of a `prompt` has the keyboard (`app/page_message.rs`).
+    PageMessageFocused(bool),
     TabMenuPressed(crate::tab_menu::Stop),
     /// A click outside the menu of a tab, which closes it.
     CloseTabMenu,
@@ -1389,6 +1391,10 @@ impl App {
             Message::PageMessageTyped(value) => self.message_typed(&value),
             Message::PageMessageTicked => self.message_ticked(),
             Message::PageMessageBeside => self.message_pressed_beside(),
+            Message::PageMessageFocused(focused) => {
+                self.message_focused(focused);
+                Task::none()
+            },
             Message::TabMenuPressed(stop) => self.tab_menu_press(stop),
             Message::CloseTabMenu => self.close_tab_menu(),
             Message::GroupMenuPressed(stop) => self.group_menu_press(stop),
@@ -1453,6 +1459,7 @@ impl App {
                 let address = operation::is_focused(ADDRESS_ID).map(Message::AddressFocused);
                 // The find bar's field is Iced's own as well: a click on it gives it the keyboard.
                 let address = Task::batch([address, self.find_probe(), self.group_name_probe()]);
+                let address = Task::batch([address, self.message_probe()]);
                 // The description is Iced's own field too: a click on it gives it the keyboard.
                 if self.tabs.active().content == Content::Report {
                     Task::batch([

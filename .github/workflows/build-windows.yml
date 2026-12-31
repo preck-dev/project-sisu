@@ -1222,6 +1222,15 @@ jobs:
               'expect-heading', 'prompt: Grace',
               'dump'
             )
+            # Asked while the page is read, before the engine has announced it: the box is
+            # there all the same.
+            Read-Window 'message-inline' 'http://127.0.0.1:8736/messages.html#inline' @(
+              'sleep', '3000',
+              'expect', 'Text', 'Asked while the page was read',
+              'invoke', 'OK', 'sleep', '1500',
+              'expect-heading', 'inline: answered',
+              'dump'
+            )
           } finally {
             Stop-PageServer $server 8736
           }

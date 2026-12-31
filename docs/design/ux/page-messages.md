@@ -13,12 +13,12 @@ The script of the page stops until the person answers. The window draws the box;
 
 ## Which box, and whose
 
-- **PM1. The box names the site** that asks, by the origin of the document that called: "example.org says". The origin is sent with the request, so it is not the address that the tab may already have gone on to. Of a long name the end stays. A document with no site of its own (a `data:` address, a file) is "This page".
+- **PM1. The box names the site** that asks, by the origin of the document that called: "example.org says". The origin is sent with the request, so it is not the address that the tab may already have gone on to. Of a long name the end stays. A document with no site of its own (a `data:` address, a file) is "This page". With content processes the broker refuses an origin whose site the sending process does not hold.
 - **PM2. A frame of another origin shows none** ([the standard's rule](https://html.spec.whatwg.org/multipage/#cannot-show-simple-dialogs)): `alert` returns at once, `confirm` gives false and `prompt` null.
 - **PM3. It holds only its own tab.** The tabs, the toolbar and the address field work as before. The box stays with its tab and is there again when the person comes back.
-- **PM4. A tab in the back shows none,** and neither does a page that has gone: the request is answered as cancelled. A box that the person has seen waits.
+- **PM4. A tab in the back shows none,** and neither does a page that has gone: the request is answered as cancelled. A box that the person has seen waits. A page can ask while it is still read, before the engine has announced it: that box waits for the announcement and is then shown.
 - **PM5. Going elsewhere answers it.** A load, a reload, Back, Forward and closing the tab answer "cancel" first.
-- **PM6. From the second box of a site in a tab** there is a check box, "Stop this site from showing more messages". Ticked, the site's further requests are answered as cancelled until the person loads or reloads.
+- **PM6. From the second box of a site in a tab** there is a check box, "Stop this site from showing more messages". Ticked, the site's further requests are answered as cancelled until the new page of the person's load or reload is there: the page that is left stays stopped until then.
 
 ## Place and content
 

@@ -20,6 +20,11 @@
 <button onclick="said.textContent = 'confirm: ' + confirm('Delete the draft?\nThis cannot be undone.')">Confirm</button>
 <button onclick="said.textContent = 'prompt: ' + prompt('Your name?', 'Ada')">Prompt</button>
 <script>
+  // Asked while the page is read, before the engine has announced it.
+  if (location.hash === "#inline") {
+    alert("Asked while the page was read");
+    said.textContent = "inline: answered";
+  }
   // The check of the accessibility tree asks without a press.
   if (location.hash === "#prompt") {
     setTimeout(() => { said.textContent = "prompt: " + prompt("Your name?", "Ada"); }, 1000);

@@ -9,46 +9,22 @@
 //! `Drop` with "cancel", so every way of showing nothing is: let it go.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use servo::{PipelineId, SimpleDialog};
 
 use super::Engine;
-use crate::page_message::{self, Kind, LONGEST_TEXT, LONGEST_VALUE, Record, Shown};
+use crate::page_message::{self, Kind, LONGEST_TEXT, LONGEST_VALUE, Shown};
 
 /// Counts the requests of all tabs of all windows, so that a number names one of them.
 static ASKED: AtomicU64 = AtomicU64::new(0);
 
-/// A request that waits, and its box.
-struct Pending {
-    dialog: SimpleDialog,
-    shown: Shown,
-    /// Whether the window has had it to show. One that was never shown does not wait in a tab
-    /// that is in the back.
-    seen: bool,
-}
-
+/// The messages of one tab. What waits and when it is shown is [`page_message::Tab`]'s to say.
 #[derive(Default)]
-struct Inner {
-    pending: Option<Pending>,
-    record: Record,
-    /// The tab's document, and those that it had before.
-    document: Option<PipelineId>,
-    gone: HashSet<PipelineId>,
-}
-
-/// The messages of one tab.
-#[derive(Default)]
-pub(super) struct PageMessages(RefCell<Inner>);
+pub(super) struct PageMessages(RefCell<page_message::Tab<PipelineId, SimpleDialog>>);
 
 impl PageMessages {
     pub(super) fn show(&self, dialog: SimpleDialog) {
-        let mut inner = self.0.borrow_mut();
-        // A page that has gone shows none.
-        if inner.gone.contains(&dialog.id().pipeline_id) {
-            return;
-        }
         let (kind, value) = match &dialog {
             SimpleDialog::Alert(_) => (Kind::Alert, ""),
             SimpleDialog::Confirm(_) => (Kind::Confirm, ""),
@@ -63,87 +39,32 @@ impl PageMessages {
             offer: false,
             ticked: false,
         };
-        inner.pending = Some(Pending {
-            dialog,
-            shown,
-            seen: false,
-        });
+        let document = dialog.id().pipeline_id;
+        let is_frame = dialog.is_frame();
+        let origin = dialog.origin().to_owned();
+        self.0
+            .borrow_mut()
+            .ask(document, is_frame, origin, shown, dialog);
     }
 
     pub(super) fn new_document(&self, document: PipelineId) {
-        let mut inner = self.0.borrow_mut();
-        inner.pending = None;
-        inner.gone.remove(&document);
-        if let Some(before) = inner.document.replace(document) &&
-            before != document
-        {
-            inner.gone.insert(before);
-        }
+        self.0.borrow_mut().new_document(document);
     }
 
     pub(super) fn drop_all(&self) {
-        self.0.borrow_mut().pending = None;
+        self.0.borrow_mut().drop_all();
     }
 
-    /// The person goes elsewhere from this page: its box is answered first. With `anew`, by a
-    /// load or a reload, the sites' counts begin again.
     pub(super) fn person_leaves(&self, anew: bool) {
-        let mut inner = self.0.borrow_mut();
-        inner.pending = None;
-        if anew {
-            inner.record.forget();
-        }
-    }
-
-    /// The box of the tab in front, which is counted when it is first taken.
-    fn front(&self) -> Option<Shown> {
-        let mut inner = self.0.borrow_mut();
-        let Inner {
-            pending, record, ..
-        } = &mut *inner;
-        let waiting = pending.as_mut()?;
-        if !waiting.seen {
-            let Some(offer) = record.admit(waiting.dialog.origin()) else {
-                *pending = None;
-                return None;
-            };
-            waiting.seen = true;
-            waiting.shown.offer = offer;
-        }
-        Some(waiting.shown.clone())
-    }
-
-    /// A tab in the back shows none.
-    fn in_the_back(&self) {
-        let mut inner = self.0.borrow_mut();
-        if inner.pending.as_ref().is_some_and(|waiting| !waiting.seen) {
-            inner.pending = None;
-        }
-    }
-
-    fn change(&self, number: u64, change: impl FnOnce(&mut Pending)) {
-        if let Some(waiting) = self.0.borrow_mut().pending.as_mut() &&
-            waiting.shown.number == number
-        {
-            change(waiting);
-        }
+        self.0.borrow_mut().leave(anew);
     }
 
     fn answer(&self, number: u64, accept: bool) {
-        let mut inner = self.0.borrow_mut();
-        let Some(waiting) = inner
-            .pending
-            .take_if(|waiting| waiting.shown.number == number)
-        else {
+        let Some((mut dialog, shown)) = self.0.borrow_mut().take(number) else {
             return;
         };
-        if waiting.shown.ticked {
-            inner.record.stop(waiting.dialog.origin());
-        }
-        drop(inner);
-        let mut dialog = waiting.dialog;
         if let SimpleDialog::Prompt(prompt) = &mut dialog {
-            prompt.set_current_value(&waiting.shown.value);
+            prompt.set_current_value(&shown.value);
         }
         if accept {
             dialog.confirm();
@@ -159,18 +80,18 @@ impl Engine {
     pub fn page_message(&self) -> Option<Shown> {
         for (index, view) in self.views.iter().enumerate() {
             if index != self.active {
-                view.shared.message.in_the_back();
+                view.shared.message.0.borrow_mut().in_the_back();
             }
         }
-        self.view().shared.message.front()
+        self.view().shared.message.0.borrow_mut().front()
     }
 
     /// The text in the field of a `prompt`, and the tick of the box.
     pub fn set_page_message(&self, number: u64, value: &str, ticked: bool) {
         for view in &self.views {
-            view.shared.message.change(number, |waiting| {
-                waiting.shown.value = value.to_owned();
-                waiting.shown.ticked = ticked;
+            view.shared.message.0.borrow_mut().change(number, |shown| {
+                shown.value = value.to_owned();
+                shown.ticked = ticked;
             });
         }
     }

@@ -7,8 +7,11 @@
 //! A page's `alert`, `confirm` and `prompt` (`docs/design/ux/page-messages.md`): what the box
 //! says, what its keys do, and when a page is offered to be stopped. No window and no engine.
 
+mod waiting;
+
 use std::collections::{HashMap, HashSet};
 
+pub use self::waiting::Tab;
 use crate::commands::Key;
 use crate::strings;
 

@@ -656,9 +656,9 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
             optional_window_held(record, name, *webview)?;
         },
         EmbedderMsg::ShowSimpleDialog(webview, dialog) => {
-            let (SimpleDialogRequest::Alert { id, .. } |
-            SimpleDialogRequest::Confirm { id, .. } |
-            SimpleDialogRequest::Prompt { id, .. }) = dialog;
+            let (SimpleDialogRequest::Alert { id, origin, .. } |
+            SimpleDialogRequest::Confirm { id, origin, .. } |
+            SimpleDialogRequest::Prompt { id, origin, .. }) = dialog;
             window_held(record, name, *webview).map_err(not_counted_if_closed(
                 record,
                 id.pipeline_id,
@@ -671,6 +671,16 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
                     format!(
                         "it showed a dialog in the window {webview:?} for a control of the window {:?}",
                         id.webview_id
+                    ),
+                ));
+            }
+            // The window names the site in the box by this, so it must be one of a site that the
+            // process holds (the same rule as a notification's).
+            if !record.holds_site_of_serialised_origin(origin) {
+                return Err(Refused::new(
+                    name,
+                    format!(
+                        "it showed a dialog in the name of {origin:?}, whose site it does not hold"
                     ),
                 ));
             }
