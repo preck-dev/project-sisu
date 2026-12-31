@@ -70,8 +70,8 @@ The code is in `components/script/boa/runtime/kept_scripts.rs` and in the fork's
 Some pages have more scripts than fit into the 16 MiB of one thread, and then nothing of them is found again. So one script thread in the whole browser has room beside the 32 MiB (issue [#2478](https://github.com/preck-dev/project-sisu/issues/2478)): `js_kept_scripts_front_mib`.
 
 - **Who has it:** the thread of the top-level page of the tab in front. With several windows that is the tab that was last shown or whose window last got the focus. Workers never have it, nor do frames that have a thread of their own.
-- **What it changes for the others:** nothing. What the thread keeps fills its own room first, and only the rest counts among the 32 MiB. All tabs in the back together stay within those.
-- **It is taken back at once, and what is over is dropped:**
+- **What it changes for the others:** nothing. What the thread keeps fills its own room first, and only the rest counts among the 32 MiB. All tabs in the back together stay within those. When the room is taken back, what filled it is dropped first and the room goes after that, so none of it ever counts among the 32 MiB: no other thread has to drop anything, and no page can see by time that another tab lost the room.
+- **It is taken back at once, with all that filled it:**
   - when another tab is in front, or the tab is hidden;
   - after five minutes in which the thread read no script and called no function for the first time (`js_kept_scripts_idle_seconds`). The next page of the thread has it again;
   - when less than a tenth of the system's memory is available (`js_kept_scripts_short_memory_percent`). It comes back when a fifth is. The browser asks every 30 seconds (`js_kept_scripts_look_seconds`), and only while a page could have the room.

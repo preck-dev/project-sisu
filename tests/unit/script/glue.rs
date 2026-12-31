@@ -1379,3 +1379,22 @@ fn a_window_has_no_shared_memory() {
 fn a_failed_register_leaves_the_call_before_it() {
     in_a_window(|page| assert!(page.register_leaves_the_call_before_it()));
 }
+
+/// A stop during a copy ends quietly: where a stream makes a value of the copy's error, it gets undefined
+/// (issue 2517).
+#[test]
+fn a_stop_during_a_copy_ends_quietly() {
+    in_a_window(|page| {
+        assert!(page.a_stopped_copy_as_a_value());
+        page.check("return structuredClone([1])[0] === 1;");
+    });
+}
+
+/// A stop during `json()` of a long body ends quietly.
+#[test]
+fn a_stop_during_json_ends_quietly() {
+    in_a_window(|page| {
+        assert!(page.a_stopped_json_body_ends_quietly());
+        page.check("return JSON.parse('[1]')[0] === 1;");
+    });
+}

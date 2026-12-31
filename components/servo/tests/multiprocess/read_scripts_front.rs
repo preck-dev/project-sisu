@@ -30,6 +30,7 @@ tests![
     test_the_room_goes_back_after_a_time_without_use_in_several_processes,
     test_the_room_goes_back_when_memory_is_short_in_one_process,
     test_the_room_goes_back_when_memory_is_short_in_several_processes,
+    test_a_tab_in_the_back_keeps_its_scripts_when_another_one_loses_the_room,
     test_without_the_room_a_long_script_is_not_kept,
 ];
 
@@ -38,6 +39,9 @@ const MIB: f64 = 1024. * 1024.;
 /// How many characters the function of the long script returns. The script and its finished code hold them once
 /// each, a byte for each. Together that is more than the 16 MiB that a thread gets by itself.
 const LONG: usize = 9_500_000;
+
+/// The same of a script that has room without more.
+const SMALL: usize = 2_000_000;
 
 /// The bytes that the process of a page keeps. A script's text counts only when the page that read it is collected,
 /// so each question asks for that too, for the next one.
@@ -69,6 +73,10 @@ impl Browser {
         let handler =
             move |request: HyperRequest<Incoming>,
                   response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+                let script = |length: usize| {
+                    let text = "-".repeat(length);
+                    format!("long(); function long() {{ return '{text}'; }}")
+                };
                 let (kind, body) = match request.uri().path() {
                     "/long" => (
                         "text/html",
@@ -76,13 +84,13 @@ impl Browser {
                             .to_owned(),
                     ),
                     "/next" => ("text/html", "<!DOCTYPE html><title>next</title>".to_owned()),
-                    "/long.js" => (
-                        "text/javascript",
-                        format!(
-                            "long(); function long() {{ return '{}'; }}",
-                            "-".repeat(LONG)
-                        ),
+                    "/small" => (
+                        "text/html",
+                        "<!DOCTYPE html><script src='/small.js'></script><title>small</title>"
+                            .to_owned(),
                     ),
+                    "/long.js" => ("text/javascript", script(LONG)),
+                    "/small.js" => ("text/javascript", script(SMALL)),
                     _ => ("text/html", String::new()),
                 };
                 response
@@ -100,13 +108,20 @@ impl Browser {
 
     /// A tab in which a page with the long script was left for another page of its site.
     fn tab(&self) -> WebView {
+        self.tab_of("localhost", "long")
+    }
+
+    /// The same with the page `name` of `host`.
+    fn tab_of(&self, host: &str, name: &str) -> WebView {
+        let mut url = self.base.join(name).unwrap();
+        url.set_host(Some(host)).unwrap();
         let tab = WebViewBuilder::new(
             self.servo_test.servo(),
             self.servo_test.rendering_context.clone(),
         )
-        .url(self.base.join("/long").unwrap())
+        .url(url)
         .build();
-        assert!(wait_for_title(&self.servo_test, &tab, "long"));
+        assert!(wait_for_title(&self.servo_test, &tab, name));
         self.leave(&tab);
         tab
     }
@@ -230,6 +245,27 @@ fn test_the_room_goes_back_when_memory_is_short_in_several_processes() {
     if !cfg!(feature = "spidermonkey") {
         test_the_room_goes_back_when_memory_is_short(true);
     }
+}
+
+/// What filled the room goes with it, so it takes nothing of what all tabs share. One process, in which the bytes
+/// are those of both tabs.
+fn test_a_tab_in_the_back_keeps_its_scripts_when_another_one_loses_the_room() {
+    if cfg!(feature = "spidermonkey") {
+        return;
+    }
+    let browser = Browser::new(false, 64);
+    let small = 2. * SMALL as f64;
+    let long = 2. * LONG as f64;
+    let is_about = |wanted: f64| move |bytes: f64| (wanted..wanted + 0.5 * MIB).contains(&bytes);
+    // Another site, so another thread.
+    let back = browser.tab_of("127.0.0.1", "small");
+    browser.wait_for_kept(&back, "the first tab", is_about(small));
+    let front = browser.tab();
+    browser.wait_for_kept(&front, "both tabs", is_about(small + long));
+    front.hide();
+    browser.wait_for_kept(&front, "without the room", is_about(small));
+    // It is the first tab's: that one tidies here, and still has all of it.
+    browser.wait_for_kept(&back, "the first tab again", is_about(small));
 }
 
 /// So the other tests measure the room and not the bound of the process.
