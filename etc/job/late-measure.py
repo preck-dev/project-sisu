@@ -196,7 +196,10 @@ def measure() -> None:
         cells = [f"{statistics.median(v):.2f} ({min(v):.2f}-{max(v):.2f})"
                  for v in (values[name, "before"], values[name, "after"])]  # fmt: skip
         say(f"| {name} | {cells[0]} | {cells[1]} |")
+    compare()
 
+
+def compare() -> None:
     before, after = idlharness("before"), idlharness("after")
     good = ("PASS", "OK")
     worse = sorted(k for k, v in before.items() if v in good and after.get(k) not in good)
@@ -251,6 +254,8 @@ if __name__ == "__main__":
     RESULTS.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] == "measure":
         measure()
+    elif sys.argv[1] == "idlharness":
+        compare()
     elif sys.argv[1] == "mutants":
         mutants(ROOT, BROWSER_MUTANTS, ["cargo", "test", "-p", "preck-js", "--test", "dom_late_members"])
     else:
