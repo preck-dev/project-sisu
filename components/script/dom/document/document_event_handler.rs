@@ -1181,7 +1181,10 @@ impl DocumentEventHandler {
                     .upcast::<Event>()
                     .dispatch(cx, new_target.upcast(), false);
 
-                let moving_from = old_hover_target
+                // Not `old_hover_target`: if a handler has removed that, the pointer comes
+                // from what was left around it.
+                let still_entered = self.current_hover_target.get();
+                let moving_from = still_entered
                     .as_ref()
                     .or(behind_frame.as_ref())
                     .map(|old_target| old_target.upcast::<Node>());
@@ -1237,8 +1240,12 @@ impl DocumentEventHandler {
         mouse_event.upcast::<Event>().fire(cx, &pointer_target);
 
         // A handler may have removed the target, and then this is what was left around it.
-        let new_target = self.incoming_hover_target.take();
-        self.update_current_hover_target_and_status(cx, new_target);
+        let left_over = self.incoming_hover_target.take();
+        // A handler that removed the target of before has set the flag too: only the removal
+        // of this move's target matters to the next move.
+        self.hover_target_removed
+            .set(left_over.as_deref() != Some(&*new_target));
+        self.update_current_hover_target_and_status(cx, left_over);
     }
 
     /// An element is being removed from `old_parent`, or from inside a subtree that is. The
@@ -1476,7 +1483,9 @@ impl DocumentEventHandler {
         };
         // Ignore all incoming events without a hit test. A button that was pressed on the
         // page and is released outside it has none: that release is the root element's.
-        let hit_test_result = match self.release_outside_the_page(cx, input_event) {
+        let release_outside_the_page = self.release_outside_the_page(cx, input_event);
+        let is_release_outside_the_page = release_outside_the_page.is_some();
+        let hit_test_result = match release_outside_the_page {
             Some(hit_test_result) => Some(hit_test_result),
             None => self
                 .window
@@ -1742,13 +1751,16 @@ impl DocumentEventHandler {
                     .safe_borrow_mut(cx.no_gc())
                     .on_mouse_up(mouse_button_event.button, hit_test_result.point_in_frame);
 
-                self.maybe_trigger_click_for_mouse_button_down_event(
-                    cx,
-                    mouse_button_event,
-                    input_event,
-                    &hit_test_result,
-                    &element,
-                );
+                // A release outside the page is no click, however near the press was.
+                if !is_release_outside_the_page {
+                    self.maybe_trigger_click_for_mouse_button_down_event(
+                        cx,
+                        mouse_button_event,
+                        input_event,
+                        &hit_test_result,
+                        &element,
+                    );
+                }
             },
         }
     }

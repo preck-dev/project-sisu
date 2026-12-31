@@ -362,10 +362,8 @@ impl ConstellationWebView {
         // If there's no hit test, send the event to either the hovered or focused browsing context,
         // depending on the event type.
         let browsing_context_id = if matches!(event.event.event, InputEvent::MouseLeftViewport(_)) {
-            // The hovered frame may have been removed since the last move.
             self.hovered_browsing_context_id
-                .filter(|id| browsing_contexts.contains_key(id))
-                .unwrap_or_else(|| BrowsingContextId::from(self.webview_id))
+                .unwrap_or(self.focused_browsing_context_id)
         } else {
             self.focused_browsing_context_id
         };

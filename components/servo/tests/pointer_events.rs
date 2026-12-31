@@ -523,7 +523,7 @@ fn test_a_release_outside_the_page_comes_before_the_leave() {
          const tell = what => parent.log.push('frame ' + what); \
          onmousedown = () => tell('down'); onmouseup = e => tell('up ' + e.clientY); \
          document.documentElement.onmouseleave = () => tell('left') </script>\"></iframe>\
-         <script>onmousedown = () => log.push('down'); \
+         <script>onmousedown = () => log.push('down'); onclick = () => log.push('click'); \
          onmouseup = e => log.push('up ' + e.target.localName + ' ' + e.clientY)</script>",
     );
     let button = |action, y| {
@@ -535,11 +535,12 @@ fn test_a_release_outside_the_page_comes_before_the_leave() {
     };
 
     move_to(&webview, 50.);
-    button(MouseButtonAction::Down, 50.);
-    button(MouseButtonAction::Up, -20.);
+    // Near enough to the edge for a click, which a release outside is not.
+    button(MouseButtonAction::Down, 5.);
+    button(MouseButtonAction::Up, -3.);
     leave_window(&webview);
     let mut expected = entered(&["html", "body", "slider"]);
-    expected.extend(["move 50".into(), "down".into(), "up html -20".into()]);
+    expected.extend(["move 50".into(), "down".into(), "up html -3".into()]);
     expected.extend(left(&["slider", "body"]));
     expected.extend(left(&["html"]));
     assert_eq!(
@@ -555,4 +556,73 @@ fn test_a_release_outside_the_page_comes_before_the_leave() {
         take_log(&servo_test, &webview, "frame left"),
         "frame down,frame up -120,frame left"
     );
+}
+
+/// The frame under the pointer is removed, and the pointer leaves the window without a move:
+/// the page around the frame is told (issue #2432).
+#[test]
+fn test_the_pointer_leaves_the_window_after_its_frame_is_removed() {
+    let servo_test = ServoTest::new();
+    let (webview, _delegate) = logging_page(
+        &servo_test,
+        "<div id=popup><div id=head></div><iframe srcdoc=\"<body style='margin:0;height:100px' \
+         onmousemove='parent.log.push(1 && `frame`)'>\"></iframe></div>",
+    );
+
+    move_to(&webview, 50.);
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 50"),
+        log_of(&[entered(&["html", "body", "popup", "head"])], "move 50")
+    );
+    move_to(&webview, 150.);
+    assert_eq!(take_log(&servo_test, &webview, "frame"), "frame");
+
+    change_page(
+        &servo_test,
+        &webview,
+        "document.querySelector('iframe').remove()",
+    );
+    leave_window(&webview);
+    assert_eq!(
+        take_log(&servo_test, &webview, "mouseleave html"),
+        left(&["head", "popup", "body", "html"]).join(",")
+    );
+}
+
+/// An element removes itself while the pointer moves off it: the element moved onto is not
+/// entered a second time by the next move (issue #2432).
+#[test]
+fn test_the_pointer_is_over_once_after_the_old_target_removes_itself() {
+    let servo_test = ServoTest::new();
+    let (webview, _delegate) = logging_page(
+        &servo_test,
+        "<div id=under style='height:300px'></div>\
+         <div id=tip class=over style='height:100px'></div>",
+    );
+    change_page(
+        &servo_test,
+        &webview,
+        "onmouseover = e => log.push('over ' + e.target.id); \
+         tip.addEventListener('mouseleave', () => tip.remove())",
+    );
+
+    move_to(&webview, 50.);
+    let mut expected = vec!["over tip".to_owned()];
+    expected.extend(entered(&["html", "body", "tip"]));
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 50"),
+        log_of(&[expected], "move 50")
+    );
+
+    move_to(&webview, 150.);
+    let mut expected = left(&["tip"]);
+    expected.push("over under".to_owned());
+    expected.extend(entered(&["under"]));
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 150"),
+        log_of(&[expected], "move 150")
+    );
+
+    move_to(&webview, 160.);
+    assert_eq!(take_log(&servo_test, &webview, "move 160"), "move 160");
 }
