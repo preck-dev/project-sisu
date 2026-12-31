@@ -10,7 +10,7 @@
 # container of Ubuntu 22.04, the oldest system it is meant for, and tries it in containers of each
 # system that docs/shell.md names. It needs docker, and publishes nothing.
 #
-#   run.sh SOURCE OUT TAG SOURCE_REF ASSET
+#   archive.sh SOURCE OUT TAG SOURCE_REF ASSET
 #
 # SOURCE is a checkout of what is built, OUT gets the archive, its SHA-256 file and the recorded
 # profile, and OUT/tests what the trials printed. TAG is what the program calls itself after,

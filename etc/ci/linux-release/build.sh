@@ -6,7 +6,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Runs inside the Ubuntu 22.04 container that run.sh starts: the release build of the browser window
+# Runs inside the Ubuntu 22.04 container that archive.sh starts: the release build of the browser window
 # from /source, and the archive with its licence texts in /out.
 
 set -o errexit
