@@ -124,7 +124,10 @@ impl NetworkManager {
 
     /// Stores the http cache to disk.
     pub fn store_http_cache_to_disk(&self) {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("The HTTP cache is not stored: no channel could be made");
+            return;
+        };
         self.constellation_proxy
             .send(EmbedderToConstellationMessage::StoreCacheToDisk(sender));
         let _ = receiver.recv();

@@ -477,6 +477,13 @@ impl<T> GenericReceiver<T>
 where
     T: for<'de> Deserialize<'de> + Serialize,
 {
+    /// A receiver that nothing is sent to, for when the channel that was wanted could not be
+    /// made: every receive fails at once, as if the other end had gone.
+    pub fn dead() -> Self {
+        let (_, receiver) = crossbeam_channel::unbounded();
+        GenericReceiver(GenericReceiverVariants::Crossbeam(receiver))
+    }
+
     /// A receiver for a channel to another process, an IPC one in every mode. A plain
     /// `IpcReceiver` cannot be in an answer that the first process queues (see `answers`); this
     /// can.

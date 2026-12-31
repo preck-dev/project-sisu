@@ -42,12 +42,15 @@ impl CanvasPaintThread {
     }
 
     /// Creates a new `CanvasPaintThread` and returns an `IpcSender` to
-    /// communicate with it.
+    /// communicate with it. `None` if no channel to it can be made.
     pub fn start(
         paint_api: CrossProcessPaintApi,
         mem_profiler_chan: ProfilerChan,
-    ) -> (Sender<ConstellationCanvasMsg>, GenericSender<CanvasMsg>) {
-        let (ipc_sender, ipc_receiver) = generic_channel::channel::<CanvasMsg>().unwrap();
+    ) -> Option<(Sender<ConstellationCanvasMsg>, GenericSender<CanvasMsg>)> {
+        let Some((ipc_sender, ipc_receiver)) = generic_channel::channel::<CanvasMsg>() else {
+            warn!("No canvas: no channel to its thread could be made");
+            return None;
+        };
         // Read one message at a time and not through the IPC router, whose queue has no end: each
         // message that carries a sender (`GetImageData`) is a descriptor of this process while it
         // waits, and a content process could fill the queue of a thread that is slow or blocked
@@ -108,7 +111,7 @@ impl CanvasPaintThread {
             })
             .expect("Thread spawning failed");
 
-        (create_sender, ipc_sender)
+        Some((create_sender, ipc_sender))
     }
 
     #[servo_tracing::instrument(skip_all)]

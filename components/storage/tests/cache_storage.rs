@@ -8,7 +8,8 @@ use storage_traits::cache_storage::{CacheStorageThreadHandle, CacheStorageThread
 
 #[test]
 fn test_exit() {
-    let handle: CacheStorageThreadHandle = CacheStorageThreadFactory::new();
+    let handle: CacheStorageThreadHandle =
+        CacheStorageThreadFactory::new(servo_base::generic_channel::channel().expect("a channel"));
     let (sender, receiver) = generic_channel::channel().unwrap();
     handle
         .send(CacheStorageThreadMessage::Exit(sender.into()))

@@ -27,6 +27,7 @@ fn page(url: &str, title: &str, loaded: bool, loads: u64, changes: u64) -> PageS
         can_go_forward: true,
         crashed: None,
         no_lockdown: false,
+        no_private_session: false,
         failure: None,
         reading_failure: false,
         failure_read: 0,

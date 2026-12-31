@@ -543,7 +543,7 @@ fn check_f31_a_redirected_request_gets_its_body_again_through_the_stream() {
 
     // The network follows a 307: it sends Extract(port) into the stream, and from then on asks
     // for chunks through the new channel.
-    body.extract_source();
+    assert!(body.extract_source());
     let received = process_side
         .try_recv_timeout(Duration::from_secs(10))
         .unwrap_or_else(|error| {
@@ -632,7 +632,7 @@ fn flood_after_redirects(redirects: usize, name: &str) {
     // `Extract`), and nothing after that.
     let mut reading = process_side;
     for _ in 0..redirects {
-        body.extract_source();
+        assert!(body.extract_source());
         let BodyChunkRequest::Extract(next) = reading
             .try_recv_timeout(Duration::from_secs(10))
             .unwrap_or_else(|error| panic!("the process never got Extract(receiver): {error:?}"))

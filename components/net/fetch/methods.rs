@@ -1309,7 +1309,10 @@ async fn handle_allowcert_request(request: &mut Request, context: &FetchContext)
     let body_port = {
         let stream = body.clone_stream();
         let mut stream = stream.lock();
-        let (body_chan, body_port) = ipc::channel().unwrap();
+        let (body_chan, body_port) = ipc::channel().map_err(|error| {
+            log::warn!("No certificate is allowed: no channel could be made: {error}");
+            io::Error::other("Could not make a channel for the request body")
+        })?;
         let Some(chunk_requester) = stream.as_mut() else {
             log::error!(
                 "Could not connect to the request body stream because it has already been closed."

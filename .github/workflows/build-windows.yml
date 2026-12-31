@@ -966,6 +966,26 @@ jobs:
             'dump'
           )
 
+          # "Allow on this site" and "Refuse again" in the panel (issue #2442): the page is
+          # loaded again each time, and the keyboard stays on the button.
+          $embeddedProfile = Join-Path $env:RUNNER_TEMP 'uia-embedded-profile'
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $embeddedProfile
+          $server = Start-PageServer 8734
+          try {
+            Wait-PageServer 'http://127.0.0.1:8734/embedded.html'
+            Read-Window 'embedded' @('--profile', $embeddedProfile, 'http://localhost:8734/embedded.html') @(
+              'sleep', '3000',
+              'expand', 'Site information', 'sleep', '1500',
+              'invoke', 'Allow on this site', 'sleep', '3000',
+              'expect-focused', 'Button', 'Refuse again',
+              'invoke', 'Refuse again', 'sleep', '3000',
+              'expect-focused', 'Button', 'Allow on this site',
+              'dump'
+            )
+          } finally {
+            Stop-PageServer $server 8734
+          }
+
           # The page of settings (docs/design/ux/settings.md, issue #285): a window page that the
           # program draws itself, opened by its address with a profile folder of its own. Its tree
           # is below the group `Page` and is compared with the file, as the window's controls are

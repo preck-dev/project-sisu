@@ -12,7 +12,7 @@ use std::thread::{self, JoinHandle};
 #[cfg(feature = "storage-sql-conformance")]
 use log::{info, warn};
 use profile_traits::mem::ProfilerChan as MemProfilerChan;
-use servo_base::generic_channel::GenericSender;
+use servo_base::generic_channel::{self, GenericSender};
 use storage_traits::StorageThreads;
 use storage_traits::cache_storage::CacheStorageThreadHandle;
 use storage_traits::client_storage::ClientStorageThreadHandle;
@@ -42,20 +42,29 @@ impl StorageThreadType<'_> {
     }
 }
 
+/// `None` if a channel to one of the threads cannot be made. No thread is started then: all
+/// channels are made first.
 fn new_storage_thread_group(
     storage_thread_type: StorageThreadType,
     mem_profiler_chan: MemProfilerChan,
     suffix: &str,
-) -> StorageThreads {
+) -> Option<StorageThreads> {
+    let client_storage_channel = generic_channel::channel()?;
+    let idb_channel = generic_channel::channel()?;
+    let web_storage_channel = generic_channel::channel()?;
+    let cache_storage_channel = generic_channel::channel()?;
     let label = storage_thread_type.label();
     // IndexedDB keeps its databases where client storage says.
     let client_storage: ClientStorageThreadHandle = match storage_thread_type {
-        StorageThreadType::Public(directory) => ClientStorageThreadFactory::new(directory),
-        StorageThreadType::Private => ClientStorageThreadFactory::in_memory(),
+        StorageThreadType::Public(directory) => {
+            ClientStorageThreadFactory::new(directory, client_storage_channel)
+        },
+        StorageThreadType::Private => ClientStorageThreadFactory::in_memory(client_storage_channel),
     };
     let idb: GenericSender<IndexedDBThreadMsg> = IndexedDBThreadFactory::new(
         mem_profiler_chan.clone(),
         format!("indexedDB-reporter-{label}{suffix}"),
+        idb_channel,
     );
 
     let storage_dir = match storage_thread_type {
@@ -66,15 +75,17 @@ fn new_storage_thread_group(
         storage_dir,
         mem_profiler_chan,
         format!("storage-reporter-{label}{suffix}"),
+        web_storage_channel,
     );
-    let cache_storage: CacheStorageThreadHandle = CacheStorageThreadFactory::new();
+    let cache_storage: CacheStorageThreadHandle =
+        CacheStorageThreadFactory::new(cache_storage_channel);
 
-    StorageThreads::new(
+    Some(StorageThreads::new(
         client_storage.into(),
         idb,
         web_storage,
         cache_storage.into(),
-    )
+    ))
 }
 
 /// The storage threads of a later private session, with nothing stored. `session` tells their
@@ -82,7 +93,7 @@ fn new_storage_thread_group(
 pub fn new_private_storage_threads(
     mem_profiler_chan: MemProfilerChan,
     session: u64,
-) -> StorageThreads {
+) -> Option<StorageThreads> {
     new_storage_thread_group(
         StorageThreadType::Private,
         mem_profiler_chan,
@@ -94,13 +105,16 @@ pub fn new_storage_threads(
     mem_profiler_chan: MemProfilerChan,
     storage_directory: &DataDirectory,
 ) -> (StorageThreads, StorageThreads) {
+    // At the start of the browser, which cannot go on without them.
     let private_storage_threads =
-        new_storage_thread_group(StorageThreadType::Private, mem_profiler_chan.clone(), "");
+        new_storage_thread_group(StorageThreadType::Private, mem_profiler_chan.clone(), "")
+            .expect("the private storage threads of the start");
     let public_storage_threads = new_storage_thread_group(
         StorageThreadType::Public(storage_directory),
         mem_profiler_chan,
         "",
-    );
+    )
+    .expect("the storage threads of the start");
 
     (private_storage_threads, public_storage_threads)
 }

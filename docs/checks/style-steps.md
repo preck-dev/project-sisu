@@ -30,6 +30,7 @@ Each step of `.github/workflows/style.yml` has one item here, under the name it 
 - `Documents that a build or a test reads (etc/ci/builds_needed.py)`: such a document does not count as [documents only](../checks.md#documents-only).
 - `No second door to the network (etc/ci/check_one_door.py)`: only one module opens connections (below).
 - `Routes without a group (etc/ci/check_router_groups.py)`: a route of an IPC router that is made without a group needs a reason in `etc/ci/router_groups_allowed.txt`, so that none that a content process writes into is made by accident (issue #1450; [the page](../design/process-broker/1450-groups-of-the-router.md)).
+- `No unwrapped channel (etc/ci/check_channel_unwraps.py)`: code of the first process does not panic when a channel cannot be made; a place that may stay has a line in `etc/ci/channel_unwraps_allowed.txt` with the reason (issue #2399).
 - `No test that never runs (etc/ci/check_unit_tests_run.py)`: no test is written where it is never compiled (below).
 - `Every multiprocess test is in the list (etc/ci/check_multiprocess_tests.py)`: no test of the engine with content processes is left out of its program (below).
 - `Tests of the check for security releases (etc/ci/security_releases.py)`: the program that a scheduled job runs (below).

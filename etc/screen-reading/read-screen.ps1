@@ -247,6 +247,12 @@ try {
     if ($Scroll) {
         [void][Screen]::SetCursorPos($r.L + 500, $r.T + 400)
         Start-Sleep 1
+        # A second move: without one the window sometimes did not know where the pointer was,
+        # and the wheel then did not reach the page. A run whose page stood still does not count.
+        [void][Screen]::SetCursorPos($r.L + 520, $r.T + 420)
+        Start-Sleep -Milliseconds 200
+        [void][Screen]::SetCursorPos($r.L + 500, $r.T + 400)
+        Start-Sleep -Milliseconds 200
         [Screen]::Wheel($Seconds + 1)
         Start-Sleep -Milliseconds 500
     }
