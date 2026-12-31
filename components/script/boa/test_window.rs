@@ -638,6 +638,7 @@ impl Thread<'_> {
             script_thread.spawn_pipeline(
                 cx,
                 NewPipelineInfo {
+                    excepted: false,
                     above: Default::default(),
                     webview_state: WebViewState {
                         id: webview_id,

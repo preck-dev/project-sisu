@@ -1563,9 +1563,13 @@ where
         // Before the page is sent: the network judges its requests by this.
         let above = Box::new(self.above_a_page_in(parent));
         third_party::note_page(new_pipeline_id, (*above).clone(), is_private);
+        // A content process is not given the list of excepted sites, only the answer for this
+        // page. With one process the list is read where it is, so that a change holds at once.
+        let excepted = opts::get().multiprocess && !is_private && third_party::excepts(&above);
 
         let new_pipeline_info = NewPipelineInfo {
             above,
+            excepted,
             webview_state,
             parent_info: parent_pipeline_id,
             new_pipeline_id,
@@ -3459,8 +3463,8 @@ where
                     let admitted = preck_broker::admit_worker(
                         preck_broker::worker_manager_label("SharedWorkerManager", origin),
                         origin,
-                        is_private,
                         resource_threads,
+                        is_private,
                     );
                     let storage =
                         preck_broker::admit_storage_threads(&admitted.record, storage_threads);
@@ -3617,8 +3621,8 @@ where
             let admitted = preck_broker::admit_worker(
                 preck_broker::worker_manager_label("ServiceWorkerManager", origin),
                 origin,
-                is_private,
                 resource_threads,
+                is_private,
             );
             return (admitted.resource_threads, Some(admitted.record));
         }

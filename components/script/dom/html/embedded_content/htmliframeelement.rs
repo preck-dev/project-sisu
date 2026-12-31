@@ -862,10 +862,11 @@ impl HTMLIFrameElement {
             .iframes()
             .note_document_tree_children_may_have_changed();
 
-        third_party::note_page(
+        third_party::note_told_page(
             new_pipeline_id,
             third_party::above_a_child_of(pipeline_id, Some(creator_document.origin().immutable())),
             ScriptThread::is_private(),
+            third_party::told_excepted(pipeline_id),
         );
 
         // Step 3. Let browsingContext and document be the result of creating a new browsing context

@@ -96,7 +96,7 @@ fn test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site()
         opts.multiprocess = true;
         let mut preferences = servo::Preferences::default();
         preferences.network_proxy_mode = "none".into();
-        preferences.network_cookies_third_party_allowed_sites = "a.localhost".into();
+        preferences.network_cookies_third_party_allowed_sites = vec!["a.localhost".into()];
         preferences.dom_indexeddb_enabled = true;
         preferences.dom_serviceworker_enabled = true;
         preferences.dom_sharedworker_enabled = true;
@@ -180,7 +180,7 @@ fn test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site()
     wait("busy");
     servo_test.servo().set_preference(
         "network_cookies_third_party_allowed_sites",
-        PrefValue::Str(String::new()),
+        PrefValue::Array(Vec::new()),
     );
     release.store(true, Ordering::SeqCst);
     let heard = || match evaluate_javascript(&servo_test, top.clone(), "heard.sort().join()") {

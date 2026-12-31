@@ -115,6 +115,24 @@ impl TryFrom<PrefValue> for u64 {
     }
 }
 
+impl From<Vec<String>> for PrefValue {
+    fn from(other: Vec<String>) -> PrefValue {
+        PrefValue::Array(other.into_iter().map(PrefValue::Str).collect())
+    }
+}
+
+impl TryFrom<PrefValue> for Vec<String> {
+    type Error = String;
+    /// One string, as `--pref` gives it, is a list of that one: it is never split.
+    fn try_from(other: PrefValue) -> Result<Self, Self::Error> {
+        match other {
+            PrefValue::Str(value) => Ok(vec![value]),
+            PrefValue::Array(values) => values.into_iter().map(String::try_from).collect(),
+            _ => Err(format!("Cannot convert {other:?} to a list of strings")),
+        }
+    }
+}
+
 impl From<[f64; 4]> for PrefValue {
     fn from(other: [f64; 4]) -> PrefValue {
         PrefValue::Array(IntoIterator::into_iter(other).map(|v| v.into()).collect())

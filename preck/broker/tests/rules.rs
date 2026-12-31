@@ -520,8 +520,8 @@ fn check_1_a_content_process_cannot_read_or_set_an_httponly_cookie_of_a_site_it_
     let worker = admit_worker(
         "test http source".to_owned(),
         &origin(&own()),
-        false,
         &ResourceThreads::new(core),
+        false,
     );
     // As a shared worker's manager: it holds the page that connected (#2390).
     worker.record.hold_pipeline(PAGE, TEST_WEBVIEW_ID, &own());
@@ -2775,8 +2775,8 @@ fn check_6_a_content_process_cannot_delete_a_cookie_even_of_a_site_it_holds() {
     let worker = admit_worker(
         "test delete cookie".to_owned(),
         &origin(&own()),
-        false,
         &ResourceThreads::new(core),
+        false,
     );
     // As a shared worker's manager: it holds the page that connected (#2390).
     worker.record.hold_pipeline(PAGE, TEST_WEBVIEW_ID, &own());
@@ -2842,8 +2842,8 @@ fn a_worker_process_is_refused_the_cookies_and_storage_of_another_site() {
     let worker = admit_worker(
         "test worker manager".to_owned(),
         &origin(&url("http://sw.own.example/")),
-        false,
         &ResourceThreads::new(core),
+        false,
     );
     // As a shared worker's manager: it holds the page that connected (#2390).
     worker

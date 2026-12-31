@@ -97,7 +97,10 @@ impl Sites {
             opts.multiprocess = multiprocess;
             let mut preferences = servo::Preferences::default();
             preferences.network_proxy_mode = "none".into();
-            preferences.network_cookies_third_party_allowed_sites = allowed_sites.into();
+            preferences.network_cookies_third_party_allowed_sites = allowed_sites
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect();
             builder.opts(opts).preferences(preferences)
         });
         replace_host_table(HashMap::from(

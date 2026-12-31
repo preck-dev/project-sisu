@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use servo_base::id::{PipelineId, ScriptEventLoopId};
-use servo_config::pref;
+use servo_config::{pref, prefs};
 use servo_url::{ImmutableOrigin, ServoUrl};
 use tokio::sync::Notify;
 
@@ -92,6 +92,9 @@ struct Pages {
     above: FxHashMap<PipelineId, Above>,
     /// Those of them that are private pages. Forgotten with the entry in `above`.
     private: FxHashSet<PipelineId>,
+    /// In a content process, which is not given the list of excepted sites: the pages that the
+    /// first process said an exception holds for. Forgotten with the entry in `above`.
+    told_excepted: FxHashSet<PipelineId>,
     /// The pages that are gone, the one that went first at the front.
     gone: VecDeque<(PipelineId, Instant)>,
     /// The pages that registered a service worker of an origin. The worker asks in their name,
@@ -122,6 +125,7 @@ impl Pages {
             } else {
                 self.above.remove(&page);
                 self.private.remove(&page);
+                self.told_excepted.remove(&page);
             }
         }
     }
@@ -238,17 +242,45 @@ fn read() -> std::sync::RwLockReadGuard<'static, Pages> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The pages above `page`, and whether it is a private page.
+/// The pages above `page`, and whether it is a private one. One write: nothing is ever judged by
+/// half of it.
 pub fn note_page(page: PipelineId, above: Above, private: bool) {
+    note_told_page(page, above, private, false);
+}
+
+/// [`note_page`] in a content process, which does not have the list of excepted sites:
+/// `excepted` is the first process's answer for this page ([`excepts`]).
+pub fn note_told_page(page: PipelineId, above: Above, private: bool, excepted: bool) {
+    fn put(set: &mut FxHashSet<PipelineId>, page: PipelineId, is_in: bool) {
+        if is_in {
+            set.insert(page);
+        } else {
+            set.remove(&page);
+        }
+    }
     {
         let mut pages = write();
         pages.forget(Instant::now());
         pages.above.insert(page, above);
-        if private {
-            pages.private.insert(page);
-        }
+        put(&mut pages.private, page, private);
+        put(&mut pages.told_excepted, page, excepted);
     }
     NOTED.notify_waiters();
+}
+
+/// What [`note_told_page`] was told of `page`. A frame that a process makes itself takes it over:
+/// the site at the top above it is the same.
+pub fn told_excepted(page: PipelineId) -> bool {
+    read().told_excepted.contains(&page)
+}
+
+/// Whether the person has made an exception for the site at the top of `above`. For the first
+/// process, which has the list, to say to the process of a page. The page of a tab has nothing
+/// above it and no use for the answer: it is of its own site with or without one.
+pub fn excepts(above: &Above) -> bool {
+    above
+        .top()
+        .is_some_and(|top| excepted(top, &prefs::get().network_cookies_third_party_allowed_sites))
 }
 
 fn is_private_page(page: PipelineId) -> bool {
@@ -338,13 +370,13 @@ pub fn above_a_child_of(parent: PipelineId, origin: Option<&ImmutableOrigin>) ->
 }
 
 /// Whether the person has let the sites inside the site `top` have their cookies.
-fn excepted(top: &Site, allowed_sites: &str) -> bool {
+fn excepted(top: &Site, allowed_sites: &[String]) -> bool {
     let Site::Tuple { host, .. } = top else {
         return false;
     };
     let host = host.to_string();
     allowed_sites
-        .split(' ')
+        .iter()
         .any(|allowed| allowed.eq_ignore_ascii_case(&host))
 }
 
@@ -413,11 +445,7 @@ fn shares_with(
         Some(origin) => above.with(origin),
         None => above,
     };
-    chain.allows_origin(address) ||
-        (!private &&
-            chain.top().is_some_and(|top| {
-                excepted(top, &pref!(network_cookies_third_party_allowed_sites))
-            }))
+    chain.allows_origin(address) || (!private && (told_excepted(page) || excepts(&chain)))
 }
 
 #[cfg(test)]
@@ -487,16 +515,36 @@ mod tests {
     #[test]
     fn an_exception_names_the_site_in_the_address_field() {
         let top = Site::from_origin(&url("https://shop.a.com/").origin());
-        assert!(excepted(&top, "c.com A.com"));
-        assert!(!excepted(&top, "b.com shop.a.com.evil"));
-        assert!(!excepted(&top, ""));
-        // A host may hold a comma: its name is not taken apart.
-        let top = Site::from_origin(&url("https://shop,bank/").origin());
-        assert!(excepted(&top, "c.com shop,bank"));
-        assert!(!excepted(
-            &Site::from_origin(&url("https://bank/").origin()),
-            "shop,bank"
-        ));
+        let list = |sites: &[&str]| {
+            sites
+                .iter()
+                .map(|&site| site.to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(excepted(&top, &list(&["c.com", "A.com"])));
+        assert!(!excepted(&top, &list(&["b.com", "shop.a.com.evil"])));
+        assert!(!excepted(&top, &[]));
+    }
+
+    #[test]
+    fn a_comma_in_a_host_name_excepts_no_other_site() {
+        let top = |address| Site::from_origin(&url(address).origin());
+        let list = ["a,b".to_owned()];
+        assert!(excepted(&top("https://a,b/"), &list));
+        assert!(!excepted(&top("https://a/"), &list));
+        assert!(!excepted(&top("https://b/"), &list));
+    }
+
+    #[test]
+    fn a_page_that_was_told_of_an_exception_has_it_unless_private() {
+        let own = url("https://b.com/").origin();
+        let top = chain(&["https://a.com/"]);
+        note_told_page(numbered(20), top.clone(), false, true);
+        assert!(!is_embedded(numbered(20), &own));
+        note_told_page(numbered(20), top.clone(), true, true);
+        assert!(is_embedded(numbered(20), &own));
+        note_page(numbered(20), top, false);
+        assert!(is_embedded(numbered(20), &own));
     }
 
     #[test]
