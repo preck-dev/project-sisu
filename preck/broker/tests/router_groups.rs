@@ -479,8 +479,8 @@ fn what_one_process_leaves_unfinished_holds_up_no_other_process() {
     .expect("a callback");
     let honest_cache = handle_in(&caches.open(&honest, false));
 
-    // The other process: more handles of the same cache, callbacks than a
-    // group may have unfinished messages.
+    // The other process: more handles of the same cache and more callbacks
+    // than a group may have unfinished messages.
     let mut unfinished = Vec::new();
     for _ in 0..=MOST_OF_A_PROCESS {
         unfinished.push(raw(handle_in(&caches.open(&hostile, false))));
