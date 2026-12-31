@@ -247,6 +247,8 @@ fn all_that_show(
 ) -> Vec<(&'static str, Of, bool, Said)> {
     use Of::{AnyPage, TheTop};
     use Said::{Constellation, Embedder, Network, Paint};
+    // The page at the top, which a dialog names: of a frame, the frame is in `page(1)`.
+    let top = if is_frame { self::page(1) } else { page };
     let zero = LayoutVector2D::zero();
     let (info, data) = (channel().expect("a channel"), channel().expect("a channel"));
     let of_page = |message| Constellation((tab, page, message));
@@ -332,7 +334,7 @@ fn all_that_show(
             Embedder(EmbedderMsg::ShowSimpleDialog(
                 tab,
                 SimpleDialogRequest::Alert {
-                    page,
+                    page: top,
                     origin: "http://www.own.example".to_owned(),
                     id: control(tab, page),
                     message: "hello".to_owned(),
@@ -687,8 +689,10 @@ fn check_44_a_frame_shows_things_while_its_page_is_shown() {
         }
     };
     let record = held(true);
-    // A frame's load goes into the frame, wherever that is.
+    // A frame's load goes into the frame, wherever that is. A dialog of a frame passes only
+    // from a process that holds the page at the top, which this one does not (check 26).
     each(&record, &|name, of, _| match (name, of) {
+        ("ShowSimpleDialog", _) => Fate::Refused,
         ("LoadUrl", _) | (_, Of::AnyPage) => Fate::Passed,
         (_, Of::TheTop) => Fate::Refused,
     });
@@ -709,6 +713,7 @@ fn check_44_a_frame_shows_things_while_its_page_is_shown() {
     });
     record.enter_tab(frame);
     each(&record, &|name, of, _| match (name, of) {
+        ("ShowSimpleDialog", _) => Fate::Refused,
         ("LoadUrl", _) | (_, Of::AnyPage) => Fate::Passed,
         (_, Of::TheTop) => Fate::Refused,
     });

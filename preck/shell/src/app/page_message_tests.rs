@@ -150,8 +150,7 @@ fn a_box_lies_over_an_open_list_and_none_opens_over_it() {
             number,
             groups: vec![crate::select::Group {
                 label: None,
-                choices: vec![crate::select::Choice {
-                    id: 0,
+                options: vec![crate::select::Choice {
                     label: "One".to_owned(),
                     disabled: false,
                 }],
