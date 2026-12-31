@@ -166,3 +166,56 @@ fn a_loop_at_the_limit_makes_few_collections() {
     drop(context);
     boa_gc::force_collect();
 }
+
+/// The collections of 100 refusals of `script`, between which `between` runs.
+fn collections_of_100(context: &mut Context, script: &str, mut between: impl FnMut()) -> usize {
+    let collections = wasm::collections_for_limits();
+    for _ in 0..100 {
+        between();
+        assert_eq!(
+            eval(
+                context,
+                &format!("try {{ {script}; 'made' }} catch (e) {{ e.name }}")
+            ),
+            "RangeError"
+        );
+    }
+    wasm::collections_for_limits() - collections
+}
+
+/// A page makes and drops a realm that holds code and no memory between its requests: that
+/// gives back nothing of what was refused, so the count does not begin anew.
+#[test]
+fn realms_that_give_back_another_kind_do_not_make_more_collections() {
+    let _alone = alone();
+    boa_gc::force_collect();
+    let mut asking = asking();
+    let held = holding(&Builder::default().memory(0), MEMORIES, 100);
+    let collections = collections_of_100(&mut asking, "instantiate(ONE)", || {
+        drop(holding(&Builder::default(), 1, 1));
+    });
+    // At the 1st, 2nd, 4th, ..., 64th.
+    assert_eq!(collections, 7);
+    drop(held);
+    drop(asking);
+    boa_gc::force_collect();
+}
+
+/// Likewise a realm that gives back some of what was refused, but less than was asked.
+#[test]
+fn realms_that_give_back_too_little_do_not_make_more_collections() {
+    let _alone = alone();
+    boa_gc::force_collect();
+    let mut asking = asking();
+    // All the bytes but a page.
+    let held = holding(&Builder::default().memory(16_384), (BYTES >> 30) - 1, 1);
+    let less = holding(&Builder::default().memory(16_383), 1, 1);
+    let collections = collections_of_100(&mut asking, "instantiate(GIB)", || {
+        drop(holding(&Builder::default().memory(1), 1, 1));
+        // As one of the engine's own collections would.
+        boa_gc::force_collect();
+    });
+    assert_eq!(collections, 7);
+    drop((held, less, asking));
+    boa_gc::force_collect();
+}

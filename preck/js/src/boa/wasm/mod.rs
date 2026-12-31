@@ -19,6 +19,7 @@ mod limits;
 mod sections;
 
 use std::sync::{Arc, OnceLock};
+use std::thread::ThreadId;
 
 use boa_engine::object::builtins::{JsArray, JsArrayBuffer, JsPromise};
 use boa_engine::{
@@ -207,8 +208,9 @@ fn wasmtime_refuses(bytes: &[u8]) -> bool {
 }
 
 /// Has a module compiled, and loads it. Only the threads of [`compile`](self::compile) do, and
-/// they wait here. `wanted` says whether anybody still waits for the module.
-fn build(bytes: &[u8], wanted: &dyn Fn() -> bool) -> Result<Module, Refusal> {
+/// they wait here. `wanted` says whether anybody still waits for the module, and `asker` is the
+/// thread that does.
+fn build(bytes: &[u8], wanted: &dyn Fn() -> bool, asker: ThreadId) -> Result<Module, Refusal> {
     // No compiler is asked for what is no module.
     if let Err(error) = Validator::new_with_features(FEATURES_ON).validate_all(bytes) {
         return Err(Refusal::Invalid(error.to_string()));
@@ -222,7 +224,7 @@ fn build(bytes: &[u8], wanted: &dyn Fn() -> bool) -> Result<Module, Refusal> {
             let waiting = match code {
                 Some(_) => None,
                 None => Some(
-                    limits::CodeWaiting::take(artifact.len())
+                    limits::CodeWaiting::take(asker, artifact.len())
                         .ok_or(Refusal::Limit(compile::CODE_FULL))?,
                 ),
             };

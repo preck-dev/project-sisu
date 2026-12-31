@@ -81,9 +81,11 @@ impl std::fmt::Debug for Unshared {
 /// What a result of [`compile_off_thread`] is on the script's thread: a module that found no
 /// room for its code is given it after a collection, or is refused.
 ///
+/// The collection is why this takes the context (`boa::context`).
+///
 /// # Errors
 /// The refusal, which is never [`Refusal::CodeFull`].
-pub fn settle(result: Result<Module, Refusal>) -> Result<Module, Refusal> {
+pub fn settle(_cx: &mut JSContext, result: Result<Module, Refusal>) -> Result<Module, Refusal> {
     match result {
         Err(Refusal::CodeFull(unshared)) => match Code::take_or_collect(unshared.bytes) {
             Some(code) => Ok(Module {
@@ -231,13 +233,14 @@ pub fn compile_off_thread(
     if !*STARTED {
         return done(Err(Refusal::Limit("there is no thread to compile on")));
     }
+    let asker = thread::current().id();
     let job = move || {
         let _waiting = waiting;
         if !wanted() {
             return;
         }
         // A fault in loading must not take the thread along.
-        let result = catch_unwind(AssertUnwindSafe(|| build(&bytes, &wanted)))
+        let result = catch_unwind(AssertUnwindSafe(|| build(&bytes, &wanted, asker)))
             .unwrap_or_else(|_| Err(Refusal::Invalid("the compiler failed".to_owned())));
         done(result);
     };
@@ -315,7 +318,7 @@ pub fn compile_for(cx: &mut JSContext, owner: Owner, bytes: &[u8]) -> Result<Mod
             },
         }
     };
-    settle(result).map_err(|refusal| throw_refusal(cx, refusal))
+    settle(cx, result).map_err(|refusal| throw_refusal(cx, refusal))
 }
 
 #[cfg(test)]
@@ -331,11 +334,12 @@ mod tests {
 
     const EMPTY: &[u8] = b"\0asm\x01\0\0\0";
 
-    /// The threads are the process's, so the tests that hold them run one at a time.
-    fn alone() -> MutexGuard<'static, ()> {
+    /// The threads are the process's, so the tests that hold them run one at a time. A test
+    /// that takes all the code of the process would fail their compiles, so not beside those.
+    fn alone() -> [MutexGuard<'static, ()>; 2] {
         static ALONE: Mutex<()> = Mutex::new(());
         crate::boa::wasm::set_compiler(preck_wasm_compiler::InThisProcess);
-        ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+        [&ALL_CODE, &ALONE].map(|lock| lock.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Holds every thread until the sender that is returned is dropped.
@@ -525,7 +529,6 @@ mod tests {
 
     #[test]
     fn code_that_is_garbage_is_collected_before_a_module_is_refused() {
-        let _all = ALL_CODE.lock().unwrap_or_else(PoisonError::into_inner);
         let _alone = alone();
         let mut context = Context::default();
         let held = Gc::new(Held {
@@ -537,6 +540,29 @@ mod tests {
         drop(held);
         assert!(Code::take(1).is_none(), "not collected yet");
         assert!(matches!(compile_in(&mut context, EMPTY), Ok(true)));
+    }
+
+    /// The room in which code waits is the asking thread's, not the compile thread's.
+    #[test]
+    fn a_thread_without_room_for_waiting_code_does_not_take_it_from_another() {
+        let _alone = alone();
+        let _held = Code::take(PROCESS_CODE).expect("all of it");
+        let _room = CodeWaiting::take(thread::current().id(), preck_wasm_compiler::ARTIFACT_BYTES)
+            .expect("this thread's room");
+        let ask = || {
+            let (sender, receiver) = mpsc::channel();
+            compile_off_thread(
+                Owner::this_thread(),
+                EMPTY.to_vec(),
+                || true,
+                move |result| sender.send(result).unwrap(),
+            );
+            receiver.recv_timeout(Duration::from_secs(10)).unwrap()
+        };
+        assert!(matches!(ask(), Err(Refusal::Limit(CODE_FULL))));
+        thread::scope(|scope| {
+            scope.spawn(|| assert!(matches!(ask(), Err(Refusal::CodeFull(_)))));
+        });
     }
 
     /// One owner cannot take all that may wait, and its jobs do not all go before another's.
