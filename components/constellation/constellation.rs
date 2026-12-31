@@ -216,6 +216,7 @@ use crate::browsingcontext::{
 };
 use crate::constellation_webview::{
     ConstellationWebView, LostPage, ManagerClaim, ManagerShare, OngoingHistoryTraversalRequest,
+    OpenedWithNoopener,
 };
 use crate::crash::{crash_load_data, load_from_history, restored_after_crash};
 use crate::event_loop::{EventLoop, place_page};
@@ -1465,6 +1466,23 @@ where
         })
     }
 
+    /// The name that `webview_id` was opened under with `noopener`, while it still shows the
+    /// blank page that it began with.
+    fn name_for_first_page(&self, webview_id: WebViewId) -> Option<String> {
+        let opened = self
+            .webviews
+            .get(&webview_id)?
+            .opened_with_noopener
+            .as_ref()?;
+        let shown = self
+            .browsing_contexts
+            .get(&BrowsingContextId::from(webview_id))?
+            .pipeline_id;
+        (shown == opened.blank)
+            .then(|| opened.name.clone())
+            .flatten()
+    }
+
     /// Helper function for creating a pipeline
     #[expect(clippy::too_many_arguments)]
     fn new_pipeline(
@@ -1482,7 +1500,7 @@ where
         mut load_data: LoadData,
         is_private: bool,
         mut target_snapshot_params: TargetSnapshotParams,
-        name: Option<String>,
+        mut name: Option<String>,
         // Set for a page that is made in another browsing context group than its tab's, in an
         // event loop of its own.
         other_group: Option<&Rc<RefCell<BrowsingContextGroup>>>,
@@ -1504,6 +1522,11 @@ where
             };
             (webview.hidden(), webview.state())
         };
+        // The first page after the blank one of a window that was opened with `noopener` has no
+        // other way to get the window's name.
+        if parent_pipeline_id.is_none() {
+            name = name.or_else(|| self.name_for_first_page(webview_id));
+        }
 
         // A frame's page has no fewer limits than the page that embeds the frame, whatever
         // that page's process states. Which page that is, the frame's context says. This comes
@@ -7284,6 +7307,7 @@ where
             opener_webview_id,
             opener_pipeline_id,
             noopener,
+            name,
             response_sender,
         } = load_info;
 
@@ -7439,6 +7463,10 @@ where
         // Kept by the window: its opener may close, and it may open windows of its own.
         new_webview.compile_share = self.compile_share_of(opener_webview_id);
         new_webview.opened_by_page = true;
+        new_webview.opened_with_noopener = noopener.then_some(OpenedWithNoopener {
+            blank: new_pipeline_id,
+            name,
+        });
 
         // Inherit the opener's theme, which is also what script does. This
         // ensures that the two states are in sync.

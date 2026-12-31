@@ -96,7 +96,10 @@ fn open_tabs_and_load_in_them(multiprocess: bool) {
                 .unwrap_or_default();
             let body = match request.uri().path() {
                 "/first" => first_page(case),
-                "/tab" => format!("<body><script>window.name = 'tab-{case}'</script>"),
+                "/tab" => format!(
+                    "<body><script>window.nameAtStart = window.name;\
+                     window.name = 'tab-{case}'</script>"
+                ),
                 "/redirect" => {
                     let target = format!("/tab?case={case}&at=redirected");
                     *response.status_mut() = StatusCode::FOUND;
@@ -187,6 +190,13 @@ fn open_tabs_and_load_in_them(multiprocess: bool) {
                     "{case}, {step}: window.opener === null: {no_opener:?}"
                 ));
             }
+            // The one case that opens the tab under a name: its first page has it.
+            if case == "open" && step == "the first load" {
+                let name = answer(&tab, "window.nameAtStart");
+                if name != Ok(JSValue::String(format!("tab-{case}"))) {
+                    failures.push(format!("{case}: the name of the first page: {name:?}"));
+                }
+            }
             if tied {
                 continue;
             }
@@ -198,6 +208,15 @@ fn open_tabs_and_load_in_them(multiprocess: bool) {
                 if found != Ok(JSValue::Boolean(false)) {
                     failures.push(format!("{case}, {step}: {who} by name: {found:?}"));
                 }
+            }
+        }
+        // With more than one entry in its history, a window is closed by script only because a
+        // page opened it.
+        if !tied {
+            let closed =
+                evaluate_javascript(&servo_test, tab.clone(), "window.close(); window.closed");
+            if closed != Ok(JSValue::Boolean(true)) {
+                failures.push(format!("{case}: window.close(): {closed:?}"));
             }
         }
         if case == "open" {

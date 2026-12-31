@@ -644,6 +644,7 @@ impl Thread<'_> {
                         id: webview_id,
                         theme: Cell::new(embedder_traits::Theme::Light),
                         has_system_focus: Cell::new(true),
+                        closable_by_script: false,
                     },
                     parent_info: None,
                     new_pipeline_id: pipeline_id,

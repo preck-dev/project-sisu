@@ -701,6 +701,7 @@ impl WindowProxy {
             opener_webview_id: window.webview_id(),
             opener_pipeline_id: self.currently_active.get().unwrap(),
             noopener,
+            name: (!name.eq_ignore_ascii_case("_blank")).then(|| name.to_string()),
             response_sender,
         };
         let constellation_msg = ScriptToConstellationMessage::CreateAuxiliaryWebView(load_info);
@@ -715,6 +716,7 @@ impl WindowProxy {
             theme: Cell::new(window.webview_theme()),
             // WebViews start focused by default for now.
             has_system_focus: Cell::new(true),
+            closable_by_script: noopener,
         };
 
         third_party::note_page(

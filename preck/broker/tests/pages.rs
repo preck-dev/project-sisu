@@ -339,6 +339,7 @@ fn check_14_a_page_that_a_message_gives_as_the_senders_own_is_the_senders() {
                 opener_webview_id: webview,
                 opener_pipeline_id: opener,
                 noopener: false,
+                name: None,
                 response_sender: sender.clone(),
             },
         )
@@ -1004,6 +1005,7 @@ fn check_15_the_initiator_that_a_load_names_is_of_a_site_the_process_holds() {
                         opener_webview_id: world.webview,
                         opener_pipeline_id: world.page,
                         noopener: false,
+                        name: None,
                         response_sender: sender.clone(),
                     },
                 ),
@@ -1065,6 +1067,7 @@ fn loads_with(
                     opener_webview_id: world.webview,
                     opener_pipeline_id: world.page,
                     noopener: false,
+                    name: None,
                     response_sender: sender,
                 },
             ),
@@ -3090,6 +3093,7 @@ fn a_process_cannot_say_whom_is_told_of_its_body() {
             opener_webview_id: world.webview,
             opener_pipeline_id: world.page,
             noopener: false,
+            name: None,
             response_sender: sender,
         },
     );
@@ -3274,6 +3278,7 @@ fn check_50_a_page_that_is_being_closed_makes_no_new_page() {
                 opener_webview_id: world.webview,
                 opener_pipeline_id: world.page,
                 noopener: false,
+                name: None,
                 response_sender: sender.clone(),
             },
         )

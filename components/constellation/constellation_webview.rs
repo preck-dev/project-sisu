@@ -52,6 +52,9 @@ pub(crate) struct ConstellationWebView {
     /// A page opened this window: its compile share is its opener's.
     pub opened_by_page: bool,
 
+    /// Set for a window that a page opened with `noopener`.
+    pub opened_with_noopener: Option<OpenedWithNoopener>,
+
     /// The last load status sent to the embedder. This is initialized to `LoadStatus::Started` to
     /// match the embedder.
     load_status: LoadStatus,
@@ -176,6 +179,15 @@ pub(crate) struct ConstellationWebView {
     pub first_page_given_up: Option<(NewBrowsingContextInfo, ViewportDetails)>,
 }
 
+/// What the pages of a window that was opened with `noopener` cannot get from an opener.
+pub(crate) struct OpenedWithNoopener {
+    /// The blank page that the window began with, in its opener's event loop.
+    pub blank: PipelineId,
+    /// The name that the window was opened under. The page that takes the blank one's place is
+    /// in another event loop, which has to be told.
+    pub name: Option<String>,
+}
+
 /// A page of a web view that a crash took.
 pub(crate) struct LostPage {
     /// Its pipeline, which is gone.
@@ -258,6 +270,7 @@ impl ConstellationWebView {
             is_private,
             compile_share: NEXT_COMPILE_SHARE.fetch_add(1, Ordering::Relaxed),
             opened_by_page: false,
+            opened_with_noopener: None,
             load_status: LoadStatus::Started,
             user_content_manager_id,
             active_top_level_pipeline_id: None,
@@ -325,6 +338,7 @@ impl ConstellationWebView {
             id: self.webview_id,
             theme: Cell::new(self.theme),
             has_system_focus: Cell::new(self.has_system_focus),
+            closable_by_script: self.opened_with_noopener.is_some(),
         }
     }
 

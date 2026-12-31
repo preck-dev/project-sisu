@@ -209,6 +209,7 @@ fn open_a_window(
         opener_webview_id: tab,
         opener_pipeline_id: page,
         noopener: false,
+        name: None,
         response_sender: answer,
     })
 }
