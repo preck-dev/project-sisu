@@ -105,6 +105,7 @@ pub mod bookmarks;
 pub mod broken;
 pub mod card_list;
 pub mod card_mark;
+pub mod card_start;
 pub mod check;
 pub mod check_downloads;
 mod check_end;

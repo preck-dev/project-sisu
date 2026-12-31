@@ -4,7 +4,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! A file in the profile that is there while the graphics card draws the pages (issue #2541).
+//! A file in the profile that is there while the graphics card is asked for its driver or
+//! draws the pages (issue #2541; `card_start.rs` has the order).
 //! A window that closes takes it away, and so does the end of the Windows session
 //! (`session_end.rs`). One that is found at a start therefore says that the program ended in
 //! another way while the card drew: that start draws the pages with the processor, and the one

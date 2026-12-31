@@ -299,8 +299,8 @@ pub struct Options {
     pub software: bool,
     /// `--card-for-pages`: the engine draws the pages on the system's graphics adapter.
     pub card_for_pages: bool,
-    /// `--share-picture`: with `--card-for-pages`, the picture is handed to the window as a
-    /// shared texture (Windows).
+    /// `--share-picture`: changes nothing; wherever the card draws, the picture is handed to
+    /// the window as a shared texture (Windows).
     pub share_picture: bool,
     /// `--lose-card`: with `--check`, the graphics device is destroyed under the window, which
     /// must go on with a new one.
@@ -437,6 +437,8 @@ impl Options {
             check_windows: false,
             check_private: None,
             lose_card: false,
+            // The first window has said it.
+            say_ended_early: false,
             ..self.clone()
         }
     }
@@ -950,6 +952,15 @@ mod tests {
         assert!(parse_all(&["--card-for-pages", "--software"]).is_err());
         assert!(parse_all(&["--check-smooth", "--card-for-pages", "--share-picture"]).is_ok());
         assert!(parse_all(&["--share-picture"]).is_err());
+    }
+
+    #[test]
+    fn another_window_does_not_say_again_that_the_browser_ended_early() {
+        let first = Options {
+            say_ended_early: true,
+            ..Options::default()
+        };
+        assert!(!first.for_another_window().say_ended_early);
     }
 
     #[test]
