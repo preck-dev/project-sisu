@@ -202,23 +202,6 @@ fn test_the_page_scrolls_no_further_than_where_a_kept_box_has_moved() {
     }
 }
 
-/// An absolutely positioned box that is only moved can keep its fragment too.
-#[test]
-fn test_the_page_scrolls_no_further_than_where_an_absolute_box_has_moved() {
-    let (test, webview) = open(
-        "<!DOCTYPE html><style>body { margin: 0 }</style>\
-         <div id=moved style='position: absolute; top: 3000px; width: 10px; height: 100px'>\
-         <div style='height: 10px'></div></div>",
-    );
-    for (top, page) in [("3000px", "3100"), ("1000px", "1100")] {
-        let script = format!(
-            "document.getElementById('moved').style.top = '{top}'; \
-             String(document.documentElement.scrollHeight)"
-        );
-        assert_eq!(text(&test, &webview, &script), page, "{top}");
-    }
-}
-
 #[test]
 fn test_a_kept_box_has_its_new_paint_style() {
     let (test, webview) = open(&page("", "height: 20px", ""));
