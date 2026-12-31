@@ -223,3 +223,33 @@ fn test_input_mode_ime() {
         assert_eq!(ime.input_method_type(), expected_type);
     }
 }
+
+#[test]
+fn test_a_select_keeps_its_list_on_the_press_that_focuses_it() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(
+            Url::parse(
+                "data:text/html,\
+                    <!DOCTYPE html>\
+                        <select style=\"position: absolute; top: 20px; left: 10px; width: 100px; height: 100px\">\
+                            <option>one</option>\
+                        </select>",
+            )
+            .unwrap(),
+        )
+        .build();
+
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    click_at_point(&webview, Point2D::new(50., 50.), MouseButton::Primary);
+    servo_test.spin(|| delegate.number_of_controls_shown.get() != 1);
+    // What the page's thread sends before it answers this has arrived by then.
+    let _ = evaluate_javascript(&servo_test, webview.clone(), "1");
+    assert_eq!(delegate.number_of_controls_hidden.get(), 0);
+
+    // It is hidden when the element loses the focus.
+    click_at_point(&webview, Point2D::new(300., 300.), MouseButton::Primary);
+    servo_test.spin(|| delegate.number_of_controls_hidden.get() != 1);
+}
