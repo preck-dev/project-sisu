@@ -77,7 +77,7 @@ try_system() {
     local command=apt
     [[ "${system}" == fedora* ]] && command=dnf
     local packages
-    packages="$(docker exec app sh -c "sed -n '/sudo ${command} install/,/^\$/p' /opt/${asset}/README.txt" |
+    packages="$(docker exec app cat "/opt/${asset}/README.txt" | awk -v RS= "/sudo ${command} install/" |
         tr -d '\\' | sed "s/sudo ${command} install//" | tr '\n' ' ')"
     echo "Installing: ${packages}"
     if [[ "${command}" == apt ]]; then
@@ -107,18 +107,18 @@ try_system() {
             libraries=(libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1)
         fi
         for library in "${libraries[@]}"; do
-            path="$(docker exec app sh -c "PATH=\$PATH:/sbin:/usr/sbin ldconfig -p | grep 'x86-64' | grep -F '${library} (' | head -n 1 | sed 's/.* => //'")"
+            path="$(docker exec app sh -c "PATH=\${PATH}:/sbin:/usr/sbin ldconfig -p | grep 'x86-64' | grep -F '${library} (' | head -n 1 | sed 's/.* => //'")"
             # The link and the file it names, and the loader's list made again, as after an uninstall.
             local real
             real="$(docker exec app readlink -f "${path}")"
-            docker exec app sh -c "mv '${real}' /tmp/taken && rm -f '${path}' && PATH=\$PATH:/sbin:/usr/sbin ldconfig"
+            docker exec app sh -c "mv '${real}' /tmp/taken && rm -f '${path}' && PATH=\${PATH}:/sbin:/usr/sbin ldconfig"
             step "without-${library}" any "${options[@]}" -- ./preck-shell --no-profile --check
             grep -q "does not have the library.*${library}" /tmp/step.txt || {
                 failed=1
                 echo "FAILED: ${system}: no sentence without ${library}" | tee -a "${results}/failures.txt"
             }
             step "bin-without-${library}" any "${options[@]}" -- ./preck-shell.bin --no-profile --check
-            docker exec app sh -c "mv /tmp/taken '${real}' && PATH=\$PATH:/sbin:/usr/sbin ldconfig"
+            docker exec app sh -c "mv /tmp/taken '${real}' && PATH=\${PATH}:/sbin:/usr/sbin ldconfig"
         done
     done
 }

@@ -143,7 +143,7 @@ list="${stage}/licences/SYSTEM-LIBRARIES.txt"
 add_library() {
     local library="${1}" how="${2}" path package
     # No command of these pipes stops reading early: with pipefail, the writer's SIGPIPE ends the build.
-    path="$(ldconfig -p | awk -v name="${library}" '$1 == name && /x86-64/ && !found++ { print $NF }')"
+    path="$(ldconfig -p | awk -v name="${library}" '$1 == name && /x86-64/ && !found++ { print $(NF) }')"
     [[ -n "${path}" ]] || {
         echo "The build container has no ${library}"
         exit 1
