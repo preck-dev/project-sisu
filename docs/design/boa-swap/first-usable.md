@@ -6,7 +6,7 @@
 
 # The way to the first usable moment, at two sites
 
-- **Status:** measured; nothing in the browser changes. Of the five steps in [section 5](#5-what-to-do) one is begun.
+- **Status:** measured; nothing in the browser changes. Four of the five steps in [section 5](#5-what-to-do) have an issue; the third has none yet.
 - **Date:** 31 December 2026
 - **Issue:** [#561](https://github.com/preck-dev/project-sisu/issues/561). It follows a trial of the whole browser on Windows. There position 100 moved under the wheel after 10.5 and 16.2 s with Boa, after 1.6 and 2.8 s with SpiderMonkey; position 53 after 8.6 and 10.2 s against 5.6 and 4.5.
 - **Tools and figures:** [`measurements/boa-speed/first-usable/`](../../measurements/boa-speed/first-usable/README.md).
@@ -110,11 +110,11 @@ By gain for effort. The gains are those at 100 in the replay.
 
 | | Step | Gain | Effort | State |
 | ---: | --- | --- | --- | --- |
-| 1 | **Tell Paint at once when a wheel event has run,** not in a task behind all others; the same for touch, if its answer allows it | Longest wait 4.7 to 3.0 s, mean wait halved (worked out). Also on pages with a listener | Small: one place in `document_event_handler.rs`. A handler that removes its own frame must still be answered | New |
+| 1 | **Tell Paint at once when a wheel event has run,** not in a task behind all others; the same for touch, if its answer allows it | Longest wait 4.7 to 3.0 s, mean wait halved (worked out). Also on pages with a listener | Small: one place in `document_event_handler.rs`. A handler that removes its own frame must still be answered | With #2467 |
 | 2 | **Scroll without the script thread** where no listener can prevent it, by the place under the pointer | The whole wait: 4.7 to 0 s | Middle: Paint has to know the place | #2467, begun |
 | 3 | **One script for each task, tried at ten sites or more** | The cookie question at 100 five seconds earlier; at 53 one later | The change is small, the trial is the work | New |
-| 4 | **`test` without building the match,** and without a second, wider copy of a one-byte text | At most 0.3 to 0.45 s of 10 to 13 | Small, in the fork | New |
-| 5 | **`slice`, `concat` and `filter` of an ordinary array** without asking for `constructor` and `species` | At most 0.4 s of 13 | Small, in the fork | New |
+| 4 | **`test` without building the match,** and without a second, wider copy of a one-byte text | At most 0.3 to 0.45 s of 10 to 13 | Small, in the fork | [#2481](https://github.com/preck-dev/project-sisu/issues/2481) |
+| 5 | **`slice`, `concat` and `filter` of an ordinary array** without asking for `constructor` and `species`; `Object.keys` from the shape in one go | At most 0.4 s of 13, and 0.17 for `Object.keys` | Small, in the fork | [#2481](https://github.com/preck-dev/project-sisu/issues/2481) |
 
 Steps 1 and 2 change what a person feels at 100. Steps 4 and 5 are a few per cent at most and are here because they are cheap.
 
