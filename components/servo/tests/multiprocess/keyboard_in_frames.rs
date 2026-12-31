@@ -38,6 +38,10 @@ tests![
     test_the_page_hands_the_keyboard_to_a_frame_in_several_processes,
     test_a_frame_that_was_clicked_takes_the_keyboard_in_one_process,
     test_a_frame_that_was_clicked_takes_the_keyboard_in_several_processes,
+    test_a_frame_that_is_not_shown_gets_no_keyboard_in_one_process,
+    test_a_frame_that_is_not_shown_gets_no_keyboard_in_several_processes,
+    test_the_page_focuses_a_sandboxed_frame_in_one_process,
+    test_the_page_focuses_a_sandboxed_frame_in_several_processes,
 ];
 
 /// The page of the tab. `run` moves the focus and then hears from a frame, which it can only once
@@ -75,6 +79,13 @@ say(`${name} ready`);
 if (name === 'again') field.focus();
 </script>";
 
+/// A frame of the page's own site that holds one of another.
+const MID: &str = "<!DOCTYPE html><body><script>
+const frame = document.createElement('iframe');
+frame.src = `http://b.localhost:${location.port}/frame?inner`;
+document.body.append(frame);
+</script>";
+
 struct Tab {
     servo_test: ServoTest,
     webview: WebView,
@@ -97,9 +108,16 @@ impl Tab {
         let (server, url) = make_server(
             move |request: HyperRequest<Incoming>,
                   response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+                if request.uri().path() == "/boxed" {
+                    response.headers_mut().insert(
+                        header::CONTENT_SECURITY_POLICY,
+                        HeaderValue::from_static("sandbox allow-scripts"),
+                    );
+                }
                 let body = match request.uri().path() {
                     "/top" => TOP,
-                    "/frame" => FRAME,
+                    "/mid" => MID,
+                    "/frame" | "/boxed" => FRAME,
                     _ => "",
                 };
                 response
@@ -157,6 +175,15 @@ impl Tab {
     fn tell(&self, name: &str, what: &str) {
         self.run(&format!("frames.{name}.postMessage('{what}', '*')"));
         self.hear(&format!("{name} did {what}"));
+    }
+
+    /// Adds the frame `name` with the address `path` and waits until `ready` has said so.
+    fn add_frame(&self, name: &str, path: &str, ready: &str) {
+        self.run(&format!(
+            "const added = document.createElement('iframe'); added.name = '{name}'; \
+             added.src = '{path}'; document.body.append(added)"
+        ));
+        self.hear(&format!("{ready} ready"));
     }
 
     /// The page takes the keyboard back.
@@ -266,6 +293,46 @@ fn a_frame_that_was_clicked_takes_the_keyboard(multiprocess: bool) {
     assert_eq!(tab.press("z"), "top");
     tab.tell("other", "take");
     assert_eq!(tab.press("k"), "other");
+}
+
+fn a_frame_that_is_not_shown_gets_no_keyboard(multiprocess: bool) {
+    let tab = Tab::new(multiprocess);
+    tab.add_frame("mid", "/mid", "inner");
+    // The page keeps a handle to the inner frame, whose document goes into the history.
+    tab.run("window.kept = frames.mid.frames[0]; frames.mid.location = '/frame?next'");
+    tab.hear("next ready");
+    tab.take_back();
+
+    tab.run("kept.focus()");
+    tab.tell("third", "nothing");
+    assert_eq!(tab.press("q"), "top");
+}
+
+fn the_page_focuses_a_sandboxed_frame(multiprocess: bool) {
+    let tab = Tab::new(multiprocess);
+    // Of an origin of its own only by its header, so in the script thread of the page.
+    tab.add_frame("boxed", "/boxed?boxed", "boxed");
+    tab.take_back();
+
+    tab.run("frames.boxed.focus()");
+    tab.tell("boxed", "nothing");
+    assert_eq!(tab.press("j"), "boxed");
+}
+
+fn test_a_frame_that_is_not_shown_gets_no_keyboard_in_one_process() {
+    a_frame_that_is_not_shown_gets_no_keyboard(false);
+}
+
+fn test_a_frame_that_is_not_shown_gets_no_keyboard_in_several_processes() {
+    a_frame_that_is_not_shown_gets_no_keyboard(true);
+}
+
+fn test_the_page_focuses_a_sandboxed_frame_in_one_process() {
+    the_page_focuses_a_sandboxed_frame(false);
+}
+
+fn test_the_page_focuses_a_sandboxed_frame_in_several_processes() {
+    the_page_focuses_a_sandboxed_frame(true);
 }
 
 fn test_a_frame_of_another_site_does_not_take_the_keyboard_in_one_process() {

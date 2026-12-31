@@ -2938,7 +2938,15 @@ where
                     .get(&focused_browsing_context_id)
                     .is_some_and(|target| {
                         self.tabs_share_group(webview_id, target.webview_id) &&
-                            self.may_move_keyboard(source_pipeline_id, target.pipeline_id)
+                            keyboard_focus::may_ask_for_a_move(
+                                source_pipeline_id,
+                                target.pipeline_id,
+                                matches!(
+                                    remote_focus_operation,
+                                    RemoteFocusOperation::Sequential(..)
+                                ),
+                                |sender, target| self.may_move_keyboard(sender, target),
+                            )
                     })
                 {
                     self.handle_focus_remote_browsing_context(
@@ -6022,6 +6030,12 @@ where
             );
             return;
         };
+
+        // An assistive tool that puts the focus on a field is the person asking: a frame gets the
+        // keyboard for it. It is no click, so it does not count as use and opens no tabs.
+        if action_request.action == accesskit::Action::Focus {
+            self.hand_over_keyboard(pipeline_id);
+        }
 
         // A press by an assistive tool is an act of the user, like a click on that page.
         if let Some(input) = input &&
@@ -10626,11 +10640,7 @@ where
             return warn!("{target:?} not found for focus message");
         };
         let pipeline_id = browsing_context.pipeline_id;
-        // The page will run its focusing steps and ask in its own name. A frame that could not
-        // take the keyboard by itself has it handed over here.
-        if !self.may_move_keyboard(pipeline_id, pipeline_id) {
-            self.focus_browsing_context(None, target);
-        }
+        self.hand_over_keyboard(pipeline_id);
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return warn!("{pipeline_id:?} not found for focus message");
         };
@@ -10639,6 +10649,20 @@ where
             .send(ScriptThreadMessage::FocusDocument(pipeline_id, operation))
         {
             self.handle_send_error(pipeline_id, error);
+        }
+    }
+
+    /// The page `pipeline_id` is about to run its focusing steps and ask for the keyboard in
+    /// its own name. One that could not take it by itself has it handed over here, unless it is
+    /// not shown: a kept handle to such a frame must not send the keys to a page out of view.
+    fn hand_over_keyboard(&mut self, pipeline_id: PipelineId) {
+        if self.get_activity(pipeline_id) != DocumentActivity::FullyActive ||
+            self.may_move_keyboard(pipeline_id, pipeline_id)
+        {
+            return;
+        }
+        if let Some(pipeline) = self.pipelines.get(&pipeline_id) {
+            self.focus_browsing_context(None, pipeline.browsing_context_id);
         }
     }
 

@@ -18,7 +18,8 @@ use crate::ancestors::pages_above;
 /// A frame of another site than the page of its tab gets it only after the person has used that
 /// frame, or when it is handed over: by the page (or a frame of its site with nothing of another
 /// site above it), or by the frame that has the keyboard, to a frame around or inside it. A site
-/// that has the keyboard already keeps it among its own frames.
+/// that has the keyboard already keeps it among its own frames, and a frame takes it back from a
+/// frame inside it.
 pub(crate) fn may_move_keyboard<Site: PartialEq>(
     sender: PipelineId,
     target: PipelineId,
@@ -42,6 +43,12 @@ pub(crate) fn may_move_keyboard<Site: PartialEq>(
     if holder.is_some_and(|holder| same_site(target, holder)) {
         return true;
     }
+    // It takes it back from a frame inside it.
+    if sender == target &&
+        holder.is_some_and(|holder| pages_above(holder, &parent_of).contains(&target))
+    {
+        return true;
+    }
     // The page hands it over. Not a frame of its site inside a frame of another: whoever made
     // that one chose what it holds.
     let above_sender = pages_above(sender, &parent_of);
@@ -50,6 +57,18 @@ pub(crate) fn may_move_keyboard<Site: PartialEq>(
     }
     // The frame that has the keyboard hands it on, or back.
     holder == Some(sender) && (above_target.contains(&sender) || above_sender.contains(&target))
+}
+
+/// [`may_move_keyboard`] for a message in which `sender` names another page. With `moves_on`
+/// (the Tab key) `target` then moves the keyboard further in its own name, so `sender` must be
+/// one that can have it itself.
+pub(crate) fn may_ask_for_a_move(
+    sender: PipelineId,
+    target: PipelineId,
+    moves_on: bool,
+    may: impl Fn(PipelineId, PipelineId) -> bool,
+) -> bool {
+    may(sender, target) && (!moves_on || may(sender, sender))
 }
 
 #[cfg(test)]
@@ -150,6 +169,37 @@ mod tests {
         // Not beside it.
         assert!(!may(2, 3, 2, &[]));
         assert!(!may(5, 3, 5, &[]));
+    }
+
+    #[test]
+    fn a_frame_takes_it_back_from_a_frame_inside_it() {
+        assert!(may(2, 2, 5, &[]));
+        assert!(may(2, 2, 7, &[]));
+        // Only for itself, and not one beside the frame that has it.
+        assert!(!may(3, 2, 5, &[]));
+        assert!(!may(3, 3, 5, &[]));
+    }
+
+    #[test]
+    fn a_frame_does_not_send_the_tab_key_on_from_the_page() {
+        let ask = |sender, target, moves_on, holder| {
+            may_ask_for_a_move(page(sender), page(target), moves_on, |sender, target| {
+                may_move_keyboard(
+                    sender,
+                    target,
+                    Some(page(holder)),
+                    parent_of,
+                    site_of,
+                    |_| false,
+                )
+            })
+        };
+        // It may give the keyboard to the page, but not have the page pass it on.
+        assert!(ask(3, 1, false, 2));
+        assert!(!ask(3, 1, true, 2));
+        // The frame that has it sends the Tab key to the page.
+        assert!(ask(2, 1, true, 2));
+        assert!(ask(1, 2, true, 1));
     }
 
     #[test]

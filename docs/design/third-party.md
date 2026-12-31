@@ -88,7 +88,8 @@ A private session always refuses, whatever the two preferences say (`net_traits:
 - when the person has clicked, touched or typed into it, or into a frame inside it, since its document was loaded;
 - when the page hands it over (`iframe.focus()`, `iframe.contentWindow.focus()`, the Tab key), or a frame of the page's site with no frame of another site above it does;
 - when its site has the keyboard already: its fields, its other frames, and the next document of the frame that has it;
-- when the frame that has the keyboard hands it to a frame inside it, or back to one around it.
+- when the frame that has the keyboard hands it to a frame inside it, or back to one around it, and when a frame takes it back from a frame inside it;
+- when an assistive tool puts the focus on a field in it.
 
 A frame of the page's own site is as before. So is a frame that asks to give the keyboard to the page (`parent.focus()`). Sign-in, payment and video frames are clicked by the person or handed the keyboard by the page.
 
