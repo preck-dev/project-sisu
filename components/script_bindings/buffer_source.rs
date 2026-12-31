@@ -742,7 +742,7 @@ where
         if !self.detach_buffer(cx) {
             rooted!(&in(cx) let mut rval = UndefinedValue());
             unsafe {
-                assert!(JS_GetPendingException(cx, rval.handle_mut()));
+                JS_GetPendingException(cx, rval.handle_mut());
                 JS_ClearPendingException(cx)
             };
 
@@ -987,7 +987,7 @@ pub fn create_array_buffer_with_size(
     if result.is_null() {
         rooted!(&in(cx) let mut rval = UndefinedValue());
         unsafe {
-            assert!(JS_GetPendingException(cx, rval.handle_mut()));
+            JS_GetPendingException(cx, rval.handle_mut());
             JS_ClearPendingException(cx)
         };
 
