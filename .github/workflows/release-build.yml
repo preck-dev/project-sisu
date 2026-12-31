@@ -632,6 +632,21 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /usr/share/swift /usr/lib/jvm
           df -h /
 
+      # The link with fat LTO of the counting build takes more memory than the runner's 16 GB:
+      # without this the kernel stops rustc. The container uses the swap of the runner.
+      - name: Add swap for the link
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          sudo fallocate -l 16G /swap-link
+          sudo chmod 600 /swap-link
+          sudo mkswap /swap-link
+          if ($LASTEXITCODE -ne 0) { throw 'mkswap failed' }
+          sudo swapon /swap-link
+          if ($LASTEXITCODE -ne 0) { throw 'swapon failed' }
+          free -h
+          df -h /
+
       - name: Build the archive and try it in containers (etc/ci/linux-release/run.sh)
         env:
           PLAIN: ${{ inputs.plain }}
