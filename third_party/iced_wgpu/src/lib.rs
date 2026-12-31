@@ -55,7 +55,8 @@ pub use wgpu;
 
 pub use engine::Engine;
 pub use window::compositor::{
-    adapter_info, adapter_luid, loss, luid_to_be_taken, without_waiting,
+    Picture, adapter_info, adapter_luid, loss, luid_to_be_taken, measure_pictures,
+    without_waiting,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use window::size::limits_to_ask;
