@@ -86,7 +86,12 @@ impl App {
                     rate,
                     (width, height),
                 );
-                self.note_drawing();
+                // What became of the pictures handed to the screen.
+                self.stats.take_handed();
+                // Asking for the screen's card walks the adapters: not at every picture.
+                if self.frames < 10 || self.frames.is_multiple_of(200) {
+                    self.stats.drawn_by(engine.drawn_by(self.stats.window()));
+                }
             }
             if let Some(run) = self.smooth.as_deref_mut() {
                 run.page(
@@ -500,17 +505,6 @@ impl App {
     /// setting `appearance.text_size`, which makes the browser's own windows larger.
     pub(super) fn pixel_scale(&self) -> f32 {
         self.scale * self.text_scale
-    }
-
-    /// Tells `--stats` what draws, and takes in what became of the window's pictures.
-    fn note_drawing(&mut self) {
-        self.stats.take_handed();
-        // Asking for the screen's card walks the adapters: not at every picture.
-        if (self.frames < 10 || self.frames.is_multiple_of(200)) &&
-            let Some(engine) = &self.engine
-        {
-            self.stats.drawn_by(engine.drawn_by(self.stats.window()));
-        }
     }
 
     pub(super) fn print_stats(&mut self) {
