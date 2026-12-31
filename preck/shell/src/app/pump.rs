@@ -506,7 +506,7 @@ impl App {
     fn note_drawing(&mut self) {
         self.stats.take_handed();
         // Asking for the screen's card walks the adapters: not at every picture.
-        if (self.frames < 10 || self.frames % 200 == 0) &&
+        if (self.frames < 10 || self.frames.is_multiple_of(200)) &&
             let Some(engine) = &self.engine
         {
             self.stats.drawn_by(engine.drawn_by(self.stats.window()));

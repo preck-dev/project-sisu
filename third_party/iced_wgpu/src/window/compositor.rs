@@ -834,7 +834,7 @@ impl graphics::Compositor for Compositor {
         let lost = match &result {
             // wgpu panicked over a lost device.
             None => true,
-            Some(Ok(())) => false,
+            Some(Ok(_)) => false,
             // wgpu may tell of a loss only when the device is polled.
             Some(Err(_)) => {
                 let device = &self.engine.device;

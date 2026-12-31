@@ -108,7 +108,7 @@ def main() -> None:
                 if f["missed"] > MOST_MISSED:
                     print(
                         f"    the reader did not get {f['missed']:.0%} of the screen's pictures: "
-                        "\"new\" is at least this, and the gaps say nothing"
+                        '"new" is at least this, and the gaps say nothing'
                     )
                 if not f["to_the_end"]:
                     print("    this log does not say how long the screen was read: first to last picture only")

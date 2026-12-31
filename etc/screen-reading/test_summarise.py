@@ -6,9 +6,14 @@
 
 """Tests of summarise.py: python etc/screen-reading/test_summarise.py"""
 
+import contextlib
+import io
+import os
+import tempfile
 import unittest
+from unittest import mock
 
-from summarise import figures
+from summarise import figures, main
 
 
 def line(samples: list[tuple[float, int]], head: str = "", missed: int = 0) -> str:
@@ -74,6 +79,17 @@ class LeftOut(unittest.TestCase):
         f = figures(line(steady(61), "hz=180 read=1000.0", missed=120))
         self.assertEqual(f["pictures"], 180)
         self.assertAlmostEqual(f["missed"], 2 / 3)
+
+    def test_a_reader_that_missed_too_much_says_so(self):
+        for missed, said in ((120, True), (1, False)):
+            with tempfile.TemporaryDirectory() as folder:
+                log = os.path.join(folder, "log.txt")
+                with open(log, "w", encoding="utf-8") as out:
+                    out.write(line(steady(61), "hz=180 read=1000.0", missed=missed) + "\n")
+                printed = io.StringIO()
+                with mock.patch("sys.argv", ["summarise.py", log]), contextlib.redirect_stdout(printed):
+                    main()
+                self.assertEqual("the reader did not get" in printed.getvalue(), said)
 
     def test_a_window_that_starts_late(self):
         f = figures(line(steady(601)[180:], "hz=60 read=10000.0"))
