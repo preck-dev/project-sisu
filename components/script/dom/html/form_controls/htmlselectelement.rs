@@ -603,8 +603,7 @@ impl HTMLSelectElement {
         let still_as_shown = |id: usize| {
             let shown = menu.options.get(id)?;
             let option = options.iter().find(|option| ***option == *shown.option)?;
-            (!option.is_option_disabled(cx.no_gc()) &&
-                String::from(option.displayed_label()) == shown.label)
+            (!option.is_option_disabled(cx.no_gc()) && option.displayed_label() == shown.label)
                 .then_some(option)
         };
 
