@@ -44,6 +44,7 @@ mod process_manager;
 #[cfg(feature = "multiprocess")]
 mod redirect;
 mod resubmission;
+mod room_for_scripts;
 mod sandbox_limits;
 #[cfg(feature = "multiprocess")]
 mod sandboxing;

@@ -1,0 +1,253 @@
+// Copyright (c) Preck.Dev
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The page in front may keep more of the scripts that it has read than what is bounded for each process, and gives
+//! it back in the back, after a time without use and when memory is short (issue #2478). SpiderMonkey keeps nothing
+//! of the kind, so these tests run on Boa only.
+
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
+use http::header::{CONTENT_TYPE, HeaderValue};
+use http_body_util::combinators::BoxBody;
+use hyper::body::{Bytes, Incoming};
+use hyper::{Request as HyperRequest, Response as HyperResponse};
+use net::test_util::{Server, make_body, make_server};
+use servo::{JSValue, PrefValue, WebView, WebViewBuilder};
+use servo_config::opts;
+use url::Url;
+
+use crate::common::{ServoTest, evaluate_javascript};
+use crate::{page_limit, spin_for_at_most, wait_for_title};
+
+tests![
+    test_the_room_goes_with_the_tab_in_front_in_one_process,
+    test_the_room_goes_with_the_tab_in_front_in_several_processes,
+    test_the_room_goes_back_after_a_time_without_use_in_one_process,
+    test_the_room_goes_back_after_a_time_without_use_in_several_processes,
+    test_the_room_goes_back_when_memory_is_short_in_one_process,
+    test_the_room_goes_back_when_memory_is_short_in_several_processes,
+    test_without_the_room_a_long_script_is_not_kept,
+];
+
+const MIB: f64 = 1024. * 1024.;
+
+/// How many characters the function of the long script returns. The script and its finished code hold them once
+/// each, a byte for each. Together that is more than the 16 MiB that a thread gets by itself.
+const LONG: usize = 9_500_000;
+
+struct Browser {
+    servo_test: ServoTest,
+    _server: Server,
+    base: Url,
+}
+
+impl Browser {
+    /// `front_mib` is the room of the page in front. The browser looks at the memory each second.
+    fn new(multiprocess: bool, front_mib: u64) -> Self {
+        let servo_test = ServoTest::new_with_builder(|builder| {
+            let mut opts = opts::Opts::default();
+            opts.multiprocess = multiprocess;
+            let mut preferences = servo::Preferences::default();
+            preferences.network_proxy_mode = "none".into();
+            preferences.dom_testutils_enabled = true;
+            // A page that is left goes for good.
+            preferences.session_history_max_kept_pages = 0;
+            preferences.js_kept_scripts_front_mib = front_mib;
+            preferences.js_kept_scripts_look_seconds = 1;
+            // The machine of the test may have little memory left.
+            preferences.js_kept_scripts_short_memory_percent = 0;
+            builder.opts(opts).preferences(preferences)
+        });
+        let handler =
+            move |request: HyperRequest<Incoming>,
+                  response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+                let (kind, body) = match request.uri().path() {
+                    "/long" => (
+                        "text/html",
+                        "<!DOCTYPE html><script src='/long.js'></script><title>long</title>"
+                            .to_owned(),
+                    ),
+                    "/next" => ("text/html", "<!DOCTYPE html><title>next</title>".to_owned()),
+                    "/long.js" => (
+                        "text/javascript",
+                        format!(
+                            "long(); function long() {{ return '{}'; }}",
+                            "-".repeat(LONG)
+                        ),
+                    ),
+                    _ => ("text/html", String::new()),
+                };
+                response
+                    .headers_mut()
+                    .insert(CONTENT_TYPE, HeaderValue::from_static(kind));
+                *response.body_mut() = make_body(body.into_bytes());
+            };
+        let (server, url) = make_server(handler);
+        Browser {
+            servo_test,
+            _server: server,
+            base: url.url().into_url(),
+        }
+    }
+
+    /// A tab in which a page with the long script was left for another page of its site.
+    fn tab(&self) -> WebView {
+        let tab = WebViewBuilder::new(
+            self.servo_test.servo(),
+            self.servo_test.rendering_context.clone(),
+        )
+        .url(self.base.join("/long").unwrap())
+        .build();
+        assert!(wait_for_title(&self.servo_test, &tab, "long"));
+        self.leave(&tab);
+        tab
+    }
+
+    fn leave(&self, tab: &WebView) {
+        // The page goes there itself: an address that the window loads can get another script thread.
+        let left =
+            evaluate_javascript(&self.servo_test, tab.clone(), "location.href = '/next'; ''");
+        assert!(left.is_ok(), "{left:?}");
+        assert!(wait_for_title(&self.servo_test, tab, "next"));
+    }
+
+    /// Waits until the bytes that the process of `tab` keeps are `right`.
+    fn wait_for_kept(&self, tab: &WebView, what: &str, right: impl Fn(f64) -> bool) {
+        let last = Cell::new(f64::NAN);
+        let limit = page_limit(Duration::from_secs(10));
+        spin_for_at_most(&self.servo_test, limit, || {
+            let bytes =
+                evaluate_javascript(&self.servo_test, tab.clone(), "TestUtils.keptScriptBytes()");
+            if let Ok(JSValue::Number(bytes)) = bytes {
+                last.set(bytes);
+            }
+            !right(last.get())
+        });
+        assert!(right(last.get()), "{what}: {}", last.get());
+    }
+
+    fn set(&self, preference: &str, value: u64) {
+        self.servo_test
+            .servo()
+            .set_preference(preference, PrefValue::UInt(value));
+    }
+}
+
+/// More than a thread gets by itself, and no more than two of them would take.
+fn is_long(bytes: f64) -> bool {
+    bytes > 16. * MIB && bytes < 32. * MIB
+}
+
+/// What a thread gets by itself.
+fn is_short(bytes: f64) -> bool {
+    bytes <= 16. * MIB
+}
+
+fn test_the_room_goes_with_the_tab_in_front(multiprocess: bool) {
+    let browser = Browser::new(multiprocess, 64);
+    let one = browser.tab();
+    browser.wait_for_kept(&one, "in front", is_long);
+    one.hide();
+    browser.wait_for_kept(&one, "in the back", is_short);
+    // In one process the bytes are those of both tabs, and only one of them has the room.
+    let two = browser.tab();
+    browser.wait_for_kept(&two, "the other tab in front", is_long);
+    // As with two windows: both are shown, and the one that was shown last is in front.
+    one.show();
+    browser.wait_for_kept(&two, "the other tab in the back", is_short);
+}
+
+fn test_the_room_goes_with_the_tab_in_front_in_one_process() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_room_goes_with_the_tab_in_front(false);
+    }
+}
+
+fn test_the_room_goes_with_the_tab_in_front_in_several_processes() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_room_goes_with_the_tab_in_front(true);
+    }
+}
+
+fn test_the_room_goes_back_after_a_time_without_use(multiprocess: bool) {
+    let browser = Browser::new(multiprocess, 64);
+    let tab = browser.tab();
+    browser.wait_for_kept(&tab, "just used", is_long);
+    browser.set("js_kept_scripts_idle_seconds", 2);
+    browser.wait_for_kept(&tab, "without use", is_short);
+    // The next page has it again at once, not only when the browser looks the next time.
+    browser.set("js_kept_scripts_look_seconds", 1000);
+    let started = Instant::now();
+    browser
+        .servo_test
+        .spin(|| started.elapsed() < Duration::from_millis(1500));
+    let there = evaluate_javascript(
+        &browser.servo_test,
+        tab.clone(),
+        "location.href = '/long'; ''",
+    );
+    assert!(there.is_ok(), "{there:?}");
+    assert!(wait_for_title(&browser.servo_test, &tab, "long"));
+    browser.leave(&tab);
+    browser.wait_for_kept(&tab, "used again", is_long);
+}
+
+fn test_the_room_goes_back_after_a_time_without_use_in_one_process() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_room_goes_back_after_a_time_without_use(false);
+    }
+}
+
+fn test_the_room_goes_back_after_a_time_without_use_in_several_processes() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_room_goes_back_after_a_time_without_use(true);
+    }
+}
+
+fn test_the_room_goes_back_when_memory_is_short(multiprocess: bool) {
+    let browser = Browser::new(multiprocess, 64);
+    let tab = browser.tab();
+    browser.wait_for_kept(&tab, "enough memory", is_long);
+    // No system has all of its memory available.
+    browser.set("js_kept_scripts_short_memory_percent", 100);
+    browser.wait_for_kept(&tab, "memory is short", is_short);
+}
+
+fn test_the_room_goes_back_when_memory_is_short_in_one_process() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_room_goes_back_when_memory_is_short(false);
+    }
+}
+
+fn test_the_room_goes_back_when_memory_is_short_in_several_processes() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_room_goes_back_when_memory_is_short(true);
+    }
+}
+
+/// So the other tests measure the room and not the bound of the process.
+fn test_without_the_room_a_long_script_is_not_kept() {
+    if cfg!(feature = "spidermonkey") {
+        return;
+    }
+    let browser = Browser::new(false, 0);
+    let tab = browser.tab();
+    let limit = Duration::from_secs(2);
+    let most = Cell::new(0.);
+    spin_for_at_most(&browser.servo_test, limit, || {
+        let bytes = evaluate_javascript(
+            &browser.servo_test,
+            tab.clone(),
+            "TestUtils.keptScriptBytes()",
+        );
+        if let Ok(JSValue::Number(bytes)) = bytes {
+            most.set(bytes.max(most.get()));
+        }
+        true
+    });
+    assert!(most.get() > 0. && is_short(most.get()), "{}", most.get());
+}

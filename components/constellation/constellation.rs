@@ -235,6 +235,7 @@ use crate::port_transfer::{Asker, MessagePortInfo, TransferState, may_disentangl
 use crate::private_session::{NewPrivateSessionThreads, PrivateSessionThreads};
 #[cfg(feature = "multiprocess")]
 use crate::redirect::{Redirected, follow_redirect, redirected_load};
+use crate::room_for_scripts::RoomForScripts;
 use crate::serviceworker::ServiceWorkerUnprivilegedContent;
 use crate::serviceworker_updates::{PendingStateUpdates, ServiceWorkerManagerKey};
 use crate::session_history::{
@@ -735,6 +736,9 @@ pub struct Constellation<STF, SWF> {
     /// Set when that time has passed: threads that still run are not waited for.
     gave_up_on_pages: bool,
 
+    /// Which script thread may keep more of the scripts that it has read: that of the page in front.
+    room_for_scripts: RoomForScripts,
+
     /// Have we seen any warnings? Hopefully always empty!
     /// The buffer contains `(thread_name, reason)` entries.
     handled_warnings: VecDeque<(Option<String>, String)>,
@@ -1133,6 +1137,7 @@ where
                     shutting_down: false,
                     quit_deadline: None,
                     gave_up_on_pages: false,
+                    room_for_scripts: RoomForScripts::default(),
                     handled_warnings: VecDeque::new(),
                     random_pipeline_closure: random_pipeline_closure_probability.map(|probability| {
                         let rng = random_pipeline_closure_seed
@@ -1250,6 +1255,7 @@ where
             // This is for testing the hardening of the constellation.
             self.maybe_close_random_pipeline();
             self.handle_request();
+            self.settle_room_for_scripts();
             self.finish_completed_session_history_traversal_requests();
             self.report_pending_loads();
             self.update_shared_worker_lifetimes();
@@ -1765,6 +1771,25 @@ where
         }
     }
 
+    /// Called after every message, so nothing that changes which page is in front can be missed. It costs a few
+    /// look-ups.
+    fn settle_room_for_scripts(&mut self) {
+        let shown = |id| {
+            self.webviews
+                .get(&id)
+                .is_some_and(|webview| !webview.hidden())
+        };
+        let front = self
+            .room_for_scripts
+            .order
+            .front(shown)
+            .filter(|_| !self.shutting_down)
+            .and_then(|id| self.browsing_contexts.get(&BrowsingContextId::from(id)))
+            .and_then(|context| self.pipelines.get(&context.pipeline_id))
+            .map(|pipeline| &pipeline.event_loop);
+        self.room_for_scripts.settle(front);
+    }
+
     /// Handles loading pages, navigation, and granting access to `Paint`.
     #[servo_tracing::instrument(skip_all)]
     fn handle_request(&mut self) {
@@ -1807,9 +1832,14 @@ where
             .next_due()
             .into_iter()
             .chain(self.quit_deadline)
+            .chain(self.room_for_scripts.next_look())
             .min();
         #[cfg(not(feature = "multiprocess"))]
-        let deadline = self.quit_deadline;
+        let deadline = self
+            .quit_deadline
+            .into_iter()
+            .chain(self.room_for_scripts.next_look())
+            .min();
 
         let mut sel = Select::new();
         sel.recv(&self.sw_manager_receiver);
@@ -5888,6 +5918,9 @@ where
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Tried to focus a nonexistent WebView: {webview_id:?}");
         };
+        if has_system_focus {
+            self.room_for_scripts.order.bring_to_front(webview_id);
+        }
         if !webview.set_has_system_focus(has_system_focus) {
             return;
         }
@@ -6192,6 +6225,7 @@ where
             cuts_ties: None,
         });
         self.webviews.insert(webview_id, new_webview);
+        self.room_for_scripts.order.add(webview_id);
 
         self.new_pipeline(
             pipeline_id,
@@ -6297,6 +6331,7 @@ where
 
         // Step 5. Remove traversable from the user agent's top-level traversable set.
         let mut was_private = false;
+        self.room_for_scripts.order.remove(webview_id);
         if let Some(mut webview) = self.webviews.remove(&webview_id) {
             was_private = webview.is_private;
             self.delete_history_states(was_private, webview.kept_history_states.all());
@@ -7518,6 +7553,7 @@ where
         // we want to set the session history entry directly instead of adding
         // a pending operation.
         self.webviews.insert(new_webview_id, new_webview);
+        self.room_for_scripts.order.add(new_webview_id);
         self.new_browsing_context(
             new_browsing_context_id,
             new_webview_id,
@@ -10839,6 +10875,9 @@ where
             .is_none_or(|webview| !webview.set_hidden(hidden))
         {
             return;
+        }
+        if !hidden {
+            self.room_for_scripts.order.bring_to_front(webview_id);
         }
 
         let mut pipeline_ids = Vec::new();
