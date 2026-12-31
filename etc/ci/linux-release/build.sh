@@ -57,22 +57,24 @@ if [[ -n "${WINDOW_FEATURES}" ]]; then
     engine=(--no-default-features --features "${WINDOW_FEATURES}")
 fi
 
-# Every package of the Linux build has to be on the page.
-python3 - "${WINDOW_FEATURES}" << 'END'
+# Every package of the Linux build has to be on the page. `cargo tree` and not `cargo metadata`,
+# which puts the features of all programs of the workspace together (as check_native_code.py).
+cargo tree --locked -p preck-shell "${engine[@]}" --target x86_64-unknown-linux-gnu \
+    --edges normal,build --prefix none --format '{p}' > /tmp/packages.txt
+python3 - << 'END'
 import sys
 from pathlib import Path
 
-sys.path.insert(0, "etc/ci")
-from licence_pages import build_packages
-
-features = sys.argv[1]
 page = Path("preck/shell/LICENCES.html").read_text(encoding="utf-8")
-packages = build_packages(
-    "preck/shell/Cargo.toml", features, "x86_64-unknown-linux-gnu", default_features=not features
-)
-missing = [f"{p['name']} {p['version']}" for p in packages if f">{p['name']} {p['version']}<" not in page]
+packages = set()
+for line in Path("/tmp/packages.txt").read_text(encoding="utf-8").splitlines():
+    # A package with a path in brackets is ours.
+    if line.strip() and "(/" not in line:
+        name, version = line.split()[:2]
+        packages.add(f"{name} {version.removeprefix('v')}")
+missing = sorted(p for p in packages if f">{p}<" not in page)
 print(f"licence page: {len(packages)} packages in the Linux build, {len(missing)} not on the page: {missing}")
-sys.exit(1 if missing else 0)
+sys.exit(1 if missing or not packages else 0)
 END
 
 # `mach` looks for the engine's own shell after any build; it is not built and not taken.
