@@ -258,15 +258,19 @@ pub struct Asks {
 }
 
 impl Asks {
-    /// Why the card is not taken by itself, if something says so.
-    fn holds_back(self) -> Option<&'static str> {
+    /// Why the card is not taken by itself, if something says so. `listed`: the list has a line
+    /// for this system.
+    fn holds_back(self, listed: bool) -> Option<&'static str> {
         if self.turned_off {
             Some("the graphics card is turned off in Settings")
-        } else if self.ended_often {
+        } else if self.ended_often && listed && !self.multiprocess {
+            // The switch is advised only where it can bring the card back.
             Some(
                 "the browser ended more than once while the card drew them; turn \"Draw pages \
                  with the graphics card\" off and on in Settings to try again",
             )
+        } else if self.ended_often {
+            Some("the browser ended more than once while the card drew them")
         } else if self.ended_early {
             Some("the browser ended last time while the card drew them")
         } else if self.multiprocess {
@@ -296,7 +300,12 @@ pub fn needs_asking(
     if asks.card_for_pages {
         return probe_first;
     }
-    asks.holds_back().is_none() && list.iter().any(|entry| Some(entry.system) == system)
+    let listed = has_a_line(list, system);
+    listed && asks.holds_back(listed).is_none()
+}
+
+fn has_a_line(list: &[Entry], system: Option<System>) -> bool {
+    list.iter().any(|entry| Some(entry.system) == system)
 }
 
 /// Which way the pages are drawn, and why.
@@ -317,7 +326,7 @@ pub fn decide(list: &[Entry], system: Option<System>, asks: Asks, asked: &Asked)
     if asks.software {
         return way(false, "--software was given");
     }
-    if let Some(why) = asks.holds_back() &&
+    if let Some(why) = asks.holds_back(has_a_line(list, system)) &&
         !asks.card_for_pages
     {
         return way(false, why);
@@ -563,6 +572,28 @@ mod tests {
             };
             assert!(decide(LIST, system, by_hand, &tried).card, "{words}");
             assert!(needs_asking(LIST, system, by_hand, false, true), "{words}");
+        }
+    }
+
+    #[test]
+    fn the_switch_is_advised_only_where_it_brings_the_card_back() {
+        let system = Some(System::Windows);
+        let often = Asks {
+            ended_often: true,
+            ..Asks::default()
+        };
+        let multiprocess = Asks {
+            multiprocess: true,
+            ..often
+        };
+        for (list, asks, advised) in [
+            (LIST, often, true),
+            (TRIED, often, false),
+            (LIST, multiprocess, false),
+        ] {
+            let why = decide(list, system, asks, &Asked::Not).why;
+            assert!(why.contains("more than once"), "{why}");
+            assert_eq!(why.contains("Settings"), advised, "{why}");
         }
     }
 

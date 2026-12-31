@@ -250,11 +250,10 @@ fn run() -> ExitCode {
             Some(None)
         }
     };
-    // `--software` and the switch load no driver.
+    // A kept count loads a driver only where the card could be taken (`card_start.rs`).
+    let look = card_start::looks_at_driver(card_list::TRIED, system, asks, drawing::PROBE_FIRST);
     let driver = || {
-        if asks.software || asks.turned_off {
-            None
-        } else if !drawing::PROBE_FIRST {
+        if !drawing::PROBE_FIRST {
             drawing::driver_beside_the_window()
         } else {
             match drawing::ask_driver(fast) {
@@ -263,7 +262,7 @@ fn run() -> ExitCode {
             }
         }
     };
-    let start = card_start::start(take, marks, driver, |seen, before_asking| {
+    let start = card_start::start(take, marks, look, driver, |seen, before_asking| {
         let asks = card_list::Asks {
             ended_early: seen.ended_early,
             ended_often: seen.ended_often,

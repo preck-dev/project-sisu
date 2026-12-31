@@ -9,12 +9,12 @@
 //! mark is there before the card is asked anything, so that a driver that ends the program then
 //! is found by the next start. The ends are counted there for each driver.
 //!
-//! Where earlier ends are counted, the driver is looked at before the mark is written, to see
-//! whether it is still the same one. On Windows that makes a device on the card in this process.
-//! That is taken as acceptable: the window makes the same device a moment later, whichever way
-//! the pages are drawn.
+//! Where earlier ends are counted and the card could be taken, the driver is looked at before
+//! the mark is written, to see whether it is still the same one ([`looks_at_driver`]). On
+//! Windows that makes a device on the card in this process. That is taken as acceptable: the
+//! window makes the same device a moment later, whichever way the pages are drawn.
 
-use crate::card_list::{Asks, Driver, Entry, System, Way, compare};
+use crate::card_list::{Asks, Driver, Entry, System, Way, compare, needs_asking};
 use crate::card_mark::{self, Mark};
 use crate::data_folder::Held;
 use crate::strings;
@@ -45,14 +45,33 @@ pub struct Start {
     pub mark: Option<Mark>,
 }
 
+/// Whether the driver may be looked at to compare it with the one whose ends are counted: only
+/// where the card can be taken in this run, the count aside, or `--card-for-pages` asks for it.
+pub fn looks_at_driver(
+    list: &[Entry],
+    system: Option<System>,
+    asks: Asks,
+    probe_first: bool,
+) -> bool {
+    let uncounted = Asks {
+        ended_early: false,
+        ended_often: false,
+        ..asks
+    };
+    !asks.software &&
+        (asks.card_for_pages || needs_asking(list, system, uncounted, false, probe_first))
+}
+
 /// `take` takes the folder: `None` where another window has taken the address, and then there
 /// is nothing more to do. `marks` says whether this run reads and writes the mark. `driver`
-/// names the driver that is there, or `None`; it is called only where earlier ends are counted.
+/// names the driver that is there, or `None`; it is called only where `look`
+/// ([`looks_at_driver`]) and earlier ends are counted.
 /// `decide` calls its second argument before it asks the card anything, and gives back the way
 /// and the driver if it asked for it.
 pub fn start(
     take: impl FnOnce() -> Option<Option<Held>>,
     marks: bool,
+    look: bool,
     driver: impl FnOnce() -> Option<Driver>,
     decide: impl FnOnce(Seen, &dyn Fn()) -> (Way, Option<Driver>),
 ) -> Option<Start> {
@@ -66,7 +85,7 @@ pub fn start(
     let mut ends = record.ends.saturating_add(u32::from(ended_early));
     let mut noted = record.driver;
     // Only where there is something to compare with: a normal start looks at nothing.
-    let there = if ends > 0 { driver() } else { None };
+    let there = if look && ends > 0 { driver() } else { None };
     if let Some(there) = &there {
         let there = name(there);
         // Another driver, or another version of it: the count starts anew.
@@ -190,7 +209,7 @@ mod tests {
             drop(first);
             Some(Some(held(&folder)))
         };
-        let start = start(take, true, no_driver, |seen, _| {
+        let start = start(take, true, true, no_driver, |seen, _| {
             assert!(!seen.ended_early);
             (way(true), None)
         })
@@ -207,6 +226,7 @@ mod tests {
         for card in [false, true] {
             let start = start(
                 || Some(None),
+                true,
                 true,
                 no_driver,
                 |seen, before_asking| {
@@ -227,6 +247,7 @@ mod tests {
         for card in [true, false] {
             let start = start(
                 || Some(Some(held(&folder))),
+                true,
                 true,
                 no_driver,
                 |_, before_asking| {
@@ -255,6 +276,7 @@ mod tests {
             let start = start(
                 || Some(Some(held(&folder))),
                 true,
+                true,
                 || panic!("the driver was looked at"),
                 |_, before_asking| {
                     if asks_the_card {
@@ -274,12 +296,61 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_count_asks_the_driver_only_where_the_card_can_be_taken() {
+        let (_directory, folder) = folder();
+        drop(held(&folder));
+        let system = Some(System::Windows);
+        let none = Asks::default();
+        let multiprocess = Asks {
+            multiprocess: true,
+            ..none
+        };
+        let turned_off = Asks {
+            turned_off: true,
+            ..none
+        };
+        let software = Asks {
+            software: true,
+            card_for_pages: true,
+            ..none
+        };
+        let by_hand = Asks {
+            card_for_pages: true,
+            ..none
+        };
+        for (list, asks, expected) in [
+            (card_list::TRIED, none, 0),
+            (LIST, multiprocess, 0),
+            (LIST, turned_off, 0),
+            (LIST, software, 0),
+            (LIST, none, 1),
+            (card_list::TRIED, by_hand, 1),
+        ] {
+            std::fs::write(folder.join("pages-on-the-card"), "ended\n1\n\n").expect("a mark");
+            let mut asked = 0;
+            start(
+                || Some(Some(held(&folder))),
+                true,
+                looks_at_driver(list, system, asks, false),
+                || {
+                    asked += 1;
+                    None
+                },
+                |_, _| (way(false), None),
+            )
+            .expect("a start");
+            assert_eq!(asked, expected, "{asks:?}, {} lines", list.len());
+        }
+    }
+
+    #[test]
     fn a_mark_that_is_found_in_the_held_folder_is_told() {
         let (_directory, folder) = folder();
         drop(held(&folder));
         put(&folder).expect("a mark");
         let start = start(
             || Some(Some(held(&folder))),
+            true,
             true,
             no_driver,
             |seen, _| {
@@ -297,6 +368,7 @@ mod tests {
         let start = start(
             || Some(Some(held(&folder))),
             false,
+            true,
             no_driver,
             |_, before_asking| {
                 before_asking();
@@ -312,6 +384,7 @@ mod tests {
         assert!(
             start(
                 || None,
+                true,
                 true,
                 no_driver,
                 |_, _| panic!("nothing is left to do")
@@ -329,6 +402,7 @@ mod tests {
         let start = start(
             || Some(Some(held(folder))),
             true,
+            looks_at_driver(LIST, system, asks, false),
             || Some(driver.clone()),
             |seen, before_asking| {
                 asks.ended_early = seen.ended_early;
@@ -421,6 +495,7 @@ mod tests {
         put(&folder);
         let start = start(
             || Some(Some(held(&folder))),
+            true,
             true,
             no_driver,
             |_, _| (way(false), None),
