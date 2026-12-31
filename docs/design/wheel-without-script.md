@@ -37,7 +37,8 @@ not passive count.
 - **Any other element:** two bits on each hit-test item, beside `touch_action`. They say that the
   element or one of its ancestors in the flat tree has such a listener. The boxes do not follow
   those ancestors (think of a positioned box), so layout takes them from the DOM: when it builds a
-  list and some element has a listener, it walks the flat tree once. A box without a node of its
+  list and some element has a listener, it walks the flat tree once and keeps what it found until
+  a listener changes or layout runs again. A box without a node of its
   own stands for the element that contains it. A listener on a shadow root counts for its host.
 - A control that is dragged with a finger without a listener of the page (a slider) is marked for
   touch, so that the page stays under it.
