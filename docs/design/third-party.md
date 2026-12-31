@@ -97,6 +97,8 @@ A frame that inherited an opaque origin (a blank frame in a `data:` page) is of 
 
 **Web platform tests.** Of `focus/` and `html/interaction/focus/`, one changes: `focus/hasfocus-different-site.html` now times out, and Chrome passes it. There a frame of another site, never used, focuses its own field when the page sends it a message. To the first process that message is like any other, and a page sends many to frames that are to have no keys, so it does not count as handing over.
 
+**Payment fields** (December 2026). Pages of our own with a provider's public test key, clicks and keys as a person's: Braintree's hosted card fields take the keys as before the rule, when the page puts the focus there on load, on a click on a button or a label, when a number is complete, and by the Tab key. Stripe's card and e-mail sign-in fields did not mount in our engine, with or without the rule, so they are not tried.
+
 ## In the window
 
 - The setting `cookies.third_party`: `blocked` (the usual value in both protection modes) or `allowed`. Only `allowed` allows.
