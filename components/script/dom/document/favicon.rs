@@ -162,7 +162,7 @@ impl Document {
                 frame.width,
                 frame.height,
                 Arc::new(GenericSharedMemory::from_arc_vec(
-                    raster_image.bytes.clone(),
+                    raster_image.pixels.load(),
                 )),
                 raster_image.frames[0].byte_range.clone(),
                 raster_image.format,

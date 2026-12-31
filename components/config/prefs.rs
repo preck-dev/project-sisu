@@ -366,6 +366,9 @@ pub struct Preferences {
     /// Whether or not subpixel antialiasing is enabled for text rendering.
     pub gfx_subpixel_text_antialiasing_enabled: bool,
     pub gfx_texture_swizzling_enabled: bool,
+    /// How long, in milliseconds, a `WebView` is hidden before the decoded pixels of its pictures
+    /// are given back. Less than 0: they stay. See `docs/design/hidden-pictures.md`.
+    pub image_hidden_release_delay_ms: i64,
     /// The amount of image keys we request per batch for the image cache.
     pub image_key_batch_size: u64,
     /// Whether or not the DOM inspector should show shadow roots of user-agent shadow trees
@@ -696,6 +699,7 @@ impl Preferences {
             gfx_text_antialiasing_enabled: true,
             gfx_subpixel_text_antialiasing_enabled: true,
             gfx_texture_swizzling_enabled: true,
+            image_hidden_release_delay_ms: 30_000,
             image_key_batch_size: 10,
             inspector_show_servo_internal_shadow_roots: false,
             input_event_script_wait_ms: 400,
