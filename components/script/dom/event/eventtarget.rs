@@ -82,6 +82,8 @@ use crate::dom::element::Element;
 use crate::dom::errorevent::ErrorEvent;
 use crate::dom::event::{Event, EventBubbles, EventCancelable, EventComposed};
 use crate::dom::globalscope::GlobalScope;
+use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
+use crate::dom::html::form_controls::input_type::InputType;
 use crate::dom::html::htmlformelement::FormControlElementHelpers;
 use crate::dom::indexeddb::idbdatabase::IDBDatabase;
 use crate::dom::indexeddb::idbrequest::IDBRequest;
@@ -641,6 +643,14 @@ impl EventTarget {
         let mut blocks = element.upcast::<EventTarget>().blocked_scrolls();
         if let Some(shadow_root) = element.shadow_root() {
             blocks = blocks.union(shadow_root.upcast::<EventTarget>().blocked_scrolls());
+        }
+        // A finger drags a slider's thumb and the page must stay, so a scroll from there waits
+        // for script like one under a listener. A wheel does not move the thumb.
+        if element
+            .downcast::<HTMLInputElement>()
+            .is_some_and(|input| matches!(*input.input_type(), InputType::Range(_)))
+        {
+            blocks.touch = true;
         }
         node.owner_window()
             .layout()

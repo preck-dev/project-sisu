@@ -494,6 +494,22 @@ fn a_finger_on_a_slider_does_not_move_the_page() {
 }
 
 #[test]
+fn a_finger_on_a_slider_with_a_passive_listener_does_not_move_the_page() {
+    // A listener that is added to the slider must not take the slider's own hold away.
+    let page = Page::open(
+        r#"<input type="range"
+            style="position: absolute; top: 350px; left: 100px; width: 300px; height: 100px">
+        <script>
+        document.querySelector('input').addEventListener('touchstart', () => {}, {passive: true});
+        </script>"#,
+    );
+    page.keep_script_busy();
+    page.drag((250., 400.));
+    page.wait(Duration::from_millis(500));
+    assert!(page.shows_the_top());
+}
+
+#[test]
 fn the_event_loop_is_woken_when_the_time_limit_is_over() {
     // A window sleeps until it is woken, and while script is busy nothing else wakes it.
     let wakes = Wakes::default();

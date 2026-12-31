@@ -1121,6 +1121,7 @@ impl DisplayListBuilder<'_> {
         self.previous_hit_test_items.push_back(details);
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn push_hit_test(
         &mut self,
         state: &TraversalState,

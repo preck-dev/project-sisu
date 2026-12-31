@@ -652,10 +652,13 @@ impl WebViewRenderer {
         };
         let sent = self.dispatch_input_event_with_hit_testing(render_api, event_and_id);
 
-        if let Some(wheel_event) = wheel_event {
+        // A wheel that was not sent gets no answer and moves nothing.
+        if let Some(wheel_event) = wheel_event &&
+            let Some(place) = sent
+        {
             // Where no script could prevent the scroll, it does not wait for script's answer,
             // which comes late while script is busy.
-            let at_once = sent.flatten().is_some_and(|(_, blocks)| !blocks.wheel);
+            let at_once = place.is_some_and(|(_, blocks)| !blocks.wheel);
             if at_once {
                 self.scroll_by_wheel(wheel_event);
             } else {

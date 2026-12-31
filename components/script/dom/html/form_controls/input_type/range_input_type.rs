@@ -4,7 +4,7 @@
 use std::cell::{Cell, Ref};
 
 use app_units::Au;
-use embedder_traits::{MouseButton, ScriptBlocks};
+use embedder_traits::MouseButton;
 use euclid::num::Zero;
 use euclid::{Point2D, Rect};
 use html5ever::local_name;
@@ -259,18 +259,10 @@ impl SpecificInputType for RangeInputType {
     }
 
     fn update_shadow_tree(&self, cx: &mut JSContext, input: &HTMLInputElement) {
-        // A finger drags the thumb and the page must stay, so a scroll from here waits for
-        // script like one under a listener. A wheel does not move the thumb.
-        input.owner_window().layout().set_blocks_of_node(
-            input.upcast::<Node>().to_opaque(),
-            input
-                .upcast::<EventTarget>()
-                .blocked_scrolls()
-                .union(ScriptBlocks {
-                    wheel: false,
-                    touch: true,
-                }),
-        );
+        // Layout learns here that a finger on a slider does not scroll the page.
+        input
+            .upcast::<EventTarget>()
+            .tell_layout_of_blocked_scrolls();
         self.ensure_shadow_tree(cx, input.upcast())
             .update(cx, self, input)
     }
