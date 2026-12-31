@@ -492,7 +492,7 @@ With ours, half of the sites gain 1.20 times or more on a first visit; the ends 
 | std/iter/trait.Iterator.html | 2.95 | 2.89 | 1.02 |
 | empty | 0.47 | 0.41 | not a result: one step of the clock is 0.016 s and the runs overlap |
 
-The program is smaller, too: 157.1 MB in place of 179.9 MB. The rule set before the measurement was: the release build gets the profile if the sum is at least 1.05 times less and is less in every run. On that measurement it does ([Releases](../checks/releases.md#releases)). Only Rust code gains: SpiderMonkey is C++ and is not counted. **Not measured:** a window drawn by a real graphics card, pages over HTTPS, and the whole browser on Boa on Windows. For the whole browser on Boa the first figures came from a spoiled profile and do not count, and the run that was to replace them on Linux was ended by its machine during the build; Linux was [measured later](#the-whole-browser-on-boa-with-the-profile-30-december-2026). In the training behind this table the window left the animated pages early: `changes.html` had drawn 14 of its 120 frames, because a run for a picture ends ten pictures after the load. After this measurement the training was mended and widened (all frames, scrolling, HTTP, pictures, `wgpu`), because what it does not run the compiler takes for rare.
+The program is smaller, too: 157.1 MB in place of 179.9 MB. The rule set before the measurement was: the release build gets the profile if the sum is at least 1.05 times less and is less in every run. On that measurement it does ([Releases](../checks/releases.md#releases)). Only Rust code gains: SpiderMonkey is C++ and is not counted. **Not measured:** a window drawn by a real graphics card, pages over HTTPS, and the whole browser on Boa on Windows (a later [trial](#the-whole-browser-on-boa-with-the-profile-30-december-2026) there gave sizes and memory, no speed of scripts). For the whole browser on Boa the first figures came from a spoiled profile and do not count, and the run that was to replace them on Linux was ended by its machine during the build; Linux was [measured later](#the-whole-browser-on-boa-with-the-profile-30-december-2026). In the training behind this table the window left the animated pages early: `changes.html` had drawn 14 of its 120 frames, because a run for a picture ends ten pictures after the load. After this measurement the training was mended and widened (all frames, scrolling, HTTP, pictures, `wgpu`), because what it does not run the compiler takes for rare.
 
 **The second time, with the training that a release uses, the same seven pages gain 1.06 times.** The trial ran the release build's own step on Windows, with the profile and without, and then five runs in turns ([`step4-profile-trial.tsv`](../measurements/boa-speed/step4-profile-trial.tsv)). The pages need 39.9 s without and 37.7 s with the profile, 1.05 to 1.12 times less in each run; single pages gain 1.01 to 1.10 (the empty one is again not a result). That is just over the rule. Why it is less than 1.10 is not known: the machine was another one, which needed a quarter less time for the same pages, and the training had changed. Both programs passed the window's own check, drawn by the processor and by `wgpu`.
 
@@ -559,7 +559,7 @@ Each cell has the build without the profile first. Position 14 takes one of two 
 | Program, MB | 195.3 | 177.7 |
 | Program without symbols, MB | 166.2 | 146.6 |
 
-**What follows.** The release workflow needs no change: it builds with `etc/pgo/build.py` whichever engine `RELEASE_ENGINE` names, and the training that was made for the window on SpiderMonkey also serves Boa. The trial on Windows with Boa is in [releases.md](../checks/releases.md#releases) (186 of 240 minutes). No check of a pull request records a profile, so none gets slower. **Not measured:** the whole browser on Boa on Windows.
+**What follows.** The release workflow needs no change: it builds with `etc/pgo/build.py` whichever engine `RELEASE_ENGINE` names, and the training that was made for the window on SpiderMonkey also serves Boa. No check of a pull request records a profile, so none gets slower. **On Windows** recording and using a profile works with Boa too: a trial of the release build (issue #2119, run 52844362095, 30 December 2026) took 220 of its 330 minutes ([releases.md](../checks/releases.md#releases)). Against a trial without a profile (run 52803239295) the zip went from 85,532,121 to 78,181,267 bytes, the unpacked folder from 225,839,713 to 200,801,377 bytes, and the working set with one page from 167 to 158 MB (median of 10 runs each on a virtual machine). **Not measured** there: the speed of scripts and of scrolling.
 
 ### Step 5, the collector: it starts later and grows further
 
@@ -2091,3 +2091,131 @@ These two alone would be reasons to be careful, also if it were faster.
 The same wish, more work at once, is better served on the processor: the collector of #1942, cheaper calls, and vector instructions inside our own built-in functions where a profile shows a long input, as in the search for a text. Nothing of this needs the card. **Look at the question again if** WebGPU is switched on for pages, which then use the card by their own choice, or if Boa gets a compiler and a site that matters spends its time in loops over millions of numbers.
 
 The scripts that counted and their tables are not in the repository.
+
+## Cached reads and writes by name, within the loop (issue 2404), 30 December 2026
+
+Positions are those of [the list of target sites](../compatibility-target-sites.csv). Figures from replays of recorded visits; the counts from a build with counters that is not merged.
+
+### What one cached read consists of
+
+Instructions of one read in `Context::run_simple`, stepped one by one (`boa_engine` alone, release with line tables, not `trace`). The three totals are the same before and after the change.
+
+| Step of `a.b`, a data property that the object itself has | Instructions |
+| --- | ---: |
+| operands, the place's cache, the object from its register | 34 |
+| borrow the object | 23 |
+| borrow the cache, find the entry, compare the shape, ask whether it is still there | 48 |
+| read the slot, count the reference to the value | 17 |
+| give the object back | 17 |
+| write the register, drop the old value | 14 |
+| go to the next instruction | 13 |
+| **all** | **166** |
+
+| Step of `a[i]` | dense array | typed array (`Uint8Array`) |
+| --- | ---: | ---: |
+| operands, the key is a whole number, the value is an object | 36 | 36 |
+| what kind of object, borrow it (and the buffer) | 12 | 27 |
+| find the element: bounds, buffer bytes, element type | 17 | 37 |
+| make the number a value | (in the line above) | 13 |
+| give back | 11 | 8 |
+| write the register, drop the old value | 11 | 11 |
+| go to the next instruction | 13 | 13 |
+| **all** | **100** | **145** |
+
+In `a.b` about a quarter is the cache and the shape. The borrow flags of the object and the cache, and counting references, are a large part of the rest. No change for that is made here.
+
+### How often the caches answer
+
+Before the change, one replay of each. "Loop" is within `run_simple`; "handler" is answered by a cache in the opcode's handler; "not" had no answer from a cache.
+
+| Position | Reads by name | loop / handler / not | Reads by key | loop / handler / not | Writes by name | handler / not |
+| --- | ---: | --- | ---: | --- | ---: | --- |
+| 14 | 17.2 million | 90 / 7 / 3 % | 12.0 million | 75 / 21 / 4 % | 6.3 million | 99 / 1 % |
+| 57 | 6.1 million | 79 / 20 / 1 % | 37.6 million | 83 / 9 / 8 % | 1.6 million | 99 / 1 % |
+| 89 | 20.4 million | 19 / 48 / 33 % | 60.4 million | 98.4 / 1.2 / 0.4 % | 3.4 million | 23 / 77 % |
+| 95 | 8.0 million | 86 / 11 / 3 % | 28.8 million | 73 / 26 / 1 % | 0.4 million | 92 / 8 % |
+
+Places that read by name, by the number of shapes they saw (places, and how many of the reads ran there):
+
+| Position | 1 | 2 to 4 | 5 to 16 | more |
+| --- | --- | --- | --- | --- |
+| 14 | 59,015 (16.1 million) | 2,909 (0.41) | 1,397 (0.47) | 383 (0.20) |
+| 57 | 19,026 (5.65 million) | 1,158 (0.28) | 183 (0.01) | 54 (0.01) |
+| 89 | 44,027 (13.3 million) | 2,539 (0.52) | 504 (0.11) | 945 (6.40) |
+| 95 | 27,807 (4.92 million) | 2,629 (2.85) | 587 (0.08) | 72 (0.09) |
+
+Cycles of the reads and writes by name that no cache answered, in millions (time stamp counter, with part of the counters' own work): 14: 1,475 and 374; 57: 238 and 66; 89: 6,135 and 5,325; 95: 1,001 and 353. At 89, 6.0 million reads and 1.7 million writes of them are at places with too many shapes, with an own property: the table of `keyed-cache` can answer those.
+
+**Position 28** (recorded the same day) is another case: of 5.1 million reads by name, 1.84 million find their property two or more prototypes up, where our caches stop, and they take most of the cycles of the reads that no cache answers. This change does not serve them. The fork's `topic/cached-further-up` does ([measured before](#members-found-further-up-the-prototypes-without-a-walk-issue-2130-27-december-2026), not at this position).
+
+### What was changed, and by replay
+
+The fork's `named-in-the-loop`: `o.x = v` that changes an own value, and a method of a text, are answered within the loop; a place with too many shapes asks the table of `keyed-cache`. "Three topics" is the same with `cheap-builtins` (fork pull request 212) and `fixed-names`. Script thread, each round against the build before in the same round; the runs are in [`cached-reads-visits.tsv`](../measurements/boa-speed/cached-reads-visits.tsv).
+
+| Position | This change: instructions | time | Three topics: instructions | time |
+| --- | --- | --- | --- | --- |
+| 89 | -8.3, -8.5, -8.5 % | -1.6, +0.1, +3.0 % | -9.0, -9.5, -9.2 % | -10.4, -9.9, -7.5 % |
+| 57 | +0.1, +0.3, +0.3 % | +11.9, +9.0, -5.0 % | -2.0, -2.1, -2.2 % | -4.0, -0.7, -12.4 % |
+| 14, rounds 1 and 3 | -0.5, +1.9 % | +6.3, -1.0 % | -3.5, -3.0 % | -0.8, -8.4 % |
+
+Round 2 of position 14 is left out: the run of the build before took another course (185 G instructions, the other rounds 228 and 222 G). Test262 with `-O`, without `trace`, is the same before and after: 43,947 passed, 8,154 failed, 1,477 ignored.
+
+**What does not help, or is not settled.**
+
+- At 89 the change alone takes 8% fewer instructions and no less time. With the three topics the time fell by about a tenth in these rounds; the later ones below show that this was chance, or where the compiler put the code.
+- Alone, it has more mispredicted indirect branches (57: 12 to 17%, 14: 9%, 89: 8 to 11%). The three topics hold the same code and have none of that, so it looks like where the compiler puts the code; this is not shown. The time of 57 alone is within the spread of the rounds.
+- At 14 and 57 the change alone brings no gain that can be told.
+- Position 95 is not among the replays for instructions: its page never comes to rest.
+- An add that a cache entry knows is answered within the loop too, so that a refused one is not asked twice. Setters, and adds for which the chain of prototypes has to be looked at again, stay in the handler: looking at it can give prototypes new shapes, which the loop must not do. The replays above are of the state before this, with every add in the handler.
+
+**Position 28 by replay**, three rounds, the same three programs. The change alone takes 0.4, 0.3 and 0.3% fewer instructions, the three topics 2.4, 2.3 and 2.4%. The times of these rounds say nothing: the machine was busy (load 7 to 19).
+
+**The tree that would land** (the three topics, the cached add in the loop, and fork pull request 213), three rounds beside the build before:
+
+| Position | instructions | time | mispredicted indirect branches |
+| --- | --- | --- | --- |
+| 89 | -8.9, -8.9, -8.5 % | +1.5, +7.7, -9.8 % | +7.8, +17.0, +9.2 % |
+| 57 | -1.4, -1.5, -1.5 % | +7.7, -0.5, +2.8 % | +14.4, +10.6, +14.5 % |
+| 14 | +18.6, -2.5, -16.7 % | +17.2, -11.3, -16.5 % | |
+
+The work is saved, the time is not shown to be. Round 2 of 89 ran on a busy machine (load 19 to 23). At 14 rounds 1 and 3 each compare a short course of the page with a long one; round 2 is the only fair pair. Both builds are without a recorded profile.
+
+### Built with a recorded profile: not taken, 31 December 2026
+
+The tree that would land and the build before it, both built with a recorded profile as the downloads are, five rounds in turns. The means of the three rounds of each position whose visits ended with a load below 6 (the load is read at the end of a visit, not at its beginning). One other replay ran beside some of them: at 89 in rounds 3 and 4, two of the three used; at 57 in round 4. Round 1 of 89 had none beside it and says the same (78.9 and 78.8 G cycles).
+
+| Position | before: s / G cycles | with the change: s / G cycles | instructions |
+| --- | --- | --- | --- |
+| 57 | 11.48 / 53.1 | 11.31 / 52.4 | -2.6% |
+| 89 | 17.76 / 80.3 | 17.73 / 80.8 | -8.7% |
+
+The loss at 57 is gone. At 89 22 G fewer instructions save no cycle. **The change is not taken** (fork pull request 214 stays a draft).
+
+### Where the cycles go at 57 and 89
+
+Counters of the script thread, the build before (with a profile), mean of three visits; an AMD Ryzen 7 5800X. The counters, the samples and the scripts that read them are not in the repository. The time of one kind of wait is the count times a usual cost of this processor (mispredicted branch 18 cycles, load from the second cache 12, third 46, memory 350, address translation from the second table 7, table walk 40). **These are rough and overlap: they are upper bounds, not parts of a sum.** The two rows on operations held back are counted in cycles by the processor itself, not estimated.
+
+| | 57 | 89 |
+| --- | ---: | ---: |
+| Cycles, G | 54.9 | 80.3 |
+| Instructions, G | 103 | 262 |
+| Instructions per cycle | 1.9 | 3.3 |
+| Indirect branches, G (about one for each opcode that is not joined to another) | 1.54 | 4.60 |
+| Cycles for each of them | 36 | 17 |
+| Mispredicted branches: G, share of cycles | 0.40, 13% | 0.22, 5% |
+| of them indirect, G | 0.33 | 0.08 |
+| Front end had nothing to hand on | 15% | 7% |
+| Data from the second cache, the third, memory | 13%, 9%, 12% | 5%, 4%, 7% |
+| Data address translation | 8% | 2% |
+| Operations held back, the schedulers were full: G cycles, share | 5.9, 11% | 6.8, 8.5% |
+| Operations held back, no room in registers or load and store queues | 3% | 2% |
+
+- **89 is bound by the work in the core.** None of the waits for branches, the front end or data outside the core is large. The loop of the machine holds 63% of the samples of cycles (70% with the change).
+- **At 89 full schedulers are the largest wait counted, and the change raises it:** from 6.8 to 9.5 G cycles (8.5 to 11%), higher in all three rounds. At 57 it goes from 5.9 to 5.5 G (11 to 10%). Full schedulers mean operations waiting to run, as they do behind a chain of results; the counter does not name what they wait for.
+- **57 waits.** Mispredicted indirect branches, data beyond the first cache and the front end are each more than a tenth. In the samples of mispredicted branches, `Context::run` has 61%, a call 9%; within the loop "go to the next instruction" has 9.5%, `GetName` and the jumps to handlers 9% each.
+- **The saved work at 89 was not what set the pace.** With the change, property reads fall from 19 to 12% of the samples, and the share of "go to the next instruction" rises from 14 to 23%. The samples gather on the one instruction after the load from the jump table (8 to 14%). This shows where the processor's waiting is counted, not its cause. By reading the machine code, the place in the bytecode stays in a processor register on this way, so the loads of one dispatch should not wait for those of the one before. One visit with each program for the samples.
+- **Not looked at:** loads that could not take their data from a store just before them: 2.5 G such events at 89 (1.9 G with the change), about 0.5 for each indirect branch. The registers of the machine live in memory, so this can matter; where they happen was not sampled, and their cost is not known here.
+
+**What kind of change can save time.** At 89, probably one that shortens a chain of work in which each step waits for the last, not one that removes instructions beside it: fewer instructions saved nothing, and the schedulers were full more often. This is a guess, not a result; which chain it is, is not known. At 57, also probably: fewer mispredicted indirect branches and data that stays nearer. A count of instructions does not tell either.
+
+**The cheapest trial of whether the dispatch sets the pace** (not made). Make the chain longer by a known amount: four additions of zero, each on the result of the one before, between the load of the opcode's byte and the load from the jump table (inline assembly, in a throwaway branch only). Build it and the unchanged tree with a profile, replay 89 five times each in turns. At 4.6 G dispatches this is 18 G more cycles, a fifth of all, if the chain sets the pace. The extra instructions alone cost about 3 G (4%) on a core that takes six in a cycle. A rise near a fifth: every cycle taken out of the dispatch is worth about 6% at 89, so try loading the next handler's address early or joining opcodes. A rise near 4% or less: loading the next handler's address early is not worth trying. This says nothing on joined opcodes, which also save the decoding of operands and mispredicted branches; the trial measures neither.

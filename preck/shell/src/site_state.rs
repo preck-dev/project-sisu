@@ -96,6 +96,11 @@ pub struct PageSite {
     /// for another site and are not it (yet).
     document: Option<Document>,
     early: Vec<Document>,
+    /// The site whose page is being loaded again for its exception: that page goes on counting
+    /// as one that sent for another site (issue #2442). The first is for the page on screen,
+    /// the second for the next document.
+    kept: Option<String>,
+    kept_for_next: Option<String>,
 }
 
 impl Default for PageSite {
@@ -109,6 +114,8 @@ impl Default for PageSite {
             another_site: false,
             document: None,
             early: Vec::new(),
+            kept: None,
+            kept_for_next: None,
         }
     }
 }
@@ -122,6 +129,7 @@ impl PageSite {
                 self.counter.new_document_of(document);
                 self.stale = false;
                 self.another_site = self.early.contains(&document);
+                self.kept = self.kept_for_next.take();
                 self.document = Some(document);
                 self.early.clear();
             },
@@ -225,6 +233,20 @@ impl SiteState {
     /// Whether the page on screen sent for something of another site.
     pub fn asked_another_site(&self) -> bool {
         self.page.another_site
+    }
+
+    /// The page of `site` is about to be loaded again because its exception for embedded sites
+    /// was made or taken back: until it has asked again, the section and the focus on its button
+    /// stay (issue #2442). It lasts for this page and the next document.
+    pub fn keep_another_site(&mut self, site: &str) {
+        self.page.kept = Some(site.to_owned());
+        self.page.kept_for_next = self.page.kept.clone();
+    }
+
+    /// Whether [`SiteState::keep_another_site`] holds for a page of `site`. A page of another
+    /// site may come instead of the reload, and that one has asked nothing.
+    pub fn keeps_another_site(&self, site: &str) -> bool {
+        self.page.kept.as_deref() == Some(site)
     }
 
     /// The part of the choices that the engine's thread reads for every request.

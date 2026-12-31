@@ -209,32 +209,21 @@ impl ChildProcess {
         self.thread_limit
     }
 
+    /// The number of the child's threads, as the system counts them. Nothing where it cannot be
+    /// read and on a system other than Linux and Windows. To be asked only of a child that has
+    /// not been collected, while its number is its own.
+    pub fn threads(&self) -> Option<u64> {
+        threads_of(self.pid())
+    }
+
     /// The number of the child's threads and its limit, if it has more than that: what the
-    /// kernel cannot hold for one process without a user namespace, the first process looks at
-    /// itself (issue #1236). Nothing where there is no limit, where the number cannot be read
-    /// and on a system other than Linux. To be asked only of a child that has not been
-    /// collected, while its number is its own.
+    /// system does not hold for one process, the first process looks at itself (issues #1236
+    /// and #2124). Nothing where there is no limit or the number cannot be read
+    /// ([`threads`](Self::threads)).
     pub fn threads_over_limit(&self) -> Option<(u64, u64)> {
-        #[cfg(target_os = "linux")]
-        {
-            let limit = self.thread_limit?;
-            // As bytes: the `Name:` line holds what the process calls itself, which need not be
-            // UTF-8.
-            let status = std::fs::read(format!("/proc/{}/status", self.pid())).ok()?;
-            let threads = status
-                .split(|&byte| byte == b'\n')
-                .find_map(|line| line.strip_prefix(b"Threads:"))?;
-            let threads = std::str::from_utf8(threads)
-                .ok()?
-                .trim()
-                .parse::<u64>()
-                .ok()?;
-            (threads > limit).then_some((threads, limit))
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            None
-        }
+        let limit = self.thread_limit?;
+        let threads = self.threads()?;
+        (threads > limit).then_some((threads, limit))
     }
 
     /// End a child that was started and did not come up, and collect it.
@@ -270,6 +259,60 @@ impl ChildProcess {
             },
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn threads_of(pid: u32) -> Option<u64> {
+    // As bytes: the `Name:` line holds what the process calls itself, which need not be UTF-8.
+    let status = std::fs::read(format!("/proc/{pid}/status")).ok()?;
+    let threads = status
+        .split(|&byte| byte == b'\n')
+        .find_map(|line| line.strip_prefix(b"Threads:"))?;
+    std::str::from_utf8(threads).ok()?.trim().parse().ok()
+}
+
+/// From a snapshot of the system's processes, which holds the number of threads of each.
+#[cfg(windows)]
+fn threads_of(pid: u32) -> Option<u64> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    // SAFETY: a plain call that takes numbers only.
+    #[allow(unsafe_code)]
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    // SAFETY: the call returned a new handle, which nothing else owns.
+    #[allow(unsafe_code)]
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    // SAFETY: the structure is numbers and an array of numbers, and all zero is a valid value.
+    #[allow(unsafe_code)]
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    // SAFETY: the handle is a snapshot's, and `entry` is writable and says its size.
+    #[allow(unsafe_code)]
+    let mut there = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
+    while there != 0 {
+        if entry.th32ProcessID == pid {
+            return Some(entry.cntThreads.into());
+        }
+        // SAFETY: as above.
+        #[allow(unsafe_code)]
+        let next = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
+        there = next;
+    }
+    None
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn threads_of(_: u32) -> Option<u64> {
+    None
 }
 
 /// The end of one child, to wait for on any thread ([`ChildProcess::end_watch`]).

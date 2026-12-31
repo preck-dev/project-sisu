@@ -8,8 +8,9 @@
 //! and no rule over paths is needed: this does not depend on user namespaces or Landlock.
 //!
 //! * **Limits:** `RLIMIT_DATA` for the memory that the process writes, `RLIMIT_CPU`.
-//! * **One thread:** the filter refuses every new one. No count of threads would hold them:
-//!   `RLIMIT_NPROC` counts all of the user's here, and nothing watches this process's.
+//! * **One thread:** the filter refuses every new one, and that is what holds it:
+//!   `RLIMIT_NPROC` counts all of the user's here. The first process's look at the count, every
+//!   100 ms, is only a second one.
 //! * **Nobody of the same user reaches it:** from its lockdown on it is not dumpable, so it
 //!   cannot be traced, its memory cannot be written and it leaves no core.
 //! * **System calls:** the common base of every lockdown, and nothing more

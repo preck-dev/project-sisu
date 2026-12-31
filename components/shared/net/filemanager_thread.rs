@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::CoreResourceMsg;
 use crate::blob_url_store::{BlobBuf, BlobURLStoreError};
 use crate::policy_container::BlobUrlPolicy;
+use crate::third_party::BlobPartition;
 
 /// A token modulating access to a file for a blob URL.
 #[derive(Clone, Debug)]
@@ -125,7 +126,7 @@ pub enum FileManagerThreadMsg {
     ),
 
     /// Add an entry as promoted memory-based blob
-    PromoteMemory(Uuid, BlobBuf, bool, ImmutableOrigin),
+    PromoteMemory(Uuid, BlobBuf, bool, ImmutableOrigin, BlobPartition),
 
     /// Add a sliced entry pointing to the parent FileID, and send back the associated FileID
     /// as part of a valid Blob URL
@@ -136,6 +137,7 @@ pub enum FileManagerThreadMsg {
         String,
         GenericSender<Result<Uuid, BlobURLStoreError>>,
         ImmutableOrigin,
+        BlobPartition,
     ),
 
     /// Decrease reference count and send back the acknowledgement
@@ -154,6 +156,7 @@ pub enum FileManagerThreadMsg {
         Uuid,
         GenericSender<Result<(), BlobURLStoreError>>,
         ImmutableOrigin,
+        BlobPartition,
     ),
 
     /// Revoke Blob URL and send back the acknowledgement
@@ -161,6 +164,7 @@ pub enum FileManagerThreadMsg {
         Uuid,
         ImmutableOrigin,
         GenericSender<Result<(), BlobURLStoreError>>,
+        BlobPartition,
     ),
 
     GetTokenForFile(Uuid, GenericSender<GetTokenForFileReply>),

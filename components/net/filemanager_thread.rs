@@ -26,6 +26,7 @@ use net_traits::filemanager_thread::{
 };
 use net_traits::policy_container::BlobUrlPolicy;
 use net_traits::response::{Response, ResponseBody};
+use net_traits::third_party::BlobPartition;
 use parking_lot::{Mutex, RwLock};
 use profile_traits::generic_callback::GenericCallback;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -87,6 +88,9 @@ struct FileStoreEntry {
     /// UUIDs of fetch instances that acquired an interest in this file,
     /// when the url was still valid.
     outstanding_tokens: FxHashSet<Uuid>,
+    /// Whose fetches of the blob URL are answered: one for each that made the URL
+    /// (`net_traits::third_party`).
+    partitions: Vec<BlobPartition>,
     /// What the page that is loaded from the URL takes over from the one that made it.
     policy: Option<Box<BlobUrlPolicy>>,
 }
@@ -177,9 +181,13 @@ impl FileManager {
         id: Uuid,
         file_token: &FileTokenCheck,
         origin: ImmutableOrigin,
+        partition: &BlobPartition,
         response: &mut Response,
         range: Option<ByteRange>,
     ) -> Result<(), BlobURLStoreError> {
+        if !self.store.is_open_to(&id, partition) {
+            return Err(BlobURLStoreError::InvalidFileID);
+        }
         self.fetch_blob_buf(
             done_sender,
             cancellation_listener,
@@ -197,8 +205,10 @@ impl FileManager {
         blob_buf: BlobBuf,
         set_valid: bool,
         origin: ImmutableOrigin,
+        partition: BlobPartition,
     ) -> bool {
-        self.store.promote_memory(id, blob_buf, set_valid, origin)
+        self.store
+            .promote_memory(id, blob_buf, set_valid, origin, partition)
     }
 
     /// Message handler
@@ -253,18 +263,29 @@ impl FileManager {
             FileManagerThreadMsg::ReadFile(sender, id, rel_pos, origin) => {
                 self.read_file(sender, id, rel_pos, origin);
             },
-            FileManagerThreadMsg::PromoteMemory(id, blob_buf, set_valid, origin) => {
+            FileManagerThreadMsg::PromoteMemory(id, blob_buf, set_valid, origin, partition) => {
                 // Only what the message made is the process's own.
-                if self.promote_memory(id, blob_buf, set_valid, origin.clone()) &&
+                if self.promote_memory(id, blob_buf, set_valid, origin.clone(), partition) &&
                     let Some(process) = process
                 {
                     self.store.note_made(process, id, &origin, set_valid);
                 }
             },
-            FileManagerThreadMsg::AddSlicedURLEntry(id, rel_pos, type_string, sender, origin) => {
-                let result =
-                    self.store
-                        .add_sliced_url_entry(id, rel_pos, type_string, origin.clone());
+            FileManagerThreadMsg::AddSlicedURLEntry(
+                id,
+                rel_pos,
+                type_string,
+                sender,
+                origin,
+                partition,
+            ) => {
+                let result = self.store.add_sliced_url_entry(
+                    id,
+                    rel_pos,
+                    type_string,
+                    origin.clone(),
+                    partition,
+                );
                 if let Some(process) = process &&
                     let Ok(new_id) = result
                 {
@@ -280,8 +301,13 @@ impl FileManager {
                 };
                 let _ = sender.send(result);
             },
-            FileManagerThreadMsg::RevokeBlobURL(id, origin, sender) => {
-                let result = self.store.set_blob_url_validity(false, &id, &origin);
+            FileManagerThreadMsg::RevokeBlobURL(id, origin, sender, partition) => {
+                // A URL that the asker cannot read is not one that it can revoke.
+                let result = if self.store.is_open_to(&id, &partition) {
+                    self.store.set_blob_url_validity(false, &id, &origin)
+                } else {
+                    Err(BlobURLStoreError::InvalidFileID)
+                };
                 if let Some(process) = process &&
                     result.is_ok()
                 {
@@ -292,7 +318,8 @@ impl FileManager {
             FileManagerThreadMsg::SetBlobURLPolicy(id, policy, origin) => {
                 self.store.set_blob_url_policy(&id, policy, &origin);
             },
-            FileManagerThreadMsg::ActivateBlobURL(id, sender, origin) => {
+            FileManagerThreadMsg::ActivateBlobURL(id, sender, origin, partition) => {
+                self.store.open_to(&id, partition, &origin);
                 let result = self.store.set_blob_url_validity(true, &id, &origin);
                 if let Some(process) = process &&
                     result.is_ok()
@@ -721,6 +748,7 @@ impl FileManagerStore {
         rel_pos: RelativePos,
         type_string: String,
         origin_in: ImmutableOrigin,
+        partition: BlobPartition,
     ) -> Result<Uuid, BlobURLStoreError> {
         match self.inc_ref(&parent_id, &origin_in) {
             Ok(_) => {
@@ -735,6 +763,7 @@ impl FileManagerStore {
                         // from a BlobImpl::Sliced
                         is_valid_url: AtomicBool::new(true),
                         outstanding_tokens: Default::default(),
+                        partitions: vec![partition],
                         policy: None,
                     },
                 );
@@ -861,6 +890,7 @@ impl FileManagerStore {
                 // Invalid here since create_entry is called by file selection
                 is_valid_url: AtomicBool::new(false),
                 outstanding_tokens: Default::default(),
+                partitions: Vec::new(),
                 policy: None,
             },
         );
@@ -1005,6 +1035,7 @@ impl FileManagerStore {
         blob_buf: BlobBuf,
         set_valid: bool,
         origin: ImmutableOrigin,
+        partition: BlobPartition,
     ) -> bool {
         let mut entries = self.entries.write();
         let Entry::Vacant(vacant) = entries.entry(id) else {
@@ -1016,9 +1047,27 @@ impl FileManagerStore {
             refs: AtomicUsize::new(1),
             is_valid_url: AtomicBool::new(set_valid),
             outstanding_tokens: Default::default(),
+            partitions: vec![partition],
             policy: None,
         });
         true
+    }
+
+    /// Answer the fetches of `partition` too, if `origin_in` is the entry's.
+    fn open_to(&self, id: &Uuid, partition: BlobPartition, origin_in: &ImmutableOrigin) {
+        if let Some(entry) = self.entries.write().get_mut(id) &&
+            entry.origin == *origin_in &&
+            !entry.partitions.contains(&partition)
+        {
+            entry.partitions.push(partition);
+        }
+    }
+
+    fn is_open_to(&self, id: &Uuid, partition: &BlobPartition) -> bool {
+        self.entries
+            .read()
+            .get(id)
+            .is_some_and(|entry| entry.partitions.contains(partition))
     }
 
     /// Only the origin that the entry belongs to says what its pages take over.

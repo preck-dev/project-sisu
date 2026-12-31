@@ -30,6 +30,7 @@ A document or worker that is embedded by the same rule does not reach what its s
 | Cache API | Every method rejects with `SecurityError` | The same |
 | `navigator.storage` | Rejects with `TypeError` | The standard's answer where there is no storage shelf; an estimate would tell how much the site keeps |
 | Shared workers | The constructor throws `SecurityError` | A worker is shared by all of a site's pages; one for each embedding page is not built |
+| `blob:` URLs | Read by the embedded documents (and their workers) of the same origin below the same site in the address field, in any tab, and by no others. A tab opened at one from such a document shows nothing | The address could be passed to the site's server and read below another site. The first process goes by the page that asks |
 | Service workers | `register` and `getRegistration` reject with `SecurityError` | An embedded document does not reach the worker that its site registered, nor registers one |
 
 An HSTS header is not taken from an answer to a request that carries no cookies by the rule, as the list of those hosts would name the person too.
@@ -38,6 +39,8 @@ An HSTS header is not taken from an answer to a request that carries no cookies 
 
 The network is in the first process and reads what that process wrote. A content process is held to it too ([its check](process-broker/2390-embedded-cookies.md)): the first process refuses it the storage of a site that it shows only embedded, keeps the channels of embedded documents apart and connects none of them to a worker.
 
+A content process is not given the list of excepted sites. With each page it is told whether an exception holds for the site at the top above it, and a frame that it makes itself takes that over. So script's own view of a change (`document.cookie`, storage) follows with the next load; the first process follows at once.
+
 ## Private windows
 
 A private session always refuses, whatever the two preferences say (`net_traits::third_party::refuses`). The network knows its state for private pages, `document.cookie` and `cookieStore` know their script thread, the first process knows the records of private processes, and storage, channels and workers go by the page, which is noted as private.
@@ -45,7 +48,7 @@ A private session always refuses, whatever the two preferences say (`net_traits:
 ## Exceptions
 
 - `network_cookies_third_party_blocked` (on): off, and nothing is refused.
-- `network_cookies_third_party_allowed_sites`: host names, separated by commas, each the registered domain of a site in the address field. In its pages embedded sites have their cookies and storage. The window adds a site from the panel of its site button and lists them in Settings.
+- `network_cookies_third_party_allowed_sites`: a list of host names, each the registered domain of a site in the address field. In its pages embedded sites have their cookies and storage. The window adds a site from the panel of its site button and lists them in Settings.
 
 ## In the window
 
@@ -56,4 +59,4 @@ A private session always refuses, whatever the two preferences say (`net_traits:
 
 ## Not kept apart
 
-The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections. `blob:` addresses are compared by their origin alone. With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.
+The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections. With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.

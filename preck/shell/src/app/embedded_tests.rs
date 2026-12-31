@@ -98,6 +98,66 @@ fn the_panel_makes_an_exception_for_the_site_and_takes_it_back() {
     );
 }
 
+/// The section and the focus on its button stay while the page is loaded again, both ways
+/// (issue #2442).
+#[test]
+fn the_focus_stays_on_the_button_while_the_page_is_loaded_again() {
+    let mut app = window(WindowKind::Ordinary);
+    show(&mut app, "https://example.org/");
+    let _ = app.toggle_site_panel();
+    app.site.see(Seen::NewDocument((1, 1)));
+    app.site.see(Seen::AnotherSite(Some((1, 1))));
+    let stays = |app: &App, words: &str| {
+        let button = section(app).and_then(|(_, button)| button);
+        assert_eq!(button.as_deref(), Some(words));
+        assert_eq!(app.access_state().focus, Focus::Panel(Control::Embedded));
+    };
+    for (document, words) in [
+        ((1, 2), strings::EMBEDDED_REFUSE),
+        ((1, 3), strings::EMBEDDED_ALLOW),
+    ] {
+        let _ = app.panel_press(Control::Embedded);
+        stays(&app, words);
+        // The new document is announced before it has asked anything.
+        app.site.see(Seen::NewDocument(document));
+        stays(&app, words);
+    }
+    // What was kept is kept for the one load: the page after it says for itself.
+    app.site.see(Seen::NewDocument((1, 4)));
+    assert_eq!(section(&app), None);
+}
+
+/// "Refuse again" on a page that was allowed and has sent for nothing yet (issue #2442).
+#[test]
+fn refuse_again_leaves_the_button_before_the_page_has_asked() {
+    let mut app = window(WindowKind::Ordinary);
+    show(&mut app, "https://example.org/");
+    app.loaded.borrow_mut().profile.lists.excepted = vec!["example.org".to_owned()];
+    let _ = app.toggle_site_panel();
+    let _ = app.panel_press(Control::Embedded);
+    assert_eq!(
+        section(&app).and_then(|(_, button)| button).as_deref(),
+        Some(strings::EMBEDDED_ALLOW)
+    );
+    assert_eq!(app.access_state().focus, Focus::Panel(Control::Embedded));
+}
+
+/// Another page can come instead of the reload, after Stop or another address: it has asked no
+/// other site, and nothing says that it has (issue #2442).
+#[test]
+fn a_page_of_another_site_in_place_of_the_reload_says_nothing() {
+    let mut app = window(WindowKind::Ordinary);
+    show(&mut app, "https://example.org/");
+    let _ = app.toggle_site_panel();
+    app.site.see(Seen::NewDocument((1, 1)));
+    app.site.see(Seen::AnotherSite(Some((1, 1))));
+    let _ = app.panel_press(Control::Embedded);
+
+    show(&mut app, "https://example.net/");
+    app.site.see(Seen::NewDocument((1, 2)));
+    assert_eq!(section(&app), None);
+}
+
 #[test]
 fn a_private_window_offers_no_exception_and_keeps_none() {
     let mut app = window(WindowKind::Private);
@@ -212,7 +272,7 @@ fn one_run(folder: &Path) {
             prefs.network_cookies_third_party_allowed_sites.clone(),
         )
     };
-    assert_eq!(told(), (true, "kept.example".to_owned()));
+    assert_eq!(told(), (true, vec!["kept.example".to_owned()]));
     // What the engine asks for reaches the panel.
     let deadline = Instant::now() + Duration::from_secs(60);
     while !app.site.asked_another_site() {
@@ -223,7 +283,13 @@ fn one_run(folder: &Path) {
     // The panel.
     show(&mut app, "https://example.org/");
     let _ = app.panel_press(Control::Embedded);
-    assert_eq!(told(), (true, "example.org,kept.example".to_owned()));
+    assert_eq!(
+        told(),
+        (
+            true,
+            vec!["example.org".to_owned(), "kept.example".to_owned()]
+        )
+    );
     // The settings page.
     let mut profile = app.loaded.borrow().profile.clone();
     profile.lists.excepted.clear();
@@ -231,7 +297,7 @@ fn one_run(folder: &Path) {
         .own
         .insert("cookies.third_party".to_owned(), "allowed".to_owned());
     app.apply_profile(&profile);
-    assert_eq!(told(), (false, String::new()));
+    assert_eq!(told(), (false, Vec::new()));
 }
 
 #[test]

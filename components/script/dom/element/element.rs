@@ -5791,6 +5791,11 @@ impl VirtualMethods for Element {
 
         self.fullscreen_removing_steps(cx);
 
+        self.owner_document()
+            .event_handler()
+            .hover_target_is_removed(cx, self, context.parent);
+        self.set_state(cx.no_gc(), ElementState::HOVER, false);
+
         self.unregister_current_id_and_name_attribute(cx);
 
         if element_had_focus_within &&

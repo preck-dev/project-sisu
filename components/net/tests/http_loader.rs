@@ -40,7 +40,7 @@ use net::http_loader::{determine_requests_referrer, serialize_origin};
 use net::resource_thread::AuthCacheEntry;
 use net::test::DECODER_BUFFER_SIZE;
 use net::test_util::make_frame_body;
-use net_traits::blob_url_store::UrlWithBlobClaim;
+use net_traits::blob_url_store::{BlobBuf, UrlWithBlobClaim};
 use net_traits::http_status::HttpStatus;
 use net_traits::request::{
     BackpressureMode, BodyChunkRequest, BodyChunkResponse, BodySource, CredentialsMode,
@@ -60,6 +60,7 @@ use servo_base::id::{Index, PipelineId, PipelineNamespaceId, TEST_PIPELINE_ID, T
 use servo_url::{ImmutableOrigin, ServoUrl};
 use tokio::sync::watch;
 use url::Url;
+use uuid::Uuid;
 
 use crate::{
     create_generic_embedder_proxy_and_receiver, fetch, fetch_with_context, make_body, make_server,
@@ -2691,7 +2692,7 @@ fn test_an_embedded_page_is_sent_no_password() {
             namespace_id: PipelineNamespaceId(2390),
             index: Index::new(index).unwrap(),
         };
-        third_party::note_page(page, above);
+        third_party::note_page(page, above, false);
         let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
             .method(Method::GET)
             .destination(Destination::Document)
@@ -2780,7 +2781,7 @@ fn test_a_request_waits_for_the_note_of_its_page() {
         let note = noted_after.map(|after| {
             std::thread::spawn(move || {
                 std::thread::sleep(after);
-                third_party::note_page(page, Above::Nothing);
+                third_party::note_page(page, Above::Nothing, false);
             })
         });
         fetch_with_context(request, &mut context);
@@ -2799,6 +2800,46 @@ fn test_a_request_waits_for_the_note_of_its_page() {
         );
     }
     let _ = server.close();
+}
+
+/// Which `blob:` URLs a page reads goes by its note, so the fetch waits for it too.
+#[test]
+fn test_a_blob_url_waits_for_the_note_of_its_page() {
+    third_party::every_page_is_noted();
+    let origin = ServoUrl::parse("http://www.example.org/").unwrap();
+    let context = new_fetch_context(None, None, None);
+    let id = Uuid::new_v4();
+    let blob = BlobBuf {
+        filename: None,
+        type_string: "text/plain".into(),
+        size: 3,
+        bytes: Bytes::from_static(b"own"),
+    };
+    context
+        .filemanager
+        .promote_memory(id, blob, true, origin.origin(), None);
+    let url = ServoUrl::parse(&format!("blob:{}{}", origin.as_str(), id.simple())).unwrap();
+    let page = PipelineId {
+        namespace_id: PipelineNamespaceId(2390),
+        index: Index::new(1).unwrap(),
+    };
+    let request = RequestBuilder::new(
+        Some(TEST_WEBVIEW_ID),
+        UrlWithBlobClaim::from_url_without_having_claimed_blob(url),
+        Referrer::NoReferrer,
+    )
+    .origin(origin.origin())
+    .pipeline_id(Some(page))
+    .policy_container(Default::default())
+    .build();
+    let note = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        third_party::note_page(page, Above::Nothing, false);
+    });
+    let mut context = context;
+    let response = fetch_with_context(request, &mut context);
+    note.join().unwrap();
+    assert!(!response.is_network_error(), "{response:?}");
 }
 
 /// An embedded site does not make the browser keep that its host is to be asked over TLS
@@ -2828,7 +2869,7 @@ fn test_no_hsts_is_taken_from_an_embedded_site() {
             namespace_id: PipelineNamespaceId(2392),
             index: Index::new(index).unwrap(),
         };
-        third_party::note_page(page, above);
+        third_party::note_page(page, above, false);
         let request = RequestBuilder::new(
             Some(TEST_WEBVIEW_ID),
             UrlWithBlobClaim::from_url_without_having_claimed_blob(url.clone()),
@@ -2872,7 +2913,7 @@ fn test_an_embedded_websocket_is_sent_no_password() {
             namespace_id: PipelineNamespaceId(2393),
             index: Index::new(index).unwrap(),
         };
-        third_party::note_page(page, above);
+        third_party::note_page(page, above, false);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = ServoUrl::parse(&format!(
             "ws://name:word@{}/",

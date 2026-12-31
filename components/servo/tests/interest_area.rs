@@ -84,6 +84,16 @@ fn test_every_box_is_listed_when_the_preference_says_off() {
     assert_eq!(left_out(&test, &webview, "0"), 0.0);
 }
 
+/// The inspector can highlight any node, also one far away, so its list is whole.
+#[test]
+fn test_every_box_is_listed_while_the_inspector_highlights_a_node() {
+    let (test, webview) = open(PAGE, "always");
+    let highlight = "ServoTestUtils.highlightNode(document.getElementById('far'))";
+    assert_eq!(left_out(&test, &webview, highlight), 0.0);
+    let off = "ServoTestUtils.highlightNode(null)";
+    assert_eq!(left_out(&test, &webview, off), 2.0);
+}
+
 /// Each of these lets `#far` reach into the listed area, or has a reason to keep it listed.
 /// The box after it stays left out.
 #[test]

@@ -2330,7 +2330,7 @@ impl Engine {
         self.servo.set_preferences(vec![
             (
                 "network_cookies_third_party_allowed_sites",
-                PrefValue::Str(embedded.allowed_sites.clone()),
+                PrefValue::from(embedded.allowed_sites.clone()),
             ),
             (
                 "network_cookies_third_party_blocked",

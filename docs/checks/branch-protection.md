@@ -11,10 +11,10 @@ These settings are written down here and applied by the owner or the orchestrato
 Two branches are protected, and so is `servo-upstream`:
 
 - **`dev`**, the default branch, where every pull request lands. It has the rules that `main` had before the two-branch flow (`docs/decisions/0002-dev-and-main.md`).
-- **`main`**, which moves only at a release. It has the same rules, with one change: only a merge commit can land a pull request on it.
+- **`main`**, which moves only at a release. It has the same rules, with two changes: only a merge commit can land a pull request on it, and it requires one check fewer.
 - **`servo-upstream`**, unchanged since #4.
 
-There are three rulesets: `29120974` (`dev: pull requests and checks`), `29118210` (`main: pull requests and checks`) and `29118211` (`servo-upstream: no force pushes, no deletion`). Read any of them with `gh api repos/preck-dev/project-sisu/rulesets/<id>`. The first two require the 15 checks of [The required checks](#the-required-checks) (since 25 December 2026), each pinned to GitHub Actions (`integration_id: 15368`).
+There are three rulesets: `29120974` (`dev: pull requests and checks`), `29118210` (`main: pull requests and checks`) and `29118211` (`servo-upstream: no force pushes, no deletion`). Read any of them with `gh api repos/preck-dev/project-sisu/rulesets/<id>`. The first requires the 16 checks of [The required checks](#the-required-checks) (since 31 December 2026), the second 15 of them (since 25 December 2026), each pinned to GitHub Actions (`integration_id: 15368`).
 
 ## Rulesets, not classic branch protection
 
@@ -42,7 +42,7 @@ gh api repos/preck-dev/project-sisu/rules/branches/main --jq '.[].type'
 gh api repos/preck-dev/project-sisu/rulesets/29118210 --jq '.rules[] | select(.type == "pull_request") | .parameters.allowed_merge_methods'
 ```
 
-The first two should each print the 15 names. The third and fourth should each print `deletion`, `non_fast_forward`, `pull_request` and `required_status_checks` (in some order). The fifth should print `["merge"]`.
+The first should print the 16 names, the second the same without `Linux build-check pictures compared`. The third and fourth should each print `deletion`, `non_fast_forward`, `pull_request` and `required_status_checks` (in some order). The fifth should print `["merge"]`.
 
 ## What each setting does, and why
 
@@ -51,7 +51,7 @@ The first two should each print the 15 names. The third and fourth should each p
 | Setting | Value | Why |
 | --- | --- | --- |
 | Changes only through pull requests (`pull_request`) | on, with 0 required approvals | `CONTRIBUTING.md`: "Nothing lands on `dev` or `main` without a pull request." Zero approvals, because GitHub does not let an author approve their own pull request, and today the pull requests are opened and merged from the owner's account. The review still happens, in the pull request, but GitHub does not count it. Raise the number when there is a second maintainer. |
-| Required checks (`required_status_checks`) | the 15 names of [The required checks](#the-required-checks) | The point of [the checks](../checks.md#the-checks). A pull request cannot be merged until all of them have passed on its latest commit. |
+| Required checks (`required_status_checks`) | the 16 names of [The required checks](#the-required-checks) | The point of [the checks](../checks.md#the-checks). A pull request cannot be merged until all of them have passed on its latest commit. |
 | Checks pinned to GitHub Actions (`integration_id: 15368`) | on | Anyone with write access can set a commit status by hand. Pinning the source means only the real workflow's result counts. |
 | Branch must be up to date (`strict_required_status_checks_policy`) | off | [Below](#why-a-branch-need-not-be-up-to-date). |
 | No bypass (`bypass_actors: []`) | nobody | With an empty list, even the owner's account goes through a pull request. Note that an administrator can still edit the ruleset itself. |
@@ -66,12 +66,13 @@ The first two should each print the 15 names. The third and fourth should each p
 With it on, every merge would force every other open pull request to be updated and to run all the checks again, which is about 18 to 24 minutes of waiting for the slowest of them.
 The checks run again on `dev` after every merge (the `push` trigger), which finds a clash between two pull requests that were each green on their own.
 
-**`main`** (the same rules, except for the one below)
+**`main`** (the same rules, except for the two below)
 
 | Setting | Value | Why |
 | --- | --- | --- |
 | Merge method (`allowed_merge_methods`) | `merge` only | A release is a pull request from `dev` into `main`, and it must be merged with a merge commit. A squash or a rebase would give `main` commits that `dev` does not have, and every later release would conflict with them (`docs/decisions/0002-dev-and-main.md`). With `merge` as the only method, GitHub refuses the other two for any pull request into `main`. |
-| Everything else | as for `dev` | Pull requests only, the same required checks pinned to GitHub Actions, no bypass, no force pushes, no deletion, and linear history and signed commits left off for the reasons above. Deletion is blocked because released history is permanent. |
+| Required checks (`required_status_checks`) | the names of `dev` without `Linux build-check pictures compared`: 15 | A release made from an older tag has no job of that name, so the name would never report and the release could not be merged. |
+| Everything else | as for `dev` | Pull requests only, the required checks pinned to GitHub Actions, no bypass, no force pushes, no deletion, and linear history and signed commits left off for the reasons above. Deletion is blocked because released history is permanent. |
 
 The ruleset does not say that only `dev` may be the head of a pull request into `main`. Nothing in GitHub's rulesets can say it. It is a rule for the people who merge: a pull request into `main` is a release, and a release comes from `dev`.
 
@@ -94,7 +95,7 @@ The ruleset does not say that only `dev` may be the head of a pull request into 
 
 **Why (issue #592).** Each build workflow used to end in a job of the workflow's name that waited for the parts and was the one required. It ran for some seconds, and stood at the end of the queue for a runner for 10 to 40 minutes. With the parts required by their own names, GitHub works out the result itself and no job waits for another. A commit status reported by the last part was not taken: it needs a right to write statuses in a job that runs the pull request's code.
 
-These are the 15 names that the rulesets of `dev` and `main` require. `etc/ci/check_checks_doc.py`, a step of `Style`, fails if this list and the names in the workflows differ.
+These are the 16 names that the ruleset of `dev` requires. The ruleset of `main` requires 15: all but `Linux build-check pictures compared`, since a release made from an older tag has no such job. `etc/ci/check_checks_doc.py`, a step of `Style`, fails if this list and the names in the workflows differ.
 
 - `Clippy`
 - `Dependencies`
@@ -111,6 +112,7 @@ These are the 15 names that the rulesets of `dev` and `main` require. `etc/ci/ch
 - `Windows part (build, smoke tests, crates)`
 - `Windows part (servoshell on Boa)`
 - `Windows part (unit tests)`
+- `Linux build-check pictures compared`
 
 **How they hold.**
 
@@ -118,18 +120,20 @@ These are the 15 names that the rulesets of `dev` and `main` require. `etc/ci/ch
 - A failed or cancelled job does not pass.
 - In a draft the two `changed files` jobs have the names `... (draft)`, so the required name is missing until the whole run is there, although the parts that a short run leaves out show as skipped. For a moment after a pull request is marked ready, the new `changed files` job can have passed while GitHub has not yet made the checks of the parts and the skipped ones of the short run still stand. `Clippy`, which runs again too and takes minutes, is not green in that moment.
 - Each of the two Linux parts that renders the build-check page hands on its pictures and then looks for the other's, and only the other's, so the later one compares them (issue [#2428](https://github.com/preck-dev/project-sisu/issues/2428)). GitHub may not hand out an upload of a moment ago (`No artifacts found for ID`), so a fetch that fails is tried again after 30 seconds and then counts as "not there yet", not as red.
-- A part that compared says so in its output `compared`. When both parts passed and neither said it, the job `Linux build-check pictures compared` runs after them, fetches both and compares; it is red when the pictures differ or cannot be fetched. So no full run is green with nobody having compared, however close together the parts end. In every other run it is skipped and takes no runner. It is not one of the required names: its red shows on the pull request but does not by itself stop a merge.
+- A part that compared says so in its output `compared`. When both parts passed and neither said it, the job `Linux build-check pictures compared` runs after them, fetches both and compares; it is red when the pictures differ or cannot be fetched. So no full run is green with nobody having compared, however close together the parts end. In every other run it is skipped and takes no runner, which counts as passed. `dev` requires it since 31 December 2026, so its red stops a merge there; the job appears only when both Linux builds have ended. `main` does not require it: there its red shows on the pull request but does not by itself stop a merge.
 
-**Changing the rulesets**, for the owner or the orchestrator, when a name in the list changes. The new name has to be on `dev` with its job first. A pull request whose last run is older than the job can lack the name (a change of documents only, or a draft): close it and open it again. Run from the root of an up-to-date checkout of `dev`; the first block writes nothing to GitHub.
+**Changing the rulesets**, for the owner or the orchestrator, when a name in the list changes. The new name has to be on `dev` with its job first, and `main` may require only names that every release has a job for: the block leaves `Linux build-check pictures compared` out for `main`. A pull request whose last run is older than the job can lack the name (a change of documents only, or a draft): close it and open it again. Run from the root of an up-to-date checkout of `dev`; the first block writes nothing to GitHub.
 
 ```sh
 sed -n '/^## The required checks$/,/^## Sources$/p' docs/checks/branch-protection.md | sed -n 's/^- `\([^`]*\)`$/\1/p' |
   jq -R '{context: ., integration_id: 15368}' | jq -s . > checks.json
-test "$(jq length checks.json)" = 15 || echo 'STOP: the list is not whole'
-for id in 29120974 29118210; do
+jq 'map(select(.context != "Linux build-check pictures compared"))' checks.json > checks-main.json
+test "$(jq length checks.json) $(jq length checks-main.json)" = '16 15' || echo 'STOP: the list is not whole'
+for pair in 29120974:checks.json 29118210:checks-main.json; do
+  id=${pair%:*}
   gh api repos/preck-dev/project-sisu/rulesets/$id |
     jq '{name, target, enforcement, bypass_actors, conditions, rules}' > before-$id.json
-  jq --slurpfile checks checks.json '(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) = $checks[0]' before-$id.json > after-$id.json
+  jq --slurpfile checks ${pair#*:} '(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) = $checks[0]' before-$id.json > after-$id.json
   diff before-$id.json after-$id.json
 done
 ```

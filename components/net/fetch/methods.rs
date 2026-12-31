@@ -62,6 +62,7 @@ use crate::fetch::fetch_params::{
 use crate::filemanager_thread::FileManager;
 use crate::http_loader::{
     BackpressureGuard, HttpState, determine_requests_referrer, http_fetch, set_default_accept,
+    wait_for_the_note,
 };
 use crate::protocols::{ProtocolRegistry, is_url_potentially_trustworthy};
 use crate::request_interceptor::RequestInterceptor;
@@ -1388,6 +1389,11 @@ async fn scheme_fetch(
     let url_and_blob_lock = request.current_url_with_blob_claim();
 
     let scheme = url_and_blob_lock.scheme();
+    // A blank frame's page is noted on another channel than its requests come on, and which
+    // blob URLs it has goes by that note.
+    if scheme == "blob" {
+        wait_for_the_note(request.pipeline_id, context.state.is_private).await;
+    }
     match scheme {
         "about" if url_and_blob_lock.path() == "blank" => {
             create_blank_reply(url_and_blob_lock.url(), request.timing_type())

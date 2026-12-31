@@ -215,6 +215,7 @@ impl URLMethods<crate::DomTypeHolder> for URL {
             global.resource_threads().revoke_blob_url(
                 id,
                 origin,
+                global.blob_partition(),
                 global.time_profiler_chan().clone(),
             );
         }

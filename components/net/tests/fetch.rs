@@ -204,7 +204,7 @@ fn test_fetch_blob() {
     let id = Uuid::new_v4();
     context
         .filemanager
-        .promote_memory(id.clone(), blob_buf, true, origin.origin());
+        .promote_memory(id.clone(), blob_buf, true, origin.origin(), None);
     let url = ServoUrl::parse(&format!("blob:{}{}", origin.as_str(), id.simple())).unwrap();
 
     let request = RequestBuilder::new(
@@ -1981,6 +1981,63 @@ fn test_allowcert_ends_at_once_when_the_body_stream_is_closed() {
     closer.join().unwrap();
 }
 
+/// Issue #2444: with no file descriptor left there is no channel for the body, and the request for
+/// the exception fails before the body is asked for. The limit is the whole program's, so the test
+/// runs in a program of its own: this one again.
+#[cfg(target_os = "linux")]
+#[test]
+fn test_allowcert_fails_when_no_channel_can_be_made() {
+    const ALONE: &str = "SERVO_TEST_ALLOWCERT_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "fetch::test_allowcert_fails_when_no_channel_can_be_made",
+                "--nocapture",
+            ])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let mut context = new_fetch_context(None, None, None);
+    let (request, body_receiver) = allowcert_request();
+    let mut before = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `getrlimit` writes a `rlimit` into the pointer, which is valid for the call.
+    assert_eq!(
+        unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut before) },
+        0
+    );
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        ..before
+    };
+    // SAFETY: `setrlimit` reads a `rlimit` from the pointer, which is valid for the call.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &none) }, 0);
+    fetch_with_context(request, &mut context);
+    // SAFETY: as above.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &before) }, 0);
+    let message = body_receiver.try_recv();
+    assert!(message.is_err(), "the body was asked for: {message:?}");
+
+    // With room again the next body is asked for: the refused one is not waited for.
+    let (request, body_receiver) = allowcert_request();
+    let asked =
+        thread::spawn(move || matches!(body_receiver.recv(), Ok(BodyChunkRequest::Connect(_))));
+    fetch_with_context(request, &mut context);
+    assert!(asked.join().unwrap(), "the next body was not asked for");
+}
+
 #[test]
 fn test_allowcert_adds_the_certificate_of_a_body_that_is_written() {
     let _turn = allowcert_turn();
@@ -2226,6 +2283,7 @@ fn a_blob_answers_ranges_as_fetch_says() {
         },
         true,
         origin.origin(),
+        None,
     );
     let url = ServoUrl::parse(&format!("blob:{}{}", origin.as_str(), id.simple())).unwrap();
 

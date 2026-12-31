@@ -1139,6 +1139,7 @@ fn blob_arms(of: &ImmutableOrigin) -> Vec<(&'static str, CoreResourceMsg, Answer
                 },
                 true,
                 o(),
+                None,
             )),
             // Nothing waits for it.
             Box::new(|| true),
@@ -1151,6 +1152,7 @@ fn blob_arms(of: &ImmutableOrigin) -> Vec<(&'static str, CoreResourceMsg, Answer
                 String::new(),
                 slice,
                 o(),
+                None,
             )),
             answered_with_an_origin_error(slice_answer),
         ),
@@ -1179,12 +1181,18 @@ fn blob_arms(of: &ImmutableOrigin) -> Vec<(&'static str, CoreResourceMsg, Answer
                 id,
                 activate,
                 o(),
+                None,
             )),
             answered_with_an_origin_error(activate_answer),
         ),
         (
             "RevokeBlobURL",
-            CoreResourceMsg::ToFileManager(FileManagerThreadMsg::RevokeBlobURL(id, o(), revoke)),
+            CoreResourceMsg::ToFileManager(FileManagerThreadMsg::RevokeBlobURL(
+                id,
+                o(),
+                revoke,
+                None,
+            )),
             answered_with_an_origin_error(revoke_answer),
         ),
     ]
@@ -2319,6 +2327,7 @@ fn check_25_a_process_is_admitted_to_select_files_for_testing_only_when_the_pref
         let (embedder, _port) = crossbeam_channel::unbounded::<EmbedderMsg>();
         admit(
             "test".to_owned(),
+            false,
             &resource_threads,
             &storage_threads,
             embedder,

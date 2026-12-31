@@ -11,7 +11,7 @@ use net_traits::blob_url_store::{BlobURLStoreError, parse_blob_url};
 use net_traits::http_status::HttpStatus;
 use net_traits::request::Request;
 use net_traits::response::{Response, ResponseBody};
-use net_traits::{NetworkError, ResourceFetchTiming};
+use net_traits::{NetworkError, ResourceFetchTiming, third_party};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::byte_range::ByteRange;
@@ -69,12 +69,18 @@ impl ProtocolHandler for BlobProtocolHander {
         *done_chan = Some((done_sender.clone(), done_receiver));
         *response.body.lock() = ResponseBody::Receiving(vec![]);
 
+        // By the page that asks, as the first process noted it. No page: the embedder.
+        let partition = request
+            .pipeline_id
+            .and_then(|page| third_party::blob_partition(page, &origin));
+
         if let Err(err) = context.filemanager.fetch_file(
             &mut done_sender,
             context.cancellation_listener.clone(),
             file_id,
             &context.file_token,
             origin,
+            &partition,
             &mut response,
             range,
         ) {

@@ -3468,14 +3468,13 @@ impl ScriptThread {
     }
 
     pub(crate) fn spawn_pipeline(&self, cx: &mut JSContext, new_pipeline_info: NewPipelineInfo) {
-        third_party::note_page(
+        // Private: for the workers of the page, whose threads do not know their session.
+        third_party::note_told_page(
             new_pipeline_info.new_pipeline_id,
             (*new_pipeline_info.above).clone(),
+            self.is_private,
+            new_pipeline_info.excepted,
         );
-        // For the workers of the page, whose threads do not know their session.
-        if self.is_private {
-            third_party::note_private_page(new_pipeline_info.new_pipeline_id);
-        }
         self.profile_event(
             ScriptThreadEventCategory::SpawnPipeline,
             Some(new_pipeline_info.new_pipeline_id),

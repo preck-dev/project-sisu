@@ -14,12 +14,11 @@ use background_hang_monitor_api::HangAlert;
 use crossbeam_channel::Sender;
 use embedder_traits::{EmbedderMsg, EventLoopWaker, ScriptToEmbedderChan};
 use fonts_traits::{SystemFontServiceMessage, SystemFontServiceProxySender};
-use ipc_channel::router::ROUTER;
 use net_traits::ResourceThreads;
 use paint_api::{CrossProcessPaintApi, PaintMessage};
 use profile_traits::{mem, time};
 use serde::{Deserialize, Serialize};
-use servo_base::generic_channel::{self, GenericCallback, GenericSend, GenericSender, SendError};
+use servo_base::generic_channel::{GenericCallback, GenericSend, GenericSender, SendError};
 use servo_base::id::PipelineNamespaceRequest;
 use servo_constellation_traits::{
     ScriptToConstellationMessage, ScriptToConstellationSender, ServiceWorkerManagerMsg,
@@ -32,6 +31,7 @@ use crate::gate::{gate, gate_answering_notify, gate_late, gate_late_with_claims}
 use crate::record::ProcessRecord;
 use crate::{
     Refused, constellation, embedder, fonts, paint, profilers, resource, service_workers, storage,
+    trail,
 };
 
 /// What a content process is given, and what the first process keeps to know it by.
@@ -50,15 +50,21 @@ pub struct Admitted {
 /// ones that every process shared and that the first process keeps; each channel of the content
 /// process ends in a gate that passes what the rules allow on to them.
 ///
-/// The gates are threads of the first process, which end with the process.
+/// The gates are threads of the first process, which end with the process. `private` says whether
+/// the process is that of private pages: it has no default, so that no caller leaves it out.
 pub fn admit(
     label: String,
+    private: bool,
     resource_threads: &ResourceThreads,
     storage_threads: &StorageThreads,
     embedder_chan: Sender<EmbedderMsg>,
     waker: Box<dyn EventLoopWaker>,
 ) -> Admitted {
     let record = ProcessRecord::new(label);
+    if private {
+        record.set_private_session();
+    }
+    trail::note_admitted(record.label(), record.is_private_session());
     // With this preference, which WebDriver turns on, a page's script may ask for files by their
     // paths. It is given none that WebDriver did not name, and the asking is not held against the
     // process (check 25).
@@ -366,13 +372,18 @@ pub struct AdmittedWorker {
 
 /// Make the channel to the network of a worker manager's process for `origin`. This is all that a
 /// service worker's manager is given; a shared worker's manager also has storage
-/// ([`admit_storage_threads`] with the same record).
+/// ([`admit_storage_threads`] with the same record). `private`: as for [`admit`].
 pub fn admit_worker(
     label: String,
     origin: &ImmutableOrigin,
     resource_threads: &ResourceThreads,
+    private: bool,
 ) -> AdmittedWorker {
     let record = ProcessRecord::for_origin(label, origin);
+    if private {
+        record.set_private_session();
+    }
+    trail::note_admitted(record.label(), record.is_private_session());
     // The first message that passes on each channel of the manager is logged, so that the smoke
     // test sees that the manager's channels are its own (check 37).
     record.announce_passes();
@@ -437,45 +448,9 @@ where
     })
 }
 
-/// The process's own sender in place of `target`, a sender of the first process that has no rules
-/// of its own here: what the process writes is passed on as it is, by a route in the process's
-/// group (see [`admit_callback`]). Only when the engine runs in several processes.
-///
-/// Only for a `target` whose reader never waits: the send runs on the router's thread, which all
-/// processes share (#719).
-pub fn admit_relay<T>(record: &Arc<ProcessRecord>, target: GenericSender<T>) -> GenericSender<T>
-where
-    T: for<'de> Deserialize<'de> + Serialize + Send + 'static,
-{
-    let Some((sender, receiver)) = generic_channel::channel::<T>() else {
-        log::error!("No channel for the content process could be made");
-        return GenericSender::dead();
-    };
-    let receiver = receiver.into_ipc().expect("several processes");
-    let writer = record.unreadable_report();
-    let checked = Arc::clone(record);
-    ROUTER.add_typed_route_in_group(
-        receiver,
-        writer.group(),
-        Box::new(move |message| {
-            let _end = writer.end_at_panic();
-            match message {
-                // An error of the send means that the first process is shutting down.
-                Ok(message) => {
-                    // As in `gate.rs` (#1334).
-                    if !checked.broke_the_rules() {
-                        let _ = target.send(message);
-                    }
-                },
-                Err(error) => log::warn!("A message of a content process cannot be read: {error}"),
-            }
-        }),
-    );
-    sender
-}
-
-/// As [`admit_relay`], for the channel to painting of a process that gets no rules there (F21):
-/// a service worker manager.
+/// The channel to painting of a process that gets no rules there (F21): a service worker manager.
+/// What the process writes is passed on as it is, by a route in the process's group (see
+/// [`admit_callback`]).
 pub fn admit_paint_relay(
     record: &Arc<ProcessRecord>,
     sender: Sender<Result<PaintMessage, SendError>>,

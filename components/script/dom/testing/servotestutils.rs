@@ -90,6 +90,13 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         global.as_window().layout().left_out_of_last_list()
     }
 
+    fn HighlightNode(global: &GlobalScope, node: Option<&Node>) {
+        #[cfg(feature = "devtools")]
+        global.as_window().Document().highlight_dom_node(node);
+        #[cfg(not(feature = "devtools"))]
+        let _ = (global, node);
+    }
+
     fn Js_backtrace(_: &GlobalScope) {
         println!("Current JS stack:");
         let rust_stack = Backtrace::new();
