@@ -128,8 +128,8 @@ impl Tab {
             .expect("the script did not run")
     }
 
-    /// Waits for a line of the log that begins with `start`, takes the log and gives the line.
-    fn hear(&self, start: &str) -> String {
+    /// Waits for a line of the log that begins with `start` and takes it out of the log.
+    fn hear(&self, start: &str) {
         let script = format!("window.log?.find((line) => line.startsWith('{start}')) ?? null");
         let heard = RefCell::new(None);
         let limit = page_limit(Duration::from_secs(10));
@@ -139,11 +139,14 @@ impl Tab {
             }
             heard.borrow().is_none()
         });
-        let heard = heard.into_inner().unwrap_or_else(|| {
-            panic!("nothing said of {start}: {:?}", self.run("window.log"));
-        });
-        self.run("log.length = 0");
-        heard
+        assert!(
+            heard.borrow().is_some(),
+            "nothing said of {start}: {:?}",
+            self.run("window.log")
+        );
+        self.run(&format!(
+            "log.splice(log.findIndex((line) => line.startsWith('{start}')), 1)"
+        ));
     }
 
     /// Tells the frame `name` to do `what` and waits until it has.
