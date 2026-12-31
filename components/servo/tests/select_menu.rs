@@ -479,7 +479,7 @@ fn test_select_validity_is_right_after_setting_selected_index() {
          form.append(select);\
          select.required = true;\
          make(select, 'option', '');\
-         make(select, 'option', 'a');\
+         make(select, 'option', 'a');",
     );
 
     for (index, expected) in [(1, "10110"), (0, "01001"), (1, "10110"), (-1, "01001")] {
