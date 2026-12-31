@@ -77,6 +77,7 @@ mod find;
 mod group_menu;
 mod menu;
 mod notice;
+mod page_message;
 mod pages;
 mod panel;
 mod question;
@@ -96,6 +97,8 @@ use self::menu::{menu_button_node, menu_nodes};
 pub use self::menu::{menu_stop_node, menu_stop_of};
 use self::notice::notice_nodes;
 pub use self::notice::{line_button_node, line_button_of, ours_button_node, ours_button_of};
+use self::page_message::page_message_nodes;
+pub use self::page_message::{page_message_node, page_message_stop_of};
 pub use self::pages::{
     BookmarksTree, HistoryTree, Star, bookmarks_item_of, bookmarks_node, history_item_of,
     history_node,
@@ -289,6 +292,13 @@ const GROUP_MENU_STOP: u64 = 870_000;
 /// The drop-down list of a `<select>`, its groups and its options: a page may give it very many,
 /// so their numbers are far above the others and below [`TAB_MENU_WINDOW`].
 pub const SELECT: NodeId = NodeId(75);
+/// The box of a page's `alert`, `confirm` or `prompt`, its words and its controls.
+pub const MESSAGE: NodeId = NodeId(4);
+const MESSAGE_TEXT: NodeId = NodeId(5);
+const MESSAGE_FIELD: NodeId = NodeId(6);
+const MESSAGE_TICK: NodeId = NodeId(7);
+const MESSAGE_CANCEL: NodeId = NodeId(8);
+const MESSAGE_ACCEPT: NodeId = NodeId(9);
 const SELECT_GROUP: u64 = 2_000_000_000;
 const SELECT_OPTION: u64 = 3_000_000_000;
 const SELECT_SPAN: u64 = 1_000_000_000;
@@ -373,6 +383,7 @@ pub fn node_of(focus: Focus) -> NodeId {
         Focus::MenuButton => MENU_BUTTON,
         Focus::Menu(None) => MENU,
         Focus::Menu(Some(stop)) => menu_stop_node(stop),
+        Focus::Message(stop) => page_message_node(stop),
         Focus::Select(None) => SELECT,
         Focus::Select(Some(option)) => select_option_node(option),
         Focus::TabMenu(None) => TAB_MENU,
@@ -439,6 +450,9 @@ pub fn focus_of(node: NodeId, tabs: usize) -> Option<Focus> {
     }
     if let Some(stop) = menu_stop_of(node) {
         return Some(Focus::Menu(Some(stop)));
+    }
+    if let Some(stop) = page_message_stop_of(node) {
+        return Some(Focus::Message(stop));
     }
     if node == SELECT {
         return Some(Focus::Select(None));
@@ -619,9 +633,13 @@ pub enum Part {
     Menu,
     MenuLine,
     MenuStop(crate::menu::Stop),
+    /// The box of a page's message and a control of it.
+    PageMessage,
+    PageMessageStop(crate::page_message::Stop),
     /// The open drop-down list of a `<select>` and an option of it.
     SelectList,
     SelectOption(usize),
+    SelectGroup(usize),
     /// The open menu of a tab and an entry of it.
     TabMenu,
     TabMenuStop(crate::tab_menu::Stop),
@@ -783,6 +801,8 @@ pub struct State {
     pub menu_dot: bool,
     /// The drop-down list of the page's `<select>`, while it is open.
     pub select: Option<crate::select::List>,
+    /// The box of the shown page's `alert`, `confirm` or `prompt`.
+    pub page_message: Option<crate::page_message::Shown>,
     /// The menu of a tab, while it is open.
     pub tab_menu: Option<crate::tab_menu::TabMenu>,
     /// The menu of a group of tabs, while it is open.
@@ -927,6 +947,9 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     }
     if state.menu.is_some() {
         window_children.push(MENU);
+    }
+    if state.page_message.is_some() {
+        window_children.push(MESSAGE);
     }
     if state.select.is_some() {
         window_children.push(SELECT);
@@ -1268,6 +1291,9 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     downloads_nodes(state, layout, &mut nodes);
     if let Some(menu) = &state.menu {
         menu_nodes(menu, layout, &mut nodes);
+    }
+    if let Some(shown) = &state.page_message {
+        page_message_nodes(shown, layout, &mut nodes);
     }
     if let Some(list) = &state.select {
         select_nodes(list, layout, &mut nodes);

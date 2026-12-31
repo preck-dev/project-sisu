@@ -102,6 +102,15 @@ pub const TAB_MENU_CLOSE: &str = "Close tab";
 /// The name of the drop-down list of a page's `<select>`, for a screen reader: the engine does
 /// not say what the page calls it.
 pub const SELECT_LIST: &str = "Choices";
+
+/// The box of a page's `alert`, `confirm` or `prompt`: its heading, which names the site by the
+/// origin of the document that asks, and its controls.
+pub const MESSAGE_FROM_SITE: &str = "{site} says";
+pub const MESSAGE_FROM_PAGE: &str = "This page says";
+pub const MESSAGE_STOP: &str = "Stop this site from showing more messages";
+pub const MESSAGE_FIELD: &str = "Your answer";
+pub const MESSAGE_OK: &str = "OK";
+pub const MESSAGE_CANCEL: &str = "Cancel";
 pub const TAB_MENU_MOVE_TO_NEW: &str = "Move to a new window";
 
 /// "Move to window: ...", with the name of that window's shown tab.

@@ -93,6 +93,7 @@ impl App {
             downloads_page: self.downloads_screen(),
             menu: self.open_menu_data(),
             select: self.select_data(),
+            page_message: self.page_message.clone(),
             tab_menu: self.tab_menu_data(),
             group_menu: self.group_menu_data(),
             close_question: self.close_question,
@@ -152,6 +153,7 @@ impl App {
         );
         wanted.extend(menu_view::wanted(&self.surveyable_state()));
         wanted.extend(crate::select_view::wanted(&self.surveyable_state()));
+        wanted.extend(page_message::wanted(self.page_message.as_ref()));
         wanted.extend(crate::tab_menu_view::wanted(&self.surveyable_state()));
         wanted.extend(crate::group_menu_view::wanted(&self.surveyable_state()));
         wanted.extend(self.sidebar().into_iter().flat_map(|side| {
@@ -480,6 +482,25 @@ impl App {
                 Some(ActionData::Value(value)) => self.group_named(&value),
                 _ => Task::none(),
             };
+        }
+        if let Some(stop) = access::page_message_stop_of(request.target_node) {
+            match (request.action, stop, &request.data) {
+                (AccessAction::Click, crate::page_message::Stop::Accept, _) => {
+                    return self.answer_shown_message(true);
+                },
+                (AccessAction::Click, crate::page_message::Stop::Cancel, _) => {
+                    return self.answer_shown_message(false);
+                },
+                (AccessAction::Click, crate::page_message::Stop::Tick, _) => {
+                    return self.message_ticked();
+                },
+                (
+                    AccessAction::SetValue,
+                    crate::page_message::Stop::Field,
+                    Some(ActionData::Value(value)),
+                ) => return self.message_value_set(value),
+                _ => {},
+            }
         }
         // Before the menu of a tab, whose numbers have no upper end.
         if request.action == AccessAction::Click &&

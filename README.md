@@ -217,7 +217,7 @@ None of this exists yet, unless the row says otherwise. The phases are the [road
 
 The main ones. [docs/limitations.md](docs/limitations.md) has each in full.
 
-- **It is not a browser yet.** No message boxes, pickers or context menus of a page (the list of a `<select>` opens), and Tab does not go through a page's links.
+- **It is not a browser yet.** No pickers or context menus of a page (its message boxes and the list of a `<select>` work), and Tab does not go through a page's links.
 - **What you do is kept unencrypted on your computer,** in a folder of your account that Settings shows. Whoever can read your files can read it.
 - **Nothing is blocked by default:** no blocker lists are shipped.
 - **No updates and no crash reports,** and the first-run screen is switched off. Watch the releases yourself.
