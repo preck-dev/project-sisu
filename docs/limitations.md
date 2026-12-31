@@ -19,8 +19,9 @@ What the browser cannot do yet, in full. The short list is in the [README](../RE
 
 ## Downloads and systems
 
-- **The only downloads are unsigned test builds for Windows:** the zip of a release, and the builds of the automated checks. They have no audio or video, Windows may warn about them, and as far as we know only one person has tried one on a real Windows computer. There is no installer, and nothing to download for Linux or macOS.
-- **Linux is tested by hand on Debian 13 only. Windows is built and tested by the automated checks only:** nobody has followed the build steps by hand on a freshly installed Windows. Other systems are not tested by us ([docs/building.md](building.md)).
+- **The only downloads are unsigned test builds:** for Windows the zip of a release and the builds of the automated checks, and for Linux (x86-64) the `.tar.gz` of a release from 0.8.3 on. They have no audio or video, Windows may warn about them, and as far as we know only one person has tried one on a real Windows computer. There is no installer, and nothing to download for macOS or ARM.
+- **The Linux download has been tried only by programs, in containers** of Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13 and Fedora, in a virtual X server and in a Wayland compositor without a screen. It has not been tried with a graphics card or its driver, on a real screen or in a desktop session. It takes its libraries from the system ([docs/shell.md](shell.md#download-a-linux-build)).
+- **The build from source on Linux is tested by hand on Debian 13 only. Windows is built and tested by the automated checks only:** nobody has followed the build steps by hand on a freshly installed Windows. Other systems are not tested by us ([docs/building.md](building.md)).
 
 ## The engine
 

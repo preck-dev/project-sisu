@@ -124,6 +124,24 @@ You do not need to build anything to try the window, or to test servoshell with 
 
 **A release is older than `dev`, and may be older than this page.** The newest, 0.8.2, is 0.8.0, made from `dev` of 29 December 2026, with the corrections of 0.8.1 and 0.8.2, and is built with SpiderMonkey, where a build of `dev` has Boa. What was merged into `dev` since then is in a test build of `dev` only.
 
+### Download a Linux build
+
+A release from 0.8.3 on has, in its list of files, `shell-<version>-linux-x86_64.tar.gz` and `shell-<version>-linux-x86_64.tar.gz.sha256`, made from the release's tag ([checks/releases.md](checks/releases.md#releases)). No sign-in is needed. **It is an unsigned test build of an unfinished browser,** and everything said above about the Windows test build's state holds here too: it cannot yet run real web sites well, it has no audio or video, it runs pages with SpiderMonkey, and it has no sandbox that holds. Do not use it for anything that matters.
+
+```sh
+sha256sum -c shell-<version>-linux-x86_64.tar.gz.sha256
+tar -xzf shell-<version>-linux-x86_64.tar.gz
+cd shell-<version>-linux-x86_64
+./preck-shell
+```
+
+- **Systems.** x86-64 with glibc: Ubuntu 22.04 and newer, Debian 12 and 13, and the Fedora release that was current when it was built. Other distributions and ARM are not tried.
+- **What must be installed.** The archive brings no library. Its `README.txt` has the `apt` and `dnf` commands; a desktop installation usually has all of it. `preck-shell` is a script that looks for the libraries and names a missing one before it starts the program, `preck-shell.bin`.
+- **Display and drawing.** X11 or Wayland, in a desktop session. `--software` draws the window on the processor.
+- **What differs from Windows.** The libraries, Mesa and the graphics drivers come from the system and are updated by it, not by us. It is a `.tar.gz` with no installer and no menu entry. The limits of a Wayland window in [Using it](#using-it) apply.
+- **What was tried.** The release job starts it in containers of the systems above, in a virtual X server and in a Wayland compositor without a screen. Nobody has tried it with a graphics card's driver, on a real screen or in a desktop session.
+- **Licences.** `LICENSE`, `LICENCES.html` (the page that `--licences` opens, naming the tag), `licences/SYSTEM-LIBRARIES.txt` with the licence files of the libraries that it expects from the system, and `SOURCE.txt`, which names the tag and commit.
+
 ## Using it
 
 - **Address bar.** Type and press Enter. What is an address and what is a search follows rules S1 to S9 of [the address field](design/ux/address-field.md): a full address is used as typed, the full path of a file becomes a `file:` address, a name that looks like a host gets `https://` or `http://` in front, and **words are searched for with Qwant** when Enter is pressed (a leading `?` always searches). While a person types, a panel under the field says what Enter will do and offers up to seven rows from this computer: open tabs, bookmarks and history. **Nothing is sent while typing** (`preck-shell --check-typing`, run under `strace` by the Linux check). `javascript:…` is refused with a message under the address field, and an address of a kind that the browser cannot open (`ftp://…`, `mailto:…`, and the others of rule S5) with the sentence of the line under the toolbar, "This browser cannot open ftp addresses." An address given on the command line is never searched for: text that is not an address is refused there. While the page loads, the address bar shows the address the engine reports, which is also what it shows after a link was followed. A page that fails to load, a certificate that cannot be checked, and an address of a kind that a link sent the tab to have pages and a line of their own: see [When a site does not work](#when-a-site-does-not-work-issue-291).
