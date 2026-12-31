@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) Preck.Dev
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Select page</title>
+<style>
+  body { margin: 0; }
+  h1 { height: 10vh; margin: 0; font-size: 24px; }
+  select { display: block; width: 100%; height: 60vh; font-size: 24px; }
+</style>
+</head>
+<body>
+<h1 id="said">Nothing chosen</h1>
+<!-- The control is large, so that a press in the middle of the window is a press on it. -->
+<select id="fruit">
+  <option>Apple</option>
+  <option disabled>Banana</option>
+  <optgroup label="Stone fruit">
+    <option>Cherry</option>
+    <option>Plum</option>
+  </optgroup>
+</select>
+<script>
+  const fruit = document.getElementById("fruit");
+  fruit.addEventListener("change", () => {
+    document.getElementById("said").textContent = "Chosen: " + fruit.value;
+    document.title = "Chosen: " + fruit.value;
+  });
+</script>
+</body>
+</html>

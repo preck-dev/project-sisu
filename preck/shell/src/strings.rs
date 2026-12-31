@@ -98,6 +98,10 @@ pub const TAB_MENU: &str = "Tab menu";
 pub const TAB_MENU_NEW_GROUP: &str = "Add to new group";
 pub const TAB_MENU_REMOVE: &str = "Remove from group";
 pub const TAB_MENU_CLOSE: &str = "Close tab";
+
+/// The name of the drop-down list of a page's `<select>`, for a screen reader: the engine does
+/// not say what the page calls it.
+pub const SELECT_LIST: &str = "Choices";
 pub const TAB_MENU_MOVE_TO_NEW: &str = "Move to a new window";
 
 /// "Move to window: ...", with the name of that window's shown tab.

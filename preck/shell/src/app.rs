@@ -151,6 +151,7 @@ mod reveal;
 mod row_menu_tests;
 #[cfg(test)]
 mod scrolled_places_tests;
+mod select;
 mod settings_page;
 mod sidebar;
 mod site_panel;
@@ -259,10 +260,12 @@ enum Area {
     GroupMenu,
     SitePanel,
     Report,
+    Select,
 }
 
 impl Area {
-    const ALL: [Area; 6] = [
+    const ALL: [Area; 7] = [
+        Area::Select,
         Area::DownloadsPanel,
         Area::Menu,
         Area::TabMenu,
@@ -276,6 +279,7 @@ impl Area {
         match self {
             Area::DownloadsPanel => widget::Id::new(download_view::PANEL_SCROLL_ID),
             Area::Menu => widget::Id::new(menu_view::SCROLL_ID),
+            Area::Select => widget::Id::new(crate::select_view::SCROLL_ID),
             Area::TabMenu => widget::Id::new(crate::tab_menu_view::SCROLL_ID),
             Area::GroupMenu => widget::Id::new(crate::group_menu_view::SCROLL_ID),
             Area::SitePanel => widget::Id::new(site_view::SCROLL_ID),
@@ -288,6 +292,7 @@ impl Area {
         match part {
             Part::DownloadsPanelStop(_) | Part::DownloadsPanelRow(_) => Some(Area::DownloadsPanel),
             Part::MenuLine | Part::MenuStop(_) => Some(Area::Menu),
+            Part::SelectOption(_) => Some(Area::Select),
             Part::TabMenuStop(_) => Some(Area::TabMenu),
             Part::GroupMenuStop(_) => Some(Area::GroupMenu),
             Part::PanelHeading | Part::PanelControl(_) => Some(Area::SitePanel),
@@ -728,6 +733,11 @@ enum Message {
     /// The right button was pressed on the row of tabs.
     TabsContext,
     /// An entry of the menu of a tab was pressed.
+    /// An option of the drop-down list of the page's `<select>` was pressed, the list was
+    /// scrolled, and a press beside it (`app/select.rs`).
+    SelectPressed(usize),
+    SelectScrolled(f32),
+    LeaveSelect,
     TabMenuPressed(crate::tab_menu::Stop),
     /// A click outside the menu of a tab, which closes it.
     CloseTabMenu,
@@ -965,6 +975,10 @@ struct App {
     downloads_search: String,
     /// Whether the menu is open, and the line about an update (`app/menu.rs`).
     menu: menu::MenuState,
+    /// The drop-down list of the page's `<select>`, while it is open (`app/select.rs`), and the
+    /// key press that it took last, which the page is not given.
+    select: Option<select::Open>,
+    select_took: Option<Shortcut>,
     /// The menu of a tab, while it is open (`app/tab_menu.rs`).
     tab_menu: Option<tab_menu::Open>,
     /// What the last download to end said, for the line at the foot of the page, until the next
@@ -1121,6 +1135,8 @@ impl App {
             Some(top) => Task::batch([top, task]),
             None => task,
         };
+        // The drop-down list that the shown page waits for (`app/select.rs`).
+        let task = Task::batch([task, self.follow_select()]);
         // A control that had the keyboard may have gone (a button that was disabled).
         let task = match self.settle_focus() {
             Some(moved) => Task::batch([task, moved]),
@@ -1360,6 +1376,9 @@ impl App {
             },
             Message::InMenu => Task::none(),
             Message::TabsContext => self.tabs_context(),
+            Message::SelectPressed(option) => self.select_press(option),
+            Message::SelectScrolled(offset) => self.select_scrolled(offset),
+            Message::LeaveSelect => self.leave_select(),
             Message::TabMenuPressed(stop) => self.tab_menu_press(stop),
             Message::CloseTabMenu => self.close_tab_menu(),
             Message::GroupMenuPressed(stop) => self.group_menu_press(stop),
@@ -1561,7 +1580,13 @@ impl App {
             },
             Message::Page(event) => {
                 let resized = matches!(event, PageEvent::Resized(_));
-                let task = self.page_event(event);
+                // The list stands where its `<select>` was at the size before.
+                let left = if resized {
+                    self.leave_select()
+                } else {
+                    Task::none()
+                };
+                let task = Task::batch([left, self.page_event(event)]);
                 // The page area changing size means the whole window has: look at it again.
                 if resized && self.access.attached {
                     Task::batch([task, self.survey()])
@@ -1575,7 +1600,8 @@ impl App {
                     self.apply_size();
                     self.publish_tree(false);
                 }
-                self.fit_window()
+                let left = self.leave_select();
+                Task::batch([left, self.fit_window()])
             },
             // Windows reports a minimised window as one of no size (issue #990). The size from
             // before stays, for the window and for the page.

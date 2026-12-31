@@ -71,6 +71,8 @@ use crate::{keep_awake, limit, private_clipboard};
 
 mod clear;
 mod find;
+mod select;
+pub use select::SelectAsk;
 mod location;
 mod stop;
 mod websites;
@@ -262,6 +264,8 @@ struct Shared {
     /// engine's request for an input method), so that the system's input method can be put
     /// beside it.
     input_method: RefCell<Option<(EmbedderControlId, InputArea)>>,
+    /// The `<select>` whose list the page waits for (`engine/select.rs`).
+    select: select::Selects,
     /// The notifications that pages were allowed to show and that the window has not taken yet,
     /// in order (`Engine::take_notifications`).
     notifications: RefCell<Vec<Incoming>>,
@@ -684,8 +688,9 @@ impl WebViewDelegate for Delegate {
     /// Told for every document, also for one after which the load status does not change.
     fn notify_new_document(&self, webview: WebView, document: PipelineId) {
         self.0.document.set(self.0.document.get() + 1);
-        // The field of the old document has gone with it.
+        // The field of the old document has gone with it, and so has its list.
         *self.0.input_method.borrow_mut() = None;
+        self.0.select.drop_all();
         // A new document replaces the one on screen (the site button's rule SN3).
         self.0
             .seen
@@ -856,12 +861,15 @@ impl WebViewDelegate for Delegate {
         self.0.changed();
     }
 
-    /// A field of the page took the keyboard and wants the system's input method beside it. The
-    /// other kinds of control (a list to choose from, a colour, a file, a dialog of the page, a
-    /// menu) are not drawn by the window yet and are left unanswered, which the engine takes as
-    /// no answer (`docs/shell.md`).
+    /// A field of the page took the keyboard and wants the system's input method beside it, or a
+    /// `<select>` wants its list (`engine/select.rs`). The other kinds of control (a colour, a
+    /// file, a dialog of the page, a menu) are not drawn by the window yet and are left
+    /// unanswered, which the engine takes as no answer (`docs/shell.md`).
     fn show_embedder_control(&self, _webview: WebView, control: EmbedderControl) {
-        if let EmbedderControl::InputMethod(method) = control {
+        if let EmbedderControl::SelectElement(select) = control {
+            self.0.select.show(select);
+            self.0.changed();
+        } else if let EmbedderControl::InputMethod(method) = control {
             let area = method.position();
             let area = InputArea {
                 x: area.min.x as f32,
@@ -876,6 +884,7 @@ impl WebViewDelegate for Delegate {
     }
 
     fn hide_embedder_control(&self, _webview: WebView, control: EmbedderControlId) {
+        self.0.select.hide(control);
         let mut shown = self.0.input_method.borrow_mut();
         if shown.is_some_and(|(id, _)| id == control) {
             *shown = None;
@@ -960,6 +969,7 @@ impl WebViewDelegate for Delegate {
     }
 
     fn notify_crashed(&self, _webview: WebView, reason: String, backtrace: Option<String>) {
+        self.0.select.drop_all();
         *self.0.crashed.borrow_mut() = Some(Crash::new(reason, backtrace.as_deref()));
         *self.0.failure.borrow_mut() = None;
         self.0.asked_after_crash.set(false);
@@ -2226,7 +2236,10 @@ impl Engine {
         // What nobody reads is not built, and what it sent is not kept.
         left.webview.set_accessibility_active(false);
         left.shared.tree_updates.take();
+        // A list is only ever that of the page on screen: a page in the back has none.
+        left.shared.select.drop_all();
         self.active = index;
+        self.view().shared.select.drop_all();
         self.show_active();
     }
 

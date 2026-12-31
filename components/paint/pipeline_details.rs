@@ -5,7 +5,9 @@
 use std::collections::VecDeque;
 
 use euclid::Scale;
-use paint_api::display_list::{MOST_PROPERTY_UPDATES, PaintTimingInfo, PropertyUpdate, ScrollTree};
+use paint_api::display_list::{
+    MOST_PROPERTY_UPDATES, PaintTimingInfo, PropertyUpdate, ScriptBlocks, ScrollTree,
+};
 use paint_api::{CompositionPipeline, PipelineExitSource};
 use rustc_hash::FxHashMap;
 use servo_base::Epoch;
@@ -110,9 +112,9 @@ pub(crate) struct PipelineDetails {
     /// nodes in `Paint` before forwarding new offsets to WebRender.
     pub scroll_tree: ScrollTree,
 
-    /// Whether a wheel event over this pipeline waits for script, which may prevent the scroll:
-    /// what the last display list said, and `true` before the first one.
-    pub can_prevent_wheel: bool,
+    /// The scrolls that wait for script anywhere over this pipeline: what the last display
+    /// list said, and both before the first one.
+    pub blocks_everywhere: ScriptBlocks,
 
     /// The paint metric status of the first paint.
     pub first_paint_metric: PaintMetricState,
@@ -170,7 +172,7 @@ impl PipelineDetails {
             parent_pipeline_id: None,
             children: Default::default(),
             iframes: Default::default(),
-            can_prevent_wheel: true,
+            blocks_everywhere: ScriptBlocks::ALL,
             viewport_scale: None,
             animations_running: false,
             animation_callbacks_running: false,

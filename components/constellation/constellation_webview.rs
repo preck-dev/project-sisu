@@ -1098,6 +1098,7 @@ mod tests {
                     point_in_viewport: point,
                     external_scroll_id: ExternalScrollId(0, pipeline_id.into()),
                     touch_action: TouchAction::Auto,
+                    blocks: Default::default(),
                 }),
                 pressed_mouse_buttons: Default::default(),
                 active_keyboard_modifiers: Default::default(),

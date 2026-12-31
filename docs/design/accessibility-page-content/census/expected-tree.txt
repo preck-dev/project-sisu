@@ -44,7 +44,6 @@ Window (no name) focusable
           Paragraph (no name) <p id=p-lang>
           Paragraph (no name) <p id=generated>
           Paragraph (no name) <p id=invisible>
-          Paragraph (no name) <p id=hidden-aria>
           Paragraph (no name) <p id=p-title>
           Splitter (no name) <hr id=hr>
         Region "Lists" <section id=lists>

@@ -1573,6 +1573,209 @@ fn test_accessibility_display_none_change() {
     assert_eq!(em.is_hidden(), false);
 }
 
+/// What a tree holds of the text of the element with the id `doc`.
+struct TextRead {
+    /// The value or label of every node which says "secret", hidden or not.
+    secrets: Vec<String>,
+    /// The values of the line breaks.
+    breaks: Vec<String>,
+    link_label: Option<String>,
+    /// The text as a screen reader gets it.
+    text: String,
+}
+
+fn read_text(tree: &accesskit_consumer::Tree) -> TextRead {
+    let root = assert_tree_structure_and_get_root_web_area(tree);
+    let document =
+        find_first_matching_node(root, |node| node.data().html_id() == Some("doc")).unwrap();
+    let secrets = find_all_matching_nodes_in_tree_order(document, |_| true)
+        .iter()
+        .flat_map(|node| [node.data().value(), node.data().label()])
+        .flatten()
+        .filter(|text| text.contains("secret"))
+        .map(str::to_owned)
+        .collect();
+    let breaks = find_all_matching_nodes_in_tree_order(document, |node| {
+        node.data().html_tag() == Some("br")
+    })
+    .iter()
+    .map(|node| node.data().value().unwrap_or_default().to_owned())
+    .collect();
+    let link_label = find_first_matching_node(document, |node| node.role() == Role::Link)
+        .and_then(|link| link.label());
+    assert!(document.supports_text_ranges());
+    TextRead {
+        secrets,
+        breaks,
+        link_label,
+        text: document.document_range().text(),
+    }
+}
+
+/// Run a script, and take in whatever updates it brings within a second. There may be none, and
+/// then the assertions are what fails.
+fn run_and_settle(
+    servo_test: &ServoTest,
+    delegate: &Rc<WebViewDelegateImpl>,
+    webview: &WebView,
+    tree: &mut accesskit_consumer::Tree,
+    script: &str,
+) {
+    let _ = evaluate_javascript(servo_test, webview.clone(), script);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    servo_test.spin(|| std::time::Instant::now() < end);
+    for update in delegate.last_accesskit_tree_updates.borrow_mut().drain(..) {
+        tree.update_and_process_changes(update, &mut NoOpChangeHandler);
+    }
+}
+
+#[track_caller]
+fn assert_nothing_hidden_is_read(read: &TextRead, what: &str) {
+    assert_eq!(read.secrets, Vec::<String>::new(), "{what}");
+    assert!(!read.text.contains("secret"), "{what}: {:?}", read.text);
+    for kept in ["Name", "field", "Read", "more", "Before", "after"] {
+        assert!(
+            read.text.contains(kept),
+            "{what}: {kept:?} in {:?}",
+            read.text
+        );
+    }
+}
+
+const PAGE_WITH_TEXT_TO_HIDE: &str = "data:text/html,<!DOCTYPE html>\
+    <div role='document' id='doc'>\
+      <label>Name <span class='x'>secret</span> field</label>\
+      <a href='/'>Read <span class='x'>secret</span> more</a>\
+      <p>Before <span class='x'>secret<br></span> after</p>\
+    </div>";
+
+fn check_text_hidden_after_it_was_shown(hide: &str, show: &str) {
+    let (servo_test, delegate, webview, mut tree) = build_webview_and_tree(PAGE_WITH_TEXT_TO_HIDE);
+    let shown = read_text(&tree);
+    assert_eq!(shown.link_label.as_deref(), Some("Read secret more"));
+    assert_eq!(shown.text.matches("secret").count(), 3, "{:?}", shown.text);
+    assert_eq!(shown.breaks, ["\n"]);
+    eprintln!("{hide}: before: text {:?}", shown.text);
+
+    for round in ["first", "second"] {
+        let script = format!("for (const x of document.querySelectorAll('.x')) {{ {hide}; }}");
+        run_and_settle(&servo_test, &delegate, &webview, &mut tree, &script);
+        let hidden = read_text(&tree);
+        eprintln!(
+            "{hide}: after: secrets {:?}, breaks {:?}, link {:?}, text {:?}",
+            hidden.secrets, hidden.breaks, hidden.link_label, hidden.text
+        );
+        assert_nothing_hidden_is_read(&hidden, round);
+        assert!(
+            hidden.breaks.iter().all(|value| value.is_empty()),
+            "{round}"
+        );
+
+        let script = format!("for (const x of document.querySelectorAll('.x')) {{ {show}; }}");
+        run_and_settle(&servo_test, &delegate, &webview, &mut tree, &script);
+        let again = read_text(&tree);
+        assert_eq!(again.text, shown.text, "{round}");
+        assert_eq!(again.link_label, shown.link_label, "{round}");
+        assert_eq!(again.breaks, shown.breaks, "{round}");
+    }
+}
+
+#[test]
+fn test_accessibility_text_hidden_by_display_none() {
+    check_text_hidden_after_it_was_shown("x.style.display = 'none'", "x.style.display = ''");
+}
+
+#[test]
+fn test_accessibility_text_hidden_by_visibility() {
+    check_text_hidden_after_it_was_shown(
+        "x.style.visibility = 'hidden'",
+        "x.style.visibility = ''",
+    );
+}
+
+#[test]
+fn test_accessibility_text_hidden_by_aria_hidden() {
+    check_text_hidden_after_it_was_shown(
+        "x.setAttribute('aria-hidden', 'true')",
+        "x.removeAttribute('aria-hidden')",
+    );
+}
+
+#[test]
+fn test_accessibility_text_hidden_from_the_start_and_changed_while_hidden() {
+    let url = "data:text/html,<!DOCTYPE html>\
+        <div role='document' id='doc'>\
+          <label>Name <span style='display: none'><b id='a'>secret</b></span> field</label>\
+          <a href='/'>Read <span style='visibility: hidden'><b id='b'>secret</b>\
+              <i style='visibility: visible'>much</i></span> more</a>\
+          <p>Before <span aria-hidden='TRUE'><b id='c'>secret<br></b></span> \
+             <span aria-hidden='false'>and</span> after</p>\
+          <div aria-hidden='true'><div style='position: absolute; width: 99px; height: 99px'>\
+              <p id='d'>secret</p></div></div>\
+          <div style='position: absolute; width: 99px; height: 99px'>\
+              <p><span id='e'>shy</span></p></div>\
+        </div>";
+    let (servo_test, delegate, webview, mut tree) = build_webview_and_tree(url);
+    let read = read_text(&tree);
+    assert_nothing_hidden_is_read(&read, "from the start");
+    assert!(read.text.contains("much") && read.text.contains("and"));
+    assert!(read.breaks.iter().all(|value| value.is_empty()));
+    let label = read.link_label.expect("The link has a name");
+    assert!(label.contains("much"), "{label:?}");
+
+    // Only nodes below the hidden ones change.
+    run_and_settle(
+        &servo_test,
+        &delegate,
+        &webview,
+        &mut tree,
+        "for (const element of [a, b, c]) { element.firstChild.data = 'secret again'; }",
+    );
+    assert_nothing_hidden_is_read(&read_text(&tree), "changed while hidden");
+
+    // In a box which is laid out on its own, the update begins below what hides it.
+    run_and_settle(
+        &servo_test,
+        &delegate,
+        &webview,
+        &mut tree,
+        "d.style.width = '50px';",
+    );
+    assert_nothing_hidden_is_read(&read_text(&tree), "changed in a box of its own");
+    assert!(read_text(&tree).text.contains("shy"));
+    run_and_settle(
+        &servo_test,
+        &delegate,
+        &webview,
+        &mut tree,
+        "e.style.visibility = 'hidden';",
+    );
+    assert!(!read_text(&tree).text.contains("shy"));
+
+    // A whole element with text, the link, is hidden and shown.
+    run_and_settle(
+        &servo_test,
+        &delegate,
+        &webview,
+        &mut tree,
+        "document.querySelector('a').setAttribute('aria-hidden', 'true');",
+    );
+    let read = read_text(&tree);
+    assert!(
+        !read.text.contains("Read") && !read.text.contains("much"),
+        "{:?}",
+        read.text
+    );
+    run_and_settle(
+        &servo_test,
+        &delegate,
+        &webview,
+        &mut tree,
+        "document.querySelector('a').removeAttribute('aria-hidden');",
+    );
+    assert_nothing_hidden_is_read(&read_text(&tree), "the link is back");
+}
+
 #[test]
 fn test_accessibility_display_none_change_scroll() {
     let url = "data:text/html,<!DOCTYPE html>\
@@ -1955,6 +2158,33 @@ fn test_accessibility_focus_moves() {
         Some("Contact".to_owned()),
         "Focus is on Contact link after focusing it programatically"
     );
+}
+
+#[test]
+fn test_accessibility_every_text_run_has_a_value() {
+    let url = "data:text/html,<!DOCTYPE html>
+               <div> <span>shown</span> </div>
+               <div style='display: none'> <p>not shown</p> </div>";
+    let servo_test = build_test();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse(url).unwrap())
+        .build();
+    webview.set_accessibility_active(true);
+    let load_webview = webview.clone();
+    servo_test.spin(|| load_webview.load_status() != LoadStatus::Complete);
+
+    // As sent, not as a reader keeps them: our reader fills in a value that is not there.
+    let runs: Vec<_> = wait_for_min_updates(&servo_test, delegate, 3)
+        .into_iter()
+        .flat_map(|update| update.nodes)
+        .filter(|(_, node)| node.role() == Role::TextRun)
+        .collect();
+    assert!(!runs.is_empty());
+    for (id, run) in runs {
+        assert!(run.value().is_some(), "{id:?} has no value: {run:?}");
+    }
 }
 
 #[test]
