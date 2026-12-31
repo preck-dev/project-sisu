@@ -485,6 +485,8 @@ impl<'a> ElementDamageSet<'a> {
                 self.node.with_layout_box_base_including_pseudos(|base| {
                     inline_size_depends_on_content |= base.invalidate_caches(&self);
                     base.mark_fragments_as_descendants_changed();
+                    // What the layout root holds now is part of what this box can scroll to.
+                    base.clear_scrollable_overflow_all_on_fragments();
                 });
                 self.adjust_inline_content_size_damage(
                     &mut damage_for_parent,

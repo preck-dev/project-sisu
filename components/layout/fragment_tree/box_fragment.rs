@@ -284,6 +284,10 @@ pub(crate) struct BoxFragment {
     /// This is handled when calling [`Self::scrollable_overflow_for_parent`].
     scrollable_overflow: SyncPhysicalRectAu,
     scrollable_overflow_is_up_to_date: AtomicBool,
+    /// Whether a box with `position: sticky` is among the descendants that are fragments of
+    /// this one. It is found out with the scrollable overflow and is as current as that: a
+    /// layout root that is laid out again changes what is inside boxes that are kept.
+    holds_sticky_box: AtomicBool,
 
     pub background_mode: BackgroundMode,
 
@@ -345,6 +349,7 @@ impl BoxFragment {
             baselines: Baselines::default(),
             scrollable_overflow: Default::default(),
             scrollable_overflow_is_up_to_date: AtomicBool::new(false),
+            holds_sticky_box: AtomicBool::new(false),
             background_mode: BackgroundMode::Normal,
             rare_data,
             block_level_layout_info: None,
@@ -848,11 +853,29 @@ impl<'a> BoxFragmentWithStyle<'a> {
         } else {
             let rect = self.calculate_scrollable_overflow();
             self.scrollable_overflow.set(rect);
+            let holds_sticky_box = self.children.iter().any(Fragment::is_or_holds_sticky_box);
+            self.holds_sticky_box
+                .store(holds_sticky_box, Ordering::Relaxed);
             self.scrollable_overflow_is_up_to_date
                 .store(true, Ordering::Release);
             rect
         }
     }
+
+    /// Whether anything of the scrollable overflow lies outside the padding box.
+    pub(crate) fn overflows_padding_box(&self) -> bool {
+        !self
+            .padding_rect()
+            .contains_rect(&self.scrollable_overflow())
+    }
+
+    /// Whether there is a box with `position: sticky` inside this one.
+    pub(crate) fn holds_sticky_box(&self) -> bool {
+        // Brings the flag up to date.
+        self.scrollable_overflow();
+        self.holds_sticky_box.load(Ordering::Relaxed)
+    }
+
     /// This is an implementation of:
     /// - <https://drafts.csswg.org/css-overflow-3/#scrollable>.
     /// - <https://drafts.csswg.org/cssom-view/#scrolling-area>
