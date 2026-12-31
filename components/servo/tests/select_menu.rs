@@ -305,9 +305,11 @@ fn test_select_validity_is_right_after_a_choice() {
 fn test_select_is_not_open_after_its_list_closes() {
     let servo_test = ServoTest::new();
     servo_test.set_deadline(Duration::from_secs(120));
+    // `window.select` keeps the name while the list is out of the document.
     let (webview, delegate) = select_page(
         &servo_test,
-        "make(select, 'option', 'a'); make(select, 'option', 'b');\
+        "window.select = select;\
+         make(select, 'option', 'a'); make(select, 'option', 'b');\
          const box = document.body.appendChild(document.createElement('div'));\
          box.append(select);\
          const fields = document.body.appendChild(document.createElement('fieldset'));\
