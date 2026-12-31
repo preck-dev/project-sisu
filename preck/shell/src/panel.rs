@@ -64,6 +64,9 @@ pub enum Control {
     /// "Allow on this site" and, once allowed, "Refuse again": the exception for the sites
     /// embedded in this one (`docs/design/third-party.md`).
     Embedded,
+    /// "Allow new tabs on this site" and, once allowed, "Block new tabs on this site"
+    /// (rule NT6 of `docs/design/ux/new-tabs.md`).
+    NewTabs,
     /// "Settings for all sites", the last line of the panel (rule SD8): opens Settings at
     /// "Privacy and protection".
     Settings,
@@ -87,6 +90,7 @@ impl Control {
             Control::ChoosePlace => "panel-choose-place".to_owned(),
             Control::OpenSystemSettings => "panel-open-system-settings".to_owned(),
             Control::Embedded => "panel-embedded".to_owned(),
+            Control::NewTabs => "panel-new-tabs".to_owned(),
             Control::Settings => "panel-settings".to_owned(),
         }
     }
@@ -364,6 +368,52 @@ impl Panel {
             Row::Text(line)
         };
         section.rows.insert(at + 1, row);
+        self
+    }
+
+    /// The same panel with the section "New tabs" after "Blocking": there when a tab was blocked
+    /// on this page or the site is allowed. None for a page that is not from a site, which has no
+    /// section "Blocking".
+    pub fn with_new_tabs(mut self, blocked: bool, allowed: bool, private: bool) -> Panel {
+        let Some(at) = self
+            .sections
+            .iter()
+            .position(|section| section.name == strings::SECTION_BLOCKING)
+        else {
+            return self;
+        };
+        if self.view != View::Main || !(blocked || allowed) {
+            return self;
+        }
+        let (said, button) = if allowed {
+            (strings::NEW_TAB_ALLOWED, strings::NEW_TAB_REFUSE)
+        } else {
+            (strings::NEW_TAB_BLOCKED, strings::NEW_TAB_ALLOW)
+        };
+        let mut rows = vec![
+            Row::Title(strings::SECTION_NEW_TABS.to_owned()),
+            Row::Text(said.to_owned()),
+        ];
+        if private {
+            rows.push(Row::Text(strings::NEW_TAB_PRIVATE.to_owned()));
+        } else {
+            rows.push(Row::Button {
+                control: Control::NewTabs,
+                beside: None,
+                label: button.to_owned(),
+                name: button.to_owned(),
+                description: Some(said.to_owned()),
+                expanded: None,
+            });
+        }
+        self.sections.insert(
+            at + 1,
+            Section {
+                name: strings::SECTION_NEW_TABS.to_owned(),
+                description: None,
+                rows,
+            },
+        );
         self
     }
 

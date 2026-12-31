@@ -446,6 +446,12 @@ impl App {
                     )),
                     _ => None,
                 };
+                if pressed &&
+                    matches!(button, mouse::Button::Left | mouse::Button::Right) &&
+                    let Some(engine) = &self.engine
+                {
+                    engine.give_leave(self.zoom.ctrl);
+                }
                 self.autoscroll_button(button, pressed, point, id);
                 return moved;
             },

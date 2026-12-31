@@ -1288,6 +1288,15 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test tabs_page
 
+      # The page test of the tabs that a page asks for (issue #2490, docs/checks.md): pages are
+      # clicked, ask for tabs and close them. It needs no display.
+      - name: The tabs that a page asks for (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test new_tabs_page
+
       # The page test of typing (issue #331, docs/checks.md): a page with a text field is typed
       # into with the window's own code for key presses, and a key that the table of commands owns
       # does not reach the page. It needs no display.

@@ -19,6 +19,7 @@ use iced::widget::scrollable::AbsoluteOffset;
 use servo::LinkLoad;
 
 use super::*;
+use crate::engine::NewTab;
 use crate::group_row::{self, Hit, Sizes, Strip};
 use crate::permission::Kind;
 use crate::tab::Closed;
@@ -413,6 +414,83 @@ impl App {
             }
         };
         Task::batch([opened, given])
+    }
+
+    /// Gives the tabs that pages asked for their places, and closes those that a script closed
+    /// (`docs/design/ux/new-tabs.md`).
+    pub(super) fn pump_page_tabs(&mut self) -> Task<Message> {
+        let Some(engine) = &self.engine else {
+            return Task::none();
+        };
+        // The numbers of the engine's pages are those of the tabs until one is put in or closed.
+        let closed: Vec<TabId> = engine
+            .take_closed_by_page()
+            .into_iter()
+            .filter_map(|index| self.tabs.get(index).map(|tab| tab.id))
+            .collect();
+        let opened: Vec<_> = engine
+            .take_new_tabs()
+            .into_iter()
+            .filter_map(|(index, new)| self.tabs.get(index).map(|tab| (tab.id, new)))
+            .collect();
+        let mut tasks = Vec::new();
+        for (opener, new) in opened {
+            tasks.push(self.place_page_tab(opener, new));
+        }
+        for tab in closed {
+            tasks.push(self.close_for_page(tab));
+        }
+        Task::batch(tasks)
+    }
+
+    fn place_page_tab(&mut self, opener: TabId, new: NewTab) -> Task<Message> {
+        // Shown only if the person still looks at the page that asked (rule NT1).
+        let front = new.front && self.tabs.active().id == opener;
+        // What is there until the page that is asked for has come (rule NT4).
+        let blank = Tab {
+            content: Content::Web,
+            address: "about:blank".to_owned(),
+            ..Tab::default()
+        };
+        let place = self.tabs.open_after(opener, blank);
+        if let Some(engine) = &mut self.engine {
+            engine.adopt_tab(place, new);
+        }
+        if let Some(id) = self.tabs.get(place).map(|tab| tab.id) {
+            self.permissions.open_tab(id);
+        }
+        if let Focus::Tab(at) = self.focus &&
+            at >= place
+        {
+            self.focus = Focus::Tab(at + 1);
+        }
+        if front {
+            let shown = self.show_tab(place);
+            Task::batch([shown, self.set_focus(Focus::Page)])
+        } else {
+            self.reveal_active()
+        }
+    }
+
+    /// A script closed the page of this tab (rules NT9 and NT10).
+    fn close_for_page(&mut self, id: TabId) -> Task<Message> {
+        let Some(tab) = self.tabs.get(self.tabs.place_of(id).unwrap_or(usize::MAX)) else {
+            return Task::none();
+        };
+        // A script does not close a window that the person opened.
+        if self.tabs.len() < 2 && !tab.by_page {
+            return Task::none();
+        }
+        let opener = tab.opener.and_then(|opener| self.tabs.place_of(opener));
+        // Back to the page that opened it, if this one was in front.
+        let shown = match opener {
+            Some(place) if self.tabs.active().id == id => self.show_tab(place),
+            _ => Task::none(),
+        };
+        match self.tabs.place_of(id) {
+            Some(place) => Task::batch([shown, self.close_tab(place)]),
+            None => shown,
+        }
     }
 
     /// Closes the tab in this place (rule TB5). The last tab closes the window.

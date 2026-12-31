@@ -58,6 +58,7 @@ impl App {
             return;
         };
         // A press of Escape while a page loads stops the load, if the page leaves the key alone.
+        let repeated = event.event.repeat;
         let stops = event.event.key == servo::Key::Named(servo::NamedKey::Escape) &&
             event.event.state == servo::KeyState::Down &&
             self.can_stop();
@@ -70,6 +71,10 @@ impl App {
         }
         if activation {
             self.permissions.click_on_page();
+            // One tab for each press; a key that is held down gives no second one (rule NT5).
+            if !repeated && let Some(engine) = &self.engine {
+                engine.give_leave(self.zoom.ctrl);
+            }
         }
     }
 

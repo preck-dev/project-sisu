@@ -1385,6 +1385,7 @@ impl Page {
         let shown = &self.profile.lists;
         if shown.off_sites == from.off_sites &&
             shown.excepted == from.excepted &&
+            shown.popups == from.popups &&
             shown.answers == from.answers &&
             shown.taken_back == from.taken_back
         {
@@ -1403,6 +1404,7 @@ impl Page {
         {
             profile.lists.off_sites.clone_from(&from.off_sites);
             profile.lists.excepted.clone_from(&from.excepted);
+            profile.lists.popups.clone_from(&from.popups);
             profile.lists.answers.clone_from(&from.answers);
             profile.lists.taken_back.clone_from(&from.taken_back);
         }
