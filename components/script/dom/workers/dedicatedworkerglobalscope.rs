@@ -965,7 +965,7 @@ impl DedicatedWorkerGlobalScope {
         let cx = &mut realm;
         rooted!(&in(cx) let mut message = UndefinedValue());
         if let Ok(ports) =
-            structuredclone::read(cx, scope.upcast(), *msg.data, message.handle_mut())
+            structuredclone::read_or_clear(cx, scope.upcast(), *msg.data, message.handle_mut())
         {
             MessageEvent::dispatch_jsval(
                 cx,

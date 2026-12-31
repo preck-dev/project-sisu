@@ -215,7 +215,7 @@ impl ServiceWorkerContainer {
                 // in deserializeRecord.[[TransferredValues]], if any.
                 rooted!(&in(cx) let mut message_val = UndefinedValue());
                 if let Ok(ports) =
-                    structuredclone::read(cx, &global, message, message_val.handle_mut())
+                    structuredclone::read_or_clear(cx, &global, message, message_val.handle_mut())
                 {
                     // Step 4.5.6: Dispatch an event named message at destination, using MessageEvent, with its origin initialized to origin,
                     // the source attribute initialized to source,
