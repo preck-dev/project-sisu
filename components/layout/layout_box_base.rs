@@ -553,6 +553,7 @@ struct BoxInputs {
     containing_block_writing_mode: WritingMode,
     containing_block_justify_items: AlignFlags,
     /// `<center>` and `<div align>` place the box by it.
+    #[ignore_malloc_size_of = "Does not allocate"]
     containing_block_text_align: TextAlignKeyword,
     ignore_block_margins_for_stretch: LogicalSides1D<bool>,
     has_inline_parent: bool,
@@ -568,7 +569,7 @@ impl BoxInputs {
             containing_block_size: containing_block.size.clone(),
             containing_block_writing_mode: containing_block.style.writing_mode,
             containing_block_justify_items: containing_block.style.get_justify_items().computed.0.0,
-            containing_block_text_align: containing_block.style.get_text_align(),
+            containing_block_text_align: *containing_block.style.get_text_align(),
             ignore_block_margins_for_stretch,
             has_inline_parent,
         }
