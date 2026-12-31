@@ -33,7 +33,8 @@ The workflows and the list under the heading "The required checks" of docs/check
 the checks by name. The list is that of `dev`; `main` requires it without the comparison of the build-check pictures.
 It exits with 1 when a name in the list is no job's name, when that comparison is not a job of its name, or when a
 part of a build workflow (etc/ci/builds_needed.py, `PARTS`) is not a job of its own: id and name as there, run only
-when its group is wanted, the one list of steps, and awaited by the deleting of stores and the download. A build workflow has no `matrix.`,
+when its group is wanted, the one list of steps, and awaited by the deleting of stores and the download. A build
+workflow has no `matrix.`,
 and its job that says which files changed has another name in a draft. `--self-test` breaks these and the
 rules of the tables.
 
