@@ -711,7 +711,11 @@ impl WindowProxy {
             has_system_focus: Cell::new(true),
         };
 
-        third_party::note_page(response.new_pipeline_id, Above::Nothing);
+        third_party::note_page(
+            response.new_pipeline_id,
+            Above::Nothing,
+            ScriptThread::is_private(),
+        );
 
         let details = InitialBrowsingContextDetails {
             webview_state: &webview_state,

@@ -147,6 +147,7 @@ fn create_http_state(
         verifier_for,
         override_manager,
         embedder_proxy: fc.unwrap_or_else(|| create_generic_embedder_proxy()),
+        is_private: false,
     }
 }
 

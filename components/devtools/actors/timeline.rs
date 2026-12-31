@@ -210,9 +210,10 @@ impl Actor for TimelineActor {
     ) -> Result<(), ActorError> {
         match msg_type {
             "start" => {
+                let (tx, rx) = generic_channel::channel::<Option<TimelineMarker>>()
+                    .ok_or(ActorError::Internal)?;
                 **self.is_recording.lock().as_mut().unwrap() = true;
 
-                let (tx, rx) = generic_channel::channel::<Option<TimelineMarker>>().unwrap();
                 self.script_sender
                     .send(SetTimelineMarkers(
                         self.pipeline_id,

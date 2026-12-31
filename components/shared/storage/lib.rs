@@ -89,7 +89,10 @@ impl StorageThreads {
         scope: Vec<String>,
         time_profiler: ProfilerChan,
     ) -> Option<u64> {
-        let (sender, receiver) = profile_generic_channel::channel(time_profiler).unwrap();
+        let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
+            log::warn!("A transaction is not made: no channel could be made");
+            return None;
+        };
         let _ = self
             .idb_thread
             .send(IndexedDBThreadMsg::Sync(SyncOperation::CreateTransaction {
@@ -104,7 +107,10 @@ impl StorageThreads {
 
     // TODO: Consider changing to `webstorage_sites`
     pub fn webstorage_origins(&self, storage_type: WebStorageType) -> Vec<OriginDescriptor> {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("Web storage is not listed: no channel could be made");
+            return Vec::new();
+        };
         let _ = self
             .web_storage_thread
             .send(WebStorageThreadMsg::ListOrigins(sender, storage_type));
@@ -114,7 +120,10 @@ impl StorageThreads {
 
     pub fn clear_webstorage_for_sites(&self, storage_type: WebStorageType, sites: &[&str]) {
         let sites = sites.iter().map(|site| site.to_string()).collect();
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("Web storage of sites is not cleared: no channel could be made");
+            return;
+        };
         let _ = self
             .web_storage_thread
             .send(WebStorageThreadMsg::ClearDataForSites(

@@ -106,7 +106,7 @@ pub fn create_handshake_request(
 
     let mut request = request.headers(headers).build();
     let url = request.url();
-    if may_use_cookies(&request, &url) {
+    if may_use_cookies(&request, &url, http_state.is_private) {
         if url.password().is_some() || url.username() != "" {
             request.headers.typed_insert(Authorization::basic(
                 url.username(),
@@ -164,10 +164,12 @@ fn process_ws_response(
         }
     }
 
-    http_state
-        .hsts_list
-        .write()
-        .update_hsts_list_from_response(resource_url, response.headers());
+    if takes_cookies {
+        http_state
+            .hsts_list
+            .write()
+            .update_hsts_list_from_response(resource_url, response.headers());
+    }
 
     Ok(protocol_in_use)
 }
@@ -453,7 +455,7 @@ pub(crate) async fn start_websocket(
         &response,
         &url,
         protocols,
-        may_use_cookies(client, &url),
+        may_use_cookies(client, &url, http_state.is_private),
     )?;
 
     if !initiated_close.load(Ordering::SeqCst) {

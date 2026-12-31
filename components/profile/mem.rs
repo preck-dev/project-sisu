@@ -59,7 +59,13 @@ impl Profiler {
         // be unregistered, because as long as the memory profiler is running the system memory
         // reporter can make measurements.
         let callback = GenericCallback::new(|message| {
-            let request: ReporterRequest = message.unwrap();
+            // It carries a sender, so it cannot arrive when the descriptor table is full.
+            let request: ReporterRequest = match message {
+                Ok(request) => request,
+                Err(error) => {
+                    return warn!("A request for a memory report did not arrive: {error}");
+                },
+            };
             system_reporter::collect_reports(request)
         })
         .expect("Could not create system reporter callback");

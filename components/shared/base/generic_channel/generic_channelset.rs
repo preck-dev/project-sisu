@@ -11,7 +11,7 @@ use crate::generic_channel::{GenericReceiver, GenericReceiverVariants, SendError
 /// Automatically selects either Ipc or crossbeam depending on multiprocess mode.
 /// # Examples
 /// ```ignore
-/// let mut rx_set = GenericReceiverSet::new();
+/// let mut rx_set = GenericReceiverSet::new()?;
 /// let private_channel = generic_channel::channel().unwrap();
 /// let public_channel = generic_channel::channel().unwrap();
 /// let reporter_channel = generic_channel::channel().unwrap();
@@ -30,11 +30,6 @@ pub struct GenericReceiverSet<T: Serialize + for<'de> Deserialize<'de>>(
     GenericReceiverSetVariants<T>,
 );
 
-impl<T: Serialize + for<'de> Deserialize<'de>> Default for GenericReceiverSet<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 enum GenericReceiverSetVariants<T: for<'de> Deserialize<'de>> {
     Ipc(ipc_channel::ipc::IpcReceiverSet),
     Crossbeam(Vec<crossbeam_channel::Receiver<Result<T, SendError>>>),
@@ -87,14 +82,17 @@ impl<T: Serialize + for<'de> serde::Deserialize<'de>> From<IpcSelectionResult>
 }
 
 impl<T: Serialize + for<'de> Deserialize<'de>> GenericReceiverSet<T> {
-    /// Create a new ReceiverSet.
-    pub fn new() -> GenericReceiverSet<T> {
+    /// Create a new ReceiverSet. `None` if the system has nothing left to make one with.
+    pub fn new() -> Option<GenericReceiverSet<T>> {
         if use_ipc() {
-            GenericReceiverSet(GenericReceiverSetVariants::Ipc(
-                IpcReceiverSet::new().expect("Could not create ipc receiver"),
-            ))
+            let set = IpcReceiverSet::new()
+                .inspect_err(|error| log::warn!("Could not create a receiver set: {error}"))
+                .ok()?;
+            Some(GenericReceiverSet(GenericReceiverSetVariants::Ipc(set)))
         } else {
-            GenericReceiverSet(GenericReceiverSetVariants::Crossbeam(vec![]))
+            Some(GenericReceiverSet(GenericReceiverSetVariants::Crossbeam(
+                vec![],
+            )))
         }
     }
 
@@ -133,7 +131,7 @@ impl<T: Serialize + for<'de> Deserialize<'de>> GenericReceiverSet<T> {
     ///
     ///  let (_, receiver_one) = generic_channel::channel::<()>().unwrap();
     ///  let (_, receiver_two) = generic_channel::channel::<()>().unwrap();
-    ///  let mut rx_set = GenericReceiverSet::<()>::new();
+    ///  let mut rx_set = GenericReceiverSet::<()>::new().expect("a receiver set");
     ///  let _select_idx_1 = rx_set.add(receiver_one);
     ///  let _select_idx_2 = rx_set.add(receiver_two);
     ///  // Build the Selector once, before the loop if all receivers are known in advance.

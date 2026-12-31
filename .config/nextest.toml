@@ -38,6 +38,11 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 filter = 'package(servo) & binary(=multiprocess) & test(test_link_upgrade)'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
+# Fills the descriptor table at one place after another, each with a page or a window (#2399).
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=multiprocess) & test(=test_multiprocess_full_descriptor_table)'
+slow-timeout = { period = "60s", terminate-after = 4 }
+
 # 200 plays of a short clip (issue #1270).
 [[profile.default.overrides]]
 filter = 'test(/_ends_every_short_clip$/)'

@@ -1,0 +1,140 @@
+6393 of 6393 steps count, 5 rounds
+| ms of the script's thread | sum | process | clock | system | faults | 014 | 022 | 036 | 078 | 095 | 100 | rounds |
+| boa | 48535 | 49202 | 49217 | 1919 | 132707 | 654 | 263 | 741 | 168 | 506 | 493 | 47997 to 55104 |
+| boa-samples | 51636 | 52336 | 52386 | 1925 | 132440 | 590 | 297 | 742 | 158 | 536 | 523 | 49299 to 58048 |
+| v8 | 26207 | 27351 | 26281 | 2624 | 1302998 | 363 | 199 | 331 | 94 | 294 | 344 | 25270 to 29718 |
+| setting | fastest round of each site, sum in ms | to the base | by round | median | sites, median |
+| boa | 43052 | 1.878 | 2.010 1.854 1.831 1.792 1.831 | 1.831 | 1.755 |
+| boa-samples | 43823 | 1.912 | 1.977 1.953 1.959 1.906 1.880 | 1.953 | 1.744 |
+| v8 | 22925 | 1.000 | 1.000 1.000 1.000 1.000 1.000 | 1.000 | 1.000 |
+
+| v8, ms | 98 sites | 014 | 022 | 036 | 078 | 095 | 100 |
+| first call: check | 129 | 2 | 4 | 5 | 1 | 1 | 1 |
+| - of it scanning | 48 | 0 | 1 | 2 | 0 | 1 | 0 |
+| - of it blocks of memory | 20 | 1 | 0 | 0 | 0 | 0 | 1 |
+| first call: compile | 2275 | 68 | 21 | 53 | 10 | 45 | 37 |
+| - of it blocks of memory | 1285 | 34 | 13 | 26 | 5 | 32 | 19 |
+| first call: parse | 1794 | 36 | 24 | 48 | 8 | 36 | 18 |
+| - of it scanning | 798 | 15 | 11 | 19 | 0 | 15 | 13 |
+| - of it blocks of memory | 184 | 3 | 2 | 6 | 2 | 9 | 3 |
+| first call: scopes | 188 | 5 | 4 | 3 | 0 | 3 | 2 |
+| whole script: check | 7521 | 121 | 71 | 77 | 50 | 87 | 148 |
+| - of it scanning | 3577 | 48 | 36 | 34 | 29 | 49 | 80 |
+| - of it blocks of memory | 347 | 10 | 1 | 7 | 3 | 4 | 5 |
+| whole script: compile | 1598 | 8 | 12 | 17 | 7 | 4 | 24 |
+| - of it blocks of memory | 742 | 5 | 1 | 6 | 4 | 2 | 16 |
+| whole script: parse | 2659 | 23 | 17 | 16 | 16 | 21 | 52 |
+| - of it scanning | 669 | 1 | 5 | 4 | 4 | 1 | 11 |
+| - of it blocks of memory | 368 | 3 | 0 | 2 | 3 | 6 | 5 |
+| whole script: scopes | 209 | 0 | 2 | 0 | 0 | 0 | 3 |
+| built-ins | 1525 | 20 | 12 | 36 | 4 | 34 | 5 |
+| - of it blocks of memory | 71 | 1 | 0 | 0 | 0 | 2 | 0 |
+| caches missed | 851 | 12 | 4 | 20 | 5 | 12 | 14 |
+| - of it blocks of memory | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| collections | 387 | 5 | 3 | 8 | 2 | 0 | 4 |
+| - of it blocks of memory | 20 | 0 | 1 | 0 | 1 | 0 | 1 |
+| interpreter | 7882 | 90 | 19 | 55 | 3 | 90 | 18 |
+| literals and closures | 589 | 9 | 1 | 22 | 0 | 3 | 6 |
+| - of it blocks of memory | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| no rule | 213 | 3 | 1 | 1 | 1 | 3 | 7 |
+| - of it blocks of memory | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| outside | 95 | 0 | 1 | 0 | 1 | 0 | 2 |
+| - of it blocks of memory | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
+| text of the script | 893 | 8 | 2 | 21 | 8 | 14 | 18 |
+| - of it blocks of memory | 67 | 0 | 2 | 2 | 0 | 1 | 4 |
+| all | 28810 | 408 | 197 | 383 | 116 | 355 | 359 |
+samples: 115023
+
+| boa-samples, ms | 98 sites | 014 | 022 | 036 | 078 | 095 | 100 |
+| first call: compile | 1949 | 47 | 18 | 52 | 2 | 14 | 23 |
+| - of it blocks of memory | 450 | 13 | 4 | 11 | 1 | 3 | 5 |
+| first call: parse | 6067 | 142 | 46 | 172 | 25 | 66 | 74 |
+| - of it scanning | 2840 | 57 | 23 | 95 | 9 | 32 | 30 |
+| - of it blocks of memory | 551 | 14 | 2 | 11 | 5 | 6 | 5 |
+| first call: scopes | 1106 | 17 | 7 | 27 | 8 | 14 | 18 |
+| - of it scanning | 75 | 1 | 0 | 1 | 6 | 0 | 1 |
+| - of it blocks of memory | 27 | 0 | 0 | 1 | 0 | 1 | 0 |
+| whole script: check | 6579 | 97 | 57 | 63 | 45 | 59 | 132 |
+| - of it scanning | 3234 | 52 | 28 | 35 | 24 | 27 | 59 |
+| - of it blocks of memory | 172 | 6 | 1 | 2 | 1 | 3 | 5 |
+| whole script: compile | 2365 | 10 | 8 | 7 | 4 | 20 | 39 |
+| - of it blocks of memory | 458 | 0 | 1 | 2 | 1 | 5 | 7 |
+| whole script: parse | 8263 | 50 | 41 | 56 | 31 | 99 | 138 |
+| - of it scanning | 4052 | 32 | 18 | 30 | 19 | 49 | 64 |
+| - of it blocks of memory | 817 | 5 | 3 | 6 | 3 | 12 | 13 |
+| whole script: scopes | 1448 | 2 | 6 | 8 | 4 | 19 | 18 |
+| - of it scanning | 58 | 0 | 0 | 0 | 0 | 0 | 1 |
+| - of it blocks of memory | 17 | 0 | 0 | 0 | 0 | 0 | 0 |
+| built-ins | 2962 | 53 | 11 | 76 | 8 | 77 | 20 |
+| - of it blocks of memory | 221 | 5 | 3 | 7 | 1 | 4 | 4 |
+| caches missed | 891 | 28 | 5 | 11 | 3 | 12 | 17 |
+| - of it blocks of memory | 57 | 1 | 1 | 1 | 0 | 1 | 0 |
+| collections | 1502 | 16 | 8 | 24 | 0 | 11 | 10 |
+| - of it blocks of memory | 238 | 3 | 1 | 1 | 0 | 1 | 1 |
+| interpreter | 21509 | 194 | 56 | 132 | 9 | 246 | 63 |
+| - of it blocks of memory | 313 | 5 | 3 | 4 | 2 | 2 | 5 |
+| literals and closures | 1045 | 12 | 7 | 22 | 0 | 4 | 8 |
+| - of it blocks of memory | 236 | 2 | 3 | 7 | 0 | 1 | 2 |
+| no rule | 109 | 0 | 0 | 2 | 0 | 1 | 2 |
+| outside | 328 | 3 | 4 | 2 | 4 | 4 | 8 |
+| - of it blocks of memory | 11 | 0 | 0 | 0 | 0 | 1 | 1 |
+| text of the script | 368 | 2 | 2 | 2 | 2 | 5 | 8 |
+| - of it blocks of memory | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| all | 56492 | 673 | 275 | 656 | 143 | 649 | 578 |
+samples: 228703
+
+228703 samples
+
+Scanning for the full parse: 12.2% of all samples; 8% of it in libc (copies and compares)
+ 33.7%  4.11% the lexer itself
+ 31.9%  3.89% interner: hash, look up, compare
+ 10.7%  1.30% tokens read ahead, line ends
+  6.8%  0.83% the lexer's cursor
+  6.1%  0.74% regular expressions
+  5.7%  0.70% names
+  4.7%  0.58% strings
+  0.4%  0.05% numbers
+  0.0%  0.00% templates
+
+The rest of the full parse: 13.1% of all samples; 29% of it in libc (copies and compares)
+ 44.5%  5.85% the levels of the grammar
+ 18.2%  2.40% scopes made while parsing
+ 13.5%  1.77% nodes of the tree
+ 10.0%  1.32% lists that grow
+  7.4%  0.97% giving the tree back
+  3.8%  0.49% the parser's cursor
+  2.6%  0.34% checks on the finished tree
+
+Scopes: 4.3% of all samples; 1% of it in libc (copies and compares)
+ 34.8%  1.49% other
+ 25.3%  1.08% optimiser
+ 13.7%  0.59% index of the scopes
+ 13.3%  0.57% names to scopes
+ 12.9%  0.55% which names escape
+
+Interpreter: 38.1% of all samples
+18.89% run_simple
+ 3.94% function_call
+ 2.77% set_property_by_name
+ 2.27% return
+ 1.79% call
+ 1.47% execute_one
+ 1.44% native_function_call
+ 1.38% return_from
+ 0.83% get_property_by_name
+ 0.49% get_property_by_value
+ 0.42% store_object_with_keys
+ 0.26% set_property_by_value
+ 0.23% store_double
+ 0.20% get_length_property
+ 0.18% add
+ 0.18% get_function
+
+With all that they call, of all samples
+ 2.96% memory blocks made larger (realloc)
+ 0.75% opcodes of iteration
+ 0.52% one step of for-in
+ 0.50% literals of regular expressions
+ 1.25% new closures
+ 1.52% new shapes
+ 1.00% searches in finished trees (contains)

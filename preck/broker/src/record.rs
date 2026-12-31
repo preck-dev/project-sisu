@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use http::{HeaderMap, Method};
-use net_traits::pub_domains::{reg_suffix, registered_domain_name};
+use net_traits::pub_domains::{Site, reg_suffix, registered_domain_name};
 use net_traits::request::{
     PreloadId, PreloadedResources, RequestBody, RequestId, UnreadableListener, UnreadableReport,
 };
@@ -145,7 +145,7 @@ fn new_page_of_unknown_numbers() -> PipelineId {
     };
     // No page of a tab: it gets no cookies, and no request of it waits for a note.
     let no_site = ImmutableOrigin::new_opaque();
-    third_party::note_page(page, Above::Nothing.with(&no_site));
+    third_party::note_page(page, Above::Nothing.with(&no_site), false);
     page
 }
 
@@ -980,6 +980,8 @@ struct Held {
     /// The namespace of the pipeline and browsing context numbers that the process makes for
     /// itself, for the iframes of its own pages. No other process has it.
     own_namespace: Option<u32>,
+    /// Whether the process is that of private pages.
+    private_session: bool,
     /// The namespaces that the constellation has given to threads of the process since, each on a
     /// request of the process (check 64).
     given_namespaces: HashSet<u32>,
@@ -1605,12 +1607,16 @@ impl ProcessRecord {
     /// that the network answered it with, and by what is above it. One that was closed a moment
     /// ago counts. For a service worker's manager, a page that registered its worker counts.
     pub fn has_a_page_with_cookies_of(&self, url: &ServoUrl) -> bool {
-        if !third_party::blocked() {
-            return true;
-        }
-        let may = |page, origin: &ImmutableOrigin| {
-            third_party::cookies_allowed(Some(page), Some(origin), url)
-        };
+        let private = self.held().private_session;
+        !third_party::refuses(private) ||
+            self.has_a_page_that(|page, origin| {
+                third_party::cookies_allowed(Some(page), Some(origin), url, private)
+            })
+    }
+
+    /// Whether `may` holds for a page of the process and an origin that it may be of: the pages
+    /// that [`Self::has_a_page_with_cookies_of`] counts.
+    fn has_a_page_that(&self, may: impl Fn(PipelineId, &ImmutableOrigin) -> bool) -> bool {
         let held = self.held();
         held.pipelines.iter().any(|(page, info)| {
             Self::own_origins(&held, *page, info)
@@ -1623,6 +1629,26 @@ impl ProcessRecord {
                     .into_iter()
                     .any(|page| may(page, origin))
             })
+    }
+
+    /// Whether the process shows the site of `origin` in embedded documents only, which have no
+    /// storage of it (`net_traits::third_party`). Judged by what it does show, so that a worker
+    /// whose pages have closed is not refused what is its own.
+    pub fn shows_only_embedded(&self, origin: &ImmutableOrigin) -> bool {
+        if !origin.is_tuple() {
+            return false;
+        }
+        if self.has_a_page_that(|page, own| third_party::has_storage_of(page, own, origin)) {
+            return false;
+        }
+        let site = Site::from_origin(origin);
+        let held = self.held();
+        let of_the_site =
+            |origins: &[ImmutableOrigin]| origins.iter().any(|own| Site::from_origin(own) == site);
+        held.pipelines
+            .iter()
+            .any(|(page, info)| of_the_site(&Self::own_origins(&held, *page, info))) ||
+            Self::released_within_grace(&held).any(|gone| of_the_site(&gone.origins))
     }
 
     /// The origins that the page may be of, by the first process's own word.
@@ -2323,6 +2349,11 @@ impl ProcessRecord {
     /// constellation gave it the namespace, and no other process has it.
     pub fn set_own_namespace(&self, namespace: PipelineNamespaceId) {
         self.held().own_namespace = Some(namespace.0);
+    }
+
+    /// The process is that of private pages (`net_traits::third_party::refuses`).
+    pub fn set_private_session(&self) {
+        self.held().private_session = true;
     }
 
     /// The process is the manager of the service workers of `origin`.

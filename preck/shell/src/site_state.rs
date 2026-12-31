@@ -41,7 +41,13 @@ pub enum Seen {
         kind: RequestKind,
         address: String,
     },
+    /// The page sent for something of another site (`docs/design/third-party.md`).
+    AnotherSite(Option<Document>),
 }
+
+/// How many documents are remembered until one of them is announced as the page: each frame
+/// that asks is one.
+const EARLY_KEPT: usize = 64;
 
 /// What the window has to do after a control of the panel was pressed.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -84,6 +90,17 @@ pub struct PageSite {
     /// The page on screen is one of the window's own pages for a load that failed (`notice.rs`),
     /// so the connection is [`Connection::Failed`] whatever the address is (rule NP8).
     failed: bool,
+    /// The page on screen sent for something of another site.
+    another_site: bool,
+    /// The document of the page on screen, once the engine named it, and the documents that sent
+    /// for another site and are not it (yet).
+    document: Option<Document>,
+    early: Vec<Document>,
+    /// The site whose page is being loaded again for its exception: that page goes on counting
+    /// as one that sent for another site (issue #2442). The first is for the page on screen,
+    /// the second for the next document.
+    kept: Option<String>,
+    kept_for_next: Option<String>,
 }
 
 impl Default for PageSite {
@@ -94,6 +111,11 @@ impl Default for PageSite {
             stale: false,
             form: false,
             failed: false,
+            another_site: false,
+            document: None,
+            early: Vec::new(),
+            kept: None,
+            kept_for_next: None,
         }
     }
 }
@@ -106,6 +128,10 @@ impl PageSite {
             Seen::NewDocument(document) => {
                 self.counter.new_document_of(document);
                 self.stale = false;
+                self.another_site = self.early.contains(&document);
+                self.kept = self.kept_for_next.take();
+                self.document = Some(document);
+                self.early.clear();
             },
             Seen::Answered {
                 document,
@@ -116,6 +142,17 @@ impl PageSite {
             } => self
                 .counter
                 .answered_of(document, cause, answer, kind, &address),
+            Seen::AnotherSite(document) => {
+                self.another_site = true;
+                // A new document's first requests can come before it is announced.
+                if let Some(document) = document &&
+                    self.document != Some(document) &&
+                    !self.early.contains(&document) &&
+                    self.early.len() < EARLY_KEPT
+                {
+                    self.early.push(document);
+                }
+            },
         }
     }
 }
@@ -191,6 +228,25 @@ impl SiteState {
     /// Says whether the page on screen is one of the window's own pages for a load that failed.
     pub fn set_failed(&mut self, failed: bool) {
         self.page.failed = failed;
+    }
+
+    /// Whether the page on screen sent for something of another site.
+    pub fn asked_another_site(&self) -> bool {
+        self.page.another_site
+    }
+
+    /// The page of `site` is about to be loaded again because its exception for embedded sites
+    /// was made or taken back: until it has asked again, the section and the focus on its button
+    /// stay (issue #2442). It lasts for this page and the next document.
+    pub fn keep_another_site(&mut self, site: &str) {
+        self.page.kept = Some(site.to_owned());
+        self.page.kept_for_next = self.page.kept.clone();
+    }
+
+    /// Whether [`SiteState::keep_another_site`] holds for a page of `site`. A page of another
+    /// site may come instead of the reload, and that one has asked nothing.
+    pub fn keeps_another_site(&self, site: &str) -> bool {
+        self.page.kept.as_deref() == Some(site)
     }
 
     /// The part of the choices that the engine's thread reads for every request.
@@ -458,6 +514,7 @@ impl SiteState {
             Control::Remove(_) |
             Control::Ask(_) |
             Control::ChoosePlace |
+            Control::Embedded |
             Control::OpenSystemSettings |
             // The window opens its page of settings (`app/permissions.rs`).
             Control::Settings => Pressed::Nothing,
@@ -473,6 +530,22 @@ mod tests {
 
     const DOCUMENT: Document = (1, 1);
     const OTHER: Document = (1, 2);
+
+    #[test]
+    fn another_site_is_of_the_page_that_asked_for_it() {
+        let mut state = SiteState::new(Blocker::On, None);
+        // The first requests of a page can come before it is announced.
+        state.see(Seen::AnotherSite(Some(DOCUMENT)));
+        state.see(Seen::NewDocument(DOCUMENT));
+        assert!(state.asked_another_site());
+        // A new page starts with nothing, also one that a frame of the old page asked before.
+        state.see(Seen::AnotherSite(Some(OTHER)));
+        state.see(Seen::NewDocument((1, 3)));
+        assert!(!state.asked_another_site());
+        // A frame asks in a document of its own.
+        state.see(Seen::AnotherSite(Some(OTHER)));
+        assert!(state.asked_another_site());
+    }
 
     fn stop(address: &str) -> Seen {
         stop_of(DOCUMENT, address)

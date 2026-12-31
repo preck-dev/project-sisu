@@ -77,7 +77,9 @@ fn check_69_the_descriptors_of_a_connection_are_held_in_the_budget() {
     let url = ServoUrl::parse("https://www.own.example/").expect("an address");
     record.hold_url(&url);
     record.hold_pipeline(TEST_PIPELINE_ID, webview, &url);
-    let thread: ClientStorageThreadHandle = ClientStorageThreadFactory::in_memory();
+    let thread: ClientStorageThreadHandle = ClientStorageThreadFactory::in_memory(
+        servo_base::generic_channel::channel().expect("a channel"),
+    );
 
     // The engine's own client end writes the requests; they are taken from it and sent to the
     // gates. It is made before anything is counted.

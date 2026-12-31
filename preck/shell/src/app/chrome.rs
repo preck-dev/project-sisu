@@ -264,6 +264,17 @@ mod tests {
         assert_eq!(told(release, edge), [button(false, edge)]);
         // The button is up, so the strip is over the page again.
         assert_eq!(told(moved(edge), edge), [PageEvent::Left]);
+
+        // Out of the window the page is left once, but not in the middle of a drag.
+        let out = mouse::Event::CursorLeft;
+        assert_eq!(told(out, 590.0), []);
+        let back = [PageEvent::Moved(Point::new(590.0, 250.0))];
+        assert_eq!(told(moved(590.0), 590.0), back);
+        assert_eq!(told(out, 590.0), [PageEvent::Left]);
+        assert_eq!(told(out, 590.0), []);
+        assert_eq!(told(moved(590.0), 590.0), back);
+        assert_eq!(told(press, 590.0), [button(true, 590.0)]);
+        assert_eq!(told(out, 590.0), []);
     }
 
     #[test]

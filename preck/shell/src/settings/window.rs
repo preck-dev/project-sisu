@@ -11,8 +11,8 @@
 //!
 //! **Left out, because the browser does not do what they say yet** (section 5.8 of the
 //! specification and rule EE10): the folder for downloads (nothing is downloaded yet, so a folder
-//! would be a sentence about nothing), the three settings of the protection modes (`cookies.third_party`,
-//! `site_data.clear_on_close`, `connections.https_only`; of these, deleting on close is carried out
+//! would be a sentence about nothing), the two settings of the protection modes
+//! (`site_data.clear_on_close`, `connections.https_only`; of these, deleting on close is carried out
 //! when "Privacy first" turns it on, only its own row is not shown), `fingerprinting.protection`, the list of
 //! sites to keep, "Clear browsing data", every permission and the list of answers, the suggestions of the
 //! search engine, the bookmarks bar, motion in the browser's own windows, the stronger focus outline, contrast,
@@ -44,6 +44,8 @@ pub const SHOWN: &[&str] = &[
     "network.proxy_server",
     "network.proxy_bypass",
     "protection.mode",
+    "cookies.third_party",
+    "cookies.third_party_sites",
     "blocking.enabled",
     "blocking.off_for_sites",
     "blocking.update_lists",
@@ -67,6 +69,25 @@ pub const SHOWN: &[&str] = &[
     "updates.automatic",
     "licences",
 ];
+
+/// The list of the sites whose embedded sites keep their cookies (issue #2390).
+pub const EXCEPTED: &str = "cookies.third_party_sites";
+
+/// What the engine is told of cookies of embedded sites (`docs/design/third-party.md`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Embedded {
+    pub refused: bool,
+    /// The excepted sites.
+    pub allowed_sites: Vec<String>,
+}
+
+/// Only the value "allowed" allows: anything else refuses.
+pub fn embedded(profile: &Profile, context: &Context) -> Embedded {
+    Embedded {
+        refused: profile.in_force(context, "cookies.third_party") != "allowed",
+        allowed_sites: profile.lists.excepted.clone(),
+    }
+}
 
 /// The button of About that opens the page of licences and notices.
 pub const LICENCES: &str = "licences";
@@ -452,6 +473,37 @@ pub const SOURCE: &str = "location.source";
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_allowed_allows_and_the_excepted_sites_are_kept_in_the_file() {
+        let context = context();
+        let mut profile = Profile::new(&context);
+        assert!(embedded(&profile, &context).refused);
+        for value in ["partitioned", "Allowed", ""] {
+            profile
+                .own
+                .insert("cookies.third_party".to_owned(), value.to_owned());
+            assert!(embedded(&profile, &context).refused, "{value}");
+        }
+        profile
+            .own
+            .insert("cookies.third_party".to_owned(), "allowed".to_owned());
+        profile.lists.excepted = vec!["a.example".to_owned(), "b.example".to_owned()];
+        assert_eq!(
+            embedded(&profile, &context),
+            Embedded {
+                refused: false,
+                allowed_sites: vec!["a.example".to_owned(), "b.example".to_owned()],
+            }
+        );
+        let folder = tempfile::tempdir().expect("a folder");
+        let store = Store::new(folder.path());
+        store.write(&profile).expect("written");
+        assert_eq!(
+            store.open(&context).profile.lists.excepted,
+            profile.lists.excepted
+        );
+    }
+
     #[test]
     fn a_new_profile_is_fjord_and_follows_the_system() {
         let context = super::context();

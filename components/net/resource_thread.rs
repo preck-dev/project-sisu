@@ -105,14 +105,15 @@ pub struct PrivateResourceThreadFactory {
 }
 
 impl PrivateResourceThreadFactory {
-    /// Start a network thread for private pages only, with nothing stored.
-    pub fn spawn(&mut self) -> ResourceThreads {
-        ResourceThreads::new(self.spawn_core())
+    /// Start a network thread for private pages only, with nothing stored. `None`, with no
+    /// thread started, if a channel to it cannot be made.
+    pub fn spawn(&mut self) -> Option<ResourceThreads> {
+        self.spawn_core().map(ResourceThreads::new)
     }
 
-    fn spawn_core(&mut self) -> CoreResourceThread {
+    fn spawn_core(&mut self) -> Option<CoreResourceThread> {
         self.spawned += 1;
-        let (setup_chan, setup_port) = generic_channel::channel().unwrap();
+        let (setup_chan, setup_port) = generic_channel::channel()?;
         spawn_resource_manager(
             self.clone(),
             true,
@@ -120,8 +121,8 @@ impl PrivateResourceThreadFactory {
             PathBuf::new(),
             PathBuf::new(),
             format!("network-cache-reporter-private-{}", self.spawned),
-        );
-        setup_chan
+        )?;
+        Some(setup_chan)
     }
 }
 
@@ -214,7 +215,9 @@ fn new_public_and_private(
 ) -> (CoreResourceThread, CoreResourceThread) {
     // Once for all threads, before the first state is made: an observer is never removed.
     prefs::add_observer(Box::new(factory.follower.clone()));
-    let (public_setup_chan, public_setup_port) = generic_channel::channel().unwrap();
+    // At the start of the browser, which cannot go on without them.
+    let (public_setup_chan, public_setup_port) =
+        generic_channel::channel().expect("the channel to the network thread of the start");
     spawn_resource_manager(
         factory.clone(),
         false,
@@ -222,8 +225,14 @@ fn new_public_and_private(
         storage_directory,
         cache_directory,
         String::from("network-cache-reporter"),
-    );
-    (public_setup_chan, factory.spawn_core())
+    )
+    .expect("the channels of the network thread of the start");
+    (
+        public_setup_chan,
+        factory
+            .spawn_core()
+            .expect("the network thread of the first private session"),
+    )
 }
 
 /// Start a thread that serves the pages of one kind.
@@ -234,7 +243,7 @@ fn spawn_resource_manager(
     storage_directory: PathBuf,
     cache_directory: PathBuf,
     reporter_name: String,
-) {
+) -> Option<()> {
     let PrivateResourceThreadFactory {
         devtools_sender,
         time_profiler_chan,
@@ -246,9 +255,12 @@ fn spawn_resource_manager(
         follower,
         spawned: _,
     } = factory;
-    let (report_chan, report_port) = generic_channel::channel().unwrap();
-    let (revoke_sender, revoke_receiver) = generic_channel::channel().unwrap();
-    let (refresh_sender, refresh_receiver) = generic_channel::channel().unwrap();
+    let (report_chan, report_port) = generic_channel::channel()?;
+    let (revoke_sender, revoke_receiver) = generic_channel::channel()?;
+    let (refresh_sender, refresh_receiver) = generic_channel::channel()?;
+    // The receiver set is made on the thread, which on Windows it cannot be moved to. Who
+    // starts the thread waits to hear whether there is one.
+    let (set_sender, set_made) = std::sync::mpsc::sync_channel(1);
 
     let blob_token_communicator = Arc::new(Mutex::new(BlobTokenCommunicator {
         revoke_sender,
@@ -257,6 +269,11 @@ fn spawn_resource_manager(
     thread::Builder::new()
         .name("ResourceManager".to_owned())
         .spawn(move || {
+            let receiver_set = GenericReceiverSet::new();
+            let _ = set_sender.send(receiver_set.is_some());
+            let Some(receiver_set) = receiver_set else {
+                return;
+            };
             let resource_manager = CoreResourceManager::new(
                 devtools_sender,
                 time_profiler_chan,
@@ -282,6 +299,7 @@ fn spawn_resource_manager(
             mem_profiler_chan.run_with_memory_reporting(
                 || {
                     channel_manager.start(
+                        receiver_set,
                         setup_port,
                         report_port,
                         revoke_receiver,
@@ -297,6 +315,7 @@ fn spawn_resource_manager(
             );
         })
         .expect("Thread spawning failed");
+    set_made.recv().unwrap_or(false).then_some(())
 }
 
 /// The ways to cancel the fetches that are going on, by the number of their request. Each fetch
@@ -493,6 +512,7 @@ fn create_public_http_state(
         verifier_for,
         override_manager,
         embedder_proxy,
+        is_private: false,
     })
 }
 
@@ -512,6 +532,7 @@ fn create_private_http_state(
         verifier_for,
         override_manager,
         embedder_proxy,
+        is_private: true,
     })
 }
 
@@ -519,6 +540,7 @@ impl ResourceChannelManager {
     #[expect(clippy::too_many_arguments)]
     fn start(
         &mut self,
+        mut rx_set: GenericReceiverSet<CoreResourceMsg>,
         receiver: GenericReceiver<CoreResourceMsg>,
         memory_reporter: GenericReceiver<CoreResourceMsg>,
         revoke_receiver: GenericReceiver<CoreResourceMsg>,
@@ -538,7 +560,6 @@ impl ResourceChannelManager {
             )
         };
 
-        let mut rx_set = GenericReceiverSet::new();
         let pages_id = rx_set.add(receiver);
         let reporter_id = rx_set.add(memory_reporter);
         let revoker_id = rx_set.add(revoke_receiver);
@@ -1427,7 +1448,7 @@ impl CoreResourceManager {
                 .set_scheme(scheme)
                 .unwrap_or_else(|_| panic!("Can't set scheme to {scheme}"));
 
-            wait_for_the_note(request.pipeline_id).await;
+            wait_for_the_note(request.pipeline_id, http_state.is_private).await;
             match create_handshake_request(request, http_state.clone()) {
                 Ok(request) => {
                     let context = FetchContext {

@@ -196,7 +196,9 @@ fn check_69_a_connection_is_given_for_an_origin_of_the_process_only() {
 fn check_69_the_requests_of_an_honest_page_are_answered() {
     // `storage::gate_connection` and `connection_gate`.
     let world = world();
-    let thread: ClientStorageThreadHandle = ClientStorageThreadFactory::in_memory();
+    let thread: ClientStorageThreadHandle = ClientStorageThreadFactory::in_memory(
+        servo_base::generic_channel::channel().expect("a channel"),
+    );
     let (connection, process) = ClientStorageConnection::new().expect("a connection");
     let client = ask(&world, own(), process).expect("a connection");
     thread

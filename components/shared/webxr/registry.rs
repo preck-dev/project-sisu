@@ -46,7 +46,7 @@ struct MainThreadWakerImpl {
 impl MainThreadWakerImpl {
     fn new(waker: Box<dyn EventLoopWaker>) -> Result<MainThreadWakerImpl, Error> {
         let callback =
-            GenericCallback::new(move |_| waker.wake()).expect("Could not construct callback");
+            GenericCallback::new(move |_| waker.wake()).map_err(|_| Error::CommunicationError)?;
         Ok(MainThreadWakerImpl { callback })
     }
 

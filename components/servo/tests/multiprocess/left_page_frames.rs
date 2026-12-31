@@ -225,6 +225,8 @@ impl FrameTest {
             opts.multiprocess = multiprocess;
             let mut preferences = servo::Preferences::default();
             preferences.network_proxy_mode = "none".into();
+            // Frames of the other site write what they were told into their site's storage.
+            preferences.network_cookies_third_party_blocked = false;
             builder.opts(opts).preferences(preferences)
         });
         let (_server, page, empty, beacons) = frame_tree();

@@ -1034,7 +1034,10 @@ mod tests {
             install_test_namespace();
         }
         let storage_directory = DataDirectory::temporary_with_fallback(None);
-        let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(&storage_directory);
+        let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(
+            &storage_directory,
+            servo_base::generic_channel::channel().expect("a channel"),
+        );
 
         let storage_proxy_map = handle
             .obtain_a_storage_bottle_map(

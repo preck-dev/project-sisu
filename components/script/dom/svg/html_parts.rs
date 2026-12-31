@@ -34,7 +34,7 @@ use style::computed_values::position::T as Position;
 use style::dom::OpaqueNode;
 use style::values::computed::basic_shape::ClipPath;
 use style::values::computed::image::Image;
-use style::values::computed::{TransformOrigin, Visibility};
+use style::values::computed::{Size, TransformOrigin, Visibility};
 use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
 use stylo_atoms::Atom;
 
@@ -298,21 +298,31 @@ fn html_box(root: &Node, node: &Node, used: &FxHashSet<Atom>) -> Option<(SVGHtml
         None => Some(SVGLength::Number(0.)),
         Some(value) => parse_length(&value),
     };
-    let size = |name: &str| {
-        length(name).filter(|length| match length {
-            SVGLength::Number(value) | SVGLength::Fraction(value) => *value > 0.,
-        })
-    };
+    // `width` and `height` are CSS properties, to which the attributes are only hints.
+    let position = style.get_position();
     let html_box = SVGHtmlBox {
         node: node.to_opaque(),
         transform,
         x: length("x")?,
         y: length("y")?,
-        width: size("width")?,
-        height: size("height")?,
+        width: css_length(&position.width)?,
+        height: css_length(&position.height)?,
         clips,
     };
     Some((html_box, groups))
+}
+
+/// A `width` or `height` that gives a box a size: a length or a percentage above zero. `None` for
+/// `auto`, which is 0 here, and for a `calc()` of both.
+fn css_length(size: &Size) -> Option<SVGLength> {
+    let Size::LengthPercentage(value) = size else {
+        return None;
+    };
+    if let Some(length) = value.0.to_length() {
+        return (length.px() > 0.).then(|| SVGLength::Number(length.px()));
+    }
+    let fraction = value.0.to_percentage()?.0;
+    (fraction > 0.).then_some(SVGLength::Fraction(fraction))
 }
 
 /// The id of the `<clipPath>` that clips `element`, if one does. An error where it is clipped in a

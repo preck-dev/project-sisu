@@ -59,7 +59,10 @@ impl ClientStorageThreadHandle {
         storage_identifier: StorageIdentifier,
         origin: ImmutableOrigin,
     ) -> GenericReceiver<Result<StorageProxyMap, String>> {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("Client storage is not asked: no channel could be made");
+            return GenericReceiver::dead();
+        };
         let message = ClientStorageThreadMessage::ObtainBottleMap {
             storage_type,
             webview,
@@ -76,7 +79,10 @@ impl ClientStorageThreadHandle {
         bottle_id: i64,
         name: String,
     ) -> GenericReceiver<Result<(PathBuf, bool), String>> {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("Client storage is not asked: no channel could be made");
+            return GenericReceiver::dead();
+        };
         let message = ClientStorageThreadMessage::CreateDatabase {
             bottle_id,
             name,
@@ -91,7 +97,10 @@ impl ClientStorageThreadHandle {
         bottle_id: i64,
         name: String,
     ) -> GenericReceiver<Result<(), String>> {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("Client storage is not asked: no channel could be made");
+            return GenericReceiver::dead();
+        };
         let message = ClientStorageThreadMessage::DeleteDatabase {
             bottle_id,
             name,

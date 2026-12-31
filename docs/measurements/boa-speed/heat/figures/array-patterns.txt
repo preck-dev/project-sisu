@@ -1,0 +1,35 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Boa 7d0bee8d in an ordinary build, the quiet visits of 30 December 2026 (iterator_time.py).
+
+seconds of the page's thread until the page can be used, means of the visits
+position visits  IteratorNextKeep IteratorValueKeep       GetIterator    IteratorReturn      IteratorDone   IteratorToArray    MaybeException      IteratorNext     IteratorValue      next: for-in       next: array        next: rest     read,no cache               all
+      14      3             0.000             0.002             0.008             0.002             0.005             0.000             0.000             0.263             0.005             0.213             0.005             0.045             0.348            20.365
+      28      3             0.002             0.000             0.027             0.002             0.000             0.000             0.000             0.057             0.000             0.015             0.035             0.007             1.566            16.085
+      95      3             0.000             0.000             0.000             0.000             0.002             0.000             0.000             0.037             0.002             0.030             0.000             0.007             0.090             7.926
+     100      3             0.005             0.002             0.037             0.012             0.008             0.000             0.000             0.399             0.015             0.295             0.012             0.092             0.452            14.369
+      63      3             0.002             0.002             0.008             0.002             0.005             0.000             0.000             0.089             0.000             0.060             0.005             0.023             0.109             5.137
+      22      3             0.000             0.000             0.010             0.000             0.000             0.000             0.000             0.010             0.000             0.008             0.000             0.002             0.042             1.700
+      80      3             0.000             0.000             0.060             0.002             0.002             0.000             0.000             0.116             0.005             0.077             0.007             0.032             0.223             6.930
+      77      3             0.002             0.000             0.015             0.000             0.008             0.000             0.000             0.322             0.007             0.258             0.000             0.064             0.178             5.102
+      99      3             0.000             0.000             0.025             0.003             0.003             0.000             0.000             0.228             0.008             0.198             0.005             0.025             0.240             8.662
+      84      3             0.000             0.000             0.003             0.000             0.002             0.000             0.000             0.141             0.000             0.119             0.002             0.020             0.102             6.705
+      94      3             0.000             0.000             0.003             0.000             0.002             0.000             0.000             0.042             0.002             0.035             0.000             0.007             0.060             1.839
+      56      3             0.002             0.000             0.008             0.002             0.002             0.000             0.000             0.116             0.008             0.092             0.005             0.018             0.286             5.906
+     sum                    0.012             0.005             0.206             0.023             0.039             0.000             0.000             1.817             0.052             1.400             0.075             0.342             3.697           100.727
+
+How often, whole replays with Boa 52c01cd1, each counted twice (iterator_time.py --counts); 95: its first 20 s.
+
+counts    IteratorNextKeep   IteratorValueKeep         GetIterator      IteratorReturn        IteratorDone     IteratorToArray      MaybeException        IteratorNext       IteratorValue CreateForInIterator   GetPropertyByName
+14-1                18,590              12,862              13,421              12,728             283,436                  12              13,900             270,396             223,109              51,319          72,847,794
+14-2                18,586              12,860              13,417              12,724             283,889                  12              13,851             270,851             223,512              51,345          78,153,374
+57-1                 6,881               6,864              20,597              20,581             170,890                   0                 422             164,015             144,559               2,342           9,683,118
+57-2                 6,865               6,848              20,585              20,568             170,937                   0                 409             164,078             144,627               2,342           9,682,370
+89-1                43,064              43,027              35,283              26,308             157,605               1,010               5,700             114,545              89,686              20,952          84,614,591
+89-2                43,269              43,232              35,517              26,519             158,033               1,010               5,690             114,768              89,864              21,004          84,553,813
+95-1                   726                 726               1,049                 487              53,068                   0               1,820              52,342              40,804              11,420           7,840,819
+95-2                   734                 734               1,053                 491              52,928                   0               1,820              52,194              40,679              11,397           7,853,407

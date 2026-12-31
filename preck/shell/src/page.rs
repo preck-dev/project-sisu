@@ -26,6 +26,9 @@ pub struct PageState {
     /// Whether that is because no content process was started: this system cannot lock one down.
     /// Never to be read from the words of `crashed`, which a content process can write.
     pub no_lockdown: bool,
+    /// The private view was never opened, for want of a private session. As `no_lockdown`,
+    /// never to be read from a report that a content process can write.
+    pub no_private_session: bool,
     /// What the engine's own page for a load that failed says, while that page is on screen. The
     /// window shows a page of its own in its place (`broken/failure.rs`, section 5 of
     /// `docs/design/ux/broken-site.md`). `None` for a page that loaded.

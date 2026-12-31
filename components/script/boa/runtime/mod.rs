@@ -9,4 +9,5 @@
 
 pub(crate) mod finalization_registry;
 pub(crate) mod job_queue;
+pub(crate) mod kept_scripts;
 pub(crate) mod script_runtime;

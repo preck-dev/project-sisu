@@ -579,31 +579,41 @@ impl RequestBody {
     }
 
     /// Step 12 of <https://fetch.spec.whatwg.org/#concept-http-redirect-fetch>
-    pub fn extract_source(&mut self) {
+    ///
+    /// `false` if no channel to ask for the body again could be made: the request fails.
+    #[must_use]
+    pub fn extract_source(&mut self) -> bool {
         if self.kept().is_some() {
-            return;
+            return true;
         }
         match self.source {
             // The redirect fetch ends with a network error before it comes here.
             BodySource::Null => error!("A request body without a source cannot be sent again."),
             BodySource::Object => {
-                let (chan, port) = ipc::channel().unwrap();
+                let (chan, port) = match ipc::channel() {
+                    Ok(channel) => channel,
+                    Err(error) => {
+                        error!("Could not ask for the request body again: {error}");
+                        return false;
+                    },
+                };
                 let mut lock = self.body_chunk_request_channel.lock();
                 let Some(selfchan) = lock.as_mut() else {
                     error!(
                         "Could not re-extract the request body source because the body stream has already been closed."
                     );
-                    return;
+                    return true;
                 };
                 if let Err(error) = selfchan.send(BodyChunkRequest::Extract(port)) {
                     error!(
                         "Could not re-extract the request body source because the body stream has already been closed: {error}"
                     );
-                    return;
+                    return true;
                 }
                 *selfchan = chan;
             },
         }
+        true
     }
 
     /// This is the current process shared optional sender for requesting body chunks.
@@ -1638,11 +1648,13 @@ pub fn next_body_chunk(data: &GenericSharedMemory, sent: &mut usize) -> GenericS
     }
 }
 
-pub fn create_request_body_with_content(content: String) -> RequestBody {
+pub fn create_request_body_with_content(content: String) -> Option<RequestBody> {
     let content_bytes = GenericSharedMemory::from_vec(content.into_bytes());
     let content_len = content_bytes.len();
 
-    let (chunk_request_sender, chunk_request_receiver) = ipc::channel().unwrap();
+    let (chunk_request_sender, chunk_request_receiver) = ipc::channel()
+        .inspect_err(|error| log::warn!("A request body is not made: {error}"))
+        .ok()?;
     let mut reader = None;
     let mut sent = 0;
     ROUTER.add_typed_route(
@@ -1668,7 +1680,11 @@ pub fn create_request_body_with_content(content: String) -> RequestBody {
         }),
     );
 
-    RequestBody::new(chunk_request_sender, BodySource::Object, Some(content_len))
+    Some(RequestBody::new(
+        chunk_request_sender,
+        BodySource::Object,
+        Some(content_len),
+    ))
 }
 
 #[cfg(test)]
@@ -1685,7 +1701,7 @@ mod kept_body_tests {
     #[test]
     fn a_large_body_of_content_comes_one_small_chunk_for_each_request() {
         let content: String = (0..20_000).map(|number| format!("{number:07};")).collect();
-        let body = create_request_body_with_content(content.clone());
+        let body = create_request_body_with_content(content.clone()).expect("a body");
         let (writer, reader) = ipc::channel().unwrap();
         let requester = body.clone_stream();
         let ask = |request| {

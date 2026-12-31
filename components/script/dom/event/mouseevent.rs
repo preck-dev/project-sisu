@@ -317,6 +317,54 @@ impl MouseEvent {
         mouse_event
     }
 
+    /// The `click` or `auxclick` that this MouseEvent of the platform stands for: it names the
+    /// button and the pointer, and leaves the other attributes of `PointerEvent` at their
+    /// defaults. <https://w3c.github.io/pointerevents/#the-click-auxclick-and-contextmenu-events>
+    pub(crate) fn to_click_event(
+        &self,
+        cx: &mut JSContext,
+        event_type: Atom,
+        pointer_id: i32,
+        pointer_type: &'static str,
+    ) -> DomRoot<crate::dom::pointerevent::PointerEvent> {
+        let window = self.global();
+        let pointer_event = PointerEvent::new(
+            cx,
+            window.as_window(),
+            event_type,
+            EventBubbles::Bubbles,
+            EventCancelable::Cancelable,
+            self.uievent.GetView().as_deref(),
+            self.uievent.Detail(),
+            self.screen_point.get(),
+            self.client_point.get(),
+            self.page_point.get(),
+            self.modifiers.get(),
+            self.button.get(),
+            self.buttons.get(),
+            None, // related_target
+            self.point_in_target.get(),
+            pointer_id,
+            1,        // width
+            1,        // height
+            0.0,      // pressure
+            0.0,      // tangential_pressure
+            0,        // tilt_x
+            0,        // tilt_y
+            0,        // twist
+            PI / 2.0, // altitude_angle
+            0.0,      // azimuth_angle
+            DOMString::from_static(pointer_type),
+            false, // is_primary
+            &[],   // coalesced_events
+            &[],   // predicted_events
+        );
+        pointer_event.upcast::<Event>().set_trusted(true);
+        pointer_event.upcast::<Event>().set_composed(true);
+
+        pointer_event
+    }
+
     /// Create a PointerEvent from this MouseEvent.
     /// <https://w3c.github.io/pointerevents/#the-primary-pointer>
     /// For mouse, the pointer ID is always -1, and is_primary is always true.
@@ -358,7 +406,7 @@ impl MouseEvent {
             EventBubbles::from(self.upcast::<Event>().Bubbles()),
             EventCancelable::from(self.upcast::<Event>().Cancelable()),
             self.uievent.GetView().as_deref(),
-            self.uievent.Detail(),
+            0, // detail: the click count is only for click, auxclick and contextmenu
             self.screen_point.get(),
             self.client_point.get(),
             self.page_point.get(),
@@ -417,7 +465,7 @@ impl MouseEvent {
             bubbles,
             cancelable,
             self.uievent.GetView().as_deref(),
-            self.uievent.Detail(),
+            0, // detail: the click count is only for click, auxclick and contextmenu
             self.screen_point.get(),
             self.client_point.get(),
             self.page_point.get(),

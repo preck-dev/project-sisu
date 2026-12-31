@@ -2630,6 +2630,18 @@ impl ScriptThread {
             ScriptThreadMessage::TriggerGarbageCollection => unsafe {
                 JS_GC(cx, GCReason::API);
             },
+            ScriptThreadMessage::ForgetReadScripts => {
+                // SpiderMonkey keeps nothing of the kind, so there is nothing to collect either.
+                #[cfg(not(feature = "spidermonkey"))]
+                {
+                    crate::boa::runtime::kept_scripts::forget(cx);
+                    // What was kept is only gone once it is collected.
+                    #[expect(unsafe_code)]
+                    unsafe {
+                        JS_GC(cx, GCReason::API);
+                    }
+                }
+            },
             ScriptThreadMessage::SetNetworkOnlineState(online) => {
                 self.handle_set_network_online_state(online);
             },
@@ -3456,9 +3468,12 @@ impl ScriptThread {
     }
 
     pub(crate) fn spawn_pipeline(&self, cx: &mut JSContext, new_pipeline_info: NewPipelineInfo) {
-        third_party::note_page(
+        // Private: for the workers of the page, whose threads do not know their session.
+        third_party::note_told_page(
             new_pipeline_info.new_pipeline_id,
             (*new_pipeline_info.above).clone(),
+            self.is_private,
+            new_pipeline_info.excepted,
         );
         self.profile_event(
             ScriptThreadEventCategory::SpawnPipeline,

@@ -315,6 +315,9 @@ impl MouseMoveEvent {
 #[derive(Clone, Copy, Debug, Default, Deserialize, MallocSizeOf, Serialize)]
 pub struct MouseLeftViewportEvent {
     pub focus_moving_to_another_iframe: bool,
+    /// The pointer went into a frame inside this document, so it has not left the elements
+    /// that it had entered here. Set by the constellation.
+    pub moving_into_child_frame: bool,
 }
 
 /// The type of input represented by a multi-touch event.

@@ -1,0 +1,40 @@
+| Loop, ms | boa | boa-copied |
+| kernels: fib(27) | 83 | 70 |
+| kernels: sieve(2e6) | 270 | 250 |
+| kernels: objects(3e5) | 495 | 502 |
+| kernels: arrays(2e5) | 308 | 270 |
+| kernels: strings(4e4) | 180 | 171 |
+| kernels: json(2e4 x5) | 489 | 483 |
+| obfuscated: calls hidden | 77 | 72 |
+| obfuscated: calls plain | 72 | 82 |
+| obfuscated: steps hidden | 68 | 87 |
+| obfuscated: steps plain | 69 | 68 |
+| obfuscated: mixing hidden | 19 | 21 |
+| obfuscated: mixing plain | 18 | 24 |
+| pixels: check(512) | 214 | 211 |
+| pixels: grey(512) | 197 | 181 |
+| pixels: blur(512) | 68 | 68 |
+| pixels: histogram(512) | 273 | 280 |
+| sites-1991: css | 75 | 80 |
+| sites-1991: machine | 29 | 33 |
+| sites-1991: tags | 94 | 137 |
+| sites-1991: churn | 226 | 233 |
+| sites-1991: consent | 593 | 644 |
+| small-arrays: pair | 8 | 8 |
+| small-arrays: four | 9 | 10 |
+| small-arrays: mixed | 18 | 14 |
+| small-arrays: box | 34 | 28 |
+| small-arrays: empty | 29 | 30 |
+| small-arrays: entries | 1276 | 1631 |
+| small-arrays: generator | 112 | 142 |
+| small-arrays: argumentsStrict | 104 | 124 |
+| small-arrays: argumentsSloppy | 181 | 183 |
+| small-arrays: closure | 135 | 157 |
+| small-arrays: point | 55 | 54 |
+| small-arrays: five | 51 | 54 |
+| small-arrays: fields | 181 | 161 |
+| small-arrays: reads | 18 | 18 |
+| small-arrays: writes | 24 | 25 |
+| small-arrays: method | 43 | 50 |
+| Geometric mean of 37, Boa is 1 | 1.000 | 1.041 |
+Loops whose answer is not the same everywhere: []

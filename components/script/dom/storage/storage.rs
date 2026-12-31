@@ -2,9 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::collections::BTreeMap;
+
 use dom_struct::dom_struct;
 use js::context::{JSContext, NoGC};
+use malloc_size_of_derive::MallocSizeOf;
 use profile_traits::generic_channel;
+use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use servo_base::generic_channel::{GenericSend, SendResult};
 use servo_base::id::WebViewId;
@@ -28,13 +32,51 @@ pub(crate) struct Storage {
     reflector_: Reflector,
     #[no_trace]
     storage_type: WebStorageType,
+    /// What a document that is embedded in another site keeps: in memory, its own alone, gone
+    /// with the document. `None` for the storage of a site.
+    #[no_trace]
+    own: Option<DomRefCell<OwnStorage>>,
+}
+
+/// The most that a document keeps of its own, as much as a site is given.
+const OWN_QUOTA: usize = 5 * 1024 * 1024;
+
+#[derive(Default, MallocSizeOf)]
+struct OwnStorage {
+    items: BTreeMap<String, String>,
+    /// The bytes of the keys and values.
+    bytes: usize,
+}
+
+impl OwnStorage {
+    /// Whether it is kept: not if it does not fit.
+    fn set(&mut self, name: String, value: String) -> bool {
+        let old = self
+            .items
+            .get(&name)
+            .map_or(0, |old| name.len() + old.len());
+        let bytes = self.bytes - old + name.len() + value.len();
+        if bytes > OWN_QUOTA {
+            return false;
+        }
+        self.bytes = bytes;
+        self.items.insert(name, value);
+        true
+    }
+
+    fn remove(&mut self, name: &str) {
+        if let Some(old) = self.items.remove(name) {
+            self.bytes -= name.len() + old.len();
+        }
+    }
 }
 
 impl Storage {
-    fn new_inherited(storage_type: WebStorageType) -> Storage {
+    fn new_inherited(storage_type: WebStorageType, is_embedded: bool) -> Storage {
         Storage {
             reflector_: Reflector::new(),
             storage_type,
+            own: is_embedded.then(Default::default),
         }
     }
 
@@ -43,7 +85,12 @@ impl Storage {
         global: &Window,
         storage_type: WebStorageType,
     ) -> DomRoot<Storage> {
-        reflect_dom_object(cx, Box::new(Storage::new_inherited(storage_type)), global)
+        let is_embedded = global.as_global_scope().is_embedded();
+        reflect_dom_object(
+            cx,
+            Box::new(Storage::new_inherited(storage_type, is_embedded)),
+            global,
+        )
     }
 
     fn webview_id(&self) -> WebViewId {
@@ -66,6 +113,9 @@ impl Storage {
 impl StorageMethods<crate::DomTypeHolder> for Storage {
     /// <https://html.spec.whatwg.org/multipage/#dom-storage-length>
     fn Length(&self) -> u32 {
+        if let Some(own) = &self.own {
+            return own.borrow().items.len() as u32;
+        }
         let (sender, receiver) =
             generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
 
@@ -81,6 +131,11 @@ impl StorageMethods<crate::DomTypeHolder> for Storage {
 
     /// <https://html.spec.whatwg.org/multipage/#dom-storage-key>
     fn Key(&self, index: u32) -> Option<DOMString> {
+        if let Some(own) = &self.own {
+            let own = own.borrow();
+            let key = own.items.keys().nth(index as usize);
+            return key.cloned().map(DOMString::from);
+        }
         let (sender, receiver) =
             generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
 
@@ -97,6 +152,10 @@ impl StorageMethods<crate::DomTypeHolder> for Storage {
 
     /// <https://html.spec.whatwg.org/multipage/#dom-storage-getitem>
     fn GetItem(&self, name: DOMString) -> Option<DOMString> {
+        if let Some(own) = &self.own {
+            let value = own.borrow().items.get(&String::from(name)).cloned();
+            return value.map(DOMString::from);
+        }
         let (sender, receiver) =
             generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let name = String::from(name);
@@ -114,6 +173,15 @@ impl StorageMethods<crate::DomTypeHolder> for Storage {
 
     /// <https://html.spec.whatwg.org/multipage/#dom-storage-setitem>
     fn SetItem(&self, name: DOMString, value: DOMString) -> ErrorResult {
+        if let Some(own) = &self.own {
+            return match own.borrow_mut().set(name.into(), value.into()) {
+                true => Ok(()),
+                false => Err(Error::QuotaExceeded {
+                    quota: None,
+                    requested: None,
+                }),
+            };
+        }
         let (sender, receiver) =
             generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let name = String::from(name);
@@ -144,6 +212,10 @@ impl StorageMethods<crate::DomTypeHolder> for Storage {
 
     /// <https://html.spec.whatwg.org/multipage/#dom-storage-removeitem>
     fn RemoveItem(&self, name: DOMString) {
+        if let Some(own) = &self.own {
+            own.borrow_mut().remove(&String::from(name));
+            return;
+        }
         let (sender, receiver) =
             generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let name = String::from(name);
@@ -163,6 +235,10 @@ impl StorageMethods<crate::DomTypeHolder> for Storage {
 
     /// <https://html.spec.whatwg.org/multipage/#dom-storage-clear>
     fn Clear(&self) {
+        if let Some(own) = &self.own {
+            *own.borrow_mut() = OwnStorage::default();
+            return;
+        }
         let (sender, receiver) =
             generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
 
@@ -180,6 +256,10 @@ impl StorageMethods<crate::DomTypeHolder> for Storage {
 
     /// <https://html.spec.whatwg.org/multipage/#the-storage-interface:supported-property-names>
     fn SupportedPropertyNames(&self, _: &NoGC) -> Vec<DOMString> {
+        if let Some(own) = &self.own {
+            let own = own.borrow();
+            return own.items.keys().cloned().map(DOMString::from).collect();
+        }
         let time_profiler = self.global().time_profiler_chan().clone();
         let (sender, receiver) = generic_channel::channel(time_profiler).unwrap();
 

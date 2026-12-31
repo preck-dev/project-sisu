@@ -100,10 +100,15 @@ impl NetworkManager {
     ///
     /// Note: The networking layer currently only implements an in-memory HTTP
     /// cache. Support for an on-disk cache is under development.
+    ///
+    /// What the script engine keeps of scripts that it has read goes too, in every process and for
+    /// the pages of both kinds.
     pub fn clear_cache(&self, kind: PageKind) {
         for threads in self.resource_threads(kind) {
             threads.clear_cache();
         }
+        self.constellation_proxy
+            .send(EmbedderToConstellationMessage::ForgetReadScripts);
     }
 
     /// Set the network online state. This controls the value of [`navigator.onLine`]
@@ -119,7 +124,10 @@ impl NetworkManager {
 
     /// Stores the http cache to disk.
     pub fn store_http_cache_to_disk(&self) {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("The HTTP cache is not stored: no channel could be made");
+            return;
+        };
         self.constellation_proxy
             .send(EmbedderToConstellationMessage::StoreCacheToDisk(sender));
         let _ = receiver.recv();

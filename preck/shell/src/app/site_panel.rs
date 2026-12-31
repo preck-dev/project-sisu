@@ -20,6 +20,58 @@ impl App {
         }
     }
 
+    /// Tells the engine what the settings say of cookies of embedded sites (issue #2390).
+    pub(super) fn apply_embedded(&mut self) {
+        if let Some(engine) = &self.engine {
+            engine.set_embedded(&settings_window::embedded(
+                &self.loaded.borrow().profile,
+                &self.context,
+            ));
+        }
+    }
+
+    /// What the panel says of the sites embedded in the page: nothing while they are allowed
+    /// everywhere. A private window always refuses them, whatever the settings say.
+    fn embedded_state(&self) -> Option<crate::panel::Embedded> {
+        let site = crate::site::site_key(&self.page_address())?;
+        let loaded = self.loaded.borrow();
+        let private = self.kind == WindowKind::Private;
+        (private || settings_window::embedded(&loaded.profile, &self.context).refused).then(|| {
+            crate::panel::Embedded {
+                refused: self.site.asked_another_site() || self.site.keeps_another_site(&site),
+                excepted: !private && loaded.profile.lists.excepted.contains(&site),
+                private,
+            }
+        })
+    }
+
+    /// The button of the section "Embedded sites": the exception for the site in the address
+    /// field is made or taken back, and the page is loaded again. A private window keeps none.
+    fn turn_embedded(&mut self) -> Task<Message> {
+        let Some(site) = crate::site::site_key(&self.page_address()) else {
+            return Task::none();
+        };
+        if self.kind == WindowKind::Private {
+            return Task::none();
+        }
+        let mut profile = self.loaded.borrow().profile.clone();
+        let sites = &mut profile.lists.excepted;
+        if sites.contains(&site) {
+            sites.retain(|other| *other != site);
+        } else {
+            sites.push(site.clone());
+            sites.sort();
+        }
+        self.loaded.borrow_mut().keep(&profile);
+        self.apply_embedded();
+        self.settings_follow();
+        self.site.keep_another_site(&site);
+        if let Some(engine) = &self.engine {
+            engine.reload();
+        }
+        self.set_focus(Focus::Panel(Control::Embedded))
+    }
+
     /// Opens the panel of the site button, with the keyboard on its heading (rule SK1), or closes
     /// it if it is open, with the keyboard back on the button (rule SK3).
     pub(super) fn toggle_site_panel(&mut self) -> Task<Message> {
@@ -61,6 +113,9 @@ impl App {
         if let Some(task) = self.permission_row_pressed(control) {
             return task;
         }
+        if control == Control::Embedded {
+            return self.turn_embedded();
+        }
         let address = self.page_address();
         let pressed = self.site.press(control, &address);
         self.keep_off_sites();
@@ -96,6 +151,10 @@ impl App {
         let panel = self.site.panel(&self.page_address())?;
         Some(
             if self.tabs.active().content == Content::Web && self.ours().is_none() {
+                let panel = match self.embedded_state() {
+                    Some(embedded) => panel.with_embedded(embedded),
+                    None => panel,
+                };
                 let panel = panel.with_permissions(
                     &self.permissions.rows(),
                     self.permissions.weeks(),

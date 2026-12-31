@@ -18,6 +18,7 @@ use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use devtools_traits::{
@@ -240,7 +241,16 @@ impl DevtoolsInstance {
             .spawn(move || {
                 // accept connections and process them, spawning a new thread for each one
                 for stream in listener.incoming() {
-                    let mut stream = stream.expect("Can't retrieve stream");
+                    let mut stream = match stream {
+                        Ok(stream) => stream,
+                        Err(error) => {
+                            // Most likely no descriptor is left. The client waits in the
+                            // listener's queue until one is.
+                            warn!("A developer tools client is not taken: {error}");
+                            thread::sleep(Duration::from_millis(500));
+                            continue;
+                        },
+                    };
                     if !allow_devtools_client(&mut stream, &embedder, &token) {
                         continue;
                     };
@@ -1053,7 +1063,7 @@ fn allow_devtools_client(stream: &mut TcpStream, embedder: &EmbedderProxy, token
     // By-pass prompt if we receive a valid token.
     let token = format!("25:{{\"auth_token\":\"{}\"}}", token);
     let mut buf = [0; 28];
-    let timeout = std::time::Duration::from_millis(500);
+    let timeout = Duration::from_millis(500);
     // This will read but not consume the bytes from the stream.
     stream.set_read_timeout(Some(timeout)).unwrap();
     let peek = stream.peek(&mut buf);
@@ -1069,10 +1079,12 @@ fn allow_devtools_client(stream: &mut TcpStream, embedder: &EmbedderProxy, token
     };
 
     // No token found. Prompt user
-    let (request_sender, request_receiver) =
-        generic_channel::channel().expect("Failed to create IPC channel!");
+    let Some((request_sender, request_receiver)) = generic_channel::channel() else {
+        warn!("A developer tools client is refused: no channel to ask the person could be made");
+        return false;
+    };
     embedder.send(EmbedderMsg::RequestDevtoolsConnection(request_sender));
-    request_receiver.recv().unwrap() == AllowOrDeny::Allow
+    matches!(request_receiver.recv(), Ok(AllowOrDeny::Allow))
 }
 
 /// Process the input from a single devtools client until EOF.

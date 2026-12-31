@@ -405,7 +405,11 @@ impl App {
                     engine.mouse_moved(point.x * scale, point.y * scale);
                 }
             },
-            PageEvent::Left => {},
+            PageEvent::Left => {
+                if let Some(engine) = &self.engine {
+                    engine.mouse_left();
+                }
+            },
             PageEvent::PressedOutside => self.end_autoscroll(),
             PageEvent::Button {
                 button,

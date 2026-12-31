@@ -277,6 +277,9 @@ pub(crate) struct DocumentEventHandler {
     mouse_button_state: Cell<MouseButtons>,
     /// The element that is currently hovered by the cursor.
     current_hover_target: MutNullableDom<Element>,
+    /// The element that was hovered when the pointer went into a frame of this document. It
+    /// and its ancestors have had `mouseenter` and no `mouseleave` since.
+    hover_target_behind_frame: MutNullableDom<Element>,
     /// The nodes that have a scroll box in the last display list.
     scroll_box_nodes: DomRefCell<Vec<Dom<Node>>>,
     /// The element that was most recently activated during a mouse button press or touch
@@ -310,6 +313,9 @@ pub(crate) struct DocumentEventHandler {
     active_pointer_ids: DomRefCell<FxHashMap<i32, i32>>,
     /// Counter for generating unique pointer IDs for touch inputs
     next_touch_pointer_id: Cell<i32>,
+    /// The pointer ID of the tap whose compatibility mouse events are being dispatched, and
+    /// whether it was a pen. Its `click` names that pointer.
+    tap_pointer: Cell<Option<(i32, bool)>>,
     /// A map holding information about currently registered access key handlers.
     access_key_handlers: DomRefCell<FxHashMap<NoTrace<Code>, Dom<HTMLElement>>>,
     /// Map from pointer ID to pending pointer capture target override element.
@@ -334,6 +340,7 @@ impl DocumentEventHandler {
             button_click_state: Default::default(),
             mouse_button_state: Cell::new(MouseButtons::empty()),
             current_hover_target: Default::default(),
+            hover_target_behind_frame: Default::default(),
             scroll_box_nodes: Default::default(),
             current_active_element: Default::default(),
             most_recently_clicked_element: Default::default(),
@@ -346,6 +353,7 @@ impl DocumentEventHandler {
             active_keyboard_modifiers: Default::default(),
             active_pointer_ids: Default::default(),
             next_touch_pointer_id: Cell::new(1),
+            tap_pointer: Default::default(),
             access_key_handlers: Default::default(),
             pending_pointer_capture: Default::default(),
             pointer_capture_target: Default::default(),
@@ -370,6 +378,12 @@ impl DocumentEventHandler {
             }
 
             pending.mouse_move_event_index = Some(pending.pending_input_events.len());
+        }
+
+        // A later move must not take the place of one from before the pointer left: it would
+        // be handled before the leave, and the page told that the pointer is gone.
+        if matches!(event.event.event, InputEvent::MouseLeftViewport(..)) {
+            pending.mouse_move_event_index = None;
         }
 
         if let InputEvent::Wheel(ref new_wheel_event) = event.event.event {
@@ -847,14 +861,16 @@ impl DocumentEventHandler {
                     .upcast::<Event>()
                     .fire(cx, current_hover_target.upcast());
 
-                self.handle_mouse_enter_leave_event(
-                    cx,
-                    current_hover_target.upcast(),
-                    None,
-                    FireMouseEventType::Leave,
-                    &hit_test_result,
-                    input_event,
-                );
+                if !mouse_leave_event.moving_into_child_frame {
+                    self.handle_mouse_enter_leave_event(
+                        cx,
+                        current_hover_target.upcast(),
+                        None,
+                        FireMouseEventType::Leave,
+                        &hit_test_result,
+                        input_event,
+                    );
+                }
             }
         }
 
@@ -876,6 +892,10 @@ impl DocumentEventHandler {
 
         self.hide_alt_image_tooltip();
 
+        if mouse_leave_event.moving_into_child_frame {
+            self.hover_target_behind_frame
+                .set(self.current_hover_target.get().as_deref());
+        }
         self.current_hover_target.set(None);
         self.most_recent_mousemove_point.set(None);
     }
@@ -896,18 +916,24 @@ impl DocumentEventHandler {
 
         let is_compatibility_event_for_touch = input_event.is_compatibility_event_for_touch();
 
-        let common_ancestor = match related_target.as_ref() {
-            Some(related_target) => event_target
+        // Without a related target the pointer comes from outside the document or goes there:
+        // every ancestor is entered or left.
+        let common_ancestor = related_target.map(|related_target| {
+            event_target
                 .common_ancestor_in_flat_tree(cx.no_gc(), related_target)
-                .unwrap_or_else(|| DomRoot::from_ref(event_target)),
-            None => DomRoot::from_ref(event_target),
-        };
+                .unwrap_or_else(|| DomRoot::from_ref(event_target))
+        });
 
         // We need to create a target chain in case the event target shares
         // its boundaries with its ancestors.
         let mut targets: Vec<_> = event_target
             .inclusive_ancestors_in_flat_tree_unrooted(cx.no_gc())
-            .take_while(|node| *node != *common_ancestor)
+            .take_while(|node| {
+                common_ancestor
+                    .as_ref()
+                    .is_none_or(|common| *node != **common)
+            })
+            .filter(|node| node.is::<Element>())
             .map(|node| node.as_rooted())
             .collect();
 
@@ -1078,6 +1104,24 @@ impl DocumentEventHandler {
 
             new_target.set_hover_state_on_inclusive_ancestors(cx.no_gc(), true);
 
+            // Back from a frame of this document: leave what the pointer is no longer in.
+            let behind_frame = self.hover_target_behind_frame.take();
+            if !capture_is_active &&
+                let Some(behind_frame) = behind_frame.as_ref() &&
+                !behind_frame
+                    .upcast::<Node>()
+                    .is_ancestor_of(cx.no_gc(), new_target.upcast::<Node>())
+            {
+                self.handle_mouse_enter_leave_event(
+                    cx,
+                    behind_frame.upcast(),
+                    Some(new_target.upcast()),
+                    FireMouseEventType::Leave,
+                    &hit_test_result,
+                    input_event,
+                );
+            }
+
             // Dispatch pointerover/mouseover and pointerenter/mouseenter to new target.
             if !capture_is_active {
                 let mouse_over_event = MouseEvent::new_for_platform_motion_event(
@@ -1105,6 +1149,7 @@ impl DocumentEventHandler {
 
                 let moving_from = old_hover_target
                     .as_ref()
+                    .or(behind_frame.as_ref())
                     .map(|old_target| old_target.upcast::<Node>());
                 let event_target = new_target.upcast::<Node>();
                 self.handle_mouse_enter_leave_event(
@@ -1631,9 +1676,10 @@ impl DocumentEventHandler {
         }
 
         let mut dispatch_button_event = |event_name: Atom, click_count: usize| {
+            let is_double_click = &*event_name == "dblclick";
             let mouse_event = MouseEvent::for_platform_button_event(
                 cx,
-                event_name,
+                event_name.clone(),
                 event,
                 input_event.pressed_mouse_buttons,
                 &self.window,
@@ -1641,7 +1687,23 @@ impl DocumentEventHandler {
                 input_event.active_keyboard_modifiers,
                 click_count,
             );
-            let event = mouse_event.upcast::<Event>();
+            // <https://w3c.github.io/pointerevents/#the-click-auxclick-and-contextmenu-events>
+            // `click` and `auxclick` are `PointerEvent`s. `dblclick` stays a `MouseEvent`.
+            let event = if is_double_click {
+                DomRoot::upcast::<Event>(mouse_event)
+            } else {
+                let (pointer_id, pointer_type) = match self.tap_pointer.get() {
+                    Some((pointer_id, true)) => (pointer_id, "pen"),
+                    Some((pointer_id, false)) => (pointer_id, "touch"),
+                    None => (PointerId::Mouse as i32, "mouse"),
+                };
+                DomRoot::upcast::<Event>(mouse_event.to_click_event(
+                    cx,
+                    event_name,
+                    pointer_id,
+                    pointer_type,
+                ))
+            };
             event.dispatch(cx, element.upcast(), false);
             event.flags()
         };
@@ -2067,7 +2129,10 @@ impl DocumentEventHandler {
             self.active_touch_points.borrow().is_empty();
 
         if synthesizes_mouse_events {
+            self.tap_pointer
+                .set(Some((pointer_id, pointer_type == "pen")));
             self.synthesize_compatibility_mouse_events(cx, &event, input_event);
+            self.tap_pointer.set(None);
         } else if matches!(
             event.event_type,
             TouchEventType::Up | TouchEventType::Cancel

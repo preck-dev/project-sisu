@@ -216,6 +216,8 @@ pub(crate) fn create_a_new_browsing_context_and_document(
     // Step 18. Set document's ancestor origins list to the result of running the ancestor origins
     //  list creation steps given document.
     document.set_ancestor_origins_list(&document.ancestor_origins_list_creation_steps(cx));
+    #[cfg(not(feature = "spidermonkey"))]
+    crate::boa::runtime::kept_scripts::share_with_documents_of_the_same_sites(cx, &document);
 
     // Step 19. If creator is non-null:
     // Step 19.1. Set document's referrer to the serialization of creator's URL.

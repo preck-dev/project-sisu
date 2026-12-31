@@ -40,12 +40,31 @@ The finished code of a function is kept by its text (the fork's topic `same-text
 
 - **When a copy is taken:** both functions are read in the same way (strict, module, kind of function), and the compiler knows the same of every name from outside: whether it exists, is a constant, and which number a constant has.
 - **Compiled again, never copied:** functions in a `with`, in the text of an `eval` or around a direct `eval`, and functions with a tagged template.
-- **What is kept is bounded in two ways.** For each script thread it is at most twice 2 Mi code units of functions, and at most twice 16 Mi code units of the sources that these functions are in. Each source counts once with its whole length, because one small function keeps the whole text of its script, the table of its functions and the scopes around it. What nobody took for that long is dropped, and a function in a longer source is not kept.
+- **Who shares it, and the bound:** [the next section](#who-shares-what-is-kept) (issue [#2381](https://github.com/preck-dev/project-sisu/issues/2381)).
 - **The kept syntax trees are gone.** With the copies they were still found 68, 2 and 17 times at positions 78, 26 and 14.
 
 The section "A script that is read again" of [boa-speed.md](../boa-speed.md) had decided against this for syntax trees: a walk over every kind of node, for at most 0.6 s. Finished code is easier to move, because only a few of its fields hold a place, and the copy saves the scopes, the optimiser and the compiler as well as the parser.
 
+## Who shares what is kept
+
+A script can find out by time whether the engine has read a text before. So since issue #2381 what is kept of scripts and functions is divided:
+
+- **Two documents share only if both sites are the same: the top-level site and the document's own.** A site has a scheme. A frame of `ads.example` in a page of `a.example` learns nothing of the same frame in a page of `b.example`, although both can run in one thread while the first page is in the history.
+- **The sites are those that the document was made with:** its own final origin and the last of its ancestors' origins. The tab is not asked, because it may show another page by then, and no address is, because that of `about:srcdoc` does not say whose it is.
+- **An opaque or unknown origin shares with nobody:** sandboxed frames, `data:` pages, and a frame whose container hides its origin (`referrerpolicy="no-referrer"`).
+- **Workers and worklets share with nobody.** Private windows and other processes have threads of their own, and nothing of this leaves its thread.
+- **The function's own document counts,** not that of the caller who calls it first.
+- **At most 32 MiB for each process,** in bytes: code, scopes, tables and texts. One context keeps no more than it leaves free, so one alone gets 16 MiB and the next one always finds room. Over that, what was not used for the longest time goes, one entry at a time. A new entry takes the place of an old one only if the old one was not used since the new one was wanted the time before.
+- **The first reading keeps nothing.** It leaves a note of 128 bytes, by which the second one finds the code in the page that has it. If that page has left, the second reading compiles again and keeps, and the third takes it.
+- **"Clear browsing data" with the cache drops all of it,** by one message without content to each process that runs scripts. From then on none of it is used. A worker that is idle gives the memory back when it next runs.
+
+What stays visible: a page can see by time that its own entries were dropped, and so roughly how much others have loaded, but not what.
+
+The code is in `components/script/boa/runtime/kept_scripts.rs` and in the fork's `read_before.rs`; the tests are `components/servo/tests/multiprocess/read_scripts.rs`.
+
 ## Memory
+
+The figures here are of the bound before issue #2381, which counted code units: at most twice 2 Mi of functions and twice 16 Mi of their sources, for each thread.
 
 At first only the length of the functions was counted, so many long scripts with one small function each were all kept. The review found it. Resident memory in MiB of one context that reads unlike scripts of 1 Mi code units, each with one short function that is called:
 

@@ -175,7 +175,7 @@ fn redirected_body(
         panic!("a request for the process's own origin is passed on");
     };
     let mut body = builder.body.expect("the body is still there");
-    body.extract_source();
+    assert!(body.extract_source());
     let BodyChunkRequest::Extract(next) = process_side
         .try_recv_timeout(Duration::from_secs(10))
         .expect("the process gets Extract(receiver)")

@@ -19,7 +19,9 @@ use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse, StatusCode};
 use net::test_util::{Server, make_body, make_server, replace_host_table};
-use servo::{CreateNewWebViewRequest, RenderingContext, WebView, WebViewBuilder, WebViewDelegate};
+use servo::{
+    CreateNewWebViewRequest, LoadStatus, RenderingContext, WebView, WebViewBuilder, WebViewDelegate,
+};
 use servo_config::opts;
 use url::Url;
 
@@ -29,6 +31,8 @@ use crate::{page_limit, spin_for_at_most};
 tests![
     test_an_embedded_site_has_no_cookies_in_one_process,
     test_an_embedded_site_has_no_cookies_in_several_processes,
+    test_a_private_page_always_refuses_in_one_process,
+    test_a_private_page_always_refuses_in_several_processes,
     test_an_excepted_site_lets_what_it_embeds_have_cookies_in_one_process,
     test_an_excepted_site_lets_what_it_embeds_have_cookies_in_several_processes,
     test_the_ways_a_page_comes_into_being_in_one_process,
@@ -88,6 +92,16 @@ document.cookie = 'script=1';
 })();
 </script>";
 
+/// Waits for the load of `tab` to end. A request that has reached the server says nothing of its
+/// answer yet: the next load would cancel it, and the cookie that it sets would be lost.
+fn wait_for_the_load(servo_test: &ServoTest, tab: &WebView) {
+    let limit = page_limit(Duration::from_secs(10));
+    let timed_out = spin_for_at_most(servo_test, limit, || {
+        tab.load_status() != LoadStatus::Complete
+    });
+    assert!(!timed_out, "the page did not load");
+}
+
 /// The requests that the three sites got: the host, the path and the cookies.
 struct Sites {
     _server: Server,
@@ -137,13 +151,17 @@ impl Sites {
     }
 }
 
-fn start(multiprocess: bool, allowed_sites: &str) -> (ServoTest, Sites) {
+fn start(multiprocess: bool, allowed_sites: &str, blocked: bool) -> (ServoTest, Sites) {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut opts = opts::Opts::default();
         opts.multiprocess = multiprocess;
         let mut preferences = servo::Preferences::default();
         preferences.network_proxy_mode = "none".into();
-        preferences.network_cookies_third_party_allowed_sites = allowed_sites.into();
+        preferences.network_cookies_third_party_allowed_sites = allowed_sites
+            .split_terminator(',')
+            .map(str::to_owned)
+            .collect();
+        preferences.network_cookies_third_party_blocked = blocked;
         builder.opts(opts).preferences(preferences)
     });
     replace_host_table(HashMap::from(
@@ -222,13 +240,21 @@ fn start(multiprocess: bool, allowed_sites: &str) -> (ServoTest, Sites) {
     (servo_test, sites)
 }
 
-fn test_an_embedded_site_has_no_cookies(multiprocess: bool) {
-    let (servo_test, sites) = start(multiprocess, "");
+/// A private tab is refused whatever the person chose: it is run with the setting that allows,
+/// and with the site in the address field excepted.
+fn test_an_embedded_site_has_no_cookies(multiprocess: bool, private: bool) {
+    let (servo_test, sites) = if private {
+        start(multiprocess, "a.localhost", false)
+    } else {
+        start(multiprocess, "", true)
+    };
     // `b.localhost` as a site of its own sets a cookie.
     let tab = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(sites.at("b.localhost", "first"))
+        .private(private)
         .build();
     sites.cookies_of(&servo_test, "b.localhost", "/first");
+    wait_for_the_load(&servo_test, &tab);
 
     tab.load(sites.at("a.localhost", "top"));
     for path in [
@@ -268,11 +294,12 @@ fn test_an_embedded_site_has_no_cookies(multiprocess: bool) {
 }
 
 fn test_an_excepted_site_lets_what_it_embeds_have_cookies(multiprocess: bool) {
-    let (servo_test, sites) = start(multiprocess, "a.localhost");
+    let (servo_test, sites) = start(multiprocess, "a.localhost", true);
     let tab = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(sites.at("b.localhost", "first"))
         .build();
     sites.cookies_of(&servo_test, "b.localhost", "/first");
+    wait_for_the_load(&servo_test, &tab);
 
     tab.load(sites.at("a.localhost", "top"));
     assert_eq!(
@@ -304,7 +331,7 @@ impl WebViewDelegate for Opens {
 }
 
 fn test_the_ways_a_page_comes_into_being(multiprocess: bool) {
-    let (servo_test, sites) = start(multiprocess, "");
+    let (servo_test, sites) = start(multiprocess, "", true);
     let opens = Rc::new(Opens {
         rendering_context: servo_test.rendering_context.clone(),
         opened: RefCell::default(),
@@ -314,6 +341,7 @@ fn test_the_ways_a_page_comes_into_being(multiprocess: bool) {
         .url(sites.at("a.localhost", "set"))
         .build();
     sites.cookies_of(&servo_test, "a.localhost", "/set");
+    wait_for_the_load(&servo_test, &tab);
 
     tab.load(sites.at("a.localhost", "ways"));
     // A window that the page opens is the page of a tab.
@@ -342,11 +370,19 @@ fn test_the_ways_a_page_comes_into_being_in_several_processes() {
 }
 
 fn test_an_embedded_site_has_no_cookies_in_one_process() {
-    test_an_embedded_site_has_no_cookies(false);
+    test_an_embedded_site_has_no_cookies(false, false);
+}
+
+fn test_a_private_page_always_refuses_in_one_process() {
+    test_an_embedded_site_has_no_cookies(false, true);
 }
 
 fn test_an_embedded_site_has_no_cookies_in_several_processes() {
-    test_an_embedded_site_has_no_cookies(true);
+    test_an_embedded_site_has_no_cookies(true, false);
+}
+
+fn test_a_private_page_always_refuses_in_several_processes() {
+    test_an_embedded_site_has_no_cookies(true, true);
 }
 
 fn test_an_excepted_site_lets_what_it_embeds_have_cookies_in_one_process() {

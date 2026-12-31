@@ -176,6 +176,10 @@ impl SharedWorkerManager {
                             worker.thread.service_worker_update_found(registration_id);
                         }
                     },
+                    Ok(Ok(SharedWorkerManagerMessage::ForgetReadScripts)) => {
+                        #[cfg(not(feature = "spidermonkey"))]
+                        js::kept_scripts::forget_everywhere();
+                    },
                     Ok(Ok(SharedWorkerManagerMessage::SetNetworkOnlineState(online))) => {
                         self.online = online;
                         for worker in self.workers.values() {

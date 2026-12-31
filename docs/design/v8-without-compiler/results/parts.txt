@@ -1,0 +1,74 @@
+| v8, ms | 98 sites | 014 | 022 | 036 | 078 | 095 | 100 |
+| first call: check | 97 | 2 | 3 | 5 | 0 | 0 | 0 |
+| - of it scanning | 36 | 0 | 1 | 2 | 0 | 0 | 0 |
+| - of it blocks of memory | 14 | 1 | 0 | 0 | 0 | 0 | 0 |
+| first call: compile | 1874 | 67 | 18 | 53 | 3 | 16 | 26 |
+| - of it blocks of memory | 1051 | 34 | 10 | 26 | 1 | 12 | 13 |
+| first call: parse | 1443 | 35 | 22 | 48 | 1 | 15 | 16 |
+| - of it scanning | 668 | 14 | 10 | 19 | 0 | 9 | 12 |
+| - of it blocks of memory | 138 | 3 | 1 | 6 | 1 | 3 | 2 |
+| first call: scopes | 148 | 5 | 4 | 3 | 0 | 0 | 2 |
+| whole script: check | 6265 | 120 | 42 | 77 | 43 | 31 | 128 |
+| - of it scanning | 2960 | 47 | 20 | 34 | 28 | 23 | 71 |
+| - of it blocks of memory | 291 | 10 | 0 | 7 | 2 | 1 | 5 |
+| whole script: compile | 1355 | 8 | 11 | 17 | 6 | 2 | 22 |
+| - of it blocks of memory | 641 | 5 | 1 | 6 | 3 | 1 | 14 |
+| whole script: parse | 2212 | 23 | 15 | 16 | 11 | 8 | 48 |
+| - of it scanning | 554 | 1 | 5 | 4 | 3 | 1 | 10 |
+| - of it blocks of memory | 314 | 3 | 0 | 2 | 1 | 2 | 5 |
+| whole script: scopes | 169 | 0 | 2 | 0 | 0 | 0 | 3 |
+| built-ins | 1194 | 19 | 11 | 36 | 3 | 21 | 4 |
+| - of it blocks of memory | 58 | 1 | 0 | 0 | 0 | 2 | 0 |
+| caches missed | 721 | 12 | 3 | 20 | 2 | 8 | 14 |
+| - of it blocks of memory | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| collections | 318 | 5 | 3 | 8 | 1 | 0 | 3 |
+| - of it blocks of memory | 15 | 0 | 1 | 0 | 0 | 0 | 1 |
+| interpreter | 2703 | 90 | 17 | 55 | 3 | 88 | 14 |
+| literals and closures | 447 | 9 | 1 | 22 | 0 | 2 | 4 |
+| - of it blocks of memory | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| no rule | 179 | 3 | 1 | 1 | 1 | 2 | 7 |
+| - of it blocks of memory | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| outside | 81 | 0 | 0 | 0 | 0 | 0 | 2 |
+| - of it blocks of memory | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
+| text of the script | 741 | 8 | 1 | 21 | 7 | 7 | 15 |
+| - of it blocks of memory | 56 | 0 | 1 | 2 | 0 | 1 | 4 |
+| all | 19948 | 405 | 152 | 383 | 82 | 201 | 309 |
+samples: 79914
+
+| boa-samples, ms | 98 sites | 014 | 022 | 036 | 078 | 095 | 100 |
+| first call: compile | 1556 | 47 | 16 | 52 | 1 | 4 | 16 |
+| - of it blocks of memory | 358 | 13 | 3 | 11 | 1 | 0 | 2 |
+| first call: parse | 4725 | 140 | 39 | 172 | 6 | 20 | 51 |
+| - of it scanning | 2195 | 55 | 20 | 95 | 2 | 9 | 20 |
+| - of it blocks of memory | 416 | 14 | 2 | 11 | 2 | 2 | 3 |
+| first call: scopes | 859 | 17 | 8 | 27 | 6 | 4 | 14 |
+| - of it scanning | 63 | 1 | 0 | 1 | 6 | 0 | 1 |
+| - of it blocks of memory | 21 | 0 | 0 | 1 | 0 | 0 | 0 |
+| whole script: check | 5581 | 96 | 35 | 63 | 37 | 22 | 122 |
+| - of it scanning | 2718 | 52 | 17 | 35 | 18 | 12 | 54 |
+| - of it blocks of memory | 144 | 6 | 1 | 2 | 0 | 2 | 5 |
+| whole script: compile | 2014 | 10 | 8 | 7 | 4 | 11 | 33 |
+| - of it blocks of memory | 377 | 0 | 1 | 2 | 1 | 1 | 6 |
+| whole script: parse | 7001 | 50 | 34 | 56 | 23 | 47 | 125 |
+| - of it scanning | 3494 | 32 | 15 | 30 | 12 | 24 | 58 |
+| - of it blocks of memory | 694 | 5 | 2 | 6 | 1 | 5 | 13 |
+| whole script: scopes | 1229 | 2 | 6 | 8 | 3 | 10 | 16 |
+| - of it scanning | 49 | 0 | 0 | 0 | 0 | 0 | 1 |
+| - of it blocks of memory | 14 | 0 | 0 | 0 | 0 | 0 | 0 |
+| built-ins | 2100 | 53 | 11 | 76 | 5 | 64 | 16 |
+| - of it blocks of memory | 191 | 5 | 3 | 7 | 0 | 2 | 4 |
+| caches missed | 781 | 27 | 5 | 11 | 0 | 9 | 16 |
+| - of it blocks of memory | 48 | 1 | 1 | 1 | 0 | 1 | 0 |
+| collections | 940 | 16 | 4 | 24 | 0 | 11 | 10 |
+| - of it blocks of memory | 92 | 3 | 0 | 1 | 0 | 1 | 1 |
+| interpreter | 7661 | 194 | 54 | 132 | 7 | 230 | 57 |
+| - of it blocks of memory | 185 | 5 | 3 | 4 | 1 | 1 | 5 |
+| literals and closures | 659 | 12 | 7 | 22 | 0 | 3 | 5 |
+| - of it blocks of memory | 136 | 2 | 3 | 7 | 0 | 1 | 1 |
+| no rule | 80 | 0 | 0 | 2 | 0 | 0 | 2 |
+| outside | 274 | 3 | 3 | 2 | 3 | 1 | 7 |
+| - of it blocks of memory | 8 | 0 | 0 | 0 | 0 | 1 | 1 |
+| text of the script | 296 | 2 | 2 | 2 | 2 | 3 | 7 |
+| - of it blocks of memory | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| all | 35753 | 669 | 231 | 656 | 95 | 439 | 498 |
+samples: 144495

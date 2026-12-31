@@ -114,7 +114,7 @@ impl Actor for StyleSheetsActor {
                     .unwrap_or("0")
                     .parse::<i32>()
                     .unwrap_or(0);
-                let (tx, rx) = generic_channel::channel().unwrap();
+                let (tx, rx) = generic_channel::channel().ok_or(ActorError::Internal)?;
                 let _ = browsing_context_actor.script_chan().send(
                     DevtoolScriptControlMsg::GetStyleSheetText(
                         browsing_context_actor.pipeline_id(),
@@ -165,7 +165,7 @@ impl StyleSheetsActor {
         &self,
         browsing_context_actor: &BrowsingContextActor,
     ) -> Result<Vec<StyleSheetData>, ActorError> {
-        let (tx, rx) = generic_channel::channel().unwrap();
+        let (tx, rx) = generic_channel::channel().ok_or(ActorError::Internal)?;
         let _ = browsing_context_actor
             .script_chan()
             .send(DevtoolScriptControlMsg::GetStyleSheets(
