@@ -355,7 +355,12 @@ impl AccessibilityNode {
         if let Some(dom_element) = dom_node.as_element() {
             self.set_properties_from_dom_element(&dom_element)
         } else if dom_node.is_text_node() {
-            self.set_role(None, Role::TextRun)
+            let mut local_damage = self.set_role(None, Role::TextRun);
+            // A text run always has a value.
+            if self.value().is_none() {
+                local_damage.insert(self.set_value(""));
+            }
+            local_damage
         } else if dom_node.is_document() {
             self.set_role(None, Role::RootWebArea)
         } else {
@@ -627,6 +632,7 @@ impl AccessibilityNode {
                 tree.add_to_document_selection(self.id(), text_value, selection);
             }
         } else {
+            local_damage.insert(self.set_value(""));
             local_damage.insert(self.set_hidden());
         }
 
