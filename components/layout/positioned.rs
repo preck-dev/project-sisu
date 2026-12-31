@@ -623,7 +623,7 @@ impl HoistedAbsolutelyPositionedBox {
         );
         hoisted_absolutes_from_children.extend(positioning_context.absolutes);
 
-        box_fragment.base.set_rect(
+        box_fragment.set_rect(
             adjusted_content_rect.to_physical(containing_block_writing_mode, containing_block_size),
         );
 
@@ -1265,7 +1265,7 @@ impl LayoutRootLayoutInputs {
             return Err(());
         }
 
-        box_fragment.base.set_rect(
+        box_fragment.set_rect(
             content_rect
                 .to_physical(
                     self.containing_block_style.writing_mode,

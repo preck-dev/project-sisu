@@ -17,9 +17,10 @@
 //!
 //! Only boxes that scroll with the page itself can be left out: nothing under a transform or a
 //! sticky or fixed box. Boxes inside a scroll frame or a filtered box are not judged one by one;
-//! the frame or the filtered box is left out only as a whole. What a box and all that is painted
-//! with it can reach is measured while the list is built and never kept, so it can not go stale.
-//! Where that is not known, the box is listed.
+//! the frame or the filtered box is left out only as a whole. (`overflow: hidden` with nothing
+//! to scroll makes no scroll frame, so what is inside such a box scrolls with the page.) What a
+//! box and all that is painted with it can reach is measured while the list is built and never
+//! kept, so it can not go stale. Where that is not known, the box is listed.
 
 use std::cell::Cell;
 use std::sync::Arc;

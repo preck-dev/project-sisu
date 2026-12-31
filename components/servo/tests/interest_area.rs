@@ -182,6 +182,47 @@ fn test_nothing_in_a_scroll_frame_of_the_page_is_left_out() {
     assert_eq!(left_out(&test, &webview, "0"), 0.0);
 }
 
+/// `overflow: hidden` on both axes with nothing to scroll is no scroll frame, so the content of
+/// such a box around the whole page is judged box by box (issue #2357). Any other box that
+/// scrolls stays one, also while it has nothing to scroll.
+#[test]
+fn test_what_is_in_a_hidden_box_with_nothing_to_scroll_is_left_out() {
+    let (test, webview) = open(
+        "<!DOCTYPE html><style>body { margin: 0 } #wrap { overflow: hidden } \
+         #wrap div { height: 20px } #wrap #top { height: 20000px } \
+         </style><div id=wrap><div id=top></div><div></div><div></div></div>",
+        "always",
+    );
+    assert_eq!(left_out(&test, &webview, "0"), 2.0);
+    for (style, left) in [
+        ("overflow: auto", 0.0),
+        ("overflow-x: hidden; overflow-y: scroll", 0.0),
+        // Something to scroll to.
+        ("height: 100px", 0.0),
+        ("", 2.0),
+    ] {
+        let script = format!("document.getElementById('wrap').style.cssText = '{style}'");
+        assert_eq!(left_out(&test, &webview, &script), left, "{style}");
+    }
+}
+
+/// A box whose block is kept moves with what is above it, and what it can scroll to moves with
+/// it: it still has nothing to scroll (issue #2357).
+#[test]
+fn test_a_hidden_box_that_has_moved_still_has_nothing_to_scroll() {
+    let (test, webview) = open(
+        "<!DOCTYPE html><style>body { margin: 0 } #wrap { overflow: hidden } \
+         #above { height: 100px } #wrap div { height: 20px } #wrap #top { height: 20000px } \
+         </style><div id=above></div><div id=wrap><div id=top></div><div></div><div></div></div>",
+        "always",
+    );
+    assert_eq!(left_out(&test, &webview, "0"), 2.0);
+    for height in ["200px", "50px"] {
+        let script = format!("document.getElementById('above').style.height = '{height}'");
+        assert_eq!(left_out(&test, &webview, &script), 2.0, "{height}");
+    }
+}
+
 /// The list that is built after a script has scrolled is cut around the new place.
 #[test]
 fn test_the_list_is_cut_around_where_the_page_is_scrolled_to() {

@@ -19,6 +19,7 @@ use servo_base::print_tree::PrintTree;
 use servo_base::text::Utf32CodeUnits;
 use servo_url::ServoUrl;
 use style::Zero;
+use style::computed_values::position::T as Position;
 use style::logical_geometry::{LogicalPoint, WritingMode};
 use style::properties::ComputedValues;
 use style_traits::CSSPixel;
@@ -274,6 +275,30 @@ impl Fragment {
         }
     }
 
+    /// Whether this is, or has inside it, a box with `position: sticky`. A box that is
+    /// positioned against a box further out is that one's child and not counted here.
+    pub(crate) fn is_or_holds_sticky_box(&self) -> bool {
+        match self {
+            Fragment::LayoutRoot(layout_root) => layout_root.inner().is_or_holds_sticky_box(),
+            Fragment::Box(fragment) | Fragment::Float(fragment) => {
+                if fragment.style().get_box().position == Position::Sticky {
+                    return true;
+                }
+                // What is kept for a box without a DOM node is not cleared when something
+                // inside it changes, so look again.
+                if fragment.base.is_anonymous() {
+                    fragment.children.iter().any(Self::is_or_holds_sticky_box)
+                } else {
+                    fragment.with_style().holds_sticky_box()
+                }
+            },
+            Fragment::Positioning(fragment) => {
+                fragment.children.iter().any(Self::is_or_holds_sticky_box)
+            },
+            _ => false,
+        }
+    }
+
     pub(crate) fn scrollable_overflow_for_parent(&self) -> PhysicalRect<Au> {
         match self {
             Fragment::LayoutRoot(layout_root) => {
@@ -291,8 +316,15 @@ impl Fragment {
     }
 
     fn set_rect(&self, rect: PhysicalRect<Au>) {
-        if let Some(base) = self.base() {
-            base.set_rect(rect);
+        match self {
+            Fragment::LayoutRoot(layout_root) => layout_root.inner_box_fragment().set_rect(rect),
+            Fragment::Box(fragment) | Fragment::Float(fragment) => fragment.set_rect(rect),
+            Fragment::Positioning(fragment) => fragment.set_rect(rect),
+            _ => {
+                if let Some(base) = self.base() {
+                    base.set_rect(rect);
+                }
+            },
         }
     }
 

@@ -1095,6 +1095,8 @@ impl BoxFragmentWithStyle<'_> {
             .scroll_frame_size;
 
         let mut established_scroll_frame = containing_block.established_scroll_frame;
+        let mut has_overflow_frame_without_scroll_node = false;
+        let bindings_before = stacking_context_tree.moving.transform_bindings();
         // We want to skip leaving scroll frame for anonymous fragments,
         // because anonymous fragment belong to same node as its closest non-anonymous child.
         if established_scroll_frame && !self.base.is_anonymous() {
@@ -1115,6 +1117,8 @@ impl BoxFragmentWithStyle<'_> {
                 new_scroll_frame_size = Some(scroll_frame_data.scroll_frame_rect.size());
                 established_scroll_frame = true;
                 self.set_generated_scroll_tree_node_id(new_scroll_node_id);
+            } else {
+                has_overflow_frame_without_scroll_node = true;
             }
         }
 
@@ -1159,6 +1163,16 @@ impl BoxFragmentWithStyle<'_> {
                 stacking_context,
                 &parent_info_for_children,
             );
+        }
+
+        // A box inside that an animation moves can leave a box that has no scroll node.
+        if has_overflow_frame_without_scroll_node &&
+            stacking_context_tree.moving.transform_bindings() != bindings_before &&
+            self.style().establishes_scroll_container(self.base.flags)
+        {
+            stacking_context_tree
+                .moving
+                .note_box_without_scroll_node(self.box_fragment);
         }
     }
 
@@ -1345,6 +1359,21 @@ impl BoxFragmentWithStyle<'_> {
         );
 
         let tag = self.base.tag?;
+
+        // A box that nobody can scroll and that has nothing to scroll to needs no scroll node:
+        // script can only set offsets within what there is to scroll. A sticky box inside sticks
+        // to the nearest box with a scroll node, so then this one has to have one.
+        if overflow.x == ComputedOverflow::Hidden &&
+            overflow.y == ComputedOverflow::Hidden &&
+            !self.overflows_padding_box() &&
+            !self.holds_sticky_box()
+        {
+            return Some(OverflowFrameData {
+                clip_id,
+                scroll_frame_data: None,
+            });
+        }
+
         let external_scroll_id = wr::ExternalScrollId(
             tag.to_display_list_fragment_id(),
             stacking_context_tree.paint_info.pipeline_id,

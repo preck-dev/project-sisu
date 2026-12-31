@@ -52,6 +52,8 @@ A step builds the list as before when any of these holds:
 - the matrix cannot be inverted (the box is then not drawn) or holds no number;
 - the box has several fragments, or no binding yet;
 - a scroll container could no longer reach the offset that it is at;
+- a box with `overflow: hidden` that had nothing to scroll, and so has no scroll node, now has
+  (#2357);
 - the values that wait for one message, or all that the last list was given, are more than one
   message may carry.
 

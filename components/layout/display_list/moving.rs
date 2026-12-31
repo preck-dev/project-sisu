@@ -236,6 +236,10 @@ pub(crate) struct MovingBoxes {
     /// Each scroll node: the box that scrolls and the origin of its containing block.
     #[ignore_malloc_size_of = "Shared with the fragment tree"]
     pub scroll_containers: Vec<(Arc<BoxFragment>, usize, PhysicalPoint<Au>)>,
+    /// The boxes that got no scroll node for want of anything to scroll and have a box with a
+    /// transform binding inside. Not all without a node: a page can have as many as it is long.
+    #[ignore_malloc_size_of = "Shared with the fragment tree"]
+    boxes_without_scroll_node: Vec<Arc<BoxFragment>>,
 }
 
 /// The key of the animations that move `fragment`. None for a box of a pseudo-element of a
@@ -259,6 +263,16 @@ impl MovingBoxes {
             to_bind,
             ..Default::default()
         }
+    }
+
+    /// How many boxes have been given a transform binding so far.
+    pub(crate) fn transform_bindings(&self) -> usize {
+        self.transform_bindings
+    }
+
+    /// `fragment` got no scroll node, and a box inside it moves.
+    pub(crate) fn note_box_without_scroll_node(&mut self, fragment: &Arc<BoxFragment>) {
+        self.boxes_without_scroll_node.push(fragment.clone());
     }
 
     /// Whether this box is to get a binding, whether or not the tree gave it one yet.
@@ -372,7 +386,7 @@ impl StackingContextTree {
     }
 
     /// A moved box can change what its scroll containers, and the page, can scroll to. `None` if
-    /// one of them could no longer be where it is.
+    /// one of them could no longer be where it is, or a box without a scroll node now needs one.
     fn changed_scrolling_areas(
         &self,
         fragment_tree: &FragmentTree,
@@ -380,6 +394,14 @@ impl StackingContextTree {
     ) -> Option<()> {
         // The boxes above the changed ones have been cleared by the damage traversal.
         fragment_tree.clear_scrollable_overflow();
+        if self
+            .moving
+            .boxes_without_scroll_node
+            .iter()
+            .any(|fragment| fragment.with_style().overflows_padding_box())
+        {
+            return None;
+        }
         let to_layout = |rect: PhysicalRect<Au>| -> LayoutRect {
             au_rect_to_f32_rect(rect).to_box2d().cast_unit()
         };
