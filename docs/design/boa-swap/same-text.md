@@ -55,7 +55,9 @@ A script can find out by time whether the engine has read a text before. So sinc
 - **Workers and worklets share with nobody.** Private windows and other processes have threads of their own, and nothing of this leaves its thread.
 - **The function's own document counts,** not that of the caller who calls it first.
 - **At most 32 MiB for each process,** in bytes: code, scopes, tables and texts. One context keeps no more than it leaves free, so one alone gets 16 MiB and the next one always finds room. Over that, what was not used for the longest time goes, one entry at a time. A new entry takes the place of an old one only if the old one was not used since the new one was wanted the time before.
-- **The first reading keeps nothing.** It leaves a note of 128 bytes, by which the second one finds the code in the page that has it. If that page has left, the second reading compiles again and keeps, and the third takes it.
+- **The first reading copies nothing.** It leaves a note, counted as 128 bytes, by which the second one finds the code in the page that has it. That goes for functions and for the top level of whole scripts and modules, which are then neither parsed nor compiled.
+- **When a page leaves for good,** its scripts and functions are kept while there is room for them and their texts, those first that it needed first (`Context::keep_code_of`, called by `ScriptThread::handle_exit_pipeline_msg`). Not if no later page can have its number: a page of an opaque origin, or one that was open when the browsing data was cleared. They go before anything that was read twice.
+- **A text counts from when no page holds it any more:** until then the page has it anyway.
 - **"Clear browsing data" with the cache drops all of it,** by one message without content to each process that runs scripts. From then on none of it is used. A worker that is idle gives the memory back when it next runs.
 
 What stays visible: a page can see by time that its own entries were dropped, and so roughly how much others have loaded, but not what.
