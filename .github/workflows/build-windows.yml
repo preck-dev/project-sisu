@@ -1203,6 +1203,29 @@ jobs:
             Stop-PageServer $server 8736
           }
 
+          # The box of a page's `prompt` (docs/design/ux/page-messages.md, issue #2491): a
+          # dialog named by the site, with the field and the two buttons. A name typed and
+          # accepted through UI Automation reaches the page, which says so.
+          $server = Start-PageServer 8736
+          try {
+            Wait-PageServer 'http://127.0.0.1:8736/messages.html'
+            Read-Window 'message' 'http://127.0.0.1:8736/messages.html#prompt' @(
+              'sleep', '3000',
+              'expect', 'Window', '127.0.0.1:8736 says',
+              'expect-bounds', 'Window', '127.0.0.1:8736 says',
+              'expect', 'Edit', 'Your answer',
+              'expect', 'Button', 'Cancel',
+              'expect', 'Button', 'OK',
+              'dump',
+              'set-value', 'Your answer', 'Grace', 'sleep', '500',
+              'invoke', 'OK', 'sleep', '1500',
+              'expect-heading', 'prompt: Grace',
+              'dump'
+            )
+          } finally {
+            Stop-PageServer $server 8736
+          }
+
           # The window started with "the tabs from last time" (issue #344, rule TB11 of
           # docs/design/ux/tabs.md): the step above ran the page test of the tabs, which left a
           # profile folder with three tabs. The row of tabs is a list, `Tab "Tabs"`, with a `TabItem`

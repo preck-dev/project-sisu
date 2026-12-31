@@ -19,5 +19,11 @@
 <h1 id="said">Nothing answered</h1>
 <button onclick="said.textContent = 'confirm: ' + confirm('Delete the draft?\nThis cannot be undone.')">Confirm</button>
 <button onclick="said.textContent = 'prompt: ' + prompt('Your name?', 'Ada')">Prompt</button>
+<script>
+  // The check of the accessibility tree asks without a press.
+  if (location.hash === "#prompt") {
+    setTimeout(() => { said.textContent = "prompt: " + prompt("Your name?", "Ada"); }, 1000);
+  }
+</script>
 </body>
 </html>
