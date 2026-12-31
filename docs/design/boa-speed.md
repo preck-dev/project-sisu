@@ -2162,7 +2162,7 @@ Round 2 of position 14 is left out: the run of the build before took another cou
 
 **What does not help, or is not settled.**
 
-- At 89 the change alone takes 8% fewer instructions and no less time. With the three topics the time falls by about a tenth.
+- At 89 the change alone takes 8% fewer instructions and no less time. With the three topics the time fell by about a tenth in these rounds; the later ones below show that this was chance, or where the compiler put the code.
 - Alone, it has more mispredicted indirect branches (57: 12 to 17%, 14: 9%, 89: 8 to 11%). The three topics hold the same code and have none of that, so it looks like where the compiler puts the code; this is not shown. The time of 57 alone is within the spread of the rounds.
 - At 14 and 57 the change alone brings no gain that can be told.
 - Position 95 is not among the replays for instructions: its page never comes to rest.
@@ -2179,3 +2179,40 @@ Round 2 of position 14 is left out: the run of the build before took another cou
 | 14 | +18.6, -2.5, -16.7 % | +17.2, -11.3, -16.5 % | |
 
 The work is saved, the time is not shown to be. Round 2 of 89 ran on a busy machine (load 19 to 23). At 14 rounds 1 and 3 each compare a short course of the page with a long one; round 2 is the only fair pair. Both builds are without a recorded profile.
+
+### Built with a recorded profile: not taken, 31 December 2026
+
+The tree that would land and the build before it, both built with a recorded profile as the downloads are, five rounds in turns. The means of the three rounds of each that began with a load below 6 (in some, one other replay ran beside):
+
+| Position | before: s / G cycles | with the change: s / G cycles | instructions |
+| --- | --- | --- | --- |
+| 57 | 11.48 / 53.1 | 11.31 / 52.4 | -2.6% |
+| 89 | 17.76 / 80.3 | 17.73 / 80.8 | -8.7% |
+
+The loss at 57 is gone. At 89 22 G fewer instructions save no cycle. **The change is not taken** (fork pull request 214 stays a draft).
+
+### Where the cycles go at 57 and 89
+
+Counters of the script thread, the build before (with a profile), mean of three visits; an AMD Ryzen 7 5800X. The time of one kind of wait is the count times a usual cost of this processor (mispredicted branch 18 cycles, load from the second cache 12, third 46, memory 350, address translation from the second table 7, table walk 40). **These are rough and overlap: they are upper bounds, not parts of a sum.**
+
+| | 57 | 89 |
+| --- | ---: | ---: |
+| Cycles, G | 54.9 | 80.3 |
+| Instructions, G | 103 | 262 |
+| Instructions per cycle | 1.9 | 3.3 |
+| Indirect branches, G (about one for each opcode that is not joined to another) | 1.54 | 4.60 |
+| Cycles for each of them | 36 | 17 |
+| Mispredicted branches: G, share of cycles | 0.40, 13% | 0.22, 5% |
+| of them indirect, G | 0.33 | 0.08 |
+| Front end had nothing to hand on | 15% | 7% |
+| Data from the second cache, the third, memory | 13%, 9%, 12% | 5%, 4%, 7% |
+| Data address translation | 8% | 2% |
+
+- **89 is bound by the work in the core.** No kind of wait is large. The loop of the machine holds 63% of the samples of cycles (70% with the change).
+- **57 waits.** Mispredicted indirect branches, data beyond the first cache and the front end are each more than a tenth. In the samples of mispredicted branches, `Context::run` has 61%, a call 9%; within the loop `GetName` and the jumps to handlers have 9% each.
+- **The saved work at 89 was not what set the pace.** With the change, property reads fall from 19 to 12% of the samples, and the share of "go to the next instruction" rises from 14 to 23%. The samples gather on the one instruction after the load from the jump table (8 to 14%). This shows where the processor's waiting is counted, not its cause. By reading the machine code, the place in the bytecode stays in a processor register on this way, so the loads of one dispatch should not wait for those of the one before. One visit with each program for the samples.
+- **Not looked at:** loads that could not take their data from a store just before them: 2.5 G such events at 89 (1.9 G with the change), about 0.5 for each indirect branch. The registers of the machine live in memory, so this can matter; where they happen was not sampled, and their cost is not known here.
+
+**What kind of change can save time.** At 89: one that shortens a chain of work in which each step waits for the last, not one that removes instructions beside it. At 57: fewer mispredicted indirect branches and data that stays nearer. A count of instructions does not tell either.
+
+**The cheapest trial of whether the dispatch sets the pace** (not made). Make the chain longer by a known amount: four additions of zero, each on the result of the one before, between the load of the opcode's byte and the load from the jump table (inline assembly, in a throwaway branch only). Build it and the unchanged tree with a profile, replay 89 five times each in turns. At 4.6 G dispatches this is 18 G more cycles, a fifth of all, if the chain sets the pace. The extra instructions alone cost about 3 G (4%) on a core that takes six in a cycle. A rise near a fifth: every cycle taken out of the dispatch is worth about 6% at 89, so try loading the next handler's address early or joining opcodes. A rise near 4% or less: leave the dispatch alone.
