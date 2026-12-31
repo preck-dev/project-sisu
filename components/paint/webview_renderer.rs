@@ -9,9 +9,9 @@ use std::time::Instant;
 
 use crossbeam_channel::Sender;
 use embedder_traits::{
-    AnimationState, InputEvent, InputEventAndId, InputEventId, InputEventResult,
-    PaintHitTestResult, Scroll, TouchAction, TouchEvent, TouchEventType, ViewportDetails,
-    WebViewPoint, WheelEvent,
+    AnimationState, InputEvent, InputEventAndId, InputEventId, InputEventResult, MouseButton,
+    MouseButtonAction, PaintHitTestResult, Scroll, TouchAction, TouchEvent, TouchEventType,
+    ViewportDetails, WebViewPoint, WheelEvent,
 };
 use euclid::{Box2D, Rect, Scale, Size2D, Vector2D};
 use log::{debug, warn};
@@ -119,6 +119,10 @@ pub(crate) struct WebViewRenderer {
     /// but are waiting for processing. When they are handled by script, they may trigger
     /// scroll events depending on whether `preventDefault()` was called on the event.
     pending_wheel_events: FxHashMap<InputEventId, WheelEvent>,
+    /// The mouse buttons that were pressed on the page and not yet released, each with what
+    /// was hit and where the viewport of that document began. A release outside the page
+    /// hits nothing, and goes to the document of the press.
+    pressed_buttons: Vec<(MouseButton, PaintHitTestResult, DeviceVector2D)>,
     /// The scroll nodes that are on their way after a step of a wheel.
     scroll_glides: ScrollGlides,
     /// Whether the [`BaseRefreshDriver`] has an observer that moves them on.
@@ -186,6 +190,7 @@ impl WebViewRenderer {
             touch_handler: TouchHandler::new(webview_id),
             pending_scroll_zoom_events: Default::default(),
             pending_wheel_events: Default::default(),
+            pressed_buttons: Default::default(),
             scroll_glides: Default::default(),
             observing_scroll_glides: false,
             told_unfinished: Default::default(),
@@ -511,6 +516,30 @@ impl WebViewRenderer {
         true
     }
 
+    /// The hit test result for a release outside the page of a button pressed on it.
+    fn release_outside_the_page(
+        &self,
+        event: &InputEvent,
+        point: DevicePoint,
+    ) -> Option<PaintHitTestResult> {
+        let InputEvent::MouseButton(button_event) = event else {
+            return None;
+        };
+        let size = self.rect.size();
+        let inside =
+            point.x >= 0. && point.y >= 0. && point.x < size.width && point.y < size.height;
+        if inside || button_event.action != MouseButtonAction::Up {
+            return None;
+        }
+        let (_, pressed_hit, origin) = self
+            .pressed_buttons
+            .iter()
+            .find(|(button, ..)| *button == button_event.button)?;
+        let mut hit = pressed_hit.clone();
+        hit.point_in_viewport = (point - *origin) / self.device_pixels_per_page_pixel();
+        Some(hit)
+    }
+
     fn dispatch_input_event_with_hit_testing(
         &mut self,
         render_api: &RenderApi,
@@ -533,7 +562,8 @@ impl WebViewRenderer {
                     InputEvent::Touch(_) => self.touch_handler.get_hit_test_result_cache_value(),
                     _ => None,
                 }
-                .or_else(|| self.hit_test(render_api, point).into_iter().nth(0));
+                .or_else(|| self.hit_test(render_api, point).into_iter().nth(0))
+                .or_else(|| self.release_outside_the_page(&event.event, point));
                 if hit_test_result.is_none() {
                     warn!("Empty hit test result for input event, ignoring.");
                     return false;
@@ -542,6 +572,19 @@ impl WebViewRenderer {
             },
             None => None,
         };
+
+        if let (InputEvent::MouseButton(button_event), Some(point), Some(hit)) =
+            (&event.event, event_point, &hit_test_result)
+        {
+            let button = button_event.button;
+            self.pressed_buttons
+                .retain(|(pressed, ..)| *pressed != button);
+            if button_event.action == MouseButtonAction::Down {
+                let scale = self.device_pixels_per_page_pixel();
+                let origin = point.to_vector() - (hit.point_in_viewport * scale).to_vector();
+                self.pressed_buttons.push((button, hit.clone(), origin));
+            }
+        }
 
         // For touch-down, capture the hit node's `touch-action` and scrollable axes
         // from the scroll tree, intersected with the hit test item's restriction, so

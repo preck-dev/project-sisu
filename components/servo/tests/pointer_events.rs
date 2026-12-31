@@ -7,6 +7,7 @@
 //! A page's menu button: `pointer-events` with a value of SVG on an HTML element, where it means
 //! `auto`, and a `click` that says which pointer made it (issue #2377). The boundary events of
 //! a pointer that comes from outside, and the `detail` of pointer events (issue #2424).
+//! Removed elements, frames and drags out of the page (issue #2432).
 //! <https://svgwg.org/svg2-draft/interact.html#PointerEventsProperty>
 //! <https://w3c.github.io/pointerevents/#the-click-auxclick-and-contextmenu-events>
 
@@ -15,8 +16,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use servo::{
-    InputEvent, JSValue, MouseButton, MouseLeftViewportEvent, MouseMoveEvent, TouchEvent,
-    TouchEventType, TouchId, TouchPointerType, WebView, WebViewBuilder, WebViewPoint,
+    InputEvent, JSValue, MouseButton, MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent,
+    MouseMoveEvent, TouchEvent, TouchEventType, TouchId, TouchPointerType, WebView, WebViewBuilder,
+    WebViewPoint,
 };
 use url::Url;
 use webrender_api::units::DevicePoint;
@@ -330,15 +332,14 @@ fn test_the_pointer_in_a_frame_has_not_left_the_page() {
         &[out_of_frame()],
     );
 
-    // Out of the window from inside the frame, and back onto the page.
+    // Out of the window from inside the frame: the page is told at once, not only when the
+    // pointer comes back (issue #2432).
     move_to(&webview, 150.);
     step(&[], &in_frame());
     leave_window(&webview);
+    step(&[left(&["other", "body", "html"])], &[out_of_frame()]);
     move_to(&webview, 50.);
-    step(
-        &[left(&["other"]), entered(&["menu"]), moved("50")],
-        &[out_of_frame()],
-    );
+    step(&[entered(&["html", "body", "menu"]), moved("50")], &[]);
 
     // Out of the window from the page, and back straight into the frame: the page is entered
     // when the pointer is first on it again.
@@ -393,5 +394,165 @@ fn test_pointer_events_have_no_click_count() {
              pointerenter 0,pointerleave 0,pointermove 0,pointerout 0,pointerover 0,pointerup 0"
                 .into()
         ))
+    );
+}
+
+/// A page that logs the boundary events of these elements and its `mousemove`.
+fn logging_page(servo_test: &ServoTest, body: &str) -> (WebView, Rc<WebViewDelegateImpl>) {
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let page = format!(
+        "data:text/html,<!DOCTYPE html><style> body {{ margin: 0 }} \
+         div, iframe {{ display: block; width: 200px; height: 100px; border: 0 }} \
+         .over {{ position: absolute; top: 0; left: 0; height: auto }} </style>{body}<script> \
+         var log = []; \
+         function watch(e) {{ \
+         for (const type of ['pointerenter', 'mouseenter', 'pointerleave', 'mouseleave']) \
+         e.addEventListener(type, () => log.push(type + ' ' + (e.id || e.localName))) }} \
+         for (const e of [document.documentElement, ...document.querySelectorAll('body, div')]) \
+         watch(e); \
+         onmousemove = e => log.push('move ' + e.clientY); \
+         onload = () => document.title = 'ready' </script>"
+    );
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse(&page).unwrap())
+        .build();
+    show_webview_and_wait_for_rendering_to_be_ready(servo_test, &webview, &delegate);
+    servo_test.spin(|| webview.page_title().as_deref() != Some("ready"));
+    wait_for_webview_scene_to_be_up_to_date(servo_test, &webview);
+    servo_test.set_deadline(Duration::from_secs(10));
+    (webview, delegate)
+}
+
+fn change_page(servo_test: &ServoTest, webview: &WebView, script: &str) {
+    evaluate_javascript(servo_test, webview.clone(), script).expect("the page is changed");
+    wait_for_webview_scene_to_be_up_to_date(servo_test, webview);
+}
+
+/// The element under the pointer is removed: the next move enters what is there now, and
+/// does not enter again what stayed around the removed one (issue #2432).
+#[test]
+fn test_the_pointer_enters_what_is_left_after_a_removal() {
+    let servo_test = ServoTest::new();
+    let (webview, _delegate) = logging_page(
+        &servo_test,
+        "<div id=under><div id=deep></div></div>\
+         <div id=popup class=over><div id=item></div></div>",
+    );
+
+    move_to(&webview, 50.);
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 50"),
+        log_of(&[entered(&["html", "body", "popup", "item"])], "move 50")
+    );
+
+    // Only the item goes: the popup around it has been entered already.
+    change_page(
+        &servo_test,
+        &webview,
+        "item.remove(); popup.style.height = '100px'",
+    );
+    move_to(&webview, 60.);
+    assert_eq!(take_log(&servo_test, &webview, "move 60"), "move 60");
+
+    change_page(&servo_test, &webview, "popup.remove()");
+    move_to(&webview, 70.);
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 70"),
+        log_of(&[entered(&["under", "deep"])], "move 70")
+    );
+
+    // An element that removes itself while the move onto it is being handled.
+    change_page(
+        &servo_test,
+        &webview,
+        "const trap = document.createElement('div'); trap.id = 'trap'; trap.className = 'over'; \
+         trap.style.height = '100px'; document.body.append(trap); watch(trap); \
+         trap.onmousemove = () => trap.remove()",
+    );
+    move_to(&webview, 80.);
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 80"),
+        log_of(&[left(&["deep", "under"]), entered(&["trap"])], "move 80")
+    );
+    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+    move_to(&webview, 90.);
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 90"),
+        log_of(&[entered(&["under", "deep"])], "move 90")
+    );
+}
+
+/// A popup with a frame closes under the pointer, which went into the frame from the popup.
+#[test]
+fn test_the_pointer_enters_what_is_left_after_a_frame_is_removed() {
+    let servo_test = ServoTest::new();
+    let (webview, _delegate) = logging_page(
+        &servo_test,
+        "<div id=under style='height:300px'><div id=deep style='height:300px'></div></div>\
+         <div id=popup class=over><div id=head></div>\
+         <iframe srcdoc=\"<body style='margin:0;height:100px' \
+         onmousemove='parent.log.push(1 && `frame`)'>\"></iframe></div>",
+    );
+
+    move_to(&webview, 50.);
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 50"),
+        log_of(&[entered(&["html", "body", "popup", "head"])], "move 50")
+    );
+    move_to(&webview, 150.);
+    assert_eq!(take_log(&servo_test, &webview, "frame"), "frame");
+
+    change_page(&servo_test, &webview, "popup.remove()");
+    move_to(&webview, 160.);
+    assert_eq!(
+        take_log(&servo_test, &webview, "move 160"),
+        log_of(&[entered(&["under", "deep"])], "move 160")
+    );
+}
+
+/// A button pressed on the page and released outside it: the page, or the frame it was pressed
+/// in, gets the release, and then the leave (issue #2432).
+#[test]
+fn test_a_release_outside_the_page_comes_before_the_leave() {
+    let servo_test = ServoTest::new();
+    let (webview, _delegate) = logging_page(
+        &servo_test,
+        "<div id=slider></div>\
+         <iframe srcdoc=\"<body style='margin:0;height:100px'><script>\
+         const tell = what => parent.log.push('frame ' + what); \
+         onmousedown = () => tell('down'); onmouseup = e => tell('up ' + e.clientY); \
+         document.documentElement.onmouseleave = () => tell('left') </script>\"></iframe>\
+         <script>onmousedown = () => log.push('down'); \
+         onmouseup = e => log.push('up ' + e.target.localName + ' ' + e.clientY)</script>",
+    );
+    let button = |action, y| {
+        webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+            action,
+            MouseButton::Primary,
+            DevicePoint::new(50., y).into(),
+        )));
+    };
+
+    move_to(&webview, 50.);
+    button(MouseButtonAction::Down, 50.);
+    button(MouseButtonAction::Up, -20.);
+    leave_window(&webview);
+    let mut expected = entered(&["html", "body", "slider"]);
+    expected.extend(["move 50".into(), "down".into(), "up html -20".into()]);
+    expected.extend(left(&["slider", "body"]));
+    expected.extend(left(&["html"]));
+    assert_eq!(
+        take_log(&servo_test, &webview, "mouseleave html"),
+        expected.join(",")
+    );
+
+    move_to(&webview, 150.);
+    button(MouseButtonAction::Down, 150.);
+    button(MouseButtonAction::Up, -20.);
+    leave_window(&webview);
+    assert_eq!(
+        take_log(&servo_test, &webview, "frame left"),
+        "frame down,frame up -120,frame left"
     );
 }

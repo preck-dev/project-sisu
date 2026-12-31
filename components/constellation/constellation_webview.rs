@@ -362,8 +362,10 @@ impl ConstellationWebView {
         // If there's no hit test, send the event to either the hovered or focused browsing context,
         // depending on the event type.
         let browsing_context_id = if matches!(event.event.event, InputEvent::MouseLeftViewport(_)) {
+            // The hovered frame may have been removed since the last move.
             self.hovered_browsing_context_id
-                .unwrap_or(self.focused_browsing_context_id)
+                .filter(|id| browsing_contexts.contains_key(id))
+                .unwrap_or_else(|| BrowsingContextId::from(self.webview_id))
         } else {
             self.focused_browsing_context_id
         };
@@ -444,6 +446,22 @@ impl ConstellationWebView {
 
         if let InputEvent::MouseLeftViewport(_) = &event.event.event {
             update_hovered_browsing_context(None, false);
+            // The pointer has left the documents around the hovered one too: tell each.
+            let parent_of = |pipeline_id: &PipelineId| {
+                pipelines
+                    .get(pipeline_id)
+                    .and_then(|pipeline| browsing_contexts.get(&pipeline.browsing_context_id))
+                    .and_then(|browsing_context| browsing_context.parent_pipeline_id)
+            };
+            for parent_id in std::iter::successors(parent_of(&pipeline_id), |id| parent_of(id)) {
+                if let Some(parent) = pipelines.get(&parent_id) {
+                    let _ = parent.event_loop.send(ScriptThreadMessage::SendInputEvent(
+                        self.webview_id,
+                        parent_id,
+                        event.clone(),
+                    ));
+                }
+            }
             return true;
         }
 

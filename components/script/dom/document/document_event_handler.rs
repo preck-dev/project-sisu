@@ -13,7 +13,7 @@ use embedder_traits::{
     Cursor, CursorMetadata, EditingAction, EmbedderMsg, ImeEvent, InputEvent, InputEventId,
     InputEventOutcome, InputEventResult, KeyboardEvent as EmbedderKeyboardEvent, LinkLoad,
     MouseButton, MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent,
-    ScriptToEmbedderChan, TouchEvent as EmbedderTouchEvent, TouchEventType, TouchId,
+    NamedCursor, ScriptToEmbedderChan, TouchEvent as EmbedderTouchEvent, TouchEventType, TouchId,
     TouchPointerType, WheelEvent as EmbedderWheelEvent,
 };
 #[cfg(feature = "gamepad")]
@@ -280,6 +280,14 @@ pub(crate) struct DocumentEventHandler {
     /// The element that was hovered when the pointer went into a frame of this document. It
     /// and its ancestors have had `mouseenter` and no `mouseleave` since.
     hover_target_behind_frame: MutNullableDom<Element>,
+    /// Where the pointer was on this document when it went into the frame.
+    #[no_trace]
+    point_behind_frame: Cell<Option<Point2D<f32, CSSPixel>>>,
+    /// The element that a mouse move is being handled for. Its event handlers may remove it.
+    incoming_hover_target: MutNullableDom<Element>,
+    /// The hovered element was removed, and `current_hover_target` is what was left around it.
+    /// The next move is over that, even if the hit test finds the same element.
+    hover_target_removed: Cell<bool>,
     /// The nodes that have a scroll box in the last display list.
     scroll_box_nodes: DomRefCell<Vec<Dom<Node>>>,
     /// The element that was most recently activated during a mouse button press or touch
@@ -341,6 +349,9 @@ impl DocumentEventHandler {
             mouse_button_state: Cell::new(MouseButtons::empty()),
             current_hover_target: Default::default(),
             hover_target_behind_frame: Default::default(),
+            point_behind_frame: Default::default(),
+            incoming_hover_target: Default::default(),
+            hover_target_removed: Default::default(),
             scroll_box_nodes: Default::default(),
             current_active_element: Default::default(),
             most_recently_clicked_element: Default::default(),
@@ -834,14 +845,26 @@ impl DocumentEventHandler {
         input_event: &ConstellationInputEvent,
         mouse_leave_event: &MouseLeftViewportEvent,
     ) {
-        if let Some(current_hover_target) = self.current_hover_target.get() {
-            current_hover_target.set_hover_state_on_inclusive_ancestors(cx.no_gc(), false);
+        // A pointer that leaves the window from inside a frame of this document leaves this
+        // document too. It had `mouseout` when it went into the frame.
+        let current_hover_target = self.current_hover_target.get();
+        let (left, point) = match current_hover_target.clone() {
+            Some(current) => (Some(current), self.most_recent_mousemove_point.get()),
+            None if !mouse_leave_event.moving_into_child_frame => (
+                self.hover_target_behind_frame.take(),
+                self.point_behind_frame.get(),
+            ),
+            None => (None, None),
+        };
+        self.hover_target_removed.set(false);
 
-            if let Some(hit_test_result) =
-                self.most_recent_mousemove_point.get().and_then(|point| {
-                    self.window
-                        .hit_test_from_point_in_viewport(cx, HitTestFlags::empty(), point)
-                })
+        if let Some(left) = left {
+            left.set_hover_state_on_inclusive_ancestors(cx.no_gc(), false);
+
+            if let Some(hit_test_result) = point.and_then(|point| {
+                self.window
+                    .hit_test_from_point_in_viewport(cx, HitTestFlags::empty(), point)
+            }) && current_hover_target.is_some()
             {
                 let mouse_out_event = MouseEvent::new_for_platform_motion_event(
                     cx,
@@ -855,22 +878,25 @@ impl DocumentEventHandler {
                 mouse_out_event
                     .to_pointer_hover_event(cx, "pointerout")
                     .upcast::<Event>()
-                    .fire(cx, current_hover_target.upcast());
+                    .fire(cx, left.upcast());
 
-                mouse_out_event
-                    .upcast::<Event>()
-                    .fire(cx, current_hover_target.upcast());
+                mouse_out_event.upcast::<Event>().fire(cx, left.upcast());
+            }
 
-                if !mouse_leave_event.moving_into_child_frame {
-                    self.handle_mouse_enter_leave_event(
-                        cx,
-                        current_hover_target.upcast(),
-                        None,
-                        FireMouseEventType::Leave,
-                        &hit_test_result,
-                        input_event,
-                    );
-                }
+            if !mouse_leave_event.moving_into_child_frame &&
+                let Some(hit_test_result) = point.and_then(|point| {
+                    self.window
+                        .hit_test_from_point_in_viewport(cx, HitTestFlags::empty(), point)
+                })
+            {
+                self.handle_mouse_enter_leave_event(
+                    cx,
+                    left.upcast(),
+                    None,
+                    FireMouseEventType::Leave,
+                    &hit_test_result,
+                    input_event,
+                );
             }
         }
 
@@ -892,9 +918,12 @@ impl DocumentEventHandler {
 
         self.hide_alt_image_tooltip();
 
-        if mouse_leave_event.moving_into_child_frame {
-            self.hover_target_behind_frame
-                .set(self.current_hover_target.get().as_deref());
+        if mouse_leave_event.moving_into_child_frame &&
+            let Some(current) = self.current_hover_target.get()
+        {
+            self.hover_target_behind_frame.set(Some(&current));
+            self.point_behind_frame
+                .set(self.most_recent_mousemove_point.get());
         }
         self.current_hover_target.set(None);
         self.most_recent_mousemove_point.set(None);
@@ -1025,6 +1054,7 @@ impl DocumentEventHandler {
         // Always dispatch compatibility `mousemove` events, even at the same
         // point as the previous one.
         if !is_compatibility_event_for_touch &&
+            !self.hover_target_removed.get() &&
             old_mouse_move_point == Some(hit_test_result.point_in_frame)
         {
             return;
@@ -1044,15 +1074,19 @@ impl DocumentEventHandler {
         let capture_is_active = !is_compatibility_event_for_touch &&
             self.get_pointer_capture_target(pointer_id).is_some();
         let old_hover_target = self.current_hover_target.get();
-        let target_has_changed = old_hover_target
-            .as_ref()
-            .is_none_or(|old_target| *old_target != new_target);
+        let target_has_changed = self.hover_target_removed.take() ||
+            old_hover_target
+                .as_ref()
+                .is_none_or(|old_target| *old_target != new_target);
+        self.incoming_hover_target.set(Some(&new_target));
 
         // Here we know the target has changed, so we must update the state,
         // dispatch mouseout to the previous one, mouseover to the new one.
         if target_has_changed {
             // Dispatch pointerout/mouseout and pointerleave/mouseleave to previous target.
-            if let Some(old_target) = self.current_hover_target.get() {
+            if let Some(old_target) = self.current_hover_target.get() &&
+                old_target != new_target
+            {
                 let old_target_is_ancestor_of_new_target = old_target
                     .upcast::<Node>()
                     .is_ancestor_of(cx.no_gc(), new_target.upcast::<Node>());
@@ -1202,7 +1236,38 @@ impl DocumentEventHandler {
         // Send mousemove event. Routed to the capture target when capture is active.
         mouse_event.upcast::<Event>().fire(cx, &pointer_target);
 
-        self.update_current_hover_target_and_status(cx, Some(new_target));
+        // A handler may have removed the target, and then this is what was left around it.
+        let new_target = self.incoming_hover_target.take();
+        self.update_current_hover_target_and_status(cx, new_target);
+    }
+
+    /// An element is being removed from `old_parent`, or from inside a subtree that is. The
+    /// pointer counts as being on what stays around it, which has had `mouseenter` already.
+    pub(crate) fn hover_target_is_removed(
+        &self,
+        cx: &mut JSContext,
+        removed: &Element,
+        old_parent: &Node,
+    ) {
+        let remaining = || {
+            old_parent
+                .inclusive_ancestors(ShadowIncluding::Yes)
+                .find_map(DomRoot::downcast::<Element>)
+        };
+        let is_removed =
+            |target: &MutNullableDom<Element>| target.get().is_some_and(|it| &*it == removed);
+
+        if is_removed(&self.hover_target_behind_frame) {
+            self.hover_target_behind_frame.set(remaining().as_deref());
+        }
+        if is_removed(&self.incoming_hover_target) {
+            self.incoming_hover_target.set(remaining().as_deref());
+            self.hover_target_removed.set(true);
+        }
+        if is_removed(&self.current_hover_target) {
+            self.update_current_hover_target_and_status(cx, remaining());
+            self.hover_target_removed.set(true);
+        }
     }
 
     fn update_current_hover_target_and_status(
@@ -1349,6 +1414,39 @@ impl DocumentEventHandler {
         }
     }
 
+    /// What a button release outside the viewport is aimed at, if this is one.
+    fn release_outside_the_page(
+        &self,
+        cx: &mut JSContext,
+        input_event: &ConstellationInputEvent,
+    ) -> Option<HitTestResult> {
+        if !matches!(
+            input_event.event.event,
+            InputEvent::MouseButton(MouseButtonEvent {
+                action: MouseButtonAction::Up,
+                ..
+            })
+        ) {
+            return None;
+        }
+        let point = input_event.hit_test_result.as_ref()?.point_in_viewport;
+        let size = self.window.viewport_details().size;
+        if point.x >= 0. && point.y >= 0. && point.x < size.width && point.y < size.height {
+            return None;
+        }
+        let root = self.window.Document().GetDocumentElement()?;
+        Some(HitTestResult {
+            node: DomRoot::upcast(root),
+            dom_position_for_selection: None,
+            named_cursor: NamedCursor::Default,
+            custom_cursors: Default::default(),
+            point_in_node: point.cast_unit(),
+            point_in_frame: point,
+            point_relative_to_initial_containing_block: point +
+                self.window.scroll_offset(cx).cast_unit(),
+        })
+    }
+
     /// <https://w3c.github.io/uievents/#mouseevent-algorithms>
     /// Handles native mouse down, mouse up, mouse click.
     fn handle_native_mouse_button_event(
@@ -1376,11 +1474,15 @@ impl DocumentEventHandler {
         } else {
             HitTestFlags::empty()
         };
-        // Ignore all incoming events without a hit test.
-        let Some(hit_test_result) = self
-            .window
-            .hit_test_from_input_event(cx, flags, input_event)
-        else {
+        // Ignore all incoming events without a hit test. A button that was pressed on the
+        // page and is released outside it has none: that release is the root element's.
+        let hit_test_result = match self.release_outside_the_page(cx, input_event) {
+            Some(hit_test_result) => Some(hit_test_result),
+            None => self
+                .window
+                .hit_test_from_input_event(cx, flags, input_event),
+        };
+        let Some(hit_test_result) = hit_test_result else {
             return;
         };
 
