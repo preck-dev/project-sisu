@@ -14,6 +14,7 @@ use servo_arc::Arc as ServoArc;
 use style::computed_values::position::T as Position;
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
+use style::values::specified::TextAlignKeyword;
 use style::values::specified::align::AlignFlags;
 
 use crate::containing_block::{
@@ -544,12 +545,15 @@ struct KeptBoxFragment {
 }
 
 /// What the fragment of an in-flow block-level box is made from, apart from its own style and
-/// content.
+/// content. The list has to be complete: a `Relayout` of the parent does not reach an
+/// independent formatting context, so nothing else drops the kept box when the parent changes.
 #[derive(MallocSizeOf, PartialEq)]
 struct BoxInputs {
     containing_block_size: ContainingBlockSize,
     containing_block_writing_mode: WritingMode,
     containing_block_justify_items: AlignFlags,
+    /// `<center>` and `<div align>` place the box by it.
+    containing_block_text_align: TextAlignKeyword,
     ignore_block_margins_for_stretch: LogicalSides1D<bool>,
     has_inline_parent: bool,
 }
@@ -564,6 +568,7 @@ impl BoxInputs {
             containing_block_size: containing_block.size.clone(),
             containing_block_writing_mode: containing_block.style.writing_mode,
             containing_block_justify_items: containing_block.style.get_justify_items().computed.0.0,
+            containing_block_text_align: containing_block.style.get_text_align(),
             ignore_block_margins_for_stretch,
             has_inline_parent,
         }

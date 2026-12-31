@@ -1504,8 +1504,9 @@ impl BlockLevelBox {
 impl IndependentFormattingContext {
     /// [`Self::layout_in_flow_block_level`] with `position: relative` taken into account,
     /// giving the fragment of the last layout again where nothing that it is made from has
-    /// changed. The rules are those of a `SameFormattingContextBlock`: not beside floats, and
-    /// not if something inside is positioned against a box further out.
+    /// changed. Not beside floats, and not if something inside is positioned against a box
+    /// further out. What is compared has to be complete, more so than for a
+    /// `SameFormattingContextBlock`: the parent's damage does not reach this box.
     fn layout_in_flow_block_level_cached(
         &self,
         layout_context: &LayoutContext,

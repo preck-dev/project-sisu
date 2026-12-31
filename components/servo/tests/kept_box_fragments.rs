@@ -168,6 +168,22 @@ fn test_a_box_positioned_further_out_is_placed_again() {
     assert_eq!(text(&test, &webview, &format!("{AGAIN}; {top}")), "25");
 }
 
+/// `<div align>` places the box by the parent's `text-align`. The box has its own, so a change
+/// of the parent's does no damage to it.
+#[test]
+fn test_a_box_is_placed_again_when_the_parent_aligns_it_anew() {
+    let (test, webview) = open(
+        "<!DOCTYPE html><style>body { margin: 0 }</style>\
+         <div id=p align=right style='width: 300px'>\
+         <div id=box style='overflow: hidden; width: 100px; height: 20px; text-align: left'>\
+         </div></div>",
+    );
+    let align = |value: &str| format!("document.getElementById('p').align = '{value}'");
+    assert_eq!(box_after(&test, &webview, "0"), "200,0,100,20");
+    assert_eq!(box_after(&test, &webview, &align("center")), "100,0,100,20");
+    assert_eq!(box_after(&test, &webview, &align("left")), "0,0,100,20");
+}
+
 #[test]
 fn test_a_kept_box_has_its_new_paint_style() {
     let (test, webview) = open(&page("", "height: 20px", ""));
