@@ -8,7 +8,6 @@
 //! this of what it knows itself: its tree of pages, their origins and the person's input.
 //! <https://html.spec.whatwg.org/multipage/#allow-focus-steps>
 
-use net_traits::pub_domains::Site;
 use servo_base::id::PipelineId;
 
 use crate::ancestors::pages_above;
@@ -20,7 +19,7 @@ use crate::ancestors::pages_above;
 /// frame, or when it is handed over: by the page (or a frame of its site with nothing of another
 /// site above it), or by the frame that has the keyboard, to a frame around or inside it. A site
 /// that has the keyboard already keeps it among its own frames.
-pub(crate) fn may_move_keyboard(
+pub(crate) fn may_move_keyboard<Site: PartialEq>(
     sender: PipelineId,
     target: PipelineId,
     holder: Option<PipelineId>,
@@ -56,7 +55,6 @@ pub(crate) fn may_move_keyboard(
 #[cfg(test)]
 mod tests {
     use servo_base::id::{Index, PipelineNamespaceId};
-    use servo_url::ServoUrl;
 
     use super::*;
 
@@ -76,22 +74,20 @@ mod tests {
             .map(|(_, parent)| page(parent))
     }
 
-    fn site_of(asked: PipelineId) -> Option<Site> {
-        let host = [
-            (1, "a"),
-            (2, "b"),
-            (3, "c"),
-            (4, "a"),
-            (5, "d"),
-            (6, "a"),
-            (7, "b"),
-            (8, "b"),
+    fn site_of(asked: PipelineId) -> Option<char> {
+        [
+            (1, 'a'),
+            (2, 'b'),
+            (3, 'c'),
+            (4, 'a'),
+            (5, 'd'),
+            (6, 'a'),
+            (7, 'b'),
+            (8, 'b'),
         ]
         .into_iter()
-        .find(|(index, _)| page(*index) == asked)?
-        .1;
-        let url = ServoUrl::parse(&format!("https://{host}.example/")).expect("an address");
-        Some(Site::from_origin(&url.origin()))
+        .find(|(index, _)| page(*index) == asked)
+        .map(|(_, site)| site)
     }
 
     fn may(sender: u32, target: u32, holder: u32, used: &[u32]) -> bool {
@@ -158,7 +154,7 @@ mod tests {
 
     #[test]
     fn a_page_of_no_site_is_of_no_frames_site() {
-        let none = |_| None;
+        let none = |_| None::<char>;
         let may = |sender, target| {
             may_move_keyboard(
                 page(sender),

@@ -8,7 +8,9 @@
 //! `a.localhost` is in the address field and frames `b.localhost`, `c.localhost` and itself. A
 //! key is pressed after each move, and the page hears which document got it.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use http::header::{self, HeaderValue};
@@ -23,7 +25,8 @@ use servo_config::opts;
 use url::Url;
 
 use crate::common::{
-    ServoTest, click_at_point, evaluate_javascript, show_webview_and_wait_for_rendering_to_be_ready,
+    ServoTest, WebViewDelegateImpl, click_at_point, evaluate_javascript,
+    show_webview_and_wait_for_rendering_to_be_ready,
 };
 use crate::{page_limit, spin_for_at_most};
 
@@ -103,7 +106,9 @@ impl Tab {
         );
         let mut address: Url = url.url().into_url();
         address.set_host(Some("a.localhost")).unwrap();
+        let delegate = Rc::new(WebViewDelegateImpl::default());
         let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
             .url(address.join("top").unwrap())
             .build();
         let tab = Tab {
@@ -114,7 +119,7 @@ impl Tab {
         for name in ["other", "third", "same"] {
             tab.hear(&format!("{name} ready"));
         }
-        show_webview_and_wait_for_rendering_to_be_ready(&tab.servo_test, &tab.webview);
+        show_webview_and_wait_for_rendering_to_be_ready(&tab.servo_test, &tab.webview, &delegate);
         tab
     }
 
@@ -126,15 +131,15 @@ impl Tab {
     /// Waits for a line of the log that begins with `start`, takes the log and gives the line.
     fn hear(&self, start: &str) -> String {
         let script = format!("window.log?.find((line) => line.startsWith('{start}')) ?? null");
-        let mut heard = None;
+        let heard = RefCell::new(None);
         let limit = page_limit(Duration::from_secs(10));
         spin_for_at_most(&self.servo_test, limit, || {
             if let JSValue::String(line) = self.run(&script) {
-                heard = Some(line);
+                *heard.borrow_mut() = Some(line);
             }
-            heard.is_none()
+            heard.borrow().is_none()
         });
-        let heard = heard.unwrap_or_else(|| {
+        let heard = heard.into_inner().unwrap_or_else(|| {
             panic!("nothing said of {start}: {:?}", self.run("window.log"));
         });
         self.run("log.length = 0");
@@ -160,25 +165,19 @@ impl Tab {
                 KeyState::Down,
                 Key::Character(key.to_owned()),
             )));
-        for name in ["top", "other", "third", "same", "again"] {
-            let script =
-                format!("window.log.some((line) => line === '{name}:{key}') ? '{name}' : null");
-            if let JSValue::String(_) = self.run(&script) {
-                return name.to_owned();
-            }
-        }
         let limit = page_limit(Duration::from_secs(10));
-        let mut got = None;
+        let got = RefCell::new(None);
         spin_for_at_most(&self.servo_test, limit, || {
             let script = format!(
                 "window.log.find((line) => line.endsWith(':{key}'))?.split(':')[0] ?? null"
             );
             if let JSValue::String(name) = self.run(&script) {
-                got = Some(name);
+                *got.borrow_mut() = Some(name);
             }
-            got.is_none()
+            got.borrow().is_none()
         });
-        got.unwrap_or_else(|| panic!("no document got {key}"))
+        got.into_inner()
+            .unwrap_or_else(|| panic!("no document got {key}"))
     }
 }
 
