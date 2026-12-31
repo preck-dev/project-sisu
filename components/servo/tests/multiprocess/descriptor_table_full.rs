@@ -108,6 +108,17 @@ impl FullTable {
             before,
         }
     }
+
+    /// No number at all, also not one that is given back while the table is held: the limit is
+    /// below every number but those of the three standard streams, which stay open.
+    pub(crate) fn and_nothing_given_back() -> Self {
+        let before = limit().rlim_cur;
+        set_soft_limit(3);
+        Self {
+            _held: Vec::new(),
+            before,
+        }
+    }
 }
 
 impl Drop for FullTable {

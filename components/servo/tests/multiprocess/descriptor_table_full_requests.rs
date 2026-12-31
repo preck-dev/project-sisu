@@ -235,7 +235,9 @@ fn test_multiprocess_quit_with_a_full_descriptor_table() {
         url.as_url(),
     );
 
-    let full = FullTable::but_for(0);
+    // The page's content process leaves during the quit and gives numbers back, which would
+    // be enough for some of the channels.
+    let full = FullTable::and_nothing_given_back();
     drop(webview);
     // Returns when the quit is over.
     drop(servo_test);
