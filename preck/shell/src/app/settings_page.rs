@@ -530,6 +530,7 @@ impl App {
         self.apply_history_setting();
         self.apply_blocking();
         self.apply_embedded();
+        self.apply_popup_sites();
         self.apply_zoom();
         self.apply_less_motion();
         self.apply_source();

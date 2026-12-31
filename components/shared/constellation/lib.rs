@@ -21,9 +21,9 @@ use embedder_traits::user_contents::{
     UserContentManagerId, UserScript, UserScriptId, UserStyleSheet, UserStyleSheetId,
 };
 use embedder_traits::{
-    EmbedderControlId, EmbedderControlResponse, InputEventAndId, JavaScriptEvaluationId,
-    MediaSessionActionType, NewWebViewDetails, PaintHitTestResult, PermissionFeature, Theme,
-    TraversalId, UrlRequest, ViewportDetails, WebDriverCommandMsg,
+    EmbedderControlId, EmbedderControlResponse, InputEventAndId, InputEventId,
+    JavaScriptEvaluationId, MediaSessionActionType, NewWebViewDetails, PaintHitTestResult,
+    PermissionFeature, Theme, TraversalId, UrlRequest, ViewportDetails, WebDriverCommandMsg,
 };
 pub use from_script_message::*;
 use malloc_size_of_derive::MallocSizeOf;
@@ -138,7 +138,7 @@ pub enum EmbedderToConstellationMessage {
     /// Activate or deactivate accessibility features for the given `WebView`.
     SetAccessibilityActive(WebViewId, bool),
     /// Forward an incoming [`accesskit::ActionRequest`] to the correct pipeline.
-    ForwardAccessibilityAction(ActionRequest),
+    ForwardAccessibilityAction(ActionRequest, Option<InputEventId>),
     /// Clears the session history for the `WebView` with the given `WebViewId`, leaving
     /// the `WebView` with only the current URL in its session history.
     ClearSessionHistory(WebViewId),

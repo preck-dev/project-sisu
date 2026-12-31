@@ -378,6 +378,14 @@ pub const EMBEDDED_ALLOWED: &str =
 pub const EMBEDDED_ALLOW: &str = "Allow on this site";
 pub const EMBEDDED_REFUSE: &str = "Refuse again";
 pub const EMBEDDED_PRIVATE: &str = "A private window always refuses this.";
+// The tabs that a page asks for (`docs/design/ux/new-tabs.md`).
+pub const SECTION_NEW_TABS: &str = "New tabs";
+pub const NEW_TAB_BLOCKED_LABEL: &str = "New tab blocked";
+pub const NEW_TAB_BLOCKED: &str = "A new tab was blocked. A page may open one for each click.";
+pub const NEW_TAB_ALLOWED: &str = "This site may open tabs by itself, behind the page.";
+pub const NEW_TAB_ALLOW: &str = "Allow new tabs on this site";
+pub const NEW_TAB_REFUSE: &str = "Block new tabs on this site";
+pub const NEW_TAB_PRIVATE: &str = "A private window opens a tab only for a click.";
 pub const SECTION_MAY_DO: &str = "What this site may do";
 pub const SECTION_NOT_WORKING: &str = "Site not working?";
 

@@ -94,6 +94,7 @@ impl App {
                 app.apply_zoom();
                 app.apply_source();
                 app.apply_place();
+                app.apply_popup_sites();
                 app.restore_tabs();
                 if app.options.takes_second_starts &&
                     let Some(folder) = app.options.profile.clone()

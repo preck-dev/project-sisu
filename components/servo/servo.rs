@@ -1073,9 +1073,13 @@ impl ServoInner {
                     webview.delegate().request_navigation(webview, request);
                 }
             },
-            ConstellationToEmbedderMsg::AllowOpeningWebView(webview_id, response_sender) => {
+            ConstellationToEmbedderMsg::AllowOpeningWebView(
+                webview_id,
+                activation,
+                response_sender,
+            ) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
-                    webview.request_create_new(response_sender);
+                    webview.request_create_new(activation, response_sender);
                 }
             },
             ConstellationToEmbedderMsg::WebViewClosed(webview_id) => {
@@ -1522,10 +1526,19 @@ impl Servo {
     /// with a particular [`accesskit::TreeId`] and [`accesskit::NodeId`], determine which document
     /// contains the tree matching the [`accesskit::TreeId`] and forward the [`ActionRequest`]
     /// there, so that it can find the appropriate node to take the click action on.
-    pub fn forward_accessibility_action(&self, action_request: ActionRequest) {
+    ///
+    /// A click is an act of the user: it gets a number, which is returned, as an input event
+    /// does (see `CreateNewWebViewRequest::activation_reaching_asker`).
+    pub fn forward_accessibility_action(
+        &self,
+        action_request: ActionRequest,
+    ) -> Option<InputEventId> {
+        let input =
+            (action_request.action == accesskit::Action::Click).then(InputEventId::of_an_action);
         self.0.constellation_proxy.send(
-            EmbedderToConstellationMessage::ForwardAccessibilityAction(action_request),
+            EmbedderToConstellationMessage::ForwardAccessibilityAction(action_request, input),
         );
+        input
     }
 
     pub(crate) fn paint<'a>(&'a self) -> Ref<'a, Paint> {

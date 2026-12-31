@@ -7,6 +7,7 @@
 //! What a page may make WebAssembly take (`docs/design/boa-swap/milestone-8.md`, section 7).
 //! The numbers are fixed until a content process has a memory budget of its own.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -20,7 +21,7 @@ const REALM_MEMORY: usize = 2 << 30;
 const PROCESS_MEMORY: usize = 4 << 30;
 /// Bytes of the compiled code of all modules of the process. One module's is bounded by
 /// `preck_wasm_compiler::ARTIFACT_BYTES`.
-const PROCESS_CODE: usize = 1 << 30;
+pub(super) const PROCESS_CODE: usize = 1 << 30;
 /// Memories of a realm, and of the process. Each reserves 4 GiB of address space.
 const REALM_MEMORIES: usize = 100;
 const PROCESS_MEMORIES: usize = 1_000;
@@ -33,6 +34,47 @@ const GLOBALS: usize = 100_000;
 static MEMORY_IN_USE: AtomicUsize = AtomicUsize::new(0);
 static MEMORIES_IN_USE: AtomicUsize = AtomicUsize::new(0);
 static CODE_IN_USE: AtomicUsize = AtomicUsize::new(0);
+/// Bytes of compiled code that is loaded, found no room in [`PROCESS_CODE`] and waits for the
+/// script's thread to collect.
+static CODE_WAITING: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// How often something of this thread did not fit in what the process may hold, since a
+    /// realm of this thread last gave its share back.
+    static FULL: Cell<u32> = const { Cell::new(0) };
+    /// The collections that this thread has made because of it.
+    static COLLECTIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Tries `take`, which takes a share of what the process may hold. What removed frames and pages
+/// that were left have of it comes back only when the collector takes their realms, so if there
+/// is no room the thread's heap is collected and `take` is tried once more.
+///
+/// A page can ask in a loop. So only the 1st, 2nd, 4th, 8th, ... time that there is no room
+/// collects, and the count begins anew when a realm's share is given back.
+///
+/// The collection may run inside a call from Wasm (`memory.grow`), as one can at any allocation
+/// of a script that Wasm has called: the state of the realm whose store runs is rooted by its
+/// entry, and what a collection frees are other stores.
+fn take_or_collect(mut take: impl FnMut() -> bool) -> bool {
+    if take() {
+        return true;
+    }
+    let full = FULL.get().saturating_add(1);
+    FULL.set(full);
+    if !full.is_power_of_two() {
+        return false;
+    }
+    COLLECTIONS.set(COLLECTIONS.get() + 1);
+    boa_gc::force_collect();
+    take()
+}
+
+/// The collections that the limits of the process have made on this thread. For tests.
+#[must_use]
+pub fn collections_for_limits() -> usize {
+    COLLECTIONS.get()
+}
 
 /// The share of [`PROCESS_CODE`] of one module's compiled code, given back when this goes: with
 /// the module and every store that has an instance of it.
@@ -43,11 +85,38 @@ impl Code {
         // Lazily: a `Code` that was never taken would give its bytes back when dropped.
         take(&CODE_IN_USE, bytes, PROCESS_CODE).then(|| Code(bytes))
     }
+
+    /// [`take`](Self::take), and once more after a collection ([`take_or_collect`]). Only for
+    /// the script's thread: a compile thread has no heap that holds anything.
+    pub(super) fn take_or_collect(bytes: usize) -> Option<Code> {
+        let mut code = None;
+        take_or_collect(|| {
+            code = Code::take(bytes);
+            code.is_some()
+        });
+        code
+    }
 }
 
 impl Drop for Code {
     fn drop(&mut self) {
         CODE_IN_USE.fetch_sub(self.0, Ordering::Relaxed);
+    }
+}
+
+/// The room of one compiled module that waits for a collection. All of them together have at
+/// most what one module's code may have, so that what is loaded and not counted stays bounded.
+pub(super) struct CodeWaiting(usize);
+
+impl CodeWaiting {
+    pub(super) fn take(bytes: usize) -> Option<CodeWaiting> {
+        take(&CODE_WAITING, bytes, preck_wasm_compiler::ARTIFACT_BYTES).then(|| CodeWaiting(bytes))
+    }
+}
+
+impl Drop for CodeWaiting {
+    fn drop(&mut self) {
+        CODE_WAITING.fetch_sub(self.0, Ordering::Relaxed);
     }
 }
 
@@ -132,7 +201,7 @@ impl Limits {
         let fits = self.taken.tables.saturating_add(tables) <= TABLES &&
             self.taken.globals.saturating_add(globals) <= GLOBALS &&
             self.taken.memories.saturating_add(memories) <= REALM_MEMORIES &&
-            take(&MEMORIES_IN_USE, memories, PROCESS_MEMORIES);
+            take_or_collect(|| take(&MEMORIES_IN_USE, memories, PROCESS_MEMORIES));
         if fits {
             self.taken.tables += tables;
             self.taken.globals += globals;
@@ -178,7 +247,7 @@ impl ResourceLimiter for Limits {
             return Ok(false);
         }
         let fits = self.taken.memory.saturating_add(more) <= REALM_MEMORY &&
-            take(&MEMORY_IN_USE, more, PROCESS_MEMORY);
+            take_or_collect(|| take(&MEMORY_IN_USE, more, PROCESS_MEMORY));
         if fits {
             self.taken.memory += more;
             self.growing = more;
@@ -238,8 +307,17 @@ impl Drop for Limits {
     fn drop(&mut self) {
         MEMORY_IN_USE.fetch_sub(self.taken.memory, Ordering::Relaxed);
         MEMORIES_IN_USE.fetch_sub(self.taken.memories, Ordering::Relaxed);
+        // A store goes only with its realm, which the collector takes. A module's code alone
+        // does not count: a page can drop one in every turn of a loop.
+        if self.taken.memory > 0 || self.taken.memories > 0 || !self.code.is_empty() {
+            FULL.set(0);
+        }
     }
 }
+
+/// Tests that take all the code of the process run one at a time.
+#[cfg(test)]
+pub(super) static ALL_CODE: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {
@@ -247,6 +325,7 @@ mod tests {
 
     #[test]
     fn compiled_code_has_a_limit_until_the_last_store_lets_it_go() {
+        let _all = ALL_CODE.lock().unwrap_or_else(PoisonError::into_inner);
         let code = Arc::new(Code::take(PROCESS_CODE).expect("all of it"));
         assert!(Code::take(1).is_none());
         let mut store = Limits::default();

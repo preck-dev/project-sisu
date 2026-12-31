@@ -71,12 +71,19 @@ impl App {
             blocked: if self.shows_a_site() && self.permissions.question().is_none() {
                 // A label that says something is blocked comes before the one that says that no
                 // place is chosen (rule PI8 with LQ3).
-                self.permissions.blocked_label().or_else(|| {
-                    self.engine
-                        .as_ref()
-                        .is_some_and(Engine::told_no_place)
-                        .then(|| strings::location::NO_PLACE_LABEL.to_owned())
-                })
+                self.permissions
+                    .blocked_label()
+                    .or_else(|| {
+                        self.engine
+                            .as_ref()
+                            .is_some_and(Engine::told_no_place)
+                            .then(|| strings::location::NO_PLACE_LABEL.to_owned())
+                    })
+                    .or_else(|| {
+                        self.site
+                            .tab_blocked()
+                            .then(|| strings::NEW_TAB_BLOCKED_LABEL.to_owned())
+                    })
             } else {
                 None
             },
@@ -388,9 +395,13 @@ impl App {
             request.action
         );
         let keyboard = request.action == AccessAction::Focus;
+        let press = request.action == AccessAction::Click;
         engine.forward_page_action(request);
         if keyboard {
             self.set_focus(Focus::Page)
+        } else if press {
+            // A press by an assistive tool counts as a click on the page (rule PG1).
+            self.page_clicked()
         } else {
             Task::none()
         }
