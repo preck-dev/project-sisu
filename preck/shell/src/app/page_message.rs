@@ -72,14 +72,10 @@ impl App {
         if !new {
             return Task::none();
         }
-        // The box lies over an open list of the page's, which is closed.
-        let closed = match &self.page_message {
-            Some(_) => self.leave_select(),
-            None => Task::none(),
-        };
-        let focused = match &self.page_message {
+        match &self.page_message {
             // The keyboard is taken from the page only: not from the address field, or from
-            // wherever else the person is.
+            // wherever else the person is. An open list of the page's has it, and closes as it
+            // goes to the box (`set_focus`): the box lies over the list.
             Some(shown)
                 if matches!(
                     self.focus,
@@ -91,8 +87,7 @@ impl App {
             },
             None if matches!(self.focus, Focus::Message(_)) => self.set_focus(Focus::Page),
             _ => Task::none(),
-        };
-        closed.chain(focused)
+        }
     }
 
     fn answer_page_message_of(&self, number: u64, accept: bool) {
