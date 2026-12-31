@@ -32,6 +32,7 @@ use style_traits::CSSPixel;
 
 use crate::dom::activation::Activatable;
 use crate::dom::bindings::trace::NoTrace;
+use crate::dom::document::Document;
 use crate::dom::html::form_controls::htmlselectelement::ShownMenu;
 use crate::dom::html::links::htmlhyperlinkelementutils::HyperlinkElement;
 use crate::dom::inputevent::HitTestResult;
@@ -42,6 +43,33 @@ use crate::dom::types::{
     Window,
 };
 use crate::messaging::MainThreadScriptMsg;
+
+/// Whether `element` has a box and is not `visibility: hidden`. Brings the boxes up to date.
+pub(crate) fn can_be_seen(cx: &mut JSContext, element: &Element) -> bool {
+    let node = element.upcast::<Node>();
+    node.border_box(cx);
+    node.is_being_rendered(None) &&
+        element
+            .style_without_reflow()
+            .is_some_and(|style| style.get_inherited_box().visibility == Visibility::Visible)
+}
+
+/// Whether a page above `document` hides the frame that leads to it. The frames of pages in
+/// this script thread are looked at here. About those further up, the page that holds the
+/// highest of them has been told.
+pub(crate) fn is_in_a_hidden_frame(cx: &mut JSContext, document: &Document) -> bool {
+    let mut document = DomRoot::from_ref(document);
+    while let Some(frame) = document
+        .browsing_context()
+        .and_then(|context| context.frame_element().map(DomRoot::from_ref))
+    {
+        if !can_be_seen(cx, &frame) {
+            return true;
+        }
+        document = frame.owner_document();
+    }
+    document.window().hidden_by_embedder()
+}
 
 #[derive(JSTraceable, MallocSizeOf)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
@@ -197,7 +225,8 @@ impl DocumentEmbedderControls {
         })
     }
 
-    /// Close the list of each `<select>` that the page has hidden since it was opened. No
+    /// Close the list of each `<select>` that has been hidden since it was opened, by its
+    /// page or with the frame that holds its page. No
     /// event tells of that, so this is looked at when the rendering is updated.
     pub(crate) fn close_lists_of_hidden_selects(&self, cx: &mut JSContext) {
         rooted_vec!(let mut open);
@@ -207,17 +236,9 @@ impl DocumentEmbedderControls {
             }
         }
         for select in open.iter() {
-            let node = select.upcast::<Node>();
-            // Brings the boxes up to date.
-            node.border_box(cx);
-            let shown = node.is_being_rendered(None) &&
-                select
-                    .upcast::<Element>()
-                    .style_without_reflow()
-                    .is_some_and(|style| {
-                        style.get_inherited_box().visibility == Visibility::Visible
-                    });
-            if !shown {
+            if !can_be_seen(cx, select.upcast()) ||
+                is_in_a_hidden_frame(cx, &select.owner_document())
+            {
                 select.close_list(cx.no_gc());
             }
         }

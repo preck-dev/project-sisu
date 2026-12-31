@@ -6526,6 +6526,7 @@ where
         for IFrameVisiblePart {
             browsing_context_id,
             visible_part,
+            frame_hidden,
         } in parts
         {
             // Only a frame has a part to be told, and only while the page that embeds it is there.
@@ -6546,6 +6547,7 @@ where
                 .send(ScriptThreadMessage::SetVisiblePart(
                     pipeline.id,
                     visible_part,
+                    frame_hidden,
                 ));
         }
     }
