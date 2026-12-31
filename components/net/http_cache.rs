@@ -370,6 +370,7 @@ pub struct HttpCache {
     /// The bytes that the finished bodies in `entries` may take, see [`Self::trim`].
     max_bytes: AtomicU64,
     /// No fewer than the bytes that they take: what the last count found, and all since.
+    /// A count under way has taken it out and adds back what it found, see [`Self::count`].
     held_bytes: AtomicU64,
 }
 
@@ -428,7 +429,8 @@ impl HttpCache {
     ///
     /// An address whose bodies take more than an eighth of the limit does not stay, so that one
     /// large answer does not push out the rest. Above the limit, the addresses used longest ago
-    /// leave until the bodies fit, but never one whose body is still arriving or is being read.
+    /// leave until the bodies take no more than seven eighths of it, so that a full cache is not
+    /// gone through at each new body. None leaves whose body is still arriving or is being read.
     /// Bodies that broke off answer nobody and are dropped. Who holds a body keeps it.
     pub fn trim(&self, body: &ParkingLotMutex<ResponseBody>, broken_off: bool) {
         let arrived = match &*body.lock() {
@@ -436,13 +438,21 @@ impl HttpCache {
             _ => 0,
         };
         let max_bytes = self.max_bytes.load(Ordering::Relaxed);
-        let share = max_bytes / 8;
         let held = self.held_bytes.fetch_add(arrived, Ordering::Relaxed) + arrived;
-        if held <= max_bytes && arrived <= share && !broken_off {
+        if held <= max_bytes && arrived <= max_bytes / 8 && !broken_off {
             return;
         }
+        self.count(max_bytes);
+    }
 
+    /// Goes through the cache, drops what [`Self::trim`] says leaves, and counts what is left.
+    fn count(&self, max_bytes: u64) {
+        // Taken out rather than overwritten at the end: what arrives while the cache is gone
+        // through is added to what is left here, and stays counted.
+        let before = self.held_bytes.swap(0, Ordering::Relaxed);
+        let share = max_bytes / 8;
         let mut total = 0;
+        let mut dropped = 0;
         let mut all_counted = true;
         let mut leaving = Vec::new();
         let mut may_leave = Vec::new();
@@ -479,13 +489,20 @@ impl HttpCache {
 
         may_leave.sort_by_key(|(last_used, ..)| *last_used);
         let too_large = leaving.len();
+        // Those that are too large leave anyway: whether the cache is full is about the rest.
+        let too_large_bytes: u64 = leaving.iter().map(|(bytes, ..)| bytes).sum();
+        let goal = if total - too_large_bytes > max_bytes {
+            max_bytes - share
+        } else {
+            max_bytes
+        };
         leaving.extend(
             may_leave
                 .into_iter()
                 .map(|(_, bytes, key, entry)| (bytes, key, entry)),
         );
         for (index, (bytes, key, entry)) in leaving.into_iter().enumerate() {
-            if index >= too_large && total <= max_bytes {
+            if index >= too_large && total <= goal {
                 break;
             }
             let removed = self
@@ -493,6 +510,7 @@ impl HttpCache {
                 .remove_if(&key, |now| std::sync::Arc::ptr_eq(now, &entry));
             if let Some((key, entry)) = removed {
                 total -= bytes;
+                dropped += bytes;
                 if bytes > 0 &&
                     let Some(disk_cache) = &self.disk_cache
                 {
@@ -502,8 +520,33 @@ impl HttpCache {
             }
         }
 
-        if all_counted {
-            self.held_bytes.store(total, Ordering::Relaxed);
+        // Where an entry could not be looked at, `total` says too little.
+        let left = if all_counted {
+            total
+        } else {
+            before.saturating_sub(dropped)
+        };
+        self.held_bytes.fetch_add(left, Ordering::Relaxed);
+    }
+
+    /// Counts the bodies of an entry that came back from the disk cache: no load ends for them
+    /// that would call [`Self::trim`].
+    async fn count_from_disk(&self, entry: &CacheEntry) {
+        let bytes = {
+            let resources = entry.read().await;
+            // Used now: it is not the one to leave first.
+            touch(&resources);
+            resources
+                .iter()
+                .map(|resource| match &*resource.body.lock() {
+                    ResponseBody::Done(body) => body.capacity() as u64,
+                    _ => 0,
+                })
+                .sum::<u64>()
+        };
+        let max_bytes = self.max_bytes.load(Ordering::Relaxed);
+        if self.held_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes > max_bytes {
+            self.count(max_bytes);
         }
     }
 
@@ -1313,6 +1356,7 @@ impl HttpCache {
                         "Cache guard is invalid. This should not happen. Cache will be in inconsistent state."
                     );
                 }
+                self.count_from_disk(&response).await;
                 let response = response.write_owned().await;
                 touch(&response);
                 CachedResourcesOrGuard::Value(response)
@@ -1492,6 +1536,47 @@ mod tests {
                 .insert(header::RANGE, HeaderValue::from_static(range));
         }
         request
+    }
+
+    #[test]
+    fn an_answer_that_arrives_during_a_trim_stays_counted() {
+        let url = ServoUrl::parse("https://example.org/").unwrap();
+        let cache = HttpCache::new(HttpCacheAssignment::Private);
+        let resource = cut_short(&url, StatusCode::OK, &[0; 100]);
+        resource.aborted.store(false, Ordering::Release);
+        let body = resource.body.clone();
+        let entry: CacheEntry = StdArc::new(TokioRwLock::new(vec![resource]));
+        cache.entries.insert(CacheKey::from_url(url), entry.clone());
+        cache.trim(&body, false);
+        assert_eq!(cache.held_bytes.load(Ordering::Relaxed), 100);
+
+        std::thread::scope(|scope| {
+            // The count stops at this body until the lock is given back.
+            let stopped_at = body.lock();
+            // As after a load that broke off, which has the cache gone through.
+            let trim = scope.spawn(|| {
+                cache.trim(&ParkingLotMutex::new(ResponseBody::Empty), true);
+            });
+            // The third holder of the entry is the count, so it has begun.
+            while StdArc::strong_count(&entry) < 3 {
+                assert!(!trim.is_finished(), "the cache was not gone through");
+                std::thread::yield_now();
+            }
+            // An answer that the count does not come across.
+            cache.trim(
+                &ParkingLotMutex::new(ResponseBody::Done(vec![0; 50])),
+                false,
+            );
+            drop(stopped_at);
+        });
+
+        assert_eq!(cache.held_bytes.load(Ordering::Relaxed), 150);
+
+        // Somebody is at work on the entry: its bytes cannot be counted, and stay counted.
+        let at_work = entry.try_write().expect("nobody else has the entry");
+        cache.trim(&ParkingLotMutex::new(ResponseBody::Empty), true);
+        assert_eq!(cache.held_bytes.load(Ordering::Relaxed), 150);
+        drop(at_work);
     }
 
     #[test]
