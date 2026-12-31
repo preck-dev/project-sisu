@@ -142,13 +142,14 @@ list="${stage}/licences/SYSTEM-LIBRARIES.txt"
 } > "${list}"
 add_library() {
     local library="${1}" how="${2}" path package
-    path="$(ldconfig -p | awk -v name="${library}" '$1 == name && /x86-64/ { print $NF; exit }')"
+    # No command of these pipes stops reading early: with pipefail, the writer's SIGPIPE ends the build.
+    path="$(ldconfig -p | awk -v name="${library}" '$1 == name && /x86-64/ && !found++ { print $NF }')"
     [[ -n "${path}" ]] || {
         echo "The build container has no ${library}"
         exit 1
     }
     package="$({ dpkg -S "${path}" 2> /dev/null || dpkg -S "$(realpath "${path}")" 2> /dev/null ||
-        dpkg -S "${path#/usr}"; } | head -n 1 | cut -d: -f1)"
+        dpkg -S "${path#/usr}"; } | sed -n '1s/:.*//p')"
     cp -L "/usr/share/doc/${package}/copyright" "${stage}/licences/system/${package}.txt"
     printf '%-28s %-10s system/%s.txt\n' "${library}" "${how}" "${package}" >> "${list}"
 }
