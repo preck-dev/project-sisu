@@ -757,7 +757,17 @@ impl SimpleDialog {
 }
 
 impl SimpleDialog {
-    fn id(&self) -> EmbedderControlId {
+    /// The origin of the document that asks, serialized. An opaque origin is `"null"`.
+    pub fn origin(&self) -> &str {
+        match self {
+            SimpleDialog::Alert(alert_dialog) => &alert_dialog.origin,
+            SimpleDialog::Confirm(confirm_dialog) => &confirm_dialog.origin,
+            SimpleDialog::Prompt(prompt_dialog) => &prompt_dialog.origin,
+        }
+    }
+
+    /// The id of this dialog, which says which document asks.
+    pub fn id(&self) -> EmbedderControlId {
         match self {
             SimpleDialog::Alert(alert_dialog) => alert_dialog.id,
             SimpleDialog::Confirm(confirm_dialog) => confirm_dialog.id,
@@ -771,31 +781,37 @@ impl From<SimpleDialogRequest> for SimpleDialog {
         match simple_dialog_request {
             SimpleDialogRequest::Alert {
                 id,
+                origin,
                 message,
                 response_sender,
             } => Self::Alert(AlertDialog {
                 id,
+                origin,
                 message,
                 response_sender,
                 response_sent: false,
             }),
             SimpleDialogRequest::Confirm {
                 id,
+                origin,
                 message,
                 response_sender,
             } => Self::Confirm(ConfirmDialog {
                 id,
+                origin,
                 message,
                 response_sender,
                 response_sent: false,
             }),
             SimpleDialogRequest::Prompt {
                 id,
+                origin,
                 message,
                 default,
                 response_sender,
             } => Self::Prompt(PromptDialog {
                 id,
+                origin,
                 message,
                 current_value: default,
                 response_sender,
@@ -811,6 +827,7 @@ impl From<SimpleDialogRequest> for SimpleDialog {
 /// Pressing "Ok" always causes the DOM API to return `undefined`.
 pub struct AlertDialog {
     id: EmbedderControlId,
+    origin: String,
     message: String,
     response_sender: GenericSender<AlertResponse>,
     response_sent: bool,
@@ -843,6 +860,7 @@ impl AlertDialog {
 /// "Cancel" will send `false`.
 pub struct ConfirmDialog {
     id: EmbedderControlId,
+    origin: String,
     message: String,
     response_sender: GenericSender<ConfirmResponse>,
     response_sent: bool,
@@ -885,6 +903,7 @@ impl Drop for ConfirmDialog {
 /// [`Self::set_current_value`].
 pub struct PromptDialog {
     id: EmbedderControlId,
+    origin: String,
     message: String,
     current_value: String,
     response_sender: GenericSender<PromptResponse>,

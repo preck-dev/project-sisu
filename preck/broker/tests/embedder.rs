@@ -323,6 +323,7 @@ fn every(webview: WebViewId, page: PipelineId) -> Vec<(&'static str, EmbedderMsg
             EmbedderMsg::ShowSimpleDialog(
                 webview,
                 SimpleDialogRequest::Alert {
+                    origin: "https://example.org".to_owned(),
                     id: dialog_id,
                     message: "hello".to_owned(),
                     response_sender: sender::<AlertResponse>(),
@@ -750,6 +751,7 @@ fn check_26_a_message_may_speak_only_for_a_window_the_process_holds_a_page_of() 
     let mismatched = EmbedderMsg::ShowSimpleDialog(
         world.webview,
         SimpleDialogRequest::Confirm {
+            origin: "https://example.org".to_owned(),
             id: control(world.second_webview, world.second_page),
             message: "hello".to_owned(),
             response_sender: sender::<ConfirmResponse>(),
@@ -2112,6 +2114,7 @@ fn a_refused_message_is_answered_where_its_sender_waits() {
         EmbedderMsg::ShowSimpleDialog(
             world.foreign_webview,
             SimpleDialogRequest::Alert {
+                origin: "https://example.org".to_owned(),
                 id: control(world.foreign_webview, world.foreign_page),
                 message: "hello".to_owned(),
                 response_sender: alert,
@@ -2126,6 +2129,7 @@ fn a_refused_message_is_answered_where_its_sender_waits() {
         EmbedderMsg::ShowSimpleDialog(
             world.foreign_webview,
             SimpleDialogRequest::Confirm {
+                origin: "https://example.org".to_owned(),
                 id: control(world.foreign_webview, world.foreign_page),
                 message: "hello".to_owned(),
                 response_sender: confirm,
@@ -2140,6 +2144,7 @@ fn a_refused_message_is_answered_where_its_sender_waits() {
         EmbedderMsg::ShowSimpleDialog(
             world.foreign_webview,
             SimpleDialogRequest::Prompt {
+                origin: "https://example.org".to_owned(),
                 id: control(world.foreign_webview, world.foreign_page),
                 message: "hello".to_owned(),
                 default: String::new(),

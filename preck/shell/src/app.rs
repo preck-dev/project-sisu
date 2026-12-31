@@ -132,6 +132,7 @@ mod notices;
 mod open_tabs;
 mod page_area;
 mod page_input;
+mod page_message;
 mod permissions;
 mod places;
 mod private;
@@ -736,6 +737,12 @@ enum Message {
     SelectPressed(usize),
     SelectScrolled(f32),
     LeaveSelect,
+    /// The box of a page's message (`app/page_message.rs`): answered with OK or Cancel, typed
+    /// into, ticked, and a press on the page beside it.
+    PageMessageAnswer(bool),
+    PageMessageTyped(String),
+    PageMessageTicked,
+    PageMessageBeside,
     TabMenuPressed(crate::tab_menu::Stop),
     /// A click outside the menu of a tab, which closes it.
     CloseTabMenu,
@@ -977,6 +984,8 @@ struct App {
     /// key press that it took last, which the page is not given.
     select: Option<select::Open>,
     select_took: Option<Shortcut>,
+    /// The box of the shown page's `alert`, `confirm` or `prompt` (`app/page_message.rs`).
+    page_message: Option<crate::page_message::Shown>,
     /// The menu of a tab, while it is open (`app/tab_menu.rs`).
     tab_menu: Option<tab_menu::Open>,
     /// What the last download to end said, for the line at the foot of the page, until the next
@@ -1135,6 +1144,7 @@ impl App {
         };
         // The drop-down list that the shown page waits for (`app/select.rs`).
         let task = Task::batch([task, self.follow_select()]);
+        let task = Task::batch([task, self.follow_page_message()]);
         // A control that had the keyboard may have gone (a button that was disabled).
         let task = match self.settle_focus() {
             Some(moved) => Task::batch([task, moved]),
@@ -1375,6 +1385,10 @@ impl App {
             Message::SelectPressed(option) => self.select_press(option),
             Message::SelectScrolled(offset) => self.select_scrolled(offset),
             Message::LeaveSelect => self.leave_select(),
+            Message::PageMessageAnswer(accept) => self.answer_shown_message(accept),
+            Message::PageMessageTyped(value) => self.message_typed(&value),
+            Message::PageMessageTicked => self.message_ticked(),
+            Message::PageMessageBeside => self.message_pressed_beside(),
             Message::TabMenuPressed(stop) => self.tab_menu_press(stop),
             Message::CloseTabMenu => self.close_tab_menu(),
             Message::GroupMenuPressed(stop) => self.group_menu_press(stop),

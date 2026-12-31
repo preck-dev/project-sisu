@@ -151,6 +151,7 @@ pub mod notification;
 pub mod one_screen;
 pub mod pace;
 pub mod page;
+pub mod page_message;
 pub mod page_tree;
 pub mod panel;
 pub mod panics;

@@ -1134,10 +1134,14 @@ impl Window {
 
         // Step 2: If window's relevant settings object's origin and window's relevant settings
         // object's top-level origin are not same origin-domain, then return true.
-        //
-        // TODO: This check doesn't work currently because it seems that comparing two
-        // opaque domains doesn't work between GlobalScope::top_level_creation_url and
-        // Document::origin().
+        // The documents' origins are compared, without `document.domain`: a frame of another
+        // origin shows nothing over the tab.
+        let document = self.Document();
+        if !self.is_top_level() &&
+            document.top_level_origin().as_ref() != Some(document.origin().immutable())
+        {
+            return true;
+        }
 
         // Step 3: If window's relevant agent's event loop's termination nesting level is nonzero,
         // then optionally return true.
@@ -1473,6 +1477,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Alert {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self.Document().origin().immutable().ascii_serialization(),
             message: String::from(message),
             response_sender: sender,
         };
@@ -1512,6 +1517,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Confirm {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self.Document().origin().immutable().ascii_serialization(),
             message: String::from(message),
             response_sender: sender,
         };
@@ -1563,6 +1569,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Prompt {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self.Document().origin().immutable().ascii_serialization(),
             message: String::from(message),
             default: String::from(default),
             response_sender: sender,

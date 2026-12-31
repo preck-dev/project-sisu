@@ -73,6 +73,7 @@ mod find;
 mod select;
 pub use select::SelectAsk;
 mod location;
+mod page_message;
 mod stop;
 mod websites;
 
@@ -265,6 +266,8 @@ struct Shared {
     input_method: RefCell<Option<(EmbedderControlId, InputArea)>>,
     /// The `<select>` whose list the page waits for (`engine/select.rs`).
     select: select::Selects,
+    /// The `alert`, `confirm` or `prompt` that the page waits for (`engine/page_message.rs`).
+    message: page_message::PageMessages,
     /// The notifications that pages were allowed to show and that the window has not taken yet,
     /// in order (`Engine::take_notifications`).
     notifications: RefCell<Vec<Incoming>>,
@@ -661,6 +664,7 @@ impl WebViewDelegate for Delegate {
         // The field of the old document has gone with it, and so has its list.
         *self.0.input_method.borrow_mut() = None;
         self.0.select.drop_all();
+        self.0.message.new_document(document);
         // A new document replaces the one on screen (the site button's rule SN3).
         self.0
             .seen
@@ -832,12 +836,16 @@ impl WebViewDelegate for Delegate {
     }
 
     /// A field of the page took the keyboard and wants the system's input method beside it, or a
-    /// `<select>` wants its list (`engine/select.rs`). The other kinds of control (a colour, a
-    /// file, a dialog of the page, a menu) are not drawn by the window yet and are left
-    /// unanswered, which the engine takes as no answer (`docs/shell.md`).
+    /// `<select>` wants its list (`engine/select.rs`), or the page has a message to show
+    /// (`engine/page_message.rs`). The other kinds of control (a colour, a file, a menu) are not
+    /// drawn by the window yet and are left unanswered, which the engine takes as no answer
+    /// (`docs/shell.md`).
     fn show_embedder_control(&self, _webview: WebView, control: EmbedderControl) {
         if let EmbedderControl::SelectElement(select) = control {
             self.0.select.show(select);
+            self.0.changed();
+        } else if let EmbedderControl::SimpleDialog(dialog) = control {
+            self.0.message.show(dialog);
             self.0.changed();
         } else if let EmbedderControl::InputMethod(method) = control {
             let area = method.position();
@@ -891,6 +899,7 @@ impl WebViewDelegate for Delegate {
 
     fn notify_crashed(&self, _webview: WebView, reason: String, backtrace: Option<String>) {
         self.0.select.drop_all();
+        self.0.message.drop_all();
         *self.0.crashed.borrow_mut() = Some(Crash::new(reason, backtrace.as_deref()));
         *self.0.failure.borrow_mut() = None;
         self.0.asked_after_crash.set(false);
@@ -2403,6 +2412,8 @@ impl Engine {
 
     /// Loads `url`. It becomes a new entry in the history.
     pub fn load(&self, url: Url) {
+        // A page that waits for an answer cannot be left.
+        self.view().shared.message.person_leaves(true);
         self.view()
             .shared
             .requested
@@ -2415,6 +2426,7 @@ impl Engine {
 
     pub fn go_back(&self) {
         if self.view().webview.can_go_back() {
+            self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
             let _ = self.view().webview.go_back(1);
@@ -2423,6 +2435,7 @@ impl Engine {
 
     pub fn go_forward(&self) {
         if self.view().webview.can_go_forward() {
+            self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
             let _ = self.view().webview.go_forward(1);
@@ -2430,6 +2443,7 @@ impl Engine {
     }
 
     pub fn reload(&self) {
+        self.view().shared.message.person_leaves(true);
         self.ask_after_crash();
         self.forget_escape();
         self.view().webview.reload();

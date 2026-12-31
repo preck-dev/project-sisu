@@ -378,6 +378,7 @@ impl App {
             downloads_search: String::new(),
             menu: menu::MenuState::default(),
             select: None,
+            page_message: None,
             select_took: None,
             tab_menu: None,
             downloads_said: None,
