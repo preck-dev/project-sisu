@@ -627,6 +627,9 @@ impl App {
             }
         }
         let page = layered(page, hung);
+        // The drop-down list of a `<select>` lies over all that hangs over the page, and only
+        // over the page area: never over the address field or the tabs.
+        let page = page_area::under_toolbar(page, self.select_layer(focus));
         let page = container(page)
             .id(widget::Id::new(PAGE_ID))
             .width(Fill)

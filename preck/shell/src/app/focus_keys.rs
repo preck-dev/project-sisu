@@ -48,6 +48,12 @@ impl App {
         // The menu of a row of downloads closes when the keyboard goes past it.
         let focus = self.leave_downloads_menu(focus);
         self.focus = focus;
+        // The drop-down list closes when the keyboard goes anywhere else.
+        if !matches!(focus, Focus::Select(_)) &&
+            let Some(outcome) = self.select_leaving()
+        {
+            let _ = self.close_select(outcome);
+        }
         if focus != Focus::Page {
             self.take_settings_draft();
         }
@@ -115,6 +121,10 @@ impl App {
 
     /// Does what a key press asks, if it is one the window knows.
     pub(super) fn key(&mut self, shortcut: Shortcut) -> Task<Message> {
+        // The keys of the open drop-down list of the page.
+        if let Some(task) = self.select_key(shortcut) {
+            return task;
+        }
         // The keys of the open menu.
         if let Some(task) = self.menu_key(shortcut) {
             return task;
@@ -417,6 +427,7 @@ pub(super) fn focus_task(focus: Focus) -> Task<Message> {
         Focus::MenuButton |
         Focus::Menu(_) |
         Focus::TabMenu(_) |
+        Focus::Select(_) |
         Focus::GroupMenu(Some(
             crate::group_menu::Stop::Colour(_) |
             crate::group_menu::Stop::NewTab |
