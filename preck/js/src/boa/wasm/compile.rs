@@ -25,7 +25,8 @@ use std::time::Duration;
 use boa_engine::error::RuntimeLimitError;
 use boa_engine::{JsError, JsNativeError};
 
-use super::limits::met;
+use super::limits::{Code, CodeWaiting, met};
+use super::sections::Sections;
 use super::{MODULE_BYTES, Module, build, throw_compile_error};
 use crate::boa::context::JSContext;
 use crate::boa::dom::ContextAccess;
@@ -55,6 +56,45 @@ pub enum Refusal {
     Limit(&'static str),
     /// The bytes are no module that can be compiled: a `CompileError`.
     Invalid(String),
+    /// There is no room for the compiled code, unless a collection makes some. The script's
+    /// thread makes it, with [`settle`].
+    CodeFull(Unshared),
+}
+
+/// What a [`Refusal::Limit`] says of compiled code.
+pub(super) const CODE_FULL: &str = "too much compiled code is held by this process";
+
+/// A module that is loaded and has no share of the code that the process may hold.
+pub struct Unshared {
+    pub(super) inner: wasmtime::Module,
+    pub(super) sections: Arc<Sections>,
+    pub(super) bytes: usize,
+    pub(super) _waiting: CodeWaiting,
+}
+
+impl std::fmt::Debug for Unshared {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "Unshared({} bytes)", self.bytes)
+    }
+}
+
+/// What a result of [`compile_off_thread`] is on the script's thread: a module that found no
+/// room for its code is given it after a collection, or is refused.
+///
+/// # Errors
+/// The refusal, which is never [`Refusal::CodeFull`].
+pub fn settle(result: Result<Module, Refusal>) -> Result<Module, Refusal> {
+    match result {
+        Err(Refusal::CodeFull(unshared)) => match Code::take_or_collect(unshared.bytes) {
+            Some(code) => Ok(Module {
+                inner: unshared.inner,
+                sections: unshared.sections,
+                code: Arc::new(code),
+            }),
+            None => Err(Refusal::Limit(CODE_FULL)),
+        },
+        result => result,
+    }
 }
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -208,6 +248,8 @@ pub fn compile_off_thread(
 /// Leaves the exception for `refusal` pending.
 pub fn throw_refusal(cx: &mut JSContext, refusal: Refusal) {
     match refusal {
+        // Not settled: there is no module to give.
+        Refusal::CodeFull(_) => throw_refusal(cx, Refusal::Limit(CODE_FULL)),
         Refusal::Limit(message) => {
             met(message);
             cx.set_pending(JsNativeError::range().with_message(message).into());
@@ -273,7 +315,7 @@ pub fn compile_for(cx: &mut JSContext, owner: Owner, bytes: &[u8]) -> Result<Mod
             },
         }
     };
-    result.map_err(|refusal| throw_refusal(cx, refusal))
+    settle(result).map_err(|refusal| throw_refusal(cx, refusal))
 }
 
 #[cfg(test)]
@@ -281,7 +323,9 @@ mod tests {
     use std::time::Instant;
 
     use boa_engine::Context;
+    use boa_gc::Gc;
 
+    use super::super::limits::{ALL_CODE, PROCESS_CODE};
     use super::*;
     use crate::boa::context::in_native_function;
 
@@ -470,6 +514,24 @@ mod tests {
             all_gone.recv_timeout(Duration::from_secs(10)),
             Err(mpsc::RecvTimeoutError::Disconnected)
         );
+    }
+
+    /// Code that a removed frame holds: garbage that no collection has taken yet.
+    #[derive(boa_gc::Trace, boa_gc::Finalize)]
+    struct Held(#[unsafe_ignore_trace] Code);
+
+    #[test]
+    fn code_that_is_garbage_is_collected_before_a_module_is_refused() {
+        let _all = ALL_CODE.lock().unwrap_or_else(PoisonError::into_inner);
+        let _alone = alone();
+        let mut context = Context::default();
+        let held = Gc::new(Held(Code::take(PROCESS_CODE).expect("all of it")));
+        // While it is held, the module is refused.
+        let refused = compile_in(&mut context, EMPTY).expect_err("all the code is held");
+        assert!(refused.to_string().contains(CODE_FULL), "{refused}");
+        drop(held);
+        assert!(Code::take(1).is_none(), "not collected yet");
+        assert!(matches!(compile_in(&mut context, EMPTY), Ok(true)));
     }
 
     /// One owner cannot take all that may wait, and its jobs do not all go before another's.
