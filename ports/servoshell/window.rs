@@ -84,7 +84,7 @@ pub(crate) struct ServoShellWindow {
 
 pub(crate) enum TopLevelWebViewCreationRequest {
     WithUrl(Url),
-    WithCreateRequest(CreateNewWebViewRequest),
+    WithCreateRequest(Box<CreateNewWebViewRequest>),
 }
 
 impl ServoShellWindow {

@@ -52,6 +52,28 @@ fn answer(mut stream: TcpStream, port: u16) {
             "",
             "document.title = window.open('/child') === null ? 'refused' : 'opened';",
         ),
+        // A page whose only script is in a frame of its own site, or of another one.
+        "/own-frame" => page(
+            "own-frame",
+            "<iframe src='/asks'></iframe>",
+            "onmessage = e => document.title = e.data;",
+        ),
+        "/other-frame" => page(
+            "other-frame",
+            &format!("<iframe src='http://localhost:{port}/asks'></iframe>"),
+            "onmessage = e => document.title = e.data;",
+        ),
+        "/asks" => page(
+            "asks",
+            "",
+            "parent.postMessage(window.open('/child') === null ? 'refused' : 'opened', '*');",
+        ),
+        "/on-key" => page(
+            "on-key",
+            "",
+            "onkeydown = () => document.title = \
+             window.open('/child') === null ? 'refused' : 'opened';",
+        ),
         "/link" => page("link", "<a href='/child' target='_blank'>go</a>", ""),
         "/form" => page(
             "form",
@@ -544,6 +566,38 @@ fn a_page_opens_a_tab_for_a_click_and_not_by_itself() {
     assert!(!take_tab(&mut engine), "never in front");
     wait_for(&engine, "the answer", |engine| title(engine, 0) == "opened");
     close_second(&mut engine);
+
+    // The answer is the page's site's: its own frame has it, a frame of another site not.
+    engine.load(address("own-frame"));
+    assert!(!take_tab(&mut engine), "the own frame's, behind");
+    wait_for(&engine, "the frame's answer", |engine| {
+        title(engine, 0) == "opened"
+    });
+    close_second(&mut engine);
+    engine.take_seen();
+    show(&engine, address("other-frame"), "refused");
+    no_tab(&engine);
+    assert!(blocked(&engine));
+
+    // Taking the site off the list counts at once, in a page that is open already.
+    let press = |engine: &Engine| {
+        let a = || Key::Character("a".to_owned());
+        engine.key(KeyboardEvent::from_state_and_key(KeyState::Down, a()));
+        engine.key(KeyboardEvent::from_state_and_key(KeyState::Up, a()));
+    };
+    show(&engine, address("on-key"), "on-key");
+    press(&engine);
+    assert!(!take_tab(&mut engine), "allowed");
+    wait_for(&engine, "the answer", |engine| title(engine, 0) == "opened");
+    close_second(&mut engine);
+    show(&engine, address("on-key"), "on-key");
+    engine.set_popup_sites(&[]);
+    press(&engine);
+    wait_for(&engine, "the refusal", |engine| {
+        title(engine, 0) == "refused"
+    });
+    no_tab(&engine);
+    engine.set_popup_sites(&["127.0.0.1".to_owned()]);
 
     // A private page: the answer for the site does not hold there.
     engine.set_window_kind(WindowKind::Private);

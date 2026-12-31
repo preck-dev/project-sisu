@@ -504,7 +504,7 @@ mod tests {
         );
         assert_eq!(
             todo.notes[0],
-            "Not touched: your protection mode (Privacy first), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists \"Sites to keep\", \"Sites where blocking is off\" and \"Sites where embedded sites are allowed\"."
+            "Not touched: your protection mode (Privacy first), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists \"Sites to keep\", \"Sites where blocking is off\", \"Sites where embedded sites are allowed\" and \"Sites that may open new tabs\"."
         );
         assert_eq!(
             todo.notes[1],

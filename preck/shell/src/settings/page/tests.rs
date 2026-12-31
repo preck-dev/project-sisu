@@ -368,13 +368,13 @@ fn searching_finds_a_setting_by_a_word_of_its_description_and_the_page_says_how_
 }
 
 #[test]
-fn the_button_that_shows_what_can_send_something_shows_twenty_one() {
+fn the_button_that_shows_what_can_send_something_shows_twenty_two() {
     let mut p = page(fresh(), OpenAt::Menu);
     p.set_focus(Stop::Filter);
     keys(&mut p, &["Enter"]);
-    assert_eq!(p.shown().len(), 21);
+    assert_eq!(p.shown().len(), 22);
     keys(&mut p, &["Enter"]);
-    assert_ne!(p.shown().len(), 21);
+    assert_ne!(p.shown().len(), 22);
 }
 
 #[test]
@@ -916,4 +916,36 @@ fn an_exception_for_embedded_sites_is_listed_and_can_be_removed() {
     p.set_focus(Stop::Thing(id));
     keys(&mut p, &["Enter"]);
     assert_eq!(p.profile.lists.excepted, ["b.example"]);
+}
+
+#[test]
+fn a_site_that_may_open_tabs_is_listed_and_can_be_removed() {
+    let mut p = page(fresh(), OpenAt::Menu);
+    let mut lists = p.profile.lists.clone();
+    lists.popups = vec!["a.example".to_owned(), "b.example".to_owned()];
+    assert!(p.take_window_lists(&lists));
+    let id = "windows.popup_sites";
+    assert_eq!(p.rows_of(id), ["a.example", "b.example"]);
+    p.show_category(Cat::Privacy);
+    let items = crate::settings::describe::describe(&p);
+    assert!(items.iter().any(|item| item.name == "Remove a.example"));
+    // A site name that is searched for finds the list (rule EF3).
+    p.type_search("b.example");
+    let items = crate::settings::describe::describe(&p);
+    assert!(items.iter().any(|item| item.name == "Remove b.example"));
+    p.type_search("");
+    p.show_category(Cat::Privacy);
+    p.set_focus(Stop::Thing(id));
+    keys(&mut p, &["Enter"]);
+    assert_eq!(p.profile.lists.popups, ["b.example"]);
+    // "Remove all" asks first, and then empties the list.
+    keys(&mut p, &["Down", "Enter"]);
+    p.click(Stop::Yes);
+    assert!(p.profile.lists.popups.is_empty());
+    let items = crate::settings::describe::describe(&p);
+    assert!(
+        items
+            .iter()
+            .any(|item| item.name == "No site may open tabs without a click.")
+    );
 }

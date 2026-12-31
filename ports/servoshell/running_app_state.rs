@@ -786,7 +786,7 @@ impl WebViewDelegate for RunningAppState {
         // active. Using a separate window ensures this.
         if self.servoshell_preferences.webdriver_port.get().is_some() {
             window.queue_user_interface_command(UserInterfaceCommand::NewWindow(
-                TopLevelWebViewCreationRequest::WithCreateRequest(request),
+                TopLevelWebViewCreationRequest::WithCreateRequest(Box::new(request)),
             ));
             return;
         }
