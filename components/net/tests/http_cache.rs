@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::sync::atomic::Ordering;
+
 use http::header::{
     ACCEPT_LANGUAGE, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, EXPIRES,
     HeaderValue, RANGE, VARY,
@@ -9,7 +11,7 @@ use http::header::{
 use http::{HeaderMap, StatusCode};
 use net::http_cache::{CacheKey, HttpCache, HttpCacheAssignment, ValidationStatus, refresh};
 use net_traits::blob_url_store::UrlWithBlobClaim;
-use net_traits::request::{Referrer, RequestBuilder};
+use net_traits::request::{Referrer, Request, RequestBuilder};
 use net_traits::response::{Response, ResponseBody};
 use net_traits::{ResourceFetchTiming, ResourceTimingType};
 use servo_base::id::TEST_PIPELINE_ID;
@@ -990,4 +992,128 @@ async fn a_304_renews_the_stored_part_that_the_answer_is_cut_from() {
             }
         );
     }
+}
+
+fn limited_request(name: &str) -> Request {
+    let url = ServoUrl::parse(&format!("https://www.servo.org/{name}")).unwrap();
+    RequestBuilder::new(
+        None,
+        UrlWithBlobClaim::new(url.clone(), None),
+        Referrer::NoReferrer,
+    )
+    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .origin(url.origin())
+    .build()
+}
+
+/// Stores a finished answer of `length` bytes and trims, as the loader does when a body ends.
+async fn store_and_trim(cache: &HttpCache, name: &str, length: usize) {
+    let request = limited_request(name);
+    let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+    let mut response = Response::new(request.current_url(), timing);
+    response
+        .headers
+        .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+    *response.body.lock() = ResponseBody::Done(vec![0; length]);
+    cache.store(&request, &response).await;
+    let body = response.body.clone();
+    drop(response);
+    cache.trim(&body, false);
+}
+
+async fn held(cache: &HttpCache, names: &[&'static str]) -> Vec<&'static str> {
+    let mut held = vec![];
+    for &name in names {
+        if cache.holds(&limited_request(name)).await {
+            held.push(name);
+        }
+    }
+    held
+}
+
+#[tokio::test]
+async fn above_the_limit_of_bytes_what_was_used_longest_ago_leaves() {
+    let cache = HttpCache::new(HttpCacheAssignment::Private);
+    cache.set_max_bytes(800);
+    for name in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+        store_and_trim(&cache, name, 100).await;
+    }
+    assert_eq!(cache.len(), 8);
+
+    // The first is used again, so the second is now the one used longest ago.
+    drop(
+        cache
+            .get_or_guard(CacheKey::new(&limited_request("a")))
+            .await,
+    );
+    store_and_trim(&cache, "i", 100).await;
+
+    assert_eq!(
+        held(&cache, &["a", "b", "c", "d", "e", "f", "g", "h", "i"]).await,
+        ["a", "c", "d", "e", "f", "g", "h", "i"]
+    );
+}
+
+#[tokio::test]
+async fn one_large_answer_does_not_push_out_the_rest() {
+    let cache = HttpCache::new(HttpCacheAssignment::Private);
+    cache.set_max_bytes(800);
+    store_and_trim(&cache, "a", 100).await;
+    store_and_trim(&cache, "b", 100).await;
+    // More than an eighth of the limit, and less than the limit.
+    store_and_trim(&cache, "large", 101).await;
+
+    assert_eq!(held(&cache, &["a", "b", "large"]).await, ["a", "b"]);
+}
+
+#[tokio::test]
+async fn a_body_that_is_arriving_or_being_read_stays() {
+    let cache = HttpCache::new(HttpCacheAssignment::Private);
+    cache.set_max_bytes(800);
+    let request = limited_request("arriving");
+    let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+    let mut response = Response::new(request.current_url(), timing);
+    response
+        .headers
+        .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+    *response.body.lock() = ResponseBody::Receiving(vec![0; 100]);
+    cache.store(&request, &response).await;
+    drop(response);
+    store_and_trim(&cache, "read", 100).await;
+    let reader = cache
+        .construct_response(&limited_request("read"), &mut None)
+        .await
+        .unwrap();
+
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    for name in names {
+        store_and_trim(&cache, name, 100).await;
+    }
+
+    assert_eq!(
+        held(&cache, &["arriving", "read", "a", "b", "c", "d", "j"]).await,
+        ["arriving", "read", "d", "j"]
+    );
+    drop(reader);
+}
+
+#[tokio::test]
+async fn a_body_that_broke_off_is_not_kept() {
+    let cache = HttpCache::new(HttpCacheAssignment::Private);
+    let request = limited_request("broken");
+    let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+    let mut response = Response::new(request.current_url(), timing);
+    response
+        .headers
+        .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+    *response.body.lock() = ResponseBody::Done(vec![0; 100]);
+    cache.store(&request, &response).await;
+    store_and_trim(&cache, "whole", 100).await;
+
+    response.aborted.store(true, Ordering::Release);
+    cache.trim(&response.body, true);
+
+    assert_eq!(held(&cache, &["broken", "whole"]).await, ["whole"]);
+    // The address itself stays, without answers, for the disk cache to take over.
+    assert_eq!(cache.len(), 2);
 }
