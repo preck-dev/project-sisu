@@ -1114,4 +1114,6 @@ async fn a_body_that_broke_off_is_not_kept() {
     cache.trim(&response.body, true);
 
     assert_eq!(held(&cache, &["broken", "whole"]).await, ["whole"]);
+    // The address itself stays, without answers, for the disk cache to take over.
+    assert_eq!(cache.len(), 2);
 }

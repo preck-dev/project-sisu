@@ -466,10 +466,11 @@ impl HttpCache {
                 read |= !resource.body.is_unique();
                 last_used = last_used.max(resource.last_used.load(Ordering::Relaxed));
             }
-            let is_empty = resources.is_empty();
             drop(resources);
             total += bytes;
-            if is_empty || (finished && bytes > share) {
+            // An address that is left without answers stays: the disk cache takes over from it
+            // that it has none.
+            if finished && bytes > share {
                 leaving.push((bytes, key, entry));
             } else if finished && !read && bytes > 0 {
                 may_leave.push((last_used, bytes, key, entry));
