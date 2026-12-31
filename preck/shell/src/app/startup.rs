@@ -377,6 +377,8 @@ impl App {
             downloads_menu: None,
             downloads_search: String::new(),
             menu: menu::MenuState::default(),
+            select: None,
+            select_took: None,
             tab_menu: None,
             downloads_said: None,
             card_said: None,

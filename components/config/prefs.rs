@@ -370,6 +370,10 @@ pub struct Preferences {
     pub image_key_batch_size: u64,
     /// Whether or not the DOM inspector should show shadow roots of user-agent shadow trees
     pub inspector_show_servo_internal_shadow_roots: bool,
+    /// How long, in milliseconds, a wheel or a finger that a listener could prevent from
+    /// scrolling waits for script's answer before it scrolls all the same
+    /// (`docs/design/wheel-without-script.md`).
+    pub input_event_script_wait_ms: i64,
     /// A locale tag (eg. es-ES) to use for language negotiation instead of the system locale.
     /// An empty string represents no override.
     /// TODO: Option<> support in PrefValue
@@ -694,6 +698,7 @@ impl Preferences {
             gfx_texture_swizzling_enabled: true,
             image_key_batch_size: 10,
             inspector_show_servo_internal_shadow_roots: false,
+            input_event_script_wait_ms: 400,
             intl_locale_override: String::new(),
             js_asmjs_enabled: true,
             js_baseline_interpreter_enabled: true,

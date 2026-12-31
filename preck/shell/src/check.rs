@@ -442,6 +442,7 @@ fn describe(focus: Focus) -> String {
         Focus::MenuButton => "the menu button".to_owned(),
         Focus::Menu(Some(_)) => "a control of the menu".to_owned(),
         Focus::Menu(None) => "the menu".to_owned(),
+        Focus::Select(_) => "the list of a select element".to_owned(),
         Focus::TabMenu(_) => "the menu of a tab".to_owned(),
         Focus::GroupMenu(_) => "the menu of a group of tabs".to_owned(),
         Focus::Side(_) => "an entry of the sidebar".to_owned(),

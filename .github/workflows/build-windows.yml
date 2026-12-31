@@ -1160,6 +1160,49 @@ jobs:
             'dump'
           )
 
+          # The list of a `<select>` (docs/design/ux/select.md, issue #2491). The engine asks for
+          # it on a press of the pointer only, so the press is made as a person makes it, in the
+          # middle of the window, where the large control of the page is. The list is then a
+          # `List` of `ListItem`s with a `Group` for the group of the page, the keyboard on the
+          # chosen one; choosing through UI Automation reaches the page, which says so.
+          $server = Start-PageServer 8736
+          try {
+            Wait-PageServer 'http://127.0.0.1:8736/select.html'
+            Read-Window 'select' 'http://127.0.0.1:8736/select.html' @(
+              'expect-heading', 'Nothing chosen',
+              'focus', 'Page'
+            ) -Between {
+              param($shell)
+              Add-Type -Namespace Preck -Name Pointer -MemberDefinition @'
+                [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr window, out Edges edges);
+                public struct Edges { public int Left, Top, Right, Bottom; }
+                [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+                [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, System.UIntPtr extra);
+          '@
+              $shell.Refresh()
+              $edges = New-Object Preck.Pointer+Edges
+              [void][Preck.Pointer]::GetWindowRect($shell.MainWindowHandle, [ref]$edges)
+              [void][Preck.Pointer]::SetCursorPos([int](($edges.Left + $edges.Right) / 2), [int](($edges.Top + $edges.Bottom) / 2))
+              Start-Sleep -Milliseconds 500
+              [Preck.Pointer]::mouse_event(2, 0, 0, 0, [System.UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 100
+              [Preck.Pointer]::mouse_event(4, 0, 0, 0, [System.UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 2000
+            } -Then @(
+              'expect', 'List', 'Choices',
+              'expect', 'Group', 'Stone fruit',
+              'expect', 'ListItem', 'Banana',
+              'expect-bounds', 'ListItem', 'Cherry',
+              'expect-focused', 'ListItem', 'Apple',
+              'dump',
+              'select', 'Cherry', 'sleep', '1500',
+              'expect-heading', 'Chosen: Cherry',
+              'dump'
+            )
+          } finally {
+            Stop-PageServer $server 8736
+          }
+
           # The window started with "the tabs from last time" (issue #344, rule TB11 of
           # docs/design/ux/tabs.md): the step above ran the page test of the tabs, which left a
           # profile folder with three tabs. The row of tabs is a list, `Tab "Tabs"`, with a `TabItem`
