@@ -9,9 +9,6 @@
 //! too, so the frame here is let through (its site is excepted), then keeps its script busy while
 //! the exception is taken back: its process has not heard of that when it asks, and the first
 //! process has.
-//!
-//! In one process the frame hears of it at once: `new SharedWorker` then throws, and nothing
-//! that the script says after that statement is sent (issue #2446).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -175,6 +172,7 @@ fn test_the_first_process_refuses_an_embedded_document_the_workers_of_its_site()
 
     evaluate_javascript(
         &servo_test,
+        // The test keeps a handle: the tab closes with the last one, and its requests with it.
         top.clone(),
         "document.querySelector('iframe').contentWindow.postMessage('go', '*')",
     )
