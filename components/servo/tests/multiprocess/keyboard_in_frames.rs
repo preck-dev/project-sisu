@@ -151,7 +151,7 @@ impl Tab {
 
     /// Tells the frame `name` to do `what` and waits until it has.
     fn tell(&self, name: &str, what: &str) {
-        self.run(&format!("{name}.contentWindow.postMessage('{what}', '*')"));
+        self.run(&format!("frames.{name}.postMessage('{what}', '*')"));
         self.hear(&format!("{name} did {what}"));
     }
 
@@ -206,7 +206,7 @@ fn the_page_hands_the_keyboard_to_a_frame(multiprocess: bool) {
 
     // The frame element. The frame may then move it among its own fields, also after it has
     // gone to another document.
-    tab.run("other.focus()");
+    tab.run("document.getElementById('other').focus()");
     tab.tell("other", "nothing");
     assert_eq!(tab.press("u"), "other");
     tab.tell("other", "take");
@@ -217,7 +217,7 @@ fn the_page_hands_the_keyboard_to_a_frame(multiprocess: bool) {
 
     // The frame's window, which the page reaches only through the constellation.
     tab.take_back();
-    tab.run("third.contentWindow.focus()");
+    tab.run("frames.third.focus()");
     tab.tell("third", "nothing");
     assert_eq!(tab.press("x"), "third");
 }
