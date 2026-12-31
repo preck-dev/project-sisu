@@ -468,7 +468,8 @@ pub(crate) trait ErrorToJsval {
 
 impl ErrorToJsval for Error {
     /// Convert this error value to a JS value, consuming it in the process.
-    fn to_jsval(self, cx: &mut JSContext, global: &GlobalScope, rval: MutableHandleValue) {
+    fn to_jsval(self, cx: &mut JSContext, global: &GlobalScope, mut rval: MutableHandleValue) {
+        rval.set(UndefinedValue());
         match self {
             Error::JSFailed => (),
             _ => assert!(!JS_IsExceptionPending(cx)),
@@ -476,7 +477,8 @@ impl ErrorToJsval for Error {
         throw_dom_exception(cx, global, self);
         unsafe {
             assert!(JS_IsExceptionPending(cx));
-            assert!(JS_GetPendingException(cx, rval));
+            // False for a stop, which leaves no value to take: `rval` stays undefined (issue 2517).
+            JS_GetPendingException(cx, rval);
             JS_ClearPendingException(cx);
         }
     }

@@ -205,6 +205,10 @@ pub struct LayoutThread {
     /// here; another one at its address then only waits for script without need.
     blocking_nodes: RefCell<FxHashMap<OpaqueNode, ScriptBlocks>>,
 
+    /// What [`blocked_by_listeners`] said for the last display list. It walks the whole flat
+    /// tree, so it is kept until a listener changes or layout runs again.
+    kept_blocks: RefCell<Option<(ScriptBlocks, FxHashMap<OpaqueNode, ScriptBlocks>)>>,
+
     /// Whether a style traversal of this document has ever met a query container. Only
     /// then are the container sizes looked at after a layout.
     has_size_containers: Cell<bool>,
@@ -972,6 +976,7 @@ impl Layout for LayoutThread {
 
     fn set_blocks_of_window_and_document(&self, blocks: ScriptBlocks) {
         if self.blocks_of_window_and_document.replace(blocks) != blocks {
+            self.kept_blocks.take();
             self.need_new_display_list.set(true);
         }
     }
@@ -984,6 +989,7 @@ impl Layout for LayoutThread {
             nodes.insert(node, blocks)
         };
         if before.unwrap_or_default() != blocks {
+            self.kept_blocks.take();
             self.need_new_display_list.set(true);
         }
     }
@@ -1136,6 +1142,7 @@ impl LayoutThread {
             need_new_display_list: Cell::new(false),
             blocks_of_window_and_document: Default::default(),
             blocking_nodes: Default::default(),
+            kept_blocks: Default::default(),
             has_size_containers: Cell::new(false),
             container_queries_pending: Cell::new(false),
             reflow_number: Cell::new(0),
@@ -1844,6 +1851,10 @@ impl LayoutThread {
             LayoutDamage::DescendantCollectedAsLayoutRoot |
                 LayoutDamage::RecomputeInlineContentSizes,
         ) || damage.contains(LayoutDamage::Relayout);
+        // A node can have got another place in the flat tree only if layout runs again.
+        if layout_needed {
+            self.kept_blocks.take();
+        }
         // An assistive tool is no reason for a new list: the accessibility tree has no opacity,
         // and its bounds are without transforms.
         let owed = layout_needed ||
@@ -2131,11 +2142,14 @@ impl LayoutThread {
         let document = unsafe { ServoLayoutNode::new(&reflow_request.document) };
         let document = unsafe { document.dangerous_style_node() }.as_document();
         let root = document.and_then(|document| document.root_element());
-        let (blocks_everywhere, blocked_nodes) = blocked_by_listeners(
-            root.map(|root| root.as_node()),
-            self.blocks_of_window_and_document.get(),
-            &self.blocking_nodes.borrow(),
-        );
+        let mut kept_blocks = self.kept_blocks.borrow_mut();
+        let (blocks_everywhere, blocked_nodes) = kept_blocks.get_or_insert_with(|| {
+            blocked_by_listeners(
+                root.map(|root| root.as_node()),
+                self.blocks_of_window_and_document.get(),
+                &self.blocking_nodes.borrow(),
+            )
+        });
 
         let mut mask_images = self.mask_images.borrow_mut();
         let built_display_list = DisplayListBuilder::build(
@@ -2151,7 +2165,7 @@ impl LayoutThread {
             reflow_request.frame_focused,
             self.last_list.cuts_next(reflow_request.viewport_gliding),
             &self.last_list,
-            &blocked_nodes,
+            blocked_nodes,
         );
 
         stacking_context_tree.paint_info.paint_timing_info = reflow_request.paint_timing_info;
@@ -2160,7 +2174,7 @@ impl LayoutThread {
             reflow_request.halt_lcp,
         );
         stacking_context_tree.paint_info.paint_timing_report = paint_timing_report;
-        stacking_context_tree.paint_info.blocks_everywhere = blocks_everywhere;
+        stacking_context_tree.paint_info.blocks_everywhere = *blocks_everywhere;
 
         if let Some(candidate) = &lcp_candidate {
             stacking_context_tree.paint_info.lcp_candidate = Some((candidate.id, candidate.size));
@@ -2281,6 +2295,7 @@ impl LayoutThread {
     ) -> Option<ReflowResult> {
         // Clear layout trees.
         self.box_tree.borrow_mut().take();
+        self.kept_blocks.take();
         self.fragment_tree.borrow_mut().take();
         self.stacking_context_tree.borrow_mut().take();
         self.last_hit_test.take();
