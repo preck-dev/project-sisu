@@ -5638,6 +5638,13 @@ impl VirtualMethods for Element {
                 self.upcast::<Node>()
                     .add_pending_accessibility_damage(cx.no_gc(), AccessibilityDamage::Node);
             },
+            local_name!("aria-hidden") => {
+                // It hides or shows the whole subtree, which only layout damage walks.
+                self.upcast::<Node>().add_pending_accessibility_damage(
+                    cx.no_gc(),
+                    AccessibilityDamage::Node | AccessibilityDamage::Layout,
+                );
+            },
             _ => {
                 // FIXME(emilio): This is pretty dubious, and should be done in
                 // the relevant super-classes.

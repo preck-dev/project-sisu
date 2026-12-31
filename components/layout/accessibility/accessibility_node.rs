@@ -21,6 +21,7 @@ use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
 use servo_base::print_tree::PrintTree;
 use servo_base::text::RangeAny;
 use servo_config::pref;
+use style::computed_values::visibility::T as Visibility;
 use style::dom::{NodeInfo, OpaqueNode};
 use style_traits::CSSPixel;
 use web_atoms::{LocalName, local_name, ns};
@@ -66,6 +67,32 @@ fn is_in_inline_svg_picture(dom_node: &ServoLayoutNode<'_>) -> bool {
                 .as_element()
                 .is_some_and(|element| is_svg_element(&element)));
     is_in_picture && !holds_laid_out_html(*dom_node)
+}
+
+/// <https://w3c.github.io/aria/#aria-hidden>
+fn is_aria_hidden(element: &ServoLayoutElement<'_>) -> bool {
+    element
+        .attribute(&ns!(), &local_name!("aria-hidden"))
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+}
+
+/// Whether `visibility` lets this text node be seen. It has the style of its parent, and may be
+/// seen inside an element which is not.
+#[expect(unsafe_code)]
+fn is_text_visible(dom_node: &ServoLayoutNode<'_>) -> bool {
+    // SAFETY: Only the style of the parent is read, and nothing is styled or laid out at this time.
+    let parent = unsafe { dom_node.dangerous_flat_tree_parent() };
+    let Some(element) = parent.and_then(|parent| parent.as_element()) else {
+        return true;
+    };
+    element.style_data().is_none() ||
+        element
+            .element_data()
+            .styles
+            .primary()
+            .get_inherited_box()
+            .visibility ==
+            Visibility::Visible
 }
 
 fn scroll_offset_to_affine(layout_vector: LayoutVector2D) -> Affine {
@@ -473,7 +500,10 @@ impl AccessibilityNode {
 
         // https://www.w3.org/TR/html-aam-1.0/#el-br
         // > May be exposed as '\n' character by the platform interface.
-        local_damage.insert(self.set_value("\n"));
+        // A hidden one gets it back from `update_element_from_layout()`.
+        if !self.is_hidden() {
+            local_damage.insert(self.set_value("\n"));
+        }
 
         local_damage
     }
@@ -520,12 +550,23 @@ impl AccessibilityNode {
         tree: &mut AccessibilityTree,
         update: &mut AccessibilityUpdate,
     ) -> LocalAccessibilityDamage {
-        // Don't update bounds on nodes in hidden subtrees.
-        if hidden ||
-            !layout_damage
-                .intersects(AccessibilityDamage::Layout | AccessibilityDamage::DocumentSelection)
+        if !layout_damage
+            .intersects(AccessibilityDamage::Layout | AccessibilityDamage::DocumentSelection)
         {
             return LocalAccessibilityDamage::empty();
+        }
+
+        // Don't update bounds on nodes in hidden subtrees, but take their text away.
+        if hidden {
+            let is_line_break = self.role() == Role::TextRun &&
+                dom_node
+                    .as_element()
+                    .is_some_and(|element| *element.local_name() == local_name!("br"));
+            return if dom_node.is_text_node() || is_line_break {
+                self.hide_text()
+            } else {
+                LocalAccessibilityDamage::empty()
+            };
         }
 
         if let Some(dom_element) = dom_node.as_element() {
@@ -556,13 +597,28 @@ impl AccessibilityNode {
 
         let data = dom_element.element_data();
         let style = data.styles.primary();
-        if style.get_display().is_none() || is_in_inline_svg_picture(dom_node) {
+        // A `<br>` is a run of text itself, so `visibility` takes it away like any other.
+        let is_line_break =
+            self.role() == Role::TextRun && *dom_element.local_name() == local_name!("br");
+        if style.get_display().is_none() ||
+            is_in_inline_svg_picture(dom_node) ||
+            is_aria_hidden(dom_element) ||
+            (is_line_break && style.get_inherited_box().visibility != Visibility::Visible)
+        {
             self.clear_bounds();
-            local_damage.insert(self.set_hidden());
+            if is_line_break {
+                local_damage.insert(self.hide_text());
+            } else {
+                local_damage.insert(self.set_hidden());
+            }
             return local_damage;
         }
 
         local_damage.insert(self.clear_hidden());
+        // A `<br>` with another role has no value, see `set_properties_from_br_element()`.
+        if is_line_break && role_from_role_attribute(dom_element).is_none() {
+            local_damage.insert(self.set_value("\n"));
+        }
 
         let stacking_context_tree = context
             .stacking_context_tree
@@ -612,6 +668,11 @@ impl AccessibilityNode {
         // `LayoutBoxBase`, and `Fragment::Text` has no box area. Text nodes should get the
         // union of the rectangles of their own `Fragment::Text` fragments, once
         // `cumulative_box_area_rect()` can handle those.
+        // Layout keeps the text of what `visibility` hides, so ask the style.
+        if !is_text_visible(dom_node) {
+            return self.hide_text();
+        }
+
         if let Some(layout_data) = dom_node.layout_data() &&
             let Some(rendered_text) = layout_data.rendered_text(RangeAny::new(None, None)) &&
             !rendered_text.is_empty()
@@ -632,10 +693,17 @@ impl AccessibilityNode {
                 tree.add_to_document_selection(self.id(), text_value, selection);
             }
         } else {
-            local_damage.insert(self.set_value(""));
-            local_damage.insert(self.set_hidden());
+            local_damage.insert(self.hide_text());
         }
 
+        local_damage
+    }
+
+    /// Take away the text of a run which is not to be read. A run always has a value, so it gets
+    /// an empty one.
+    fn hide_text(&mut self) -> LocalAccessibilityDamage {
+        let mut local_damage = self.set_value("");
+        local_damage.insert(self.set_hidden());
         local_damage
     }
 
@@ -926,7 +994,7 @@ impl AccessibilityNode {
         LocalAccessibilityDamage::TextChanged
     }
 
-    fn is_hidden(&self) -> bool {
+    pub(super) fn is_hidden(&self) -> bool {
         self.accesskit_node.is_hidden()
     }
 

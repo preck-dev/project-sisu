@@ -37,7 +37,7 @@ use log::{debug, warn};
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use net_traits::image_cache::ImageCache;
 use paint_api::display_list::{
-    AxesScrollSensitivity, PaintDisplayListInfo, ScrollType, SpatialTreeNodeInfo,
+    AxesScrollSensitivity, PaintDisplayListInfo, ScriptBlocks, ScrollType, SpatialTreeNodeInfo,
 };
 use paint_api::{CrossProcessPaintApi, ImageUpdate};
 use parking_lot::{Mutex, RwLock};
@@ -198,8 +198,12 @@ pub struct LayoutThread {
     /// layout trees remain the same.
     need_new_display_list: Cell<bool>,
 
-    /// Whether script ever added a `wheel` listener that is not passive in this document.
-    can_prevent_wheel: Cell<bool>,
+    /// What the listeners of the window and the document can prevent.
+    blocks_of_window_and_document: Cell<ScriptBlocks>,
+
+    /// The nodes with listeners that can prevent a scroll. A node that is gone may still be
+    /// here; another one at its address then only waits for script without need.
+    blocking_nodes: RefCell<FxHashMap<OpaqueNode, ScriptBlocks>>,
 
     /// Whether a style traversal of this document has ever met a query container. Only
     /// then are the container sizes looked at after a layout.
@@ -966,8 +970,20 @@ impl Layout for LayoutThread {
         self.need_new_display_list.set(true);
     }
 
-    fn note_listener_that_can_prevent_wheel(&self) {
-        if !self.can_prevent_wheel.replace(true) {
+    fn set_blocks_of_window_and_document(&self, blocks: ScriptBlocks) {
+        if self.blocks_of_window_and_document.replace(blocks) != blocks {
+            self.need_new_display_list.set(true);
+        }
+    }
+
+    fn set_blocks_of_node(&self, node: OpaqueNode, blocks: ScriptBlocks) {
+        let mut nodes = self.blocking_nodes.borrow_mut();
+        let before = if blocks == ScriptBlocks::default() {
+            nodes.remove(&node)
+        } else {
+            nodes.insert(node, blocks)
+        };
+        if before.unwrap_or_default() != blocks {
             self.need_new_display_list.set(true);
         }
     }
@@ -1118,7 +1134,8 @@ impl LayoutThread {
             device_has_changed: false,
             need_containing_block_calculation: Cell::new(false),
             need_new_display_list: Cell::new(false),
-            can_prevent_wheel: Cell::new(false),
+            blocks_of_window_and_document: Default::default(),
+            blocking_nodes: Default::default(),
             has_size_containers: Cell::new(false),
             container_queries_pending: Cell::new(false),
             reflow_number: Cell::new(0),
@@ -2111,6 +2128,15 @@ impl LayoutThread {
             },
         };
 
+        let document = unsafe { ServoLayoutNode::new(&reflow_request.document) };
+        let document = unsafe { document.dangerous_style_node() }.as_document();
+        let root = document.and_then(|document| document.root_element());
+        let (blocks_everywhere, blocked_nodes) = blocked_by_listeners(
+            root.map(|root| root.as_node()),
+            self.blocks_of_window_and_document.get(),
+            &self.blocking_nodes.borrow(),
+        );
+
         let mut mask_images = self.mask_images.borrow_mut();
         let built_display_list = DisplayListBuilder::build(
             stacking_context_tree,
@@ -2125,6 +2151,7 @@ impl LayoutThread {
             reflow_request.frame_focused,
             self.last_list.cuts_next(reflow_request.viewport_gliding),
             &self.last_list,
+            &blocked_nodes,
         );
 
         stacking_context_tree.paint_info.paint_timing_info = reflow_request.paint_timing_info;
@@ -2133,7 +2160,7 @@ impl LayoutThread {
             reflow_request.halt_lcp,
         );
         stacking_context_tree.paint_info.paint_timing_report = paint_timing_report;
-        stacking_context_tree.paint_info.can_prevent_wheel = self.can_prevent_wheel.get();
+        stacking_context_tree.paint_info.blocks_everywhere = blocks_everywhere;
 
         if let Some(candidate) = &lcp_candidate {
             stacking_context_tree.paint_info.lcp_candidate = Some((candidate.id, candidate.size));
@@ -2673,4 +2700,36 @@ struct StylistStylesheetUpdate {
     invalidation_set: StylesheetInvalidationSet,
     /// A list of changes to the set of web fonts.
     changed_web_fonts: WebFontSetDifference,
+}
+
+/// What the listeners of a document can prevent: everywhere in it, and, if that is not all,
+/// over which nodes (`docs/design/wheel-without-script.md`).
+fn blocked_by_listeners<'dom>(
+    root: Option<impl LayoutNode<'dom>>,
+    of_window_and_document: ScriptBlocks,
+    listening: &FxHashMap<OpaqueNode, ScriptBlocks>,
+) -> (ScriptBlocks, FxHashMap<OpaqueNode, ScriptBlocks>) {
+    let mut blocked = FxHashMap::default();
+    let Some(root) = root else {
+        return (of_window_and_document, blocked);
+    };
+    // The canvas around the root element is hit as the document, so its listeners count
+    // for all of it.
+    let everywhere =
+        of_window_and_document.union(listening.get(&root.opaque()).copied().unwrap_or_default());
+    if listening.is_empty() || everywhere == ScriptBlocks::ALL {
+        return (everywhere, blocked);
+    }
+    // The boxes do not follow the flat tree (a positioned box is elsewhere), so what an
+    // element passes down is taken from the DOM. Not by recursion: a page may be very deep.
+    let mut waiting = vec![(root, ScriptBlocks::default())];
+    while let Some((node, above)) = waiting.pop() {
+        let own = listening.get(&node.opaque()).copied().unwrap_or_default();
+        let blocks = above.union(own);
+        if blocks != ScriptBlocks::default() {
+            blocked.insert(node.opaque(), blocks);
+        }
+        waiting.extend(node.flat_tree_children().map(|child| (child, blocks)));
+    }
+    (everywhere, blocked)
 }
