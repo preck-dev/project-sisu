@@ -25,8 +25,10 @@ from pathlib import Path
 LATE = 0.45
 UNTIL = 12.0
 
+Line = tuple[str, float, float, float, str, str]
 
-def read(path):
+
+def read(path: str) -> list[Line]:
     """(kind, begin, end, processor time, thread, words) of each line."""
     lines = []
     for line in open(path, errors="replace"):
@@ -41,7 +43,7 @@ def read(path):
     return [(kind, a - start, b - start, cpu, thread, words) for kind, a, b, cpu, thread, words in lines]
 
 
-def waits(lines, seen):
+def waits(lines: list[Line], seen: float) -> list[tuple[float, float, float]]:
     """(sent, told, ran) of each notch; the last two are waits."""
     events = sorted((line[1], line[2]) for line in lines if line[0] == "WHEELEVENT")
     answers = {line[5].split(" wheel=")[0]: line[2] for line in lines if line[0] == "ANSWER"}
@@ -59,9 +61,11 @@ def waits(lines, seen):
     return out
 
 
-def visits(paths, question):
-    print("position\tway\tround\tfirst_picture\tnotches\tlongest_told\tlongest_ran\tmean_told\tmean_ran\tlate_told\tlate_ran"
-          "\tlongest_task\ttasks_over_200_ms\tscript_thread_12_s\tquestion_script_ended")
+def visits(paths: list[str], question: str) -> None:
+    print(
+        "position\tway\tround\tfirst_picture\tnotches\tlongest_told\tlongest_ran\tmean_told\tmean_ran\tlate_told\tlate_ran"
+        "\tlongest_task\ttasks_over_200_ms\tscript_thread_12_s\tquestion_script_ended"
+    )
     for path in paths:
         position, way, number = Path(path).name.split(".")[0].split("-")
         lines = read(path)
@@ -76,15 +80,19 @@ def visits(paths, question):
             cells += [str(sum(n[i] > LATE for n in notches)) for i in (1, 2)]
         else:
             cells += [""] * 6
-        shown = next((f"{line[2]:.2f}" for line in lines if question and line[0] == "SCRIPT" and question in line[5]), "")
+        shown = next(
+            (f"{line[2]:.2f}" for line in lines if question and line[0] == "SCRIPT" and question in line[5]), ""
+        )
         cells += [f"{max(long):.2f}", str(sum(t > 0.2 for t in long)), f"{sum(line[3] for line in tasks):.2f}", shown]
         print("\t".join([position.rstrip("ab"), way, number, *cells]))
 
 
-def tasks(path, least):
+def tasks(path: str, least: float) -> None:
     for kind, began, end, cpu, thread, words in read(path):
         if kind in ("TASK", "RENDER", "SCRIPT", "READ") and end - began >= least:
-            print(f"{'' if kind in ('TASK', 'RENDER') else '    '}{began:6.2f} {end:6.2f} {end - began:5.2f} s (processor {cpu:5.2f}) {thread} {kind} {words[:160]}")
+            print(
+                f"{'' if kind in ('TASK', 'RENDER') else '    '}{began:6.2f} {end:6.2f} {end - began:5.2f} s (processor {cpu:5.2f}) {thread} {kind} {words[:160]}"
+            )
 
 
 if __name__ == "__main__":
