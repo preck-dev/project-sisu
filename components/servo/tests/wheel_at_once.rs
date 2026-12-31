@@ -393,6 +393,17 @@ fn a_listener_in_a_shadow_tree_holds_what_is_slotted_into_it() {
     );
 }
 
+/// What layout knows of the listeners' elements is kept between pictures: an element that
+/// gets under one of them later has to be found all the same.
+#[test]
+fn a_listener_holds_an_element_that_is_moved_under_its_element_later() {
+    Page::open(
+        r#"<div id="holder"></div>
+        <script>holder.addEventListener("wheel", e => e.preventDefault())</script>"#,
+    )
+    .assert_holds_after("holder.append(area); 0", (250., 250.));
+}
+
 #[test]
 fn a_listener_on_a_shadow_root_holds_the_page_under_its_host() {
     Page::open(SLOTTED).assert_holds_after(
