@@ -33,6 +33,8 @@ tests![
     test_read_scripts_are_forgotten_in_several_processes,
     test_the_code_of_a_page_that_leaves_is_kept_in_one_process,
     test_the_code_of_a_page_that_leaves_is_kept_in_several_processes,
+    test_the_code_of_a_page_without_a_next_one_is_not_kept_in_one_process,
+    test_the_code_of_a_page_without_a_next_one_is_not_kept_in_several_processes,
 ];
 
 /// A document that tells the server the number it shares by, under the name in its address.
@@ -403,5 +405,53 @@ fn test_the_code_of_a_page_that_leaves_is_kept_in_one_process() {
 fn test_the_code_of_a_page_that_leaves_is_kept_in_several_processes() {
     if !cfg!(feature = "spidermonkey") {
         test_the_code_of_a_page_that_leaves_is_kept(true);
+    }
+}
+
+/// A page that was open during "Clear browsing data" has a number that no later page gets. So nothing that it reads
+/// after that is kept when it leaves.
+fn test_the_code_of_a_page_without_a_next_one_is_not_kept(multiprocess: bool) {
+    let tab = Tab::with_kept_pages(multiprocess, 0);
+    tab.load("localhost", "/once");
+    let bytes = "TestUtils.keptScriptBytes()";
+    let there = "typeof long === 'function' ? 1 : 0";
+    tab.wait_for_number(there, &|there| there == 1.);
+    first_page_seen();
+    tab.servo_test
+        .servo()
+        .network_manager()
+        .clear_cache(PageKind::Both);
+    tab.wait_for_number(bytes, &|bytes| bytes == 0.);
+    // It reads the script again, which leaves a note as at the first time.
+    tab.evaluate(
+        "{
+            const script = document.createElement('script');
+            script.src = '/long.js?again';
+            document.body.append(script);
+        }
+        ''",
+    );
+    tab.wait_for_number(bytes, &|bytes| bytes > 0. && bytes < 0.1 * LONG as f64);
+    tab.evaluate("location.href = '/tells?name=next'; ''");
+    tab.number("next");
+    // Time for the first page to leave.
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(2) {
+        let JSValue::Number(now) = tab.evaluate(bytes) else {
+            panic!("{bytes} is no number");
+        };
+        assert!(now < 0.1 * LONG as f64, "{now} bytes are kept");
+    }
+}
+
+fn test_the_code_of_a_page_without_a_next_one_is_not_kept_in_one_process() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_code_of_a_page_without_a_next_one_is_not_kept(false);
+    }
+}
+
+fn test_the_code_of_a_page_without_a_next_one_is_not_kept_in_several_processes() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_code_of_a_page_without_a_next_one_is_not_kept(true);
     }
 }
