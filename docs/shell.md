@@ -475,7 +475,7 @@ Where the output goes:
 | Windows (the published zip) | a double click or a shortcut | nowhere: the program is one for the desktop and there is no console window (see below). Nothing is kept. |
 | Windows | a terminal | that terminal |
 | Linux | a menu entry of the desktop | on a desktop that runs on systemd, usually the user's journal (`journalctl --user`), which keeps it after the program has ended; on others, often a file such as `~/.xsession-errors` |
-| Linux | a terminal (as when the release's archive is started there) | that terminal |
+| Linux | a terminal | that terminal |
 
 **No console window on Windows (issue #2256).** A release build of `preck-shell.exe` is a program for Windows' desktop (`src/main.rs`), because a console window beside the browser can have the keyboard when it opens. The program joins the console it was started from, so `--help`, `--version`, the checks and other messages show there. A shell does not wait for such a program unless it is asked to: in `cmd` type `start /wait preck-shell.exe --check` (in a `.cmd` file the wait happens by itself), in PowerShell `.\preck-shell.exe --check | Out-Host`, and then `%errorlevel%` or `$LASTEXITCODE` is the exit code. A debug build, such as the download of the Windows check, is still a console program with a console window.
 
