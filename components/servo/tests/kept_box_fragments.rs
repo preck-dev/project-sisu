@@ -184,6 +184,41 @@ fn test_a_box_is_placed_again_when_the_parent_aligns_it_anew() {
     assert_eq!(box_after(&test, &webview, &align("left")), "0,0,100,20");
 }
 
+/// What a kept box can scroll to is part of what the page can scroll to, and moves with the box.
+#[test]
+fn test_the_page_scrolls_no_further_than_where_a_kept_box_has_moved() {
+    let (test, webview) = open(
+        "<!DOCTYPE html><style>body { margin: 0 } .p { height: 1000px }</style>\
+         <div><div id=above style='height: 1000px'></div>\
+         <div class=p><div style='height: 10px'></div></div>\
+         <div class=p><div style='height: 10px'></div></div></div>",
+    );
+    for (above, page) in [("2000px", "4000"), ("100px", "2100")] {
+        let script = format!(
+            "document.getElementById('above').style.height = '{above}'; \
+             String(document.documentElement.scrollHeight)"
+        );
+        assert_eq!(text(&test, &webview, &script), page, "{above}");
+    }
+}
+
+/// An absolutely positioned box that is only moved can keep its fragment too.
+#[test]
+fn test_the_page_scrolls_no_further_than_where_an_absolute_box_has_moved() {
+    let (test, webview) = open(
+        "<!DOCTYPE html><style>body { margin: 0 }</style>\
+         <div id=moved style='position: absolute; top: 3000px; width: 10px; height: 100px'>\
+         <div style='height: 10px'></div></div>",
+    );
+    for (top, page) in [("3000px", "3100"), ("1000px", "1100")] {
+        let script = format!(
+            "document.getElementById('moved').style.top = '{top}'; \
+             String(document.documentElement.scrollHeight)"
+        );
+        assert_eq!(text(&test, &webview, &script), page, "{top}");
+    }
+}
+
 #[test]
 fn test_a_kept_box_has_its_new_paint_style() {
     let (test, webview) = open(&page("", "height: 20px", ""));

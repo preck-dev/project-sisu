@@ -530,6 +530,21 @@ impl BoxFragment {
         self
     }
 
+    /// Give the box its place. A fragment that is kept from an earlier layout can get a new
+    /// one, and its scrollable overflow, which is in the coordinates of the containing block,
+    /// goes with it. A new size makes it out of date.
+    pub(crate) fn set_rect(&self, rect: PhysicalRect<Au>) {
+        let old_rect = self.base.rect();
+        self.base.set_rect(rect);
+        if rect.size != old_rect.size {
+            self.clear_scrollable_overflow();
+        } else {
+            let overflow = self.scrollable_overflow.get();
+            self.scrollable_overflow
+                .set(overflow.translate(rect.origin - old_rect.origin));
+        }
+    }
+
     /// Clear the scrollable overflow on this [`BoxFragment`]. This is called
     /// during damage propagation when a fragment is preserved, itself or one of its
     /// descendants has scrollable overflow damage.

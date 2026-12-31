@@ -181,6 +181,19 @@ impl PositioningFragment {
         }
     }
 
+    /// Give the fragment its place, as `BoxFragment::set_rect` does.
+    pub(crate) fn set_rect(&self, rect: PhysicalRect<Au>) {
+        let old_rect = self.base.rect();
+        self.base.set_rect(rect);
+        if rect.size != old_rect.size {
+            self.clear_scrollable_overflow();
+        } else {
+            let overflow = self.scrollable_overflow.get();
+            self.scrollable_overflow
+                .set(overflow.translate(rect.origin - old_rect.origin));
+        }
+    }
+
     /// Clear the scrollable overflow on this [`PositioningFragment`]. This is called
     /// during damage propagation when a fragment is preserved, itself or one of its
     /// descendants has scrollable overflow damage.

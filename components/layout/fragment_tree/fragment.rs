@@ -316,8 +316,15 @@ impl Fragment {
     }
 
     fn set_rect(&self, rect: PhysicalRect<Au>) {
-        if let Some(base) = self.base() {
-            base.set_rect(rect);
+        match self {
+            Fragment::LayoutRoot(layout_root) => layout_root.inner_box_fragment().set_rect(rect),
+            Fragment::Box(fragment) | Fragment::Float(fragment) => fragment.set_rect(rect),
+            Fragment::Positioning(fragment) => fragment.set_rect(rect),
+            _ => {
+                if let Some(base) = self.base() {
+                    base.set_rect(rect);
+                }
+            },
         }
     }
 
