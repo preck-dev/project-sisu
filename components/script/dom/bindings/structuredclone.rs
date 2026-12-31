@@ -844,10 +844,7 @@ pub(crate) fn read_or_clear(
     data: StructuredSerializedData,
     rval: MutableHandleValue,
 ) -> Result<Vec<DomRoot<MessagePort>>, ()> {
-    read(cx, global, data, rval).map_err(|_| {
-        // SAFETY: a live context.
-        unsafe { JS_ClearPendingException(cx) }
-    })
+    read(cx, global, data, rval).map_err(|_| JS_ClearPendingException(cx))
 }
 
 /// Runs `$body` with `$T` as the type of the transferable interface `$interface`.
