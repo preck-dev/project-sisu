@@ -998,6 +998,7 @@ impl HTMLSelectElementMethods<crate::DomTypeHolder> for HTMLSelectElement {
         }
 
         if selection_did_change {
+            self.update_related_validity_states(cx);
             self.update_shadow_tree(cx);
         }
     }

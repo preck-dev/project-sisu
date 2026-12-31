@@ -10,6 +10,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use euclid::Point2D;
+use http_body_util::combinators::BoxBody;
+use hyper::body::{Bytes, Incoming};
+use hyper::{Request as HyperRequest, Response as HyperResponse};
+use net::test_util::{make_body, make_server};
 use servo::{
     EmbedderControl, JSValue, MouseButton, SelectElement, SelectElementOption,
     SelectElementOptionOrOptgroup, WebView, WebViewBuilder,
@@ -18,7 +22,7 @@ use url::Url;
 
 use crate::common::{
     ServoTest, WebViewDelegateImpl, click_at_point, evaluate_javascript,
-    show_webview_and_wait_for_rendering_to_be_ready,
+    show_webview_and_wait_for_rendering_to_be_ready, wait_for_webview_scene_to_be_up_to_date,
 };
 
 /// A page with one `<select>` whose content `script` builds. It writes each `input` and
@@ -463,4 +467,143 @@ fn test_select_is_not_open_after_its_frame_is_removed() {
     );
     assert_eq!(text_of(&servo_test, &webview, open), "false");
     drop(menu);
+}
+
+/// Issue #2551: setting `selectedIndex` brings the validity up to date.
+#[test]
+fn test_select_validity_is_right_after_setting_selected_index() {
+    let servo_test = ServoTest::new();
+    let (webview, _delegate) = select_page(
+        &servo_test,
+        "const form = document.body.appendChild(document.createElement('form'));\
+         form.append(select);\
+         select.required = true;\
+         make(select, 'option', '');\
+         make(select, 'option', 'a');",
+    );
+
+    for (index, expected) in [(1, "10110"), (0, "01001"), (1, "10110"), (-1, "01001")] {
+        let states = text_of(
+            &servo_test,
+            &webview,
+            &format!(
+                "select.selectedIndex = {index}; [select.matches(':valid'), \
+                 select.matches(':invalid'), select.validity.valid, select.checkValidity(), \
+                 form.matches(':invalid')].map(Number).join('')"
+            ),
+        );
+        assert_eq!(states, expected, "selectedIndex = {index}");
+    }
+}
+
+/// A page with a frame over the whole list, filled by `frame` (the attribute that says what
+/// the frame holds).
+fn frame_of(frame: &str) -> String {
+    format!(
+        "<!DOCTYPE html><style>body {{ margin: 0 }}</style><div><iframe style='position: \
+         absolute; top: 0; left: 0; width: 200px; height: 200px; border: 0' {frame}></iframe></div>"
+    )
+}
+
+/// Issue #2551: a list that is open in a frame closes when a page around it hides the frame,
+/// whether that page runs in the same script thread as the list or in another.
+#[test]
+fn test_select_closes_when_its_frame_is_hidden() {
+    const LIST: &str = "<!DOCTYPE html><style>body { margin: 0 }</style><select style='width: \
+                        100px; height: 100px'><option>a</option></select>";
+
+    let handler =
+        move |request: HyperRequest<Incoming>,
+              response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            let port = request.headers()["host"]
+                .to_str()
+                .unwrap()
+                .rsplit(':')
+                .next()
+                .unwrap()
+                .to_owned();
+            let body = match request.uri().path() {
+                // A frame of another site in a frame of another site.
+                "/remote" => frame_of(&format!("src='http://127.0.0.1:{port}/list'")),
+                // A frame of the same site in a frame of another site.
+                "/local" => frame_of(&format!("srcdoc=\"{LIST}\"")),
+                _ => LIST.to_owned(),
+            };
+            *response.body_mut() = make_body(body.into_bytes());
+        };
+    // Servo comes first: it starts the async runtime, which the server then shares.
+    let servo_test = ServoTest::new();
+    servo_test.set_deadline(Duration::from_secs(120));
+    let (server, url) = make_server(handler);
+    let port = url.port().unwrap();
+    let site = format!("http://localhost:{port}");
+
+    let same_site = format!("srcdoc=\"{LIST}\"");
+    let other_site = format!("src='{site}/list'");
+    let other_site_twice = format!("src='{site}/remote'");
+    let below_other_site = format!("src='{site}/local'");
+    // The outer quotes are of the other kind than those inside.
+    let other_site_below = format!(
+        "srcdoc=\"{}\"",
+        frame_of(&format!("src='{site}/list'")).replace('"', "&quot;")
+    );
+    for frame in [
+        same_site,
+        other_site,
+        other_site_twice,
+        below_other_site,
+        other_site_below,
+    ] {
+        let delegate = Rc::new(WebViewDelegateImpl::default());
+        let mut page = Url::parse("data:text/html,").unwrap();
+        page.set_path(&format!(
+            "text/html,{}",
+            frame_of(&frame).replace('#', "%23")
+        ));
+        let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(page)
+            .build();
+        show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+        run_script(
+            &servo_test,
+            &webview,
+            "window.frame = document.querySelector('iframe')",
+        );
+
+        for (hide, undo) in [
+            ("frame.style.display = 'none'", "frame.style.display = ''"),
+            (
+                "frame.style.visibility = 'hidden'",
+                "frame.style.visibility = ''",
+            ),
+            (
+                "frame.parentNode.hidden = true",
+                "frame.parentNode.hidden = false",
+            ),
+        ] {
+            let menu = open_select(&servo_test, &webview, &delegate);
+
+            // The list of a shown frame stays open while the page is drawn again.
+            let hidden = delegate.number_of_controls_hidden.get();
+            for _ in 0..3 {
+                wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+            }
+            assert_eq!(
+                delegate.number_of_controls_hidden.get(),
+                hidden,
+                "{frame}: closed before {hide}"
+            );
+
+            run_script(&servo_test, &webview, hide);
+            servo_test.spin_for(
+                || format!("the list to be hidden after {hide} ({frame})"),
+                || delegate.number_of_controls_hidden.get() == hidden,
+            );
+            drop(menu);
+            run_script(&servo_test, &webview, undo);
+            wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+        }
+    }
+    drop(server);
 }
