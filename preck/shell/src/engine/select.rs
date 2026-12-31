@@ -108,13 +108,13 @@ impl Engine {
         let area = select.position();
         Some(SelectAsk {
             number: *number,
-            area: InputArea {
+            area: self.in_window(InputArea {
                 x: area.min.x as f32,
                 y: area.min.y as f32,
                 width: area.width() as f32,
                 height: area.height() as f32,
                 secret: false,
-            },
+            }),
             groups: groups(select.options()),
             selected: select.selected_options(),
             multiple: select.allow_select_multiple(),

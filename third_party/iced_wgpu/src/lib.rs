@@ -57,6 +57,9 @@ pub use engine::Engine;
 pub use window::compositor::{
     adapter_info, adapter_luid, loss, luid_to_be_taken, without_waiting,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use window::size::limits_to_ask;
+pub use window::size::drawn_size;
 pub use layer::Layer;
 pub use primitive::Primitive;
 pub use settings::Settings;
@@ -244,12 +247,23 @@ impl Renderer {
 
     /// Renders the current surface to an offscreen buffer.
     ///
-    /// Returns RGBA bytes of the texture data.
+    /// Returns RGBA bytes of the texture data. A picture that is larger than the graphics card
+    /// can draw is drawn smaller and enlarged.
     pub fn screenshot(
         &mut self,
         viewport: &Viewport,
         background_color: Color,
     ) -> Vec<u8> {
+        let largest = self.engine.device.limits().max_texture_dimension_2d;
+
+        if let Some(smaller) = window::size::fitted(viewport, largest) {
+            return window::size::enlarged(
+                &self.screenshot(&smaller, background_color),
+                smaller.physical_size(),
+                viewport.physical_size(),
+            );
+        }
+
         #[derive(Clone, Copy, Debug)]
         struct BufferDimensions {
             width: u32,
@@ -533,6 +547,8 @@ impl Renderer {
         ));
 
         let scale = Transformation::scale(scale_factor);
+        let largest =
+            self.engine.device.limits().max_texture_dimension_2d as f32;
 
         for layer in self.layers.iter() {
             let Some(physical_bounds) =
@@ -616,8 +632,10 @@ impl Renderer {
                         render_pass.set_viewport(
                             bounds.x,
                             bounds.y,
-                            bounds.width,
-                            bounds.height,
+                            // Rounding can make them a hair longer than the
+                            // card allows, which would end the program.
+                            bounds.width.min(largest),
+                            bounds.height.min(largest),
                             0.0,
                             1.0,
                         );
