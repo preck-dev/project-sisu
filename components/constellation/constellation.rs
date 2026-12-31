@@ -136,8 +136,9 @@ use layout_api::{LayoutFactory, ScriptThreadFactory};
 use log::{debug, error, info, trace, warn};
 use media::WindowGLContext;
 use net::image_cache::ImageCacheFactoryImpl;
-use net_traits::blob_url_store::BlobUrlTransferGuard;
-use net_traits::pub_domains::{is_same_site, registered_domain_name};
+use net_traits::blob_url_store::{BlobUrlTransferGuard, parse_blob_url};
+use net_traits::filemanager_thread::FileManagerThreadMsg;
+use net_traits::pub_domains::{Site, is_same_site, registered_domain_name};
 use net_traits::request::{Referrer, UpgradeInsecureNavigations};
 use net_traits::response::PendingRedirect;
 use net_traits::third_party::{self, Above};
@@ -1587,7 +1588,10 @@ where
             .and_then(|webview| webview.user_content_manager_id);
 
         // Before the page is sent: the network judges its requests by this.
-        let above = Box::new(self.above_a_page_in(parent));
+        let above = Box::new(match (parent, &load_data.site_above) {
+            (None, Some(site)) => Above::SeveralSites(site.clone()),
+            _ => self.above_a_page_in(parent),
+        });
         third_party::note_page(new_pipeline_id, (*above).clone(), is_private);
         // A content process is not given the list of excepted sites, only the answer for this
         // page. With one process the list is read where it is, so that a change holds at once.
@@ -2776,10 +2780,12 @@ where
             ),
             // Ask the embedder for permission to load a new page.
             ScriptToConstellationMessage::LoadUrl(
-                load_data,
+                mut load_data,
                 history_handling,
                 target_snapshot_params,
             ) => {
+                // Not a content process's to say (with one process it arrives as it was sent).
+                load_data.site_above = None;
                 if !self.was_asked_to_close(source_pipeline_id) &&
                     self.may_load_in_place_of(source_pipeline_id, &load_data)
                 {
@@ -7137,24 +7143,53 @@ where
         let Some(parent) = parent else {
             return Above::Nothing;
         };
-        let origin = self.pipelines.get(&parent).and_then(|parent| {
-            // A sandboxed page is of no site, whatever its address. A `sandbox` in a
-            // `Content-Security-Policy` header is not known here.
-            if parent
-                .sandboxing_flags
-                .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
-            {
-                return Some(ImmutableOrigin::new_opaque());
-            }
-            if parent.url().scheme() != "about" {
-                return Some(parent.url().origin());
-            }
-            match &parent.load_data.load_origin {
-                LoadOrigin::Script(origin) => Some(origin.immutable().clone()),
-                _ => None,
-            }
-        });
-        third_party::above_a_child_of(parent, origin.as_ref())
+        third_party::above_a_child_of(parent, self.origin_for_third_party(parent).as_ref())
+    }
+
+    /// The origin that the page `pipeline_id` counts by (`net_traits::third_party`). An `about:`
+    /// page with no origin of its own gives `None`.
+    fn origin_for_third_party(&self, pipeline_id: PipelineId) -> Option<ImmutableOrigin> {
+        let pipeline = self.pipelines.get(&pipeline_id)?;
+        // A sandboxed page is of no site, whatever its address. A `sandbox` in a
+        // `Content-Security-Policy` header is not known here.
+        if pipeline
+            .sandboxing_flags
+            .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
+        {
+            return Some(ImmutableOrigin::new_opaque());
+        }
+        if pipeline.url().scheme() != "about" {
+            return Some(pipeline.url().origin());
+        }
+        match &pipeline.load_data.load_origin {
+            LoadOrigin::Script(origin) => Some(origin.immutable().clone()),
+            _ => None,
+        }
+    }
+
+    /// [`third_party::site_above_an_opened_blob`] for a load of a tab, by what the constellation
+    /// knows of the page that asks for it and the file manager of the address.
+    fn site_above_a_tab(&self, load_data: &LoadData, is_private: bool) -> Option<Site> {
+        if load_data.url.scheme() != "blob" {
+            return None;
+        }
+        let asker = load_data.creator_pipeline_id?;
+        let origin = self.origin_for_third_party(asker)?;
+        let id = parse_blob_url(&load_data.url).ok()?;
+        let threads = if is_private {
+            &self.private_resource_threads
+        } else {
+            &self.public_resource_threads
+        };
+        let (sender, receiver) = generic_channel::channel()?;
+        threads
+            .core_thread
+            .send(CoreResourceMsg::ToFileManager(
+                FileManagerThreadMsg::PartitionsOfBlob(id, load_data.url.origin(), sender),
+            ))
+            .ok()?;
+        let open_to = receiver.recv().ok()?;
+        third_party::site_above_an_opened_blob(asker, &origin, &load_data.url, &open_to)
     }
 
     /// Which channels of `origin` the page `pipeline_id` speaks on: `None` for those of its
@@ -7280,12 +7315,13 @@ where
     #[servo_tracing::instrument(skip_all)]
     fn handle_script_new_auxiliary(&mut self, load_info: AuxiliaryWebViewCreationRequest) {
         let AuxiliaryWebViewCreationRequest {
-            load_data,
+            mut load_data,
             opener_webview_id,
             opener_pipeline_id,
             response_sender,
         } = load_info;
 
+        load_data.site_above = None;
         // A new window has no document whose place a script's result could take.
         if self.was_asked_to_close(opener_pipeline_id) || load_data.js_eval_result.is_some() {
             let _ = response_sender.send(None);
@@ -8095,6 +8131,10 @@ where
         }
 
         load_data.inherited_upgrade_insecure_navigations_set = upgrade_insecure_navigations_set;
+        // A load that the constellation kept has its answer already.
+        if parent_pipeline_id.is_none() && load_data.site_above.is_none() {
+            load_data.site_above = self.site_above_a_tab(&load_data, is_private);
+        }
 
         #[cfg(feature = "devtools")]
         if let Some(ref chan) = self.devtools_sender {
@@ -8262,6 +8302,10 @@ where
                 // The tab may have ties, or get some before the page is there, which is looked
                 // at then. So the page gets an event loop that the tab's group does not know:
                 // a page of the same site that the old page opens meanwhile must not share it.
+                // A tab that only frames' `blob:` pages may be read in has no tie to any other: what
+                // HTML's `noopener` is in the page's process, this is in the constellation.
+                let cuts_ties = cuts_ties ||
+                    (load_data.site_above.is_some() && self.has_ties(webview_id, opener));
                 let cuts_ties = cuts_ties.then(|| TiesCut {
                     group: Default::default(),
                 });

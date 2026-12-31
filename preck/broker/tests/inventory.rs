@@ -159,6 +159,7 @@ inventory! {
     Checked("23; which page made a blob is not asked (F25, accepted), only below which site (#2390)") => [ReadFile, PromoteMemory, AddSlicedURLEntry, DecRef, SetBlobURLPolicy, ActivateBlobURL, RevokeBlobURL],
     Checked("24; F25, accepted") => [GetTokenForFile],
     Refused("24") => [RevokeTokenForFile],
+    Refused("23") => [PartitionsOfBlob],
 }
 
 inventory! {

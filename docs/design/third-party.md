@@ -30,8 +30,23 @@ A document or worker that is embedded by the same rule does not reach what its s
 | Cache API | Every method rejects with `SecurityError` | The same |
 | `navigator.storage` | Rejects with `TypeError` | The standard's answer where there is no storage shelf; an estimate would tell how much the site keeps |
 | Shared workers | The constructor throws `SecurityError` | A worker is shared by all of a site's pages; one for each embedding page is not built |
-| `blob:` URLs | Read by the embedded documents (and their workers) of the same origin below the same site in the address field, in any tab, and by no others. A tab opened at one from such a document shows nothing | The address could be passed to the site's server and read below another site. The first process goes by the page that asks |
+| `blob:` URLs | Read by the embedded documents (and their workers) of the same origin below the same site in the address field, in any tab, and by no others. A new tab may show one: [below](#a-new-tab-at-a-frames-blob-url-2450) | The address could be passed to the site's server and read below another site. The first process goes by the page that asks |
 | Service workers | `register` and `getRegistration` reject with `SecurityError` | An embedded document does not reach the worker that its site registered, nor registers one |
+
+### A new tab at a frame's `blob:` URL (#2450)
+
+**What the standards and other browsers do.** The File API lets a `blob:` URL be fetched only from the storage key that made it, and says: "Top-level blob URL navigations are not subject to this restriction." A document may also fetch its own address. HTML takes the tie to the opener away from such a navigation: `window.open` and a link are `noopener` if the site of the blob's origin is not the site at the top of the page that opens it. With the tie, the opener would hold a window of a document in another partition, and could talk to it: a way round the partition. Chrome (137 on) does the same and announced Safari and Firefox as partitioning the fetch too; Safari also takes the tie away. We have not tried them ourselves.
+
+**What we do.** `window.open` and links give no tie, as in HTML, and the first process gives the page of an embedded tab (below) no opener and a browsing context group of its own, also where HTML would keep the tie. For a tab that a page sends to a `blob:` address, the first process asks the file manager which pages the address is open to. If only frames made it, it notes the new tab's page as one below the site in the address field where one of them is, so that the network lets it read the entry. Unlike other browsers, the page is then **embedded**: no cookies, no storage, no shared or service worker of its site. A frame wrote that page, and as a page of a tab it would have all that its site keeps. An address that is loaded from there, as `https:`, is an ordinary page again.
+
+| Who sends the tab there | A `blob:` address that only frames made |
+| --- | --- |
+| A frame of the address's own site, below the site where it was made | Shown, embedded |
+| The page of a tab of that site in the address field | Shown, embedded |
+| The page of a tab of the address's own site | Shown, embedded |
+| A frame of another site, the site's frame below another site, a tab of a third site | An empty tab |
+
+An address that a page made in a tab of its own is shown as before, to whoever opens it. No click is asked for: there is no blocker for windows yet. A tab that the person opens with the window itself (a typed address) does not show what only frames made.
 
 An HSTS header is not taken from an answer to a request that carries no cookies by the rule, as the list of those hosts would name the person too.
 

@@ -324,8 +324,8 @@ pub fn refuses(private: bool) -> bool {
 /// Whether the note of `page` may still be on its way. A process makes the number of a blank
 /// frame itself, and the frame's first request can reach the first process before the message
 /// that makes the constellation note the page: the two go on different channels.
-pub fn awaits_note(page: PipelineId, private: bool) -> bool {
-    refuses(private) && EVERY_PAGE_IS_NOTED.load(Ordering::Relaxed) && above(page).is_none()
+pub fn awaits_note(page: PipelineId) -> bool {
+    EVERY_PAGE_IS_NOTED.load(Ordering::Relaxed) && above(page).is_none()
 }
 
 /// `page` asked to register the script `script` at `scope`, of `origin`.
@@ -418,6 +418,60 @@ pub fn top_of(page: PipelineId) -> Option<Site> {
     read().above.get(&page).and_then(Above::top).cloned()
 }
 
+/// Whether `url` is a `blob:` address of another site than `top`.
+fn is_blob_of_another_site_than(top: &Site, url: &ServoUrl) -> bool {
+    let origin = url.origin();
+    url.scheme() == "blob" && origin.is_tuple() && Site::from_origin(&origin) != *top
+}
+
+/// Whether `url` is a `blob:` address of another site than the one in the address field above
+/// `page`, whose document is of `origin`. A window that is opened at one has no tie to its opener.
+/// <https://html.spec.whatwg.org/multipage/#get-noopener-for-window-open>
+pub fn is_blob_of_another_site(page: PipelineId, origin: &ImmutableOrigin, url: &ServoUrl) -> bool {
+    let top = top_of(page).unwrap_or_else(|| Site::from_origin(origin));
+    is_blob_of_another_site_than(&top, url)
+}
+
+/// For the first process, when `asker`, whose document is of `origin`, sends a tab to `url`, a
+/// `blob:` address whose entry is open to `open_to`: the site that the new page counts as being
+/// below, if any. The page is then one of those that read the entry, and is embedded: it has
+/// nothing else of its site's.
+///
+/// `None`, an ordinary tab, for an entry that pages of its site made in tabs of their own, and
+/// for whoever may not show one that only frames made: a frame of another site, or the site's
+/// frame below another site. The page of a tab shows what frames below its site made, and the
+/// page of a tab of the address's own site what frames of that site made anywhere.
+pub fn site_above_an_opened_blob(
+    asker: PipelineId,
+    origin: &ImmutableOrigin,
+    url: &ServoUrl,
+    open_to: &[BlobPartition],
+) -> Option<Site> {
+    if open_to.contains(&None) {
+        return None;
+    }
+    let above = above(asker)?;
+    let of_the_asker = Site::from_origin(origin);
+    let of_a_tab = above == Above::Nothing;
+    let of_the_address = of_the_asker == Site::from_origin(&url.origin());
+    if !of_a_tab && !of_the_address {
+        return None;
+    }
+    let top = above.top().unwrap_or(&of_the_asker);
+    open_to
+        .iter()
+        .flatten()
+        .find(|&site| site == top)
+        .or_else(|| {
+            open_to
+                .iter()
+                .flatten()
+                .next()
+                .filter(|_| of_a_tab && of_the_address)
+        })
+        .cloned()
+}
+
 /// Whether the document or worker of `document` in `page` has the storage of `origin` as a site
 /// of its own has it. In a private page no exception gives it to an embedded one.
 pub fn has_storage_of(
@@ -425,6 +479,11 @@ pub fn has_storage_of(
     document: &ImmutableOrigin,
     origin: &ImmutableOrigin,
 ) -> bool {
+    // Of a page that is forgotten it is not known whether it was private, and a private one
+    // refuses whatever the person chose.
+    if awaits_note(page) {
+        return false;
+    }
     shares_with(page, Some(document), origin, is_private_page(page))
 }
 
@@ -704,6 +763,48 @@ mod tests {
         pages.forget(later + 2 * FORGOTTEN_AFTER);
         assert!(!pages.above.contains_key(&numbered(5)));
         assert!(!pages.private.contains(&numbered(5)));
+    }
+
+    #[test]
+    fn a_tab_opened_at_a_blob_of_a_frame_counts_as_below_the_frames_top() {
+        let site = |address| Site::from_origin(&url(address).origin());
+        let origin = |address| url(address).origin();
+        let blob = url("blob:https://b.com/0");
+        note_page(numbered(30), Above::Nothing, false);
+        note_page(numbered(31), chain(&["https://a.com/"]), false);
+        note_page(numbered(33), chain(&["https://c.com/"]), false);
+        let below_a = [Some(site("https://a.com/"))];
+        let asked = |page, document, open_to: &[BlobPartition]| {
+            site_above_an_opened_blob(numbered(page), &origin(document), &blob, open_to)
+        };
+        let shown = Some(site("https://a.com/"));
+        // The frame that made it, the page of the tab, and a tab of the address's own site.
+        assert_eq!(asked(31, "https://b.com/", &below_a), shown);
+        assert_eq!(asked(30, "https://a.com/", &below_a), shown);
+        assert_eq!(asked(30, "https://b.com/", &below_a), shown);
+        // A frame of another site, also of the one in the address field; the site's frame below
+        // another site; a tab of a third site; and a page that is not known.
+        assert_eq!(asked(31, "https://c.com/", &below_a), None);
+        assert_eq!(asked(31, "https://a.com/", &below_a), None);
+        assert_eq!(asked(33, "https://b.com/", &below_a), None);
+        assert_eq!(asked(30, "https://c.com/", &below_a), None);
+        assert_eq!(asked(32, "https://b.com/", &below_a), None);
+        // What a page made in a tab of its own is shown as ever, and no entry is no page.
+        assert_eq!(
+            asked(31, "https://b.com/", &[below_a[0].clone(), None]),
+            None
+        );
+        assert_eq!(asked(30, "https://b.com/", &[]), None);
+        assert!(is_blob_of_another_site(
+            numbered(31),
+            &origin("https://b.com/"),
+            &blob
+        ));
+        assert!(!is_blob_of_another_site(
+            numbered(30),
+            &origin("https://b.com/"),
+            &blob
+        ));
     }
 
     #[test]

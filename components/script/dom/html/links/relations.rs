@@ -7,8 +7,8 @@
 use html5ever::local_name;
 use js::context::JSContext;
 use malloc_size_of::malloc_size_of_is_0;
-use net_traits::ReferrerPolicy;
 use net_traits::request::Referrer;
+use net_traits::{ReferrerPolicy, third_party};
 use servo_constellation_traits::{LoadData, LoadOrigin, NavigationHistoryBehavior};
 use servo_url::ServoUrl;
 use style::str::HTML_SPACE_CHARACTERS;
@@ -436,7 +436,18 @@ pub(crate) fn follow_hyperlink(
 
     // Step 6: Let noopener be the result of getting an element's noopener with subject,
     //         urlRecord, and targetAttributeValue.
-    let noopener = relations.get_element_noopener(target_attribute_value.as_ref());
+    let of_another_site = subject
+        .get_attribute_string_value(&local_name!("href"))
+        .and_then(|href| document.encoding_parse_a_url(&href).ok())
+        .is_some_and(|url| {
+            third_party::is_blob_of_another_site(
+                document.window().pipeline_id(),
+                document.origin().immutable(),
+                &url,
+            )
+        });
+    let noopener =
+        of_another_site || relations.get_element_noopener(target_attribute_value.as_ref());
 
     // Step 7: Let targetNavigable be the first return value of applying the rules for
     //         choosing a navigable given targetAttributeValue, subject's node navigable, and
