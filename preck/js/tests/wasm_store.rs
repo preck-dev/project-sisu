@@ -25,6 +25,7 @@ use js::realm::AutoRealm;
 use js::rust::wrappers2::JS_NewGlobalObject;
 use js::rust::{JSEngine, RealmOptions, Runtime, SIMPLE_GLOBAL_CLASS};
 use js::{rooted, wasm};
+use wasm_common::*;
 
 #[track_caller]
 fn check(context: &mut Context, script: &str) {
