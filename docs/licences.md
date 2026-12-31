@@ -50,6 +50,7 @@ Each of these keeps the licence it came with, and none carries our header.
 | `preck/shell/data/fonts/Inter-Regular.ttf`, `Inter-SemiBold.ttf` and `LICENSE.txt` | [Inter](https://github.com/rsms/inter) 4.1, the typeface of the window of `preck-shell`, unchanged. The `README.md` beside the files says where they are from. | SIL Open Font License 1.1 | `LICENSE.txt`, beside the files; on the licence page of `preck-shell` as "The Inter typeface" |
 | `components/layout/relative_selectors.rs` | The invalidation of `:has()`, from Servo's pull request 50554 by Ashwin Naren, taken before Servo merged it (issue #2202); one field name is changed. | Mozilla Public License 2.0 | The notice at the top of the file |
 | `etc/licences/iced-LICENSE` | The `LICENSE` file of [Iced](https://github.com/iced-rs/iced) at commit `3997291f318`, unchanged. The licence pages are made with this copy ([checks.md](checks.md), "Licence pages"). | MIT | The file is the text |
+| `etc/licences/accesskit-LICENSE-APACHE`, `accesskit-LICENSE-MIT` and `accesskit-LICENSE.chromium` | The licence files of [AccessKit](https://github.com/AccessKit/accesskit) at commit `6d0a5fef47a2`, unchanged; its published packages leave them out. The licence pages are made with these copies. | Apache-2.0, MIT and BSD-3-Clause | The files are the texts |
 
 The `OFL.txt` files and `variable-font-OFL.txt` are the licence texts of the two font projects, unchanged. A licence text is its authors' own and never gets our header.
 

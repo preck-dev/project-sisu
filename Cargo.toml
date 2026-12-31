@@ -13,7 +13,13 @@ members = [
     "tests/unit/*",
 ]
 default-members = ["ports/servoshell"]
-exclude = [".cargo", "support/crown", "third_party/iced_wgpu", "third_party/surfman"]
+exclude = [
+    ".cargo",
+    "support/crown",
+    "third_party/accesskit_consumer",
+    "third_party/iced_wgpu",
+    "third_party/surfman",
+]
 
 [workspace.package]
 version = "0.9.0"
@@ -558,6 +564,10 @@ lto = "thin"
 codegen-units = 1
 
 [patch.crates-io]
+# accesskit_consumer 0.39.3 with changes of ours: reading the text of a tree never ends the
+# program (issue #2458; third_party/accesskit_consumer/PRECK.md). It goes away with a release
+# of the crate that does the same.
+accesskit_consumer = { path = "third_party/accesskit_consumer" }
 # surfman 0.14.0 with one change of ours: a context can ask to be told of a reset of its
 # graphics device, without which ANGLE shows no sign of a lost one (issue #1416;
 # third_party/surfman/PRECK.md). It goes away with a release of surfman that can ask.
