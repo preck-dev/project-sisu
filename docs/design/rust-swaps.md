@@ -170,7 +170,7 @@ The trial's page is also not slow when it is not the first that the process meas
 
 ## jemalloc
 
-- **Used by:** `servoshell` on Linux only. `preck-shell` and everything on Windows use the system's allocator, and no Linux build is published. So **no published program has it.**
+- **Used by:** `servoshell` on Linux only. `preck-shell` and everything on Windows use the system's allocator, and the Linux archive of a release holds `preck-shell` only. So **no published program has it.**
 - **A page reaches** no code that reads input; the allocator matters for how hard a memory error elsewhere is to use.
 - **Candidates:** the system's allocator, which needs no crate. No allocator in Rust is as well tried.
 
