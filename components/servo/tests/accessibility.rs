@@ -1090,7 +1090,12 @@ fn test_accessibility_names_in_inline_svg() {
     let links =
         find_all_matching_nodes_in_tree_order(root, |node| node.data().html_tag() == Some("a"));
     assert_eq!(links.len(), 5);
-    let mut labels: Vec<_> = links.iter().filter_map(|node| node.label()).collect();
+    // A link without a name has an empty one, from its content.
+    let mut labels: Vec<_> = links
+        .iter()
+        .filter_map(|node| node.label())
+        .filter(|label| !label.is_empty())
+        .collect();
     labels.sort();
     assert_eq!(labels, ["child", "deeper"]);
 }
