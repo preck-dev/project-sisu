@@ -14,7 +14,6 @@ use net_traits::CoreResourceMsg;
 use profile_traits::generic_channel;
 use rustc_hash::FxHashSet;
 use script_bindings::cell::DomRefCell;
-use script_bindings::js::JS_ClearPendingException;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use script_traits::RestoredHistoryState;
 use servo_base::generic_channel::GenericSend;
@@ -224,12 +223,16 @@ impl History {
             return;
         };
         rooted!(&in(cx) let mut state = UndefinedValue());
-        if structuredclone::read(cx, self.window.as_global_scope(), data, state.handle_mut())
-            .is_err()
+        if structuredclone::read_or_clear(
+            cx,
+            self.window.as_global_scope(),
+            data,
+            state.handle_mut(),
+        )
+        .is_err()
         {
             warn!("Error reading structuredclone data");
             // The standard has an exception of this step caught and ignored.
-            JS_ClearPendingException(cx);
             state.set(NullValue());
         }
         self.state.set(state.get());

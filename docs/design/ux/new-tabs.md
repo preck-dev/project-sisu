@@ -6,7 +6,8 @@
 
 # New tabs that a page asks for
 
-Issue [#2490](https://github.com/preck-dev/project-sisu/issues/2490). A link with `target="_blank"`,
+Issues [#2490](https://github.com/preck-dev/project-sisu/issues/2490) and
+[#2520](https://github.com/preck-dev/project-sisu/issues/2520). A link with `target="_blank"`,
 a form with a `target`, and `window.open` reach the window through
 `WebViewDelegate::request_create_new`. Each rule has a short name.
 
@@ -31,6 +32,9 @@ a form with a `target`, and `window.open` reach the window through
   second one. The middle button gives none and takes away one that is left. A leave is of one input:
   a request counts only if the engine says that it came of that very click or key press, so one
   that was already on its way does not take the next. A press by a screen reader gives a leave too.
+  So does a choice in the list of a `<select>` (mouse, keys or screen reader): one leave for the
+  frame that holds the list, of that choice, counted from when it is made. A list that is closed
+  without a change of what is chosen gives none, nor does a page that takes its list away.
 - **NT6. Without a leave the request is refused** (`window.open` returns `null`), and the site button
   says "A new tab was blocked." with "Allow new tabs on this site".
 - **NT7. A site that was allowed** may open without a leave. Such a tab opens **behind**, never in front. The answer is kept for the site, in the profile, and "Block new tabs on this site" takes it

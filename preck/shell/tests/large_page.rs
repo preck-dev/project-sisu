@@ -205,7 +205,7 @@ fn a_page_larger_than_a_texture_is_shown_and_pressed_where_it_is_seen() {
     ] {
         assert!((is - wanted).abs() <= 6.0, "{area:?}");
     }
-    engine.answer_select(ask.number, None);
+    engine.answer_select(ask.number, None, false);
 
     // A click on a link opens a tab, and its page has the size that this one has.
     let input = engine.mouse_button(true, PageButton::Left, 26100.0, 35.0);

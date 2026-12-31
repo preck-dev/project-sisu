@@ -1496,6 +1496,9 @@ impl ScriptThread {
             // > focusing steps for doc's viewport, and set doc's relevant global object's navigation API's
             // > focus changed during ongoing navigation to false.
             document.focus_handler().perform_focus_fixup_rule(cx);
+            document
+                .embedder_controls()
+                .close_lists_of_hidden_selects(cx);
 
             // TODO: Perform pending transition operations from
             // https://drafts.csswg.org/css-view-transitions/#perform-pending-transition-operations.

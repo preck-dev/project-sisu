@@ -25,7 +25,10 @@ nothing new, and how many whole seconds had neither. A gap is more than 1.5 pict
 screen's rate without a picture, and spoils each second in which one was due, also at the start and
 the end of the reading. The log says the rate and how long the screen was read; for an older log
 give `--hz` (60 without it). `missed=` counts the pictures that the reader itself did not get: a
-gap can be one of them. Read another browser on the same machine too
+gap can be one of them. It reads each picture a few later, from several textures in turns, so that
+it waits less for the card; where it still misses more than one in twenty, `summarise.py` says so, and
+its "new a second" is only the least that there was. The window's own count of what the screen showed
+is in `preck-shell --stats` (issue #2497). Read another browser on the same machine too
 before blaming ours: on a virtual machine with a virtual 60 Hz screen, another browser had no whole
 second without a picture left out either. `python etc/screen-reading/test_summarise.py` tests the
 counting.

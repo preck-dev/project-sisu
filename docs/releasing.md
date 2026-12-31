@@ -11,7 +11,7 @@ A release that publishes a ready-to-run build hands people a program, and not on
 How a release is cut and merged is in [`CONTRIBUTING.md`](../CONTRIBUTING.md#branches-and-releases). How its build is made and attached is in [checks/releases.md](checks/releases.md#releases). This page repeats neither.
 
 - **Every release publishes a build.** Since issue #234, publishing a release starts the workflow that attaches the Windows zip of the browser window. A pre-release gets the zip in the same way (`v0.2.0-rc.1` did), so the list is gone through for a pre-release too.
-- **The package** is what a person downloads: today the one zip, `shell-<version>-windows-x64.zip`. When a release has more than one package, each step is gone through for each of them.
+- **The package** is what a person downloads: the zip, `shell-<version>-windows-x64.zip`, and the Linux archive, `shell-<version>-linux-x86_64.tar.gz` ([checks/releases.md](checks/releases.md#the-linux-archive)). The commands on this page are written for the zip. When a release has more than one package, each step is gone through for each of them.
 - **Not every step can be ticked today.** Step 6 waits for texts that are not approved yet, step 7 for a reading that nobody has done yet, and steps 10 to 13 for the blocker's lists and their release check. [The table below](#what-cannot-be-ticked-today) says what each waits for. Until they can be ticked, no release passes this list.
 
 ## How to use it

@@ -2428,8 +2428,8 @@ where
                     );
                 }
             },
-            EmbedderToConstellationMessage::EmbedderControlResponse(id, response) => {
-                self.handle_embedder_control_response(id, response);
+            EmbedderToConstellationMessage::EmbedderControlResponse(id, response, input) => {
+                self.handle_embedder_control_response(id, response, input);
             },
             EmbedderToConstellationMessage::UserContentManagerAction(
                 user_content_manager_id,
@@ -12717,15 +12717,24 @@ where
     }
 
     fn handle_embedder_control_response(
-        &self,
+        &mut self,
         id: EmbedderControlId,
         response: EmbedderControlResponse,
+        input: Option<InputEventId>,
     ) {
         let pipeline_id = id.pipeline_id;
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             warn!("Not sending embedder control response for unknown pipeline {pipeline_id:?}");
             return;
         };
+
+        // A choice that the user made in a list of the window is an act of theirs on the page
+        // that holds the list, like a click on it.
+        if let Some(input) = input &&
+            let Some(webview) = self.webviews.get_mut(&pipeline.webview_id)
+        {
+            webview.last_activation = Some((pipeline_id, input));
+        }
 
         // A choice that the user made in a menu of the window may write to the clipboard (copy
         // the address of a link): the first process counts it as an act of the user.

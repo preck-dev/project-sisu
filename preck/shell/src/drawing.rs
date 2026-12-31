@@ -243,6 +243,33 @@ pub fn fast_card_preferred() -> bool {
     system_preference() == Preference::HighPerformance
 }
 
+/// Has `--stats` hear what becomes of each picture that the card draws of a window.
+#[cfg(feature = "window")]
+pub fn measure_pictures() {
+    use iced_wgpu::Picture;
+
+    use crate::stats::Handed;
+
+    iced_wgpu::measure_pictures(|picture| {
+        crate::stats::handed(match picture {
+            Picture::HeldBack { .. } => Handed::HeldBack,
+            Picture::HandedOver {
+                window,
+                wait,
+                draw,
+                hand_over,
+                on_screen,
+            } => Handed::HandedOver {
+                window,
+                wait,
+                draw,
+                hand_over,
+                on_screen,
+            },
+        });
+    });
+}
+
 /// Sets the environment for the window that is about to start.
 ///
 /// # Safety
