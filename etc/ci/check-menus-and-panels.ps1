@@ -81,7 +81,7 @@ $cases = @(
             Look-At (Get-Box '^List Choices$') 'background' 'left', 'bottom' (Get-Box '^ListItem Cherry') } }
     # The box of a page's `alert`, which the page shows by itself.
     @{ Name = 'page-message'; Covers = 'fn page_message_layer'; Address = "${page}message"; Open = {
-            Look-At (Get-Box '^Window .* says$') 'background' 'left', 'bottom' (Get-Box '^Button OK') } }
+            Look-At (Get-Box '^Window .* says$') 'panel' 'left', 'bottom' (Get-Box '^Button OK') } }
     @{ Name = 'downloads'; Covers = 'Surface Downloads', 'Popup download_view'; Address = $page; Open = {
             Keys '^l'
             Keys "${page}file.bin{ENTER}"
@@ -222,6 +222,8 @@ function Get-Element([string]$pattern) {
     for ($i = 0; $i -lt 40; $i++) {
         foreach ($element in (Elements)) {
             $now = $element.Current
+            # An element that left the tree since it was listed has no type any more.
+            if ($null -eq $now.ControlType) { continue }
             $said = $now.ControlType.ProgrammaticName.Substring(12) + ' ' + $now.Name
             if ($said -match $pattern -and -not $now.BoundingRectangle.IsEmpty) { return $element }
         }
