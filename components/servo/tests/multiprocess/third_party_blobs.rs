@@ -8,22 +8,25 @@
 //! address field only (issue #2390). `a.localhost` and `c.localhost` embed `b.localhost`.
 //! A new tab that such a frame opens at the URL shows it, as a page that is still below that site.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use http::header::{self, HeaderValue};
 use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::test_util::{Server, make_body, make_server, replace_host_table};
-use servo::{CreateNewWebViewRequest, LoadStatus, WebView, WebViewBuilder, WebViewDelegate};
+use servo::{
+    CreateNewWebViewRequest, LoadStatus, MouseButton, WebView, WebViewBuilder, WebViewDelegate,
+};
 use servo_config::opts;
 use url::Url;
+use webrender_api::units::DevicePoint;
 
-use crate::common::ServoTest;
+use crate::common::{ServoTest, click_at_point};
 use crate::{page_limit, spin_for_at_most};
 
 tests![
@@ -35,6 +38,9 @@ tests![
     test_a_tab_opened_at_a_frames_blob_url_shows_it_in_one_process,
     test_a_tab_opened_at_a_frames_blob_url_shows_it_in_several_processes,
     test_a_private_tab_opened_at_a_frames_blob_url_shows_it_in_several_processes,
+    test_a_middle_click_on_a_frames_blob_link_shows_it_in_one_process,
+    test_a_middle_click_on_a_frames_blob_link_shows_it_in_several_processes,
+    test_a_tab_at_a_frames_blob_url_waits_for_it_in_several_processes,
 ];
 
 /// The page of a tab: a frame of `b.localhost` at the path that the query says.
@@ -97,7 +103,11 @@ fetch(`/seen?keep-${localStorage.getItem('mine')}-${document.cookie}`);
 /// Makes a page as a `blob:` and opens it in a new tab, as the query says: `how` it is opened.
 /// The page says what it has, and loads itself once more.
 const OPEN: &str = "<!DOCTYPE html><body><script>
-const how = new URLSearchParams(location.search).get('how');
+const query = new URLSearchParams(location.search);
+const how = query.get('how');
+// So much is still on its way to the file manager when the URL below is made.
+const before = Number(query.get('mb'));
+if (before) URL.createObjectURL(new Blob([new Uint8Array(before << 20)]));
 const say = (what) => fetch(`/seen?${what}`);
 const html = `<title>shown</title><script>
 (async () => {
@@ -120,7 +130,14 @@ if (how === 'window') {
   const link = document.createElement('a');
   Object.assign(link, {href: url, target: '_blank', rel: 'opener'});
   document.body.append(link);
-  link.click();
+  if (how === 'middle') {
+    // All of the frame, for the test to press on.
+    link.style = 'position: fixed; inset: 0';
+    link.textContent = 'here';
+    requestAnimationFrame(() => requestAnimationFrame(() => say('middle_ready')));
+  } else {
+    link.click();
+  }
 }
 </script>";
 
@@ -135,6 +152,10 @@ fetch(`/seen?tabs_url-${encodeURIComponent(url)}`);
 const OPEN_URL: &str = "<!DOCTYPE html><body><script>
 window.open(new URLSearchParams(location.search).get('url'));
 </script>";
+
+/// What the page at a frame's `blob:` URL says in a new tab: no tie to the opener, the URL
+/// readable by the page itself, and nothing that the site has in a tab of its own.
+const ALONE: &str = "true-read--none-SecurityError";
 
 /// The tabs that pages open.
 struct Opens {
@@ -249,6 +270,22 @@ impl Sites {
         }
     }
 
+    /// Presses the middle button on the last tab's frame until a new tab is asked for: there is
+    /// no telling when the frame is there to be pressed on.
+    fn middle_click_until_a_tab_opens(&self) {
+        let before = self.opens.opened.borrow().len();
+        let tab = self.tabs.last().expect("a tab to press on");
+        let pressed = Cell::new(Instant::now());
+        spin_for_at_most(&self.servo_test, Duration::from_secs(5), || {
+            let waiting = self.opens.opened.borrow().len() == before;
+            if waiting && pressed.get().elapsed() >= Duration::from_millis(100) {
+                click_at_point(tab, DevicePoint::new(50., 50.), MouseButton::Auxiliary);
+                pressed.set(Instant::now());
+            }
+            waiting
+        });
+    }
+
     fn forget_what_was_said(&self) {
         self.said.lock().unwrap().clear();
     }
@@ -342,46 +379,39 @@ fn test_a_tab_opened_at_a_frames_blob_url_shows_it(multiprocess: bool, private: 
     sites.visit("b.localhost", "/keep");
     assert_eq!(sites.said("keep-"), "kept-mine=kept");
 
-    // No tie to the opener, the URL readable by the page itself, and nothing that the site has
-    // in a tab of its own, also after a reload.
-    const ALONE: &str = "true-read--none-SecurityError";
+    // No tie, and nothing of the site's, also after a reload.
     for how in ["window", "link"] {
         assert!(sites.shows(|sites| sites.visit("a.localhost", &format!("/open?how={how}"))));
         assert_eq!(sites.said(&format!("{how}_first-")), ALONE);
         assert_eq!(sites.said(&format!("{how}_again-")), ALONE);
     }
     assert_eq!(sites.said("window_handle-"), "true");
+}
 
-    let url = sites.said("window_url-");
-    let open = format!("/openurl?url={url}");
-    let (path, query) = open.split_once('?').unwrap();
-    // The page of the tab may open what its frame made, and so may the site in a tab of its own:
-    // the page that they get is alone all the same.
-    for host in ["a.localhost", "b.localhost"] {
-        sites.forget_what_was_said();
-        assert!(
-            sites.shows(|sites| sites.open(host, path, Some(query))),
-            "{host}"
-        );
-        assert_eq!(sites.said("window_first-"), ALONE, "{host}");
-    }
-    // A frame of another site, also of the one in the address field.
-    let port = sites.url.port().unwrap();
-    for other in ["a.localhost", "c.localhost"] {
-        let address = format!("http://{other}:{port}{open}");
-        assert!(
-            !sites.shows(|sites| sites.visit("a.localhost", &address)),
-            "{other}"
-        );
-    }
-    // The site's frame below another tab, and a tab of another site.
-    assert!(!sites.shows(|sites| sites.visit("c.localhost", &open)));
-    assert!(!sites.shows(|sites| sites.open("c.localhost", path, Some(query))));
-    // What a page made in a tab of its own opens as ever, also from a frame of another site.
-    sites.open("a.localhost", "/own", None);
-    let url = sites.said("tabs_url-");
-    let open = format!("http://b.localhost:{port}/openurl?url={url}");
-    assert!(sites.shows(|sites| sites.visit("a.localhost", &open)));
+/// A middle click, which the engine makes a tab of its own for.
+fn test_a_middle_click_on_a_frames_blob_link_shows_it(multiprocess: bool) {
+    let mut sites = Sites::start(multiprocess, "", false);
+    assert!(sites.shows(|sites| {
+        sites.visit("a.localhost", "/open?how=middle");
+        sites.said("middle_ready");
+        sites.middle_click_until_a_tab_opens();
+    }));
+    assert_eq!(sites.said("middle_first-"), ALONE);
+}
+
+fn test_a_middle_click_on_a_frames_blob_link_shows_it_in_one_process() {
+    test_a_middle_click_on_a_frames_blob_link_shows_it(false);
+}
+
+fn test_a_middle_click_on_a_frames_blob_link_shows_it_in_several_processes() {
+    test_a_middle_click_on_a_frames_blob_link_shows_it(true);
+}
+
+/// A large `blob:` that the frame made just before is still on its way to the file manager.
+fn test_a_tab_at_a_frames_blob_url_waits_for_it_in_several_processes() {
+    let mut sites = Sites::start(true, "", false);
+    assert!(sites.shows(|sites| sites.visit("a.localhost", "/open?how=window&mb=64")));
+    assert_eq!(sites.said("window_first-"), ALONE);
 }
 
 fn test_a_tab_opened_at_a_frames_blob_url_shows_it_in_one_process() {

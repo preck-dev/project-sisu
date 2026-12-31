@@ -46,7 +46,12 @@ A document or worker that is embedded by the same rule does not reach what its s
 | The page of a tab of the address's own site | Shown, embedded |
 | A frame of another site, the site's frame below another site, a tab of a third site | An empty tab |
 
-An address that a page made in a tab of its own is shown as before, to whoever opens it. No click is asked for: there is no blocker for windows yet. A tab that the person opens with the window itself (a typed address) does not show what only frames made.
+An address that a page made in a tab of its own is shown as before, to whoever opens it. No click is asked for: there is no blocker for windows yet. "Open in new tab" and a middle click that the engine turns into a tab count as the page of the link.
+
+**Still an empty tab**, for what only frames made:
+
+- A tab that the window opens itself, as no page asks for it: a typed address, and a middle click on a link in our own window.
+- A `blob:` address of a sandboxed frame without `allow-same-origin` (`blob:null/…`): its origin is opaque, and no entry is found by it, whoever asks.
 
 An HSTS header is not taken from an answer to a request that carries no cookies by the rule, as the list of those hosts would name the person too.
 

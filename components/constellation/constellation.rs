@@ -8302,8 +8302,7 @@ where
                 // The tab may have ties, or get some before the page is there, which is looked
                 // at then. So the page gets an event loop that the tab's group does not know:
                 // a page of the same site that the old page opens meanwhile must not share it.
-                // A tab that only frames' `blob:` pages may be read in has no tie to any other: what
-                // HTML's `noopener` is in the page's process, this is in the constellation.
+                // A tab at what only frames made has no tie to any other.
                 let cuts_ties = cuts_ties ||
                     (load_data.site_above.is_some() && self.has_ties(webview_id, opener));
                 let cuts_ties = cuts_ties.then(|| TiesCut {

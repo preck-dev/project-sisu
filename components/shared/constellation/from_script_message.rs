@@ -160,7 +160,7 @@ pub struct LoadData {
     pub url: ServoUrl,
     /// <https://html.spec.whatwg.org/multipage/#concept-document-about-base-url>
     pub about_base_url: Option<ServoUrl>,
-    /// The creator pipeline id if this is an about:blank load.
+    /// The page that made the load or asks for it, if the load names one.
     pub creator_pipeline_id: Option<PipelineId>,
     /// The method.
     #[serde(
