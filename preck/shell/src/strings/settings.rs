@@ -95,6 +95,13 @@ pub const EXCEPTED_EMPTY: &str = "No site has an exception.";
 pub const Q_EXCEPTED_ALL_HEADING: &str =
     "Remove all {n} sites from \"Sites where embedded sites are allowed\"?";
 pub const Q_EXCEPTED_ALL_BODY: &str = "Embedded sites will be refused cookies and data again on these sites. Pages that are open follow this after they are reloaded.";
+pub const GROUP_NEW_TABS: &str = "New tabs";
+pub const POPUPS_NAME: &str = "Sites that may open new tabs";
+pub const POPUPS_SAYS: &str = "On these sites, pages can open tabs without a click, because you allowed it in the panel of the site button. Clearing your answers to sites empties this list too.";
+pub const POPUPS_EMPTY: &str = "No site may open tabs without a click.";
+pub const Q_POPUPS_ALL_HEADING: &str =
+    "Remove all {n} sites from \"Sites that may open new tabs\"?";
+pub const Q_POPUPS_ALL_BODY: &str = "On these sites, a page will need a click again to open a tab.";
 pub const CLOSE_SAYS: &str =
     "Deleting them signs you out of every site except those you choose to keep.";
 pub const Q_CLOSE_HEADING: &str = "Delete cookies and site data at every close?";
@@ -240,7 +247,7 @@ pub const RESET_WARN_TABS: &str = "The pages of your tabs will be loaded again a
 /// under.
 pub const RESET_WARN_SOURCE: &str = "Sites that you allowed to know your location while it came from this computer's location service will be asked again.";
 pub const RESET_BOX: &str = "Also put back the text size and the settings under Accessibility";
-pub const RESET_UNTOUCHED: &str = "Not touched: your protection mode ({mode}), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists \"Sites to keep\", \"Sites where blocking is off\" and \"Sites where embedded sites are allowed\".";
+pub const RESET_UNTOUCHED: &str = "Not touched: your protection mode ({mode}), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists \"Sites to keep\", \"Sites where blocking is off\", \"Sites where embedded sites are allowed\" and \"Sites that may open new tabs\".";
 pub const RESET_FIXED: &str =
     "Settings that are fixed in the file fixed-settings.json stay as they are.";
 pub const RESET_CHECKS: &str =

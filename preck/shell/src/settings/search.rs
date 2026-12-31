@@ -201,6 +201,7 @@ pub fn searched_text(
             "site_data.keep_for_sites" => parts.extend(profile.lists.keep.iter().cloned()),
             "blocking.off_for_sites" => parts.extend(profile.lists.off_sites.iter().cloned()),
             "cookies.third_party_sites" => parts.extend(profile.lists.excepted.iter().cloned()),
+            "windows.popup_sites" => parts.extend(profile.lists.popups.iter().cloned()),
             _ => parts.extend(
                 profile
                     .lists
@@ -637,10 +638,10 @@ mod tests {
     }
 
     #[test]
-    fn twenty_one_things_can_send_something_and_the_button_shows_them() {
+    fn twenty_two_things_can_send_something_and_the_button_shows_them() {
         let context = Context::model();
         let profile = Profile::new(&context);
-        assert_eq!(can_leave(&context, &profile).len(), 21);
+        assert_eq!(can_leave(&context, &profile).len(), 22);
     }
 
     #[test]

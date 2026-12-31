@@ -122,12 +122,30 @@ fn what_a_window_keeps_of_a_private_window_stays_apart() {
     assert_eq!(ordinary.permissions.remembered(Kind::Location), None);
     assert!(ordinary.loaded.borrow().profile.lists.answers.is_empty());
 
+    // A private window keeps no site that may open tabs (rule NT7); an ordinary one does, and
+    // clearing the answers takes it away again (issue #2511).
+    show(&mut private, PAGE);
+    let _ = private.panel_press(crate::panel::Control::NewTabs);
+    assert!(private.loaded.borrow().profile.lists.popups.is_empty());
+    show(&mut ordinary, PAGE);
+    let _ = ordinary.panel_press(crate::panel::Control::NewTabs);
+    assert_eq!(ordinary.loaded.borrow().profile.lists.popups.len(), 1);
+
     // PV6: clearing the answers in an ordinary window clears the private ones too.
     ordinary.carry_out_clearing(Request {
         range: Range::Everything,
         since: None,
         data: vec![Data::Answers],
     });
+    assert!(ordinary.loaded.borrow().profile.lists.popups.is_empty());
+    assert!(
+        Store::new(folder.path())
+            .open(&ordinary.context)
+            .profile
+            .lists
+            .popups
+            .is_empty()
+    );
     let _ = private.permissions.show(Some(PAGE));
     assert_eq!(private.permissions.remembered(Kind::Location), None);
     let _ = block_location(&mut private);

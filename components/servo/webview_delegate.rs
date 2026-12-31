@@ -19,6 +19,7 @@ use paint_api::rendering_context::RenderingContext;
 use servo_base::generic_channel::{GenericSender, SendError};
 use servo_base::id::{CursorId, PipelineId};
 use servo_constellation_traits::{EmbedderToConstellationMessage, NavigationRequestNumber};
+use servo_url::ImmutableOrigin;
 use tokio::sync::mpsc::UnboundedSender as TokioSender;
 use tokio::sync::oneshot::Sender;
 use url::Url;
@@ -443,6 +444,7 @@ impl ContextMenu {
             .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                 self.id,
                 EmbedderControlResponse::ContextMenu(Some(action)),
+                None,
             ));
         self.response_sent = true;
     }
@@ -453,6 +455,7 @@ impl ContextMenu {
             .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                 self.id,
                 EmbedderControlResponse::ContextMenu(None),
+                None,
             ));
         self.response_sent = true;
     }
@@ -465,6 +468,7 @@ impl Drop for ContextMenu {
                 .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                     self.id,
                     EmbedderControlResponse::ContextMenu(None),
+                    None,
                 ));
         }
     }
@@ -521,11 +525,25 @@ impl SelectElement {
 
     /// Resolve the prompt with the options that have been selected by calling [`Self::select`] previously.
     pub fn submit(mut self) {
+        self.respond(None);
+    }
+
+    /// As [`Self::submit`], for a choice that the user has just made in the embedder's list. It
+    /// counts as an act of the user on the page that holds the `<select>`: the number that is
+    /// returned is what [`CreateNewWebViewRequest::activation_reaching_asker`] then gives.
+    pub fn submit_for_user(mut self) -> InputEventId {
+        let input = InputEventId::of_an_action();
+        self.respond(Some(input));
+        input
+    }
+
+    fn respond(&mut self, input: Option<InputEventId>) {
         self.response_sent = true;
         self.constellation_proxy
             .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                 self.id,
                 EmbedderControlResponse::SelectElement(self.selected_options()),
+                input,
             ));
     }
 }
@@ -537,6 +555,7 @@ impl Drop for SelectElement {
                 .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                     self.id,
                     EmbedderControlResponse::SelectElement(self.selected_options()),
+                    None,
                 ));
         }
     }
@@ -583,6 +602,7 @@ impl ColorPicker {
             .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                 self.id,
                 EmbedderControlResponse::ColorPicker(self.current_color),
+                None,
             ));
     }
 }
@@ -594,6 +614,7 @@ impl Drop for ColorPicker {
                 .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                     self.id,
                     EmbedderControlResponse::ColorPicker(self.current_color),
+                    None,
                 ));
         }
     }
@@ -938,6 +959,7 @@ impl PromptDialog {
 pub struct CreateNewWebViewRequest {
     pub(crate) servo: Servo,
     pub(crate) activation: Option<InputEventId>,
+    pub(crate) asker: Option<ImmutableOrigin>,
     pub(crate) responder: AutomaticResponder<Option<NewWebViewDetails>>,
 }
 
@@ -949,6 +971,13 @@ impl CreateNewWebViewRequest {
     /// blocks popups can tell it from a later one. Says nothing of when that was.
     pub fn activation_reaching_asker(&self) -> Option<InputEventId> {
         self.activation
+    }
+
+    /// The origin of the page or frame that asks, as an address, by what the first process
+    /// knows of it. `None` for an opaque origin, as a sandboxed frame has.
+    pub fn asker_origin(&self) -> Option<Url> {
+        let origin = self.asker.as_ref().filter(|origin| origin.is_tuple())?;
+        Url::parse(&origin.ascii_serialization()).ok()
     }
 
     /// Returns a [`WebViewBuilder`] that can be used to create a new auxiliary [`WebView`].

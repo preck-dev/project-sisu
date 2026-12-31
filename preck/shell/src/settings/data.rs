@@ -34,7 +34,7 @@ const PROXY_WORDS: &[&str] = &[
     "firewall",
 ];
 
-pub static THINGS: [Thing; 53] = [
+pub static THINGS: [Thing; 54] = [
     Thing {
         id: "startup.open",
         cat: Cat::General,
@@ -459,6 +459,28 @@ pub static THINGS: [Thing; 53] = [
             "third-party",
             "allow list",
         ],
+        back: Back::Kept,
+        hidden: false,
+        check: false,
+    },
+    Thing {
+        id: "windows.popup_sites",
+        cat: Cat::Privacy,
+        group: words::GROUP_NEW_TABS,
+        kind: Kind::List,
+        control: Control::List,
+        name: words::POPUPS_NAME,
+        says: words::POPUPS_SAYS,
+        extra: &[],
+        always: &[],
+        folded: &[],
+        values: &[],
+        usual: Usual::Empty,
+        no_usual: false,
+        free: false,
+        leaves: "Nothing to the makers. A site on the list can open tabs without a click, and their pages are then loaded",
+        sent: false,
+        words: &["popups", "pop-ups", "windows", "allow list"],
         back: Back::Kept,
         hidden: false,
         check: false,

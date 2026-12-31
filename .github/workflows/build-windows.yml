@@ -1030,6 +1030,21 @@ jobs:
             'dump'
           )
 
+          # A site that may open tabs by itself, kept from before (issue #2511): it is listed
+          # under Privacy and protection, and its "Remove" takes it away.
+          $popupsProfile = Join-Path $env:RUNNER_TEMP 'uia-popups-profile'
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $popupsProfile
+          New-Item -ItemType Directory -Force $popupsProfile | Out-Null
+          [IO.File]::WriteAllText((Join-Path $popupsProfile 'settings.json'),
+            '{"form": 1, "mode": "user-friendly", "lists": {"windows.popup_sites": ["example.org"]}}')
+          Read-Window 'popup-sites' @('--profile', $popupsProfile, 'about:settings') @(
+            'select', 'Privacy and protection',
+            'expect', 'Button', 'Remove example.org',
+            'invoke', 'Remove example.org', 'sleep', '1500',
+            'expect', 'Text', 'No site may open tabs without a click.',
+            'dump'
+          )
+
           # The page of bookmarks (docs/design/ux/bookmarks.md, issue #345): a window page that the
           # program draws itself, opened by its address with a profile folder of its own, so that
           # nothing is kept yet. Its tree is compared with the file, the search field has the

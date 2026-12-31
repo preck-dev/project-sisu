@@ -12,7 +12,7 @@
 use super::page::{ListButton, Page, ServerField, Stop};
 use super::proxy;
 use super::tree::{Cat, Control, Mode, Thing};
-use super::window::EXCEPTED;
+use super::window::{EXCEPTED, POPUPS};
 use crate::strings::{location as location_words, settings as words};
 
 /// Where an item stands on the page (rule EL2).
@@ -882,6 +882,7 @@ fn list_items(
         "site_data.keep_for_sites" => words::KEEP_EMPTY,
         "blocking.off_for_sites" => words::OFFSITES_EMPTY,
         EXCEPTED => words::EXCEPTED_EMPTY,
+        POPUPS => words::POPUPS_EMPTY,
         proxy::BYPASS => words::BYPASS_EMPTY,
         _ => words::ANSWERS_EMPTY,
     };

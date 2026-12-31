@@ -16,7 +16,7 @@ use super::profile::{Context, Lists, Profile, change, choose_mode};
 use super::reset::plan;
 use super::search::{self, Found};
 use super::tree::{Back, Cat, Control, Kind, MODE_SETTINGS, Mode, Thing, shown_things, thing};
-use super::window::EXCEPTED;
+use super::window::{EXCEPTED, POPUPS};
 use super::{place, proxy, towns};
 use crate::strings::settings as words;
 
@@ -573,6 +573,7 @@ impl Page {
             "site_data.keep_for_sites" => self.profile.lists.keep.clone(),
             "blocking.off_for_sites" => self.profile.lists.off_sites.clone(),
             EXCEPTED => self.profile.lists.excepted.clone(),
+            POPUPS => self.profile.lists.popups.clone(),
             proxy::BYPASS => self.profile.lists.bypass.clone(),
             _ => self
                 .profile
@@ -1220,6 +1221,7 @@ impl Page {
                     "site_data.keep_for_sites" => self.profile.lists.keep.clear(),
                     "blocking.off_for_sites" => self.profile.lists.off_sites.clear(),
                     EXCEPTED => self.profile.lists.excepted.clear(),
+                    POPUPS => self.profile.lists.popups.clear(),
                     proxy::BYPASS => self.profile.lists.bypass.clear(),
                     _ => self.profile.lists.answers.clear(),
                 }
@@ -1304,6 +1306,7 @@ impl Page {
                     },
                     proxy::BYPASS => (words::Q_BYPASS_ALL_HEADING, words::Q_BYPASS_ALL_BODY),
                     EXCEPTED => (words::Q_EXCEPTED_ALL_HEADING, words::Q_EXCEPTED_ALL_BODY),
+                    POPUPS => (words::Q_POPUPS_ALL_HEADING, words::Q_POPUPS_ALL_BODY),
                     _ => (words::Q_ANSWERS_ALL_HEADING, words::Q_ANSWERS_ALL_BODY),
                 };
                 self.question = Some(Question {
@@ -1447,6 +1450,7 @@ impl Page {
                 self.after_act.retain(|(other, _)| *other != id);
                 self.after_act.push((id, words::PAGES_LINE.to_owned()));
             },
+            POPUPS => next.lists.popups.retain(|site| site != row_text),
             "blocking.off_for_sites" => {
                 next.lists.off_sites.retain(|site| site != row_text);
                 self.after_act.retain(|(other, _)| *other != id);

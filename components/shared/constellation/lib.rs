@@ -130,7 +130,12 @@ pub enum EmbedderToConstellationMessage {
     /// send a message to the Embedder when the screenshot is ready to be taken.
     RequestScreenshotReadiness(WebViewId),
     /// A response to a request to show an embedder user interface control.
-    EmbedderControlResponse(EmbedderControlId, EmbedderControlResponse),
+    /// The number is there when the answer is a choice that the user made just now.
+    EmbedderControlResponse(
+        EmbedderControlId,
+        EmbedderControlResponse,
+        Option<InputEventId>,
+    ),
     /// An action to perform on the given `UserContentManagerId`.
     UserContentManagerAction(UserContentManagerId, UserContentManagerAction),
     /// Update pinch zoom details stored in the top level window

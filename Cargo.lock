@@ -2349,7 +2349,7 @@ dependencies = [
 [[package]]
 name = "cssparser"
 version = "0.38.0"
-source = "git+https://github.com/Preckster/rust-cssparser?rev=5792b30f5f851e172349cb97b34fff98aaf31590#5792b30f5f851e172349cb97b34fff98aaf31590"
+source = "git+https://github.com/Preckster/rust-cssparser?rev=95951df30930d9c513c7197868f26321e3bc6a95#95951df30930d9c513c7197868f26321e3bc6a95"
 dependencies = [
  "cssparser-macros",
  "dtoa-short",
@@ -2362,7 +2362,7 @@ dependencies = [
 [[package]]
 name = "cssparser-macros"
 version = "0.7.1"
-source = "git+https://github.com/Preckster/rust-cssparser?rev=5792b30f5f851e172349cb97b34fff98aaf31590#5792b30f5f851e172349cb97b34fff98aaf31590"
+source = "git+https://github.com/Preckster/rust-cssparser?rev=95951df30930d9c513c7197868f26321e3bc6a95#95951df30930d9c513c7197868f26321e3bc6a95"
 dependencies = [
  "quote",
  "syn 2.0.119",
@@ -5666,7 +5666,7 @@ dependencies = [
 [[package]]
 name = "ipc-channel"
 version = "0.23.1"
-source = "git+https://github.com/Preckster/ipc-channel?rev=96e559b421aafdaa9e78c12f6384ea89069f8a42#96e559b421aafdaa9e78c12f6384ea89069f8a42"
+source = "git+https://github.com/Preckster/ipc-channel?rev=5d1d9943b48f0c0d1332c352a3bff732d8d021d1#5d1d9943b48f0c0d1332c352a3bff732d8d021d1"
 dependencies = [
  "crossbeam-channel",
  "libc",

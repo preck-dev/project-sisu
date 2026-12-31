@@ -46,6 +46,7 @@ pub const SHOWN: &[&str] = &[
     "protection.mode",
     "cookies.third_party",
     "cookies.third_party_sites",
+    "windows.popup_sites",
     "blocking.enabled",
     "blocking.off_for_sites",
     "blocking.update_lists",
@@ -75,6 +76,9 @@ pub const SHOWN: &[&str] = &[
 
 /// The list of the sites whose embedded sites keep their cookies (issue #2390).
 pub const EXCEPTED: &str = "cookies.third_party_sites";
+
+/// The list of the sites that may open tabs without a click (issue #2511).
+pub const POPUPS: &str = "windows.popup_sites";
 
 /// What the engine is told of cookies of embedded sites (`docs/design/third-party.md`).
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -6,7 +6,8 @@
 
 # New tabs that a page asks for
 
-Issue [#2490](https://github.com/preck-dev/project-sisu/issues/2490). A link with `target="_blank"`,
+Issues [#2490](https://github.com/preck-dev/project-sisu/issues/2490) and
+[#2520](https://github.com/preck-dev/project-sisu/issues/2520). A link with `target="_blank"`,
 a form with a `target`, and `window.open` reach the window through
 `WebViewDelegate::request_create_new`. Each rule has a short name.
 
@@ -31,10 +32,22 @@ a form with a `target`, and `window.open` reach the window through
   second one. The middle button gives none and takes away one that is left. A leave is of one input:
   a request counts only if the engine says that it came of that very click or key press, so one
   that was already on its way does not take the next. A press by a screen reader gives a leave too.
+  So does a choice in the list of a `<select>` (mouse, keys or screen reader): one leave for the
+  frame that holds the list, of that choice, counted from when it is made. A list that is closed
+  without a change of what is chosen gives none, nor does a page that takes its list away.
 - **NT6. Without a leave the request is refused** (`window.open` returns `null`), and the site button
   says "A new tab was blocked." with "Allow new tabs on this site".
 - **NT7. A site that was allowed** may open without a leave. Such a tab opens **behind**, never in front. The answer is kept for the site, in the profile, and "Block new tabs on this site" takes it
-  back. A private window keeps none, as for embedded sites: there every tab needs a click.
+  back. A private window keeps none, as for embedded sites: there every tab needs a click. Settings
+  list these sites under "Sites that may open new tabs", where one can be taken back (at once, in
+  open pages too), and "Your answers to sites" of "Clear browsing data" empties the list.
+  **Whose the answer is:** it is for the site that the question named, the site of the page. That
+  page and its frames of the same site have it (also an `about:blank` or `srcdoc` frame, which has
+  its parent's origin). A frame of another site in the page does not, and neither does a frame that the
+  `sandbox` attribute gives an opaque origin: both need a click, as on a site that was not allowed.
+  A frame of the same site that only a response header (CSP `sandbox`) sandboxes still has the
+  answer. The first
+  process says which origin asked (`CreateNewWebViewRequest::asker_origin`).
 - **NT8. Bounds.** An allowed site opens at most 3 tabs without a leave in 10 seconds. A window holds
   at most 20 tabs that were opened without a leave. Past either, the request is refused and said as
   in NT6. So a page cannot open without end, and cannot take the front without a click for each time.
