@@ -26,9 +26,12 @@ impl App {
     /// Whether key presses go to the page of the web that the engine draws: the keyboard is on
     /// the page (focus rules of issue #117), and the tab shows that page and not one of the
     /// window's own, nor the panel of the site button, which keeps Tab to itself.
+    ///
+    /// The open drop-down list of a `<select>` is the page's: the page is not told that the
+    /// keyboard left it, and it is given no key.
     pub(super) fn page_has_keyboard(&self) -> bool {
         self.engine.is_some() &&
-            self.focus == Focus::Page &&
+            matches!(self.focus, Focus::Page | Focus::Select(_)) &&
             self.tabs.active().content == Content::Web &&
             self.ours().is_none() &&
             !self.site.is_open()
@@ -39,6 +42,10 @@ impl App {
     /// page gets it. A press that counts for the permission questions is a click on the page for
     /// them (rule PG1).
     pub(super) fn page_key(&mut self, event: &keyboard::Event) {
+        // A key that the drop-down list took, or takes, is not the page's.
+        if self.select_keeps(event) {
+            return;
+        }
         let on_page = self.page_has_keyboard();
         // Typing in the page ends what was said of the groups. Only there: the Enter that folded
         // a group from its label comes this way too, and so does its release.
@@ -76,7 +83,7 @@ impl App {
     /// What the system's input method composed or committed goes to the field of the page that
     /// takes text, if the keyboard is on the page and a field has asked for an input method.
     pub(super) fn page_ime(&mut self, event: &input_method::Event) {
-        if !self.page_has_keyboard() {
+        if !self.page_has_keyboard() || self.select.is_some() {
             return;
         }
         let Some(engine) = &self.engine else {
