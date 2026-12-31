@@ -107,6 +107,8 @@ struct Second {
     left_out: u64,
     /// The screen's refreshes that went by, as the same numbers count them.
     refreshes: u64,
+    /// The screen gave a number of its last picture, but none of its refresh.
+    no_refresh_count: bool,
     screen_said: bool,
 }
 
@@ -225,6 +227,7 @@ impl Stats {
         second.draw.add(draw);
         second.hand_over.add(hand_over);
         second.screen_said |= on_screen.is_some();
+        second.no_refresh_count |= on_screen.is_some_and(|(_, refresh)| refresh == 0);
         if let Some((shown, left_out, refreshes)) = new {
             second.shown += shown;
             second.left_out += left_out;
@@ -237,7 +240,14 @@ impl Stats {
             let _ = writeln!(out, "{line}");
         }
         for (number, second) in &self.seconds {
-            let screen = if second.screen_said {
+            let screen = if second.no_refresh_count {
+                // Then it is not known how many of them a refresh took with it.
+                format!(
+                    "at least {} and at most {} new (the screen counts no refreshes)",
+                    second.shown,
+                    second.shown + second.left_out
+                )
+            } else if second.screen_said {
                 format!(
                     "{} new, {} left out, in {} refreshes",
                     second.shown, second.left_out, second.refreshes
@@ -376,6 +386,9 @@ mod tests {
         // Another window counts for itself, and a new swap chain starts again without a gap.
         stats.record_handed(at(1100), over(2, Some((500, 900))));
         stats.record_handed(at(1200), over(1, Some((2, 3))));
+        // A screen that counts no refreshes, as a virtual one: only bounds can be said.
+        stats.record_handed(at(2100), over(3, Some((7, 0))));
+        stats.record_handed(at(2200), over(3, Some((10, 0))));
         let report = stats.report();
         assert!(report.contains("the window's card: one\n"), "{report}");
         assert!(
@@ -390,6 +403,13 @@ mod tests {
         assert!(
             report.contains(
                 "second 1: on the screen 2 new, 0 left out, in 0 refreshes; handed over 2"
+            ),
+            "{report}"
+        );
+        assert!(
+            report.contains(
+                "second 2: on the screen at least 2 and at most 4 new \
+                 (the screen counts no refreshes); handed over 2"
             ),
             "{report}"
         );
