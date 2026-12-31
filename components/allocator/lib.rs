@@ -42,6 +42,65 @@ pub use crate::platform::*;
 
 type EnclosingSizeFn = unsafe extern "C" fn(*const c_void) -> usize;
 
+/// Gives the pages of freed memory back to the system, where the C library keeps them: glibc's `free` gives
+/// back little but the end of a heap, so what a page freed stays with the process. Does nothing elsewhere.
+///
+/// The C library's allocator is that of the whole program without the feature `use-jemalloc`, and that of
+/// the C and C++ libraries with it.
+pub fn give_free_memory_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim` may be called at any time, from any thread.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod trim_tests {
+    /// The resident memory of this process, in bytes.
+    fn resident() -> usize {
+        let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
+        let pages: usize = statm.split_whitespace().nth(1).unwrap().parse().unwrap();
+        // SAFETY: `sysconf` only reads.
+        pages * unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize
+    }
+
+    #[test]
+    fn freed_memory_between_blocks_in_use_goes_back_to_the_system() {
+        const SIZE: usize = 32 * 1024;
+        // 128 MiB in blocks that are too small to be mapped one by one.
+        let blocks: Vec<*mut libc::c_void> = (0..4096)
+            .map(|_| {
+                // SAFETY: the block is written within its size.
+                unsafe {
+                    let block = libc::malloc(SIZE);
+                    assert!(!block.is_null());
+                    libc::memset(block, 1, SIZE);
+                    block
+                }
+            })
+            .collect();
+        // Every eighth block stays, so that the holes are not at the end of the heap.
+        for (index, &block) in blocks.iter().enumerate() {
+            if index % 8 != 7 {
+                // SAFETY: allocated above and freed once.
+                unsafe { libc::free(block) };
+            }
+        }
+        let before = resident();
+        super::give_free_memory_back();
+        let after = resident();
+        for block in blocks.iter().skip(7).step_by(8) {
+            // SAFETY: allocated above and not freed yet.
+            unsafe { libc::free(*block) };
+        }
+        assert!(
+            before.saturating_sub(after) > 64 * 1024 * 1024,
+            "resident before {before}, after {after}"
+        );
+    }
+}
+
 /// # Safety
 /// No restrictions. The passed pointer is never dereferenced.
 /// This function is only marked unsafe because the MallocSizeOfOps APIs

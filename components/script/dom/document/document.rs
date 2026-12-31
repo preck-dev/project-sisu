@@ -244,7 +244,7 @@ use crate::dom::xpathevaluator::XPathEvaluator;
 use crate::dom::xpathexpression::XPathExpression;
 use crate::dom::{FlatTreeParent, RootedPromise, WeakRangeVec};
 use crate::event_loop::document_loader::{DocumentLoader, LoadType};
-use crate::event_loop::script_thread::{ScriptThread, SharedRwLocks};
+use crate::event_loop::script_thread::{ScriptThread, SharedRwLocks, with_script_thread};
 use crate::event_loop::timers::{OneshotTimerCallback, OneshotTimerHandle, OneshotTimers};
 use crate::fetch::fetch::DeferredFetchRecordInvokeState;
 use crate::fetch::network_listener::FetchResponseListener;
@@ -2788,6 +2788,7 @@ impl Document {
 
         // Step 2. Set document's completely loaded time to the current time.
         self.completely_loaded.set(true);
+        with_script_thread(|script_thread| script_thread.schedule_memory_trim());
         // Step 3. Let container be document's node navigable's container.
         // TODO
 
