@@ -132,7 +132,8 @@ impl Tab {
             url
         };
         let address = on_a(url.url().into_url());
-        let secure = on_a(secure_url.url().into_url());
+        let mut secure = on_a(secure_url.url().into_url());
+        secure.set_scheme("https").unwrap();
         let delegate = Rc::new(WebViewDelegateImpl::default());
         let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
             .delegate(delegate.clone())
@@ -183,13 +184,16 @@ impl Tab {
         self.hear(&format!("{name} did {what}"));
     }
 
-    /// Adds the frame `name` with the address `path` and waits until `ready` has said so.
+    /// Adds the frame `name` with the address `path` and waits until `ready` has said so and
+    /// the frame has loaded.
     fn add_frame(&self, name: &str, path: &str, ready: &str) {
         self.run(&format!(
             "const added = document.createElement('iframe'); added.name = '{name}'; \
+             added.onload = () => log.push('{name} loaded'); \
              added.src = '{path}'; document.body.append(added)"
         ));
         self.hear(&format!("{ready} ready"));
+        self.hear(&format!("{name} loaded"));
     }
 
     /// The page takes the keyboard back.
@@ -305,11 +309,15 @@ fn a_frame_that_was_clicked_takes_the_keyboard(multiprocess: bool) {
 fn a_frame_that_is_not_shown_gets_no_keyboard(multiprocess: bool) {
     let tab = Tab::new(multiprocess);
     tab.add_frame("mid", "/mid", "inner");
-    // A frame that goes elsewhere before it has loaded leaves no entry in the history.
-    while tab.run("frames.mid.document.readyState") != JSValue::String("complete".into()) {}
     // The page keeps a handle to the inner frame, whose document goes into the history.
+    let entries = tab.run("history.length");
     tab.run("window.kept = frames.mid.frames[0]; frames.mid.location = '/frame?next'");
     tab.hear("next ready");
+    assert_ne!(
+        tab.run("history.length"),
+        entries,
+        "no entry in the history"
+    );
     tab.take_back();
 
     tab.run("kept.focus()");
