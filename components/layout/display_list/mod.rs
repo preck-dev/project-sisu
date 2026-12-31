@@ -17,10 +17,11 @@ use gradient::WebRenderGradient;
 use layout_api::ReflowStatistics;
 use log::{debug, warn};
 use paint_api::display_list::{
-    DisplayListDepth, Nesting, PaintDisplayListInfo, SpatialTreeNodeInfo, TouchAction,
-    property_binding_key,
+    DisplayListDepth, Nesting, PaintDisplayListInfo, ScriptBlocks, SpatialTreeNodeInfo,
+    TouchAction, property_binding_key,
 };
 use paint_api::scene_work::SceneWork;
+use rustc_hash::FxHashMap;
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::id::{PipelineId, ScrollTreeNodeId};
@@ -137,6 +138,7 @@ struct HitTestItemDetails {
     spatial_id: ScrollTreeNodeId,
     scrollable_node_tag: ExternalScrollId,
     touch_action: TouchAction,
+    blocks: ScriptBlocks,
 }
 
 impl HitTestItemDetails {
@@ -144,7 +146,8 @@ impl HitTestItemDetails {
         if self.clip_chain_id != other.clip_chain_id ||
             self.spatial_id != other.spatial_id ||
             self.scrollable_node_tag != other.scrollable_node_tag ||
-            self.touch_action != other.touch_action
+            self.touch_action != other.touch_action ||
+            self.blocks != other.blocks
         {
             return false;
         }
@@ -157,7 +160,8 @@ impl HitTestItemDetails {
     /// then it is likely that `details` is not redundant and needs to be added to the display list.
     fn prevents_looking_at_older_items(&self, details: &HitTestItemDetails) -> bool {
         (self.scrollable_node_tag != details.scrollable_node_tag ||
-            self.touch_action != details.touch_action) &&
+            self.touch_action != details.touch_action ||
+            self.blocks != details.blocks) &&
             (self.spatial_id != details.spatial_id || self.rect.intersects(&details.rect))
     }
 }
@@ -184,6 +188,10 @@ pub(crate) struct DisplayListBuilder<'a> {
     /// The details of the previously added hit test items. This is used to avoid pushing
     /// redundant hit test items.
     previous_hit_test_items: VecDeque<HitTestItemDetails>,
+
+    /// The nodes over which a scroll waits for script, because of a listener on them or
+    /// above them.
+    blocked_nodes: &'a FxHashMap<OpaqueNode, ScriptBlocks>,
 
     /// The boxes that have a binding.
     moving: &'a MovingBoxes,
@@ -330,6 +338,7 @@ impl DisplayListBuilder<'_> {
         frame_focused: bool,
         cut: bool,
         last_list: &interest::LastList,
+        blocked_nodes: &FxHashMap<OpaqueNode, ScriptBlocks>,
     ) -> BuiltDisplayList {
         // Build the rest of the display list which inclues all of the WebRender primitives.
         let paint_info = &mut stacking_context_tree.paint_info;
@@ -377,6 +386,7 @@ impl DisplayListBuilder<'_> {
             webrender_display_list_builder: &mut webrender_display_list_builder,
             paint_info,
             previous_hit_test_items: Default::default(),
+            blocked_nodes,
             moving: &stacking_context_tree.moving,
             inspector_highlight: highlighted_dom_node.map(InspectorHighlight::for_node),
             paint_body_background: true,
@@ -1111,6 +1121,7 @@ impl DisplayListBuilder<'_> {
         self.previous_hit_test_items.push_back(details);
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn push_hit_test(
         &mut self,
         state: &TraversalState,
@@ -1119,6 +1130,7 @@ impl DisplayListBuilder<'_> {
         clip_override: Option<ClipChainId>,
         rect: LayoutRect,
         touch_action: TouchAction,
+        tag: Option<Tag>,
     ) {
         if rect.is_empty() {
             return;
@@ -1137,7 +1149,14 @@ impl DisplayListBuilder<'_> {
             spatial_id: state.spatial_id,
             scrollable_node_tag: external_scroll_node_id,
             touch_action,
+            // A box without a node of its own stands for the element that contains it.
+            blocks: tag
+                .or(state.containing_element_tag)
+                .and_then(|tag| self.blocked_nodes.get(&tag.node))
+                .copied()
+                .unwrap_or_default(),
         };
+        let blocks = details.blocks;
         if self.is_redundant_hit_test_item(&details) {
             return;
         }
@@ -1150,7 +1169,10 @@ impl DisplayListBuilder<'_> {
             common.clip_chain_id,
             common.spatial_id,
             common.flags,
-            (external_scroll_node_id.0, touch_action.encode()),
+            (
+                external_scroll_node_id.0,
+                touch_action.encode() | blocks.encode(),
+            ),
         );
     }
 }
@@ -1681,6 +1703,7 @@ impl Fragment {
                 None, /* clip_override */
                 rect.to_webrender(),
                 state.touch_action,
+                fragment.base.tag,
             );
         }
 
@@ -2092,6 +2115,7 @@ impl<'a> BuilderForBoxFragment<'a> {
                 clip_override,
                 self.border_rect,
                 touch_action,
+                self.fragment.box_fragment.base.tag,
             );
         }
     }

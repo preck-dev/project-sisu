@@ -5,8 +5,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The page test of a room for the page that is larger than any texture (issue #2504): the page
-//! is drawn smaller, is laid out as if it were not, and a click, the wheel and the place of a
-//! field are where the window has them. At the start of the engine, and after a change of size.
+//! is drawn smaller, is laid out as if it were not, and a click, the wheel and the places of a
+//! field and of a drop-down list are where the window has them. At the start of the engine, and
+//! after a change of size. A tab that the page opens is laid out like the page.
 //! It needs no display.
 //!
 //! The engine starts once in a process, so this is one test.
@@ -34,6 +35,10 @@ const PAGE: &str = "<!doctype html><html style=\"background:rgb(0,0,255)\"><head
     background:rgb(255,0,0)\"></div>\
     <input autocomplete=\"off\" style=\"position:absolute;left:20000px;top:20px;\
     width:300px;height:30px\">\
+    <select style=\"position:fixed;left:24000px;top:20px;width:300px;height:30px\">\
+    <option>one</option><option>two</option></select>\
+    <a href=\"/\" target=\"_blank\" style=\"position:fixed;left:26000px;top:20px;\
+    width:300px;height:30px\">a tab</a>\
     <script>\
     var x = 0, y = 0;\
     function show() { document.title = [innerWidth, innerHeight, x, y, scrollY].join(' '); }\
@@ -111,7 +116,8 @@ fn a_page_larger_than_a_texture_is_shown_and_pressed_where_it_is_seen() {
     // A failed check ends the process at once: stopping the engine after a panic can wait for
     // a page for ever.
     std::panic::set_hook(Box::new(|info| {
-        eprintln!("{info}");
+        // Not `eprintln!`: what that writes is kept back by the test harness, and lost here.
+        let _ = writeln!(std::io::stderr(), "{info}");
         std::process::exit(1);
     }));
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port on the loopback address");
@@ -125,7 +131,7 @@ fn a_page_larger_than_a_texture_is_shown_and_pressed_where_it_is_seen() {
 
     processes::as_asked();
     let large = PhysicalSize::new(LONG, 100);
-    let engine = Engine::new(|| {}, large, 1.0, address).expect("the engine starts");
+    let mut engine = Engine::new(|| {}, large, 1.0, address).expect("the engine starts");
     let long = LONG as f32;
 
     let mut scrolled = 0.0;
@@ -186,4 +192,27 @@ fn a_page_larger_than_a_texture_is_shown_and_pressed_where_it_is_seen() {
             [long, 100.0, last[0], last[1], scrolled],
         );
     }
+
+    // The window opens the list of a `<select>` where the page has it.
+    press(&engine, 24100.0, 35.0);
+    let ask = until(&engine, "the list", || engine.select_ask());
+    let area = ask.area;
+    for (is, wanted) in [
+        (area.x, 24000.0),
+        (area.y, 20.0),
+        (area.width, 300.0),
+        (area.height, 30.0),
+    ] {
+        assert!((is - wanted).abs() <= 6.0, "{area:?}");
+    }
+    engine.answer_select(ask.number, None);
+
+    // A click on a link opens a tab, and its page has the size that this one has.
+    let input = engine.mouse_button(true, PageButton::Left, 26100.0, 35.0);
+    engine.give_leave(input, false);
+    engine.mouse_button(false, PageButton::Left, 26100.0, 35.0);
+    let (_, tab) = until(&engine, "the tab", || engine.take_new_tabs().pop());
+    engine.adopt_tab(1, tab);
+    engine.select_tab(1);
+    says(&engine, "the page of the tab", [long, 100.0, 0.0, 0.0, 0.0]);
 }

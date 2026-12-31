@@ -356,6 +356,12 @@ required-features = ["window"]
 name = "tabs_page"
 required-features = ["window"]
 
+# The page test of the tabs that a page asks for (issue #2490): a link with a target, a form,
+# `window.open`, what closes a tab, and what is refused.
+[[test]]
+name = "new_tabs_page"
+required-features = ["window"]
+
 # The page test of find in the page and zoom (issue #365): a word that appears three times is found
 # in the engine and stepped through, and the zoom of a site is kept in the profile folder across a
 # restart and reset.

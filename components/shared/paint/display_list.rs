@@ -139,7 +139,7 @@ pub struct AxesScrollSensitivity {
     pub y: ScrollType,
 }
 
-pub use embedder_traits::TouchAction;
+pub use embedder_traits::{ScriptBlocks, TouchAction};
 
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
 pub enum SpatialTreeNodeInfo {
@@ -1347,10 +1347,11 @@ pub struct PaintDisplayListInfo {
     /// key and original color value so that the painter can animate the caret.
     pub caret_property_binding: Option<(PropertyBindingKey<ColorF>, ColorF)>,
 
-    /// Whether a `wheel` listener that is not passive was ever added in the document, so that
-    /// `Paint` may not scroll until script has had a wheel event
-    /// (`docs/design/wheel-without-script.md`).
-    pub can_prevent_wheel: bool,
+    /// What a listener on the window, the document or its root element could prevent, so that
+    /// `Paint` may scroll nowhere in the document until script has had the event
+    /// (`docs/design/wheel-without-script.md`). Listeners on other elements are said by the
+    /// hit test items.
+    pub blocks_everywhere: ScriptBlocks,
 
     /// What layout counted for painting: only the clips, [`DisplayListDepth::walks`] and
     /// [`DisplayListDepth::work`]. Of use only if layout is in the same process. Otherwise painting
@@ -1413,7 +1414,7 @@ impl PaintDisplayListInfo {
             paint_timing_report: PaintTimingReport::default(),
             paint_timing_info: PaintTimingInfo::now(),
             caret_property_binding: Default::default(),
-            can_prevent_wheel: false,
+            blocks_everywhere: Default::default(),
             depth: Default::default(),
         }
     }

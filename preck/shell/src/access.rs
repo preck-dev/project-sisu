@@ -81,6 +81,7 @@ mod pages;
 mod panel;
 mod question;
 mod report;
+mod select;
 mod settings;
 mod sidebar;
 mod suggestions;
@@ -106,6 +107,8 @@ pub use self::question::{answer_node, answer_of};
 use self::question::{notification_nodes, question_nodes};
 use self::report::report_nodes;
 pub use self::report::report_radio_of;
+use self::select::select_nodes;
+pub use self::select::{select_option_node, select_option_of};
 use self::settings::settings_nodes;
 pub use self::settings::{SettingsTree, settings_item_of, settings_node};
 use self::sidebar::sidebar_nodes;
@@ -283,6 +286,12 @@ const TAB_MENU_WINDOW: u64 = 1 << 32;
 /// The menu of a group, and its controls from [`GROUP_MENU_STOP`] on.
 pub const GROUP_MENU: NodeId = NodeId(38);
 const GROUP_MENU_STOP: u64 = 870_000;
+/// The drop-down list of a `<select>`, its groups and its options: a page may give it very many,
+/// so their numbers are far above the others and below [`TAB_MENU_WINDOW`].
+pub const SELECT: NodeId = NodeId(75);
+const SELECT_GROUP: u64 = 2_000_000_000;
+const SELECT_OPTION: u64 = 3_000_000_000;
+const SELECT_SPAN: u64 = 1_000_000_000;
 pub const DOWNLOADS_PANEL: NodeId = NodeId(84);
 const DOWNLOADS_PANEL_LIST: NodeId = NodeId(85);
 pub const DOWNLOADS_PAGE: NodeId = NodeId(86);
@@ -364,6 +373,8 @@ pub fn node_of(focus: Focus) -> NodeId {
         Focus::MenuButton => MENU_BUTTON,
         Focus::Menu(None) => MENU,
         Focus::Menu(Some(stop)) => menu_stop_node(stop),
+        Focus::Select(None) => SELECT,
+        Focus::Select(Some(option)) => select_option_node(option),
         Focus::TabMenu(None) => TAB_MENU,
         Focus::TabMenu(Some(stop)) => tab_menu_stop_node(stop),
         Focus::GroupMenu(None) => GROUP_MENU,
@@ -428,6 +439,13 @@ pub fn focus_of(node: NodeId, tabs: usize) -> Option<Focus> {
     }
     if let Some(stop) = menu_stop_of(node) {
         return Some(Focus::Menu(Some(stop)));
+    }
+    if node == SELECT {
+        return Some(Focus::Select(None));
+    }
+    // Before the menus, whose numbers have no upper end.
+    if let Some(option) = select_option_of(node) {
+        return Some(Focus::Select(Some(option)));
     }
     if node == TAB_MENU {
         return Some(Focus::TabMenu(None));
@@ -601,6 +619,9 @@ pub enum Part {
     Menu,
     MenuLine,
     MenuStop(crate::menu::Stop),
+    /// The open drop-down list of a `<select>` and an option of it.
+    SelectList,
+    SelectOption(usize),
     /// The open menu of a tab and an entry of it.
     TabMenu,
     TabMenuStop(crate::tab_menu::Stop),
@@ -760,6 +781,8 @@ pub struct State {
     /// The menu, while it is open, and whether its button carries the dot.
     pub menu: Option<crate::menu::Menu>,
     pub menu_dot: bool,
+    /// The drop-down list of the page's `<select>`, while it is open.
+    pub select: Option<crate::select::List>,
     /// The menu of a tab, while it is open.
     pub tab_menu: Option<crate::tab_menu::TabMenu>,
     /// The menu of a group of tabs, while it is open.
@@ -904,6 +927,9 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     }
     if state.menu.is_some() {
         window_children.push(MENU);
+    }
+    if state.select.is_some() {
+        window_children.push(SELECT);
     }
     if state.tab_menu.is_some() {
         window_children.push(TAB_MENU);
@@ -1242,6 +1268,9 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     downloads_nodes(state, layout, &mut nodes);
     if let Some(menu) = &state.menu {
         menu_nodes(menu, layout, &mut nodes);
+    }
+    if let Some(list) = &state.select {
+        select_nodes(list, layout, &mut nodes);
     }
     if let Some(menu) = &state.tab_menu {
         tab_menu_nodes(menu, layout, &mut nodes);

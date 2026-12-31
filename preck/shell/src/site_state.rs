@@ -32,6 +32,8 @@ pub enum Seen {
     /// A new document starts to load in the tab: by a link, an address typed, or a reload (rule
     /// SN3).
     NewDocument(Document),
+    /// The page asked for a tab and did not get one (rule NT6).
+    TabBlocked,
     /// The blocker was asked about a request of the page, and answered.
     Answered {
         /// The document whose request it is.
@@ -96,6 +98,8 @@ pub struct PageSite {
     /// for another site and are not it (yet).
     document: Option<Document>,
     early: Vec<Document>,
+    /// The page on screen asked for a tab and did not get one (rule NT6).
+    tab_blocked: bool,
     /// The site whose page is being loaded again for its exception: that page goes on counting
     /// as one that sent for another site (issue #2442). The first is for the page on screen,
     /// the second for the next document.
@@ -112,6 +116,7 @@ impl Default for PageSite {
             form: false,
             failed: false,
             another_site: false,
+            tab_blocked: false,
             document: None,
             early: Vec::new(),
             kept: None,
@@ -128,11 +133,13 @@ impl PageSite {
             Seen::NewDocument(document) => {
                 self.counter.new_document_of(document);
                 self.stale = false;
+                self.tab_blocked = false;
                 self.another_site = self.early.contains(&document);
                 self.kept = self.kept_for_next.take();
                 self.document = Some(document);
                 self.early.clear();
             },
+            Seen::TabBlocked => self.tab_blocked = true,
             Seen::Answered {
                 document,
                 cause,
@@ -228,6 +235,11 @@ impl SiteState {
     /// Says whether the page on screen is one of the window's own pages for a load that failed.
     pub fn set_failed(&mut self, failed: bool) {
         self.page.failed = failed;
+    }
+
+    /// Whether the page on screen asked for a tab and did not get one (rule NT6).
+    pub fn tab_blocked(&self) -> bool {
+        self.page.tab_blocked
     }
 
     /// Whether the page on screen sent for something of another site.
@@ -515,6 +527,7 @@ impl SiteState {
             Control::Ask(_) |
             Control::ChoosePlace |
             Control::Embedded |
+            Control::NewTabs |
             Control::OpenSystemSettings |
             // The window opens its page of settings (`app/permissions.rs`).
             Control::Settings => Pressed::Nothing,

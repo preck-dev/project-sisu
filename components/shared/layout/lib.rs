@@ -35,7 +35,7 @@ use background_hang_monitor_api::BackgroundHangMonitorRegister;
 use bitflags::bitflags;
 pub use container_timing_record::ContainerTimingRecord;
 use embedder_traits::{
-    NamedCursor, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails,
+    NamedCursor, ScriptBlocks, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails,
 };
 use euclid::{Point2D, Rect};
 use fonts::{FontContext, WebFontDocumentContext, WebFontSetDifference};
@@ -525,8 +525,13 @@ pub trait Layout {
     /// Marks that this layout needs to produce a new display list for rendering updates.
     fn set_needs_new_display_list(&self);
 
-    /// Script added a `wheel` listener that is not passive. The display lists from now on say so.
-    fn note_listener_that_can_prevent_wheel(&self);
+    /// What the listeners of the window and the document can prevent now. The display lists
+    /// from now on say so.
+    fn set_blocks_of_window_and_document(&self, blocks: ScriptBlocks);
+
+    /// What the listeners of this node can prevent now, over it and its flat tree descendants.
+    /// The display lists from now on say so.
+    fn set_blocks_of_node(&self, node: OpaqueNode, blocks: ScriptBlocks);
 
     /// How many boxes the last display list left out as too far from the visible area, for
     /// tests.

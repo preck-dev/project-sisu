@@ -71,12 +71,19 @@ impl App {
             blocked: if self.shows_a_site() && self.permissions.question().is_none() {
                 // A label that says something is blocked comes before the one that says that no
                 // place is chosen (rule PI8 with LQ3).
-                self.permissions.blocked_label().or_else(|| {
-                    self.engine
-                        .as_ref()
-                        .is_some_and(Engine::told_no_place)
-                        .then(|| strings::location::NO_PLACE_LABEL.to_owned())
-                })
+                self.permissions
+                    .blocked_label()
+                    .or_else(|| {
+                        self.engine
+                            .as_ref()
+                            .is_some_and(Engine::told_no_place)
+                            .then(|| strings::location::NO_PLACE_LABEL.to_owned())
+                    })
+                    .or_else(|| {
+                        self.site
+                            .tab_blocked()
+                            .then(|| strings::NEW_TAB_BLOCKED_LABEL.to_owned())
+                    })
             } else {
                 None
             },
@@ -85,6 +92,7 @@ impl App {
             downloads: self.downloads_bar(),
             downloads_page: self.downloads_screen(),
             menu: self.open_menu_data(),
+            select: self.select_data(),
             tab_menu: self.tab_menu_data(),
             group_menu: self.group_menu_data(),
             close_question: self.close_question,
@@ -143,6 +151,7 @@ impl App {
             self.settings_items.len(),
         );
         wanted.extend(menu_view::wanted(&self.surveyable_state()));
+        wanted.extend(crate::select_view::wanted(&self.surveyable_state()));
         wanted.extend(crate::tab_menu_view::wanted(&self.surveyable_state()));
         wanted.extend(crate::group_menu_view::wanted(&self.surveyable_state()));
         wanted.extend(self.sidebar().into_iter().flat_map(|side| {
@@ -384,9 +393,13 @@ impl App {
             request.action
         );
         let keyboard = request.action == AccessAction::Focus;
+        let press = request.action == AccessAction::Click;
         engine.forward_page_action(request);
         if keyboard {
             self.set_focus(Focus::Page)
+        } else if press {
+            // A press by an assistive tool counts as a click on the page (rule PG1).
+            self.page_clicked()
         } else {
             Task::none()
         }
@@ -467,6 +480,13 @@ impl App {
                 Some(ActionData::Value(value)) => self.group_named(&value),
                 _ => Task::none(),
             };
+        }
+        // Before the menu of a tab, whose numbers have no upper end.
+        if request.action == AccessAction::Click &&
+            let Some(option) = access::select_option_of(request.target_node)
+        {
+            eprintln!("preck-shell: an assistive tool pressed option {option} of a list");
+            return self.select_press(option);
         }
         if request.action == AccessAction::Click &&
             let Some(stop) = access::tab_menu_stop_of(request.target_node)

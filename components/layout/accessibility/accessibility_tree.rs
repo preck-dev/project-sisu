@@ -267,7 +267,11 @@ impl AccessibilityTree {
             return;
         };
         let damage_root = self.assert_node_for_id(&damage_root_id);
-        let hidden = false;
+        // The update may begin below an element which hides its subtree.
+        let hidden = damage_root
+            .borrow()
+            .ancestors()
+            .any(|ancestor| ancestor.borrow().is_hidden());
         let local_damage = damage_root.borrow_mut().update_subtree(
             damage_root.clone(),
             AccessibilityDamage::empty(),

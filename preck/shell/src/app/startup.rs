@@ -94,6 +94,7 @@ impl App {
                 app.apply_zoom();
                 app.apply_source();
                 app.apply_place();
+                app.apply_popup_sites();
                 app.restore_tabs();
                 if app.options.takes_second_starts &&
                     let Some(folder) = app.options.profile.clone()
@@ -377,6 +378,8 @@ impl App {
             downloads_menu: None,
             downloads_search: String::new(),
             menu: menu::MenuState::default(),
+            select: None,
+            select_took: None,
             tab_menu: None,
             downloads_said: None,
             card_said: None,

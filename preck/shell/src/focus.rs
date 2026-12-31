@@ -101,6 +101,9 @@ pub enum Focus {
     /// The downloads button, after the address field (rule DL5 of `docs/design/ux/downloads.md`),
     /// there from the first download of the window.
     Downloads,
+    /// The open drop-down list of the page's `<select>`, on one of its options
+    /// (`docs/design/ux/select.md`). `None` in a list with no option that can be chosen.
+    Select(Option<usize>),
     /// A button of the open downloads panel, by its place among the panel's stops
     /// (`download_page::Screen::stops`). While the panel is open Tab goes round them and nothing
     /// else, as it does in the site button's panel (rule DL6).
@@ -128,6 +131,13 @@ impl Focus {
     /// window's own pages, or else the page itself. A button that cannot be pressed is left out,
     /// as browsers leave out a disabled button.
     pub fn order(state: &State) -> Vec<Focus> {
+        if let Some(list) = &state.select {
+            return list
+                .enabled()
+                .into_iter()
+                .map(|option| Focus::Select(Some(option)))
+                .collect();
+        }
         if let Some(menu) = &state.group_menu {
             return menu
                 .stops()
@@ -251,6 +261,11 @@ impl Focus {
         {
             return self;
         }
+        if let Focus::Select(None) = self &&
+            state.select.is_some()
+        {
+            return self;
+        }
         if let Focus::TabMenu(None) = self &&
             state.tab_menu.is_some()
         {
@@ -300,6 +315,12 @@ impl Focus {
                 .map_or(Focus::Tab(state.active_tab), |_| {
                     Focus::GroupMenu(Some(GroupMenuStop::Name))
                 }),
+            // The drop-down list has gone: the keyboard is in the page. Or what had it in the
+            // list is no longer offered.
+            Focus::Select(_) => state
+                .select
+                .as_ref()
+                .map_or(Focus::Page, |list| Focus::Select(list.current)),
             // The menu of a tab has gone: the keyboard is on the shown tab. Or what had it in
             // the menu is no longer offered.
             Focus::TabMenu(_) => state
