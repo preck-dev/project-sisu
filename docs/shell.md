@@ -138,6 +138,7 @@ cd shell-<version>-linux-x86_64
 - **Systems.** x86-64 with glibc: Ubuntu 22.04 and newer, Debian 12 and 13, and the Fedora release that was current when it was built. Other distributions and ARM are not tried.
 - **What must be installed.** The archive brings no library. Its `README.txt` has the `apt` and `dnf` commands; a desktop installation usually has all of it. `preck-shell` is a script that looks for the libraries and names a missing one before it starts the program, `preck-shell.bin`.
 - **Display and drawing.** X11 or Wayland, in a desktop session. `--software` draws the window on the processor.
+- **Fonts.** They come from the system. With only the DejaVu fonts installed, as in the trial's containers, the Chinese text of `example.org` is drawn as empty boxes.
 - **What differs from Windows.** The libraries, Mesa and the graphics drivers come from the system and are updated by it, not by us. It is a `.tar.gz` with no installer and no menu entry. The limits of a Wayland window in [Using it](#using-it) apply.
 - **What was tried.** The release job starts it in containers of the systems above, in a virtual X server and in a Wayland compositor without a screen. Nobody has tried it with a graphics card's driver, on a real screen or in a desktop session.
 - **Licences.** `LICENSE`, `LICENCES.html` (the page that `--licences` opens, naming the tag), `licences/SYSTEM-LIBRARIES.txt` with the licence files of the libraries that it expects from the system, and `SOURCE.txt`, which names the tag and commit.
@@ -473,8 +474,8 @@ Where the output goes:
 | --- | --- | --- |
 | Windows (the published zip) | a double click or a shortcut | nowhere: the program is one for the desktop and there is no console window (see below). Nothing is kept. |
 | Windows | a terminal | that terminal |
-| Linux (no package is published) | a menu entry of the desktop | on a desktop that runs on systemd, usually the user's journal (`journalctl --user`), which keeps it after the program has ended; on others, often a file such as `~/.xsession-errors` |
-| Linux | a terminal | that terminal |
+| Linux | a menu entry of the desktop | on a desktop that runs on systemd, usually the user's journal (`journalctl --user`), which keeps it after the program has ended; on others, often a file such as `~/.xsession-errors` |
+| Linux | a terminal (as when the release's archive is started there) | that terminal |
 
 **No console window on Windows (issue #2256).** A release build of `preck-shell.exe` is a program for Windows' desktop (`src/main.rs`), because a console window beside the browser can have the keyboard when it opens. The program joins the console it was started from, so `--help`, `--version`, the checks and other messages show there. A shell does not wait for such a program unless it is asked to: in `cmd` type `start /wait preck-shell.exe --check` (in a `.cmd` file the wait happens by itself), in PowerShell `.\preck-shell.exe --check | Out-Host`, and then `%errorlevel%` or `$LASTEXITCODE` is the exit code. A debug build, such as the download of the Windows check, is still a console program with a console window.
 
