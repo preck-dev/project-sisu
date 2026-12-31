@@ -125,6 +125,27 @@ fn one_letter_again_goes_to_the_next_entry_with_it() {
 }
 
 #[test]
+fn a_space_inside_a_typed_word_is_a_letter_of_it() {
+    let options = ["Norway", "New York", "New Zealand"];
+    let mut list = List::new(
+        &[Group {
+            label: None,
+            options: options.iter().map(|name| choice(name, false)).collect(),
+        }],
+        &[],
+        false,
+    );
+    let now = Instant::now();
+    for letter in "new".chars() {
+        list.key(Key::Char(letter), now);
+    }
+    // The space takes no entry: the list stays and the word goes on.
+    assert_eq!(list.key(Key::Space, now), Some(Outcome::Stay));
+    list.key(Key::Char('z'), now);
+    assert_eq!(list.current, Some(2));
+}
+
+#[test]
 fn a_list_of_several_marks_entries_and_keeps_them() {
     let mut list = fruit(&[0], true);
     assert_eq!(list.press(2), Outcome::Stay);
