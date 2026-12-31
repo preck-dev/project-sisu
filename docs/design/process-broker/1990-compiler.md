@@ -26,9 +26,9 @@ Two compilers run at once in the whole browser. A share is given a second only w
 | --- | --- |
 | Threads that stay, more than 16 | Ended at the next look. |
 | A count that the first process cannot read | **Not held** while that lasts: the compiler goes on, and the log says so once for each compiler. The job and the wall time still hold. |
-| Threads that end before the next look | **Not held** by the count. The job's memory and the wall time bound them. |
+| Threads that end before the next look | **Not held** by the count. The job bounds the memory that the process commits, such as a thread's stack and environment block (TEB), and not what the kernel holds for each thread (its kernel stack and thread object): between two looks only the interval of the count bounds that. The wall time ends the compiler. |
 | Another process | Held by Windows: the job allows one. |
-| Memory, and processor time of all threads in the process's own code | Held by Windows: the job. |
+| Committed memory, and processor time of all threads in the process's own code | Held by Windows: the job. |
 | Processor time that the system spends for it, as in making threads | Not in the job's processor time. The wall time ends it. |
 
 **What it does not do.** A manager that only frames of other sites use, or whose site's own tab only gets its fetches answered by the service worker, keeps the share that it has. The share moves only at such a connection, job or match: a manager whose tab has left goes on in that share until such a connection, job or match comes from another tab of its site that may take it over, also while other tabs of the site that used it before stay open. A window that a page opened never takes over from a tab that the person opened. A person's tab that stays on the manager's site holds the share, whatever its other tabs do. A compile that already waits keeps the share that it was asked in. With the process split off the share of #2070 does not apply: a compile waits in turn by window, also by each window that a page opened. The pages then run in the first process, and a compiler gives limits on time and memory but no isolation.
