@@ -575,7 +575,8 @@ fn the_rule_fails_on_the_hidden_words_under_a_node_that_offers_text() {
 
 #[test]
 fn the_rule_lets_the_hidden_words_stay_in_a_run_nobody_is_offered() {
-    // As the tree is today: the words are in a text run that is passed over, below a group.
+    // Servo leaves hidden text out of its tree. This holds the limit of the rule: a text run that
+    // is passed over, below a group, is not offered to anybody.
     for words in HIDDEN_WORDS {
         let mut group = named(Role::Paragraph, "invisible", "");
         group.set_children(vec![NodeId(2)]);

@@ -75,6 +75,7 @@ mod select;
 pub use select::SelectAsk;
 mod location;
 mod page_message;
+mod page_size;
 mod stop;
 mod websites;
 
@@ -84,6 +85,7 @@ mod windows_location;
 mod zoom;
 
 pub(crate) use self::location::WATCH_EVERY;
+use self::page_size::Drawn;
 
 /// Opens the system's own settings at the page of the location, which the person is sent to when
 /// the system does not let this program use it (the button of rule LS4 of
@@ -1463,11 +1465,16 @@ pub struct Engine {
     active: usize,
     core: Rc<Core>,
     context: Rc<SoftwareRenderingContext>,
+    /// Pixels of the page's picture to one of the window: 1, or less where the page is too
+    /// large to be drawn as it is (`engine/page_size.rs`).
+    shrink: Cell<f32>,
+    /// The longest side of a picture that `context` can draw.
+    largest: u32,
     /// With `--share-picture`: what hands this window's picture to it as a shared texture.
     #[cfg(windows)]
     shared: Option<SharedPicture>,
-    /// What every page is given when it is made: the scale, the zoom, and whether the page of the
-    /// window has the keyboard.
+    /// What every page is given when it is made: the scale (the window's, made smaller by
+    /// `shrink`), the zoom, and whether the page of the window has the keyboard.
     scale: Rc<Cell<f32>>,
     zoom: Rc<Cell<f32>>,
     /// What the pages of this window are made from.
@@ -1608,9 +1615,11 @@ pub fn pages_card_replaced() -> bool {
 /// What the engine draws the pages into: in software, unless the card was asked for. Either way
 /// `driver` times the pictures.
 fn page_context(
-    size: PhysicalSize<u32>,
+    room: PhysicalSize<u32>,
     driver: Rc<dyn RefreshDriver>,
-) -> Result<Rc<SoftwareRenderingContext>, EngineError> {
+) -> Result<PageContext, EngineError> {
+    // What it can draw is known only once it is there.
+    let size = Drawn::within(room, page_size::ALWAYS).size;
     let processor = || SoftwareRenderingContext::new_with_refresh_driver(size, driver.clone());
     let (context, on_card) = match CARD_FOR_PAGES.get() {
         Some(&fast) => crate::drawing::card_or_processor(
@@ -1635,7 +1644,21 @@ fn page_context(
             );
         }
     }
-    Ok(Rc::new(context))
+    let largest = page_size::largest_of(&context);
+    let drawn = Drawn::within(room, largest);
+    context.resize(drawn.size);
+    Ok(PageContext {
+        context: Rc::new(context),
+        largest,
+        shrink: drawn.shrink,
+    })
+}
+
+/// The three are fields of [`Engine`].
+struct PageContext {
+    context: Rc<SoftwareRenderingContext>,
+    largest: u32,
+    shrink: f32,
 }
 
 const GL_RENDERER: u32 = 0x1F01;
@@ -1940,7 +1963,11 @@ impl Engine {
     /// A window's part of the engine, with no page yet.
     fn over(
         core: Rc<Core>,
-        context: Rc<SoftwareRenderingContext>,
+        PageContext {
+            context,
+            largest,
+            shrink,
+        }: PageContext,
         clock: Clock,
         scale: f32,
         zoom: f32,
@@ -1956,7 +1983,7 @@ impl Engine {
         let home = Rc::new(Home {
             core: core.clone(),
             context: context.clone(),
-            scale: Rc::new(Cell::new(scale)),
+            scale: Rc::new(Cell::new(scale * shrink)),
             zoom: Rc::new(Cell::new(zoom)),
             proxy_password: Rc::default(),
             unasked: RefCell::default(),
@@ -1970,6 +1997,8 @@ impl Engine {
             active: 0,
             core,
             context,
+            shrink: Cell::new(shrink),
+            largest,
             scale: home.scale.clone(),
             zoom: home.zoom.clone(),
             home,
@@ -2625,16 +2654,38 @@ impl Engine {
             .set(shared.crashed.borrow().is_some());
     }
 
-    /// Makes the page `size` physical pixels, at `scale` physical pixels to a logical one.
+    /// Gives the page a room of `size` physical pixels, at `scale` physical pixels to a logical
+    /// one. A page too large to be drawn like that is drawn smaller (`engine/page_size.rs`);
+    /// the window sees it only in the size of the pictures.
     pub fn resize(&self, size: PhysicalSize<u32>, scale: f32) {
+        let drawn = Drawn::within(size, self.largest);
+        self.shrink.set(drawn.shrink);
+        let scale = scale * drawn.shrink;
         self.scale.set(scale);
         for view in &self.views {
             view.webview.set_hidpi_scale_factor(Scale::new(scale));
         }
         // The pages share one rendering context, so one resize is the size of all of them.
-        self.view()
-            .webview
-            .resize(PhysicalSize::new(size.width.max(1), size.height.max(1)));
+        self.view().webview.resize(drawn.size);
+    }
+
+    /// The place `x`, `y` of the window's page area in the page's picture.
+    fn in_picture(&self, x: f32, y: f32) -> DevicePoint {
+        let shrink = self.shrink.get();
+        DevicePoint::new(x * shrink, y * shrink)
+    }
+
+    /// The other way: a place that the engine named in the page's picture, in the window's page
+    /// area.
+    fn in_window(&self, area: InputArea) -> InputArea {
+        let shrink = self.shrink.get();
+        InputArea {
+            x: area.x / shrink,
+            y: area.y / shrink,
+            width: area.width / shrink,
+            height: area.height / shrink,
+            secret: area.secret,
+        }
     }
 
     /// What times the pictures: the window tells it which screen it is on.
@@ -2705,7 +2756,7 @@ impl Engine {
     }
 
     fn give_move(&self, x: f32, y: f32) {
-        let event = MouseMoveEvent::new(DevicePoint::new(x, y).into());
+        let event = MouseMoveEvent::new(self.in_picture(x, y).into());
         let _ = self
             .view()
             .webview
@@ -2720,7 +2771,7 @@ impl Engine {
         } else {
             MouseButtonAction::Up
         };
-        let event = MouseButtonEvent::new(action, button.into(), DevicePoint::new(x, y).into());
+        let event = MouseButtonEvent::new(action, button.into(), self.in_picture(x, y).into());
         let input: u64 = self
             .view()
             .webview
@@ -2767,7 +2818,7 @@ impl Engine {
     pub fn start_autoscroll(&self, x: f32, y: f32) -> Option<(bool, bool)> {
         self.view()
             .webview
-            .start_autoscroll(DevicePoint::new(x, y))
+            .start_autoscroll(self.in_picture(x, y))
             .map(|axes| (axes.sideways, axes.up_and_down))
     }
 
@@ -2775,7 +2826,7 @@ impl Engine {
     pub fn set_autoscroll_speed(&self, x: f32, y: f32) {
         self.view()
             .webview
-            .set_autoscroll_speed(DeviceVector2D::new(x, y));
+            .set_autoscroll_speed(DeviceVector2D::new(x, y) * self.shrink.get());
     }
 
     /// Ends it, in whichever tab it was.
@@ -2813,12 +2864,12 @@ impl Engine {
             PageWheel::Pixels { x, y } => (x, y),
         };
         let delta = WheelDelta {
-            x: f64::from(dx),
-            y: f64::from(dy),
+            x: f64::from(dx * self.shrink.get()),
+            y: f64::from(dy * self.shrink.get()),
             z: 0.0,
             mode: WheelMode::DeltaPixel,
         };
-        let mut event = WheelEvent::new(delta, DevicePoint::new(x, y).into(), Modifiers::default());
+        let mut event = WheelEvent::new(delta, self.in_picture(x, y).into(), Modifiers::default());
         event.glide = wheel.is_a_step();
         let _ = self
             .view()
@@ -2858,11 +2909,8 @@ impl Engine {
 
     /// Where the field of the page that has the keyboard is, if one does and it takes text.
     pub fn input_area(&self) -> Option<InputArea> {
-        self.view()
-            .shared
-            .input_method
-            .borrow()
-            .map(|(_, area)| area)
+        let (_, area) = (*self.view().shared.input_method.borrow())?;
+        Some(self.in_window(area))
     }
 
     /// Whether the page has the keyboard: it is told when the keyboard goes into the window's own

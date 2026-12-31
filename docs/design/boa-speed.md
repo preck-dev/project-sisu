@@ -1595,6 +1595,15 @@ The review found two faults in the build of the replays, both in `Function` and 
 - **`fewer-passes`: 0.4% fewer instructions.** The search for a direct `eval` takes what blocks, loops and arrow functions know already, and private names are looked for only if one was read. Counted on all 99 sites on top of `plain-define`: 0.37% in the sum and 0.47% in the mean. The limit, set before, was a mean of 0.5%. The branch `topic/fewer-passes` of the fork keeps it; its tests and Test262 are clean.
 - **A shorter `realloc` in jemalloc: 1.2% fewer instructions on the 99 sites, dropped.** jemalloc's own takes 530 instructions for a small block, and vectors that grow call it 19 million times; a new block, a copy and a free take about 130. These counts come from profiles that are not in the repository. But the published browser does not have jemalloc (section 1), so nobody would have gained by it.
 - **mimalloc in place of jemalloc: not a result.** The first table had it 2 times faster than the C library's allocator. That was wrong: four of the ten sites had stopped early (why is not known: the first three scripts of one of them run to their end under the benchmark's cap on address space), and a program that stops early looks fast. Over the six sites that finished, it takes about 1.2 times less than the C library's allocator, which is what jemalloc brings there too. `bench.py` now leaves a site that one build does not finish out of every row and says so.
+- **Short ways for built-ins (issues 2382 and 2481): loops got about twice as fast by their instructions, the sites did not gain, not merged (31 December 2026).** Known names read from their remembered place, the flags of a regular expression, `instanceof`, `Array.from`, `test`, `slice`, `Object.keys` and `in` take a short way. One turn of a small loop with `test` went from 9,628 to 2,974 instructions, with `slice(1)` of four elements from 8,207 to 3,496, with `Object.keys` of five from 6,785 to 3,673 and with `in` from 965 to 584; their time was not measured. At the sites: replays of positions 100, 57 and 89, both builds with a recorded profile of their own, ten rounds in turns, the script threads. A round was done again above a load of 10, not of 6 as usual. The ranges are 95% ones of the mean difference.
+
+  | Position | CPU cycles, before | with the change | instructions |
+  | --- | ---: | ---: | ---: |
+  | 100 | 63.4 G | -2.2% ± 4.5 | -2.8% |
+  | 57 | 53.5 G | **+3.8% ± 2.3** | +1.3% |
+  | 89 | 83.7 G | +3.2% ± 3.8 | +3.4% |
+
+  No position got faster beyond the spread and 57 got slower beyond it. Loops that got about twice as fast did not help the sites, where instructions rose by 1.3% at 57 and 3.4% at 89. Why they rose is not proven. The two programs show that the compiler inlined the ordinary property read, which the change does not touch, differently. The branch `topic/cheap-builtins` of the fork keeps it (fork pull request 212). At the measured commit, `7180e6d3`, its tests passed and Test262 lost nothing.
 
 ### Calls and returns, step by step (issue 1961), 26 December 2026
 
