@@ -538,6 +538,146 @@ jobs:
           $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$env:TAG"
           "Attached $($names -join ', ') to $url" | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
 
+  # Issue #2498: the archive for Linux (x86-64). A job of its own, so that a failure of this one or
+  # of the zip for Windows does not keep the other from the release page. It builds in a container
+  # of the oldest system that the archive is for and tries it in containers of each system that
+  # it names (etc/ci/linux-release). Nothing is attached if a trial fails.
+  linux:
+    name: Linux archive of the browser window
+    runs-on: ubuntu-24.04
+    # Two builds with fat LTO, and the trials.
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # As in the first job.
+      - name: Take the engine of a trial
+        if: ${{ inputs.engine && inputs.engine != 'as-released' }}
+        env:
+          TRIAL: ${{ inputs.trial }}
+          TRIAL_ENGINE: ${{ inputs.engine }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TRIAL -ne 'true') { throw "Only a trial takes an engine: a release is built with RELEASE_ENGINE." }
+          "RELEASE_ENGINE=$env:TRIAL_ENGINE" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
+      - name: Read the tag and check that its release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_GIVEN: ${{ github.event.release.tag_name || inputs.tag }}
+          TRIAL: ${{ inputs.trial }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TRIAL -eq 'true') {
+            if ($env:TAG_GIVEN) { throw "A trial takes no tag: leave the tag empty, or do not ask for a trial." }
+            "REF=$env:GITHUB_SHA" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+            exit 0
+          }
+          if ($env:TAG_GIVEN -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') {
+            throw "The tag '$env:TAG_GIVEN' is not of the form v1.2.3 (or v1.2.3-rc.1)."
+          }
+          $version = $env:TAG_GIVEN.Substring(1)
+          gh release view $env:TAG_GIVEN --repo $env:GITHUB_REPOSITORY --json tagName,isDraft,isPrerelease
+          if ($LASTEXITCODE -ne 0) { throw "The repository has no release for the tag '$env:TAG_GIVEN'. Publish the release first." }
+          "REF=refs/tags/$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "TAG=$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "VERSION=$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "ASSET=shell-$version-linux-x86_64" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "SOURCE_REF=$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
+      - name: Check out the code at the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+
+      - name: Name a trial after the version of the program
+        if: ${{ inputs.trial }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $line = Select-String -Path preck/shell/Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+          if (-not $line) { throw 'preck/shell/Cargo.toml has no version' }
+          $version = $line.Matches[0].Groups[1].Value
+          "TAG=v$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "VERSION=$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "ASSET=shell-$version-linux-x86_64-trial-$env:RELEASE_ENGINE" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "SOURCE_REF=$env:GITHUB_SHA" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
+      # The scripts are those of the commit of this workflow, so that a tag from before them can
+      # still be built by hand. They are put aside, so that the checkout of the tag stays as it is.
+      - name: Get the scripts of the Linux archive
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-tools
+          sparse-checkout: etc/ci
+          persist-credentials: false
+
+      - name: Put the scripts aside and check the tag
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Move-Item release-tools "$env:RUNNER_TEMP/release-tools"
+          $tools = "$env:RUNNER_TEMP/release-tools/etc/ci"
+          python3 "$tools/check_release_version.py" $env:TAG preck/shell/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "The tag $env:TAG does not name the version of the program" }
+          python3 "$tools/check_legal_texts.py" .
+          if ($LASTEXITCODE -ne 0) { throw "The tag $env:TAG has legal wording that is still to be written (issue #172)" }
+
+      # The runner's image carries much that the build does not use, and two builds need the room.
+      - name: Make room on the disk
+        timeout-minutes: 15
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /usr/share/swift /usr/lib/jvm
+          df -h /
+
+      - name: Build the archive and try it in containers (etc/ci/linux-release/run.sh)
+        env:
+          PLAIN: ${{ inputs.plain }}
+          TRIAL: ${{ inputs.trial }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:REPOSITORY = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          $env:ORIGIN = "release $env:TAG, run $env:GITHUB_RUN_ID of the release build"
+          if ($env:TRIAL -eq 'true') { $env:ORIGIN = "a trial build, run $env:GITHUB_RUN_ID of the release build" }
+          bash "$env:RUNNER_TEMP/release-tools/etc/ci/linux-release/run.sh" . "$env:RUNNER_TEMP/release-files" $env:TAG $env:SOURCE_REF $env:ASSET
+          if ($LASTEXITCODE -ne 0) { throw 'the Linux archive was not built, or a trial of it failed' }
+
+      - name: Keep the archive of a trial as a result of the run
+        if: ${{ inputs.trial }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ASSET }}
+          path: |
+            ${{ runner.temp }}/release-files/${{ env.ASSET }}.tar.gz
+            ${{ runner.temp }}/release-files/${{ env.ASSET }}.tar.gz.sha256
+            ${{ runner.temp }}/release-files/tests
+          retention-days: 5
+          if-no-files-found: error
+
+      - name: Attach the archive and the SHA-256 file to the release
+        if: ${{ !inputs.trial }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$env:RUNNER_TEMP/release-files"
+          $names = @("$env:ASSET.tar.gz", "$env:ASSET.tar.gz.sha256")
+          if (Test-Path "$out/$env:ASSET.profdata") { $names += "$env:ASSET.profdata" }
+          gh release upload $env:TAG @($names | ForEach-Object { "$out/$_" }) --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+          $assets = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[] | [.name, .size, .state] | @tsv'
+          if ($LASTEXITCODE -ne 0) { throw 'gh release view failed' }
+          foreach ($name in $names) {
+            $size = (Get-Item (Join-Path $out $name)).Length
+            if (-not ($assets | Where-Object { $_ -eq "$name`t$size`tuploaded" })) { throw "The release does not show $name as uploaded with $size bytes" }
+          }
+          if ("$env:ASSET.profdata" -notin $names -and ($assets | Where-Object { $_.StartsWith("$env:ASSET.profdata`t") })) {
+            gh release delete-asset $env:TAG "$env:ASSET.profdata" --yes --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -ne 0) { throw 'gh release delete-asset failed' }
+          }
+
   # Issue #621: a release build gives a child process only the variables of the release
   # list (no PATH, TEMP or TMP; docs/design/process-split.md, 3.7), and the checks of pull
   # requests are debug builds. So servoshell is built in release mode here too, and the
