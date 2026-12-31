@@ -30,9 +30,10 @@ nothing, so that two pull requests that each add a step do not conflict over a n
 a step has no item, an item names no step, a name is there twice, or a step has no `name:`.
 
 The workflows and the list under the heading "The required checks" of docs/checks/branch-protection.md must agree too, since the rulesets require
-the checks by name. It exits with 1 when a name in the list is no job's name, or when a part of a build workflow
-(etc/ci/builds_needed.py, `PARTS`) is not a job of its own: id and name as there, run only when its group is wanted,
-the one list of steps, and awaited by the deleting of stores and the download. A build workflow has no `matrix.`,
+the checks by name. The list is that of `dev`; `main` requires it without the comparison of the build-check pictures.
+It exits with 1 when a name in the list is no job's name, when that comparison is not a job of its name, or when a
+part of a build workflow (etc/ci/builds_needed.py, `PARTS`) is not a job of its own: id and name as there, run only
+when its group is wanted, the one list of steps, and awaited by the deleting of stores and the download. A build workflow has no `matrix.`,
 and its job that says which files changed has another name in a draft. `--self-test` breaks these and the
 rules of the tables.
 
@@ -64,6 +65,8 @@ REQUIRED_DOC = os.path.join("docs", "checks", "branch-protection.md")
 REQUIRED_HEADING = "## The required checks"
 ITEM_NAME = re.compile(r"^- `([^`]+)`")
 PARTS_SCRIPT = os.path.join("etc", "ci", "builds_needed.py")
+# The job of the Linux workflow that is required though it is no part (issue #2428).
+COMPARED_JOB, COMPARED_NAME = "build-check-compared", "Linux build-check pictures compared"
 CHECK_WORKFLOWS = tuple(
     os.path.join(".github", "workflows", name)
     for name in ("build-linux.yml", "build-windows.yml", "clippy.yml", "dependencies.yml", "sign-off.yml", "style.yml")
@@ -242,6 +245,10 @@ def required_problems(files: dict[str, str]) -> list[str]:
             for group in groups:
                 if group not in needs:
                     problems.append(f"{path}: the job `{job}` must need `{group}`.")
+    linux = WORKFLOWS["Linux"]
+    wanted.append(COMPARED_NAME)
+    if job_line(job_blocks(files[linux]).get(COMPARED_JOB, ""), "name") != COMPARED_NAME:
+        problems.append(f"{linux}: the job `{COMPARED_JOB}` must be called `{COMPARED_NAME}`.")
     for path in CHECK_WORKFLOWS:
         if path not in WORKFLOWS.values():
             wanted += [job_line(body, "name") for body in job_blocks(files[path]).values()]
@@ -282,6 +289,8 @@ def self_test(root: str) -> list[str]:
         ("a part the download does not await", windows, "needs: [build, window, unit, boa]\n", "needs: [build]\n"),
         ("a name the list lacks", REQUIRED_DOC, "\n- `Sign-off`", "\n"),
         ("a name of no job", REQUIRED_DOC, "\n- `Sign-off`", "\n- `Signoff`\n- `Sign-off`"),
+        ("a list without the comparison", REQUIRED_DOC, "\n- `Linux build-check pictures compared`", ""),
+        ("a comparison under another name", linux, "name: Linux build-check pictures compared\n", "name: Compared\n"),
         ("a job with another name", CHECK_WORKFLOWS[-1], "name: Style\n    ", "name: Styles\n    "),
     ):
         broken = dict(good)
