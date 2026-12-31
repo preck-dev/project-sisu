@@ -161,6 +161,8 @@ pub struct Lists {
     /// The sites in the address field whose embedded sites keep their cookies
     /// (`cookies.third_party_sites`): site names, as the engine compares them.
     pub excepted: Vec<String>,
+    /// The sites that may open tabs without a click (`docs/design/ux/new-tabs.md`, NT7).
+    pub popups: Vec<String>,
     pub answers: Vec<Answer>,
     /// What was taken back and not answered since (rule PU6).
     pub taken_back: Vec<TakenBackNote>,

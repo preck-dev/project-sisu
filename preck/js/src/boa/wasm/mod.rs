@@ -31,8 +31,10 @@ pub use bridge::{
     memory_grow, memory_new, memory_resizable_buffer, memory_size, set_wrapper, table_get,
     table_grow, table_length, table_new, table_set, tag_new,
 };
-pub use compile::{Owner, Refusal, compile, compile_for, compile_off_thread, throw_refusal};
-pub use limits::{MODULE_BYTES, in_use};
+pub use compile::{
+    Owner, Refusal, Unshared, compile, compile_for, compile_off_thread, settle, throw_refusal,
+};
+pub use limits::{MODULE_BYTES, collections_for_limits, in_use};
 pub use preck_wasm_compiler::{Compiler, Reply};
 use preck_wasm_compiler::{FEATURES_ON, load};
 use wasmparser::{Operator, Parser, Payload, TypeRef, Validator};
@@ -216,16 +218,30 @@ fn build(bytes: &[u8], wanted: &dyn Fn() -> bool) -> Result<Module, Refusal> {
         .ok_or(Refusal::Limit("modules cannot be compiled here"))?;
     match compiler.compile(bytes, wanted) {
         Some(Reply::Compiled { of, artifact }) => {
-            let code = limits::Code::take(artifact.len()).ok_or(Refusal::Limit(
-                "too much compiled code is held by this process",
-            ))?;
+            let code = limits::Code::take(artifact.len());
+            let waiting = match code {
+                Some(_) => None,
+                None => Some(
+                    limits::CodeWaiting::take(artifact.len())
+                        .ok_or(Refusal::Limit(compile::CODE_FULL))?,
+                ),
+            };
             let inner = load(engine(), bytes, of, &artifact)
                 .map_err(|_| Refusal::Limit("the compiled module cannot be loaded"))?;
-            Ok(Module {
-                inner,
-                sections: Arc::new(sections::read(bytes)),
-                code: Arc::new(code),
-            })
+            let sections = Arc::new(sections::read(bytes));
+            match (code, waiting) {
+                (Some(code), _) => Ok(Module {
+                    inner,
+                    sections,
+                    code: Arc::new(code),
+                }),
+                (None, waiting) => Err(Refusal::CodeFull(Unshared {
+                    inner,
+                    sections,
+                    bytes: artifact.len(),
+                    _waiting: waiting.expect("taken when there was no share"),
+                })),
+            }
         },
         Some(Reply::Invalid(message)) => Err(Refusal::Invalid(message)),
         None => Err(Refusal::Limit(

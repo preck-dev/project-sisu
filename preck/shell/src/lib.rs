@@ -145,6 +145,7 @@ pub mod loading;
 pub mod look;
 pub mod menu;
 pub mod motion;
+pub mod new_tab;
 pub mod notice;
 pub mod notification;
 #[cfg(feature = "window")]

@@ -29,6 +29,21 @@ pub(crate) fn pages_above(
         .collect()
 }
 
+/// Whether a click or key press on the page `clicked` counts for the page `asker`: itself, a
+/// page above the clicked one, or a page below it of the same origin. A frame of another site
+/// gets nothing from a click on the page around it.
+/// <https://html.spec.whatwg.org/multipage/#activation-notification>
+pub(crate) fn click_reaches(
+    clicked: PipelineId,
+    asker: PipelineId,
+    parent_of: impl Fn(PipelineId) -> Option<PipelineId>,
+    same_origin: impl FnOnce() -> bool,
+) -> bool {
+    clicked == asker ||
+        pages_above(clicked, &parent_of).contains(&asker) ||
+        (pages_above(asker, &parent_of).contains(&clicked) && same_origin())
+}
+
 /// Whether the list of the origins above that a page says is one of the pages above it, whose
 /// recorded origins `above` holds, the nearest first: no longer than those pages, and each entry
 /// opaque or the origin of the page at its place. A shorter list, or an opaque entry, only hides.
@@ -186,5 +201,17 @@ mod tests {
         assert!(told.1.is_empty());
 
         assert!(details_to_tell(None).is_none());
+    }
+
+    #[test]
+    fn a_click_counts_for_the_page_those_above_and_those_below_of_its_origin() {
+        let reaches =
+            |clicked, asker, same| click_reaches(page(clicked), page(asker), parent_of, || same);
+        assert!(reaches(2, 2, false));
+        assert!(reaches(4, 2, false));
+        assert!(reaches(4, 1, false));
+        assert!(reaches(1, 4, true));
+        assert!(!reaches(1, 2, false));
+        assert!(!reaches(2, 3, true));
     }
 }

@@ -11,7 +11,7 @@
 
 **In short.** Of the 169, 56 mend or add something that our fork had already, 22 are taken over, 6 can come later, and 85 do not concern us. New changes are looked through every eight hours, together with Servo's.
 
-**Not in the browser yet:** the two of the topic `string-edges` (a93e0b3ff and ca3d7431a, Preckster/boa 231). The other 20 came with the pin 521cef21 (Preckster/boa 226 to 230).
+**In the browser:** all 22 that are taken. 20 came with the pin 521cef21 (Preckster/boa 226 to 230), the two of the topic `string-edges` (a93e0b3ff and ca3d7431a, Preckster/boa 231) with the pin 40cda3f7.
 
 ## How they were judged
 
@@ -78,7 +78,7 @@ It can move, but not now. A trial merge of Boa's `main` into `preck-0.22` (020c4
 | 5c699c06a | chore(deps): bump rstest from 0.26.1 to 0.27.0 | not for us | dependencies of tests |
 | 5cee37eba | fix(engine): correct WithBaseObject and HasBinding semantics for with calls | taken | `compiled-results` |
 | 970ea933e | fix(engine): keep pending return value in a dedicated slot across finally | ours has it | `random-programs` |
-| a93e0b3ff | fix(string): reject signed Infinity and non-decimal literals in StringToNumber | taken | `string-edges` (not in the pin yet) |
+| a93e0b3ff | fix(string): reject signed Infinity and non-decimal literals in StringToNumber | taken | `string-edges` |
 | 3046147f3 | chore(deps): migrate jemallocator -> tikv-jemallocator | not for us | the allocator of Boa's benchmarks and command line |
 | f9ad3d83f | chore(deps): bump the rust-dependencies group with 5 updates | not for us | dependencies |
 | 39cd11214 | chore(deps): bump the ci-dependencies group with 3 updates | not for us | dependencies of Boa's workflows |
@@ -176,7 +176,7 @@ It can move, but not now. A trial merge of Boa's `main` into `preck-0.22` (020c4
 | 6a6639347 | Analyze the scopes of computed class method keys | ours has it | `parameter-expressions` and `right-scripts-2` |
 | 04d433da1 | Implement multiple bug fixes and performance improvements | taken | its part about the active function: `pending-state`; the rest is in `derived-return`, `super-write`, `prototype-caches` and `lean-calls` |
 | 667512187 | fix(cli): Return a nonzero exit status on flowgraph errors | not for us | Boa's command line |
-| ca3d7431a | fix(string): avoid dangling pointer on empty slice | taken | `string-edges` (not in the pin yet) |
+| ca3d7431a | fix(string): avoid dangling pointer on empty slice | taken | `string-edges` |
 | 3868c3bd9 | Typo in --flowgraph-direction default: "top-top-bottom" should be "top-to-bottom" | not for us | Boa's command line |
 | 835daa93e | fix(typed_array): skip undefined elements in toLocaleString after the buffer is detached | taken | `built-in-results` |
 | 49e51211f | fix(engine): don't panic when a sort comparator is inconsistent | ours has it | `interrupt` brought a sort of its own that bears any comparison |
@@ -190,7 +190,7 @@ It can move, but not now. A trial merge of Boa's `main` into `preck-0.22` (020c4
 | 6bdfc35a2 | fix(string): keep unpaired surrogates in String.prototype.normalize | taken | `built-in-results` |
 | 6a5cfbbff | docs(cli): fix help text for --trace flag | not for us | Boa's command line |
 | b3347cf92 | fix(engine): avoid eager 2^bits allocation in BigInt.asIntN and asUintN | taken | `bigint-widths`, written anew |
-| 9ca33c735 | chore(small_btree): add license files | not for us | licence files of a package that we do not use |
+| 9ca33c735 | chore(small_btree): add license files | not for us | only licence files, of a package that `boa_engine` uses; ours come from the fork's root through `about.toml` |
 | c65cdfdf5 | Support Error objects in structuredClone and postMessage | not for us | `structuredClone` of `boa_runtime`; ours clones errors already |
 | bf9b6cfc8 | feat: add Symbol.dispose and Symbol.asyncDispose to iterator prototypes | later | `Symbol.dispose` of iterators, a new feature |
 | 32e1e9909 | fix(engine): throw when a static class field cannot be defined | taken | `compiled-results` |

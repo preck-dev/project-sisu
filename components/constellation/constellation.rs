@@ -120,11 +120,11 @@ use embedder_traits::resources::{self, Resource};
 use embedder_traits::user_contents::{UserContentManagerId, UserContents};
 use embedder_traits::{
     AnimationState, EmbedderControlId, EmbedderControlResponse, EmbedderMsg, EmbedderProxy,
-    FocusSequenceNumber, GenericEmbedderProxy, InputEvent, InputEventAndId, InputEventOutcome,
-    JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId, KeyboardEvent, LoadStatus,
-    MediaSessionActionType, MediaSessionEvent, MediaSessionPlaybackState, MouseButtonAction,
-    MouseButtonEvent, NO_PRIVATE_SESSION, NewWebViewDetails, PaintHitTestResult, PermissionFeature,
-    Theme, ViewportDetails, WakeLockDelegate, WakeLockType, WebDriverCommandMsg,
+    FocusSequenceNumber, GenericEmbedderProxy, InputEvent, InputEventAndId, InputEventId,
+    InputEventOutcome, JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId, KeyboardEvent,
+    LoadStatus, MediaSessionActionType, MediaSessionEvent, MediaSessionPlaybackState,
+    MouseButtonAction, MouseButtonEvent, NO_PRIVATE_SESSION, NewWebViewDetails, PaintHitTestResult,
+    PermissionFeature, Theme, ViewportDetails, WakeLockDelegate, WakeLockType, WebDriverCommandMsg,
     WebDriverCookieCommand, WebDriverLoadStatusMessage, WebDriverScriptCommand, files_of_send_keys,
     route_for_processes,
 };
@@ -209,7 +209,7 @@ use webgpu::canvas_context::WebGpuExternalImageMap;
 use webgpu_traits::{WebGPU, WebGPURequest};
 
 use super::embedder::ConstellationToEmbedderMsg;
-use crate::ancestors::{OriginDetails, details_to_tell, list_fits, pages_above};
+use crate::ancestors::{OriginDetails, click_reaches, details_to_tell, list_fits, pages_above};
 use crate::animation_providers::AnimationProviders;
 use crate::broadcastchannel::BroadcastChannels;
 use crate::browsingcontext::{
@@ -2413,8 +2413,8 @@ where
             EmbedderToConstellationMessage::SetAccessibilityActive(webview_id, active) => {
                 self.set_accessibility_active(webview_id, active);
             },
-            EmbedderToConstellationMessage::ForwardAccessibilityAction(action_request) => {
-                self.forward_accessibility_action(action_request);
+            EmbedderToConstellationMessage::ForwardAccessibilityAction(action_request, input) => {
+                self.forward_accessibility_action(action_request, input);
             },
             EmbedderToConstellationMessage::ClearSessionHistory(webview_id) => {
                 self.handle_clear_session_history(webview_id);
@@ -6003,7 +6003,11 @@ where
         );
     }
 
-    fn forward_accessibility_action(&mut self, action_request: ActionRequest) {
+    fn forward_accessibility_action(
+        &mut self,
+        action_request: ActionRequest,
+        input: Option<InputEventId>,
+    ) {
         let Some(pipeline_id) = self
             .pipelines
             .keys()
@@ -6015,6 +6019,14 @@ where
             );
             return;
         };
+
+        // A press by an assistive tool is an act of the user, like a click on that page.
+        if let Some(input) = input &&
+            let Some(pipeline) = self.pipelines.get(&pipeline_id) &&
+            let Some(webview) = self.webviews.get_mut(&pipeline.webview_id)
+        {
+            webview.last_activation = Some((pipeline_id, input));
+        }
 
         self.send_message_to_pipeline(
             pipeline_id,
@@ -7234,6 +7246,29 @@ where
         Some(above.last().copied().unwrap_or(pipeline_id))
     }
 
+    /// The user's last click or key press in the web view, if it counts for the page `asker`.
+    fn last_activation_reaching(
+        &self,
+        webview_id: WebViewId,
+        asker: PipelineId,
+    ) -> Option<InputEventId> {
+        let (clicked, input) = self
+            .webviews
+            .get(&webview_id)
+            .and_then(|webview| webview.last_activation)?;
+        let parent_of = |page: PipelineId| {
+            let context = self.pipelines.get(&page)?.browsing_context_id;
+            self.browsing_contexts.get(&context)?.parent_pipeline_id
+        };
+        let reaches = click_reaches(clicked, asker, parent_of, || {
+            match (self.pipelines.get(&clicked), self.pipelines.get(&asker)) {
+                (Some(clicked), Some(asker)) => clicked.origin() == asker.origin(),
+                _ => false,
+            }
+        });
+        reaches.then_some(input)
+    }
+
     /// What a page is told of the page `pipeline_id` above it.
     fn origin_details_of(&self, pipeline_id: PipelineId) -> Option<OriginDetails> {
         details_to_tell(
@@ -7377,6 +7412,7 @@ where
         self.constellation_to_embedder_proxy
             .send(ConstellationToEmbedderMsg::AllowOpeningWebView(
                 opener_webview_id,
+                self.last_activation_reaching(opener_webview_id, opener_pipeline_id),
                 webview_id_sender,
             ));
         let NewWebViewDetails {

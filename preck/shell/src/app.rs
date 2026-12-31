@@ -128,6 +128,8 @@ mod location;
 mod menu;
 mod motion;
 mod moved;
+#[cfg(test)]
+mod new_tabs_tests;
 mod notices;
 mod open_tabs;
 mod page_area;
@@ -1264,7 +1266,8 @@ impl App {
                 WAKE_PENDING.store(false, Ordering::SeqCst);
                 let second = self.take_second_starts();
                 let pumped = self.pump();
-                Task::batch([second, pumped, self.pump_middle()])
+                let tabs = self.pump_page_tabs();
+                Task::batch([second, pumped, tabs, self.pump_middle()])
             },
             Message::LoadStep => {
                 if matches!(self.load, Load::Loaded | Load::Stopped) &&
@@ -1279,7 +1282,8 @@ impl App {
             Message::Tick => {
                 self.redraws += 1;
                 let pumped = self.pump();
-                Task::batch([pumped, self.pump_middle()])
+                let tabs = self.pump_page_tabs();
+                Task::batch([pumped, tabs, self.pump_middle()])
             },
             Message::AddressEdited(typed) => self.type_address(typed),
             Message::TypingPaused(count) => {
