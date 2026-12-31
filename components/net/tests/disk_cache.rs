@@ -20,7 +20,8 @@ use net::http_cache::CacheKey;
 use net::test_util::{make_body, make_server};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{CacheMode, Referrer, RequestBuilder};
-use net_traits::response::ResponseBody;
+use net_traits::response::{Response, ResponseBody};
+use net_traits::{ResourceFetchTiming, ResourceTimingType};
 use parking_lot::Mutex;
 use servo_base::id::TEST_PIPELINE_ID;
 use servo_config::prefs::Preferences;
@@ -337,4 +338,73 @@ fn a_cut_off_answer_is_not_sent_to_disk() {
             .len()
     });
     assert_eq!(kept, 0);
+}
+
+/// A body that comes back from the disk cache counts against the limit of the memory cache.
+#[test]
+fn a_body_from_the_disk_cache_is_counted() {
+    let _runtime = async_runtime::init_async_runtime();
+    let disk_cache_folder = tempfile::tempdir().unwrap();
+    let disk_cache_path = disk_cache_folder.path().to_owned();
+
+    servo_config::prefs::set(Preferences {
+        network_http_disk_cache_enabled: true,
+        ..Default::default()
+    });
+
+    let earlier =
+        new_fetch_context_with_cache(None, None, None, Some(disk_cache_path.clone())).state;
+    let later = new_fetch_context_with_cache(None, None, None, Some(disk_cache_path)).state;
+    later.http_cache.set_max_bytes(800);
+
+    spawn_blocking_task(async move {
+        let request = |name: &str| {
+            let url = ServoUrl::parse(&format!("https://www.servo.org/{name}")).unwrap();
+            RequestBuilder::new(
+                None,
+                UrlWithBlobClaim::new(url.clone(), None),
+                Referrer::NoReferrer,
+            )
+            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .origin(url.origin())
+            .build()
+        };
+        let answer = |name: &str| {
+            let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+            let mut response = Response::new(request(name).current_url(), timing);
+            response
+                .headers
+                .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+            *response.body.lock() = ResponseBody::Done(vec![0; 100]);
+            response
+        };
+
+        earlier
+            .http_cache
+            .store(&request("disk"), &answer("disk"))
+            .await;
+        earlier.http_cache.drain_to_disk().await;
+
+        // As many bytes as the limit allows.
+        for name in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+            let response = answer(name);
+            later.http_cache.store(&request(name), &response).await;
+            let body = response.body.clone();
+            drop(response);
+            later.http_cache.trim(&body, false);
+        }
+        assert_eq!(later.http_cache.len(), 8);
+
+        drop(
+            later
+                .http_cache
+                .get_or_guard(CacheKey::new(&request("disk")))
+                .await,
+        );
+
+        assert!(later.http_cache.holds(&request("disk")).await);
+        assert!(!later.http_cache.holds(&request("a")).await);
+        assert!(!later.http_cache.holds(&request("b")).await);
+        assert!(later.http_cache.holds(&request("c")).await);
+    });
 }

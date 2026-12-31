@@ -258,6 +258,7 @@ fn one_run(folder: &Path) {
     let context = settings_window::context();
     let mut profile = Store::new(folder).open(&context).profile;
     profile.lists.excepted = vec!["kept.example".to_owned()];
+    profile.lists.popups = vec!["kept.example".to_owned()];
     Store::new(folder).write(&profile).expect("written");
     let (mut app, _) = App::boot(Options {
         profile: Some(folder.to_owned()),
@@ -298,6 +299,15 @@ fn one_run(folder: &Path) {
         .insert("cookies.third_party".to_owned(), "allowed".to_owned());
     app.apply_profile(&profile);
     assert_eq!(told(), (false, Vec::new()));
+    // The sites that may open tabs (issue #2511): the engine has what was kept, and a site
+    // that is taken off the list on the settings page is taken from it at once.
+    let popups = |app: &App| app.engine.as_ref().expect("an engine").popup_sites();
+    assert_eq!(popups(&app), ["kept.example"]);
+    let _ = app.open_settings(crate::settings::page::OpenAt::Menu);
+    let page = app.settings.as_mut().expect("the page");
+    page.profile.lists.popups.clear();
+    let _ = app.settings_changed();
+    assert!(popups(&app).is_empty());
 }
 
 #[test]
