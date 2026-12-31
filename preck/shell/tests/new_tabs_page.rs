@@ -214,9 +214,10 @@ fn no_tab(engine: &Engine) {
     assert!(engine.take_new_tabs().is_empty(), "no tab is asked for");
 }
 
+/// Whether the first page was told of a refusal. It is not always the shown one.
 fn blocked(engine: &Engine) -> bool {
     engine
-        .take_seen()
+        .take_seen_of(0)
         .iter()
         .any(|seen| matches!(seen, Seen::TabBlocked))
 }
