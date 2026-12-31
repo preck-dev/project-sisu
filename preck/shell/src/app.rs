@@ -258,6 +258,7 @@ enum Area {
     GroupMenu,
     SitePanel,
     Report,
+    Select,
 }
 
 impl Area {
