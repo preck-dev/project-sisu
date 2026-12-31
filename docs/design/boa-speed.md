@@ -2182,7 +2182,7 @@ The work is saved, the time is not shown to be. Round 2 of 89 ran on a busy mach
 
 ### Built with a recorded profile: not taken, 31 December 2026
 
-The tree that would land and the build before it, both built with a recorded profile as the downloads are, five rounds in turns. The means of the three rounds of each that began with a load below 6 (in some, one other replay ran beside):
+The tree that would land and the build before it, both built with a recorded profile as the downloads are, five rounds in turns. The means of the three rounds of each position whose visits ended with a load below 6 (the load is read at the end of a visit, not at its beginning). One other replay ran beside some of them: at 89 in rounds 3 and 4, two of the three used; at 57 in round 4. Round 1 of 89 had none beside it and says the same (78.9 and 78.8 G cycles).
 
 | Position | before: s / G cycles | with the change: s / G cycles | instructions |
 | --- | --- | --- | --- |
@@ -2193,7 +2193,7 @@ The loss at 57 is gone. At 89 22 G fewer instructions save no cycle. **The chang
 
 ### Where the cycles go at 57 and 89
 
-Counters of the script thread, the build before (with a profile), mean of three visits; an AMD Ryzen 7 5800X. The time of one kind of wait is the count times a usual cost of this processor (mispredicted branch 18 cycles, load from the second cache 12, third 46, memory 350, address translation from the second table 7, table walk 40). **These are rough and overlap: they are upper bounds, not parts of a sum.**
+Counters of the script thread, the build before (with a profile), mean of three visits; an AMD Ryzen 7 5800X. The counters, the samples and the scripts that read them are not in the repository. The time of one kind of wait is the count times a usual cost of this processor (mispredicted branch 18 cycles, load from the second cache 12, third 46, memory 350, address translation from the second table 7, table walk 40). **These are rough and overlap: they are upper bounds, not parts of a sum.** The two rows on operations held back are counted in cycles by the processor itself, not estimated.
 
 | | 57 | 89 |
 | --- | ---: | ---: |
@@ -2207,12 +2207,15 @@ Counters of the script thread, the build before (with a profile), mean of three 
 | Front end had nothing to hand on | 15% | 7% |
 | Data from the second cache, the third, memory | 13%, 9%, 12% | 5%, 4%, 7% |
 | Data address translation | 8% | 2% |
+| Operations held back, the schedulers were full: G cycles, share | 5.9, 11% | 6.8, 8.5% |
+| Operations held back, no room in registers or load and store queues | 3% | 2% |
 
-- **89 is bound by the work in the core.** No kind of wait is large. The loop of the machine holds 63% of the samples of cycles (70% with the change).
-- **57 waits.** Mispredicted indirect branches, data beyond the first cache and the front end are each more than a tenth. In the samples of mispredicted branches, `Context::run` has 61%, a call 9%; within the loop `GetName` and the jumps to handlers have 9% each.
+- **89 is bound by the work in the core.** None of the waits for branches, the front end or data outside the core is large. The loop of the machine holds 63% of the samples of cycles (70% with the change).
+- **At 89 full schedulers are the largest wait counted, and the change raises it:** from 6.8 to 9.5 G cycles (8.5 to 11%), higher in all three rounds. At 57 it goes from 5.9 to 5.5 G (11 to 10%). Full schedulers mean operations waiting to run, as they do behind a chain of results; the counter does not name what they wait for.
+- **57 waits.** Mispredicted indirect branches, data beyond the first cache and the front end are each more than a tenth. In the samples of mispredicted branches, `Context::run` has 61%, a call 9%; within the loop "go to the next instruction" has 9.5%, `GetName` and the jumps to handlers 9% each.
 - **The saved work at 89 was not what set the pace.** With the change, property reads fall from 19 to 12% of the samples, and the share of "go to the next instruction" rises from 14 to 23%. The samples gather on the one instruction after the load from the jump table (8 to 14%). This shows where the processor's waiting is counted, not its cause. By reading the machine code, the place in the bytecode stays in a processor register on this way, so the loads of one dispatch should not wait for those of the one before. One visit with each program for the samples.
 - **Not looked at:** loads that could not take their data from a store just before them: 2.5 G such events at 89 (1.9 G with the change), about 0.5 for each indirect branch. The registers of the machine live in memory, so this can matter; where they happen was not sampled, and their cost is not known here.
 
-**What kind of change can save time.** At 89: one that shortens a chain of work in which each step waits for the last, not one that removes instructions beside it. At 57: fewer mispredicted indirect branches and data that stays nearer. A count of instructions does not tell either.
+**What kind of change can save time.** At 89, probably one that shortens a chain of work in which each step waits for the last, not one that removes instructions beside it: fewer instructions saved nothing, and the schedulers were full more often. This is a guess, not a result; which chain it is, is not known. At 57, also probably: fewer mispredicted indirect branches and data that stays nearer. A count of instructions does not tell either.
 
-**The cheapest trial of whether the dispatch sets the pace** (not made). Make the chain longer by a known amount: four additions of zero, each on the result of the one before, between the load of the opcode's byte and the load from the jump table (inline assembly, in a throwaway branch only). Build it and the unchanged tree with a profile, replay 89 five times each in turns. At 4.6 G dispatches this is 18 G more cycles, a fifth of all, if the chain sets the pace. The extra instructions alone cost about 3 G (4%) on a core that takes six in a cycle. A rise near a fifth: every cycle taken out of the dispatch is worth about 6% at 89, so try loading the next handler's address early or joining opcodes. A rise near 4% or less: leave the dispatch alone.
+**The cheapest trial of whether the dispatch sets the pace** (not made). Make the chain longer by a known amount: four additions of zero, each on the result of the one before, between the load of the opcode's byte and the load from the jump table (inline assembly, in a throwaway branch only). Build it and the unchanged tree with a profile, replay 89 five times each in turns. At 4.6 G dispatches this is 18 G more cycles, a fifth of all, if the chain sets the pace. The extra instructions alone cost about 3 G (4%) on a core that takes six in a cycle. A rise near a fifth: every cycle taken out of the dispatch is worth about 6% at 89, so try loading the next handler's address early or joining opcodes. A rise near 4% or less: loading the next handler's address early is not worth trying. This says nothing on joined opcodes, which also save the decoding of operands and mispredicted branches; the trial measures neither.
