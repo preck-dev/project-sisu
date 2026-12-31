@@ -18,10 +18,13 @@ use log::trace;
 use num_traits::ToPrimitive;
 use rustc_hash::{FxHashMap, FxHashSet};
 use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
+use servo_arc::Arc;
 use servo_base::print_tree::PrintTree;
 use servo_base::text::RangeAny;
 use servo_config::pref;
+use style::computed_values::visibility::T as Visibility;
 use style::dom::{NodeInfo, OpaqueNode};
+use style::properties::ComputedValues;
 use style_traits::CSSPixel;
 use web_atoms::{LocalName, local_name, ns};
 use webrender_api::units::LayoutVector2D;
@@ -66,6 +69,54 @@ fn is_in_inline_svg_picture(dom_node: &ServoLayoutNode<'_>) -> bool {
                 .as_element()
                 .is_some_and(|element| is_svg_element(&element)));
     is_in_picture && !holds_laid_out_html(*dom_node)
+}
+
+/// What the ancestors of a node mean for it.
+#[derive(Clone, Copy)]
+pub(super) struct FromAncestors {
+    /// One of them is hidden in the tree, so this node is not updated from layout.
+    pub(super) hidden: bool,
+    /// One of them has `display: none` or `aria-hidden`. An element which is only part of an inline
+    /// SVG picture is hidden in the tree without either, and keeps its name.
+    pub(super) names_withheld: bool,
+}
+
+/// Its style, if it has one. An element below `display: none` need not have one.
+fn computed_style(element: &ServoLayoutElement<'_>) -> Option<Arc<ComputedValues>> {
+    element.style_data()?;
+    element.element_data().styles.get_primary().cloned()
+}
+
+/// Whether the names of this element and of all its descendants are not to be read.
+fn withholds_names_in_subtree(element: &ServoLayoutElement<'_>) -> bool {
+    is_aria_hidden(element) ||
+        computed_style(element).is_some_and(|style| style.get_display().is_none())
+}
+
+/// <https://w3c.github.io/aria/#aria-hidden>
+fn is_aria_hidden(element: &ServoLayoutElement<'_>) -> bool {
+    element
+        .attribute(&ns!(), &local_name!("aria-hidden"))
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+}
+
+/// Whether `visibility` lets this text node be seen. It has the style of its parent, and may be
+/// seen inside an element which is not.
+#[expect(unsafe_code)]
+fn is_text_visible(dom_node: &ServoLayoutNode<'_>) -> bool {
+    // SAFETY: Only the style of the parent is read, and nothing is styled or laid out at this time.
+    let parent = unsafe { dom_node.dangerous_flat_tree_parent() };
+    let Some(element) = parent.and_then(|parent| parent.as_element()) else {
+        return true;
+    };
+    element.style_data().is_none() ||
+        element
+            .element_data()
+            .styles
+            .primary()
+            .get_inherited_box()
+            .visibility ==
+            Visibility::Visible
 }
 
 fn scroll_offset_to_affine(layout_vector: LayoutVector2D) -> Affine {
@@ -133,7 +184,7 @@ impl AccessibilityNode {
         &mut self,
         ref_self: ArcRefCell<Self>,
         damage_from_parent: AccessibilityDamage,
-        hidden: bool,
+        from_ancestors: FromAncestors,
         context: &AccessibilityContext,
         tree: &mut AccessibilityTree,
         update: &mut AccessibilityUpdate<'update>,
@@ -148,9 +199,14 @@ impl AccessibilityNode {
             local_damage.insert(self.update_properties_and_children_from_dom_node(
                 &ref_self, &dom_node, damage, tree, update,
             ));
-            local_damage.insert(
-                self.update_node_from_layout(&dom_node, damage, hidden, context, tree, update),
-            );
+            local_damage.insert(self.update_node_from_layout(
+                &dom_node,
+                damage,
+                from_ancestors,
+                context,
+                tree,
+                update,
+            ));
 
             if local_damage.contains(LocalAccessibilityDamage::SubtreeChanged) {
                 children_changed = true;
@@ -168,7 +224,11 @@ impl AccessibilityNode {
                 let child_local_damage = child_node.update_subtree(
                     child_node_ref,
                     damage_for_children,
-                    hidden || self.is_hidden(),
+                    FromAncestors {
+                        hidden: from_ancestors.hidden || self.is_hidden(),
+                        names_withheld: from_ancestors.names_withheld ||
+                            self.withholds_names_in_subtree(),
+                    },
                     context,
                     tree,
                     update,
@@ -410,11 +470,42 @@ impl AccessibilityNode {
             )),
         }
 
-        if NAME_FROM_AUTHOR_ROLES.contains(&self.role()) {
-            local_damage.insert(self.set_name_from_author(name_from_author(element).as_deref()));
-        }
+        local_damage.insert(self.update_name_from_author(element));
 
         local_damage
+    }
+
+    /// Give this node the name which its author gave the element, or take it away while
+    /// [`Flags::NameWithheld`] says that the element is hidden.
+    fn update_name_from_author(
+        &mut self,
+        element: &ServoLayoutElement,
+    ) -> LocalAccessibilityDamage {
+        // https://www.w3.org/TR/html-aam-1.0/#text-level-element-accessible-name-computation
+        // > If the element has an aria-label or an aria-labelledby attribute the accessible name is
+        // to be calculated using the algorithm defined in Accessible Name and Description:
+        // Computation and API Mappings.
+        // This is so for a `<br>` without another role, which is a run of text.
+        let is_plain_line_break = *element.local_name() == local_name!("br") &&
+            role_from_role_attribute(element).is_none();
+        if !is_plain_line_break && !NAME_FROM_AUTHOR_ROLES.contains(&self.role()) {
+            return LocalAccessibilityDamage::empty();
+        }
+        let name = if self.flags.contains(Flags::NameWithheld) {
+            None
+        } else {
+            name_from_author(element)
+        };
+        self.set_name_from_author(name.as_deref())
+    }
+
+    fn set_name_withheld(
+        &mut self,
+        withheld: bool,
+        element: &ServoLayoutElement,
+    ) -> LocalAccessibilityDamage {
+        self.flags.set(Flags::NameWithheld, withheld);
+        self.update_name_from_author(element)
     }
 
     fn set_properties_from_anchor_element(
@@ -465,15 +556,14 @@ impl AccessibilityNode {
         if aria_role.is_some() {
             return local_damage;
         }
-        // https://www.w3.org/TR/html-aam-1.0/#text-level-element-accessible-name-computation
-        // > If the element has an aria-label or an aria-labelledby attribute the accessible name is
-        // to be calculated using the algorithm defined in Accessible Name and Description:
-        // Computation and API Mappings.
-        local_damage.insert(self.set_name_from_author(name_from_author(element).as_deref()));
+        local_damage.insert(self.update_name_from_author(element));
 
         // https://www.w3.org/TR/html-aam-1.0/#el-br
         // > May be exposed as '\n' character by the platform interface.
-        local_damage.insert(self.set_value("\n"));
+        // A hidden one gets it back from `update_element_from_layout()`.
+        if !self.is_hidden() {
+            local_damage.insert(self.set_value("\n"));
+        }
 
         local_damage
     }
@@ -515,17 +605,44 @@ impl AccessibilityNode {
         &mut self,
         dom_node: &ServoLayoutNode,
         layout_damage: AccessibilityDamage,
-        hidden: bool,
+        from_ancestors: FromAncestors,
         context: &AccessibilityContext,
         tree: &mut AccessibilityTree,
         update: &mut AccessibilityUpdate,
     ) -> LocalAccessibilityDamage {
-        // Don't update bounds on nodes in hidden subtrees.
-        if hidden ||
-            !layout_damage
-                .intersects(AccessibilityDamage::Layout | AccessibilityDamage::DocumentSelection)
+        if !layout_damage
+            .intersects(AccessibilityDamage::Layout | AccessibilityDamage::DocumentSelection)
         {
             return LocalAccessibilityDamage::empty();
+        }
+
+        if let Some(dom_element) = dom_node.as_element() {
+            self.flags.set(
+                Flags::NamesWithheldInSubtree,
+                withholds_names_in_subtree(&dom_element),
+            );
+        }
+
+        // Don't update bounds on nodes in hidden subtrees, but take their text away, and their
+        // names if they are not to be read.
+        if from_ancestors.hidden {
+            let is_line_break = self.role() == Role::TextRun &&
+                dom_node
+                    .as_element()
+                    .is_some_and(|element| *element.local_name() == local_name!("br"));
+            let mut local_damage = LocalAccessibilityDamage::empty();
+            if let Some(dom_element) = dom_node.as_element() {
+                let withheld = from_ancestors.names_withheld ||
+                    self.withholds_names_in_subtree() ||
+                    computed_style(&dom_element).is_some_and(|style| {
+                        style.get_inherited_box().visibility != Visibility::Visible
+                    });
+                local_damage.insert(self.set_name_withheld(withheld, &dom_element));
+            }
+            if dom_node.is_text_node() || is_line_break {
+                local_damage.insert(self.hide_text());
+            }
+            return local_damage;
         }
 
         if let Some(dom_element) = dom_node.as_element() {
@@ -556,13 +673,33 @@ impl AccessibilityNode {
 
         let data = dom_element.element_data();
         let style = data.styles.primary();
-        if style.get_display().is_none() || is_in_inline_svg_picture(dom_node) {
+        // A `<br>` is a run of text itself, so `visibility` takes it away like any other.
+        let is_line_break =
+            self.role() == Role::TextRun && *dom_element.local_name() == local_name!("br");
+        let visible = style.get_inherited_box().visibility == Visibility::Visible;
+        let left_out = style.get_display().is_none() ||
+            is_in_inline_svg_picture(dom_node) ||
+            is_aria_hidden(dom_element) ||
+            (is_line_break && !visible);
+        // An element which `visibility` hides stays in the tree, as a child of it may be seen,
+        // but the name which its author gave it is not to be read.
+        let withheld = !visible || self.withholds_names_in_subtree();
+        local_damage.insert(self.set_name_withheld(withheld, dom_element));
+        if left_out {
             self.clear_bounds();
-            local_damage.insert(self.set_hidden());
+            if is_line_break {
+                local_damage.insert(self.hide_text());
+            } else {
+                local_damage.insert(self.set_hidden());
+            }
             return local_damage;
         }
 
         local_damage.insert(self.clear_hidden());
+        // A `<br>` with another role has no value, see `set_properties_from_br_element()`.
+        if is_line_break && role_from_role_attribute(dom_element).is_none() {
+            local_damage.insert(self.set_value("\n"));
+        }
 
         let stacking_context_tree = context
             .stacking_context_tree
@@ -612,6 +749,11 @@ impl AccessibilityNode {
         // `LayoutBoxBase`, and `Fragment::Text` has no box area. Text nodes should get the
         // union of the rectangles of their own `Fragment::Text` fragments, once
         // `cumulative_box_area_rect()` can handle those.
+        // Layout keeps the text of what `visibility` hides, so ask the style.
+        if !is_text_visible(dom_node) {
+            return self.hide_text();
+        }
+
         if let Some(layout_data) = dom_node.layout_data() &&
             let Some(rendered_text) = layout_data.rendered_text(RangeAny::new(None, None)) &&
             !rendered_text.is_empty()
@@ -632,10 +774,17 @@ impl AccessibilityNode {
                 tree.add_to_document_selection(self.id(), text_value, selection);
             }
         } else {
-            local_damage.insert(self.set_value(""));
-            local_damage.insert(self.set_hidden());
+            local_damage.insert(self.hide_text());
         }
 
+        local_damage
+    }
+
+    /// Take away the text of a run which is not to be read. A run always has a value, so it gets
+    /// an empty one.
+    fn hide_text(&mut self) -> LocalAccessibilityDamage {
+        let mut local_damage = self.set_value("");
+        local_damage.insert(self.set_hidden());
         local_damage
     }
 
@@ -926,7 +1075,12 @@ impl AccessibilityNode {
         LocalAccessibilityDamage::TextChanged
     }
 
-    fn is_hidden(&self) -> bool {
+    /// See [`FromAncestors::names_withheld`].
+    pub(super) fn withholds_names_in_subtree(&self) -> bool {
+        self.flags.contains(Flags::NamesWithheldInSubtree)
+    }
+
+    pub(super) fn is_hidden(&self) -> bool {
         self.accesskit_node.is_hidden()
     }
 
@@ -1262,6 +1416,11 @@ bitflags! {
         /// Whether the label for this node was computed from an author-provided name (e.g.
         /// aria-label), indicating that the name should not be computed from descendant content.
         const GotNameFromAuthor = 1 << 0;
+        /// Whether the element is hidden, so that the name which its author gave it is left out.
+        /// Layout damage says so; it is kept for updates which bring no layout damage.
+        const NameWithheld = 1 << 1;
+        /// See [`FromAncestors::names_withheld`].
+        const NamesWithheldInSubtree = 1 << 2;
     }
 }
 static HTML_ELEMENT_ROLE_MAPPINGS: LazyLock<FxHashMap<LocalName, Role>> = LazyLock::new(|| {

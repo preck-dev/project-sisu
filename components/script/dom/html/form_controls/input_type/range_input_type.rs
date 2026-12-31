@@ -25,6 +25,7 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::str::DOMString;
 use crate::dom::element::Element;
 use crate::dom::event::Event;
+use crate::dom::eventtarget::EventTarget;
 use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
 use crate::dom::html::form_controls::input_type::{SpecificInputType, ValueChangeEvents};
 use crate::dom::htmlformelement::HTMLFormElement;
@@ -258,6 +259,10 @@ impl SpecificInputType for RangeInputType {
     }
 
     fn update_shadow_tree(&self, cx: &mut JSContext, input: &HTMLInputElement) {
+        // Layout learns here that a finger on a slider does not scroll the page.
+        input
+            .upcast::<EventTarget>()
+            .tell_layout_of_blocked_scrolls();
         self.ensure_shadow_tree(cx, input.upcast())
             .update(cx, self, input)
     }

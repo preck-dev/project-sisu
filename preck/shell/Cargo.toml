@@ -6,7 +6,7 @@
 
 [package]
 name = "preck-shell"
-version = "0.8.2"
+version = "0.8.3"
 authors = ["Preck.Dev"]
 repository = "https://github.com/preck-dev/project-sisu"
 description = "A minimal browser window: the engine in an Iced window, with an address bar, back, forward and reload."
@@ -339,6 +339,12 @@ required-features = ["window"]
 name = "typing_page"
 required-features = ["window"]
 
+# The page test of a page larger than any texture (issue #2504): it is drawn smaller, and a
+# click, the wheel and the place of a field are where the window has them.
+[[test]]
+name = "large_page"
+required-features = ["window"]
+
 # The test that the program exports none of zlib's names (issue #1251).
 [[test]]
 name = "zlib_names"
@@ -348,6 +354,12 @@ required-features = ["window"]
 # engine, switched, one closed and opened again, and the tabs written for the next start.
 [[test]]
 name = "tabs_page"
+required-features = ["window"]
+
+# The page test of the tabs that a page asks for (issue #2490): a link with a target, a form,
+# `window.open`, what closes a tab, and what is refused.
+[[test]]
+name = "new_tabs_page"
 required-features = ["window"]
 
 # The page test of find in the page and zoom (issue #365): a word that appears three times is found

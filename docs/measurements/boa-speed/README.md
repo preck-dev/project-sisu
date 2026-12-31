@@ -92,6 +92,7 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `cheap-builtins.py` | The instructions of one turn of small loops around built-ins and `instanceof` (issue 2382), for two or more builds of the engine |
 | `cheap-builtins.md`, `cheap-builtins-turns.tsv`, `cheap-builtins-replays.tsv` | What it gave before and after a change for that issue that is not in the browser (30 December 2026), and the replays at positions 14, 26, 28, 89 and 100 ([cheap-builtins.md](cheap-builtins.md)) |
 | `for-in-short.md` | What a `for`-`in` loop cost, and the short way for ordinary objects (issue 2435): instructions per loop before and after, and replays at positions 14, 77 and 100 |
+| `promise-jobs.md` | What a promise job costs on Boa in four small loops and where the time goes, and how many jobs five recorded pages run (issue 2487): under 1 % of the time until usable, so nothing was changed |
 
 A site is named by its position in [`compatibility-target-sites.csv`](../compatibility-target-sites.csv).
 

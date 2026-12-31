@@ -75,6 +75,10 @@ $cases = @(
             Look-At (Get-Box '^Window Show notifications') 'panel' 'left', 'top' (Get-Box '^Button Allow this time') 'question'
             Click '^Button Allow this time'
             Look-At (Get-Box '^Window Notification from') 'panel' 'left', 'bottom' (Get-Box '^Button Close the notification') 'notification' } }
+    # The list of a `<select>`: the control fills the page, so a press in its middle opens it.
+    @{ Name = 'select-list'; Covers = 'fn select_layer'; Address = "${page}select"; Open = {
+            Click '^Group Page$'
+            Look-At (Get-Box '^List Choices$') 'background' 'left', 'bottom' (Get-Box '^ListItem Cherry') } }
     @{ Name = 'downloads'; Covers = 'Surface Downloads', 'Popup download_view'; Address = $page; Open = {
             Keys '^l'
             Keys "${page}file.bin{ENTER}"
@@ -385,6 +389,9 @@ $server = Start-Job -ArgumentList $Port -ScriptBlock {
             $html = '<!doctype html><title>Plain page</title><body style="background:#c000c0">plain'
             if ($path -eq '/embedded') {
                 $html += "<img src='http://127.0.0.1:$Port/picture'>"
+            }
+            if ($path -eq '/select') {
+                $html += '<select style="display:block;width:100%;height:80vh"><option>Apple<option>Cherry<option>Plum</select>'
             }
             if ($path -eq '/notify') {
                 $html += '<script>document.addEventListener("click", function () { Notification.requestPermission().then(function (a) { if (a == "granted") new Notification("Notification shown", { body: "The page was allowed to show this." }) }) })</script>'

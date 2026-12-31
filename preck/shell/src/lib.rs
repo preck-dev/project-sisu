@@ -145,6 +145,7 @@ pub mod loading;
 pub mod look;
 pub mod menu;
 pub mod motion;
+pub mod new_tab;
 pub mod notice;
 pub mod notification;
 #[cfg(feature = "window")]
@@ -164,6 +165,9 @@ pub mod private_parts;
 pub mod report_page;
 pub mod resting;
 pub mod scroll;
+pub mod select;
+#[cfg(feature = "window")]
+pub mod select_view;
 pub mod settings;
 pub mod sidebar;
 pub mod site;

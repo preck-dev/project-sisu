@@ -111,7 +111,8 @@ pub(crate) fn compile_into(
                 let promise = trusted.root(cx);
                 let mut realm = enter_auto_realm(cx, &*promise);
                 let cx = &mut realm.current_realm();
-                match result {
+                // The collection that code may need is made here, on the script's thread.
+                match wasm::settle(result) {
                     Ok(module) => then(cx, &promise, module),
                     Err(refusal) => {
                         wasm::throw_refusal(cx, refusal);

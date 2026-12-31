@@ -171,6 +171,7 @@ fn a_control_of_the_panel_and_its_node_stand_for_each_other() {
         Control::Site(0),
         Control::Site(7),
         Control::Embedded,
+        Control::NewTabs,
         Control::Settings,
     ] {
         assert_eq!(control_of(control_node(control)), Some(control));

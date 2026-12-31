@@ -61,8 +61,10 @@ use style_traits::CSSPixel;
 use url::Url;
 use webrender_api::ExternalScrollId;
 
+use crate::dom::bindings::codegen::Bindings::NodeBinding::Node_Binding::NodeMethods;
 #[cfg(feature = "gamepad")]
 use crate::dom::bindings::codegen::Bindings::PermissionStatusBinding::PermissionName;
+use crate::dom::bindings::codegen::Bindings::ShadowRootBinding::ShadowRoot_Binding::ShadowRootMethods;
 use crate::dom::bindings::inheritance::{ElementTypeId, HTMLElementTypeId, NodeTypeId};
 use crate::dom::bindings::refcounted::Trusted;
 use crate::dom::bindings::root::MutNullableDom;
@@ -92,7 +94,7 @@ use crate::dom::node::{Node, NodeTraits};
 use crate::dom::pointerevent::{PointerEvent, PointerId};
 use crate::dom::types::{
     Element, Event, EventTarget, GlobalScope, HTMLAnchorElement, HTMLImageElement,
-    HTMLLabelElement, MouseEvent, Touch, TouchEvent, TouchList, WheelEvent, Window,
+    HTMLLabelElement, MouseEvent, ShadowRoot, Touch, TouchEvent, TouchList, WheelEvent, Window,
 };
 use crate::dom::window::scrolling_box::{
     ScrollAxisState, ScrollRequirement, ScrollingBoxAxis, ScrollingBoxSource,
@@ -512,10 +514,20 @@ impl DocumentEventHandler {
                 coalesced_mouse_move_event_ids.len() +
                 coalesced_wheel_event_ids.len(),
         );
-        // The answers to the wheel do not wait with the others: a scroll waits for them.
-        let wheel_ids: Vec<_> = pending_input_events
+        // The answers that somebody waits for do not wait with the others: a scroll waits for
+        // those to the wheel and to touch, and the embedder acts on a key or a button that
+        // the page did not use.
+        let waited_for: Vec<_> = pending_input_events
             .iter()
-            .filter(|event| matches!(event.event.event, InputEvent::Wheel(_)))
+            .filter(|event| {
+                matches!(
+                    event.event.event,
+                    InputEvent::Wheel(_) |
+                        InputEvent::Touch(_) |
+                        InputEvent::Keyboard(_) |
+                        InputEvent::MouseButton(_)
+                )
+            })
             .map(|event| event.event.id)
             .chain(coalesced_wheel_event_ids.iter().copied())
             .collect();
@@ -584,12 +596,12 @@ impl DocumentEventHandler {
             });
         }
 
-        let (wheel_outcomes, other_outcomes): (Vec<_>, Vec<_>) = input_event_outcomes
+        let (urgent_outcomes, other_outcomes): (Vec<_>, Vec<_>) = input_event_outcomes
             .into_iter()
-            .partition(|outcome| wheel_ids.contains(&outcome.id));
-        if !wheel_outcomes.is_empty() {
+            .partition(|outcome| waited_for.contains(&outcome.id));
+        if !urgent_outcomes.is_empty() {
             // Sent here, not after the tasks that already wait, which may run for seconds.
-            drop(self.events_handled_notice(wheel_outcomes));
+            drop(self.events_handled_notice(urgent_outcomes));
         }
         if !other_outcomes.is_empty() {
             self.notify_embedder_that_events_were_handled(other_outcomes);
@@ -2599,16 +2611,26 @@ impl DocumentEventHandler {
 
         let event_type = "wheel".into();
 
+        // The nodes that the event passes: a slotted node goes on to its slot, and a shadow
+        // root to its host.
+        let mut path = std::iter::successors(Some(DomRoot::from_ref(node)), |node| {
+            node.assigned_slot()
+                .map(DomRoot::upcast::<Node>)
+                .or_else(|| {
+                    node.downcast::<ShadowRoot>()
+                        .map(|root| DomRoot::from_ref(root.Host().upcast::<Node>()))
+                })
+                .or_else(|| node.GetParentNode())
+        });
         let cancelable = EventCancelable::from(
             self.window
                 .upcast::<EventTarget>()
                 .has_non_passive_listener(&event_type) ||
-                node.inclusive_ancestors(ShadowIncluding::Yes)
-                    .any(|target| {
-                        target
-                            .upcast::<EventTarget>()
-                            .has_non_passive_listener(&event_type)
-                    }),
+                path.any(|target| {
+                    target
+                        .upcast::<EventTarget>()
+                        .has_non_passive_listener(&event_type)
+                }),
         );
         // https://w3c.github.io/uievents/#event-wheelevents
         let dom_event = WheelEvent::new(

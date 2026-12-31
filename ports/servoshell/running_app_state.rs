@@ -173,6 +173,8 @@ impl WebViewCollection {
 
 /// A command received via the user interacting with the user interface.
 #[cfg_attr(any(target_os = "android", target_env = "ohos"), expect(dead_code))]
+// A command is queued for a click or two, so the size of the largest does not matter.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum UserInterfaceCommand {
     Go(String),
     Back,

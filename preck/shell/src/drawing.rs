@@ -432,6 +432,9 @@ pub fn processor_renderer(font: iced::Font, size: iced::Pixels) -> iced::Rendere
     iced_renderer::fallback::Renderer::Secondary(iced_tiny_skia::Renderer::new(font, size))
 }
 
+#[cfg(all(test, feature = "window"))]
+mod limits_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
