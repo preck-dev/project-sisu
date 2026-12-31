@@ -19,7 +19,8 @@ use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::test_util::{Server, make_body, make_server, replace_host_table};
 use servo::{
-    InputEvent, JSValue, Key, KeyState, KeyboardEvent, MouseButton, WebView, WebViewBuilder,
+    InputEvent, JSValue, Key, KeyState, KeyboardEvent, MouseButton, NamedKey, WebView,
+    WebViewBuilder,
 };
 use servo_config::opts;
 use url::Url;
@@ -65,8 +66,10 @@ onmessage = (event) => {
   if (event.data === 'window') window.focus();
   if (event.data === 'push') top.frames[1].focus();
   if (event.data === 'again') location.search = '?again';
+  if (event.data === 'ask') say(`${name} focus ${document.hasFocus()}`);
   say(`${name} did ${event.data}`);
 };
+field.onfocus = () => say(`${name} field`);
 onclick = () => say(`${name} clicked`);
 say(`${name} ready`);
 if (name === 'again') field.focus();
@@ -162,6 +165,17 @@ impl Tab {
         self.tell("third", "nothing");
     }
 
+    /// Presses Tab and waits until the field of the frame `name` has the focus.
+    fn tab_to(&self, name: &str) {
+        self.run("log.length = 0");
+        self.webview
+            .notify_input_event(InputEvent::Keyboard(KeyboardEvent::from_state_and_key(
+                KeyState::Down,
+                Key::Named(NamedKey::Tab),
+            )));
+        self.hear(&format!("{name} field"));
+    }
+
     /// Presses `key` and gives the name of the document that got it.
     fn press(&self, key: &str) -> String {
         self.webview
@@ -191,6 +205,9 @@ fn a_frame_of_another_site_does_not_take_the_keyboard(multiprocess: bool) {
 
     tab.tell("other", "take");
     assert_eq!(tab.press("q"), "top", "a field of the frame took it");
+    // Nor is the frame left to believe that it has it.
+    tab.tell("other", "ask");
+    tab.hear("other focus false");
     tab.tell("other", "window");
     assert_eq!(tab.press("r"), "top", "the frame's window took it");
     tab.tell("other", "push");
@@ -215,6 +232,13 @@ fn the_page_hands_the_keyboard_to_a_frame(multiprocess: bool) {
     tab.tell("other", "again");
     tab.hear("again ready");
     assert_eq!(tab.press("w"), "again");
+
+    // The Tab key: into a frame, and from it over the page into the next one.
+    tab.take_back();
+    tab.tab_to("other");
+    assert_eq!(tab.press("m"), "other");
+    tab.tab_to("third");
+    assert_eq!(tab.press("n"), "third");
 
     // The frame's window, which the page reaches only through the constellation.
     tab.take_back();
