@@ -136,6 +136,7 @@ rustls = { workspace = true, optional = true, features = ["aws-lc-rs"] }
 # (`src/settings/store.rs`, `src/settings/fixed.rs`).
 serde = { workspace = true }
 serde_json = { workspace = true }
+servo-base = { workspace = true }
 # A port on which nothing answers is bound and never listens (`src/check_stop.rs`,
 # `tests/failure_pages.rs`, issue #2295). The lock file gains no new package.
 socket2 = { workspace = true }
