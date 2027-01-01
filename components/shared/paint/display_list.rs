@@ -799,6 +799,30 @@ impl ScrollTree {
         None
     }
 
+    /// Whether the innermost box at or around the node with this id that a person can scroll
+    /// the way of `delta` has no room to scroll that way at all.
+    pub fn innermost_box_has_no_room(
+        &self,
+        external_id: ExternalScrollId,
+        delta: LayoutVector2D,
+    ) -> bool {
+        let mut next = self.node_with_external_scroll_node_id(external_id);
+        while let Some(id) = next {
+            let node = self.get_node(id);
+            if let SpatialTreeNodeInfo::Scroll(ref info) = node.info {
+                let person = ScrollType::InputEvents;
+                let sideways = delta.x != 0.0 && info.scroll_sensitivity.x.contains(person);
+                let up_or_down = delta.y != 0.0 && info.scroll_sensitivity.y.contains(person);
+                if sideways || up_or_down {
+                    let (min, max) = info.scroll_range();
+                    return !(sideways && min.x != max.x) && !(up_or_down && min.y != max.y);
+                }
+            }
+            next = node.parent;
+        }
+        false
+    }
+
     /// The offset of the node with this id, and the offset that it would have after it was
     /// asked to go to `to`. Nothing is moved.
     pub fn reachable_offset(
@@ -1353,6 +1377,10 @@ pub struct PaintDisplayListInfo {
     /// hit test items.
     pub blocks_everywhere: ScriptBlocks,
 
+    /// Whether the page waits for something that will change the sizes of its boxes: pictures
+    /// that are content. A step of a wheel that finds nothing to scroll then waits a moment.
+    pub layout_outstanding: bool,
+
     /// What layout counted for painting: only the clips, [`DisplayListDepth::walks`] and
     /// [`DisplayListDepth::work`]. Of use only if layout is in the same process. Otherwise painting
     /// takes what the first process counted itself.
@@ -1415,6 +1443,7 @@ impl PaintDisplayListInfo {
             paint_timing_info: PaintTimingInfo::now(),
             caret_property_binding: Default::default(),
             blocks_everywhere: Default::default(),
+            layout_outstanding: false,
             depth: Default::default(),
         }
     }

@@ -66,6 +66,7 @@ fn state() -> State {
         report: None,
         private: false,
         private_page: false,
+        start: None,
         page_stops: 0,
         focus: Focus::Page,
         page_tree: None,
@@ -298,6 +299,7 @@ fn settings_state() -> State {
         report: None,
         private: false,
         private_page: false,
+        start: None,
         page_stops: 0,
         focus: Focus::Page,
         page_tree: None,
@@ -356,6 +358,7 @@ fn page_of_ours(failure: &LoadFailure, bare: bool, open: bool) -> State {
         tabs: vec![screen.heading.clone()],
         private: false,
         private_page: false,
+        start: None,
         page_stops: screen.buttons.len(),
         focus: if screen.buttons.is_empty() {
             Focus::Page

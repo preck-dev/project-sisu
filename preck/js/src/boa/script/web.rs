@@ -1115,7 +1115,8 @@ pub mod wrappers2 {
     /// Matches the regular expression `reobj` against the `length` UTF-16 code units at `chars`, by the
     /// engine's own `exec` and not the `exec` that script can put on the object
     /// (`JS::ExecuteRegExpNoStatics`). No match: `rval` is `null`. A match: `*indexp` is the index after it,
-    /// and `rval` is `true` if `test` is set and the array that `exec` gives if it is not.
+    /// and `rval` is `true` if `test` is set and the array that `exec` gives if it is not. `RegExp.$1` and the
+    /// other legacy statics stay as the page's last match left them.
     ///
     /// `*indexp` must be 0 at the call (the module's list of differences). Returns false, with an exception
     /// pending, if it is not, if `reobj` is not a regular expression, or if matching throws.
@@ -1146,7 +1147,7 @@ pub mod wrappers2 {
         }
         let ctx = &mut cx.state().ctx;
         let matched = JsRegExp::from_object(object).and_then(|regexp| {
-            let Some(found) = regexp.exec(text, ctx)? else {
+            let Some(found) = regexp.exec_without_statics(text, ctx)? else {
                 return Ok(None);
             };
             // The array of a match has the index of its start and, at 0, the text that matched.

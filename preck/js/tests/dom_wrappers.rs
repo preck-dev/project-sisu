@@ -42,6 +42,7 @@ use boa_engine::{
     Context, JsArgs, JsNativeError, JsResult, JsString, JsValue, NativeFunction, Source, js_string,
 };
 use js::context::JSContext;
+use js::dom::interface::{InterfaceSpec, PrototypeBase, create_interface};
 use js::dom::{
     AssociatedMemory, Dom, DomObject, DomRoot, DomStruct, HasPrototype, Inherits,
     MaybeUnreflectedDom, PrototypeInitializer, Reflector, WeakReferenceable,
@@ -1192,5 +1193,50 @@ fn a_world_without_a_document_has_none() {
             .expect("the document of the world");
         assert!(document == worlds.document);
         assert!(blob.reflector().get_jsobject().get().is_null());
+    });
+}
+
+/// `Error.isError` is true for an object of an interface whose base is `Error` (`[ExceptionClass]`,
+/// and what inherits from it) and for no other (`DOMException`, Web IDL).
+#[test]
+fn an_object_of_an_exception_interface_is_an_error() {
+    on_a_thread_of_its_own(|cx| {
+        let worlds = Worlds::new(cx, 1);
+        {
+            let global = NonNull::new(worlds.globals[0].get()).expect("a global");
+            let mut realm = AutoRealm::new(cx, global);
+            let global_object = js::interop::context(&mut realm).global_object();
+            // A `Blob` of the model stands in for the exception: no world has a prototype for it yet.
+            let spec = InterfaceSpec {
+                name: "DOMException",
+                prototype_id: BLOB_ID,
+                constructor_id: None,
+                parent_prototype: None,
+                base: PrototypeBase::Error,
+                parent_interface: None,
+                members: &[],
+                static_members: &[],
+                constants: &[],
+                has_interface_object: true,
+                length: 0,
+                constructor: None,
+                factory_functions: &[],
+            };
+            create_interface(&mut realm, &global_object, &spec);
+        }
+        let blob = new_blob();
+        worlds.run(cx, 0, |context| {
+            let wrapper = wrap_object(&*blob, context);
+            context
+                .register_global_property(js_string!("failure"), wrapper, Attribute::all())
+                .expect("a new name");
+        });
+        assert!(worlds.check(cx, 0, "Error.isError(failure)"));
+        assert!(worlds.check(
+            cx,
+            0,
+            "!Error.isError(getDocument()) && !Error.isError(DOMException.prototype) \
+             && !Error.isError({ __proto__: failure })"
+        ));
     });
 }
