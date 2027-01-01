@@ -7,13 +7,48 @@
 # Boa: a study: interface objects are made when a script first names them
 
 - **Issue:** [#2650](https://github.com/preck-dev/project-sisu/issues/2650), part of #2119.
-- **State, 1 January 2027:** a crude trial, measured. Nothing of it is in the browser.
+- **State:** built with [#2679](https://github.com/preck-dev/project-sisu/issues/2679), for windows and workers; see [As built](#as-built). The rest of the page is the study before it, a crude trial and its figures.
 
 **In short.** Worth building, for pages with many frames. Counted from `dev` as it is now, with [#2657](https://github.com/preck-dev/project-sisu/pull/2657) (the first part of #2649) in it: at position 78 (134 globals) the browser's private memory falls from 1033 to 941 MiB, and an empty frame is made in 1.0 ms in place of 3.2. With ten tabs no gain is shown. A global name that the window does not have itself costs about 95 to 135 ns more for each lookup; at two replayed sites no change in cycles could be seen. A script can notice another order of the window's names, and a few things that the real change has to mend.
 
-## What happens today
+## As built
 
-With Boa a new window, frame or worker makes the constructor and the prototype object of every interface that it exposes ([`interface-objects.md`](interface-objects.md), decision D7). Since [#2485](late-members.md) the members of a prototype object wait for the first use; the two objects, their constants, static members, names and tables do not. SpiderMonkey's build makes an interface when a script first names it, by a hook on the global object (`resolve_window`).
+**In the fork** (topic `late-names`, `boa_engine::object::late_names`): `defer::<T>(object)` with a `LateNames` of the host, which has three questions: is this name waiting, make it, which names are waiting. A look-up asks once; the trial asked up to four times. The object gets a shape of its own.
+
+**In the stand-in** (`preck/js/src/boa/dom/late_interfaces.rs`): `defer_interfaces(cx, global, table)`. The world keeps the names that were asked for. **The cheap first check** is the first letter of the name, against the first letters in the table. Capital letters alone would not do: `console` is in the table too.
+
+**In the glue:** `Wrap` of every global calls `defer_all_exposed_interfaces`, so workers and worklets have it as well. SpiderMonkey's build is not changed.
+
+What is different from the trial, or was found while building:
+
+- **A page's own `Module` is left alone.** The trial made the interfaces of `WebAssembly` as properties of the global first and then moved them. Made that late, this would have overwritten a `var Module` of the page, which many WebAssembly programs have. They are made on the namespace only, together with it, and are no names of the global's table.
+- **The names are listed without making an interface,** and `Object.keys`, `for`-`in` and the like leave a waiting name out without asking for it, also through the `WindowProxy`.
+- **The global of a worker makes all its interfaces when its names are listed.** Some names of the table are aliases that only a window has (`webkitURL`), and the table does not say which.
+- **The functions of `%Array.prototype%`** that interfaces share are taken when the realm becomes a world.
+
+**Tests:** `object/late_names/tests.rs` in the fork; the questions of the table below as a page, with a frame and a worker (`tests/boa/window-proxy/late-interfaces.html`); `a_new_window_has_made_only_the_interfaces_that_it_needs` in `tests/unit/script/glue.rs`: the window of an empty page makes 12 interfaces.
+
+**Figures.** Two programs with a recorded profile, before and after, in turns, five rounds, on a busy build machine (load 26 as they ended); the median, and the least and the most in brackets. Built with the fork at `501b67b14`, the topic before its merge. The pin holds three more changes of the fork, which these programs do not have.
+
+| | Before | After |
+| --- | --- | --- |
+| An empty frame, 30 of them, ms each | 3.7 (3.1 to 3.9) | 1.0 (1.0 to 1.3) |
+| A frame whose script uses an element, an event and a list, 30 of them, ms each | 4.4 (4.1 to 5.3) | 2.0 (1.9 to 2.2) |
+| An empty frame, 100 of them, ms each | 3.9 (3.5 to 4.0) | 1.3 (1.2 to 1.4) |
+| `document`, ns | 174 (162 to 190) | 180 (162 to 222) |
+| `Node`, already made, ns | 55 (46 to 67) | 55 (52 to 74) |
+| `typeof notThere`, ns | 631 (618 to 694) | 672 (591 to 678) |
+| `window.notThere`, ns | 740 (687 to 1060) | 741 (696 to 917) |
+| `"notThere" in window`, ns | 807 (674 to 959) | 805 (698 to 918) |
+| `window.addEventListener`, ns | 546 (476 to 677) | 569 (567 to 634) |
+| `addEventListener`, ns | 300 (262 to 353) | 348 (274 to 474) |
+| A new property of `window`, ns | 596 (565 to 748) | 696 (632 to 1075) |
+
+The frames are faster beyond the spread. Of the look-ups, the 95 to 135 ns that the trial cost for a name that is not there are not seen any more; in every row of a look-up the two ranges overlap, so a smaller cost, most likely for a new property and for an inherited name, is neither shown nor ruled out. All these names begin with a small letter. One that is not there and begins with a letter of the table goes on to a search of the table, and was not measured here. Nor was the memory at position 78 measured again: the 941 MiB are the trial's. The web platform tests before and after, and the cycles at positions 57, 89 and 100, are in the pull request.
+
+## What happened before
+
+With Boa a new window, frame or worker made the constructor and the prototype object of every interface that it exposes ([`interface-objects.md`](interface-objects.md), decision D7). Since [#2485](late-members.md) the members of a prototype object wait for the first use; the two objects, their constants, static members, names and tables do not. SpiderMonkey's build makes an interface when a script first names it, by a hook on the global object (`resolve_window`).
 
 At position 78 the page and its frames make 134 globals. **With the trial, each of them makes 38 interfaces (median; the most is 61),** not all. That is without four of the 134, which list the names of their window, so that the trial makes all interfaces there; with them the median is 39.5 and the most 416.
 

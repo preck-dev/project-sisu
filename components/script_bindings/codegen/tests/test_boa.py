@@ -12,6 +12,7 @@ nothing else, that the stubs and notes are what `stub_count.py` counts, and that
 generate, with the engine-independent half equal to SpiderMonkey's.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -1220,7 +1221,7 @@ class GlobalTests(unittest.TestCase):
         text = self.small["Bindings/WindowBinding.rs"]
         order = [
             "create_global_object(cx, object, Globals::WINDOW, obj.handle_mut())",
-            "define_all_exposed_interfaces::<D>(cx, obj.handle())",
+            "defer_all_exposed_interfaces::<D>(cx, obj.handle())",
             "set_global_prototype(cx, obj.handle(), canonical_proto.handle())",
             "define_global_properties(",
             "BindingTables::<D>::MEMBERS,",
@@ -1432,7 +1433,13 @@ class RealSetTests(unittest.TestCase):
         for name in ("Module", "Instance", "Memory", "Table", "Global", "Tag", "Exception"):
             moved = rf'js::wasm::define_in_namespace\([^;]*"WebAssembly",\s*&objects,\s*"{name}",'
             self.assertRegex(glue, moved)
+            # Made with the namespace, and never a name of the global: a page can have a `Module` of its own.
+            self.assertIn(f"{name}_Binding::DefineDOMInterface::<D>(cx, global);", glue)
         self.assertEqual(glue.count("js::wasm::define_in_namespace("), 7)
+        self.assertEqual(glue.count("create_interface_in_namespace("), 7)
+        names = json.loads(generate_real_set("boa")["InterfaceObjectMapData.json"])
+        self.assertIn("WebAssembly", names)
+        self.assertNotIn("Module", names)
         self.assertIn("js::wasm::define_namespace_errors(cx, PrototypeList::Constructor::WebAssembly as u16);", glue)
         # The namespace and every interface are behind the preference, which is off by default.
         self.assertEqual(glue.count("pref!(dom_webassembly_boa_enabled)"), 8)

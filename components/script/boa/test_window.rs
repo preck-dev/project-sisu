@@ -11,7 +11,7 @@
 //! WebIDL files and a `Window` that does nothing. This makes the one that `script` makes: a `ScriptThread`, and the
 //! `Window`, `WindowProxy` and `Document` that it makes for `about:blank` when the constellation asks for a pipeline
 //! (`ScriptThread::spawn_pipeline`, the path of a page load that needs no network), with the real
-//! `define_all_exposed_interfaces` of the realm and the real generated `DomTypeHolder` behind every interface.
+//! `defer_all_exposed_interfaces` of the realm and the real generated `DomTypeHolder` behind every interface.
 //!
 //! What it is given and what it makes of its own:
 //!
@@ -341,6 +341,16 @@ impl RealWindow<'_> {
         let window = self.window.clone();
         let mut realm = enter_auto_realm(&mut *self.cx, &*window);
         js::dom::testing::member_is_made(&mut *realm, interface as u16, member)
+    }
+
+    /// The names of the interfaces that this window has made, in the order in which it made them.
+    pub fn made_interfaces(&mut self) -> Vec<&'static str> {
+        let window = self.window.clone();
+        let mut realm = enter_auto_realm(&mut *self.cx, &*window);
+        js::dom::testing::made_interfaces(&mut *realm)
+            .into_iter()
+            .map(PrototypeList::proto_id_to_name)
+            .collect()
     }
 
     /// Performs a microtask checkpoint, which lets go what the script before it used, runs a collection, and
