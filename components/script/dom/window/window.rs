@@ -938,6 +938,15 @@ impl Window {
         }
     }
 
+    /// Whether layout has asked for a picture that will change the size of a box when it comes.
+    fn is_waiting_for_box_images(&self) -> bool {
+        self.pending_layout_images
+            .borrow()
+            .values()
+            .flatten()
+            .any(|data| data.destination == LayoutImageDestination::BoxTreeConstruction)
+    }
+
     /// Whether layout has asked for an image for this node, or for the rasterization of one, that is
     /// not there yet.
     pub(crate) fn is_waiting_for_image(&self, node: &Node) -> bool {
@@ -3303,6 +3312,7 @@ impl Window {
             viewport_details: self.viewport_details.get(),
             origin: self.origin().immutable().clone(),
             reflow_goal,
+            box_images_outstanding: self.is_waiting_for_box_images(),
             viewport_gliding: self
                 .gliding
                 .borrow()

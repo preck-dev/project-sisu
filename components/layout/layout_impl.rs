@@ -28,10 +28,11 @@ use layout_api::{
     AccessibilityActionRequest, AccessibilityDamage, AxesOverflow, BoxAreaType, CSSPixelRectVec,
     ContainerTimingRecord, ContentBoxMapping, DangerousStyleNode, HitTestFlags, HitTestResult,
     IFrameSizes, LCPCandidate, Layout, LayoutConfig, LayoutDamage, LayoutElement, LayoutFactory,
-    LayoutNode, NodeRenderingType, OffsetParentResponse, PhysicalSides, QueryMsg, ReflowGoal,
-    ReflowPhasesRun, ReflowRequest, ReflowRequestAccessibility, ReflowRequestRestyle, ReflowResult,
-    ReflowStatistics, RelativeSelectorMutation, ScrollContainerQueryFlags, ScrollContainerResponse,
-    SegmentGranularity, TrustedNodeAddress, node_id_from_scroll_id, with_layout_state,
+    LayoutImageDestination, LayoutNode, NodeRenderingType, OffsetParentResponse, PhysicalSides,
+    QueryMsg, ReflowGoal, ReflowPhasesRun, ReflowRequest, ReflowRequestAccessibility,
+    ReflowRequestRestyle, ReflowResult, ReflowStatistics, RelativeSelectorMutation,
+    ScrollContainerQueryFlags, ScrollContainerResponse, SegmentGranularity, TrustedNodeAddress,
+    node_id_from_scroll_id, with_layout_state,
 };
 use log::{debug, warn};
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
@@ -2175,6 +2176,12 @@ impl LayoutThread {
         );
         stacking_context_tree.paint_info.paint_timing_report = paint_timing_report;
         stacking_context_tree.paint_info.blocks_everywhere = *blocks_everywhere;
+        // Those that were asked for before, and those that this layout found it needs.
+        stacking_context_tree.paint_info.layout_outstanding =
+            reflow_request.box_images_outstanding ||
+                image_resolver.pending_images.lock().iter().any(|image| {
+                    image.destination == LayoutImageDestination::BoxTreeConstruction
+                });
 
         if let Some(candidate) = &lcp_candidate {
             stacking_context_tree.paint_info.lcp_candidate = Some((candidate.id, candidate.size));

@@ -71,6 +71,20 @@ editing actions, gamepads) are still queued: nobody at the screen waits for them
   scroll from the next picture on. Chromium and Firefox are the same. A page that makes a map or
   a dialog adds the listener in the task that shows it, so both arrive together.
 
+## A box that is not laid out yet (#2627)
+
+Since the wheel no longer waits for script, it can meet a picture that is older than the page's
+content: a box whose pictures are content (`content: url()`) has nothing to scroll until they are
+there, also after `load`. The step would be lost, or would move what is behind the box.
+
+A display list therefore says whether such a picture is on its way
+(`PaintDisplayListInfo::layout_outstanding`; pictures that are only painted, such as backgrounds,
+do not count). A step of the wheel over such a page is held if the innermost box that a person can
+scroll that way has no room at all, or if nothing would move. It is tried once more: when a new
+list has brought something to scroll or says that nothing is on its way, and after 100 ms at the
+latest (`input_wheel_layout_wait_ms`). Web fonts on their way do not count, and a finger and keys
+are not held.
+
 ## Frames and content processes
 
 A wheel event goes to the document under the pointer, and listeners of the documents around it

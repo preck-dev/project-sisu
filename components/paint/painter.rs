@@ -484,12 +484,17 @@ impl Painter {
         }
 
         let mut need_zoom = false;
+        let script_wait_timer = &self.script_wait_timer;
         let scroll_offset_updates: Vec<_> = self
             .webview_renderers
             .values_mut()
             .flat_map(|webview_renderer| {
                 let (zoom, scroll_results) = webview_renderer
                     .process_pending_scroll_and_pinch_zoom_events(&self.webrender_api);
+                // A step of a wheel may have begun to wait for a layout.
+                if let Some(wait) = webview_renderer.take_new_script_wait() {
+                    script_wait_timer.schedule(wait);
+                }
                 need_zoom = need_zoom || (zoom == PinchZoomResult::DidPinchZoom);
                 scroll_results
             })
@@ -1870,6 +1875,7 @@ impl Painter {
         );
         details.viewport_scale = Some(display_list_info.viewport_details.hidpi_scale_factor);
         details.blocks_everywhere = display_list_info.blocks_everywhere;
+        details.layout_outstanding = display_list_info.layout_outstanding;
         details.list_number = display_list_info.list_number;
         // The new list says its own values: those that were given to the old one must go.
         let had_updated_values = !std::mem::take(&mut details.updated_values).is_empty();
@@ -2574,7 +2580,7 @@ impl CanvasImageTimer {
 }
 
 /// Wakes the event loop, so that [`Painter::perform_updates`] looks at how long input has
-/// waited for script.
+/// waited for script or for a layout.
 struct ScriptWaitTimer {
     event_loop_waker: Box<dyn EventLoopWaker>,
     timer_refresh_driver: Rc<TimerRefreshDriver>,
