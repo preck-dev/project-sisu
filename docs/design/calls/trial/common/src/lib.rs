@@ -42,7 +42,7 @@ pub struct Drained {
 }
 
 /// One note of 200 ms after the other, each with three partials and a soft start and end, in an
-/// order that the seed gives. So every frame differs, and a wrong or moved frame shows.
+/// order that the seed gives, with a little noise, as from a microphone.
 pub fn sound(seed: u64, frames: usize) -> Vec<f32> {
     let note = RATE / 5;
     let mut random = Random(seed);
@@ -53,9 +53,9 @@ pub fn sound(seed: u64, frames: usize) -> Vec<f32> {
             let t = i as f32 / RATE as f32;
             let edge = (i.min(note - i) as f32 / 480.0).min(1.0);
             let turn = std::f32::consts::TAU * pitch * t;
-            out.push(
-                edge * 0.25 * (turn.sin() + 0.5 * (2.0 * turn).sin() + 0.25 * (3.0 * turn).sin()),
-            );
+            let tone = turn.sin() + 0.5 * (2.0 * turn).sin() + 0.25 * (3.0 * turn).sin();
+            let noise = (random.next() % 2_001) as f32 / 1_000.0 - 1.0;
+            out.push(edge * 0.25 * tone + 0.002 * noise);
         }
     }
     out.truncate(frames * FRAME);
@@ -103,22 +103,25 @@ pub struct Options {
     pub seconds: usize,
     /// Of 1,000 datagrams that this side sends, so many are thrown away, from the first one on.
     pub loss: u64,
+    /// Each round loses other datagrams.
+    pub round: u64,
 }
 
 impl Options {
-    /// `<offer|answer> <folder> <seconds> <loss per 1,000>`
+    /// `<offer|answer> <folder> <seconds> <loss per 1,000> <round>`
     pub fn read() -> Self {
         let args: Vec<String> = std::env::args().skip(1).collect();
         assert_eq!(
             args.len(),
-            4,
-            "<offer|answer> <folder> <seconds> <loss per 1,000>"
+            5,
+            "<offer|answer> <folder> <seconds> <loss per 1,000> <round>"
         );
         Self {
             offers: args[0] == "offer",
             folder: args[1].clone().into(),
             seconds: args[2].parse().unwrap(),
             loss: args[3].parse().unwrap(),
+            round: args[4].parse().unwrap(),
         }
     }
     fn name(&self) -> &'static str {
@@ -153,7 +156,8 @@ pub fn run(peer: &mut dyn Peer, options: &Options) {
     let mut encoder = OpusEncoder::new(RATE as i32, 1, Application::Voip).unwrap();
     encoder.bitrate_bps = 32_000;
     let mut decoder = OpusDecoder::new(RATE as i32, 1).unwrap();
-    let mut random = Random(options.seed() ^ 0xABCD);
+    let mut random = Random((options.seed() ^ 0xABCD) + (options.round << 32));
+    let mut different = std::collections::HashSet::new();
 
     peer.add_address(here);
     let (offer, answer) = (
@@ -206,7 +210,8 @@ pub fn run(peer: &mut dyn Peer, options: &Options) {
                 decoder.decode(&[], FRAME, &mut block).unwrap();
                 decoded.extend_from_slice(&block);
             }
-            decoder.decode(&opus, FRAME, &mut block).unwrap();
+            let packet = &opus[..opus.len() - 4];
+            decoder.decode(packet, FRAME, &mut block).unwrap();
             decoded.extend_from_slice(&block);
             last_time = Some(time);
             codec_time += cpu() - start;
@@ -224,6 +229,11 @@ pub fn run(peer: &mut dyn Peer, options: &Options) {
                     let block = &pcm[next_frame * FRAME..][..FRAME];
                     let length = encoder.encode(block, FRAME, &mut packet).unwrap();
                     codec_time += cpu() - start;
+                    different.insert(packet[..length].to_vec());
+                    // The number of the frame behind the packet, so that no two are the same. To
+                    // both libraries a packet is only bytes.
+                    packet[length..length + 4].copy_from_slice(&(next_frame as u32).to_le_bytes());
+                    let length = length + 4;
                     writeln!(sent, "{:016x} {}", hash(&packet[..length]), wall()).unwrap();
                     peer.send((next_frame * FRAME) as u32, &packet[..length]);
                     next_frame += 1;
@@ -278,11 +288,12 @@ pub fn run(peer: &mut dyn Peer, options: &Options) {
         .unwrap();
     println!(
         "{name}: connected after {:.1} ms; for {} s of sound each way: library and socket {:.0} ms, Opus {:.0} ms of processor time; \
-         {datagrams} datagrams, {thrown_away} thrown away; {}",
+         {datagrams} datagrams, {thrown_away} thrown away; {} different packets of Opus; {}",
         (since - begin).as_secs_f64() * 1e3,
         options.seconds,
         library.as_secs_f64() * 1e3,
         codec_time.as_secs_f64() * 1e3,
+        different.len(),
         peak.split_whitespace().collect::<Vec<_>>().join(" "),
     );
 }

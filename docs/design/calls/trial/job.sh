@@ -45,7 +45,7 @@ curl -sSfL -r 0-670000000 -o clip60.y4m "$clip" || exit 1
 # The same pictures for everybody: every second one, 8 seconds.
 ffmpeg -v error -i clip60.y4m -vf "select='not(mod(n,2))',setpts=N/30/TB" -r 30 -frames:v 240 -pix_fmt yuv420p clip.y4m
 # Nearly without loss and small, for computers that the clip cannot be sent to.
-ffmpeg -v error -i clip.y4m -c:v libx264 -crf 10 -bf 0 -profile:v main "$results/clip.h264"
+ffmpeg -v error -i clip.y4m -c:v libx264 -crf 16 -bf 0 -profile:v main "$results/clip.h264"
 mkdir -p streams asm
 "$bin/video-trial" clip.y4m streams 2>&1 | tee "$results/video.md"
 cargo build --release --locked -p trial-encoders --features asm || trouble=1
@@ -58,7 +58,7 @@ reference() {
     echo "$name: $(grep -oE 'utime=[0-9.]+s stime=[0-9.]+s rtime=[0-9.]+s' "$name.log" | tail -1) for 8 s" | tee -a "$results/reference.txt"
 }
 reference libvpx-1-thread.ivf -c:v libvpx -deadline realtime -cpu-used 8 -lag-in-frames 0 -threads 1 -g 3000
-reference libaom-1-thread.ivf -c:v libaom-av1 -usage realtime -cpu-used 9 -lag-in-frames 0 -threads 1 -row-mt 0 -g 3000
+reference libaom-1-thread.ivf -c:v libaom-av1 -usage realtime -cpu-used 8 -threads 1 -g 3000
 reference svt-av1.ivf -c:v libsvtav1 -preset 12 -svtav1-params pred-struct=1 -g 3000
 reference x264-1-thread.h264 -c:v libx264 -preset veryfast -tune zerolatency -profile:v baseline -threads 1 -g 3000
 
