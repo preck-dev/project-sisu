@@ -23,10 +23,10 @@ holds the same bytes).
 
 import argparse
 import hashlib
+import re
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,7 +42,12 @@ class Failure(Exception):
 
 
 def channel(root: Path = ROOT) -> str:
-    return tomllib.loads((root / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
+    # Read without tomllib: the release build for Linux runs the Python of Ubuntu 22.04, which has none.
+    text = (root / "rust-toolchain.toml").read_text(encoding="utf-8")
+    found = re.findall(r'^channel\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    if len(found) != 1:
+        raise Failure("rust-toolchain.toml does not name one channel")
+    return found[0]
 
 
 def checksum_of(version: str, checksums: dict) -> str:
