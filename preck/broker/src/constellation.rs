@@ -550,6 +550,22 @@ fn only_ports_that_it_holds(
     content: &ScriptToConstellationMessage,
 ) -> Result<(), Refused> {
     use ScriptToConstellationMessage as M;
+    // A port number of the process's own that is made or carried takes room until the process
+    // disentangles it.
+    let mut numbers = HashSet::new();
+    content.for_each_carried_port(&mut |port| {
+        numbers.insert(port);
+    });
+    if let M::NewMessagePort(_, port) = content {
+        numbers.insert(*port);
+    }
+    if !numbers.is_empty() && !record.has_room_for_ports(&numbers) {
+        return Err(Refused::asked_by_a_page(
+            variant_name(content),
+            "it makes or carries a port, and the process has as many port numbers as it may have"
+                .to_owned(),
+        ));
+    }
     let mut not_held = None;
     let mut look = |port| {
         if !record.holds_port(port) {
@@ -1418,6 +1434,9 @@ fn rule_as(
                 .for_each_carried_port(&mut |port| record.pass_port_on(port));
             // Noted as the message passes, in the order of the process's messages.
             match &message.2 {
+                M::NewMessagePort(_, port) => record.note_port_made(*port),
+                // The second port is not taken: the process need not hold it.
+                M::DisentanglePorts(port, _) => record.forget_port_number(*port),
                 M::RegisterWorkerAnimationFrameProvider(worker, _) => {
                     record.note_animation_provider(*worker, message.1)
                 },
