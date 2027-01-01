@@ -1213,8 +1213,14 @@ impl HTMLImageElement {
         };
 
         match cache_result {
-            ImageCacheResult::Available(ImageOrMetadataAvailable::ImageAvailable { .. }) => {
-                self.finish_reacting_to_environment_change(
+            ImageCacheResult::Available(ImageOrMetadataAvailable::ImageAvailable {
+                image,
+                url,
+            }) => {
+                // The new pending request holds no picture yet: it gets the cached one here.
+                self.process_image_response_for_environment_change(
+                    cx,
+                    ImageResponse::Loaded(image, url),
                     selected_source,
                     generation,
                     selected_pixel_density,

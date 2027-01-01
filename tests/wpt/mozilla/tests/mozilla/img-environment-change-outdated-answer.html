@@ -10,8 +10,9 @@
 <script src="/resources/testharnessreport.js"></script>
 <body>
 <script>
-// A frame is the window whose size changes. Its <picture> chooses by the width. The server holds
-// the pictures for the smaller widths back, so that the size can change again before they arrive.
+// A frame is the window whose size changes. Its image chooses by the width. The server holds some
+// pictures back, so that the size can change again before they arrive. Each picture is 512 pixels
+// wide, and naturalWidth tells whether the image holds one: without a picture it says 300.
 const WIDE = 600;
 const MIDDLE = 400;
 const NARROW = 200;
@@ -20,19 +21,16 @@ function wait(t, milliseconds) {
   return new Promise(resolve => t.step_timeout(resolve, milliseconds));
 }
 
-async function frame_with_picture(t) {
-  // A new address for each test: nothing comes from the cache.
-  const url = name => new URL(`2x2.png?${name}-${token}&pipe=trickle(d1)`, location.href).href;
-  const token = Math.random();
-  const urls = {wide: new URL(`2x2.png?wide-${token}`, location.href).href,
-                middle: url("middle"), narrow: url("narrow")};
+// A new address each time: nothing comes from the cache.
+function address(name, slow) {
+  const pipe = slow ? "&pipe=trickle(d1)" : "";
+  return new URL(`2x2.png?${name}-${Math.random()}${pipe}`, location.href).href;
+}
 
+async function frame_with(t, width, markup, first) {
   const frame = document.createElement("iframe");
-  frame.width = WIDE;
-  frame.srcdoc = `<!DOCTYPE html><picture>
-    <source media="(max-width: 300px)" srcset="${urls.narrow.replace("&", "&amp;")}">
-    <source media="(max-width: 500px)" srcset="${urls.middle.replace("&", "&amp;")}">
-    <img src="${urls.wide}"></picture>`;
+  frame.width = width;
+  frame.srcdoc = `<!DOCTYPE html>${markup.replaceAll("&", "&amp;")}`;
   t.add_cleanup(() => frame.remove());
   await new Promise(resolve => {
     frame.onload = resolve;
@@ -40,10 +38,20 @@ async function frame_with_picture(t) {
   });
 
   const img = frame.contentDocument.querySelector("img");
-  assert_equals(img.currentSrc, urls.wide, "at the start");
+  assert_equals(img.currentSrc, first, "at the start");
   const loads = [];
   img.addEventListener("load", () => loads.push(img.currentSrc));
-  return {frame, img, urls, loads};
+  return {frame, img, loads};
+}
+
+async function frame_with_picture(t) {
+  const urls = {wide: address("wide"), middle: address("middle", true),
+                narrow: address("narrow", true)};
+  const page = await frame_with(t, WIDE, `<picture>
+    <source media="(max-width: 300px)" srcset="${urls.narrow}">
+    <source media="(max-width: 500px)" srcset="${urls.middle}">
+    <img src="${urls.wide}"></picture>`, urls.wide);
+  return {...page, urls};
 }
 
 // Changes the width and returns when the image has had its chance to react.
@@ -70,6 +78,7 @@ promise_test(async t => {
   await resize(frame, NARROW);
   await arrived(t, frame, urls.narrow);
   assert_equals(img.currentSrc, urls.narrow);
+  assert_equals(img.naturalWidth, 512);
   assert_array_equals(loads, [urls.narrow]);
 }, "A size that stays gets its picture");
 
@@ -79,6 +88,7 @@ promise_test(async t => {
   await resize(frame, WIDE);
   await arrived(t, frame, urls.narrow);
   assert_equals(img.currentSrc, urls.wide);
+  assert_equals(img.naturalWidth, 512);
   assert_array_equals(loads, []);
 }, "The answer for a size that is gone again is dropped");
 
@@ -89,7 +99,35 @@ promise_test(async t => {
   await arrived(t, frame, urls.narrow);
   await arrived(t, frame, urls.middle);
   assert_equals(img.currentSrc, urls.middle);
+  assert_equals(img.naturalWidth, 512);
   assert_array_equals(loads, [urls.middle]);
 }, "After a second change of size the picture for the last size is shown");
+
+promise_test(async t => {
+  const {frame, img, urls, loads} = await frame_with_picture(t);
+  await arrived(t, frame, urls.middle);
+  await resize(frame, NARROW);
+  await resize(frame, MIDDLE);
+  await arrived(t, frame, urls.narrow);
+  assert_equals(img.currentSrc, urls.middle);
+  assert_equals(img.naturalWidth, 512);
+  assert_array_equals(loads, [urls.middle]);
+}, "A second change of size to a picture that is already there shows it");
+
+// With width descriptors the density of one address changes with the window: the answer for the
+// older density is dropped, and the new choice finds the picture in the cache.
+promise_test(async t => {
+  const small = address("small");
+  const large = address("large", true);
+  const {frame, img, loads} =
+      await frame_with(t, 300, `<img srcset="${small} 400w, ${large} 800w" sizes="100vw">`, small);
+  await resize(frame, 600);
+  await resize(frame, 700);
+  await arrived(t, frame, large);
+  assert_equals(img.currentSrc, large);
+  // 512 pixels at a density of 800 / 700.
+  assert_equals(img.naturalWidth, 448);
+  assert_array_equals(loads, [large]);
+}, "The same address with another density keeps its picture");
 </script>
 </body>
