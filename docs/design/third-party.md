@@ -71,6 +71,34 @@ A private session always refuses, whatever the two preferences say (`net_traits:
 - `network_cookies_third_party_blocked` (on): off, and nothing is refused.
 - `network_cookies_third_party_allowed_sites`: a list of host names, each the registered domain of a site in the address field. In its pages embedded sites have their cookies and storage. The window adds a site from the panel of its site button and lists them in Settings.
 
+## Who may move the keyboard into a frame (#2521)
+
+**The standard.** `focus()` on an element or a window first runs the [allow focus steps](https://html.spec.whatwg.org/multipage/#allow-focus-steps): yes if the document may use the policy `focus-without-user-activation`, else yes if its window has transient activation (a click or key press just now), else no. In the standard the policy's default is `'self'`: the page and frames of its origin have it, another frame only if the page gives it with `allow="focus-without-user-activation"`.
+
+**What others do** (from their documents and source, December 2026; not tried):
+
+| Browser | A frame of another origin that calls `focus()` without a click |
+| --- | --- |
+| Chrome (158 on) | Gets the keyboard, unless the page denies the policy to the frame: Chrome ships it with the default `*`, so that sites go on working. Where it is denied, the frame still may with transient activation, or when the keyboard is in it or in a frame inside it. `autofocus` is ignored in a frame of another origin |
+| Firefox | Gets it: we found no check of the policy or of activation in its source |
+| Brave | As Chrome: we found no change of this in `brave-core` |
+
+**Our rule** is kept by the first process (`components/constellation/keyboard_focus.rs`), from its own tree of pages, their origins and the input that it passed on. A frame of another **site** than the page of its tab gets the keyboard only:
+
+- when the person has clicked, touched or typed into it, or into a frame inside it, since its document was loaded;
+- when the page hands it over (`iframe.focus()`, `iframe.contentWindow.focus()`, the Tab key), or a frame of the page's site with no frame of another site above it does;
+- when its site has the keyboard already: its fields, its other frames, and the next document of the frame that has it;
+- when the frame that has the keyboard hands it to a frame inside it, or back to one around it, and when a frame takes it back from a frame inside it;
+- when an assistive tool puts the focus on a field in it.
+
+The Tab key moves the keyboard one step at a time, into a frame or to the page around it, and only on from the page that has it or one around that. A frame that inherited an opaque origin (a blank frame in a `data:` page) is of the site of the page it has it from. A frame of the page's own site is as before. So is a frame that asks to give the keyboard to the page (`parent.focus()`). Sign-in, payment and video frames are clicked by the person or handed the keyboard by the page.
+
+**How it differs.** It is stricter than Chrome and Firefox. A frame of another site that the person has not used, and that moves the keyboard to itself when the page sends it a message, does not get it: the page has to call `focus()` on the frame. We do not read the policy, so `allow="focus-without-user-activation"` gives a frame nothing. Use is kept for as long as the document lives, not only for the moment of transient activation. A refused frame's own script sees its `focus` event and then `blur`, as its process moves first and asks then.
+
+**Web platform tests.** Of `focus/` and `html/interaction/focus/`, one changes: `focus/hasfocus-different-site.html` now times out, and Chrome passes it. There a frame of another site, never used, focuses its own field when the page sends it a message. To the first process that message is like any other, and a page sends many to frames that are to have no keys, so it does not count as handing over.
+
+**Payment fields** (December 2026). Pages of our own with a provider's public test key, clicks and keys as a person's: Braintree's hosted card fields take the keys as before the rule, when the page puts the focus there on load, on a click on a button or a label, when a number is complete, and by the Tab key. Stripe's card and e-mail sign-in fields did not mount in our engine, with or without the rule, so they are not tried.
+
 ## In the window
 
 - The setting `cookies.third_party`: `blocked` (the usual value in both protection modes) or `allowed`. Only `allowed` allows.

@@ -159,6 +159,10 @@ pub struct Pipeline {
     /// The [`FocusSequenceNumber`] of this [`Pipeline`].
     pub focus_sequence: FocusSequenceNumber,
 
+    /// The person has clicked, touched or typed into this page or a frame inside it. Only the
+    /// constellation writes it, from the input that it passes on.
+    pub used_by_person: bool,
+
     /// Whether or not this [`Pipeline`] has an actively loading/loaded document. When there is
     /// no active document, the [`Pipeline`] will never be unthrottled. Throttled pipelines do
     /// not update animations and their timers are slowed.
@@ -295,6 +299,7 @@ impl Pipeline {
             load_status: LoadStatus::Started,
             title: String::new(),
             focus_sequence: FocusSequenceNumber::default(),
+            used_by_person: false,
             // Assume that every new Pipeline has an active document until told otherwise.
             has_active_document: true,
             // A page that was not sent by `spawn` is an `about:blank`, which is not fetched.

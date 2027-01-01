@@ -94,8 +94,9 @@ use servo_bluetooth_traits::BluetoothRequest;
 use servo_canvas_traits::webgl::WebGLChan;
 use servo_config::pref;
 use servo_constellation_traits::{
-    LoadData, LoadOrigin, ScreenshotReadinessResponse, ScriptToConstellationMessage,
-    ScriptToConstellationSender, StructuredSerializedData, WindowSizeType,
+    LoadData, LoadOrigin, RemoteFocusOperation, ScreenshotReadinessResponse,
+    ScriptToConstellationMessage, ScriptToConstellationSender, StructuredSerializedData,
+    WindowSizeType,
 };
 use servo_geometry::DeviceIndependentIntRect;
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
@@ -1665,7 +1666,21 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         }
 
         // Step 3. If the allow focus steps given current's active document return false, then return.
-        // TODO: Implement this.
+        // The constellation decides it, when these steps ask it for the keyboard. It must know who
+        // asks: a window of another origin in this script thread asks in its own name, as through
+        // `DissimilarOriginWindow::Focus`.
+        if let Some(incumbent) = GlobalScope::incumbent() &&
+            let Some(asker) = incumbent.downcast::<Window>() &&
+            !asker.Document().origin().same_origin(&document.origin())
+        {
+            let _ = incumbent.script_to_constellation_chan().send(
+                ScriptToConstellationMessage::FocusRemoteBrowsingContext(
+                    self.window_proxy().browsing_context_id(),
+                    RemoteFocusOperation::Viewport,
+                ),
+            );
+            return;
+        }
 
         // Step 4. Run the focusing steps with current.
         document
