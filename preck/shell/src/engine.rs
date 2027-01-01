@@ -280,8 +280,9 @@ struct Shared {
     menu: page_menu::Menus,
     /// The file field whose dialog the page waits for (`engine/file_picker.rs`).
     files: file_picker::FilePickers,
-    /// When the person last pressed a button or a key on the page: only then does the page get a
-    /// file dialog or a menu, so that its own process cannot bring them up.
+    /// When the person last pressed a button or a key on the page, and the number of that
+    /// input: only then does the page get a file dialog or a menu, so that its own process
+    /// cannot bring them up (`Shared::press_reaches`).
     pressed: Cell<Option<(Instant, u64)>>,
     /// The `alert`, `confirm` or `prompt` that the page waits for (`engine/page_message.rs`).
     message: page_message::PageMessages,
@@ -550,6 +551,18 @@ impl Shared {
 
     fn changed(&self) {
         self.changes.set(self.changes.get() + 1);
+    }
+
+    /// Whether a page may have the file dialog or the menu that it asks for: only if the
+    /// person's press reaches it, as for a new tab (rule NT5). `reached` is the input that the
+    /// engine says does, and it must be the very press that the window recorded (issues #2582,
+    /// #2613). The caller uses the press up, one for each (issue #2492). A request that it does
+    /// not reach leaves the press to the page that was pressed.
+    fn press_reaches(&self, reached: Option<InputEventId>) -> bool {
+        let reached = reached.map(u64::from);
+        self.pressed.get().is_some_and(|(at, input)| {
+            at.elapsed() < new_tab::LEAVE_LASTS && reached == Some(input)
+        })
     }
 }
 
@@ -903,25 +916,16 @@ impl WebViewDelegate for Delegate {
     /// engine takes as no answer (`docs/shell.md`).
     fn show_embedder_control(&self, _webview: WebView, control: EmbedderControl) {
         // A request that is not kept is answered by the engine's own `Drop` as dismissed.
-        let pressed_lately = self
-            .0
-            .pressed
-            .get()
-            .is_some_and(|(at, _)| at.elapsed() < new_tab::LEAVE_LASTS);
         if let EmbedderControl::SelectElement(select) = control {
             self.0.select.show(select);
             self.0.changed();
         } else if let EmbedderControl::FilePicker(picker) = control {
             // One dialog for each press (issue #2492), and only for a page that the press
-            // reaches, as for a new tab (rule NT5): the engine says which input does, and it
-            // must be the very press that the window recorded (issue #2582). A request that
-            // it does not reach leaves the press to the page that was pressed. The press is
-            // one dialog or one tab, not both (rule FF1).
-            let reached = picker.activation_reaching_asker().map(u64::from);
+            // reaches (issue #2582). The press is one dialog or one tab, not both (rule FF1).
+            let reached = picker.activation_reaching_asker();
             let mut leave = self.0.leave.get();
-            if pressed_lately &&
-                reached == self.0.pressed.get().map(|(_, input)| input) &&
-                new_tab::take_for_dialog(&mut leave, reached)
+            if self.0.press_reaches(reached) &&
+                new_tab::take_for_dialog(&mut leave, reached.map(u64::from))
             {
                 self.0.leave.set(leave);
                 self.0.pressed.set(None);
@@ -929,7 +933,8 @@ impl WebViewDelegate for Delegate {
                 self.0.changed();
             }
         } else if let EmbedderControl::ContextMenu(menu) = control {
-            if pressed_lately {
+            if self.0.press_reaches(menu.activation_reaching_asker()) {
+                self.0.pressed.set(None);
                 self.0.menu.show(menu);
                 self.0.changed();
             }

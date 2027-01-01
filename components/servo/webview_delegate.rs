@@ -413,12 +413,19 @@ pub struct ContextMenu {
     pub(crate) selected_text: Option<String>,
     pub(crate) response_sent: bool,
     pub(crate) constellation_proxy: ConstellationProxy,
+    pub(crate) activation: Option<InputEventId>,
 }
 
 impl ContextMenu {
     /// Return the [`EmbedderControlId`] associated with this element.
     pub fn id(&self) -> EmbedderControlId {
         self.id
+    }
+
+    /// The user's last click or key press, if it counts for the page that the menu is of, by
+    /// the rule of [`CreateNewWebViewRequest::activation_reaching_asker`].
+    pub fn activation_reaching_asker(&self) -> Option<InputEventId> {
+        self.activation
     }
 
     /// Return the area occupied by the element on which this context menu was triggered.
