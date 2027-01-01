@@ -22,48 +22,36 @@ use servo_config::pref;
 
 use crate::event_loop::EventLoop;
 
-/// The tabs in the order in which they were in front, the last one at the end. Several windows each have a tab that is
-/// not hidden, so that alone does not say which one is in front.
+/// The tab in front. Several windows each have a tab that is shown, so that alone does not say which one it is.
 #[derive(Default)]
-pub(crate) struct FrontOrder(Vec<WebViewId>);
+pub(crate) struct FrontTab(Option<WebViewId>);
 
-impl FrontOrder {
-    /// A new tab, or one that is shown without the focus, as in a window behind another one. It takes nothing from
-    /// the one in front, but it comes next.
-    pub(crate) fn add(&mut self, webview_id: WebViewId) {
-        self.0.insert(self.0.len().saturating_sub(1), webview_id);
+impl FrontTab {
+    /// The tab that had the focus last, or took the place of that one. It can be hidden.
+    pub(crate) fn get(&self) -> Option<WebViewId> {
+        self.0
     }
 
-    /// The tab is shown again. If the last one is hidden, this one comes in its place, also without the focus: it is a
-    /// new tab whose window still has the keyboard, and a tab of another window must not go before it later.
-    pub(crate) fn show(
-        &mut self,
-        webview_id: WebViewId,
-        has_focus: bool,
-        is_shown: impl Fn(WebViewId) -> bool,
-    ) {
-        let last_is_shown = self.0.last().is_some_and(|last| is_shown(*last));
-        if has_focus || !last_is_shown {
-            self.bring_to_front(webview_id);
-        } else if self.0.last() != Some(&webview_id) {
-            self.remove(webview_id);
-            self.add(webview_id);
+    /// The tab is new, or shown again. Without the focus, as in a window behind another one, it takes nothing from a
+    /// tab in front that is shown. If that one is hidden or gone, this one comes in its place: it can be a new tab
+    /// whose window still has the keyboard.
+    pub(crate) fn show(&mut self, webview_id: WebViewId, has_focus: bool, front_is_shown: bool) {
+        if has_focus || !front_is_shown {
+            self.0 = Some(webview_id);
         }
     }
 
     /// The tab got the focus. It stays in front when it loses it, until another one has it.
-    pub(crate) fn bring_to_front(&mut self, webview_id: WebViewId) {
-        self.remove(webview_id);
-        self.0.push(webview_id);
+    pub(crate) fn focus(&mut self, webview_id: WebViewId) {
+        self.0 = Some(webview_id);
     }
 
+    /// The tab is closed. No other one that is shown already takes its place by that: its page could tell by time
+    /// that a tab of another window was closed, also of a private one.
     pub(crate) fn remove(&mut self, webview_id: WebViewId) {
-        self.0.retain(|other| *other != webview_id);
-    }
-
-    /// The last one of those that are shown.
-    pub(crate) fn front(&self, is_shown: impl Fn(WebViewId) -> bool) -> Option<WebViewId> {
-        self.0.iter().rev().copied().find(|id| is_shown(*id))
+        if self.0 == Some(webview_id) {
+            self.0 = None;
+        }
     }
 }
 
@@ -82,7 +70,7 @@ struct Given {
 
 #[derive(Default)]
 pub(crate) struct RoomForScripts {
-    pub(crate) order: FrontOrder,
+    pub(crate) front: FrontTab,
     given: Option<Given>,
     memory_is_short: bool,
     /// The memory of the computer in bytes, as of the last look.
@@ -214,72 +202,53 @@ mod tests {
         assert_eq!(room_on(mib(65536), mib(96)), mib(96));
     }
 
-    #[test]
-    fn the_front_is_the_last_one_shown() {
+    fn tabs<const N: usize>() -> [WebViewId; N] {
         PipelineNamespace::install(TEST_NAMESPACE);
-        let new = || WebViewId::mock_for_testing(BrowsingContextId::new());
-        let (one, two, three) = (new(), new(), new());
-        let mut order = FrontOrder::default();
-        assert_eq!(order.front(|_| true), None);
-        order.add(one);
-        assert_eq!(order.front(|_| true), Some(one));
-        // A tab that opens in the back takes nothing.
-        order.add(two);
-        assert_eq!(order.front(|_| true), Some(one));
-        // One that opens in front hides the other one.
-        assert_eq!(order.front(|id| id != one), Some(two));
-        order.bring_to_front(two);
-        order.add(three);
-        assert_eq!(order.front(|_| true), Some(two));
-        assert_eq!(order.front(|id| id != two), Some(three));
-        order.remove(two);
-        order.bring_to_front(one);
-        assert_eq!(order.front(|_| true), Some(one));
-        assert_eq!(order.front(|_| false), None);
+        std::array::from_fn(|_| WebViewId::mock_for_testing(BrowsingContextId::new()))
     }
 
     #[test]
     fn a_tab_shown_without_the_focus_takes_nothing() {
-        PipelineNamespace::install(TEST_NAMESPACE);
-        let new = || WebViewId::mock_for_testing(BrowsingContextId::new());
-        let (one, two, three) = (new(), new(), new());
-        let mut order = FrontOrder::default();
-        for id in [one, two, three] {
-            order.add(id);
-        }
-        order.bring_to_front(two);
-        order.bring_to_front(three);
-        order.show(one, false, |_| true);
-        assert_eq!(order.front(|_| true), Some(three));
-        // It comes next, before a tab that had the focus earlier: its window may be the one in use.
-        assert_eq!(order.front(|id| id != three), Some(one));
-        // The one in front stays there when it is hidden and shown, as in a window that was minimised.
-        order.show(three, false, |_| true);
-        assert_eq!(order.front(|_| true), Some(three));
-        order.show(two, true, |_| true);
-        assert_eq!(order.front(|_| true), Some(two));
+        let [one, two] = tabs();
+        let mut front = FrontTab::default();
+        assert_eq!(front.get(), None);
+        front.show(one, false, false);
+        assert_eq!(front.get(), Some(one));
+        front.show(two, false, true);
+        assert_eq!(front.get(), Some(one));
+        front.show(two, true, true);
+        assert_eq!(front.get(), Some(two));
+        front.focus(one);
+        assert_eq!(front.get(), Some(one));
     }
 
     #[test]
-    fn a_new_tab_without_the_focus_keeps_its_place_before_other_windows() {
-        PipelineNamespace::install(TEST_NAMESPACE);
-        let new = || WebViewId::mock_for_testing(BrowsingContextId::new());
+    fn a_tab_shown_after_the_one_in_front_was_hidden_takes_its_place() {
         // The first window shows `old`, the second one `over`, with `under` behind it.
-        let (old, under, over, opened) = (new(), new(), new(), new());
-        let mut order = FrontOrder::default();
-        for id in [old, under, over] {
-            order.add(id);
-        }
-        order.bring_to_front(old);
+        let [old, opened, over, under] = tabs();
+        let mut front = FrontTab::default();
+        front.focus(over);
+        front.focus(old);
         // A new tab in the first window. The address line has the keyboard, so the page has no focus.
-        order.add(opened);
-        let shown = |id| id == opened || id == over;
-        order.show(opened, false, shown);
-        assert_eq!(order.front(shown), Some(opened));
+        front.show(opened, false, false);
+        assert_eq!(front.get(), Some(opened));
         // The tab of the second window closes itself, and the one behind it is shown.
-        order.remove(over);
-        let shown = |id| id == opened || id == under;
-        order.show(under, false, shown);
-        assert_eq!(order.front(shown), Some(opened));
+        front.remove(over);
+        front.show(under, false, true);
+        assert_eq!(front.get(), Some(opened));
+    }
+
+    #[test]
+    fn no_tab_takes_the_place_of_one_that_is_closed_until_it_is_shown() {
+        let [one, two, three] = tabs();
+        let mut front = FrontTab::default();
+        front.focus(two);
+        front.focus(one);
+        front.remove(three);
+        assert_eq!(front.get(), Some(one));
+        front.remove(one);
+        assert_eq!(front.get(), None);
+        front.show(three, false, false);
+        assert_eq!(front.get(), Some(three));
     }
 }

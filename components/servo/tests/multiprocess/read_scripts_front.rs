@@ -28,6 +28,8 @@ tests![
     test_the_room_goes_with_the_tab_in_front_in_several_processes,
     test_the_room_follows_the_focus_between_windows_in_one_process,
     test_the_room_follows_the_focus_between_windows_in_several_processes,
+    test_a_tab_that_was_shown_already_does_not_get_the_room_in_one_process,
+    test_a_tab_that_was_shown_already_does_not_get_the_room_in_several_processes,
     test_the_room_goes_back_after_a_time_without_use_in_one_process,
     test_the_room_goes_back_after_a_time_without_use_in_several_processes,
     test_the_room_goes_back_when_memory_is_short_in_one_process,
@@ -151,6 +153,28 @@ impl Browser {
         last.get()
     }
 
+    /// Goes to the page with the long script and leaves it.
+    fn visit(&self, tab: &WebView) {
+        let there =
+            evaluate_javascript(&self.servo_test, tab.clone(), "location.href = '/long'; ''");
+        assert!(there.is_ok(), "{there:?}");
+        assert!(wait_for_title(&self.servo_test, tab, "long"));
+        self.leave(tab);
+    }
+
+    /// The most bytes that the process of `tab` keeps in the next two seconds.
+    fn most_kept(&self, tab: &WebView) -> f64 {
+        let most = Cell::new(0.);
+        spin_for_at_most(&self.servo_test, Duration::from_secs(2), || {
+            let bytes = evaluate_javascript(&self.servo_test, tab.clone(), KEPT);
+            if let Ok(JSValue::Number(bytes)) = bytes {
+                most.set(bytes.max(most.get()));
+            }
+            true
+        });
+        most.get()
+    }
+
     fn set(&self, preference: &str, value: u64) {
         self.servo_test
             .servo()
@@ -210,14 +234,7 @@ fn test_the_room_follows_the_focus_between_windows(multiprocess: bool) {
     two.set_focused(false);
     two.set_focused(true);
     // It has the room now, so it can keep what it reads from here on.
-    let there = evaluate_javascript(
-        &browser.servo_test,
-        two.clone(),
-        "location.href = '/long'; ''",
-    );
-    assert!(there.is_ok(), "{there:?}");
-    assert!(wait_for_title(&browser.servo_test, &two, "long"));
-    browser.leave(&two);
+    browser.visit(&two);
     // The pages that were left go with the first questions, and only then all is counted.
     let mut in_front = 0.;
     for _ in 0..3 {
@@ -258,6 +275,54 @@ fn test_the_room_follows_the_focus_between_windows_in_several_processes() {
     }
 }
 
+/// A page that is shown in a window without the focus could tell by time that it got the room, and so that the tab in
+/// front of another window was hidden or closed.
+fn test_a_tab_that_was_shown_already_does_not_get_the_room(multiprocess: bool) {
+    let browser = Browser::new(multiprocess, 64);
+    let one = browser.tab();
+    browser.wait_for_kept(&one, "the tab in front", is_long);
+    let two = browser.tab();
+    two.set_focused(false);
+
+    // Without the room a tab keeps the text of the long script, and with it the code too. In one process the text
+    // that the first tab keeps is counted as well.
+    let texts = if multiprocess { 1. } else { 2. };
+    let without_room = (texts + 0.5) * LONG as f64;
+    one.hide();
+    browser.wait_for_kept(&two, "no tab in front", |bytes| bytes < without_room);
+    browser.visit(&two);
+    let most = browser.most_kept(&two);
+    assert!(most < without_room, "the other tab was hidden: {most}");
+
+    // With the focus it gets the room, so the question above can tell.
+    two.set_focused(true);
+    browser.visit(&two);
+    browser.wait_for_kept(&two, "with the focus", |bytes| bytes > without_room);
+
+    two.set_focused(false);
+    // Nobody said that this one has no focus, so it is in front again.
+    one.show();
+    browser.wait_for_kept(&two, "the other tab in front", |bytes| bytes < without_room);
+    drop(one);
+    let without_room = 1.5 * LONG as f64;
+    browser.wait_for_kept(&two, "the only tab", |bytes| bytes < without_room);
+    browser.visit(&two);
+    let most = browser.most_kept(&two);
+    assert!(most < without_room, "the other tab was closed: {most}");
+}
+
+fn test_a_tab_that_was_shown_already_does_not_get_the_room_in_one_process() {
+    if !cfg!(feature = "spidermonkey") {
+        test_a_tab_that_was_shown_already_does_not_get_the_room(false);
+    }
+}
+
+fn test_a_tab_that_was_shown_already_does_not_get_the_room_in_several_processes() {
+    if !cfg!(feature = "spidermonkey") {
+        test_a_tab_that_was_shown_already_does_not_get_the_room(true);
+    }
+}
+
 fn test_the_room_goes_back_after_a_time_without_use(multiprocess: bool) {
     let browser = Browser::new(multiprocess, 64);
     let tab = browser.tab();
@@ -270,14 +335,7 @@ fn test_the_room_goes_back_after_a_time_without_use(multiprocess: bool) {
     browser
         .servo_test
         .spin(|| started.elapsed() < Duration::from_millis(1500));
-    let there = evaluate_javascript(
-        &browser.servo_test,
-        tab.clone(),
-        "location.href = '/long'; ''",
-    );
-    assert!(there.is_ok(), "{there:?}");
-    assert!(wait_for_title(&browser.servo_test, &tab, "long"));
-    browser.leave(&tab);
+    browser.visit(&tab);
     browser.wait_for_kept(&tab, "used again", is_long);
 }
 
@@ -348,19 +406,7 @@ fn test_without_the_room_a_long_script_is_not_kept() {
     }
     let browser = Browser::new(false, 0);
     let tab = browser.tab();
-    let limit = Duration::from_secs(2);
-    let most = Cell::new(0.);
-    spin_for_at_most(&browser.servo_test, limit, || {
-        let bytes = evaluate_javascript(&browser.servo_test, tab.clone(), KEPT);
-        if let Ok(JSValue::Number(bytes)) = bytes {
-            most.set(bytes.max(most.get()));
-        }
-        true
-    });
+    let most = browser.most_kept(&tab);
     // The text is kept, so the pages were collected, and there was no room for the function's code.
-    assert!(
-        most.get() > LONG as f64 && is_short(most.get()),
-        "{}",
-        most.get()
-    );
+    assert!(most > LONG as f64 && is_short(most), "{most}");
 }

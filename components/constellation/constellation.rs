@@ -1771,18 +1771,20 @@ where
         }
     }
 
+    /// The tab in front, if it is shown.
+    fn shown_front_tab(&self) -> Option<WebViewId> {
+        self.room_for_scripts.front.get().filter(|id| {
+            self.webviews
+                .get(id)
+                .is_some_and(|webview| !webview.hidden())
+        })
+    }
+
     /// Called after every message, so nothing that changes which page is in front can be missed. It costs a few
     /// look-ups.
     fn settle_room_for_scripts(&mut self) {
-        let shown = |id| {
-            self.webviews
-                .get(&id)
-                .is_some_and(|webview| !webview.hidden())
-        };
         let front = self
-            .room_for_scripts
-            .order
-            .front(shown)
+            .shown_front_tab()
             .filter(|_| !self.shutting_down)
             .and_then(|id| self.browsing_contexts.get(&BrowsingContextId::from(id)))
             .and_then(|context| self.pipelines.get(&context.pipeline_id))
@@ -5926,7 +5928,7 @@ where
             return warn!("Tried to focus a nonexistent WebView: {webview_id:?}");
         };
         if has_system_focus {
-            self.room_for_scripts.order.bring_to_front(webview_id);
+            self.room_for_scripts.front.focus(webview_id);
         }
         if !webview.set_has_system_focus(has_system_focus) {
             return;
@@ -6391,7 +6393,10 @@ where
             cuts_ties: None,
         });
         self.webviews.insert(webview_id, new_webview);
-        self.room_for_scripts.order.add(webview_id);
+        let front_is_shown = self.shown_front_tab().is_some();
+        self.room_for_scripts
+            .front
+            .show(webview_id, false, front_is_shown);
 
         self.new_pipeline(
             pipeline_id,
@@ -6497,7 +6502,7 @@ where
 
         // Step 5. Remove traversable from the user agent's top-level traversable set.
         let mut was_private = false;
-        self.room_for_scripts.order.remove(webview_id);
+        self.room_for_scripts.front.remove(webview_id);
         if let Some(mut webview) = self.webviews.remove(&webview_id) {
             was_private = webview.is_private;
             self.delete_history_states(was_private, webview.kept_history_states.all());
@@ -7746,7 +7751,10 @@ where
         // we want to set the session history entry directly instead of adding
         // a pending operation.
         self.webviews.insert(new_webview_id, new_webview);
-        self.room_for_scripts.order.add(new_webview_id);
+        let front_is_shown = self.shown_front_tab().is_some();
+        self.room_for_scripts
+            .front
+            .show(new_webview_id, false, front_is_shown);
         self.new_browsing_context(
             new_browsing_context_id,
             new_webview_id,
@@ -11098,14 +11106,10 @@ where
         }
         if !hidden {
             let has_focus = webview.has_system_focus();
-            let shown = |id| {
-                self.webviews
-                    .get(&id)
-                    .is_some_and(|webview| !webview.hidden())
-            };
+            let front_is_shown = self.shown_front_tab().is_some();
             self.room_for_scripts
-                .order
-                .show(webview_id, has_focus, shown);
+                .front
+                .show(webview_id, has_focus, front_is_shown);
         }
 
         let mut pipeline_ids = Vec::new();
