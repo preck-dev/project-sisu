@@ -11,6 +11,9 @@ edition = "2024"
 license = "MPL-2.0"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 str0m = { version = "=0.26.0", default-features = false, features = ["aws-lc-rs"] }
-trial-common = { path = "../common" }
+trial-common = { workspace = true }

@@ -11,7 +11,10 @@ edition = "2024"
 license = "MPL-2.0"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 bytes = "1"
 rtc = { version = "=0.22.0-alpha.2", default-features = false, features = ["crypto-aws-lc-rs"] }
-trial-common = { path = "../common" }
+trial-common = { workspace = true }
