@@ -119,7 +119,8 @@ fn answer(mut stream: TcpStream) {
         "/picture" => picture_page("/dot.gif"),
         // Busy for longer than the window waits, shortly after the menu is asked for.
         "/busy" => {
-            picture_page("/dot.gif") +
+            // A title of its own, so that `show` waits for this page.
+            picture_page("/dot.gif").replace("<title>picture<", "<title>busy<") +
                 "<script>oncontextmenu = () => setTimeout(() => { \
                  const end = Date.now() + 9000; while (Date.now() < end); \
                  document.title = 'free'; }, 200);</script>"
@@ -482,7 +483,7 @@ fn save_waits_when_asked(engine: &Engine, address: &impl Fn(&str) -> Url) {
 /// A page that is busy for too long gives no picture to copy, and the window is told so once
 /// (issue #2619).
 fn a_busy_page_gives_no_picture(engine: &Engine, address: &impl Fn(&str) -> Url) {
-    show(engine, address("busy"), "picture");
+    show(engine, address("busy"), "busy");
     press(engine, PageButton::Right);
     let asked = menu(engine);
     assert!(asked.facts.can_copy_picture);

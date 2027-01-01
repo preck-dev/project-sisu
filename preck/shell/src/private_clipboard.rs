@@ -532,8 +532,10 @@ mod tests {
             return;
         }
         let marked = |selection: &str| targets(selection).iter().any(|name| name == MARK);
-        pictures_keep_their_pixels_and_private_ones_are_marked(marked);
+        // Made before the pictures: they end with every connection of theirs closed, and a
+        // display without any connection starts anew, which refuses one made just then.
         let mut ordinary = arboard::Clipboard::new().expect("the clipboard");
+        pictures_keep_their_pixels_and_private_ones_are_marked(marked);
         ordinary.set_text("ordinary").expect("copied");
         assert!(!marked("CLIPBOARD"), "an ordinary copy is marked");
         for (kind, selection) in [(Kind::Standard, "CLIPBOARD"), (Kind::Primary, "PRIMARY")] {
