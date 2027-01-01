@@ -310,6 +310,17 @@ mod tests {
     }
 
     #[test]
+    fn the_card_is_there_only_with_something_to_say() {
+        let mut count = BlockedDays::open(None, true);
+        assert_eq!(count.card(true, 5), None);
+        count.see(&stop(), 5);
+        assert_eq!(count.card(true, 5), Some(1));
+        assert_eq!(count.card(false, 5), None);
+        count.switch(false);
+        assert_eq!(count.card(true, 5), None);
+    }
+
+    #[test]
     fn the_line_says_what_was_counted() {
         let mut count = BlockedDays::open(None, true);
         assert_eq!(count.line(false, 5), None);
