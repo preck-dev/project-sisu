@@ -235,12 +235,13 @@ impl Tab {
         }
         // A page that has not been loaded yet is on the engine's blank page, or on none: the
         // field says where it goes, unless the person has typed in it since.
+        // A blank page that was asked for has its address in the field, and no name.
         let address = self
             .unloaded
             .as_deref()
             .or_else(|| self.page.url.as_deref().filter(|url| *url != "about:blank"))
             .or_else(|| (!self.address_edited).then_some(self.address.as_str()))
-            .filter(|address| !address.is_empty())?;
+            .filter(|address| !address.is_empty() && *address != "about:blank")?;
         Some(address::page_name(address))
     }
 
@@ -971,6 +972,10 @@ mod tests {
             tab.page.title = title.map(str::to_owned);
             assert_eq!(tab.label("New tab"), "example.org/supported_browsers");
         }
+        // A blank page that was asked for.
+        tab.address = "about:blank".to_owned();
+        tab.page.url = Some("about:blank".to_owned());
+        assert_eq!(tab.web_name(), None);
         // What is typed into the field is not the page's.
         tab.page.url = None;
         tab.address_edited = true;
