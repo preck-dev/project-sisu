@@ -31,7 +31,7 @@ use crate::first_run_view::{self, Press};
 use crate::paint::Paint;
 use crate::settings::tree::Mode;
 use crate::settings::window as settings_window;
-use crate::{appearance, fonts, look, one_screen, pointer_place, search_engines, strings};
+use crate::{appearance, fonts, look, one_screen, pointer_place, strings};
 
 /// The exit code that the program ends with.
 static CODE: AtomicU8 = AtomicU8::new(0);
@@ -165,11 +165,11 @@ pub fn run(options: Options, due: Due) -> Result<u8, iced::Error> {
     })
     .run()?;
     let code = CODE.load(Ordering::Relaxed);
-    // Closed without going on: where only the engine was asked, the default is kept, it is not
-    // asked again, and the browser opens.
+    // Closed without going on: where only the engine was asked, the default stays in use without
+    // being written as a choice, it is not asked again, and the browser opens.
     if code == 0 && !due.legal {
         if let Some(folder) = &folder &&
-            let Err(error) = write(folder, None, Some(search_engines::DEFAULT))
+            let Err(error) = write(folder, None, None)
         {
             note!("preck-shell: first-run: not written: {error}");
         }

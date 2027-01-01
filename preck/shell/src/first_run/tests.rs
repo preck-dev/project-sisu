@@ -335,7 +335,7 @@ fn the_arrows_choose_an_engine_while_the_list_has_the_keyboard_and_else_scroll()
 fn the_search_engine_is_the_third_step_after_the_two() {
     let mut screen = Screen::new(ALL_THREE);
     assert_eq!(screen.step(), Some(words::STEP_1_OF_3));
-    screen.press_engine(0);
+    screen.press_engine(ENGINES.len() - 1);
     assert_eq!(screen.engine, default_engine(), "not on this step");
     screen.press(Stop::Accept);
     assert_eq!(screen.step(), Some(words::STEP_2_OF_3));

@@ -244,7 +244,10 @@ def main(shell: str) -> int:
 
     # 4 and 5. A start as a person's, on an account with no profile.
     engines = Path(__file__).parents[2] / "preck/shell/src/search_engines.rs"
-    default = re.search(r'const DEFAULT: &str = "([^"]+)"', engines.read_text())[1]
+    found = re.search(r'const DEFAULT: &str = "([^"]+)"', engines.read_text())
+    if found is None:
+        sys.exit(f"no DEFAULT in {engines}")
+    default = found[1]
     for name, leave in [("go on", go_on), ("close", close_screen)]:
         counting, address = server()
         home = directory / name.replace(" ", "-")
@@ -270,7 +273,12 @@ def main(shell: str) -> int:
         except FileNotFoundError:
             settings = ""
         check(bool(settings) and json.loads(settings) is not None, f"{name}: the settings are written")
-        check("search.engine" not in settings or f'"{default}"' in settings, f"{name}: the default is kept")
+        if leave is close_screen:
+            # Nothing was chosen, so the setting follows the default when that changes.
+            check("search.engine" not in settings, f"{name}: no engine is written as a choice")
+        else:
+            written = "search.engine" in settings and f'"{default}"' in settings
+            check(written, f"{name}: the chosen engine is written")
 
         counting, address = server()
         window = Window(counting, [shell, address], environment)
