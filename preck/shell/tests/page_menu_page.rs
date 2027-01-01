@@ -137,6 +137,9 @@ fn answer(mut stream: TcpStream) {
                 "type=file multiple hidden",
                 "type=color value='#020202' hidden",
             ),
+        // The same, but the page around asks for nothing after the frame has tried.
+        "/colour-alone" => framing_page(&format!("http://localhost:{port}/colour-inside"))
+            .replace(" || e.data === 'tried'", ""),
         "/colour-inside" => inside_page()
             .replace("<input type=file ", "<input type=color value='#010101' ")
             .replace("say('got ' + await field.files[0].text())", "say('got')"),
@@ -530,6 +533,23 @@ fn a_colour_field_asks_the_window(engine: &mut Engine, address: &impl Fn(&str) -
     let (asked, current) = colour_request(engine);
     assert_eq!(current, [2, 2, 2], "a frame of another site used the press");
     engine.answer_colour(asked, None);
+
+    // A press on the page around is none for the frame: its request alone opens nothing. The
+    // page around asks for nothing here, so no later request of its own can cover the frame's.
+    show(engine, address("colour-alone"), "ready");
+    press_at(engine, PageButton::Left, 100.0, 100.0);
+    titled(engine, "held");
+    press_at(engine, PageButton::Left, 600.0, 100.0);
+    titled(engine, "tried");
+    work(engine, Duration::from_secs(2));
+    if cfg!(windows) {
+        assert!(
+            engine.take_colour_request().is_none(),
+            "no press reaches it"
+        );
+    } else {
+        assert!(engine.page_message().is_none(), "no press reaches it");
+    }
 
     // A request that waits when the tab is left is gone on the way back.
     show(engine, address("colour"), "colour");
