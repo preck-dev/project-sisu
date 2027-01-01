@@ -63,6 +63,10 @@ impl FrontOrder {
 /// No preference gives more, so that the engine can add the room to its bound.
 const MOST_MIB: u64 = 1024;
 
+/// A computer with less memory than this gives half the room. One that is sold with 8 GiB tells a little less than
+/// that, since the system and the graphics card keep some, and it is to have all of the room.
+const SMALL_COMPUTER: u64 = 7 << 30;
+
 /// The thread that has the room.
 struct Given {
     event_loop: Weak<EventLoop>,
@@ -74,6 +78,8 @@ pub(crate) struct RoomForScripts {
     pub(crate) order: FrontOrder,
     given: Option<Given>,
     memory_is_short: bool,
+    /// The memory of the computer in bytes, as of the last look.
+    total_memory: u64,
     /// When to look at the memory again. `None` while no thread is to have the room.
     next_look: Option<Instant>,
 }
@@ -96,8 +102,10 @@ impl RoomForScripts {
         let now = Instant::now();
         let looks = self.next_look.is_none_or(|next_look| now >= next_look);
         if looks {
+            let memory = system_memory();
+            self.total_memory = memory.map_or(0, |memory| memory.total);
             self.memory_is_short = is_short(
-                system_memory(),
+                memory,
                 self.memory_is_short,
                 pref!(js_kept_scripts_short_memory_percent),
             );
@@ -105,7 +113,11 @@ impl RoomForScripts {
             self.next_look = Some(now + wait);
         }
 
-        let bytes = if self.memory_is_short { 0 } else { most };
+        let bytes = if self.memory_is_short {
+            0
+        } else {
+            room_on(self.total_memory, most)
+        };
         let has = self
             .given
             .as_ref()
@@ -136,6 +148,15 @@ impl RoomForScripts {
 fn send(event_loop: &EventLoop, bytes: u64) {
     if let Err(error) = event_loop.send(ScriptThreadMessage::SetRoomForReadScripts(bytes)) {
         warn!("Could not tell an event loop how much it may keep of its scripts: {error}");
+    }
+}
+
+/// The room on a computer with `total` bytes of memory.
+fn room_on(total: u64, most: u64) -> u64 {
+    if total < SMALL_COMPUTER {
+        most / 2
+    } else {
+        most
     }
 }
 
@@ -174,6 +195,16 @@ mod tests {
         assert!(!is_short(memory(0), true, 0));
         assert!(is_short(memory(1000), true, 100));
         assert!(is_short(None, false, 10));
+    }
+
+    #[test]
+    fn a_small_computer_gives_half_the_room() {
+        let mib = |mib: u64| mib << 20;
+        assert_eq!(room_on(mib(4096), mib(96)), mib(48));
+        assert_eq!(room_on(mib(7167), mib(96)), mib(48));
+        // Sold with 8 GiB.
+        assert_eq!(room_on(mib(7600), mib(96)), mib(96));
+        assert_eq!(room_on(mib(65536), mib(96)), mib(96));
     }
 
     #[test]

@@ -394,6 +394,7 @@ pub struct Preferences {
     pub js_ion_unsafe_eager_compilation_enabled: bool,
     /// How many MiB more the script thread of the page in front may keep of the scripts that it has
     /// read, beside what is bounded for each process (`docs/design/boa-swap/same-text.md`). 0: none.
+    /// A computer with less than 8 GiB of memory gives half of it.
     pub js_kept_scripts_front_mib: u64,
     /// After how many seconds without use that thread gives the room back.
     pub js_kept_scripts_idle_seconds: u64,
