@@ -36,7 +36,7 @@ publish = true
 # Please also note, that the **default** Rust version in rust-toolchain.toml may be
 # bumped freely.
 # Skip 1.90 which causes mis-compilation: https://github.com/rust-lang/rust/issues/147265
-rust-version = "1.89.0"
+rust-version = "1.92.0"
 
 [workspace.dependencies]
 accesskit = { version = "0.25", features = ["serde"] }
@@ -163,6 +163,9 @@ k12 = "0.5"
 keccak = "0.2"
 keyboard-types = { version = "0.8.3", features = ["serde", "webdriver"] }
 kurbo = { version = "0.13.1", features = ["euclid"] }
+# Writes the PDF of a page (docs/design/printing.md). Without `simple-text`, which shapes text:
+# layout has done that already.
+krilla = { version = "0.8.2", default-features = false }
 libc = "0.2"
 # zlib in Rust, under zlib's C names, for the C and C++ code that calls zlib (issue #1251).
 libz-rs-sys = { version = "0.6.10", features = ["export-symbols"] }

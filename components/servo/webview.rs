@@ -17,8 +17,9 @@ use embedder_traits::{
     AutoscrollAxes, ContextMenuAction, ContextMenuItem, Cursor as CursorInternal, CursorMetadata,
     EmbedderControlId, EmbedderControlRequest, Image, InputEvent, InputEventAndId, InputEventId,
     JSValue, JavaScriptEvaluationError, LinkLoad, LoadStatus, MediaSessionActionType, NamedCursor,
-    NewWebViewDetails, PermissionFeature, ScreenGeometry, ScreenshotCaptureError, Scroll, Theme,
-    TraversalId, UrlRequest, ViewportDetails, WebViewPoint, WebViewRect,
+    NewWebViewDetails, PaperSize, PdfError, PermissionFeature, ScreenGeometry,
+    ScreenshotCaptureError, Scroll, Theme, TraversalId, UrlRequest, ViewportDetails, WebViewPoint,
+    WebViewRect,
 };
 use euclid::{Scale, Size2D};
 use image::RgbaImage;
@@ -956,6 +957,21 @@ impl WebView {
             script.to_string(),
             Box::new(callback),
         );
+    }
+
+    /// The page as a PDF on sheets of `paper`, written by the process of the page. `callback`
+    /// gets its bytes, which are no more than [`MOST_PDF_BYTES`](embedder_traits::MOST_PDF_BYTES)
+    /// and begin as a PDF does. Nothing else of them was looked at: do not read them.
+    ///
+    /// The PDF has one empty sheet and the page's title for now (`docs/design/printing.md`).
+    pub fn save_as_pdf(
+        &self,
+        paper: PaperSize,
+        callback: impl FnOnce(Result<Vec<u8>, PdfError>) + 'static,
+    ) {
+        self.servo()
+            .pdf_saver_mut()
+            .save(self.id(), paper, Box::new(callback));
     }
 
     /// Asynchronously take a screenshot of the [`WebView`] contents, given a `rect` or the whole

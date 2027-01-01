@@ -19,7 +19,9 @@ use std::thread;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
-use embedder_traits::{ConsoleLogLevel, EmbedderMsg, EventLoopWaker, JavaScriptEvaluationId};
+use embedder_traits::{
+    ConsoleLogLevel, EmbedderMsg, EventLoopWaker, JavaScriptEvaluationId, PdfRequestId,
+};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Referrer, RequestBuilder};
 use net_traits::{
@@ -527,6 +529,9 @@ impl Pages for Knows {
         false
     }
     fn was_asked_to_evaluate(&self, _: PipelineId, _: JavaScriptEvaluationId) -> Option<bool> {
+        None
+    }
+    fn was_asked_for_pdf(&self, _: PipelineId, _: PdfRequestId) -> Option<bool> {
         None
     }
 }

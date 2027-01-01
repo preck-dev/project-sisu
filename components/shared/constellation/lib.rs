@@ -23,7 +23,8 @@ use embedder_traits::user_contents::{
 use embedder_traits::{
     EmbedderControlId, EmbedderControlResponse, InputEventAndId, InputEventId,
     JavaScriptEvaluationId, MediaSessionActionType, NewWebViewDetails, PaintHitTestResult,
-    PermissionFeature, Theme, TraversalId, UrlRequest, ViewportDetails, WebDriverCommandMsg,
+    PaperSize, PdfRequestId, PermissionFeature, Theme, TraversalId, UrlRequest, ViewportDetails,
+    WebDriverCommandMsg,
 };
 pub use from_script_message::*;
 use malloc_size_of_derive::MallocSizeOf;
@@ -120,6 +121,8 @@ pub enum EmbedderToConstellationMessage {
     /// Evaluate a JavaScript string in the context of a `WebView`. When execution is complete or an
     /// error is encountered, a correpsonding message will be sent to the embedding layer.
     EvaluateJavaScript(WebViewId, JavaScriptEvaluationId, String),
+    /// Ask the page of a `WebView` for itself as a PDF, on sheets of this size.
+    SaveAsPdf(WebViewId, PdfRequestId, PaperSize),
     /// Create a memory report and return it via the [`GenericCallback`]
     CreateMemoryReport(GenericCallback<MemoryReportResult>),
     /// Sends the generated image key to the image cache associated with this pipeline.

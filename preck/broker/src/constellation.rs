@@ -31,7 +31,7 @@
 
 use std::collections::HashSet;
 
-use embedder_traits::JavaScriptEvaluationId;
+use embedder_traits::{JavaScriptEvaluationId, MOST_PDF_BYTES, PdfError, PdfRequestId};
 use http::header;
 use net_traits::request::Referrer;
 use servo_base::id::{
@@ -694,7 +694,7 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
 
     match content {
         // Nothing but the sender is in it, or what is in it is the constellation's to check
-        // against what it holds (a port, a worker, a router, an evaluation).
+        // against what it holds (a port, a worker, a router, an evaluation, a question for a PDF).
         M::ConnectSharedWorker(_) | // check 10, by the constellation (`may_start_worker_of`)
         M::CompleteMessagePortTransfer(..) |
         M::MessagePortTransferResult(..) |
@@ -723,6 +723,7 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         M::PipelineExited |
         M::ReportMemory(_) |
         M::FinishJavaScriptEvaluation(..) |
+        M::FinishSaveAsPdf(..) |
         M::RespondToScreenshotReadinessRequest(_) |
         M::TriggerGarbageCollection |
         M::AcquireWakeLock(_) |
@@ -1015,6 +1016,7 @@ pub fn named(message: &ScriptToConstellationMessage) -> Vec<Named> {
         M::TitleChanged(..) |
         M::ReportMemory(_) |
         M::FinishJavaScriptEvaluation(..) |
+        M::FinishSaveAsPdf(..) |
         M::RespondToScreenshotReadinessRequest(_) |
         M::TriggerGarbageCollection |
         M::AcquireWakeLock(_) |
@@ -1063,6 +1065,29 @@ pub trait Pages {
         source: PipelineId,
         evaluation: JavaScriptEvaluationId,
     ) -> Option<bool>;
+    /// Whether the page `source` was asked for itself as a PDF with `request` and has not
+    /// answered.
+    fn was_asked_for_pdf(&self, source: PipelineId, request: PdfRequestId) -> Option<bool>;
+}
+
+/// If `content` is an answer that only the page that was asked may send: whether `source` was
+/// asked ([`Pages`]), and what for.
+fn the_question_answered(
+    pages: &impl Pages,
+    source: PipelineId,
+    content: &ScriptToConstellationMessage,
+) -> Option<(Option<bool>, String)> {
+    match content {
+        ScriptToConstellationMessage::FinishJavaScriptEvaluation(evaluation, _) => Some((
+            pages.was_asked_to_evaluate(source, *evaluation),
+            format!("{evaluation:?}"),
+        )),
+        ScriptToConstellationMessage::FinishSaveAsPdf(request, _) => Some((
+            pages.was_asked_for_pdf(source, *request),
+            format!("{request:?}"),
+        )),
+        _ => None,
+    }
 }
 
 /// The constellation's half of the checks (check 17): the pages that the message names are ones
@@ -1082,14 +1107,12 @@ pub fn check_named(pages: &impl Pages, message: &Message) -> Result<(), Refused>
             ),
         ));
     }
-    // Only the page that was asked to run a script answers it, and once. What a page that the
-    // constellation does not know answers is judged in `rule_named`.
-    if let ScriptToConstellationMessage::FinishJavaScriptEvaluation(evaluation, _) = content &&
-        pages.was_asked_to_evaluate(*source, *evaluation) == Some(false)
-    {
+    // Only the page that was asked to run a script, or for itself as a PDF, answers it, and once.
+    // What a page that the constellation does not know answers is judged in `rule_named`.
+    if let Some((Some(false), what)) = the_question_answered(pages, *source, content) {
         return Err(Refused::new(
             variant_name(content),
-            format!("{source:?} was not asked for {evaluation:?}"),
+            format!("{source:?} was not asked for {what}"),
         ));
     }
     for named in names {
@@ -1172,15 +1195,15 @@ pub fn rule_named(
             .unwrap_or(verdict);
         message.1 = sender;
     }
-    // The only unknown page whose answer to a script is not refused is one that the record has
-    // released: the page has gone. Any other number is one that the constellation never asked.
+    // The only unknown page whose answer is not refused is one that the record has released: the
+    // page has gone. Any other number is one that the constellation never asked.
     if !known &&
-        let ScriptToConstellationMessage::FinishJavaScriptEvaluation(evaluation, _) = &message.2 &&
+        let Some((_, what)) = the_question_answered(pages, sender, &message.2) &&
         (record.holds_live_pipeline(sender) || !record.was_given_pipeline(sender))
     {
         verdict = Err(Refused::new(
             variant_name(&message.2),
-            format!("{sender:?} was not asked for {evaluation:?}"),
+            format!("{sender:?} was not asked for {what}"),
         ));
     }
     let asks_above = matches!(named(&message.2).as_slice(), [Named::OwnOrAncestor(_)]);
@@ -1321,6 +1344,7 @@ pub fn worker_may_send(message: &ScriptToConstellationMessage) -> bool {
         M::TitleChanged(..) |
         M::ReportMemory(_) |
         M::FinishJavaScriptEvaluation(..) |
+        M::FinishSaveAsPdf(..) |
         M::RespondToScreenshotReadinessRequest(_) |
         M::TriggerGarbageCollection |
         M::AcquireWakeLock(_) |
@@ -1408,6 +1432,19 @@ fn makes_a_page_for_a_closing_one(record: &ProcessRecord, message: &Message) -> 
     }
 }
 
+/// **Check 71.** A PDF is no larger than [`MOST_PDF_BYTES`]. A larger one is refused and counted,
+/// and the message goes on without it: the question is still answered, with an error.
+fn the_pdf_is_within_bounds(record: &ProcessRecord, message: &mut ScriptToConstellationMessage) {
+    if let ScriptToConstellationMessage::FinishSaveAsPdf(_, result) = message &&
+        let Ok(pdf) = result &&
+        pdf.len() > MOST_PDF_BYTES
+    {
+        let reason = format!("a PDF of {} bytes, more than {MOST_PDF_BYTES}", pdf.len());
+        *result = Err(PdfError::TooLarge);
+        record.refuse(CHANNEL, "FinishSaveAsPdf", reason);
+    }
+}
+
 /// Check `message` and pass it on, or refuse it, record the refusal and answer it.
 pub fn rule(record: &std::sync::Arc<ProcessRecord>, message: Message) -> Option<Message> {
     rule_as(record, message, true)
@@ -1455,6 +1492,7 @@ fn rule_as(
                 _ => {},
             }
             the_act_is_the_persons(record, &mut message);
+            the_pdf_is_within_bounds(record, &mut message.2);
             // The storage thread is given a callback of the first process, never the process's
             // own end (check 69).
             if let M::NewClientStorageConnection(origin, client) = &mut message.2 {

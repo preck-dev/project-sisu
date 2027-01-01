@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 
-use embedder_traits::JavaScriptEvaluationId;
+use embedder_traits::{JavaScriptEvaluationId, PdfRequestId};
 use layout_api::ScriptThreadFactory;
 use preck_broker::constellation::{Message, Pages, rule_named};
 use servo_base::id::{BrowsingContextId, PipelineId, WebViewId};
@@ -34,8 +34,8 @@ fn embedded_in_process_of<Id: Eq>(
     Some(process_of(parent)? == process_of(source)?)
 }
 
-/// [`Pages::was_asked_to_evaluate`]. `asked` is the page that the evaluation was sent to and that
-/// has not answered it. `None` for a sender that the constellation does not know.
+/// [`Pages::was_asked_to_evaluate`] and [`Pages::was_asked_for_pdf`]. `asked` is the page that the
+/// question was sent to and that has not answered it. `None` for a sender that the constellation does not know.
 fn is_the_page_asked<Page: PartialEq>(
     source_is_known: bool,
     asked: Option<Page>,
@@ -116,6 +116,14 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Pages for Const
             self.pending_javascript_evaluations
                 .get(&evaluation)
                 .copied(),
+            source,
+        )
+    }
+
+    fn was_asked_for_pdf(&self, source: PipelineId, request: PdfRequestId) -> Option<bool> {
+        is_the_page_asked(
+            self.pipelines.contains_key(&source),
+            self.pending_pdfs.get(&request).copied(),
             source,
         )
     }
