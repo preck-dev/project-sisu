@@ -47,10 +47,11 @@ pub fn choose(ask: &Ask) -> Option<Vec<PathBuf>> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
         .ok()
         .ok()?;
-    let chosen = show(ask);
+    // The error is dropped here too: it can hold a COM object of its own (`IErrorInfo`).
+    let chosen = show(ask).ok();
     // SAFETY: every COM object of `show` is gone, and the initialising above succeeded.
     unsafe { CoUninitialize() };
-    chosen.ok()
+    chosen
 }
 
 fn show(ask: &Ask) -> Result<Vec<PathBuf>> {
