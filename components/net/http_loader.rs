@@ -55,7 +55,10 @@ use net_traits::request::{
     RequestMode, RequestPurpose, ResponseTainting, ServiceWorkersMode, TraversableForUserPrompts,
     UnreadableReport, is_cors_non_wildcard_request_header_name, is_cors_safelisted_method,
 };
-use net_traits::response::{CacheState, RedirectTaint, Response, ResponseBody, ResponseType};
+use net_traits::response::{
+    AsReceived, CacheState, ContentCoding, PackedBody, RedirectTaint, Response, ResponseBody,
+    ResponseType,
+};
 use net_traits::{
     ConnectionTimingInfo, CookieSource, DOCUMENT_ACCEPT_HEADER_VALUE, DiscardFetch, NetworkError,
     RedirectEndValue, RedirectStartValue, ReferrerPolicy, ResourceAttribute, ResourceFetchTiming,
@@ -91,7 +94,7 @@ use crate::connector::{
 };
 use crate::cookie::ServoCookie;
 use crate::cookie_storage::CookieStorage;
-use crate::decoder::{Decoder, EndUnknown};
+use crate::decoder::{Decoder, EndUnknown, ReceivedBytes};
 #[cfg(feature = "devtools")]
 use crate::devtools::{
     body_for_devtools, prepare_devtools_request, send_request_to_devtools,
@@ -3060,6 +3063,12 @@ async fn http_network_fetch(
     let timing_ptr2 = fetch_params.timing_info.clone();
     let url2 = request.url();
     let gate = answering_road.map(|road| road.gate.clone());
+    // What the HTTP cache may keep packed is collected as it arrives.
+    let mut response_stream = response_stream;
+    let received = may_be_kept_packed(request, &response)
+        .then(|| response_stream.body_mut().keep_received())
+        .flatten()
+        .map(|(coding, bytes)| (coding, bytes, response.as_received.clone()));
     let aborted = response.aborted.clone();
     let end_unknown = response.end_unknown.clone();
     let state = context.state.clone();
@@ -3077,6 +3086,7 @@ async fn http_network_fetch(
             gate,
             aborted,
             end_unknown,
+            received,
             #[cfg(feature = "devtools")]
             devtools_context,
         )
@@ -3134,6 +3144,29 @@ async fn http_network_fetch(
     response
 }
 
+/// Whether the HTTP cache may keep the body of `response` in the bytes that it came in: text,
+/// which unpacked takes several times as much.
+fn may_be_kept_packed(request: &Request, response: &Response) -> bool {
+    let value_of = |name: header::HeaderName| {
+        response
+            .headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
+    let content_type = value_of(CONTENT_TYPE);
+    let essence = content_type.split(';').next().unwrap_or_default().trim();
+    request.method == Method::GET &&
+        request.cache_mode != CacheMode::NoStore &&
+        response.status == StatusCode::OK &&
+        !value_of(header::CACHE_CONTROL).contains("no-store") &&
+        (essence.starts_with("text/") ||
+            ["javascript", "ecmascript", "json", "xml"]
+                .iter()
+                .any(|kind| essence.ends_with(kind)))
+}
+
 /// How long the rest of a body that nobody takes may still arrive.
 const DISCARDED_BODY_TIME: Duration = Duration::from_secs(1);
 
@@ -3149,6 +3182,7 @@ async fn handle_response_stream(
     gate: Option<Gate>,
     aborted: ServoArc<AtomicBool>,
     end_unknown: ServoArc<AtomicBool>,
+    received: Option<(ContentCoding, ReceivedBytes, StdArc<AsReceived>)>,
     #[cfg(feature = "devtools")] devtools_context: ResponseDevtoolsContext,
 ) {
     let unclosed = response_stream.extensions().get::<EndUnknown>().cloned();
@@ -3272,7 +3306,20 @@ async fn handle_response_stream(
         // Marked before the body ends, as below.
         let unknown = unclosed.is_some_and(|unclosed| unclosed.0.load(Ordering::Acquire));
         end_unknown.store(unknown, Ordering::Release);
+        let length = completed_body.len();
         *body = ResponseBody::Done(completed_body);
+        // Handed over after the body has ended, and without its lock: the cache takes its own.
+        drop(body);
+        if let Some((coding, bytes, as_received)) = received && !unknown {
+            let bytes = std::mem::take(&mut *bytes.lock());
+            if bytes.len() < length {
+                as_received.arrived(PackedBody {
+                    coding,
+                    bytes: bytes.into_boxed_slice(),
+                    length,
+                });
+            }
+        }
         #[cfg(feature = "devtools")]
         send_response_values_to_devtools(
             Some(devtools_context.headers),

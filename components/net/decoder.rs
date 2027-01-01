@@ -19,14 +19,14 @@ If the response is gzip, deflate or brotli then the bytes are decompressed.
 use std::error::Error;
 use std::fmt;
 use std::io::{self};
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZlibDecoder};
 use bytes::Bytes;
 use futures::stream::Peekable;
-use futures::task::{Context, Poll};
+use futures::task::{Context, Poll, Waker};
 use futures::{Future, Stream};
 use futures_util::StreamExt;
 use headers::{ContentLength, HeaderMapExt};
@@ -34,6 +34,9 @@ use http_body_util::BodyExt;
 use hyper::body::Body;
 use hyper::header::{CONTENT_ENCODING, CONTENT_LENGTH, HeaderValue, TRANSFER_ENCODING};
 use hyper::{Response, Version};
+use net_traits::response::ContentCoding;
+use parking_lot::Mutex;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::codec::{BytesCodec, FramedRead};
 use tokio_util::io::StreamReader;
 
@@ -94,12 +97,30 @@ pub struct Decoder {
 
 type ZstdStream = FramedRead<ZstdReader<StreamReader<Peekable<BodyStream>, Bytes>>, BytesCodec>;
 
-#[derive(PartialEq)]
-enum DecoderType {
-    Gzip,
-    Brotli,
-    Deflate,
-    Zstd,
+/// The bytes of a packed body as they arrive, see [`Decoder::keep_received`].
+pub(crate) type ReceivedBytes = Arc<Mutex<Vec<u8>>>;
+
+/// Unpacks a whole body of `length` bytes, with the decoders that unpack it as it arrives. All
+/// that they read is in memory, so they never wait.
+pub(crate) fn unpack(coding: ContentCoding, packed: &[u8], length: usize) -> io::Result<Vec<u8>> {
+    fn read(reader: impl AsyncRead, length: usize) -> io::Result<Vec<u8>> {
+        let mut body = Vec::with_capacity(length);
+        let mut reader = pin!(reader);
+        // One byte more than expected shows a body that is too long.
+        let mut limited = (&mut reader).take(length as u64 + 1);
+        let read = pin!(limited.read_to_end(&mut body));
+        match read.poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(Ok(_)) if body.len() == length => Ok(body),
+            Poll::Ready(Err(error)) => Err(error),
+            _ => Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+    match coding {
+        ContentCoding::Brotli => read(BrotliDecoder::new(packed), length),
+        ContentCoding::Deflate => read(ZlibDecoder::new(packed), length),
+        ContentCoding::Gzip => read(GzipDecoder::new(packed), length),
+        ContentCoding::Zstd => read(ZstdReader::new(packed), length),
+    }
 }
 
 enum Inner {
@@ -120,7 +141,7 @@ enum Inner {
 /// A future attempt to poll the response body for EOF so we know whether to use gzip or not.
 struct Pending {
     body: Peekable<BodyStream>,
-    type_: DecoderType,
+    type_: ContentCoding,
 }
 
 impl fmt::Debug for Decoder {
@@ -156,7 +177,7 @@ impl Decoder {
     #[inline]
     fn pending(
         body: BoxedBody,
-        type_: DecoderType,
+        type_: ContentCoding,
         is_secure_scheme: bool,
         content_length: Option<ContentLength>,
         end_unknown: Option<EndUnknown>,
@@ -168,6 +189,17 @@ impl Decoder {
                 type_,
             }),
         }
+    }
+
+    /// Has the bytes of an encoded body collected as they arrive, and says how they are packed.
+    /// To be called before the body is read.
+    pub(crate) fn keep_received(&mut self) -> Option<(ContentCoding, ReceivedBytes)> {
+        let Inner::Pending(ref mut pending) = self.inner else {
+            return None;
+        };
+        let received = ReceivedBytes::default();
+        pending.body.get_mut().received = Some(received.clone());
+        Some((pending.type_, received))
     }
 
     /// Returns true if the content is encoded
@@ -190,13 +222,13 @@ impl Decoder {
         let decoder = values.fold(None, |acc, enc| {
             acc.or_else(|| {
                 if enc == HeaderValue::from_static("gzip") {
-                    Some(DecoderType::Gzip)
+                    Some(ContentCoding::Gzip)
                 } else if enc == HeaderValue::from_static("br") {
-                    Some(DecoderType::Brotli)
+                    Some(ContentCoding::Brotli)
                 } else if enc == HeaderValue::from_static("deflate") {
-                    Some(DecoderType::Deflate)
+                    Some(ContentCoding::Deflate)
                 } else if enc == HeaderValue::from_static("zstd") {
-                    Some(DecoderType::Zstd)
+                    Some(ContentCoding::Zstd)
                 } else {
                     None
                 }
@@ -300,26 +332,28 @@ impl Future for Pending {
         let body = std::mem::replace(&mut self.body, BodyStream::empty().peekable());
 
         match self.type_ {
-            DecoderType::Brotli => Poll::Ready(Ok(Inner::Brotli(FramedRead::with_capacity(
+            ContentCoding::Brotli => Poll::Ready(Ok(Inner::Brotli(FramedRead::with_capacity(
                 BrotliDecoder::new(StreamReader::new(body)),
                 BytesCodec::new(),
                 DECODER_BUFFER_SIZE,
             )))),
-            DecoderType::Gzip => Poll::Ready(Ok(Inner::Gzip(FramedRead::with_capacity(
+            ContentCoding::Gzip => Poll::Ready(Ok(Inner::Gzip(FramedRead::with_capacity(
                 GzipDecoder::new(StreamReader::new(body)),
                 BytesCodec::new(),
                 DECODER_BUFFER_SIZE,
             )))),
-            DecoderType::Deflate => Poll::Ready(Ok(Inner::Deflate(FramedRead::with_capacity(
+            ContentCoding::Deflate => Poll::Ready(Ok(Inner::Deflate(FramedRead::with_capacity(
                 ZlibDecoder::new(StreamReader::new(body)),
                 BytesCodec::new(),
                 DECODER_BUFFER_SIZE,
             )))),
-            DecoderType::Zstd => Poll::Ready(Ok(Inner::Zstd(Box::new(FramedRead::with_capacity(
-                ZstdReader::new(StreamReader::new(body)),
-                BytesCodec::new(),
-                DECODER_BUFFER_SIZE,
-            ))))),
+            ContentCoding::Zstd => {
+                Poll::Ready(Ok(Inner::Zstd(Box::new(FramedRead::with_capacity(
+                    ZstdReader::new(StreamReader::new(body)),
+                    BytesCodec::new(),
+                    DECODER_BUFFER_SIZE,
+                )))))
+            },
         }
     }
 }
@@ -331,6 +365,8 @@ struct BodyStream {
     total_read: u64,
     /// `Some` if only the end of the connection ends this body.
     end_unknown: Option<EndUnknown>,
+    /// Where the bytes are collected, see [`Decoder::keep_received`].
+    received: Option<ReceivedBytes>,
 }
 
 impl BodyStream {
@@ -343,6 +379,7 @@ impl BodyStream {
             content_length: None,
             total_read: 0,
             end_unknown: None,
+            received: None,
         }
     }
 
@@ -358,6 +395,7 @@ impl BodyStream {
             content_length,
             total_read: 0,
             end_unknown,
+            received: None,
         }
     }
 }
@@ -372,6 +410,9 @@ impl Stream for BodyStream {
                     return Poll::Ready(None);
                 };
                 self.total_read += bytes.len() as u64;
+                if let Some(ref received) = self.received {
+                    received.lock().extend_from_slice(&bytes);
+                }
                 Poll::Ready(Some(Ok(bytes)))
             },
             Some(Err(err)) => {
