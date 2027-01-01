@@ -383,7 +383,7 @@ impl App {
             select_took: None,
             tab_menu: None,
             downloads_said: None,
-            card_said: None,
+            card_said: options.say_of_card,
             kept_said: options
                 .keeps_nothing
                 .as_ref()
