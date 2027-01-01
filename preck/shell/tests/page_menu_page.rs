@@ -222,10 +222,14 @@ fn titled(engine: &Engine, expected: &str) {
 }
 
 fn show(engine: &Engine, url: Url, expected: &str) {
+    // `load` only sends a message: the page before, which may have the same title, is still
+    // there until the count of finished loads has changed.
+    let loads = engine.page().loads;
     engine.load(url);
     wait_for(engine, expected, |engine| {
         let page = engine.page();
-        (page.title.as_deref() == Some(expected) && page.loaded).then_some(())
+        (page.loads != loads && page.title.as_deref() == Some(expected) && page.loaded)
+            .then_some(())
     });
     work(engine, Duration::from_secs(1));
 }
