@@ -131,7 +131,7 @@ fn device_independent_bitmap(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     bitmap.extend_from_slice(&IMAGES.to_le_bytes());
     bitmap.resize(HEADER as usize, 0);
     for row in rgba.chunks_exact(width as usize * 4).rev() {
-        for pixel in row.chunks_exact(4) {
+        for pixel in row.as_chunks::<4>().0 {
             bitmap.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
         }
     }

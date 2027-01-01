@@ -12894,10 +12894,8 @@ where
         };
 
         // A choice that the user made in a menu of the window may write to the clipboard (copy
-        // the address of a link): the first process counts it as an act of the user.
-        if matches!(response, EmbedderControlResponse::ContextMenu(Some(_))) {
-            pipeline.event_loop.note_user_command(pipeline_id);
-        }
+        // the address of a link, or a picture): the first process counts it as an act of the user.
+        pipeline.event_loop.note_menu_choice(pipeline_id, &response);
 
         if let Err(error) = pipeline
             .event_loop
