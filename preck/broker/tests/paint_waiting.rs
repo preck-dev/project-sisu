@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, unbounded};
 use embedder_traits::EventLoopWaker;
 use ipc_channel::ipc;
-use paint_api::{CrossProcessPaintApi, ImageUpdate, PaintMessage, SerializableImageData};
+use paint_api::{
+    CrossProcessPaintApi, ImageUpdate, PaintMessage, PipelineExitSource, SerializableImageData,
+};
 use preck_broker::ProcessRecord;
 use servo_base::Epoch;
 use servo_base::generic_channel::{GenericCallback, GenericSharedMemory, SendError};
@@ -190,8 +192,21 @@ fn pictures_that_painting_does_not_take_are_bounded() {
     process.settled(100 - BOUND / EACH - PASSED_ON);
     // Only a part of them is in painting's queue, with the markers.
     assert!(process.painting.len() <= PASSED_ON + 2);
-    // What gives something back is not dropped, and this is the oldest picture.
+    // What gives something back is not dropped, and this is the oldest picture. A small message
+    // still fits beside the pictures, so leave no room at all while it is read.
+    let refused = process.record.refused();
+    process.record.bound_painting_waits_for_testing(BOUND, 0);
+    // An empty one gives nothing back and is dropped: `take_until` fails at it.
+    process.send(PaintMessage::RemoveFonts(
+        PainterId::from(IdNamespace(21)),
+        Vec::new(),
+        Vec::new(),
+    ));
     process.update(ImageUpdate::DeleteImage(key(0)));
+    process.settled(refused + 2);
+    process
+        .record
+        .bound_painting_waits_for_testing(BOUND, 1 << 20);
     process.epoch(1);
     let (added, deleted) = process.take_until(1);
     assert!(
@@ -199,7 +214,7 @@ fn pictures_that_painting_does_not_take_are_bounded() {
         "{} pictures waited",
         added.len()
     );
-    assert_eq!(added.len() + process.record.refused(), 100);
+    assert_eq!(added.len() + refused, 100);
     assert_eq!(deleted, [key(0)]);
     // The process lives, and what is taken is not counted any more.
     assert_eq!(process.record.why_to_end(Duration::ZERO), None);
@@ -207,6 +222,20 @@ fn pictures_that_painting_does_not_take_are_bounded() {
         process.add_picture(number);
         process.epoch(number);
         assert_eq!(process.take_until(number).0, [key(number)]);
+    }
+    // A page that has gone gives back all that it had.
+    process.record.bound_painting_waits_for_testing(BOUND, 0);
+    process.send(PaintMessage::PipelineExited(
+        process.webview,
+        process.page,
+        PipelineExitSource::Script,
+    ));
+    loop {
+        match process.painting.recv_timeout(Duration::from_secs(60)) {
+            Ok(Ok(PaintMessage::PipelineExited(..))) => break,
+            Ok(Ok(PaintMessage::TakenByPainting(..))) => {},
+            _ => panic!("the exit of the page did not arrive"),
+        }
     }
 }
 
