@@ -61,6 +61,9 @@ fn open_select(
     webview: &WebView,
     delegate: &WebViewDelegateImpl,
 ) -> SelectElement {
+    // A press goes to what is drawn. A frame can still be missing there when its page has
+    // loaded: the press then goes to the page around it, and no list ever opens (issue #2588).
+    wait_for_webview_scene_to_be_up_to_date(servo_test, webview);
     click_at_point(webview, Point2D::new(50., 50.), MouseButton::Primary);
     servo_test.spin(|| delegate.controls_shown.borrow().is_empty());
     match delegate.controls_shown.borrow_mut().pop() {
