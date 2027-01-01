@@ -1143,11 +1143,16 @@ impl HTMLFormElement {
             body: GenericSharedMemory::from_bytes(&bytes),
         });
 
-        let request_body = bytes
+        let mut request_body = bytes
             .extract(cx, &global, false)
             .expect("Couldn't extract body.")
             .into_net_request_body(cx, false)
             .0;
+        // The body of a navigation does not pass through the fetch thread with its stream
+        // unmade: it goes to the first process from here.
+        if !request_body.open() {
+            return;
+        }
         load_data.data = Some(request_body);
 
         self.plan_to_navigate(load_data, target, history_handling);
