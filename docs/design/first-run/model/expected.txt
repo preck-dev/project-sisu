@@ -149,7 +149,7 @@
 | Setting | In both modes | What leaves the computer | Specified in |
 | --- | --- | --- | --- |
 | `blocking.enabled` | on | Nothing because of the setting: a blocked request is not sent | [The site button](ux/site-button.md#13-settings-this-specification-needs), section 13 |
-| `search.engine` | Brave Search | The text of a search, to Brave Search, when the person presses Enter | [The address field](ux/address-field.md#53-the-engine-is-a-setting), sections 5.3 and 5.5 |
+| `search.engine` | Brave Search, until the person chooses another (changed with #172, January 2027) | The text of a search, to the engine that is set, when the person presses Enter | [The address field](ux/address-field.md#53-the-engine-is-a-setting), sections 5.3 and 5.5; [the search engines](ux/search-engines.md) |
 | `search.suggestions` | off | Nothing until the person turns it on | [The address field](ux/address-field.md#6-the-switch-for-suggestions-from-the-search-engine), section 6 |
 | The interface itself | sends nothing: opening a window, a tab, the settings or the address field causes no request | Nothing | [The UX direction](ux-direction.md#51-principles), principle 4 |
 | Telemetry | there is none, and no setting for it | Nothing | The roadmap's privacy commitments |

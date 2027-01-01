@@ -380,6 +380,9 @@ pub struct Preferences {
     /// scrolling waits for script's answer before it scrolls all the same
     /// (`docs/design/wheel-without-script.md`).
     pub input_event_script_wait_ms: i64,
+    /// How long, in milliseconds, a step of a wheel that finds nothing to scroll waits at most
+    /// for the layout of a page that has one outstanding.
+    pub input_wheel_layout_wait_ms: i64,
     /// A locale tag (eg. es-ES) to use for language negotiation instead of the system locale.
     /// An empty string represents no override.
     /// TODO: Option<> support in PrefValue
@@ -717,6 +720,7 @@ impl Preferences {
             image_key_batch_size: 10,
             inspector_show_servo_internal_shadow_roots: false,
             input_event_script_wait_ms: 400,
+            input_wheel_layout_wait_ms: 100,
             intl_locale_override: String::new(),
             js_asmjs_enabled: true,
             js_baseline_interpreter_enabled: true,

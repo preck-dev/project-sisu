@@ -12,7 +12,7 @@ use log::debug;
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use rustc_hash::FxHashSet;
 use servo_base::id::{BrowsingContextId, HistoryStateId, PipelineId, WebViewId};
-use servo_constellation_traits::LoadData;
+use servo_constellation_traits::{HistoryEntryKey, LoadData};
 use servo_url::ServoUrl;
 
 use crate::browsingcontext::NewBrowsingContextInfo;
@@ -137,6 +137,50 @@ impl JointSessionHistory {
         })
     }
 
+    /// The document of `pipeline_id` is a new one for the entry that the history is at, and
+    /// calls that one `None`. The entries were named by the document before it, which may have
+    /// called another one so.
+    pub(crate) fn name_entries_of_new_document(&mut self, pipeline_id: PipelineId) {
+        let behind = self.past.iter().rev().find_map(|diff| {
+            diff.entry_keys(pipeline_id)
+                .map(|[_, new_entry_key]| new_entry_key)
+        });
+        let current = behind.or_else(|| {
+            self.future.iter().rev().find_map(|diff| {
+                diff.entry_keys(pipeline_id)
+                    .map(|[old_entry_key, _]| old_entry_key)
+            })
+        });
+        let Some(current) = current else {
+            return;
+        };
+        let first = HistoryEntryKey::new();
+        for diff in self.past.iter_mut().chain(self.future.iter_mut()) {
+            if !diff.changes_document(pipeline_id) {
+                continue;
+            }
+            if let SessionHistoryDiff::Pipeline {
+                old_entry_key,
+                new_entry_key,
+                ..
+            } |
+            SessionHistoryDiff::Hash {
+                old_entry_key,
+                new_entry_key,
+                ..
+            } = diff
+            {
+                for key in [old_entry_key, new_entry_key] {
+                    if *key == current {
+                        *key = None;
+                    } else if key.is_none() {
+                        *key = Some(first);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn replace_reloader(&mut self, old_reloader: NeedsToReload, new_reloader: NeedsToReload) {
         for diff in self.past.iter_mut().chain(self.future.iter_mut()) {
             diff.replace_reloader(&old_reloader, &new_reloader);
@@ -199,6 +243,7 @@ impl JointSessionHistory {
                     ref old_url,
                     new_history_state_id,
                     ref new_url,
+                    ..
                 } |
                 SessionHistoryDiff::Hash {
                     pipeline_reloader: NeedsToReload::Yes(id, _),
@@ -206,6 +251,7 @@ impl JointSessionHistory {
                     ref old_url,
                     new_history_state_id,
                     ref new_url,
+                    ..
                 } if id == pipeline_id => Some([
                     (old_url, old_history_state_id),
                     (new_url, new_history_state_id),
@@ -711,10 +757,14 @@ pub enum SessionHistoryDiff {
         old_history_state_id: Option<HistoryStateId>,
         /// The old url
         old_url: ServoUrl,
+        /// Names the old entry for the document.
+        old_entry_key: Option<HistoryEntryKey>,
         /// The new history state id. None after a fragment navigation that replaced the entry.
         new_history_state_id: Option<HistoryStateId>,
         /// The new url
         new_url: ServoUrl,
+        /// Names the new entry for the document.
+        new_entry_key: Option<HistoryEntryKey>,
     },
     /// Represents a navigation to a fragment. The entry it makes has no state until
     /// `replaceState` gives it one.
@@ -722,8 +772,12 @@ pub enum SessionHistoryDiff {
         pipeline_reloader: NeedsToReload,
         old_history_state_id: Option<HistoryStateId>,
         old_url: ServoUrl,
+        /// Names the old entry for the document.
+        old_entry_key: Option<HistoryEntryKey>,
         new_history_state_id: Option<HistoryStateId>,
         new_url: ServoUrl,
+        /// Names the new entry for the document.
+        new_entry_key: Option<HistoryEntryKey>,
     },
 }
 
@@ -749,6 +803,28 @@ impl SessionHistoryDiff {
             } => match *new_reloader {
                 NeedsToReload::No(pipeline_id) => Some(pipeline_id),
                 NeedsToReload::Yes(..) => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The names of the old and of the new entry, if this is a change within the document of
+    /// `pipeline_id`, which is alive.
+    fn entry_keys(&self, pipeline_id: PipelineId) -> Option<[Option<HistoryEntryKey>; 2]> {
+        match self {
+            SessionHistoryDiff::Pipeline {
+                pipeline_reloader,
+                old_entry_key,
+                new_entry_key,
+                ..
+            } |
+            SessionHistoryDiff::Hash {
+                pipeline_reloader,
+                old_entry_key,
+                new_entry_key,
+                ..
+            } if pipeline_reloader.alive_pipeline_id() == Some(pipeline_id) => {
+                Some([*old_entry_key, *new_entry_key])
             },
             _ => None,
         }
@@ -780,6 +856,7 @@ impl SessionHistoryDiff {
                 old_url,
                 new_history_state_id,
                 new_url,
+                ..
             } |
             SessionHistoryDiff::Hash {
                 pipeline_reloader,
@@ -787,6 +864,7 @@ impl SessionHistoryDiff {
                 old_url,
                 new_history_state_id,
                 new_url,
+                ..
             } if pipeline_reloader == reloader => Some([
                 (old_url, *old_history_state_id),
                 (new_url, *new_history_state_id),
@@ -820,12 +898,14 @@ impl SessionHistoryDiff {
                 pipeline_reloader,
                 old_history_state_id,
                 old_url,
+                old_entry_key,
                 ..
             } |
             SessionHistoryDiff::Hash {
                 pipeline_reloader,
                 old_history_state_id,
                 old_url,
+                old_entry_key,
                 ..
             } => {
                 for diff in before {
@@ -834,16 +914,19 @@ impl SessionHistoryDiff {
                             pipeline_reloader: reloader,
                             new_history_state_id,
                             new_url,
+                            new_entry_key,
                             ..
                         } |
                         SessionHistoryDiff::Hash {
                             pipeline_reloader: reloader,
                             new_history_state_id,
                             new_url,
+                            new_entry_key,
                             ..
                         } if reloader == pipeline_reloader => {
                             *old_history_state_id = *new_history_state_id;
                             *old_url = new_url.clone();
+                            *old_entry_key = *new_entry_key;
                         },
                         _ => {},
                     }
@@ -927,6 +1010,8 @@ mod tests {
         };
         let lost = NeedsToReload::No(id(1));
         let pushed = |old: &str, new: &str| SessionHistoryDiff::Pipeline {
+            old_entry_key: None,
+            new_entry_key: None,
             pipeline_reloader: lost.clone(),
             old_history_state_id: None,
             old_url: url(old),
@@ -951,6 +1036,8 @@ mod tests {
                     new_reloader: NeedsToReload::No(id(8)),
                 },
                 SessionHistoryDiff::Hash {
+                    old_entry_key: None,
+                    new_entry_key: None,
                     pipeline_reloader: lost.clone(),
                     old_history_state_id: None,
                     old_url: url("b"),
@@ -1025,6 +1112,8 @@ mod tests {
 
     fn pushed(old: u32, new: u32) -> SessionHistoryDiff {
         SessionHistoryDiff::Pipeline {
+            old_entry_key: None,
+            new_entry_key: None,
             pipeline_reloader: NeedsToReload::No(TEST_PIPELINE_ID),
             old_history_state_id: Some(state(old)),
             old_url: address(&old.to_string()),
@@ -1035,6 +1124,8 @@ mod tests {
 
     fn fragment(old: &str, new: &str) -> SessionHistoryDiff {
         SessionHistoryDiff::Hash {
+            old_entry_key: None,
+            new_entry_key: None,
             pipeline_reloader: NeedsToReload::No(TEST_PIPELINE_ID),
             old_history_state_id: None,
             old_url: address(old),
@@ -1148,6 +1239,42 @@ mod tests {
         assert_eq!(ends(&history.past[1]), [("/2", None), ("/9", Some(9))]);
         assert_eq!(ends(&history.future[1]), [("/9", Some(9)), ("/b", None)]);
         assert_eq!(ends(&history.future[0]), [("/3", Some(3)), ("/4", Some(4))]);
+    }
+
+    /// A document that history loaded again calls the entry it is loaded at `None`, and no other
+    /// one so. An entry added while the history is behind follows the name too.
+    #[test]
+    fn test_entries_of_a_document_loaded_again_are_named_for_it() {
+        let named = |old, new, old_key, new_key| {
+            let mut diff = pushed(old, new);
+            if let SessionHistoryDiff::Pipeline {
+                old_entry_key,
+                new_entry_key,
+                ..
+            } = &mut diff
+            {
+                *old_entry_key = old_key;
+                *new_entry_key = new_key;
+            }
+            diff
+        };
+        let (second, third) = (HistoryEntryKey::new(), HistoryEntryKey::new());
+        // The history is on entry 2 of 1 to 3, and the document before called entry 1 `None`.
+        let mut history = JointSessionHistory {
+            past: vec![named(1, 2, None, Some(second))],
+            future: vec![named(2, 3, Some(second), Some(third))],
+        };
+        history.name_entries_of_new_document(TEST_PIPELINE_ID);
+        let keys = |diff: &SessionHistoryDiff| diff.entry_keys(TEST_PIPELINE_ID).expect("keys");
+        let [first, current] = keys(&history.past[0]);
+        assert!(first.is_some() && first != Some(second));
+        assert_eq!(current, None);
+        assert_eq!(keys(&history.future[0]), [None, Some(third)]);
+
+        history.past.clear();
+        history.future = vec![named(1, 2, None, Some(third))];
+        history.push_diff_ahead(named(9, 4, None, Some(second)), 1);
+        assert_eq!(keys(&history.future[0]), [Some(third), Some(second)]);
     }
 
     /// While the history loads an earlier entry, the one shown is after the one it is on.

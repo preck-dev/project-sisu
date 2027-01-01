@@ -1671,7 +1671,10 @@ impl Document {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#scroll-to-the-fragment-identifier>
-    pub(crate) fn scroll_to_the_fragment(&self, cx: &mut JSContext, fragment: &str) {
+    ///
+    /// With `scroll` false the indicated part becomes the target, and the page stays where it
+    /// is: history has another place for it.
+    pub(crate) fn scroll_to_the_fragment(&self, cx: &mut JSContext, fragment: &str, scroll: bool) {
         // Step 1. If document's indicated part is null, then set document's target element to null.
         //
         // > For an HTML document document, its indicated part is the result of
@@ -1688,7 +1691,9 @@ impl Document {
             //
             // FIXME(stshine): this should be the origin of the stacking context space,
             // which may differ under the influence of writing mode.
-            self.window.scroll(cx, 0.0, 0.0, ScrollBehavior::Instant);
+            if scroll {
+                self.window.scroll(cx, 0.0, 0.0, ScrollBehavior::Instant);
+            }
             // Step 2.3. Return.
             return;
         }
@@ -1703,14 +1708,16 @@ impl Document {
         // Step 3.4. Run the ancestor revealing algorithm on target.
         // TODO
         // Step 3.5. Scroll target into view, with behavior set to "auto", block set to "start", and inline set to "nearest". [CSSOMVIEW]
-        target.scroll_into_view_with_options(
-            cx,
-            ScrollBehavior::Auto,
-            ScrollAxisState::new_always_scroll_position(ScrollLogicalPosition::Start),
-            ScrollAxisState::new_always_scroll_position(ScrollLogicalPosition::Nearest),
-            None,
-            None,
-        );
+        if scroll {
+            target.scroll_into_view_with_options(
+                cx,
+                ScrollBehavior::Auto,
+                ScrollAxisState::new_always_scroll_position(ScrollLogicalPosition::Start),
+                ScrollAxisState::new_always_scroll_position(ScrollLogicalPosition::Nearest),
+                None,
+                None,
+            );
+        }
 
         // Step 3.6. Run the focusing steps for target, with the Document's viewport as the fallback
         // target.
@@ -2924,7 +2931,7 @@ impl Document {
 
                 if let Some(fragment) = document.url().fragment() {
                     let before = window.scroll_offset(cx);
-                    document.scroll_to_the_fragment(cx, fragment);
+                    document.scroll_to_the_fragment(cx, fragment, true);
                     if before.x == 0. && before.y == 0. {
                         let after = window.scroll_offset(cx);
                         document.scrolled_by_fragment.set(Some((after.x, after.y)));
@@ -8313,6 +8320,13 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
     fn QueryCommandValue(&self, cx: &mut JSContext, command_id: DOMString) -> DOMString {
         self.command_value_for_command(cx, command_id)
     }
+
+    // https://html.spec.whatwg.org/multipage/#handler-onvisibilitychange
+    event_handler!(
+        visibilitychange,
+        GetOnvisibilitychange,
+        SetOnvisibilitychange
+    );
 
     // https://fullscreen.spec.whatwg.org/#handler-document-onfullscreenerror
     event_handler!(fullscreenerror, GetOnfullscreenerror, SetOnfullscreenerror);

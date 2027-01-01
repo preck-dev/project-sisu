@@ -106,15 +106,15 @@ use servo_base::{Epoch, generic_channel};
 use servo_canvas_traits::webgl::WebGLPipeline;
 use servo_config::opts::{self, DiagnosticsLoggingOption};
 use servo_config::{pref, prefs};
+use servo_constellation_traits::{
+    HistoryEntryKey, LoadData, LoadOrigin, NavigationHistoryBehavior, PaintMetricEvent,
+    RemoteFocusOperation, ScreenshotReadinessResponse, ScriptToConstellationChan,
+    ScriptToConstellationMessage, ScrollStateUpdate, ServiceWorkerState, StructuredSerializedData,
+    TargetSnapshotParams, WindowSizeType,
+};
 #[cfg(feature = "devtools")]
 use servo_constellation_traits::{
     HistoryTraversalSource, SessionHistoryTraversalRequest, TraversalDirection,
-};
-use servo_constellation_traits::{
-    LoadData, LoadOrigin, NavigationHistoryBehavior, PaintMetricEvent, RemoteFocusOperation,
-    ScreenshotReadinessResponse, ScriptToConstellationChan, ScriptToConstellationMessage,
-    ScrollStateUpdate, ServiceWorkerState, StructuredSerializedData, TargetSnapshotParams,
-    WindowSizeType,
 };
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
 use storage_traits::StorageThreads;
@@ -2435,9 +2435,20 @@ impl ScriptThread {
                 new_pipeline_id,
                 reason,
             ),
-            ScriptThreadMessage::UpdateHistoryState(pipeline_id, history_state_id, url, sent) => {
-                self.handle_update_history_state_msg(cx, pipeline_id, history_state_id, url, sent)
-            },
+            ScriptThreadMessage::UpdateHistoryState(
+                pipeline_id,
+                history_state_id,
+                entry_key,
+                url,
+                sent,
+            ) => self.handle_update_history_state_msg(
+                cx,
+                pipeline_id,
+                history_state_id,
+                entry_key,
+                url,
+                sent,
+            ),
             ScriptThreadMessage::FocusDocumentAsPartOfFocusingSteps(
                 pipeline_id,
                 sequence,
@@ -3823,6 +3834,10 @@ impl ScriptThread {
     ) {
         let window = self.documents.borrow().find_window(pipeline_id);
         if let Some(window) = window {
+            // The page puts itself where it wants to be.
+            if window.History(cx).restores_no_scroll() {
+                return;
+            }
             // A page that has been scrolled meanwhile stays where it is. Where the fragment of
             // its address took it by itself does not count.
             let offset = window.scroll_offset(cx);
@@ -3897,6 +3912,7 @@ impl ScriptThread {
         cx: &mut JSContext,
         pipeline_id: PipelineId,
         history_state_id: Option<HistoryStateId>,
+        entry_key: Option<HistoryEntryKey>,
         url: ServoUrl,
         sent: Option<RestoredHistoryState>,
     ) {
@@ -3905,7 +3921,7 @@ impl ScriptThread {
         };
         window
             .History(cx)
-            .activate_state(cx, history_state_id, url, sent);
+            .activate_state(cx, history_state_id, entry_key, url, sent);
     }
 
     /// The page that embeds `id`, which runs in another script thread, says what part of it
