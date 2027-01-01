@@ -81,7 +81,7 @@ fn settings(options: &Options, kind: WindowKind) -> window::Settings {
 
 /// Opens the first window and runs until the last window is closed.
 pub(super) fn run(options: Options) -> iced::Result {
-    iced::daemon(
+    let ran = iced::daemon(
         move || Windows::boot(options.clone()),
         Windows::update,
         Windows::view,
@@ -93,7 +93,10 @@ pub(super) fn run(options: Options) -> iced::Result {
     .font(fonts::BOLD_BYTES)
     .default_font(fonts::REGULAR)
     .scale_factor(Windows::scale_factor)
-    .run()
+    .run();
+    // A picture that is still being copied is not lost with the program.
+    crate::picture_clipboard::finish();
+    ran
 }
 
 impl Windows {

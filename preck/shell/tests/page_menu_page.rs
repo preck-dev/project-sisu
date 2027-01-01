@@ -23,7 +23,7 @@ mod processes;
 use dpi::PhysicalSize;
 use preck_shell::download::{Action, State};
 use preck_shell::download_manager::Manager;
-use preck_shell::engine::{Engine, MenuAsk, PageButton};
+use preck_shell::engine::{Engine, MenuAsk, PICTURE_WAIT, PageButton};
 use preck_shell::file_request::FileRequest;
 use preck_shell::window_kind::WindowKind;
 use servo::{Code, ContextMenuAction, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey};
@@ -98,6 +98,13 @@ fn answer(mut stream: TcpStream) {
              document.title = (e.pageY - e.clientY) + ' ' + (e.clientY < innerHeight + 50); };",
         ),
         "/picture" => picture_page("/dot.gif"),
+        // Busy for longer than the window waits, shortly after the menu is asked for.
+        "/busy" => {
+            picture_page("/dot.gif") +
+                "<script>oncontextmenu = () => setTimeout(() => { \
+                 const end = Date.now() + 9000; while (Date.now() < end); \
+                 document.title = 'free'; }, 200);</script>"
+        },
         "/inline" => picture_page(&data_gif()),
         _ => String::new(),
     };
@@ -337,6 +344,23 @@ fn save_waits_when_asked(engine: &Engine, address: &impl Fn(&str) -> Url) {
 
 /// What the file field asks for: the kinds, one dialog for a double press, and none for a page
 /// that is not on screen.
+/// A page that is busy for too long gives no picture to copy, and the window is told so once
+/// (issue #2619).
+fn a_busy_page_gives_no_picture(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    show(engine, address("busy"), "picture");
+    press(engine, PageButton::Right);
+    let asked = menu(engine);
+    assert!(asked.facts.can_copy_picture);
+    // The page is busy by now, so it hears of the choice only afterwards.
+    work(engine, Duration::from_secs(1));
+    engine.menu_act(asked.number, ContextMenuAction::CopyImage);
+    assert!(!engine.take_picture_not_copied(), "too early");
+    work(engine, PICTURE_WAIT);
+    assert!(engine.take_picture_not_copied());
+    assert!(!engine.take_picture_not_copied(), "said twice");
+    titled(engine, "free");
+}
+
 fn file_requests_and_tabs(
     engine: &mut Engine,
     address: &impl Fn(&str) -> Url,
@@ -539,4 +563,5 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     a_new_document_ends_the_file_request(&engine, &address, &one);
     save_waits_when_asked(&engine, &address);
     save_picture_and_page(&engine, &address);
+    a_busy_page_gives_no_picture(&engine, &address);
 }

@@ -543,9 +543,10 @@ fn copies_are_marked(app: &mut App, page: &str) {
 
     // "Copy picture" (issue #2575): a PNG and a bitmap of its size, marked in a private window
     // alone.
-    let picture = servo::ClipboardImage::new(2, 1, &[255, 0, 0, 255, 0, 200, 0, 128]);
+    let picture = || servo::ClipboardImage::new(2, 1, &[255, 0, 0, 255, 0, 200, 0, 128]);
     for private in [true, false] {
-        crate::picture_clipboard::write(private, &picture);
+        crate::picture_clipboard::write(private, picture());
+        crate::picture_clipboard::wait();
         let [history, cloud, monitors] = marks();
         assert_eq!(history, private.then(|| vec![0; 4]));
         assert_eq!(cloud, private.then(|| vec![0; 4]));

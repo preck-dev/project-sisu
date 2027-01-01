@@ -77,7 +77,7 @@ pub use select::SelectAsk;
 mod file_picker;
 
 mod page_menu;
-pub use page_menu::MenuAsk;
+pub use page_menu::{MenuAsk, PICTURE_WAIT};
 mod location;
 mod page_message;
 mod page_size;
@@ -198,6 +198,8 @@ type ProxyPassword = Rc<RefCell<Option<(Url, Secret)>>>;
 /// What the engine's delegate learns, shared with the [`Engine`].
 #[derive(Default)]
 struct Shared {
+    /// The picture that "Copy picture" asked the page for and that has not come.
+    awaited_picture: page_menu::AwaitedPicture,
     /// Whether the page is a private one: what it copies is kept out of the clipboard's
     /// history.
     private: bool,
@@ -491,7 +493,10 @@ impl ClipboardDelegate for ClipboardGate {
     }
 
     fn set_image(&self, _webview: WebView, image: ClipboardImage) {
-        picture_clipboard::write(self.0.private, &image);
+        // One that comes after the window has said that it did not is not copied after all.
+        if self.0.awaited_picture.arrived(Instant::now()) {
+            picture_clipboard::write(self.0.private, image);
+        }
     }
 }
 
