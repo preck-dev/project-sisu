@@ -48,6 +48,13 @@ impl App {
         // The menu of a row of downloads closes when the keyboard goes past it.
         let focus = self.leave_downloads_menu(focus);
         self.focus = focus;
+        // Whoever has taken the keyboard elsewhere and brings it back means the page that is
+        // shown then, also while a typed address is still on its way.
+        if focus != Focus::Page &&
+            let Some(engine) = &self.engine
+        {
+            engine.end_wait();
+        }
         if let Focus::Select(Some(option)) = focus {
             self.select_moved_to(option);
         }

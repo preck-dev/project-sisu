@@ -292,6 +292,7 @@ impl App {
             closing: false,
             number,
             focused: true,
+            focus_heard: false,
             shown: false,
             takes_keyboard: false,
             wants_window: None,

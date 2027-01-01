@@ -29,13 +29,18 @@ impl App {
     ///
     /// The open drop-down list of a `<select>` is the page's: the page is not told that the
     /// keyboard left it, and it is given no key.
+    ///
+    /// While a typed address is on its way, the page that is still shown has no keyboard: what
+    /// is typed then must not go into one of its fields (issue #2607).
     pub(super) fn page_has_keyboard(&self) -> bool {
         self.page_has_keyboard_at(self.focus)
     }
 
     /// [`App::page_has_keyboard`], with the keyboard of the window at `focus`.
     fn page_has_keyboard_at(&self, focus: Focus) -> bool {
-        self.engine.is_some() &&
+        self.engine
+            .as_ref()
+            .is_some_and(|engine| !engine.awaits_document()) &&
             matches!(focus, Focus::Page | Focus::Select(_)) &&
             self.tabs.active().content == Content::Web &&
             self.ours().is_none() &&

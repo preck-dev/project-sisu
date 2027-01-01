@@ -439,7 +439,11 @@ impl App {
                 let mut moved = Task::none();
                 if pressed {
                     // A click on the page takes the keyboard to the page, out of the address
-                    // field if it was there.
+                    // field if it was there. A person who clicks the page that a typed address
+                    // is about to replace means that page.
+                    if let Some(engine) = &self.engine {
+                        engine.end_wait();
+                    }
                     moved = self.set_focus(Focus::Page);
                     // And it is a click for the next request of a page (rule PG1); it closes the
                     // question that is open unless that has only just appeared (rule PK9).
