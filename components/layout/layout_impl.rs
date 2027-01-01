@@ -2165,6 +2165,7 @@ impl LayoutThread {
             self.last_list.cuts_next(reflow_request.viewport_gliding),
             &self.last_list,
             blocked_nodes,
+            self.is_iframe,
         );
 
         stacking_context_tree.paint_info.paint_timing_info = reflow_request.paint_timing_info;
