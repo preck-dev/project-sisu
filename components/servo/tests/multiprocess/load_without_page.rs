@@ -18,7 +18,7 @@ use servo_config::prefs::Preferences;
 use url::Url;
 
 use crate::common::{ServoTest, evaluate_javascript};
-use crate::{first_page_seen, page_limit, spin_for_at_most, wait_for_title};
+use crate::{BUSY_MACHINE_LIMIT, first_page_seen, spin_for_at_most, wait_for_title_within};
 
 tests![
     test_tab_load_without_page_in_one_process,
@@ -169,7 +169,7 @@ fn tab_showing(servo_test: &ServoTest, url: &Url) -> (WebView, Rc<PendingLoads>)
 }
 
 fn wait_for_page(servo_test: &ServoTest, tab: &WebView, url: &Url) {
-    let failed = spin_for_at_most(servo_test, page_limit(Duration::from_secs(10)), || {
+    let failed = spin_for_at_most(servo_test, BUSY_MACHINE_LIMIT, || {
         tab.url().as_ref() != Some(url) ||
             tab.load_status() != LoadStatus::Complete ||
             tab.pending_load_url().is_some()
@@ -192,7 +192,7 @@ fn check_load_ends(
     let requests = server.requests_for(path);
     let said = delegate.said.borrow().len();
     act();
-    let failed = spin_for_at_most(servo_test, Duration::from_secs(10), || {
+    let failed = spin_for_at_most(servo_test, BUSY_MACHINE_LIMIT, || {
         let waited = delegate.said.borrow()[said..].iter().any(Option::is_some);
         server.requests_for(path) == requests ||
             !waited ||
@@ -339,14 +339,14 @@ fn test_frame_load_without_page(multiprocess: bool) {
             .url(server.url(path))
             .delegate(Rc::new(PendingLoads::default()))
             .build();
-        let limit = page_limit(Duration::from_secs(10));
+        let limit = BUSY_MACHINE_LIMIT;
         let failed = spin_for_at_most(&servo_test, limit, || {
             tab.load_status() != LoadStatus::Complete
         });
         assert!(!failed, "{path}: {:?}", tab.load_status());
         first_page_seen();
         assert!(
-            wait_for_title(&servo_test, &tab, "loaded"),
+            wait_for_title_within(&servo_test, &tab, "loaded", BUSY_MACHINE_LIMIT),
             "{path}: the page got no `load` event"
         );
     }

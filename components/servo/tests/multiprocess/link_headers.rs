@@ -27,7 +27,7 @@ use url::Url;
 use webrender_api::units::DevicePoint;
 
 use crate::common::{ServoTest, click_at_point, wait_for_webview_scene_to_be_up_to_date};
-use crate::{first_page_seen, page_limit, spin_for_at_most};
+use crate::{BUSY_MACHINE_LIMIT, first_page_seen, page_limit, spin_for_at_most};
 
 tests![
     test_link_headers_in_one_process,
@@ -151,7 +151,8 @@ fn link_headers(multiprocess: bool) {
         opts.multiprocess = multiprocess;
         builder.opts(opts)
     }));
-    servo_test.set_deadline(Duration::from_secs(60));
+    // Twenty pages and more: over 60 seconds on a busy Windows machine (issue #1795).
+    servo_test.set_deadline(BUSY_MACHINE_LIMIT * 4);
 
     let log = Arc::new(Mutex::new(Vec::<Asked>::new()));
     let server_log = log.clone();
