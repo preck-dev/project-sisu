@@ -441,6 +441,14 @@ impl Screen {
         Outcome::Stay
     }
 
+    /// Expand and Collapse of an assistive tool: "Details" is pressed only where that gives what
+    /// was asked for.
+    pub fn expand(&mut self, engine: usize, open: bool) {
+        if (self.open == Some(engine)) != open {
+            self.press(Stop::Details(engine));
+        }
+    }
+
     /// A press on one of the two modes.
     pub fn press_mode(&mut self, mode: Mode) {
         if self.view == View::Protection {
@@ -718,6 +726,11 @@ pub fn tree(screen: &Screen, https_only: bool) -> TreeUpdate {
                 details.set_expanded(open);
                 details.add_action(Action::Click);
                 details.add_action(Action::Focus);
+                details.add_action(if open {
+                    Action::Collapse
+                } else {
+                    Action::Expand
+                });
                 into.nodes.push((details_id, details));
             }
             into.words(31, Role::Heading, search_engines::HOW_HEADING);

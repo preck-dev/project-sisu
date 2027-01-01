@@ -34,6 +34,7 @@ import ctypes
 import http.server
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -242,6 +243,8 @@ def main(shell: str) -> int:
     window.end()
 
     # 4 and 5. A start as a person's, on an account with no profile.
+    engines = Path(__file__).parents[2] / "preck/shell/src/search_engines.rs"
+    default = re.search(r'const DEFAULT: &str = "([^"]+)"', engines.read_text())[1]
     for name, leave in [("go on", go_on), ("close", close_screen)]:
         counting, address = server()
         home = directory / name.replace(" ", "-")
@@ -267,7 +270,7 @@ def main(shell: str) -> int:
         except FileNotFoundError:
             settings = ""
         check(bool(settings) and json.loads(settings) is not None, f"{name}: the settings are written")
-        check("search.engine" not in settings or "qwant" in settings, f"{name}: Qwant is kept")
+        check("search.engine" not in settings or f'"{default}"' in settings, f"{name}: the default is kept")
 
         counting, address = server()
         window = Window(counting, [shell, address], environment)

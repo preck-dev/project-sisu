@@ -245,10 +245,11 @@ const ALL_THREE: Due = Due {
     search: true,
 };
 
-fn qwant() -> usize {
+/// The place of the default engine in the list.
+fn default_engine() -> usize {
     ENGINES
         .iter()
-        .position(|e| e.id == "qwant")
+        .position(|e| e.id == search_engines::DEFAULT)
         .expect("listed")
 }
 
@@ -274,17 +275,31 @@ fn details_opens_one_engine_at_a_time_and_chooses_nothing() {
     assert_eq!(screen.open, Some(1), "the first has closed");
     screen.key(Space);
     assert_eq!(screen.open, None);
-    assert_eq!(screen.engine, qwant());
+    assert_eq!(screen.engine, default_engine());
     assert_eq!(screen.press(Stop::Details(ENGINES.len())), Outcome::Stay);
     assert_eq!(screen.open, None);
+}
+
+#[test]
+fn expand_and_collapse_of_an_assistive_tool_do_what_they_say() {
+    let mut screen = Screen::new(ALONE);
+    for (open, now) in [
+        (false, None),
+        (true, Some(2)),
+        (true, Some(2)),
+        (false, None),
+    ] {
+        screen.expand(2, open);
+        assert_eq!(screen.open, now, "{open}");
+    }
 }
 
 #[test]
 fn the_step_of_the_search_engine_alone_goes_on_with_one_press() {
     let mut screen = Screen::new(ALONE);
     assert_eq!((screen.view, screen.focus), (View::Search, Stop::Heading));
-    assert_eq!(screen.engine, qwant());
-    assert_eq!(screen.engine_id(), Some("qwant"));
+    assert_eq!(screen.engine, default_engine());
+    assert_eq!(screen.engine_id(), Some(search_engines::DEFAULT));
     assert_eq!(screen.step(), None);
     assert_eq!(screen.order(), with_details(&[Stop::Start]));
     assert_eq!(screen.press(Stop::Quit), Outcome::Stay);
@@ -302,10 +317,10 @@ fn the_arrows_choose_an_engine_while_the_list_has_the_keyboard_and_else_scroll()
     assert_eq!(screen.focus, Stop::Engines);
     assert_eq!(screen.arrow(true), Arrow::Key(Next));
     screen.key(Next);
-    assert_eq!(screen.engine, qwant() + 1);
+    assert_eq!(screen.engine, default_engine() + 1);
     screen.key(Key::Previous);
     screen.key(Space);
-    assert_eq!(screen.engine, qwant());
+    assert_eq!(screen.engine, default_engine());
     // Round both ends of the list.
     screen.engine = 0;
     screen.key(Key::Previous);
@@ -321,7 +336,7 @@ fn the_search_engine_is_the_third_step_after_the_two() {
     let mut screen = Screen::new(ALL_THREE);
     assert_eq!(screen.step(), Some(words::STEP_1_OF_3));
     screen.press_engine(0);
-    assert_eq!(screen.engine, qwant(), "not on this step");
+    assert_eq!(screen.engine, default_engine(), "not on this step");
     screen.press(Stop::Accept);
     assert_eq!(screen.step(), Some(words::STEP_2_OF_3));
     assert_eq!(screen.start_words(), words::CONTINUE);
@@ -415,7 +430,7 @@ fn a_screen_reader_is_given_the_engines_as_in_the_settings() {
     let radios = named(&update, Role::RadioButton);
     assert_eq!(radios.len(), ENGINES.len());
     for (radio, engine) in radios.iter().zip(&ENGINES) {
-        let chosen = if engine.id == "qwant" {
+        let chosen = if engine.id == search_engines::DEFAULT {
             Toggled::True
         } else {
             Toggled::False
@@ -453,7 +468,7 @@ fn a_screen_reader_is_given_the_engines_as_in_the_settings() {
     let update = tree(&screen, false);
     assert_eq!(
         target_of(&screen, update.focus),
-        Some(Target::Engine(qwant()))
+        Some(Target::Engine(default_engine()))
     );
     screen.key(Tab);
     let update = tree(&screen, false);

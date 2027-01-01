@@ -422,6 +422,14 @@ impl FirstRun {
                         self.screen.press_engine(engine);
                         Task::none()
                     },
+                    (
+                        AccessAction::Expand | AccessAction::Collapse,
+                        Press::Stop(Stop::Details(engine)),
+                    ) => {
+                        self.screen
+                            .expand(engine, request.action == AccessAction::Expand);
+                        Task::none()
+                    },
                     (AccessAction::Focus, Press::Stop(stop)) => {
                         self.by_keyboard = true;
                         self.restyle();
