@@ -1246,7 +1246,7 @@ pub fn control_names(items: &[Item]) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::settings::keys::Keymap;
-    use crate::settings::page::{Facts, OpenAt};
+    use crate::settings::page::{Facts, Key, OpenAt};
     use crate::settings::profile::{Context, Profile};
 
     fn page(profile: Profile, at: OpenAt) -> Page {

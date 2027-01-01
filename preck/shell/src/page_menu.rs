@@ -333,6 +333,11 @@ mod tests {
             entries(&facts, "Qwant")[1].label,
             strings::page_menu::search("Qwant", "two words that are much …")
         );
+        // Another engine is named by its own name (issue #2666).
+        assert_eq!(
+            entries(&facts, "Mojeek")[1].label,
+            "Search Mojeek for “two words that are much …”"
+        );
     }
 
     #[test]
