@@ -14,8 +14,9 @@
     windows_subsystem = "windows"
 )]
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{ExitCode, Stdio};
 
 use preck_shell::cli::{self, Command, Options};
 use preck_shell::data_folder::{self, Held, Nothing, Opened};
@@ -69,14 +70,30 @@ fn first_run_due(options: &Options) -> Option<first_run::Due> {
 
 /// Runs the screen as a program of its own, with the same command line, and waits for it. Until
 /// it has ended with a mode, this program writes nothing, starts no engine and sends nothing
-/// (rule FR2).
-fn show_first_run() -> std::io::Result<std::process::ExitStatus> {
+/// (rule FR2). With how it ended come the addresses that later starts brought while it was
+/// open (rule FR12).
+fn show_first_run() -> std::io::Result<(std::process::ExitStatus, Vec<String>)> {
     // A screen that is open already is another program's, and this start asks it to the front.
     preck_shell::first_run_window::allow_the_next_window_to_the_front();
-    std::process::Command::new(std::env::current_exe()?)
+    let mut screen = std::process::Command::new(std::env::current_exe()?)
         .args(std::env::args_os().skip(1))
         .arg(first_run::SCREEN_OPTION)
-        .status()
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut kept = Vec::new();
+    if let Some(output) = screen.stdout.take() {
+        for line in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+            let line = String::from_utf8_lossy(&line);
+            match first_run::kept_of_line(&line) {
+                Some(addresses) => kept = addresses,
+                // What else the screen prints is passed on.
+                None => {
+                    let _ = writeln!(std::io::stdout(), "{line}");
+                },
+            }
+        }
+    }
+    Ok((screen.wait()?, kept))
 }
 
 /// Takes the folder that this run keeps things in (rules DF1 to DF9), and tells `options` which
@@ -181,15 +198,18 @@ fn run() -> ExitCode {
 
     // Before anything else is done, written or started (`first_run.rs`).
     let mut finished = None;
+    let mut kept = Vec::new();
     if !options.first_run_screen &&
         let Some(due) = first_run_due(&options)
     {
         // Without the screen's terms nothing may start. A screen that only asks for the search
         // engine keeps nobody from the browser when it fails.
         match show_first_run() {
-            Ok(status) => match status.code().and_then(first_run::mode_of_exit) {
-                Some(mode) => finished = Some(mode),
-                None if status.code() == Some(first_run::SEARCH_ONLY_CODE.into()) => {},
+            Ok((status, addresses)) => match status.code().and_then(first_run::mode_of_exit) {
+                Some(mode) => (finished, kept) = (Some(mode), addresses),
+                None if status.code() == Some(first_run::SEARCH_ONLY_CODE.into()) => {
+                    kept = addresses;
+                },
                 // The person quit: an address that was given is dropped (rule FN10). Or the
                 // screen is another start's, which was asked to the front (rule FR12).
                 None if status.success() => return ExitCode::SUCCESS,
@@ -443,8 +463,10 @@ fn run() -> ExitCode {
     options.mode = finished;
     if finished.is_some() && !options.check_first_run {
         options.welcome = true;
-        options.then_open = options.address.take();
+        options.then_open.extend(options.address.take());
     }
+    // What later starts brought while the screen was open, each in a tab of its own (rule FR12).
+    options.then_open.append(&mut kept);
 
     // Two frames are shown first, so that the loss is one of a window that was being drawn.
     let lose_card = options.lose_card;

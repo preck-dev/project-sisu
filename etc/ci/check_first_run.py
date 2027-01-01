@@ -27,6 +27,9 @@ window is started with that address in six ways:
 5. the same, and the screen is closed: the default is kept, the page is asked for, and the next
    start shows no screen.
 
+In 4 and 5 two more starts come while the screen is open, each with an address of its own: they
+end, nothing is asked of the server, and all three addresses are asked for afterwards.
+
 The computer's other connections are not counted here.
 """
 
@@ -56,6 +59,7 @@ WAIT = 90
 
 class Server(http.server.ThreadingHTTPServer):
     connections = 0
+    paths: list[str]
 
     def get_request(self):
         self.connections += 1
@@ -64,6 +68,8 @@ class Server(http.server.ThreadingHTTPServer):
 
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
+        assert isinstance(self.server, Server)
+        self.server.paths.append(self.path)
         body = b"<!doctype html><title>Page</title>A page."
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
@@ -186,6 +192,7 @@ def main(shell: str) -> int:
 
     def server() -> tuple[Server, str]:
         made = Server(("127.0.0.1", 0), Page)
+        made.paths = []
         threading.Thread(target=made.serve_forever, daemon=True).start()
         return made, f"http://127.0.0.1:{made.server_address[1]}/"
 
@@ -263,7 +270,18 @@ def main(shell: str) -> int:
         check(counting.connections == 0, f"{name}: no request while it is open ({counting.connections})")
         check("AF_INET" not in trace.read_text(), f"{name}: no internet socket while it is open")
         check(not profile.exists(), f"{name}: nothing is written while it is open")
+        # Two more starts, each with an address of its own (issue #2745).
+        for later in ["second", "third"]:
+            other = Window(counting, [shell, address + later], environment)
+            check(other.until(lambda: other.process.poll() is not None), f"{name}: the {later} start ends")
+            other.end()
+            check(ALREADY in other.seen, f"{name}: and says that the screen is open")
+        check(window.until(lambda: ASKED in window.seen), f"{name}: the screen is asked to the front")
+        check(counting.connections == 0 and not profile.exists(), f"{name}: nothing asked and nothing written")
         leave()
+        wanted = {"/", "/second", "/third"}
+        arrived = window.until(lambda: wanted <= set(counting.paths))
+        check(arrived, f"{name}: every address opens after it ({counting.paths})")
         check(window.until(lambda: counting.connections > 0), f"{name}: the given address opens after it")
         check(window.seen.get(FINISHED) == 0, f"{name}: no request before it ({window.seen.get(FINISHED)})")
         check(not (profile / "first-run.json").exists(), f"{name}: no record of any acceptance")
