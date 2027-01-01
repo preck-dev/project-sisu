@@ -90,8 +90,14 @@ impl App {
             .or_else(|| self.side_focus_task(focus))
             .unwrap_or_else(|| focus_task(focus));
         let moved = scrolled.chain(moved);
-        // A message box in a low window scrolls to its field or check box.
+        // A message box in a low window scrolls to its field or check box, and the new tab page
+        // to the tile or closed page.
         let moved = match focus {
+            Focus::Stop(index) => {
+                let stop = crate::new_tab_view::stop_id(index);
+                let page = widget::Id::new(crate::new_tab_view::SCROLL_ID);
+                moved.chain(widget::operate(Reveal::new(stop.clone(), stop, page)))
+            },
             Focus::Message(stop) => match page_message::reveal(stop) {
                 Some(reveal) => moved.chain(widget::operate(reveal)),
                 None => moved,

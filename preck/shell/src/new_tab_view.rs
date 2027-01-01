@@ -34,6 +34,8 @@ const MARGIN: f32 = 24.0;
 const BETWEEN: f32 = 40.0;
 
 const PAGE_ID: &str = "new-tab-page";
+/// The part of the page that scrolls in a low window.
+pub const SCROLL_ID: &str = "new-tab-scroll";
 
 /// What the page shows.
 pub struct NewTab<'a> {
@@ -50,7 +52,7 @@ pub struct NewTab<'a> {
     pub focus: Option<usize>,
 }
 
-fn stop_id(index: usize) -> Id {
+pub fn stop_id(index: usize) -> Id {
     Id::from(format!("new-tab-stop-{index}"))
 }
 
@@ -69,7 +71,9 @@ pub fn wanted(state: &access::State) -> Vec<(Id, Part)> {
 
 /// How many tiles stand side by side in a page of this width.
 fn per_row(width: f32) -> usize {
-    (((width - 2.0 * MARGIN + look::GAP) / (TILE + look::GAP)).floor() as usize).max(1)
+    // A tile takes the room of its keyboard ring too.
+    let slot = TILE + 2.0 * (look::RING_WIDTH + look::RING_GAP);
+    (((width - 2.0 * MARGIN + look::GAP) / (slot + look::GAP)).floor() as usize).max(1)
 }
 
 /// The ring of the keyboard round a stop, there also without the focus so that nothing moves.
@@ -277,6 +281,7 @@ pub fn view<'a, M: Clone + 'a>(
             ]
             .width(Fill),
         )
+        .id(Id::new(SCROLL_ID))
         .width(Fill)
         .height(Fill)
         .into()
@@ -341,7 +346,7 @@ mod tests {
 
     #[test]
     fn the_tiles_wrap_in_a_narrow_page() {
-        assert_eq!(per_row(1600.0), 16);
+        assert_eq!(per_row(1600.0), 15);
         assert_eq!(per_row(640.0), 6);
         assert_eq!(per_row(10.0), 1);
     }
