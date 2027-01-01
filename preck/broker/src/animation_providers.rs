@@ -49,8 +49,9 @@ impl Providers {
         }
     }
 
-    pub(crate) fn holds(&self, worker: WorkerId, page: PipelineId) -> bool {
-        self.0.get(&worker) == Some(&page)
+    /// The page that `worker` is noted for.
+    pub(crate) fn page_of(&self, worker: WorkerId) -> Option<PipelineId> {
+        self.0.get(&worker).copied()
     }
 
     pub(crate) fn note(&mut self, worker: WorkerId, page: PipelineId) {

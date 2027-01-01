@@ -31,7 +31,8 @@ sender:
 The refusal does not end a process (check 50). The numbers of a process are free again when it
 removes the provider, when the constellation takes the page from it and when it ends. Messages that
 are read late, of an ended process or of a page that has just gone (`RELEASED_GRACE`), are not
-refused for their number, unless another process has it. Such a registration is not noted.
+refused for their number, unless another process has it, or the process has it for another of its
+pages. Such a registration is not noted.
 
 Code: `preck/broker/src/animation_providers.rs`, `constellation::check`, and
 `components/constellation/animation_providers.rs`. Tests:

@@ -1422,7 +1422,7 @@ fn rule_as(
                     record.note_animation_provider(*worker, message.1)
                 },
                 M::UnregisterWorkerAnimationFrameProvider(worker) => {
-                    record.release_animation_provider(*worker)
+                    record.release_animation_provider(*worker, message.1)
                 },
                 _ => {},
             }

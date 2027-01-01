@@ -142,6 +142,24 @@ fn what_the_workers_of_a_page_that_has_just_gone_still_say_is_not_refused() {
 }
 
 #[test]
+fn a_page_that_has_just_gone_takes_nothing_from_another_page() {
+    let record = process();
+    let first = worker();
+    assert!(passes(&record, page(2), register(first)));
+    for _ in 1..MOST_ANIMATION_PROVIDERS_OF_A_PAGE {
+        assert!(passes(&record, page(2), register(worker())));
+    }
+    assert!(!passes(&record, page(2), register(worker())));
+
+    record.release_pipeline(page(1));
+    assert!(!passes(&record, page(1), set_going(first)));
+    assert!(!passes(&record, page(1), take_away(first)));
+    assert!(!passes(&record, page(2), register(worker())), "no room");
+    assert!(passes(&record, page(2), set_going(first)), "still noted");
+    assert!(!passes(&process(), page(1), register(first)), "still taken");
+}
+
+#[test]
 fn a_page_has_no_more_providers_than_its_share() {
     let record = process();
     let first = worker();

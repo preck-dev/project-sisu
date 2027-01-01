@@ -4318,19 +4318,28 @@ impl ProcessRecord {
     }
 
     /// Whether a message about the provider of `worker` for `page` is about one that the process
-    /// registered. A closed record, and a page that has just gone, have let go of their numbers
-    /// and may still have messages to be read: these may name any that no other process has.
+    /// registered for that page. A closed record, and a page that has just gone, have let go of
+    /// their numbers and may still have messages to be read: these may name any that no process
+    /// holds for another page.
     pub(crate) fn may_name_animation_provider(&self, worker: WorkerId, page: PipelineId) -> bool {
         let held = self.held();
-        held.animation_providers.holds(worker, page) ||
-            ((held.closed || Self::recently_released(&held).any(|(id, _)| id == page)) &&
-                !ANIMATION_PROVIDERS.taken_by_another(&worker, self.owner))
+        match held.animation_providers.page_of(worker) {
+            Some(noted) => noted == page,
+            None => {
+                (held.closed || Self::recently_released(&held).any(|(id, _)| id == page)) &&
+                    !ANIMATION_PROVIDERS.taken_by_another(&worker, self.owner)
+            },
+        }
     }
 
-    /// The process has taken its provider of `worker` away.
-    pub(crate) fn release_animation_provider(&self, worker: WorkerId) {
-        self.held().animation_providers.remove(worker);
-        ANIMATION_PROVIDERS.release(&worker, self.owner);
+    /// The process has taken its provider of `worker` for `page` away. The constellation keeps
+    /// one that another page registered, and so does the record.
+    pub(crate) fn release_animation_provider(&self, worker: WorkerId, page: PipelineId) {
+        let mut held = self.held();
+        if held.animation_providers.page_of(worker) == Some(page) {
+            held.animation_providers.remove(worker);
+            ANIMATION_PROVIDERS.release(&worker, self.owner);
+        }
     }
 
     /// The process sets the history state `id`. Says whether it is the process's: it is not if
