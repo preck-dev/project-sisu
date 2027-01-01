@@ -76,5 +76,7 @@
     said = String(error);
   }
   document.getElementById("out").textContent = said;
-  console.log(`training script: 1 parts ran, ${failed} failed ${said}`);
+  // `build.py` reads this line: servoshell prints the console, the window prints the title of the loaded page.
+  document.title = `training script: 1 parts ran, ${failed} failed ${said}`;
+  console.log(document.title);
 </script>
