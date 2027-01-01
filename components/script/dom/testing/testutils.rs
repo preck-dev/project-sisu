@@ -43,6 +43,15 @@ impl TestUtilsMethods<crate::DomTypeHolder> for TestUtils {
         promise
     }
 
+    fn PromiseDroppedElsewhere(cx: &mut JSContext, global: &GlobalScope) -> RootedPromise {
+        let promise = Promise::new(cx, global);
+        let trusted = TrustedPromise::from(&promise);
+        std::thread::spawn(move || drop(trusted))
+            .join()
+            .expect("Dropping a promise should not panic");
+        promise
+    }
+
     #[cfg(not(feature = "spidermonkey"))]
     fn ReaderGroup(cx: &mut JSContext, global: &GlobalScope) -> u64 {
         let mut realm = enter_auto_realm(cx, global);

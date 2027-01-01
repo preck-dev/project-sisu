@@ -13,6 +13,7 @@ use servo_base::generic_channel::RoutedReceiver;
 use servo_constellation_traits::WorkerAnimationFrameTick;
 
 use crate::dom::bindings::conversions::DerivedFrom;
+use crate::dom::bindings::refcounted::LivePromiseReferences;
 use crate::dom::dedicatedworkerglobalscope::AutoWorkerReset;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::worker::TrustedWorkerAddress;
@@ -157,6 +158,12 @@ pub(crate) fn run_worker_event_loop<T, WorkerMsg, Event>(
             Ok(ev) => sequential.push(T::from_worker_msg(ev)),
         }
     }
+
+    // As in the script thread: Boa's collector does not look for objects whose last `Trusted` was dropped, and neither
+    // engine looks for promises that another thread has dropped.
+    #[cfg(not(feature = "spidermonkey"))]
+    script_bindings::refcounted::sweep_trusted();
+    LivePromiseReferences::prune_promises_dropped_elsewhere();
 
     // Step 3
     for event in sequential {

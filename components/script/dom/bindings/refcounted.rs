@@ -52,7 +52,9 @@ struct TellOwner {
 impl Drop for TellOwner {
     fn drop(&mut self) {
         if self.owner_thread != thread::current().id() {
-            self.dropped_elsewhere.store(true, Ordering::Release);
+            // Not `store`: when two threads drop at once, the owner has to see what both did before, and a `store`
+            // would hide the first one's `Release` behind the second's.
+            self.dropped_elsewhere.swap(true, Ordering::Release);
         }
     }
 }
@@ -81,7 +83,7 @@ impl LivePromiseReferences {
     }
 
     /// Prune what other threads have dropped since the last call. One atomic read if there is nothing, so the
-    /// script thread can call it at each turn of its loop.
+    /// script thread and the workers can call it at each turn of their loops.
     pub(crate) fn prune_promises_dropped_elsewhere() {
         let any = LIVE_PROMISE_REFERENCES.with(|live_promise_references| {
             let dropped = &live_promise_references.dropped_elsewhere;
