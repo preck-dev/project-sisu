@@ -10,6 +10,9 @@
 //! front gets room beside that bound (`js_kept_scripts_front_mib`), one thread in the whole browser. It is taken back
 //! when another tab is in front and when memory is short. The thread itself gives it up after a time without use
 //! (`components/script/boa/runtime/kept_scripts.rs`).
+//!
+//! A tab of a private window takes no part in it (issue #2641): a page can find out by time whether it has the room,
+//! and that must say nothing about a private window.
 
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -23,6 +26,8 @@ use servo_config::pref;
 use crate::event_loop::EventLoop;
 
 /// The tab in front. Several windows each have a tab that is shown, so that alone does not say which one it is.
+/// Private tabs are passed over: whatever happens to one, the tab in front stays the same, as if another program had
+/// the focus.
 #[derive(Default)]
 pub(crate) struct FrontTab(Option<WebViewId>);
 
@@ -35,19 +40,27 @@ impl FrontTab {
     /// The tab is new, or shown again. Without the focus, as in a window behind another one, it takes nothing from a
     /// tab in front that is shown. If that one is hidden or gone, this one comes in its place: it can be a new tab
     /// whose window still has the keyboard.
-    pub(crate) fn show(&mut self, webview_id: WebViewId, has_focus: bool, front_is_shown: bool) {
-        if has_focus || !front_is_shown {
+    pub(crate) fn show(
+        &mut self,
+        webview_id: WebViewId,
+        is_private: bool,
+        has_focus: bool,
+        front_is_shown: bool,
+    ) {
+        if !is_private && (has_focus || !front_is_shown) {
             self.0 = Some(webview_id);
         }
     }
 
     /// The tab got the focus. It stays in front when it loses it, until another one has it.
-    pub(crate) fn focus(&mut self, webview_id: WebViewId) {
-        self.0 = Some(webview_id);
+    pub(crate) fn focus(&mut self, webview_id: WebViewId, is_private: bool) {
+        if !is_private {
+            self.0 = Some(webview_id);
+        }
     }
 
     /// The tab is closed. No other one that is shown already takes its place by that: its page could tell by time
-    /// that a tab of another window was closed, also of a private one.
+    /// that a tab of another window was closed.
     pub(crate) fn remove(&mut self, webview_id: WebViewId) {
         if self.0 == Some(webview_id) {
             self.0 = None;
@@ -212,13 +225,13 @@ mod tests {
         let [one, two] = tabs();
         let mut front = FrontTab::default();
         assert_eq!(front.get(), None);
-        front.show(one, false, false);
+        front.show(one, false, false, false);
         assert_eq!(front.get(), Some(one));
-        front.show(two, false, true);
+        front.show(two, false, false, true);
         assert_eq!(front.get(), Some(one));
-        front.show(two, true, true);
+        front.show(two, false, true, true);
         assert_eq!(front.get(), Some(two));
-        front.focus(one);
+        front.focus(one, false);
         assert_eq!(front.get(), Some(one));
     }
 
@@ -227,14 +240,14 @@ mod tests {
         // The first window shows `old`, the second one `over`, with `under` behind it.
         let [old, opened, over, under] = tabs();
         let mut front = FrontTab::default();
-        front.focus(over);
-        front.focus(old);
+        front.focus(over, false);
+        front.focus(old, false);
         // A new tab in the first window. The address line has the keyboard, so the page has no focus.
-        front.show(opened, false, false);
+        front.show(opened, false, false, false);
         assert_eq!(front.get(), Some(opened));
         // The tab of the second window closes itself, and the one behind it is shown.
         front.remove(over);
-        front.show(under, false, true);
+        front.show(under, false, false, true);
         assert_eq!(front.get(), Some(opened));
     }
 
@@ -242,13 +255,30 @@ mod tests {
     fn no_tab_takes_the_place_of_one_that_is_closed_until_it_is_shown() {
         let [one, two, three] = tabs();
         let mut front = FrontTab::default();
-        front.focus(two);
-        front.focus(one);
+        front.focus(two, false);
+        front.focus(one, false);
         front.remove(three);
         assert_eq!(front.get(), Some(one));
         front.remove(one);
         assert_eq!(front.get(), None);
-        front.show(three, false, false);
+        front.show(three, false, false, false);
         assert_eq!(front.get(), Some(three));
+    }
+
+    #[test]
+    fn a_private_tab_is_never_in_front_and_changes_nothing() {
+        let [private, one] = tabs();
+        let mut front = FrontTab::default();
+        front.show(private, true, false, false);
+        front.show(private, true, true, false);
+        front.focus(private, true);
+        assert_eq!(front.get(), None);
+        front.focus(one, false);
+        front.focus(private, true);
+        front.show(private, true, true, true);
+        // The tab in front is hidden.
+        front.show(private, true, false, false);
+        front.remove(private);
+        assert_eq!(front.get(), Some(one));
     }
 }
