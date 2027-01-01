@@ -98,17 +98,20 @@ fn test_a_download_link_to_a_new_tab_of_a_sandboxed_frame() {
         .build();
 
     let refusal = "Blocked a new window: this document is sandboxed without allow-popups.";
-    let timed_out = spin_for_at_most(&servo_test, Duration::from_secs(60), || {
+    let timed_out = spin_for_at_most(&servo_test, crate::page_limit(Duration::ZERO), || {
         keeper.downloaded.borrow().is_empty() ||
             !keeper.console.borrow().iter().any(|line| line == refusal)
     });
     let downloaded = keeper.downloaded.borrow().clone();
     let console = keeper.console.borrow().clone();
+    let opened = keeper.opened.borrow().len();
+    // A kept window holds its delegate and Servo: the engine would never be shut down.
+    keeper.opened.borrow_mut().clear();
     assert!(!timed_out, "Downloads {downloaded:?}, console {console:?}");
     // Only the frame that allows popups downloads.
     assert_eq!(downloaded.len(), 1, "{downloaded:?}");
     assert!(downloaded[0].ends_with("/file?popups"), "{downloaded:?}");
-    assert_eq!(keeper.opened.borrow().len(), 1);
+    assert_eq!(opened, 1);
 
     let _ = server.close();
 }
