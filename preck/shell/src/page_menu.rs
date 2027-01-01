@@ -84,12 +84,14 @@ pub fn search_words(selected: &str) -> String {
 }
 
 fn shortened(words: &str) -> String {
-    let mut shown: String = words
+    // The page's words must not reorder the label: direction marks are taken out, as in its
+    // message boxes.
+    let mut left = words
         .chars()
-        .take(SHOWN_WORDS)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    if words.chars().count() > SHOWN_WORDS {
+        .filter(|c| !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .map(|c| if c.is_control() { ' ' } else { c });
+    let mut shown: String = left.by_ref().take(SHOWN_WORDS).collect();
+    if left.next().is_some() {
         shown.push('…');
     }
     shown
@@ -221,6 +223,11 @@ mod tests {
             can_select_all: true,
             ..Facts::default()
         }
+    }
+
+    #[test]
+    fn the_words_of_a_page_do_not_reorder_the_label_of_search() {
+        assert_eq!(shortened("a\u{202e}b\u{2066}c\nd"), "abc d");
     }
 
     #[test]

@@ -129,6 +129,9 @@ pub enum EmbedderToConstellationMessage {
     /// Request preparation for a screenshot of the given WebView. The Constellation will
     /// send a message to the Embedder when the screenshot is ready to be taken.
     RequestScreenshotReadiness(WebViewId),
+    /// Asks whether the user's last click or key press counts for the page that wants to show
+    /// this control. Answered with `ConstellationToEmbedderMsg::ActivationReaching`.
+    ActivationReaching(EmbedderControlId),
     /// A response to a request to show an embedder user interface control.
     /// The number is there when the answer is a choice that the user made just now.
     EmbedderControlResponse(

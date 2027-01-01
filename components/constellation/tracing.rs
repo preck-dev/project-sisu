@@ -80,6 +80,7 @@ mod from_embedder {
                     target!("NoLongerWaitingOnCanvas")
                 },
                 Self::RequestScreenshotReadiness(..) => target!("RequestScreenshotReadiness"),
+                Self::ActivationReaching(..) => target!("ActivationReaching"),
                 Self::EmbedderControlResponse(..) => target!("EmbedderControlResponse"),
                 Self::UserContentManagerAction(..) => target!("UserContentManagerAction"),
                 Self::UpdatePinchZoomInfos(..) => target!("UpdatePinchZoomInfos"),

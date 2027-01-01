@@ -647,12 +647,19 @@ pub struct FilePicker {
     pub(crate) id: EmbedderControlId,
     pub(crate) file_picker_request: FilePickerRequest,
     pub(crate) response_sender: Option<Sender<Option<Vec<PathBuf>>>>,
+    pub(crate) activation: Option<InputEventId>,
 }
 
 impl FilePicker {
     /// Return the [`EmbedderControlId`] associated with this element.
     pub fn id(&self) -> EmbedderControlId {
         self.id
+    }
+
+    /// The user's last click or key press, if it counts for the page that holds the field, by
+    /// the rule of [`CreateNewWebViewRequest::activation_reaching_asker`].
+    pub fn activation_reaching_asker(&self) -> Option<InputEventId> {
+        self.activation
     }
 
     /// Get the file filter patterns for this [`FilePicker`], which specify the types
