@@ -11110,6 +11110,7 @@ dependencies = [
  "ipc-channel",
  "itertools 0.16.0",
  "jiff 1.1.1",
+ "jiff-tzdb 1.0.0",
  "keyboard-types",
  "libc",
  "log",
