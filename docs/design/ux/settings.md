@@ -221,6 +221,7 @@ General
     Ask where to save each file  [switch, `downloads.ask`]
   New tab page
     Show how much was blocked  [switch, `new_tab.blocked_count`]
+    Add sites I visit often  [switch, `new_tab.sites_often`]
   Scrolling
     Scroll with the middle button  [switch, `scrolling.middle_button`]
   Network
@@ -381,6 +382,7 @@ The table that opens each of the sections 5.1 to 5.7 was printed by the model. "
 | `downloads.folder` | Save downloaded files in (folder) | Files you download are saved in this folder. | the system's folder for downloads, for this account | the system's folder for downloads, for this account | Nothing | [the UX direction](../ux-direction.md#59-settings), section 5.9, "downloads folder" |
 | `downloads.ask` | Ask where to save each file (switch) | Each file you download waits in the downloads panel, with its name and folder, until you choose Save. Nothing is fetched while it waits. | `off`: Off | `off`: Off | Nothing | [Downloads](downloads.md), rule DL3 (issue #348) |
 | `new_tab.blocked_count` | Show how much was blocked (switch) | The new tab page shows one line that counts the requests blocked in the last 7 days, counted on this computer and sent nowhere. | `on`: On | `on`: On | Nothing | [the UX direction](../ux-direction.md#55-the-new-tab-page), section 5.5: the line "can be hidden". Shown when the new tab page has that line, which waits for the blocker |
+| `new_tab.sites_often` | Add sites I visit often (switch) | The new tab page shows, after the sites you pinned, the ones you visit often, read from the history on this computer. | `on`: On | `on`: On | Nothing | issue #2662: nothing is fetched for a tile. None with the history off |
 | `scrolling.middle_button` | Scroll with the middle button (switch) | A click with the middle mouse button on a page shows a sign, and the page moves the way you move the pointer from it. | `on`: On (Windows); elsewhere `off`: Off | the same | Nothing | issue #1227 |
 | `network.proxy` | Proxy (choice) | Decides whether this browser connects to sites itself or sends everything, names included, through a proxy, which then sees which sites you contact. | `none`: No proxy | `none`: No proxy | `none`: nothing more. `system`, `manual`: every request and name lookup goes to the proxy | [the design of proxy settings](../proxy.md), sections 2 and 5 (changed with the proxy, #539) |
 | `network.proxy_server` | Proxy server (server) | The proxy that everything is sent to when you set one; your user name and password reach it unencrypted. | none | none | To this server: every request. It cannot read pages that use encryption | [the design of proxy settings](../proxy.md), rules XP6 and XP9. Shown with `manual` (changed with the proxy, #539) |

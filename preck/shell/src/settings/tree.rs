@@ -380,7 +380,7 @@ mod tests {
 
     #[test]
     fn every_thing_has_a_name_and_a_specification_that_asks_for_it() {
-        assert_eq!(THINGS.len(), 54);
+        assert_eq!(THINGS.len(), 55);
         for thing in THINGS.iter() {
             assert!(!thing.name.is_empty(), "{}", thing.id);
         }
