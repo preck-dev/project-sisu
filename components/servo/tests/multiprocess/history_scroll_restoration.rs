@@ -84,6 +84,15 @@ fn test_the_scroll_positions_of_entries_outlive_a_reload() {
 
 fn test_the_scroll_restoration_modes_of_entries_outlive_a_reload() {
     with_page("/reads", |servo_test, tab, _| {
+        // Set just before a reload, with no other step of the history in between.
+        run(servo_test, tab, "history.scrollRestoration = 'manual'");
+        reload(servo_test, tab);
+        assert_eq!(
+            run(servo_test, tab, "window.atStart"),
+            JSValue::String("manual".into())
+        );
+        run(servo_test, tab, "history.scrollRestoration = 'auto'");
+
         // The second entry and the third, which has the mode of the one before, are `manual`.
         run(
             servo_test,
