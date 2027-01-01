@@ -247,7 +247,8 @@ fn test_input_does_not_speed_up_animations() {
 #[test]
 fn test_a_wheel_step_on_a_page_at_rest_does_not_wait_for_a_frame_to_start() {
     let servo_test = ServoTest::new();
-    servo_test.set_deadline(Duration::from_secs(60));
+    // Shorter than what the test runner allows, so that a wait that fails says so.
+    servo_test.set_deadline(Duration::from_secs(15));
     let refresh_driver = Rc::new(ManualRefreshDriver::default());
     let delegate = Rc::new(WebViewDelegateImpl::default());
     let rendering_context = Rc::new(ManuallyRefreshedRenderingContext(
