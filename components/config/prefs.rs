@@ -277,7 +277,7 @@ pub struct Preferences {
     pub dom_geolocation_test_speed: f64,
     // feature: Screen Wake Lock API | #43615 | Web/API/Screen_Wake_Lock_API
     pub dom_wakelock_enabled: bool,
-    // feature: Media Source Extensions | #2699 (ours) | Web/API/Media_Source_Extensions_API
+    /// Media Source Extensions (issue #2699). Off until sound and pictures work together.
     pub dom_mediasource_enabled: bool,
     // feature: IndexedDB | #6963 | Web/API/IndexedDB_API
     pub dom_indexeddb_enabled: bool,
