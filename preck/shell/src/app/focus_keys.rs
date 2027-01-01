@@ -370,7 +370,9 @@ impl App {
     /// The stops of the page the window is showing itself, if it is.
     pub(super) fn page_stops(&self) -> Vec<Stop> {
         match self.tabs.active().content {
-            Content::Start(page) => start_page::stops(page, self.tiles.len()),
+            Content::Start(page) => {
+                start_page::stops(page, self.tiles.len(), self.closed_names().len())
+            },
             Content::Web |
             Content::Settings |
             Content::Bookmarks |
@@ -393,6 +395,7 @@ impl App {
         }
         match self.page_stops().get(index) {
             Some(Stop::Site(site)) => self.open_site(*site),
+            Some(Stop::Closed(number)) => self.reopen_page(*number),
             Some(Stop::Choice(choice)) => {
                 self.choices.toggle(*choice);
                 Task::none()

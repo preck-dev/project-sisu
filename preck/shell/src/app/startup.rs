@@ -313,6 +313,7 @@ impl App {
             problem: None,
             tabs: Tabs::default(),
             tiles: start_page::default_sites(),
+            backdrop: Default::default(),
             choices: Choices::default(),
             demo_panel: false,
             frame: None,

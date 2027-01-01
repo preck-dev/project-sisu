@@ -154,6 +154,8 @@ pub mod look;
 pub mod menu;
 pub mod motion;
 pub mod new_tab;
+#[cfg(feature = "window")]
+pub mod new_tab_view;
 pub mod notice;
 pub mod notification;
 #[cfg(feature = "window")]

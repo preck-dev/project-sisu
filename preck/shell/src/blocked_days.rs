@@ -146,6 +146,12 @@ impl BlockedDays {
         (self.on && (blocks || total > 0)).then(|| strings::blocked_in_seven_days(total))
     }
 
+    /// The number of the new tab page's card, if the card has something to say.
+    pub fn card(&self, blocks: bool, today: u64) -> Option<u64> {
+        let total = self.total(today);
+        (self.on && blocks && total > 0).then_some(total)
+    }
+
     /// Writes the file if there is something new and the last write is not just now.
     pub fn save_soon(&mut self) {
         if self

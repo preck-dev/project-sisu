@@ -368,6 +368,8 @@ pub const CLOSED_KEPT: usize = 10;
 pub struct Closed {
     pub content: Content,
     pub address: String,
+    /// The page's own name, or the address where it gave none.
+    pub title: String,
     pub place: usize,
     /// The group it was in (rule GR10).
     pub group: Option<GroupId>,
@@ -530,6 +532,12 @@ impl Tabs {
         if let Some(address) = tab.closed_address() {
             self.closed.push(Closed {
                 content: tab.content,
+                title: tab
+                    .page
+                    .title
+                    .clone()
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or_else(|| address.clone()),
                 address,
                 place: index,
                 group: tab.group,
@@ -567,6 +575,29 @@ impl Tabs {
     /// The tab that was closed last, no longer kept (rule TB8).
     pub fn take_closed(&mut self) -> Option<Closed> {
         self.closed.pop()
+    }
+
+    /// Up to `most` pages of the web that were closed, the last one first: what the new tab
+    /// page offers.
+    pub fn closed_pages(&self, most: usize) -> impl Iterator<Item = &Closed> {
+        self.closed
+            .iter()
+            .rev()
+            .filter(|closed| closed.content == Content::Web)
+            .take(most)
+    }
+
+    /// The page with this number in [`Tabs::closed_pages`], no longer kept.
+    pub fn take_closed_page(&mut self, number: usize) -> Option<Closed> {
+        let at = self
+            .closed
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, closed)| closed.content == Content::Web)
+            .nth(number)?
+            .0;
+        Some(self.closed.remove(at))
     }
 
     /// Forgets the closed tabs whose address is `gone`: their pages were taken out of the history
