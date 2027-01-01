@@ -32,14 +32,14 @@ use iced::advanced::clipboard::Kind as ClipboardKind;
 use preck_blocker::hook::Hook;
 pub use servo::PrivateSession;
 use servo::{
-    AuthenticationRequest, ClipboardDelegate, ClipboardReader, CreateNewWebViewRequest,
-    DefaultClipboardDelegate, DeviceIntRect, DeviceIntSize, DevicePoint, DeviceVector2D, Download,
-    DownloadEvent, DownloadFetch, EmbedderControl, EmbedderControlId, EventLoopWaker, Image,
-    ImeEvent, InputEvent, InputEventId, InputEventResult, InputMethodType, JSValue, KeyboardEvent,
-    LinkLoad, LoadStatus, Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent,
-    MouseMoveEvent, NO_PRIVATE_SESSION, NavigationRequest, Notification, Opts, PermissionFeature,
-    PermissionRequest, PermissionSource, PipelineId, PixelFormat, PrefValue, Preferences,
-    RefreshDriver, RenderingContext, Servo, ServoBuilder, ServoDelegate, ServoError,
+    AuthenticationRequest, ClipboardDelegate, ClipboardImage, ClipboardReader,
+    CreateNewWebViewRequest, DefaultClipboardDelegate, DeviceIntRect, DeviceIntSize, DevicePoint,
+    DeviceVector2D, Download, DownloadEvent, DownloadFetch, EmbedderControl, EmbedderControlId,
+    EventLoopWaker, Image, ImeEvent, InputEvent, InputEventId, InputEventResult, InputMethodType,
+    JSValue, KeyboardEvent, LinkLoad, LoadStatus, Modifiers, MouseButton, MouseButtonAction,
+    MouseButtonEvent, MouseMoveEvent, NO_PRIVATE_SESSION, NavigationRequest, Notification, Opts,
+    PermissionFeature, PermissionRequest, PermissionSource, PipelineId, PixelFormat, PrefValue,
+    Preferences, RefreshDriver, RenderingContext, Servo, ServoBuilder, ServoDelegate, ServoError,
     SoftwareRenderingContext, StringRequest, TraversalId, WebResourceLoad, WebResourceRequest,
     WebView, WebViewBuilder, WebViewDelegate, WebViewId, WheelDelta, WheelEvent, WheelMode,
 };
@@ -67,7 +67,7 @@ use crate::site_icon::SiteIcon;
 use crate::site_state::Seen;
 use crate::stats::FrameTiming;
 use crate::window_kind::WindowKind;
-use crate::{keep_awake, limit, private_clipboard};
+use crate::{keep_awake, limit, picture_clipboard, private_clipboard};
 
 mod clear;
 mod find;
@@ -488,6 +488,10 @@ impl ClipboardDelegate for ClipboardGate {
         } else {
             DefaultClipboardDelegate.set_text(webview, new_contents);
         }
+    }
+
+    fn set_image(&self, _webview: WebView, image: ClipboardImage) {
+        picture_clipboard::write(self.0.private, &image);
     }
 }
 

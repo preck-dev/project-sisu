@@ -407,6 +407,11 @@ impl DocumentEmbedderControls {
                     action: ContextMenuAction::CopyImageLink,
                     enabled: true,
                 },
+                ContextMenuItem::Item {
+                    label: "Copy Image".into(),
+                    action: ContextMenuAction::CopyImage,
+                    enabled: image_element.has_clipboard_image(),
+                },
                 ContextMenuItem::Separator,
             ]);
         }
@@ -596,6 +601,17 @@ impl ContextMenuNodes {
                     .map(ServoUrl::to_string)
                     .unwrap_or_else(|| String::from(image_element.CurrentSrc()));
                 set_clipboard_text(url_string);
+            },
+            ContextMenuAction::CopyImage => {
+                let Some(image_element) = &self.image_element else {
+                    return;
+                };
+                if let Some(image) = image_element.clipboard_image() {
+                    window.send_to_embedder(EmbedderMsg::SetClipboardImage(
+                        window.webview_id(),
+                        image,
+                    ));
+                }
             },
             ContextMenuAction::OpenImageInNewView => {
                 let Some(image_element) = &self.image_element else {

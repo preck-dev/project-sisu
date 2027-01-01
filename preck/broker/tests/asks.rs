@@ -667,6 +667,7 @@ fn a_content_process_that_asks_for_what_it_does_not_hold_is_refused_and_it_is_lo
             activation: true,
             paste: true,
             command: false,
+            picture: false,
         },
     );
     go.send(()).expect("the content process is waiting");

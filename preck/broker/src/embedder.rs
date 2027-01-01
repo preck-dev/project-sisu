@@ -24,10 +24,10 @@
 use std::sync::Arc;
 
 use embedder_traits::{
-    AlertResponse, AllowOrDeny, ClipboardAction, ClipboardReader, ConfirmResponse, Cursor,
-    EmbedderControlId, EmbedderMsg, GeolocationError, GeolocationWatchId, InputEvent,
-    MouseButtonAction, PermissionAnswer, PermissionFeature, PermissionSource, PromptResponse,
-    SimpleDialogRequest, TouchEventType,
+    AlertResponse, AllowOrDeny, ClipboardAction, ClipboardReader, ConfirmResponse,
+    ContextMenuAction, Cursor, EmbedderControlId, EmbedderControlResponse, EmbedderMsg,
+    GeolocationError, GeolocationWatchId, InputEvent, MouseButtonAction, PermissionAnswer,
+    PermissionFeature, PermissionSource, PromptResponse, SimpleDialogRequest, TouchEventType,
 };
 use keyboard_types::{Key, KeyState, Modifiers, NamedKey};
 use servo_base::Epoch;
@@ -105,12 +105,14 @@ pub fn input_of(event: &InputEvent) -> UserInput {
                 ),
                 paste: is_v && shortcut_modifier,
                 command: false,
+                picture: false,
             }
         },
         InputEvent::EditingAction(action) => UserInput {
             activation: false,
             paste: matches!(action, ClipboardAction::Paste),
             command: matches!(action, ClipboardAction::Copy | ClipboardAction::Cut),
+            picture: false,
         },
         #[cfg(feature = "gamepad")]
         InputEvent::Gamepad(_) => UserInput::default(),
@@ -118,6 +120,20 @@ pub fn input_of(event: &InputEvent) -> UserInput {
         InputEvent::MouseLeftViewport(_) |
         InputEvent::MouseMove(_) |
         InputEvent::Wheel(_) => UserInput::default(),
+    }
+}
+
+/// What kind of act of the user an answer to a control of the window is (check 28). A choice in a
+/// context menu is a command, which lets the page write to the clipboard; the choice of "Copy
+/// picture" also lets it write one picture.
+pub fn input_of_answer(answer: &EmbedderControlResponse) -> UserInput {
+    match answer {
+        EmbedderControlResponse::ContextMenu(Some(action)) => UserInput {
+            command: true,
+            picture: *action == ContextMenuAction::CopyImage,
+            ..UserInput::default()
+        },
+        _ => UserInput::default(),
     }
 }
 
@@ -763,6 +779,33 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
         EmbedderMsg::ClearClipboard(webview) | EmbedderMsg::SetClipboardText(webview, _) => {
             window_held(record, name, *webview)?;
             written(record, name, *webview)?;
+        },
+        // A picture is passed on only if its sizes are those of its pixels and no more than the
+        // clipboard takes, and only once for each choice of "Copy picture" in a menu (check 28).
+        // The window encodes it on its own thread, which takes long for a large one, so a click
+        // alone is not enough, and a choice is used up.
+        EmbedderMsg::SetClipboardImage(webview, image) => {
+            window_held(record, name, *webview)?;
+            if !image.fits() {
+                return Err(Refused::new(
+                    name,
+                    format!(
+                        "it said that a picture of {} bytes is {} by {} pixels",
+                        image.pixels().len(),
+                        image.width,
+                        image.height
+                    ),
+                ));
+            }
+            if !record.use_picture_choice(*webview, WRITE_WINDOW) {
+                return Err(Refused::asked_by_a_page(
+                    name,
+                    format!(
+                        "it copied a picture, and \"Copy picture\" has not been chosen in a menu of {webview:?} in the last {} s without a picture since",
+                        WRITE_WINDOW.as_secs()
+                    ),
+                ));
+            }
         },
         EmbedderMsg::GetClipboardText(webview, reader, _) => {
             let held = window_held(record, name, *webview);

@@ -254,6 +254,8 @@ pub mod page_view;
 #[cfg(feature = "window")]
 pub mod paint;
 #[cfg(feature = "window")]
+mod picture_clipboard;
+#[cfg(feature = "window")]
 pub mod popup;
 #[cfg(feature = "window")]
 pub mod press_watch;

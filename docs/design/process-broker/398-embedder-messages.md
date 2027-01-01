@@ -58,6 +58,12 @@ Section 5.6 of [The first process checks what a content process asks for](../pro
 | `RegisterCursor` | **Yes** | window (26); the cursor's number is of the sender's namespace (#1600) |
 | `ClearCursors` | **Yes** | window (26); each number is of the sender's namespace (#1600) |
 
+**The copied picture** (issue #2575)
+
+| Message | Checked | By |
+| --- | --- | --- |
+| `SetClipboardImage` | **Yes** | window (26); its width and height are those of its pixels, four bytes for each, and no more than 256 MiB; "Copy picture" was chosen in a menu of the window in the last 5 s, and one choice lets one picture by (28) |
+
 **The two of the middle button ([#1227](https://github.com/preck-dev/project-sisu/issues/1227))**
 
 | Message | Checked | By |

@@ -77,7 +77,7 @@ inventory! {
     Checked("26") => [Status, ChangePageTitle, SetCursor, GetWindowRect, GetScreenMetrics, RegisterCursor, ClearCursors, UnusedMiddlePress, StopGeolocationWatch, ShowConsoleApiMessage, HideEmbedderControl, InputEventsHandled, AllowUnload, #[cfg(feature = "gamepad")] PlayGamepadHapticEffect, #[cfg(feature = "gamepad")] StopGamepadHapticEffect],
     Partly("26", "F29") => [MoveTo, ResizeTo, ShowSimpleDialog, AllowProtocolHandlerRequest, NotifyFullscreenStateChanged, ShowEmbedderControl],
     Checked("26, and an act of the person") => [MiddleClickedLink],
-    Checked("26, 28") => [ClearClipboard, SetClipboardText],
+    Checked("26, 28") => [ClearClipboard, SetClipboardText, SetClipboardImage],
     Checked("26, 5, 11") => [GetClipboardText],
     Checked("26, 15") => [SetFavicon],
     Partly("11, 26", "F28") => [RequestPermission],
