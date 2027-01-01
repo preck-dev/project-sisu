@@ -1443,3 +1443,40 @@ fn a_stop_during_json_ends_quietly() {
         page.check("return JSON.parse('[1]')[0] === 1;");
     });
 }
+
+/// A `DOMException` has a `stack`, and its copy has the same one (issue 1905), also with a name that is in no
+/// table and for an interface that inherits from it.
+#[test]
+fn a_dom_exception_keeps_its_stack_in_a_copy() {
+    in_a_window(|page| {
+        page.check(
+            "
+            function thrower() {
+                try { document.createElement(''); } catch (e) { return e; }
+            }
+            const thrown = thrower();
+            const copy = structuredClone(thrown);
+            return thrown.stack.startsWith('    at thrower (') && copy.stack === thrown.stack &&
+                !Object.hasOwn(thrown, 'stack') && !Object.hasOwn(copy, 'stack');
+            ",
+        );
+        page.check(
+            "
+            function make() { return new DOMException('m', 'mine'); }
+            const made = make();
+            const copy = structuredClone(made);
+            return copy.name === 'mine' && copy.message === 'm' && copy.code === 0 &&
+                made.stack.startsWith('    at make (') && copy.stack === made.stack;
+            ",
+        );
+        page.check(
+            "
+            function over() { return new QuotaExceededError('full'); }
+            const original = over();
+            const copy = structuredClone(original);
+            return copy instanceof QuotaExceededError && original.stack.startsWith('    at over (') &&
+                copy.stack === original.stack;
+            ",
+        );
+    });
+}
