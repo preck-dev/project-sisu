@@ -36,7 +36,7 @@ libaom-1-thread.ivf:  for 8 s
 svt-av1.ivf: utime=4.660s stime=0.323s rtime=1.833s for 8 s
 x264-1-thread.h264: utime=1.492s stime=0.049s rtime=1.495s for 8 s
 == likeness.txt
-streams/libaom-1-thread.ivf: 0 bytes, 
+streams/libaom-1-thread.ivf: 0 bytes,
 streams/libvpx-1-thread.ivf: 1510382 bytes, PSNR y:40.166154
 streams/rav1e--1-threads.av1.ivf: 1460636 bytes, PSNR y:39.461460
 streams/rav1e--4-threads.av1.ivf: 1461635 bytes, PSNR y:39.432764
