@@ -8,7 +8,7 @@ mkdir -p "$JOB_RESULTS"
 git clone -q https://github.com/Preckster/boa.git "$RUNNER_TEMP/boa"
 cd "$RUNNER_TEMP/boa"
 git checkout -q $COMMIT
-rustup toolchain install -q 1.99.1 --profile minimal
+rustup toolchain install 1.99.1 --profile minimal
 file=core/engine/src/vm/inline_cache/mod.rs
 
 tests() { # LOG [filter...]
