@@ -1138,6 +1138,8 @@ pub struct ProcessRecord {
     label: String,
     /// Why one of the process's channels or gates could not be made.
     start_failure: OnceLock<String>,
+    /// What waits for painting of what the process sent (#719).
+    pub(crate) painting_waits: crate::paint::Waiting,
     /// Which record this is, for the numbers that are counters (`crate::ids`).
     owner: Owner,
     /// See [`ProcessRecord::page_of_unknown_numbers`].
@@ -1217,6 +1219,7 @@ impl ProcessRecord {
             redirects: OnceLock::new(),
             followed_redirects: OnceLock::new(),
             start_failure: OnceLock::new(),
+            painting_waits: Default::default(),
             label,
             owner: Owner::next(),
             page_of_unknown_numbers: new_page_of_unknown_numbers(),
@@ -1265,6 +1268,7 @@ impl ProcessRecord {
             redirects: OnceLock::new(),
             followed_redirects: OnceLock::new(),
             start_failure: OnceLock::new(),
+            painting_waits: Default::default(),
             label,
             owner: Owner::next(),
             page_of_unknown_numbers: new_page_of_unknown_numbers(),

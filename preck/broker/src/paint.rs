@@ -33,7 +33,7 @@ use paint_api::{
     CrossProcessPaintApi, ImageUpdate, PaintMessage, SerializableDisplayListPayload,
     SerializableImageData, UNUSED_KEY_NUMBER, check_image_descriptor,
 };
-use servo_base::generic_channel::{SendError, TryReceiveError};
+use servo_base::generic_channel::{SendError, TryReceiveError, measure_answer};
 use servo_base::id::{PainterId, WebViewId};
 use webrender_api::{
     BuiltDisplayList, BuiltDisplayListDescriptor, DisplayItem, DisplayItemRef, DisplayListBuilder,
@@ -364,7 +364,8 @@ fn shown(record: &ProcessRecord, message: &PaintMessage) -> Option<Shown> {
         PaintMessage::AddSystemFont(..) |
         PaintMessage::AddFontInstance(..) |
         PaintMessage::RemoveFonts(..) |
-        PaintMessage::FontsOfEndedProcess(..) => None,
+        PaintMessage::FontsOfEndedProcess(..) |
+        PaintMessage::TakenByPainting(..) => None,
         // The first process's own, which `check` refuses.
         PaintMessage::ChangeRunningAnimationsState(..) |
         PaintMessage::SetFrameTreeForWebView(..) |
@@ -414,6 +415,7 @@ fn check_what_it_names(record: &ProcessRecord, message: &PaintMessage) -> Result
         // gives them to the processes through its own gate (check 32).
         PaintMessage::GenerateFontKeys(..) => first_process_only("GenerateFontKeys"),
         PaintMessage::FontsOfEndedProcess(..) => first_process_only("FontsOfEndedProcess"),
+        PaintMessage::TakenByPainting(..) => first_process_only("TakenByPainting"),
 
         // A pipeline of a web view.
         PaintMessage::PipelineExited(view, named, _) => {
@@ -598,6 +600,72 @@ const DISPLAY_LIST_WAIT: Duration = Duration::from_secs(5);
 /// (`docs/design/process-broker.md`, 5.7a).
 pub const MOST_WAITING_WITH_CHANNELS: usize = 1024;
 
+/// The most bytes, shared memory counted, of one content process's messages that may wait for
+/// its `Gate:paint` (#719). One message that is larger is taken if nothing waits. Over it, what
+/// the process sends is dropped, except what gives something back: it loses its own pictures,
+/// and nothing else is held up or ended. The most that an honest page was seen to leave waiting
+/// for painting is 30 MiB.
+pub const MOST_BYTES_WAITING_FOR_PAINTING: usize = 1 << 30;
+
+/// The same in messages. An honest page was seen with 128.
+pub const MOST_MESSAGES_WAITING_FOR_PAINTING: usize = 65_536;
+
+/// The most of it that `Gate:paint` has passed on and painting has not taken, before it waits:
+/// bytes and messages. One message may be more.
+const UNTAKEN_BYTES_BY_PAINTING: usize = 16 << 20;
+const UNTAKEN_MESSAGES_BY_PAINTING: usize = 8192;
+
+/// What waits for painting of one process's messages: put up by the router thread, down by the
+/// `Gate:paint` that passes them on.
+pub(crate) struct Waiting {
+    bytes: AtomicUsize,
+    messages: AtomicUsize,
+    most_bytes: AtomicUsize,
+    most_messages: AtomicUsize,
+}
+
+impl Default for Waiting {
+    fn default() -> Waiting {
+        Waiting {
+            bytes: AtomicUsize::new(0),
+            messages: AtomicUsize::new(0),
+            most_bytes: AtomicUsize::new(MOST_BYTES_WAITING_FOR_PAINTING),
+            most_messages: AtomicUsize::new(MOST_MESSAGES_WAITING_FOR_PAINTING),
+        }
+    }
+}
+
+impl Waiting {
+    /// Whether a message of `size` bytes is one too many.
+    fn is_full(&self, size: usize) -> bool {
+        let bytes = self.bytes.load(Ordering::Relaxed);
+        self.messages.load(Ordering::Relaxed) >= self.most_messages.load(Ordering::Relaxed) ||
+            (bytes != 0 && bytes.saturating_add(size) > self.most_bytes.load(Ordering::Relaxed))
+    }
+
+    fn add(&self, size: usize) {
+        self.bytes.fetch_add(size, Ordering::Relaxed);
+        self.messages.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn take(&self, size: usize) {
+        self.bytes.fetch_sub(size, Ordering::Relaxed);
+        self.messages.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl ProcessRecord {
+    /// Lower the bounds on what waits for painting, which a test cannot fill.
+    pub fn bound_painting_waits_for_testing(&self, bytes: usize, messages: usize) {
+        self.painting_waits
+            .most_bytes
+            .store(bytes, Ordering::Relaxed);
+        self.painting_waits
+            .most_messages
+            .store(messages, Ordering::Relaxed);
+    }
+}
+
 fn carries_channels(message: &PaintMessage) -> bool {
     matches!(
         message,
@@ -623,6 +691,8 @@ pub(crate) fn gate(
     let (queue, queued) = unbounded();
     // The descriptors of the display lists in `queue`, in their order.
     let (hold, held) = unbounded::<HeldDescriptors>();
+    // The sizes of the messages in `queue`, in their order (#719).
+    let (size_of_next, sizes) = unbounded::<usize>();
     // Counted up by the router thread, down by the process's own.
     let waiting = Arc::new(AtomicUsize::new(0));
     let writer = record.unreadable_report();
@@ -661,7 +731,9 @@ pub(crate) fn gate(
                 );
                     return None;
                 }
-                let message = rule(&record, message)?;
+                let size = measure_answer(&message).bytes;
+                let full = record.painting_waits.is_full(size);
+                let message = rule_with_room(&record, message, full)?;
                 if matches!(message, PaintMessage::SendDisplayList { .. }) {
                     match record
                         .answers()
@@ -678,6 +750,9 @@ pub(crate) fn gate(
                 if carries_channels(&message) {
                     waiting.fetch_add(1, Ordering::Relaxed);
                 }
+                record.painting_waits.add(size);
+                // The thread has gone only if painting has.
+                let _ = size_of_next.send(size);
                 Some(message)
             },
         )
@@ -696,7 +771,7 @@ pub(crate) fn gate(
         .spawn({
             let record = Arc::clone(record);
             move || {
-                serve(&record, queued, &held, &waiting, &painting, &*waker);
+                serve(&record, queued, &held, &sizes, &waiting, &painting, &*waker);
                 // After the last message of the process has been passed on.
                 drop(holder);
             }
@@ -714,43 +789,90 @@ fn serve(
     record: &ProcessRecord,
     queued: Receiver<Result<PaintMessage, SendError>>,
     held: &Receiver<HeldDescriptors>,
+    sizes: &Receiver<usize>,
     waiting: &AtomicUsize,
     painting: &Sender<Result<PaintMessage, SendError>>,
     waker: &dyn EventLoopWaker,
 ) {
     // Whether the process has sent a display list that cannot be read.
     let mut unreadable = false;
+    // What has been passed on since the last marker, and the marker before it.
+    let (mut bytes, mut messages) = (0usize, 0);
+    let mut marker: Option<Receiver<()>> = None;
     // The loop ends when the router has dropped the rule, which it does when every copy of the
     // process's sender is gone, and the queue is empty. The rule queues no errors.
     for message in queued.into_iter().flatten() {
-        let counted = carries_channels(&message);
-        // Its receivers are gone when `with_its_data` returns, and then their count is too.
-        let descriptors =
-            matches!(message, PaintMessage::SendDisplayList { .. }).then(|| held.try_recv());
-        let message = with_its_data(record, message, &mut unreadable);
-        drop(descriptors);
-        if counted {
-            waiting.fetch_sub(1, Ordering::Relaxed);
+        let size = sizes.try_recv().unwrap_or(0);
+        let passed = pass_on(record, message, held, waiting, &mut unreadable);
+        if let Some(message) = passed {
+            // The data of a display list came after the message, and was not in its size.
+            bytes = bytes
+                .saturating_add(size)
+                .saturating_add(data_length(&message));
+            messages += 1;
+            if painting.send(Ok(message)).is_err() {
+                // Painting has gone: the first process is shutting down.
+                break;
+            }
+            waker.wake();
         }
-        let Some(message) = message else {
+        record.painting_waits.take(size);
+        // Wait while painting is behind, so that the process's messages stay in `queued`,
+        // where they are counted (#719).
+        if bytes < UNTAKEN_BYTES_BY_PAINTING / 2 && messages < UNTAKEN_MESSAGES_BY_PAINTING / 2 {
             continue;
-        };
-        // What waited in the queue is dropped once the process is to be ended (#1334), also if
-        // the decision fell while its data was read, or because of it.
-        // What the rule has taken off the record still goes (as `gives_back` in `gate.rs`).
-        let message = if record.broke_the_rules() {
-            let Some(message) = only_what_is_given_back(message) else {
-                continue;
-            };
-            message
-        } else {
-            message
-        };
-        if painting.send(Ok(message)).is_err() {
-            // Painting has gone: the first process is shutting down.
+        }
+        (bytes, messages) = (0, 0);
+        let (taken, until_taken) = crossbeam_channel::bounded(0);
+        let previous = marker.replace(until_taken);
+        if painting
+            .send(Ok(PaintMessage::TakenByPainting(taken)))
+            .is_err()
+        {
             break;
         }
         waker.wake();
+        // Nothing is sent into it: this returns when the sender is dropped.
+        if let Some(previous) = previous {
+            let _ = previous.recv();
+        }
+    }
+}
+
+/// What of the message at the head of the queue goes to painting, if anything.
+fn pass_on(
+    record: &ProcessRecord,
+    message: PaintMessage,
+    held: &Receiver<HeldDescriptors>,
+    waiting: &AtomicUsize,
+    unreadable: &mut bool,
+) -> Option<PaintMessage> {
+    let counted = carries_channels(&message);
+    // Its receivers are gone when `with_its_data` returns, and then their count is too.
+    let descriptors =
+        matches!(message, PaintMessage::SendDisplayList { .. }).then(|| held.try_recv());
+    let message = with_its_data(record, message, unreadable);
+    drop(descriptors);
+    if counted {
+        waiting.fetch_sub(1, Ordering::Relaxed);
+    }
+    let message = message?;
+    // What waited in the queue is dropped once the process is to be ended (#1334), also if
+    // the decision fell while its data was read, or because of it.
+    // What the rule has taken off the record still goes (as `gives_back` in `gate.rs`).
+    if record.broke_the_rules() {
+        only_what_is_given_back(message)
+    } else {
+        Some(message)
+    }
+}
+
+fn data_length(message: &PaintMessage) -> usize {
+    match message {
+        PaintMessage::DisplayListReceived {
+            display_list_data, ..
+        } => display_list_data.items_data.len() + display_list_data.spatial_tree.len(),
+        _ => 0,
     }
 }
 
@@ -1071,7 +1193,16 @@ fn may_embed(
 ///
 /// An update of an image that the process has deleted was on its way: it is taken out of its
 /// message, and is no refusal. So is a deleted image that painting is asked to wait for.
-pub fn rule(record: &Arc<ProcessRecord>, mut message: PaintMessage) -> Option<PaintMessage> {
+pub fn rule(record: &Arc<ProcessRecord>, message: PaintMessage) -> Option<PaintMessage> {
+    rule_with_room(record, message, false)
+}
+
+/// [`rule`], knowing whether too much of the process's waits for painting already (#719).
+fn rule_with_room(
+    record: &Arc<ProcessRecord>,
+    mut message: PaintMessage,
+    full: bool,
+) -> Option<PaintMessage> {
     // An instance of a font that was lost is left out, and is no refusal (#744).
     if let PaintMessage::AddFontInstance(_, _, font, ..) = &message {
         let fonts = record.fonts();
@@ -1092,6 +1223,27 @@ pub fn rule(record: &Arc<ProcessRecord>, mut message: PaintMessage) -> Option<Pa
     };
     if !is_shown {
         return None;
+    }
+    // Before anything is noted of the message: what is dropped here has not happened.
+    if full {
+        match &message {
+            PaintMessage::UpdateImages(_, updates) => record.lose_images(updates),
+            PaintMessage::AddFont(_, key, ..) => {
+                record.fonts().lost.insert(*key);
+            },
+            _ => {},
+        }
+        record.refuse_asked(
+            CHANNEL,
+            variant_name(&message),
+            "too much of what it sent waits for painting already".to_owned(),
+        );
+        // What gives something back still goes, or painting would keep it for ever. Nothing
+        // empty does: the process could send that without end.
+        message = match message {
+            PaintMessage::PipelineExited(..) => message,
+            message => only_what_is_given_back(message)?,
+        };
     }
     // Before anything is noted of the message: one that is refused here has not happened. Only
     // that what it would have added is lost, because the process goes on naming it.
@@ -1142,6 +1294,9 @@ pub fn rule(record: &Arc<ProcessRecord>, mut message: PaintMessage) -> Option<Pa
                     let mut passes = passes.into_iter();
                     updates.retain(|_| passes.next().unwrap_or(false));
                     record.note_passed(CHANNEL);
+                    if full && updates.is_empty() {
+                        return None;
+                    }
                     Some(PaintMessage::UpdateImages(painter, updates))
                 },
                 Err(refused) => {
@@ -1189,6 +1344,9 @@ pub fn rule(record: &Arc<ProcessRecord>, mut message: PaintMessage) -> Option<Pa
                 );
             }
             record.note_passed(CHANNEL);
+            if full && keys.is_empty() && instances.is_empty() {
+                return None;
+            }
             Some(PaintMessage::RemoveFonts(painter, keys, instances))
         },
         message => {
