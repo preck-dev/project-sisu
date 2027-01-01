@@ -26,10 +26,8 @@
     said.textContent = "inline: answered";
   }
   // The check of the accessibility tree asks without a press.
-  if (location.hash === "#prompt" || location.hash === "#later") {
-    // Late where the page's buttons are to be read before the box is there.
-    const wait = location.hash === "#later" ? 6000 : 1000;
-    setTimeout(() => { said.textContent = "prompt: " + prompt("Your name?", "Ada"); }, wait);
+  if (location.hash === "#prompt") {
+    setTimeout(() => { said.textContent = "prompt: " + prompt("Your name?", "Ada"); }, 1000);
   }
 </script>
 </body>
