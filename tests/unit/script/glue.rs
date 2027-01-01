@@ -30,7 +30,8 @@ use layout::LayoutFactoryImpl;
 use net::image_cache::ImageCacheFactoryImpl;
 use pixels::DefaultImageCodec;
 use script::test::real_window::{
-    RealWindow, Target, Thread, enable_offscreen_canvas, with_a_script_thread, with_a_window,
+    PrototypeList, RealWindow, Target, Thread, enable_offscreen_canvas, with_a_script_thread,
+    with_a_window,
 };
 
 /// Runs `test` in a real `Window` for `about:blank` (see the module's documentation).
@@ -83,6 +84,37 @@ fn the_realm_of_a_window_has_the_interfaces() {
         // An interface object is not a constructor of an object that script can make out of nothing.
         assert!(page.throws("TypeError", "new Node();"));
         assert!(page.throws("TypeError", "Node();"));
+    });
+}
+
+/// A new window has made no members of the interfaces with indexed properties (issue 2649): making the short way
+/// for `length` does not ask their prototype objects. A page that uses one of them makes the members of that one.
+#[test]
+fn a_new_window_has_made_no_members_of_lists() {
+    in_a_window(|page| {
+        let interfaces = [
+            (PrototypeList::ID::CSSStyleProperties, "color"),
+            (PrototypeList::ID::CSSStyleDeclaration, "length"),
+            (PrototypeList::ID::NodeList, "length"),
+            (PrototypeList::ID::HTMLCollection, "length"),
+            (PrototypeList::ID::DOMTokenList, "length"),
+        ];
+        for (interface, member) in interfaces {
+            assert!(!page.has_made(interface, member), "{interface:?}");
+        }
+        page.check("return document.createElement('p').childNodes.length === 0;");
+        for (interface, member) in interfaces {
+            let used = interface == PrototypeList::ID::NodeList;
+            assert_eq!(page.has_made(interface, member), used, "{interface:?}");
+        }
+        page.check(
+            "
+            const style = document.createElement('p').style;
+            style.color = 'red';
+            return style.length === 1 && style[0] === 'color';
+            ",
+        );
+        assert!(page.has_made(PrototypeList::ID::CSSStyleProperties, "color"));
     });
 }
 

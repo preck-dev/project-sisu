@@ -41,10 +41,10 @@ use std::rc::Rc;
 use boa_engine::Context;
 use boa_engine::object::JsObject;
 use boa_engine::object::builtins::JsWeakMap;
-use boa_gc::{Finalize, GcRefCell, Trace};
+use boa_gc::{Finalize, Gc, GcRefCell, Trace};
 
 use super::handle::{Dom, DomRoot};
-use super::proxy::Reflect;
+use super::proxy::{LengthAttribute, Reflect};
 use super::reflector::{DomObject, ReflectorBase};
 use crate::boa::context::JSContext;
 use crate::boa::realm::{AutoRealm, CurrentRealm};
@@ -91,6 +91,14 @@ struct Prototype {
     object: JsObject,
 }
 
+/// One row of a world's table of `length` attributes.
+#[derive(Trace, Finalize)]
+struct Length {
+    #[unsafe_ignore_trace]
+    id: u16,
+    attribute: Gc<LengthAttribute>,
+}
+
 /// What a realm knows about the world it is. It sits in the realm's host data.
 #[derive(Trace, Finalize, boa_engine::JsData)]
 pub(super) struct WorldData {
@@ -106,6 +114,9 @@ pub(super) struct WorldData {
     /// What the objects of interfaces that have indexed or named properties are made with, by prototype id: one
     /// object for each such interface, made once for the realm (issue 20).
     handlers: GcRefCell<Vec<Prototype>>,
+    /// The attribute `length` of each interface whose prototype object has one among the members that are made at
+    /// their first use, by prototype id (issue 2649).
+    lengths: GcRefCell<Vec<Length>>,
     /// The functions of `Reflect` that the traps of observable arrays hand ordinary work to, taken
     /// when the world is made so that script cannot change them.
     reflect: Reflect,
@@ -187,6 +198,7 @@ pub fn install_world(cx: &mut impl ContextAccess, number: u32) {
         interfaces: GcRefCell::new(Vec::new()),
         holders: GcRefCell::new(Vec::new()),
         handlers: GcRefCell::new(Vec::new()),
+        lengths: GcRefCell::new(Vec::new()),
         reflect,
         observables: GcRefCell::new(Observables::default()),
         exposure: std::cell::Cell::new(0),
@@ -296,6 +308,45 @@ pub fn world_proxy_handler(cx: &mut impl ContextAccess, proto_id: u16) -> Option
     let ctx = cx.boa_context();
     let host = ctx.realm().host_defined();
     host.get::<WorldData>()?.proxy_handler(proto_id)
+}
+
+/// Sets the attribute `length` of the interface `proto_id` in the current world, in place of an earlier one.
+///
+/// # Panics
+/// If the current realm is not a world.
+pub(super) fn set_world_length_attribute(
+    cx: &mut impl ContextAccess,
+    proto_id: u16,
+    attribute: &Gc<LengthAttribute>,
+) {
+    let ctx = cx.boa_context();
+    let host = ctx.realm().host_defined();
+    let world = host
+        .get::<WorldData>()
+        .expect("the current realm is not a world");
+    let mut rows = world.lengths.borrow_mut();
+    match rows.iter_mut().find(|row| row.id == proto_id) {
+        Some(row) => row.attribute = attribute.clone(),
+        None => rows.push(Length {
+            id: proto_id,
+            attribute: attribute.clone(),
+        }),
+    }
+}
+
+/// The attribute `length` that [`set_world_length_attribute`] was given for the interface `proto_id`, if any.
+pub(super) fn world_length_attribute(
+    cx: &mut impl ContextAccess,
+    proto_id: u16,
+) -> Option<Gc<LengthAttribute>> {
+    let ctx = cx.boa_context();
+    let host = ctx.realm().host_defined();
+    host.get::<WorldData>()?
+        .lengths
+        .borrow()
+        .iter()
+        .find(|row| row.id == proto_id)
+        .map(|row| row.attribute.clone())
 }
 
 /// Sets the interface object (or the object of a callback interface or a namespace) with the constructor id

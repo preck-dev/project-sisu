@@ -55,6 +55,8 @@ use net_traits::image_cache::ImageCacheFactory;
 use net_traits::{CoreResourceMsg, ResourceThreads};
 use paint_api::CrossProcessPaintApi;
 use profile_traits::mem::ProfilerMsg;
+/// The interfaces, for [`RealWindow::has_made`].
+pub use script_bindings::codegen::PrototypeList;
 /// What `docs/design/boa-swap/measure/define_interfaces_real.rs` sets to time the definition of a realm's interfaces
 /// inside a page load.
 pub use script_bindings::interface::{
@@ -331,6 +333,14 @@ impl RealWindow<'_> {
     /// Whether the global of `remote` is a `DissimilarOriginWindow`, as Rust code that asks for it gets it.
     pub fn is_remote(&self, remote: &RemoteWindow) -> bool {
         remote.0.global().is::<DissimilarOriginWindow>()
+    }
+
+    /// Whether the members of the prototype object of `interface` are made in this window, by one of them, `member`.
+    /// Asking makes none.
+    pub fn has_made(&mut self, interface: PrototypeList::ID, member: &str) -> bool {
+        let window = self.window.clone();
+        let mut realm = enter_auto_realm(&mut *self.cx, &*window);
+        js::dom::testing::member_is_made(&mut *realm, interface as u16, member)
     }
 
     /// Performs a microtask checkpoint, which lets go what the script before it used, runs a collection, and

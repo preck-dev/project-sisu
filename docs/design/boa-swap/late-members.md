@@ -37,6 +37,7 @@ before it looks at an object's storage, so none sees it half made.
 | `Object.getPrototypeOf`, `setPrototypeOf`, `instanceof`, `isExtensible` | Nothing is made: the members do not depend on the prototype. |
 | Changes `Array.prototype.forEach` (and the like) before it first uses `NodeList` | No difference: the functions that an iterable takes from `%Array.prototype%` are taken when the realm is made. |
 | Changes a preference between | No difference: each member's condition is asked when the realm is made. |
+| Changes `length` of `NodeList.prototype` before it first reads the `length` of a list | The list sees the change. The short way for `length` (`js::dom::proxy`) is only for the getter that the members were made with, and gets that getter as they are made: to read it with the realm would make them all (issue 2649). |
 | Reads a member from another realm first | The function objects belong to the realm of the prototype object, which the pending members keep. |
 
 ## What is made with the realm, as before
