@@ -1370,6 +1370,15 @@ impl FetchThread {
                     forget,
                     core_resource_thread,
                 }) => {
+                    // The network is told only of those that were sent to it and have not
+                    // ended: the first process refuses a list whole if it does not know one of
+                    // its numbers (issue #2611). Asked before the callbacks are forgotten.
+                    let sent: Vec<RequestId> = request_ids
+                        .iter()
+                        .copied()
+                        .filter(|request_id| self.active_fetches.contains_key(request_id))
+                        .collect();
+
                     if forget {
                         for request_id in &request_ids {
                             self.active_fetches.remove(request_id);
@@ -1401,7 +1410,9 @@ impl FetchThread {
                     // Errors are ignored here, because Servo sends many cancellation requests when shutting down.
                     // At this point the networking task might be shut down completely, so just ignore errors
                     // during this time.
-                    let _ = core_resource_thread.send(CoreResourceMsg::Cancel(request_ids.clone()));
+                    if !sent.is_empty() {
+                        let _ = core_resource_thread.send(CoreResourceMsg::Cancel(sent));
+                    }
                     self.end_turns(&request_ids);
                 },
                 Ok(ToFetchThreadMessage::Exit) | Err(RecvTimeoutError::Disconnected) => {
@@ -1425,7 +1436,7 @@ impl FetchThread {
     }
 
     /// Send a request to the network, or let the thread that waits send its own. The request
-    /// that no network thread took is given back: it has been answered and is over.
+    /// that could not be sent is given back: it has been answered and is over.
     fn start(&mut self, waiting: Waiting) -> Option<RequestId> {
         let fetch = match waiting {
             Waiting::Fetch(fetch) => *fetch,
@@ -1444,6 +1455,15 @@ impl FetchThread {
         } = fetch;
         let request_builder_id = request_builder.id;
         request_builder.wants_acceptance = generic_channel::use_ipc();
+
+        // The stream of the body is made now and not while the request waited (issue #2590).
+        if let Some(body) = &mut request_builder.body &&
+            !body.open()
+        {
+            self.keep_alive.remove(&request_builder_id);
+            Self::fail(request_builder_id, callback);
+            return Some(request_builder_id);
+        }
 
         // Only redirects have a `response_init` field.
         let message = match response_init {
@@ -1480,8 +1500,7 @@ impl FetchThread {
         self.start_all(next);
     }
 
-    /// Start those whose turn it now is. One that no network thread takes gives its turn to
-    /// the next.
+    /// Start those whose turn it now is. One that cannot be sent gives its turn to the next.
     fn start_all(&mut self, waiting: Vec<Waiting>) {
         let mut waiting = VecDeque::from(waiting);
         while let Some(next) = waiting.pop_front() {
@@ -1491,7 +1510,7 @@ impl FetchThread {
         }
     }
 
-    /// Answer a request that no network thread took.
+    /// Answer a request that could not be sent.
     fn fail(request_id: RequestId, mut callback: BoxedFetchCallback) {
         let error = NetworkError::ConnectionFailure;
         callback(FetchResponseMsg::ProcessResponse(
@@ -1598,7 +1617,7 @@ pub fn keep_alive_bytes_of_page(page: PipelineId) -> u64 {
 /// and holds it until the [`Turn`] that is given back is dropped.
 pub fn send_blocking_fetch(
     core_resource_thread: &CoreResourceThread,
-    request: RequestBuilder,
+    mut request: RequestBuilder,
 ) -> Result<(GenericReceiver<FetchResponseMsg>, Turn), NetworkError> {
     let fetch_thread = FETCH_THREAD.get_or_init(FetchThread::spawn);
     let (go, turn_has_come) = unbounded();
@@ -1609,6 +1628,11 @@ pub fn send_blocking_fetch(
         .recv()
         .map_err(|_| NetworkError::ConnectionFailure)?;
     let turn = Turn(request.id);
+    if let Some(body) = &mut request.body &&
+        !body.open()
+    {
+        return Err(NetworkError::ConnectionFailure);
+    }
     let (action_sender, action_receiver) = GenericCallback::new_blocking().map_err(|error| {
         log::warn!("A request fails: no channel for its answer: {error}");
         NetworkError::ConnectionFailure

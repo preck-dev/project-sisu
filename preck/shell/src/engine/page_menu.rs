@@ -89,6 +89,7 @@ fn facts(menu: &ContextMenu) -> Facts {
     Facts {
         link: info.link_url.clone(),
         picture: info.image_url.clone(),
+        can_copy_picture: enabled(ContextMenuAction::CopyImage),
         selected: menu.selected_text().map(beginning),
         editable,
         can_cut: enabled(ContextMenuAction::Cut),

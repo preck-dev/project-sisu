@@ -12,7 +12,7 @@ use http::header::{AUTHORIZATION, HeaderName};
 use http::{HeaderMap, Method};
 use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 use ipc_channel::router::ROUTER;
-use log::error;
+use log::{error, warn};
 use malloc_size_of_derive::MallocSizeOf;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -511,6 +511,22 @@ pub struct RequestBody {
     #[serde(with = "kept_body")]
     #[ignore_malloc_size_of = "At most 64 KiB, held while the fetch lasts"]
     kept: Arc<OnceLock<Vec<u8>>>,
+    /// Makes the stream when the request is sent: see [`RequestBody::on_demand`].
+    #[serde(skip)]
+    #[ignore_malloc_size_of = "A closure"]
+    opener: Option<Opener>,
+}
+
+type OpenStream = dyn FnMut() -> std::io::Result<IpcSender<BodyChunkRequest>> + Send;
+
+/// See [`RequestBody::on_demand`].
+#[derive(Clone)]
+struct Opener(Arc<Mutex<Box<OpenStream>>>);
+
+impl std::fmt::Debug for Opener {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Opener")
+    }
 }
 
 /// <https://fetch.spec.whatwg.org/#concept-http-network-or-cache-fetch>, step 8.10.5: the most
@@ -553,6 +569,52 @@ impl RequestBody {
             total_bytes,
             unreadable_report: UnreadableReport::default(),
             kept: Arc::default(),
+            opener: None,
+        }
+    }
+
+    /// A body that has no stream yet, and so holds no descriptors: `open` makes one when the
+    /// request is sent ([`RequestBody::open`]). A request may wait for its turn for a long
+    /// time, and a page may have thousands that wait (issue #2590).
+    ///
+    /// Whoever sends the request to the network must call [`RequestBody::open`] first. The
+    /// fetch thread does.
+    pub fn on_demand(
+        source: BodySource,
+        total_bytes: Option<usize>,
+        open: impl FnMut() -> std::io::Result<IpcSender<BodyChunkRequest>> + Send + 'static,
+    ) -> Self {
+        RequestBody {
+            body_chunk_request_channel: Arc::default(),
+            source,
+            total_bytes,
+            unreadable_report: UnreadableReport::default(),
+            kept: Arc::default(),
+            opener: Some(Opener(Arc::new(Mutex::new(Box::new(open))))),
+        }
+    }
+
+    /// Make the stream of a body from [`RequestBody::on_demand`], for the request that is sent
+    /// now; any other body has its stream already. The stream belongs to this value alone: a
+    /// copy that was made before stays without one and can be sent by itself.
+    ///
+    /// `false` if no stream could be made: the request fails.
+    #[must_use]
+    pub fn open(&mut self) -> bool {
+        let Some(opener) = self.opener.take() else {
+            return true;
+        };
+        let opened = (opener.0.lock())();
+        match opened {
+            Ok(stream) => {
+                self.body_chunk_request_channel = Arc::new(Mutex::new(Some(stream)));
+                true
+            },
+            Err(error) => {
+                warn!("No channel for a request body: {error}");
+                self.opener = Some(opener);
+                false
+            },
         }
     }
 
@@ -1648,43 +1710,96 @@ pub fn next_body_chunk(data: &GenericSharedMemory, sent: &mut usize) -> GenericS
     }
 }
 
-pub fn create_request_body_with_content(content: String) -> Option<RequestBody> {
-    let content_bytes = GenericSharedMemory::from_vec(content.into_bytes());
-    let content_len = content_bytes.len();
+/// Send a piece of a request's body to the network. A piece for which no shared memory can be
+/// made is not sent: the network is told that the body has failed, and the request ends in a
+/// network error.
+///
+/// `false` if the piece was not sent.
+pub fn send_body_chunk(sender: &IpcSender<BodyChunkResponse>, chunk: GenericSharedMemory) -> bool {
+    let Err(error) = sender.send(BodyChunkResponse::Chunk(chunk)) else {
+        return true;
+    };
+    warn!("A piece of a request body is not sent: {error}");
+    // Holds no shared memory. It fails too if the network no longer listens.
+    let _ = sender.send(BodyChunkResponse::Error);
+    false
+}
 
-    let (chunk_request_sender, chunk_request_receiver) = ipc::channel()
-        .inspect_err(|error| log::warn!("A request body is not made: {error}"))
-        .ok()?;
-    let mut reader = None;
-    let mut sent = 0;
-    ROUTER.add_typed_route(
-        chunk_request_receiver,
-        Box::new(move |message| match message.unwrap() {
-            BodyChunkRequest::Connect(sender) => {
-                reader = Some(sender);
-                sent = 0;
-            },
-            BodyChunkRequest::Chunk => {
-                let Some(sender) = reader.as_ref() else {
-                    return;
-                };
-                if sent < content_bytes.len() {
-                    let chunk = next_body_chunk(&content_bytes, &mut sent);
-                    let _ = sender.send(BodyChunkResponse::Chunk(chunk));
-                } else {
-                    let _ = sender.send(BodyChunkResponse::Done);
-                    reader = None;
+/// From this length on, a body that was sent stays as the shared memory it was sent in: see
+/// [`BodyBytes::share`].
+pub const SHARED_BODY_FROM: usize = 1024 * 1024;
+
+/// The bytes of a request body that is in memory, kept so that it can be sent.
+pub enum BodyBytes {
+    Plain(Arc<Vec<u8>>),
+    Shared(GenericSharedMemory),
+}
+
+impl BodyBytes {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        BodyBytes::Plain(Arc::new(bytes))
+    }
+
+    /// The bytes, to send them. In one process they are the same bytes, not a copy. In several
+    /// processes the shared memory is a copy, so a body of [`SHARED_BODY_FROM`] bytes or more
+    /// is from then on kept there and nowhere else, and a later send shares it. A smaller one
+    /// is not: shared memory holds a descriptor, as long as somebody may send the body again
+    /// (issue #2590).
+    pub fn share(&mut self) -> GenericSharedMemory {
+        match self {
+            BodyBytes::Shared(memory) => memory.clone(),
+            BodyBytes::Plain(bytes) => {
+                let memory = GenericSharedMemory::from_arc_vec(bytes.clone());
+                if bytes.len() >= SHARED_BODY_FROM {
+                    *self = BodyBytes::Shared(memory.clone());
                 }
+                memory
             },
-            BodyChunkRequest::Extract(_) => {},
-        }),
-    );
+        }
+    }
+}
 
-    Some(RequestBody::new(
-        chunk_request_sender,
-        BodySource::Object,
-        Some(content_len),
-    ))
+/// A body of `content`, from [`RequestBody::on_demand`].
+pub fn request_body_on_demand_with_content(content: String) -> RequestBody {
+    let content = content.into_bytes();
+    let content_len = content.len();
+
+    RequestBody::on_demand(BodySource::Object, Some(content_len), move || {
+        let (chunk_request_sender, chunk_request_receiver) = ipc::channel()?;
+        let content_bytes = GenericSharedMemory::from_bytes(&content);
+        let mut reader = None;
+        let mut sent = 0;
+        ROUTER.add_typed_route(
+            chunk_request_receiver,
+            Box::new(move |message| match message.unwrap() {
+                BodyChunkRequest::Connect(sender) => {
+                    reader = Some(sender);
+                    sent = 0;
+                },
+                BodyChunkRequest::Chunk => {
+                    let Some(sender) = reader.as_ref() else {
+                        return;
+                    };
+                    if sent < content_bytes.len() {
+                        let chunk = next_body_chunk(&content_bytes, &mut sent);
+                        send_body_chunk(sender, chunk);
+                    } else {
+                        let _ = sender.send(BodyChunkResponse::Done);
+                        reader = None;
+                    }
+                },
+                BodyChunkRequest::Extract(_) => {},
+            }),
+        );
+        Ok(chunk_request_sender)
+    })
+}
+
+/// [`request_body_on_demand_with_content`] with its stream made now, for a request that does not
+/// pass through the fetch thread.
+pub fn create_request_body_with_content(content: String) -> Option<RequestBody> {
+    let mut body = request_body_on_demand_with_content(content);
+    body.open().then_some(body)
 }
 
 #[cfg(test)]
@@ -1694,9 +1809,18 @@ mod kept_body_tests {
     use ipc_channel::ipc;
 
     use super::{
-        BodyChunkRequest, BodyChunkResponse, BodySource, KEPT_BODY_LIMIT, RequestBody,
-        create_request_body_with_content,
+        BodyBytes, BodyChunkRequest, BodyChunkResponse, BodySource, KEPT_BODY_LIMIT, RequestBody,
+        SHARED_BODY_FROM, create_request_body_with_content,
     };
+
+    #[test]
+    fn in_one_process_the_bytes_of_a_body_are_not_copied_to_send_them() {
+        let bytes = vec![7; SHARED_BODY_FROM];
+        let first = bytes.as_ptr();
+        let mut body = BodyBytes::new(bytes);
+        assert_eq!(body.share().as_ptr(), first);
+        assert_eq!(body.share().as_ptr(), first);
+    }
 
     #[test]
     fn a_large_body_of_content_comes_one_small_chunk_for_each_request() {

@@ -12,7 +12,10 @@ use dpi::PhysicalSize;
 use embedder_traits::RefreshDriver;
 use euclid::default::Size2D as UntypedSize2D;
 use image::RgbaImage;
-use servo::{InputEvent, JSValue, MouseMoveEvent, RenderingContext, WebView, WebViewBuilder};
+use servo::{
+    InputEvent, JSValue, LoadStatus, Modifiers, MouseMoveEvent, RenderingContext, WebView,
+    WebViewBuilder, WheelDelta, WheelEvent, WheelMode,
+};
 use surfman::{Error, Surface, SurfaceTexture};
 use url::Url;
 use webrender_api::units::{DeviceIntRect, DevicePoint};
@@ -239,4 +242,68 @@ fn test_input_does_not_speed_up_animations() {
         frames <= 40.,
         "{frames} animation frames in a quarter of a second"
     );
+}
+
+#[test]
+fn test_a_wheel_step_on_a_page_at_rest_does_not_wait_for_a_frame_to_start() {
+    let servo_test = ServoTest::new();
+    // Shorter than what the test runner allows, so that a wait that fails says so.
+    servo_test.set_deadline(Duration::from_secs(15));
+    let refresh_driver = Rc::new(ManualRefreshDriver::default());
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let rendering_context = Rc::new(ManuallyRefreshedRenderingContext(
+        servo_test.rendering_context.clone(),
+        refresh_driver.clone(),
+    ));
+    let webview = WebViewBuilder::new(servo_test.servo(), rendering_context)
+        .delegate(delegate.clone())
+        .url(Url::parse("data:text/html,<body style='height:3000px'>text</body>").unwrap())
+        .build();
+    webview.show();
+    webview.resize(PhysicalSize::new(500, 500));
+    // No frame starts by itself, so the page is brought up by hand.
+    servo_test.spin(|| {
+        refresh_driver.start_frame();
+        webview.paint();
+        webview.load_status() != LoadStatus::Complete
+    });
+
+    // Bring the page to rest: paint and start frames until no more is asked for.
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(500) {
+        refresh_driver.start_frame();
+        webview.paint();
+        servo_test.servo().spin_event_loop();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!refresh_driver.waiting_for_frame(), "not at rest");
+    delegate.reset();
+
+    let mut step = WheelEvent::new(
+        WheelDelta {
+            x: 0.,
+            y: -100.,
+            z: 0.,
+            mode: WheelMode::DeltaPixel,
+        },
+        DevicePoint::new(250., 250.).into(),
+        Modifiers::default(),
+    );
+    step.glide = true;
+    webview.notify_input_event(InputEvent::Wheel(step));
+
+    // No frame starts here, and the change is to be painted all the same.
+    let sent = Instant::now();
+    while !delegate.new_frame_ready.get() && sent.elapsed() < Duration::from_secs(10) {
+        servo_test.servo().spin_event_loop();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        delegate.new_frame_ready.get(),
+        "no new frame without a start"
+    );
+
+    // That paint is the glide's first frame: the next one is by the clock again.
+    webview.paint();
+    assert!(refresh_driver.waiting_for_frame());
 }

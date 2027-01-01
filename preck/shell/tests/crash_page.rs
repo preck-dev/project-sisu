@@ -31,6 +31,7 @@ use dpi::PhysicalSize;
 use preck_shell::broken::failure::Kind;
 use preck_shell::engine::{Engine, run_pages_in_content_processes};
 use preck_shell::notice::{self, Which};
+use servo::{Key, KeyState, KeyboardEvent};
 use url::Url;
 
 /// The method and path of each request, as the server saw them.
@@ -83,6 +84,11 @@ fn answer(mut stream: TcpStream, seen: &Seen) {
                    <script>document.forms[0].submit()</script>"
             .to_owned(),
         "untitled" => "<!doctype html><p>page untitled</p>".to_owned(),
+        // A page with a field, for what a person has typed in the tab beside the lost one.
+        "second" => "<!doctype html><title>second</title>\
+             <script>addEventListener('load', () => document.getElementById('f').focus())</script>\
+             <p>page second</p><input id='f'>"
+            .to_owned(),
         // The script in the head shows that scripts run: after a reload of the crash page too
         // (issue #1030).
         _ => format!(
@@ -193,7 +199,26 @@ fn loaded(engine: &Engine, index: usize, title: &str) -> bool {
 
 /// What the text of the page that is shown is.
 fn text(engine: &Engine) -> String {
-    engine.read("document.body.textContent");
+    ask(engine, "document.body.textContent")
+}
+
+/// Presses `letter` on the page that is shown, and waits until its field holds `value`.
+fn type_into_field(engine: &Engine, letter: &str, value: &str) {
+    until(engine, "the field has the keyboard", |engine| {
+        ask(engine, "document.activeElement.localName") == "input"
+    });
+    for state in [KeyState::Down, KeyState::Up] {
+        let key = Key::Character(letter.to_owned());
+        engine.key(KeyboardEvent::from_state_and_key(state, key));
+    }
+    until(engine, value, |engine| {
+        ask(engine, "document.querySelector('input').value") == value
+    });
+}
+
+/// What the page that is shown answers to `script`.
+fn ask(engine: &Engine, script: &str) -> String {
+    engine.read(script);
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(30) {
         engine.spin();
@@ -233,6 +258,10 @@ fn a_tab_whose_content_process_ends_shows_that_it_crashed_and_the_other_goes_on(
         loaded(engine, 1, "second")
     });
     assert_eq!(content_processes(own).len(), 2, "one process for each tab");
+    // Issue #2584: what is typed in the other tab is not lost with this one's process.
+    engine.select_tab(1);
+    type_into_field(&engine, "a", "a");
+    engine.select_tab(0);
 
     end(of_first[0]);
     until(&engine, "the first tab is told of the crash", |engine| {
@@ -259,6 +288,8 @@ fn a_tab_whose_content_process_ends_shows_that_it_crashed_and_the_other_goes_on(
     let other = engine.page();
     assert!(other.crashed.is_none(), "{other:?}");
     assert_eq!(text(&engine), "page second");
+    // The field still holds what was typed, and goes on taking keys.
+    type_into_field(&engine, "b", "ab");
     engine.load(address("third"));
     until(&engine, "the other tab loads another page", |engine| {
         loaded(engine, 1, "third")

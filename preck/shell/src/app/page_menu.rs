@@ -25,6 +25,7 @@ impl App {
         let in_page = match action {
             Action::OpenLinkInTab => Some(ContextMenuAction::OpenLinkInNewWebView),
             Action::CopyLink => Some(ContextMenuAction::CopyLink),
+            Action::CopyPicture => Some(ContextMenuAction::CopyImage),
             Action::CopyPictureAddress => Some(ContextMenuAction::CopyImageLink),
             Action::Cut => Some(ContextMenuAction::Cut),
             Action::Copy => Some(ContextMenuAction::Copy),

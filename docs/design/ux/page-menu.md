@@ -23,7 +23,7 @@ What the window cannot do for the place that was pressed is left out. What it co
 | Pressed | Entries |
 | --- | --- |
 | A link | Open link in new tab (behind), Open link in private window (both for `http` and `https`), Copy link address |
-| A picture | Save picture (for `http`, `https` and `data`), Copy picture address |
+| A picture | Save picture (for `http`, `https` and `data`), Copy picture, Copy picture address |
 | Marked text | Copy, Search Qwant for the words (a new tab, in front) |
 | A field that takes text | Cut, Copy, Paste, Select all |
 | Anything else | Back, Forward, Reload, Save page (`http` and `https`) |
@@ -32,7 +32,8 @@ A link with a picture has both groups, with a line between them.
 
 - **"Open link in private window"** opens one that loads the address and is told nothing of the page it came from.
 - **"Save picture" and "Save page"** are downloads of the person's: they are in the download list, in a private window in its private list. The file is asked for again, with the cookies the site has for it. Of a `data:` address the list keeps only the kind (`data:image/png`). "Save page" saves the page's HTML alone.
-- **"Copy picture" is not there yet.** A picture is the page's data, and the first process, which holds everything and is not locked in, is not to decode it. The page's process has the pixels already and would hand them over, which takes a message that does not exist yet (issue #2575).
+- **"Copy picture"** (issue #2575) copies the picture that the page shows, in its own size, with its transparency; of an animation, the first frame. The page's process hands over the pixels that it has decoded, with width and height: the first process, which holds everything and is not locked in, decodes nothing of the page's. It passes them on only if the sizes are those of the pixels and no more than 256 MiB, and one picture for each time the person chooses the entry: a click or another entry is not enough (check 28). The page is told nothing, also where the picture is of another site. It is grey for a picture that did not load, for an SVG, and for a larger one.
+- **In a private window** a copied picture carries the marks of a private copy (rule PV2). On Windows the window writes it itself, because the clipboard library leaves the marks off a picture. The menu's copied text (Copy, Cut, Copy link address, Copy picture address) comes from the page's process the way any page's copy does, and was marked already.
 
 ## A file field
 

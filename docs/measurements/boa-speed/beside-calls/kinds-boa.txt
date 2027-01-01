@@ -1,0 +1,171 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+== position 89
+boa, 20 visits: 19.7 s, 252.3 G instructions, 89.1 G cycles
+numbers, tests, jumps, moves        52.6 % (50.7 to 56.0)  46.82 G cycles
+      15.20  loop: the next opcode
+       7.01  loop: to a handler
+       5.34  loop: Add
+       3.97  loop: Move
+       3.26  loop: BitOr
+       3.18  loop: ShiftLeftInt
+       2.56  loop: BitXor
+       2.11  boa_engine::builtins::number::conversions::f64_to_int32: boa_engine::builtins::number::conversions::f64_to_int32
+       1.73  loop: UnsignedShiftRightInt
+       1.43  loop: BitAnd
+       0.75  loop: LogicalAnd
+       0.66  IncrementLoopIteration: boa_engine::vm::opcode::handle_increment_loop_iteration
+       0.60  loop: JumpIfNotLessThan
+       0.59  loop: SubInt
+       0.55  loop: Inc
+variables of outer functions         3.4 % (2.8 to 4.0)   3.00 G cycles
+       3.00  loop: GetName
+calls and returns                    6.6 % (5.8 to 7.5)   5.87 G cycles
+       3.26  Call: boa_engine::vm::opcode::handle_call
+       0.93  loop: PushFromRegister
+properties and elements             17.8 % (15.7 to 18.8)  15.89 G cycles
+       5.72  GetPropertyByName: <boa_engine::vm::opcode::get::property::GetPropertyByName>::not_cached
+       5.60  loop: GetPropertyByValue
+       1.36  loop: GetPropertyByName
+       1.13  loop: SetPropertyByValue
+       0.67  GetPropertyByName: boa_engine::vm::opcode::handle_get_property_by_name
+       0.64  SetPropertyByName: boa_engine::object::internal_methods::ordinary_set
+       0.61  SetPropertyByName: boa_engine::vm::opcode::set::property::set_by_name
+arrays, objects, functions made      0.6 % (0.4 to 0.9)   0.56 G cycles
+texts                                1.9 % (1.4 to 2.5)   1.70 G cycles
+built-ins                            4.7 % (4.1 to 5.5)   4.23 G cycles
+       0.60  <boa_engine::value::JsValue>::to_string
+memory: taking and giving back       2.2 % (1.8 to 2.7)   2.00 G cycles
+collector                            1.6 % (1.3 to 2.0)   1.45 G cycles
+parsing and compiling                3.5 % (3.1 to 4.0)   3.11 G cycles
+       0.51  <boa_parser::lexer::Lexer<boa_parser::source::utf16::UTF16Input>>::next
+the browser: DOM, style, layout      5.0 % (4.4 to 5.6)   4.44 G cycles
+below the loop, by handler, with all that it calls
+      15.92  handle_call
+       7.47  handle_get_property_by_name
+       2.11  boa_engine::builtins::number::conversions::f64_to_int32
+       1.95  handle_set_property_by_name
+       1.17  handle_add
+       0.79  handle_set_property_by_value
+       0.74  handle_get_property_by_value
+       0.66  handle_increment_loop_iteration
+       0.58  handle_return_from
+       0.53  handle_new
+== position 100
+boa, 4 visits: 11.7 s, 70.7 G instructions, 52.9 G cycles
+numbers, tests, jumps, moves        14.3 % (13.6 to 15.3)   7.58 G cycles
+       4.15  loop: to a handler
+       3.29  loop: the next opcode
+       0.74  loop: Move
+       0.74  loop: LogicalAnd
+       0.71  loop: StrictEq
+variables of outer functions         5.2 % (4.4 to 5.6)   2.74 G cycles
+       2.84  loop: GetName
+       0.87  GetNameGlobal: boa_engine::vm::opcode::handle_get_name_global
+calls and returns                   15.0 % (14.2 to 15.6)   7.93 G cycles
+       4.97  Call: boa_engine::vm::opcode::handle_call
+       2.13  ReturnFrom: boa_engine::vm::opcode::handle_return_from
+       1.54  ReturnFrom: <boa_engine::value::inner::nan_boxed::NanBoxedValue>::drop_pointer
+       0.98  loop: PushFromRegister
+       0.79  loop: GetArgument
+properties and elements             13.7 % (12.9 to 14.4)   7.23 G cycles
+       3.80  loop: GetPropertyByName
+       1.92  GetPropertyByName: <boa_engine::vm::opcode::get::property::GetPropertyByName>::not_cached
+       0.79  GetPropertyByValue: boa_engine::vm::opcode::handle_get_property_by_value
+       0.76  SetPropertyByName: boa_engine::vm::opcode::handle_set_property_by_name
+       0.60  GetPropertyByName: <boa_engine::object::jsobject::JsObject>::call
+arrays, objects, functions made      4.1 % (3.7 to 5.1)   2.18 G cycles
+       0.82  StoreLiteral: boa_engine::vm::opcode::handle_store_literal
+       0.81  GetFunction: boa_engine::vm::opcode::handle_get_function
+texts                                3.2 % (2.9 to 3.5)   1.67 G cycles
+       1.19  <boa_engine::object::jsobject::JsObject>::get::<boa_string::JsString>
+built-ins                           11.3 % (10.7 to 11.7)   5.96 G cycles
+       0.77  <boa_engine::object::jsobject::JsObject>::enumerable_own_property_names
+       0.62  <regress::exec::Matches<regress::classicalbacktrack::BacktrackExecutor<regress::indexing::Ucs2Input>> as core::iter::traits::iterator::Iterator>::next
+memory: taking and giving back       4.1 % (3.5 to 4.6)   2.18 G cycles
+       0.76  _rjem_malloc
+collector                           10.2 % (9.8 to 10.9)   5.40 G cycles
+       1.56  <boa_gc::Collector>::collect_new
+       1.32  <boa_engine::object::jsobject::VTableObject<boa_string::JsString> as boa_gc::internals::vtable::vtable_of::HasVTable>::trace_non_roots_fn
+       1.08  <boa_gc::Collector>::mark_heap
+       0.94  _rjem_je_arena_ptr_array_flush
+parsing and compiling                7.2 % (6.7 to 7.6)   3.78 G cycles
+       1.26  <boa_parser::lexer::Lexer<boa_parser::source::utf16::UTF16Input>>::next
+the browser: DOM, style, layout     11.7 % (10.8 to 12.6)   6.20 G cycles
+       0.89  <layout::fragment_tree::fragment::Fragment>::build_stacking_context_tree
+       0.63  <layout::display_list::paint_traversal::PaintTraversal<layout::display_list::DisplayListBuilder>>::traverse_block_level_descendants_decorations
+below the loop, by handler, with all that it calls
+      31.19  handle_call
+       5.77  handle_get_function
+       4.62  handle_get_property_by_name
+       3.92  handle_return_from
+       2.27  handle_set_property_by_value
+       2.06  handle_store_object_with_keys
+       1.86  handle_get_property_by_value
+       1.50  handle_new
+       1.46  handle_set_property_by_name
+       1.40  handle_create_mapped_arguments_object
+       1.01  handle_copy_data_properties
+       0.92  handle_get_name_global
+       0.85  handle_store_small_array
+       0.85  handle_store_literal
+       0.73  handle_return
+       0.70  handle_eq
+       0.69  handle_iterator_next
+== position 14
+boa, 4 visits: 18.1 s, 187.0 G instructions, 81.6 G cycles
+numbers, tests, jumps, moves        18.5 % (17.5 to 19.6)  15.06 G cycles
+       6.30  loop: the next opcode
+       6.27  loop: to a handler
+       0.77  loop: Move
+       0.63  Add: boa_engine::vm::opcode::handle_add
+variables of outer functions         8.7 % (8.1 to 9.0)   7.10 G cycles
+       7.70  loop: GetName
+calls and returns                   21.3 % (20.4 to 22.3)  17.35 G cycles
+       7.92  Call: boa_engine::vm::opcode::handle_call
+       4.75  ReturnFrom: boa_engine::vm::opcode::handle_return_from
+       1.78  ReturnFrom: <boa_engine::value::inner::nan_boxed::NanBoxedValue>::drop_pointer
+       1.67  loop: PushFromRegister
+       1.62  loop: GetArgument
+       1.14  Return: boa_engine::vm::opcode::handle_return
+       0.73  Return: <boa_engine::value::inner::nan_boxed::NanBoxedValue>::drop_pointer
+properties and elements             24.1 % (23.8 to 25.1)  19.69 G cycles
+       5.18  loop: GetPropertyByValue
+       4.06  loop: GetPropertyByName
+       3.25  GetPropertyByValue: boa_engine::vm::opcode::handle_get_property_by_value
+       2.42  SetPropertyByName: boa_engine::vm::opcode::handle_set_property_by_name
+       1.66  SetPropertyByValue: boa_engine::vm::opcode::handle_set_property_by_value
+       1.15  GetPropertyByValuePush: boa_engine::vm::opcode::handle_get_property_by_value_push
+       0.87  GetPropertyByName: <boa_engine::vm::opcode::get::property::GetPropertyByName>::not_cached
+       0.61  GetLengthProperty: boa_engine::vm::opcode::handle_get_length_property
+arrays, objects, functions made      3.6 % (2.6 to 4.7)   2.96 G cycles
+       0.69  CreateUnmappedArgumentsObject: <boa_gc::Allocator>::collect_if_due
+texts                                1.6 % (1.4 to 1.7)   1.27 G cycles
+built-ins                            3.8 % (3.4 to 4.1)   3.13 G cycles
+       0.69  <regress::exec::Matches<regress::classicalbacktrack::BacktrackExecutor<regress::indexing::Ucs2Input>> as core::iter::traits::iterator::Iterator>::next
+memory: taking and giving back       2.2 % (2.0 to 2.4)   1.78 G cycles
+collector                            4.2 % (3.8 to 4.5)   3.44 G cycles
+       0.65  <boa_engine::object::jsobject::VTableObject<boa_string::JsString> as boa_gc::internals::vtable::vtable_of::HasVTable>::trace_non_roots_fn
+parsing and compiling                5.9 % (5.2 to 6.4)   4.77 G cycles
+       0.75  <boa_parser::lexer::Lexer<boa_parser::source::utf16::UTF16Input>>::next
+the browser: DOM, style, layout      6.2 % (5.4 to 6.7)   5.03 G cycles
+below the loop, by handler, with all that it calls
+      19.22  handle_call
+       6.58  handle_return_from
+       5.65  handle_get_property_by_value
+       3.53  handle_set_property_by_value
+       2.75  handle_set_property_by_name
+       2.54  handle_get_property_by_name
+       2.38  handle_create_unmapped_arguments_object
+       1.89  handle_return
+       1.79  handle_get_function
+       1.77  handle_store_object_with_keys
+       1.37  handle_store_new_array
+       1.27  handle_get_property_by_value_push
+       0.91  handle_add
+       0.80  handle_new
+       0.73  handle_get_length_property

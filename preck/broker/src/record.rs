@@ -653,6 +653,8 @@ struct Inputs {
     activation: Option<Stamp>,
     paste: Option<Stamp>,
     command: Option<Instant>,
+    /// The last choice of "Copy picture" in the page's menu, and whether a picture has used it up.
+    picture: Option<Stamp>,
     /// When the window was last told that a read of the clipboard by the page was refused.
     refused_read_told: Option<Instant>,
     /// The activations that no middle-clicked link has used, oldest first. Kept apart from
@@ -679,6 +681,8 @@ pub struct UserInput {
     /// Another command of the user that writes to the clipboard: copy and cut from the window, a
     /// choice in a context menu.
     pub command: bool,
+    /// The choice of "Copy picture" in a context menu, which lets one picture be written.
+    pub picture: bool,
 }
 
 impl UserInput {
@@ -3421,6 +3425,9 @@ impl ProcessRecord {
         if input.command {
             inputs.command = Some(when);
         }
+        if input.picture {
+            inputs.picture = Some(Stamp::new(when));
+        }
     }
 
     /// Whether the user did something to a page of `webview` that lets a page write to the
@@ -3557,6 +3564,33 @@ impl ProcessRecord {
         }
         held.passed_after_close += 1;
         true
+    }
+
+    /// A copied picture: whether "Copy picture" was chosen in the menu of a page of `webview`
+    /// within `window` before now and no picture has used the choice yet, and then uses it up
+    /// (check 28).
+    pub fn use_picture_choice(&self, webview: WebViewId, window: Duration) -> bool {
+        let mut held = self.held();
+        let now = Instant::now();
+        let Held {
+            pipelines, inputs, ..
+        } = &mut *held;
+        for (id, inputs) in inputs.iter_mut() {
+            if pipelines
+                .get(id)
+                .is_none_or(|info| info.webview_id != webview)
+            {
+                continue;
+            }
+            if let Some(stamp) = &mut inputs.picture &&
+                !stamp.used &&
+                stamp.is_within(window, now)
+            {
+                stamp.used = true;
+                return true;
+            }
+        }
+        false
     }
 
     /// The person's read of the clipboard: whether a page of `webview` was given a paste command

@@ -540,6 +540,29 @@ fn copies_are_marked(app: &mut App, page: &str) {
     let _ = app.copy("from a button".to_owned());
     app.kind = kind;
     marked("from a button");
+
+    // "Copy picture" (issue #2575): a PNG and a bitmap of its size, marked in a private window
+    // alone.
+    let picture = servo::ClipboardImage::new(2, 1, &[255, 0, 0, 255, 0, 200, 0, 128]);
+    for private in [true, false] {
+        crate::picture_clipboard::write(private, &picture);
+        let [history, cloud, monitors] = marks();
+        assert_eq!(history, private.then(|| vec![0; 4]));
+        assert_eq!(cloud, private.then(|| vec![0; 4]));
+        assert_eq!(monitors.is_some(), private);
+        assert_eq!(copied(), "", "the text is gone");
+        let read = arboard::Clipboard::new()
+            .expect("the clipboard")
+            .get_image()
+            .expect("a picture");
+        assert_eq!((read.width, read.height), (2, 1));
+        assert_eq!(*read.bytes, [255, 0, 0, 255, 0, 200, 0, 128]);
+        let bitmap: Vec<u8> = clipboard_win::get_clipboard(clipboard_win::formats::RawData(
+            clipboard_win::formats::CF_DIBV5,
+        ))
+        .expect("a bitmap");
+        assert_eq!(bitmap[4..12], [2, 0, 0, 0, 1, 0, 0, 0]);
+    }
 }
 
 fn times(asked: &Asked, end: &str) -> Vec<(String, String)> {

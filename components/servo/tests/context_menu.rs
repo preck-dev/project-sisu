@@ -213,6 +213,7 @@ fn test_contextual_context_menu_items() {
         &[
             (ContextMenuAction::OpenImageInNewView, true),
             (ContextMenuAction::CopyImageLink, true),
+            (ContextMenuAction::CopyImage, false),
             (ContextMenuAction::Cut, false),
             (ContextMenuAction::Copy, false),
             (ContextMenuAction::Paste, false),
@@ -277,6 +278,7 @@ fn test_contextual_context_menu_items() {
             (ContextMenuAction::CopyLink, true),
             (ContextMenuAction::OpenImageInNewView, true),
             (ContextMenuAction::CopyImageLink, true),
+            (ContextMenuAction::CopyImage, false),
             (ContextMenuAction::Cut, false),
             (ContextMenuAction::Copy, false),
             (ContextMenuAction::Paste, false),

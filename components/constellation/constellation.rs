@@ -6222,10 +6222,6 @@ where
     /// frame in a `data:` page is of that page's site. [`Pipeline::origin`] cannot say this, so
     /// it is taken from what the two documents say, and only of two in one event loop: a process
     /// can say it of its own documents alone.
-    ///
-    /// Nor does [`Pipeline::origin`] know of a `sandbox` in a `Content-Security-Policy` header.
-    /// A document that says that its origin is opaque is therefore of no site, whatever its
-    /// address. What it says can only take a site away.
     fn keyboard_site_of(&self, mut page: PipelineId) -> Option<(Option<Site>, Option<PipelineId>)> {
         let opaque_claim = |pipeline: &Pipeline| {
             let (origin, _) = pipeline.document_origin_details.as_ref()?;
@@ -6239,9 +6235,8 @@ where
             }
             page = parent;
         }
-        let pipeline = self.pipelines.get(&page)?;
-        let origin = pipeline.origin();
-        Some(if origin.is_tuple() && opaque_claim(pipeline).is_none() {
+        let origin = self.pipelines.get(&page)?.origin();
+        Some(if origin.is_tuple() {
             (Some(Site::from_origin(&origin)), None)
         } else {
             (None, Some(page))
@@ -7351,24 +7346,22 @@ where
     }
 
     /// The origin that the page `pipeline_id` counts by (`net_traits::third_party`). An `about:`
-    /// page with no origin of its own gives `None`.
+    /// page that has no origin of its own, and has not said that it is opaque, gives `None`. An
+    /// opaque origin is the one that the constellation keeps for the document.
     fn origin_for_third_party(&self, pipeline_id: PipelineId) -> Option<ImmutableOrigin> {
         let pipeline = self.pipelines.get(&pipeline_id)?;
-        // A sandboxed page is of no site, whatever its address. A `sandbox` in a
-        // `Content-Security-Policy` header is not known here.
-        if pipeline
-            .sandboxing_flags
-            .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
-        {
-            return Some(ImmutableOrigin::new_opaque());
+        let has_no_origin_of_its_own = pipeline.url().scheme() == "about" &&
+            !matches!(pipeline.load_data.load_origin, LoadOrigin::Script(_)) &&
+            !pipeline.is_sandboxed_from_its_origin();
+        if has_no_origin_of_its_own {
+            return None;
         }
-        if pipeline.url().scheme() != "about" {
-            return Some(pipeline.url().origin());
-        }
-        match &pipeline.load_data.load_origin {
-            LoadOrigin::Script(origin) => Some(origin.immutable().clone()),
-            _ => None,
-        }
+        let origin = pipeline.origin();
+        Some(if origin.is_tuple() {
+            origin
+        } else {
+            pipeline.opaque_origin_for_third_party.clone()
+        })
     }
 
     /// [`third_party::site_above_an_opened_blob`] for a load of a tab, by what the constellation
@@ -12901,10 +12894,8 @@ where
         };
 
         // A choice that the user made in a menu of the window may write to the clipboard (copy
-        // the address of a link): the first process counts it as an act of the user.
-        if matches!(response, EmbedderControlResponse::ContextMenu(Some(_))) {
-            pipeline.event_loop.note_user_command(pipeline_id);
-        }
+        // the address of a link, or a picture): the first process counts it as an act of the user.
+        pipeline.event_loop.note_menu_choice(pipeline_id, &response);
 
         if let Err(error) = pipeline
             .event_loop

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use embedder_traits::{ClipboardReader, PermissionSource};
+use embedder_traits::{ClipboardImage, ClipboardReader, PermissionSource};
 use servo_base::generic_channel::GenericCallback;
 
 use crate::WebView;
@@ -78,6 +78,10 @@ pub trait ClipboardDelegate {
 
     /// A request to set the text contents of the system clipboard to `new_contents`.
     fn set_text(&self, _webview: WebView, _new_contents: String) {}
+
+    /// A request to put a picture on the clipboard, which the person chose to copy. Its sizes are
+    /// the page's process's word: see [`ClipboardImage::fits`].
+    fn set_image(&self, _webview: WebView, _image: ClipboardImage) {}
 }
 
 /// The delegate that a web view has when the embedder gives none: the system's clipboard, or a
@@ -96,6 +100,10 @@ impl ClipboardDelegate for DefaultClipboardDelegate {
 
     fn set_text(&self, _webview: WebView, new_contents: String) {
         clipboard::set_text(new_contents);
+    }
+
+    fn set_image(&self, _webview: WebView, image: ClipboardImage) {
+        clipboard::set_image(image);
     }
 }
 
@@ -143,7 +151,7 @@ mod clipboard {
     use arboard::Clipboard;
     use parking_lot::Mutex;
 
-    use super::StringRequest;
+    use super::{ClipboardImage, StringRequest};
     use crate::clipboard_delegate::fallback_clipboard;
 
     /// A shared clipboard for use by the [`DefaultClipboardDelegate`](super::DefaultClipboardDelegate).
@@ -180,11 +188,25 @@ mod clipboard {
             fallback_clipboard::set_text(new_contents);
         }
     }
+
+    pub(super) fn set_image(image: ClipboardImage) {
+        if !image.fits() {
+            return;
+        }
+        let picture = arboard::ImageData {
+            width: image.width as usize,
+            height: image.height as usize,
+            bytes: image.pixels().into(),
+        };
+        if let Err(error) = with_shared_clipboard(|clipboard| clipboard.set_image(picture)) {
+            log::warn!("Could not copy a picture: {error}");
+        }
+    }
 }
 
 #[cfg(all(feature = "clipboard", target_env = "ohos"))]
 mod clipboard {
-    use super::StringRequest;
+    use super::{ClipboardImage, StringRequest};
     use crate::clipboard_delegate::fallback_clipboard;
 
     pub(super) fn clear() {
@@ -217,6 +239,9 @@ mod clipboard {
             fallback_clipboard::set_text(new_contents);
         }
     }
+
+    /// Only text is put on this pasteboard.
+    pub(super) fn set_image(_: ClipboardImage) {}
 }
 
 #[cfg(any(
@@ -224,8 +249,11 @@ mod clipboard {
     all(feature = "clipboard", target_os = "android")
 ))]
 mod clipboard {
-    use super::StringRequest;
+    use super::{ClipboardImage, StringRequest};
     use crate::clipboard_delegate::fallback_clipboard;
+
+    /// The clipboard that stands in here holds text only.
+    pub(super) fn set_image(_: ClipboardImage) {}
 
     pub(super) fn clear() {
         fallback_clipboard::clear();
