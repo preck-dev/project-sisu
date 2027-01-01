@@ -12,6 +12,13 @@ pub mod gathering {
     pub use crate::event_loop::gathering::{gather, put_behind_older};
 }
 
+pub mod idle_period {
+    pub use crate::event_loop::idle_period::{
+        Busy, Conditions, FRAME, HIDDEN_PERIOD_INTERVAL, LONGEST_IDLE_PERIOD, SCROLL_QUIET,
+        idle_deadline, next_period_allowed,
+    };
+}
+
 pub mod picture_due {
     pub use crate::event_loop::picture_due::{HELD_BACK_LIMIT, INPUT_INTERVAL, picture_is_due};
 }

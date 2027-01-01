@@ -468,6 +468,7 @@ impl ScriptThreadReceivers {
         task_queue: &TaskQueue<MainThreadScriptMsg>,
         timer_scheduler: &TimerScheduler,
         fully_active: &FxHashSet<PipelineId>,
+        wake_at: Option<Instant>,
     ) -> MixedMessage {
         let mut select = Select::new();
 
@@ -524,7 +525,12 @@ impl ScriptThreadReceivers {
             }
         };
 
-        if let Some(deadline) = timer_scheduler.next_deadline() {
+        let deadline = timer_scheduler
+            .next_deadline()
+            .into_iter()
+            .chain(wake_at)
+            .min();
+        if let Some(deadline) = deadline {
             select
                 .select_deadline(deadline)
                 .map(message_from_operation)

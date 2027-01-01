@@ -158,6 +158,7 @@ use crate::dom::customevent::CustomEvent;
 use crate::dom::document::accessibility_data::AccessibilityData;
 use crate::dom::document::animation_manager::AnimationManager;
 use crate::dom::document::focus::{DocumentFocusHandler, FocusableArea};
+use crate::dom::document::idle_callbacks::IdleCallbacks;
 use crate::dom::document::iframe_collection::IFrameCollection;
 use crate::dom::document::name_filter::NameFilter;
 #[cfg(feature = "spidermonkey")]
@@ -557,6 +558,8 @@ pub(crate) struct Document {
     pending_script_execution_task: Cell<bool>,
     /// <https://html.spec.whatwg.org/multipage/#animation-frame-callback-identifier>
     /// Current identifier of animation frame callback
+    /// <https://w3c.github.io/requestidlecallback/>
+    idle_callbacks: IdleCallbacks,
     animation_frame_ident: Cell<u32>,
     /// <https://html.spec.whatwg.org/multipage/#list-of-animation-frame-callbacks>
     /// List of animation frame callbacks
@@ -964,6 +967,7 @@ impl Document {
 
             // Step 4.2. Clear window's map of active timers.
             self.timers.clear();
+            self.idle_callbacks.clear();
 
             // Ensure the constellation discards all bfcache information for this document.
             let msg = ScriptToConstellationMessage::DiscardDocument { left };
@@ -2181,6 +2185,10 @@ impl Document {
         if let Some(element) = self.GetDocumentElement() {
             element.upcast::<Node>().dirty(no_gc, NodeDamage::Style);
         }
+    }
+
+    pub(crate) fn idle_callbacks(&self) -> &IdleCallbacks {
+        &self.idle_callbacks
     }
 
     /// Whether or not this `Document` has any active requestAnimationFrame callbacks
@@ -5068,6 +5076,7 @@ impl Document {
             asap_in_order_scripts_list: Default::default(),
             asap_scripts_set: Default::default(),
             pending_script_execution_task: Default::default(),
+            idle_callbacks: Default::default(),
             animation_frame_ident: Cell::new(0),
             animation_frame_list: DomRefCell::new(VecDeque::new()),
             running_animation_callbacks: Cell::new(false),
