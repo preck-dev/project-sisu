@@ -118,7 +118,7 @@ Results: "Search results and related ads on Ecosia come from our partners Micros
 
 By its own privacy policy, it makes no advertising profile without your consent, but it keeps a scrambled form of your IP address and sends part of the address, and for security sometimes all of it, to Microsoft.
 
-In its row: "No profile unless you agree; your IP can go to Microsoft."
+In its row: "No ad profile unless you agree; your IP can go to Microsoft."
 
 Policy: <https://help.qwant.com/hc/en-us/articles/51727570783761-Privacy-policy>. Company: France.
 
