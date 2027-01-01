@@ -13,6 +13,7 @@ use super::page::{ListButton, Page, ServerField, Stop};
 use super::proxy;
 use super::tree::{Cat, Control, Mode, Thing};
 use super::window::{EXCEPTED, POPUPS};
+use crate::search_engines;
 use crate::strings::{location as location_words, settings as words};
 
 /// Where an item stands on the page (rule EL2).
@@ -388,9 +389,9 @@ fn main(page: &Page, items: &mut Vec<Item>) {
                     2,
                     Region::Main,
                     Kind::Text,
-                    page.context.engines.first().map_or_else(
-                        || (*line).to_owned(),
-                        |engine| words::fill(line, &[("engine", &engine.name)]),
+                    words::fill(
+                        line,
+                        &[("engine", &page.context.engine_name(&page.profile))],
                     ),
                 ));
             }
@@ -528,6 +529,18 @@ fn thing_items(page: &Page, entry: &'static Thing, items: &mut Vec<Item>, depth:
             for line in lines {
                 items.push(Item::new(depth + 1, region, Kind::Status, line));
             }
+        },
+        Control::Choice if entry.id == "search.engine" => {
+            engine_items(
+                page,
+                entry,
+                &name,
+                &description,
+                &lines,
+                changed,
+                items,
+                depth,
+            );
         },
         Control::Choice if entry.id == "appearance.palette" => {
             if page.facts.contrast_theme {
@@ -777,6 +790,78 @@ fn thing_items(page: &Page, entry: &'static Thing, items: &mut Vec<Item>, depth:
 
 /// The fields of the proxy server (rule EG6), each under its label, and the line that says why
 /// nothing loads while one of the two is missing.
+/// The search engines: a group of which one is chosen, each with its level, what is said of it
+/// and a link to its policy, and under them how a level is decided (issue #2666). The name, the
+/// level and the sentence are one item, so that a screen reader reads them together.
+#[allow(clippy::too_many_arguments)]
+fn engine_items(
+    page: &Page,
+    entry: &'static Thing,
+    name: &str,
+    description: &[String],
+    lines: &[String],
+    changed: bool,
+    items: &mut Vec<Item>,
+    depth: u8,
+) {
+    let region = Region::Main;
+    let stop = Stop::Thing(entry.id);
+    let value = page.value(entry.id);
+    items.push(
+        Item::new(depth, region, Kind::ModeGroup, name).with(|item| {
+            item.value = page.context.words_of(entry, &value);
+            item.description = description.to_vec();
+            item.stop = Some(stop);
+            item.changed = changed;
+            item.fixed = page.is_fixed(entry.id);
+        }),
+    );
+    for (stored, shown) in page.context.values_of(entry) {
+        let engine = search_engines::find(&stored);
+        let act = Act::Choose(entry.id, stored.clone());
+        items.push(
+            Item::new(
+                depth + 1,
+                region,
+                Kind::Mode {
+                    chosen: stored == value,
+                    moved: page.focus == stop && page.on.as_deref() == Some(stored.as_str()),
+                },
+                shown,
+            )
+            .with(|item| {
+                item.description = engine.map_or_else(Vec::new, search_engines::Engine::lines);
+                item.stop = Some(stop);
+                item.act = act;
+            }),
+        );
+        if let Some(engine) = engine {
+            let link = Stop::Policy(engine.id);
+            let named = words::fill(words::POLICY_NAME, &[("engine", engine.name)]);
+            items.push(
+                Item::new(depth + 1, region, Kind::Button, named).with(|item| {
+                    item.label = words::POLICY.to_owned();
+                    item.stop = Some(link);
+                    item.act = Act::Press(link);
+                }),
+            );
+        }
+    }
+    under(page, entry, name, description, lines, changed, items, depth);
+    items.push(Item::new(
+        depth,
+        region,
+        Kind::Heading(3),
+        search_engines::HOW_HEADING,
+    ));
+    for line in search_engines::QUESTIONS {
+        items.push(Item::new(depth, region, Kind::Text, line));
+    }
+    for line in [search_engines::HOW_LEVELS, search_engines::HOW_SOURCE] {
+        items.push(Item::new(depth, region, Kind::Text, line));
+    }
+}
+
 fn server_fields(page: &Page, items: &mut Vec<Item>, depth: u8) {
     let region = Region::Main;
     for (field, label) in [
@@ -1176,6 +1261,112 @@ mod tests {
 
     fn names(items: &[Item]) -> Vec<String> {
         items.iter().map(|item| item.name.clone()).collect()
+    }
+
+    /// The Search category with the list of engines of the window.
+    fn engines(profile: Profile) -> Page {
+        let mut page = Page::open(
+            crate::settings::window::context(),
+            Keymap::model(),
+            profile,
+            Facts::default(),
+            OpenAt::Menu,
+        );
+        page.show_category(Cat::Search);
+        page
+    }
+
+    fn usual() -> Profile {
+        Profile::new(&crate::settings::window::context())
+    }
+
+    /// Issue #2666: the name, the level and the sentence are one item, each engine has its
+    /// link, and the three questions are on the page.
+    #[test]
+    fn each_engine_is_read_with_its_level_and_sentence_and_has_a_link_to_its_policy() {
+        let items = describe(&engines(usual()));
+        let radios: Vec<&Item> = items
+            .iter()
+            .filter(|item| matches!(item.kind, Kind::Mode { .. }))
+            .collect();
+        assert_eq!(radios.len(), search_engines::ENGINES.len());
+        for (radio, engine) in radios.iter().zip(&search_engines::ENGINES) {
+            assert_eq!(radio.name, engine.name);
+            assert_eq!(
+                radio.description[0],
+                format!("Privacy: {}. {}", engine.level().word(), engine.why)
+            );
+            assert_eq!(
+                radio.description[3],
+                format!(
+                    "Company: {}. Policy read on 1 January 2027.",
+                    engine.country
+                )
+            );
+            assert_eq!(
+                matches!(radio.kind, Kind::Mode { chosen: true, .. }),
+                engine.id == "qwant"
+            );
+            let link = items
+                .iter()
+                .find(|item| item.stop == Some(Stop::Policy(engine.id)))
+                .expect("a link");
+            assert_eq!(link.name, format!("Privacy policy of {}", engine.name));
+            assert_eq!(link.depth, radio.depth);
+        }
+        let said = names(&items);
+        assert!(said.iter().any(|name| name == "How we decide"));
+        for question in search_engines::QUESTIONS {
+            assert!(said.iter().any(|name| name == question), "{question}");
+        }
+        // A link stands in the row of its engine.
+        let rows: Vec<_> = crate::settings::cards::blocks(&items)
+            .into_iter()
+            .filter_map(|block| match block {
+                crate::settings::cards::Block::Card(rows) => Some(rows),
+                crate::settings::cards::Block::Alone(_) => None,
+            })
+            .flatten()
+            .filter(|row| matches!(items[row.start].kind, Kind::Mode { .. }))
+            .collect();
+        assert_eq!(rows.len(), search_engines::ENGINES.len());
+        for row in rows {
+            assert!(matches!(
+                items[row.clone()].last().and_then(|item| item.stop),
+                Some(Stop::Policy(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn an_engine_is_chosen_by_keyboard_and_the_links_follow_the_list_in_the_tab_order() {
+        let mut page = engines(usual());
+        page.focus_stop(Stop::Thing("search.engine"));
+        // Qwant is the sixth; the next is Bing.
+        page.press(Key::Down);
+        assert_eq!(
+            page.value("search.engine"),
+            "qwant",
+            "looking chooses nothing"
+        );
+        page.press(Key::Space);
+        assert_eq!(page.value("search.engine"), "bing");
+        page.press(Key::Up);
+        page.press(Key::Up);
+        page.press(Key::Enter);
+        assert_eq!(page.value("search.engine"), "ecosia");
+        let stops = page.stops();
+        let at = stops
+            .iter()
+            .position(|stop| *stop == Stop::Thing("search.engine"))
+            .expect("the list");
+        for (number, engine) in search_engines::ENGINES.iter().enumerate() {
+            assert_eq!(stops[at + 1 + number], Stop::Policy(engine.id));
+        }
+        page.press(Key::Tab);
+        assert_eq!(page.focus, Stop::Policy("brave"));
+        page.press(Key::Enter);
+        assert_eq!(page.policy, Some(search_engines::engine("brave").policy));
     }
 
     #[test]

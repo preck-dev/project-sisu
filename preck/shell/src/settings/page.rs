@@ -18,6 +18,7 @@ use super::search::{self, Found};
 use super::tree::{Back, Cat, Control, Kind, MODE_SETTINGS, Mode, Thing, shown_things, thing};
 use super::window::{EXCEPTED, POPUPS};
 use super::{place, proxy, towns};
+use crate::search_engines;
 use crate::strings::settings as words;
 
 #[cfg(test)]
@@ -26,7 +27,10 @@ mod tests;
 /// Whether the values of a setting are all on the page, with a circle each, and not in a list
 /// that opens.
 fn is_radio(id: &str) -> bool {
-    matches!(id, "protection.mode" | "appearance.palette")
+    matches!(
+        id,
+        "protection.mode" | "appearance.palette" | "search.engine"
+    )
 }
 
 /// A place where Tab stops (rule EO2).
@@ -45,6 +49,8 @@ pub enum Stop {
     Thing(&'static str),
     /// "Put back" beside the mark of a setting (rule EE9).
     PutBack(&'static str),
+    /// The link to the privacy policy of a search engine, by the engine's value.
+    Policy(&'static str),
     /// A field of the proxy server (rule EG6).
     Field(ServerField),
     /// "Put all settings back" again, under the results of a search for it (rule EF8).
@@ -245,6 +251,8 @@ pub struct Page {
     pub new_view: bool,
     /// Buttons of the page that the window has to carry out: the thing, by name.
     pub pressed: Vec<&'static str>,
+    /// The policy that a press asked for, for the window to open: its address.
+    pub policy: Option<&'static str>,
     /// Counts every change of the profile, so that the window can write it and apply it.
     pub revision: u64,
 }
@@ -310,6 +318,7 @@ impl Page {
             waiting: None,
             new_view: false,
             pressed: Vec::new(),
+            policy: None,
             revision: 0,
         };
         // A place that the build does not show falls back to the first stop.
@@ -684,6 +693,15 @@ impl Page {
                     Stop::Field(ServerField::User),
                 ]);
             }
+            if thing.id == "search.engine" {
+                stops.extend(
+                    self.context
+                        .engines
+                        .iter()
+                        .filter_map(|engine| search_engines::find(&engine.id))
+                        .map(|engine| Stop::Policy(engine.id)),
+                );
+            }
             if thing.is_setting() && self.is_changed(thing) {
                 stops.push(Stop::PutBack(thing.id));
             }
@@ -889,7 +907,7 @@ impl Page {
                     .unwrap_or(self.profile.mode);
                 self.on = Some(now.other().id().to_owned());
             },
-            Stop::Thing("appearance.palette") => self.move_on("appearance.palette", down),
+            Stop::Thing(id @ ("appearance.palette" | "search.engine")) => self.move_on(id, down),
             Stop::Thing(id) if self.is_choice(id) => {
                 if !self.open {
                     return;
@@ -1009,6 +1027,9 @@ impl Page {
             },
             Stop::PutBack(id) => self.put_back_one(id),
             Stop::Field(_) => self.take_draft(),
+            Stop::Policy(id) => {
+                self.policy = search_engines::find(id).map(|engine| engine.policy);
+            },
             Stop::Thing(id) => self.activate_thing(id),
         }
     }

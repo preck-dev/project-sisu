@@ -397,6 +397,9 @@ pub const PROXY_OPENED_DOWNLOADS: &str =
 pub const SYSTEM_ONLY: &str = "Your system's proxy {server} can be used only for {only} addresses. Nothing is sent to {other} addresses, so those pages will not load.";
 
 /// The list of engines is empty until the owner decides which engine the browser starts with.
+/// The link to the privacy policy of a search engine, and what a screen reader calls it.
+pub const POLICY: &str = "Privacy policy";
+pub const POLICY_NAME: &str = "Privacy policy of {engine}";
 pub const ENGINE_NONE: &str = "No search engine is chosen yet.";
 /// The file of the settings is there and could not be read (follow-up 18 of the specification).
 pub const PROFILE_UNREADABLE: &str = "The file of your settings could not be read, so the usual values are in use. The file has been left as it is, and a change you make now lasts only until the browser is closed.";

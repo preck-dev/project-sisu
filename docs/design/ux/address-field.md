@@ -425,7 +425,7 @@ The address reader of the minimal window (`preck/shell/src/address.rs` in pull r
 - **An engine is four things:** a name to show; a search address with one place for the text; optionally a suggestion address with one place for the text; and one honest line about it for the list in which a person chooses. Both addresses must be `https:`. An engine with a suggestion address that is not `https:` is treated as having none.
 - **The list of engines is a file in the repository,** reviewed like code. No entry carries a code that identifies this browser, a partner or an installation.
 - **Qwant's entry** has the search address `https://www.qwant.com/` with the text in the parameter `q`, and the suggestion address `https://api.qwant.com/api/suggest/` with the fixed parameter `client=opensearch` and the text in `q`.[23] Firefox's entry for Qwant has the same two addresses, with a partner code added to the search address;[23] ours has no partner code (above, and section 5.5) (changed by decision 2 of the UX direction). Section 6.4 says what is known about the suggestion address.
-- **Which other engines are on the list,** if any, still needs its own look; the owner's decision 2 names only Qwant (changed by decision 2 of the UX direction) ([follow-up 10](#12-proposed-follow-ups)).
+- **The other engines on the list,** what is said of each and how each gets its privacy level are in [search-engines.md](search-engines.md) (issue #2666). Qwant stays the default (decision 2 of the UX direction). None of them has a suggestion address yet.
 
 ### 5.4 There is always an engine
 

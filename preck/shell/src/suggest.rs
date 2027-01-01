@@ -12,10 +12,11 @@
 
 use std::cmp::Reverse;
 
-use crate::address::{ENGINE_NAME, Typed, read_typed};
+use crate::address::{Typed, read_typed};
 use crate::bookmarks::model::{Bookmarks, Path, matches_all, same_page_key, words_of};
 use crate::bookmarks::suggest::{self as bookmark_suggest, rank, resting_form};
 use crate::history::model::History;
+use crate::search_engines;
 use crate::strings::settings::fill;
 use crate::strings::{self, bookmarks as bookmark_words, history as history_words};
 use crate::tab::TabId;
@@ -235,7 +236,11 @@ pub fn suggest(
 /// The first line of the panel: what Enter will do with the text as it stands (section 4.2).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EnterLine {
-    Search(String),
+    /// Search with the engine of this name for these words.
+    Search {
+        engine: &'static str,
+        text: String,
+    },
     /// Go to this address, which is drawn by the rules of section 3.
     Go {
         url: String,
@@ -250,10 +255,9 @@ impl EnterLine {
     /// What follows "Enter:" and comes before the address, if the line has one.
     pub fn words(&self) -> String {
         match self {
-            EnterLine::Search(text) => fill(
-                strings::ENTER_SEARCH,
-                &[("engine", ENGINE_NAME), ("text", text)],
-            ),
+            EnterLine::Search { engine, text } => {
+                fill(strings::ENTER_SEARCH, &[("engine", engine), ("text", text)])
+            },
             EnterLine::Go { .. } => strings::ENTER_GO.to_owned(),
             EnterLine::Switch(title) => fill(strings::ENTER_SWITCH, &[("title", title)]),
             EnterLine::Refused(why) => why.clone(),
@@ -286,6 +290,8 @@ impl EnterLine {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Panel {
     typed: Typed,
+    /// The name of the engine that Enter searches with.
+    engine: &'static str,
     pub rows: Vec<Row>,
     /// The row that the arrow keys are on.
     pub highlighted: Option<usize>,
@@ -297,9 +303,16 @@ impl Panel {
         let typed = read_typed(typed);
         (typed != Typed::Nothing).then_some(Panel {
             typed,
+            engine: search_engines::engine(search_engines::DEFAULT).name,
             rows,
             highlighted: None,
         })
+    }
+
+    /// The same, for a window whose chosen engine is this one.
+    pub fn searching_with(mut self, engine: &search_engines::Engine) -> Panel {
+        self.engine = engine.name;
+        self
     }
 
     /// The row that Enter would open.
@@ -318,7 +331,10 @@ impl Panel {
             };
         }
         match &self.typed {
-            Typed::Search(text) => EnterLine::Search(text.clone()),
+            Typed::Search(text) => EnterLine::Search {
+                engine: self.engine,
+                text: text.clone(),
+            },
             Typed::Address { url, dropped_user } => EnterLine::Go {
                 url: url.to_string(),
                 dropped_user: *dropped_user,
