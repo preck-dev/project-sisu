@@ -8,9 +8,9 @@
 //! `docs/design/ux/page-menu.md`): the engine's request is kept here until the window answers
 //! it. A request that is dropped is answered by the engine as dismissed.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use servo::{
     ContextMenu, ContextMenuAction, ContextMenuElementInformationFlags, ContextMenuItem,
@@ -21,6 +21,39 @@ use super::select::ASKED;
 use super::{Engine, InputArea};
 use crate::new_tab::Leave;
 use crate::page_menu::Facts;
+
+/// How long the window waits for the picture that "Copy picture" asks a page for: the five
+/// seconds that the first process gives it (check 28), and one for the way.
+pub const PICTURE_WAIT: Duration = Duration::from_secs(6);
+
+/// When "Copy picture" was chosen, as long as the page's picture has not come.
+#[derive(Default)]
+pub(super) struct AwaitedPicture(Cell<Option<Instant>>);
+
+impl AwaitedPicture {
+    fn asked(&self, now: Instant) {
+        self.0.set(Some(now));
+    }
+
+    /// A picture came: whether it is one that was waited for, and in time.
+    pub(super) fn arrived(&self, now: Instant) -> bool {
+        self.0
+            .take()
+            .is_some_and(|asked| now.duration_since(asked) < PICTURE_WAIT)
+    }
+
+    /// Whether the wait is over without a picture. Said once.
+    fn given_up(&self, now: Instant) -> bool {
+        let over = self
+            .0
+            .get()
+            .is_some_and(|asked| now.duration_since(asked) >= PICTURE_WAIT);
+        if over {
+            self.0.set(None);
+        }
+        over
+    }
+}
 
 /// What the window has to know to draw the menu.
 pub struct MenuAsk {
@@ -136,6 +169,9 @@ impl Engine {
             let Some(menu) = view.shared.menu.take(asked) else {
                 continue;
             };
+            if action == ContextMenuAction::CopyImage {
+                view.shared.awaited_picture.asked(Instant::now());
+            }
             let input = menu.select_for_user(action);
             view.shared.leave.set(Leave::Given {
                 at: Instant::now(),
@@ -156,6 +192,19 @@ impl Engine {
         }
     }
 
+    /// Whether a page that "Copy picture" asked for its picture has not given it in time. Each
+    /// such choice is said once.
+    pub fn take_picture_not_copied(&self) -> bool {
+        let now = Instant::now();
+        // Every view is looked at, so that none is left to be said again: no `any`, which stops
+        // at the first.
+        let mut any = false;
+        for view in &self.views {
+            any |= view.shared.awaited_picture.given_up(now);
+        }
+        any
+    }
+
     /// The private session of the shown page, if it is a private one: for what the window
     /// fetches for that page.
     pub fn shown_private_session(&self) -> Option<PrivateSession> {
@@ -168,6 +217,28 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_waited_for_once_and_not_for_ever() {
+        let start = Instant::now();
+        let just_in_time = start + PICTURE_WAIT - Duration::from_millis(1);
+        let waited = AwaitedPicture::default();
+        assert!(!waited.arrived(start), "one that nobody asked for");
+        assert!(!waited.given_up(start + PICTURE_WAIT));
+
+        waited.asked(start);
+        assert!(!waited.given_up(just_in_time));
+        assert!(waited.arrived(just_in_time));
+        assert!(!waited.given_up(start + PICTURE_WAIT), "it came");
+
+        waited.asked(start);
+        assert!(waited.given_up(start + PICTURE_WAIT));
+        assert!(!waited.given_up(start + PICTURE_WAIT), "said twice");
+        assert!(!waited.arrived(start + PICTURE_WAIT), "copied after all");
+
+        waited.asked(start);
+        assert!(!waited.arrived(start + PICTURE_WAIT), "too late");
+    }
 
     #[test]
     fn only_the_beginning_of_a_long_marked_text_is_kept() {

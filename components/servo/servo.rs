@@ -40,7 +40,7 @@ use preck_process::{ChildKind, Lockdown};
 #[cfg(feature = "multiprocess")]
 use preck_wasm_requests::CompilerRequest;
 use profile::{mem as profile_mem, time as profile_time};
-use profile_traits::mem::MemoryReportResult;
+use profile_traits::mem::{MemoryReportResult, ProfilerRegistration};
 #[cfg(feature = "multiprocess")]
 use profile_traits::mem::{ProfilerMsg, Reporter};
 use profile_traits::{mem, time};
@@ -392,6 +392,8 @@ struct ServoInner {
     /// and deinitialization of the JS Engine. Multiprocess Servo instances have their
     /// own instance that exists in the content process instead.
     _js_engine_setup: Option<JSEngineSetup>,
+    /// Keeps the constellation registered as a memory reporter.
+    _constellation_memory_report: ProfilerRegistration,
     /// [`InputEventId`]s that have been handled, but for which the embedder has
     /// not been notified yet.
     pending_handled_input_events: RefCell<Vec<PendingHandledInputEvent>>,
@@ -1352,6 +1354,13 @@ impl Servo {
             event_loop_waker: event_loop_waker.clone(),
         });
 
+        // The constellation says in memory reports what it holds, as `Paint` does.
+        let constellation_memory_report = mem_profiler_chan.prepare_memory_reporting(
+            "constellation".into(),
+            constellation_proxy.sender(),
+            EmbedderToConstellationMessage::CollectMemoryReport,
+        );
+
         let protocols = Arc::new(protocols);
         let storage_directory = match &opts.storage_directory {
             Some(storage_directory) => DataDirectory::from_path(storage_directory.clone()),
@@ -1469,6 +1478,7 @@ impl Servo {
             awaiting_activation: Default::default(),
             servo_errors: ServoErrorChannel::default(),
             _js_engine_setup: js_engine_setup,
+            _constellation_memory_report: constellation_memory_report,
             pending_handled_input_events: Default::default(),
             event_loop_waker,
             geolocation_watches: Default::default(),

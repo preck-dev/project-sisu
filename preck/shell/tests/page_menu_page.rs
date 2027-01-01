@@ -23,7 +23,7 @@ mod processes;
 use dpi::PhysicalSize;
 use preck_shell::download::{Action, State};
 use preck_shell::download_manager::Manager;
-use preck_shell::engine::{Engine, MenuAsk, PageButton};
+use preck_shell::engine::{Engine, MenuAsk, PICTURE_WAIT, PageButton};
 use preck_shell::file_request::FileRequest;
 use preck_shell::window_kind::WindowKind;
 use servo::{Code, ContextMenuAction, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey};
@@ -97,8 +97,8 @@ fn answer(mut stream: TcpStream) {
         "/beside" => beside_page(&format!("http://localhost:{port}/slow")),
         "/slow" => slow_page(),
         // A page that is slow to let its menu come, and counts the presses it was asked for.
-        "/busy" => page(
-            "busy",
+        "/twice" => page(
+            "twice",
             "words",
             "let asked = 0; oncontextmenu = () => { const until = Date.now() + 500; \
              while (Date.now() < until) {} document.title = String(++asked); };",
@@ -134,6 +134,14 @@ fn answer(mut stream: TcpStream) {
              document.title = (e.pageY - e.clientY) + ' ' + (e.clientY < innerHeight + 50); };",
         ),
         "/picture" => picture_page("/dot.gif"),
+        // Busy for longer than the window waits, shortly after the menu is asked for.
+        "/busy" => {
+            // A title of its own, so that `show` waits for this page.
+            picture_page("/dot.gif").replace("<title>picture<", "<title>busy<") +
+                "<script>oncontextmenu = () => setTimeout(() => { \
+                 const end = Date.now() + 9000; while (Date.now() < end); \
+                 document.title = 'free'; }, 200);</script>"
+        },
         "/inline" => picture_page(&data_gif()),
         _ => String::new(),
     };
@@ -530,7 +538,7 @@ fn a_menu_is_for_the_frames_that_the_press_reaches(
 /// Two presses of the right button before the page has handled the first: the page takes the
 /// first menu away for the second, which is there then (rule PG3).
 fn the_second_of_two_quick_presses_has_the_menu(engine: &Engine, address: &impl Fn(&str) -> Url) {
-    show(engine, address("busy"), "busy");
+    show(engine, address("twice"), "twice");
     press(engine, PageButton::Right);
     press(engine, PageButton::Right);
     titled(engine, "2");
@@ -577,6 +585,23 @@ fn save_waits_when_asked(engine: &Engine, address: &impl Fn(&str) -> Url) {
     manager.press(engine, id, Action::Save);
     assert_eq!(saved(engine, &mut manager, id).1, GIF);
     assert_eq!(WANTED.load(Ordering::SeqCst), 1);
+}
+
+/// A page that is busy for too long gives no picture to copy, and the window is told so once
+/// (issue #2619).
+fn a_busy_page_gives_no_picture(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    show(engine, address("busy"), "busy");
+    press(engine, PageButton::Right);
+    let asked = menu(engine);
+    assert!(asked.facts.can_copy_picture);
+    // The page is busy by now, so it hears of the choice only afterwards.
+    work(engine, Duration::from_secs(1));
+    engine.menu_act(asked.number, ContextMenuAction::CopyImage);
+    assert!(!engine.take_picture_not_copied(), "too early");
+    work(engine, PICTURE_WAIT);
+    assert!(engine.take_picture_not_copied());
+    assert!(!engine.take_picture_not_copied(), "said twice");
+    titled(engine, "free");
 }
 
 /// What the file field asks for: the kinds, one dialog for a double press, and none for a page
@@ -788,4 +813,5 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     a_new_document_ends_the_file_request(&engine, &address, &one);
     save_waits_when_asked(&engine, &address);
     save_picture_and_page(&engine, &address);
+    a_busy_page_gives_no_picture(&engine, &address);
 }

@@ -72,6 +72,7 @@ static TRAIL: Mutex<Vec<Told>> = Mutex::new(Vec::new());
 static REFUSALS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static LOADS: Mutex<Vec<Sent>> = Mutex::new(Vec::new());
 static ADMITTED: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+static FREED_PORTS: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
 
 /// Keep the trail from now on.
 pub fn keep() {
@@ -94,6 +95,23 @@ pub(crate) fn note_load(sent: Sent) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push(sent);
+}
+
+pub(crate) fn note_port_freed(label: &str, left: usize) {
+    FREED_PORTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((label.to_owned(), left));
+}
+
+/// For each port number since [`keep`] that was freed because the constellation dropped the
+/// port, and not because its maker had disentangled it: the label of the maker's record, and
+/// how many numbers stayed counted.
+pub fn freed_ports() -> Vec<(String, usize)> {
+    FREED_PORTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
 }
 
 pub(crate) fn note_admitted(label: &str, private: bool) {

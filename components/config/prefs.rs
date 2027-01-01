@@ -392,6 +392,17 @@ pub struct Preferences {
     pub js_baseline_jit_unsafe_eager_compilation_enabled: bool,
     pub js_ion_enabled: bool,
     pub js_ion_unsafe_eager_compilation_enabled: bool,
+    /// How many MiB more the script thread of the page in front may keep of the scripts that it has
+    /// read, beside what is bounded for each process (`docs/design/boa-swap/same-text.md`). 0: none.
+    /// A computer with less than 8 GiB of memory gives half of it.
+    pub js_kept_scripts_front_mib: u64,
+    /// After how many seconds without use that thread gives the room back.
+    pub js_kept_scripts_idle_seconds: u64,
+    /// How often, in seconds, the browser looks whether memory is short while a thread has the room.
+    pub js_kept_scripts_look_seconds: u64,
+    /// Memory is short when less than this part of the system's memory is available, in percent.
+    /// Nothing has the room then.
+    pub js_kept_scripts_short_memory_percent: u64,
     pub js_mem_gc_compacting_enabled: bool,
     pub js_mem_gc_empty_chunk_count_min: u64,
     pub js_mem_gc_high_frequency_heap_growth_max: u64,
@@ -714,6 +725,10 @@ impl Preferences {
             js_disable_jit: false,
             js_ion_enabled: true,
             js_ion_unsafe_eager_compilation_enabled: false,
+            js_kept_scripts_front_mib: 96,
+            js_kept_scripts_idle_seconds: 300,
+            js_kept_scripts_look_seconds: 30,
+            js_kept_scripts_short_memory_percent: 10,
             // The layout system currently does not work with compacting GC, so it is disabled by default.
             // See https://github.com/servo/servo/issues/47577
             js_mem_gc_compacting_enabled: false,

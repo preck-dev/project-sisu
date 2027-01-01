@@ -332,6 +332,13 @@ impl Sites {
     }
 }
 
+/// The tabs that pages opened hold the delegate that holds them: Servo would never be shut down.
+impl Drop for Sites {
+    fn drop(&mut self) {
+        self.opens.opened.borrow_mut().clear();
+    }
+}
+
 fn make_in(sites: &mut Sites, host: &str) -> (String, String) {
     sites.visit(host, "/make");
     assert_eq!(sites.said("own-"), "made-ade");

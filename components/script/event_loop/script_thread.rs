@@ -2652,6 +2652,13 @@ impl ScriptThread {
                     }
                 }
             },
+            ScriptThreadMessage::SetRoomForReadScripts(bytes) => {
+                // SpiderMonkey keeps nothing of the kind.
+                #[cfg(feature = "spidermonkey")]
+                let _ = bytes;
+                #[cfg(not(feature = "spidermonkey"))]
+                crate::boa::runtime::kept_scripts::set_room(cx, bytes);
+            },
             ScriptThreadMessage::SetNetworkOnlineState(online) => {
                 self.handle_set_network_online_state(online);
             },

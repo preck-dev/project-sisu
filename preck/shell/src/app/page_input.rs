@@ -29,17 +29,45 @@ impl App {
     ///
     /// The open drop-down list of a `<select>` is the page's: the page is not told that the
     /// keyboard left it, and it is given no key.
+    ///
+    /// While a typed address is on its way, the page that is still shown has no keyboard: what
+    /// is typed then must not go into one of its fields (issue #2607).
     pub(super) fn page_has_keyboard(&self) -> bool {
         self.page_has_keyboard_at(self.focus)
     }
 
     /// [`App::page_has_keyboard`], with the keyboard of the window at `focus`.
     fn page_has_keyboard_at(&self, focus: Focus) -> bool {
-        self.engine.is_some() &&
+        self.engine
+            .as_ref()
+            .is_some_and(|engine| !engine.awaits_document()) &&
             matches!(focus, Focus::Page | Focus::Select(_)) &&
             self.tabs.active().content == Content::Web &&
             self.ours().is_none() &&
             !self.site.is_open()
+    }
+
+    /// Whether this key event is a press that a Cancel has used (`cancel_took`), or a repeat of
+    /// it. The release ends that; the page, which was not given the press, is not given it.
+    fn cancel_keeps(&mut self, event: &keyboard::Event) -> bool {
+        let Some(taken) = &self.cancel_took else {
+            return false;
+        };
+        match event {
+            keyboard::Event::KeyPressed { key, modifiers, .. } => {
+                keys::chord(key, *modifiers).as_ref() == Some(taken)
+            },
+            // The keys held with it may have been let go first.
+            keyboard::Event::KeyReleased { key, .. } => {
+                if keys::chord(key, keyboard::Modifiers::empty())
+                    .is_some_and(|name| taken.rsplit('+').next() == Some(name.as_str()))
+                {
+                    self.cancel_took = None;
+                }
+                false
+            },
+            _ => false,
+        }
     }
 
     /// A key was pressed or released. If the keyboard is on the page, and the key is not one that
@@ -48,7 +76,7 @@ impl App {
     /// them (rule PG1).
     pub(super) fn page_key(&mut self, event: &keyboard::Event) {
         // A key that the drop-down list took, or takes, is not the page's.
-        if self.select_keeps(event) {
+        if self.select_keeps(event) || self.cancel_keeps(event) {
             return;
         }
         let on_page = self.page_has_keyboard();

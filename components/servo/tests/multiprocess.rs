@@ -38,6 +38,7 @@ mod common;
 // a test that its file does not name in `tests!`.
 include!(concat!(env!("OUT_DIR"), "/multiprocess_files.rs"));
 
+use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,6 +60,11 @@ const CONTENT_PROCESS_LIST_VARIABLE: &str = "SERVO_TEST_CONTENT_PROCESS_LIST";
 /// to the constellation through its log, as `servoshell`'s content processes do. (A content
 /// process is given only the environment variables on a written list, so it is told by a file.)
 const LOG_PANICS_FILE: &str = "log-panics";
+
+/// With [`LOG_PANICS_FILE`], each content process also writes its panics to a file of its own in
+/// the list, named this and its process id: a panic off the script thread names no event loop, so
+/// the embedder is not told of it.
+const PANICS_FILE_PREFIX: &str = "panics-";
 
 /// The process ids that the content processes started so far have written down (see
 /// [`write_down_content_process`]), in the order they were started.
@@ -275,7 +281,16 @@ fn main() {
         let logs_panics = std::env::var_os(CONTENT_PROCESS_LIST_VARIABLE)
             .is_some_and(|list| Path::new(&list).join(LOG_PANICS_FILE).exists());
         if logs_panics {
-            std::panic::set_hook(Box::new(|info| {
+            // Opened now, so that a panic is written down by a process with no descriptor left.
+            let panics = std::env::var_os(CONTENT_PROCESS_LIST_VARIABLE).map(|list| {
+                let name = format!("{PANICS_FILE_PREFIX}{}", std::process::id());
+                std::fs::File::create(Path::new(&list).join(name))
+                    .expect("The list of content processes should be writable")
+            });
+            std::panic::set_hook(Box::new(move |info| {
+                if let Some(mut panics) = panics.as_ref() {
+                    let _ = writeln!(panics, "{info}");
+                }
                 log::error!("{info}");
                 // The report goes before the news that the process has ended.
                 std::thread::sleep(Duration::from_millis(500));

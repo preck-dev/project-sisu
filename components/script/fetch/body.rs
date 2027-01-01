@@ -168,7 +168,9 @@ impl TransmitBodyConnectHandler {
         ROUTER.add_typed_route(
             chunk_request_receiver,
             Box::new(move |message| {
-                let request = message.unwrap();
+                let Some(request) = body_handler.readable(message) else {
+                    return;
+                };
                 match request {
                     BodyChunkRequest::Connect(sender) => {
                         body_handler.start_reading(sender);
@@ -180,6 +182,22 @@ impl TransmitBodyConnectHandler {
                 }
             }),
         );
+    }
+
+    /// The message of `net`, if it can be read. One that brings a channel cannot be read by a
+    /// process that has no descriptor left for it (issue #2629): the request ends in a network
+    /// error. A lost [`BodyChunkRequest::Connect`] leaves nothing to say so with, and `net` then
+    /// sees that the channel for the answers is closed.
+    fn readable<E: std::fmt::Display>(
+        &mut self,
+        message: Result<BodyChunkRequest, E>,
+    ) -> Option<BodyChunkRequest> {
+        message
+            .inspect_err(|error| {
+                log::warn!("A message about a request body cannot be read: {error}");
+                self.fail();
+            })
+            .ok()
     }
 
     /// In case of re-direct, and of a source available in memory,
@@ -195,13 +213,13 @@ impl TransmitBodyConnectHandler {
                 self.stop_reading();
             },
             SendableBody::InMemory { data, sent, done } => {
+                // None if the message that brought it was lost.
+                let Some(bytes_sender) = self.bytes_sender.as_ref() else {
+                    return;
+                };
                 let chunk = next_body_chunk(data, sent);
                 // The memoized bytes are sent so we mark it as done again
                 *done = *sent == data.len();
-                let bytes_sender = self
-                    .bytes_sender
-                    .as_ref()
-                    .expect("No bytes sender to transmit source.");
                 send_body_chunk(bytes_sender, chunk);
             },
             // There is nothing to send again. `net` waits for an answer, so say so.
@@ -246,19 +264,17 @@ impl TransmitBodyConnectHandler {
 
     /// Take and drop [`Self::bytes_sender`].
     fn stop_reading(&mut self) {
-        let bytes_sender = self
-            .bytes_sender
-            .take()
-            .expect("Stop reading called multiple times on TransmitBodyConnectHandler.");
-        let _ = bytes_sender.send(BodyChunkResponse::Done);
+        if let Some(bytes_sender) = self.bytes_sender.take() {
+            let _ = bytes_sender.send(BodyChunkResponse::Done);
+        }
     }
 
     /// Step 4 and following of <https://fetch.spec.whatwg.org/#concept-request-transmit-body>
     fn transmit_body_chunk(&mut self) {
-        let bytes_sender = self
-            .bytes_sender
-            .clone()
-            .expect("No bytes sender to transmit chunk.");
+        // None if the message that brought it was lost: `net` asks for a chunk right after it.
+        let Some(bytes_sender) = self.bytes_sender.clone() else {
+            return;
+        };
 
         match &mut self.body {
             SendableBody::Unreadable => self.fail(),
@@ -331,10 +347,11 @@ pub(crate) fn in_memory_request_body(data: GenericSharedMemory) -> RequestBody {
     });
     ROUTER.add_typed_route(
         chunk_request_receiver,
-        Box::new(move |message| match message.unwrap() {
-            BodyChunkRequest::Connect(sender) => body_handler.start_reading(sender),
-            BodyChunkRequest::Extract(receiver) => body_handler.re_extract(receiver),
-            BodyChunkRequest::Chunk => body_handler.transmit_body_chunk(),
+        Box::new(move |message| match body_handler.readable(message) {
+            Some(BodyChunkRequest::Connect(sender)) => body_handler.start_reading(sender),
+            Some(BodyChunkRequest::Extract(receiver)) => body_handler.re_extract(receiver),
+            Some(BodyChunkRequest::Chunk) => body_handler.transmit_body_chunk(),
+            None => {},
         }),
     );
     RequestBody::new(
@@ -516,14 +533,15 @@ impl ExtractedBody {
             let mut body_handler = TransmitBodyConnectHandler::new(body.sendable());
             ROUTER.add_typed_route(
                 chunk_request_receiver,
-                Box::new(move |message| match message.unwrap() {
-                    BodyChunkRequest::Connect(sender) => {
+                Box::new(move |message| match body_handler.readable(message) {
+                    Some(BodyChunkRequest::Connect(sender)) => {
                         body_handler.start_reading(sender);
                     },
-                    BodyChunkRequest::Extract(receiver) => {
+                    Some(BodyChunkRequest::Extract(receiver)) => {
                         body_handler.re_extract(receiver);
                     },
-                    BodyChunkRequest::Chunk => body_handler.transmit_body_chunk(),
+                    Some(BodyChunkRequest::Chunk) => body_handler.transmit_body_chunk(),
+                    None => {},
                 }),
             );
             Ok(chunk_request_sender)

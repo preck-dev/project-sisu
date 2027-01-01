@@ -5,7 +5,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! What a task or another thread held of a page can be collected once that has ended, also when nothing else happens
-//! in the page (issue #2609). With Boa the script thread has to let go of it: the collector does not ask for it.
+//! in the page (issue #2609) or in its worker (issue #2624). With Boa the thread has to let go of it: the collector does
+//! not ask for it.
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -22,6 +23,10 @@ tests![
     test_an_element_goes_after_its_last_task_in_several_processes,
     test_promises_go_after_another_thread_dropped_them_in_one_process,
     test_promises_go_after_another_thread_dropped_them_in_several_processes,
+    test_a_worker_lets_go_of_an_object_after_its_last_task_in_one_process,
+    test_a_worker_lets_go_of_an_object_after_its_last_task_in_several_processes,
+    test_a_worker_lets_go_of_a_promise_that_another_thread_dropped_in_one_process,
+    test_a_worker_lets_go_of_a_promise_that_another_thread_dropped_in_several_processes,
 ];
 
 /// The event `select` is sent by a task, which holds the field. Nothing in the page needs the field after that.
@@ -62,6 +67,48 @@ const COMPILE_AND_LEAVE: &str = "window.promises = (() => {
     frame.remove();
     return refs;
 })(); ''";
+
+/// The promise is settled by a task, which holds the picture. Nothing in the worker makes a `Trusted` after that, which
+/// would let go of the picture as well.
+const MAKE_A_PICTURE: &str =
+    "createImageBitmap(new ImageData(1, 1)).then(picture => new WeakRef(picture))";
+
+/// One promise only: the table lets go of such promises by itself when it is full.
+const DROP_A_PROMISE: &str = "new WeakRef(TestUtils.promiseDroppedElsewhere())";
+
+/// A worker runs `make`, which gives a `WeakRef` or a promise of one, and waits until its object is collected. It does
+/// that alone: a message from the page could be what makes it let go.
+fn test_a_worker_lets_go(multiprocess: bool, make: &str) {
+    // The functions are apart so that no frame that waits holds the object.
+    let worker = format!(
+        "const make = async () => {make};
+        const isGone = ref => ref.deref() === undefined;
+        (async () => {{
+            const ref = await make();
+            for (let turn = 0; turn < 50; turn++) {{
+                await TestUtils.gc();
+                if (isGone(ref)) return 'collected';
+            }}
+            return 'still there';
+        }})().then(said => postMessage(said), error => postMessage(String(error)));"
+    );
+    let start = format!(
+        "window.worker = new Worker('data:text/javascript,' + encodeURIComponent(`{worker}`));
+        window.worker.onmessage = event => {{ window.said = event.data; }}; ''"
+    );
+    wait_for_each(
+        multiprocess,
+        "data:text/html,<!DOCTYPE html>",
+        &start,
+        &[
+            ("the worker answered", "window.said !== undefined"),
+            (
+                "the worker's object was collected",
+                "window.said === 'collected'",
+            ),
+        ],
+    );
+}
 
 /// Loads `page`, runs `make` in it, and waits for each condition in turn.
 fn wait_for_each(multiprocess: bool, page: &str, make: &str, conditions: &[(&str, &str)]) {
@@ -132,4 +179,20 @@ fn test_promises_go_after_another_thread_dropped_them_in_one_process() {
 
 fn test_promises_go_after_another_thread_dropped_them_in_several_processes() {
     test_promises_go_after_another_thread_dropped_them(true);
+}
+
+fn test_a_worker_lets_go_of_an_object_after_its_last_task_in_one_process() {
+    test_a_worker_lets_go(false, MAKE_A_PICTURE);
+}
+
+fn test_a_worker_lets_go_of_an_object_after_its_last_task_in_several_processes() {
+    test_a_worker_lets_go(true, MAKE_A_PICTURE);
+}
+
+fn test_a_worker_lets_go_of_a_promise_that_another_thread_dropped_in_one_process() {
+    test_a_worker_lets_go(false, DROP_A_PROMISE);
+}
+
+fn test_a_worker_lets_go_of_a_promise_that_another_thread_dropped_in_several_processes() {
+    test_a_worker_lets_go(true, DROP_A_PROMISE);
 }

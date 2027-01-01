@@ -62,7 +62,7 @@ Section 5.6 of [The first process checks what a content process asks for](../pro
 
 | Message | Checked | By |
 | --- | --- | --- |
-| `SetClipboardImage` | **Yes** | window (26); its width and height are those of its pixels, four bytes for each, and no more than 256 MiB; "Copy picture" was chosen in a menu of the window in the last 5 s, and one choice lets one picture by (28) |
+| `SetClipboardImage` | **Yes** | window (26); its width and height are those of its pixels, four bytes for each, and no more than 256 MiB; "Copy picture" was chosen in a menu of the window in the last 5 s, and one choice lets one picture by (28). One for no open choice counts against the process; the first for a choice that is too old (a busy page) does not, and uses that choice up |
 
 **The two of the middle button ([#1227](https://github.com/preck-dev/project-sisu/issues/1227))**
 

@@ -77,7 +77,7 @@ pub use select::SelectAsk;
 mod file_picker;
 
 mod page_menu;
-pub use page_menu::MenuAsk;
+pub use page_menu::{MenuAsk, PICTURE_WAIT};
 mod location;
 mod page_message;
 mod page_size;
@@ -198,6 +198,8 @@ type ProxyPassword = Rc<RefCell<Option<(Url, Secret)>>>;
 /// What the engine's delegate learns, shared with the [`Engine`].
 #[derive(Default)]
 struct Shared {
+    /// The picture that "Copy picture" asked the page for and that has not come.
+    awaited_picture: page_menu::AwaitedPicture,
     /// Whether the page is a private one: what it copies is kept out of the clipboard's
     /// history.
     private: bool,
@@ -232,6 +234,9 @@ struct Shared {
     load_over: Cell<bool>,
     /// The address of the page that is waited for (`WebView::pending_load_url`).
     pending: RefCell<Option<String>>,
+    /// An address that the person sent from the address field has no document yet
+    /// ([`Engine::load_typed`]).
+    arriving: Cell<bool>,
     /// The press of Escape that the page was given while it loaded and has not answered, and
     /// whether it has answered one without using it (`engine/stop.rs`).
     escape: Cell<Option<InputEventId>>,
@@ -492,7 +497,10 @@ impl ClipboardDelegate for ClipboardGate {
     }
 
     fn set_image(&self, _webview: WebView, image: ClipboardImage) {
-        picture_clipboard::write(self.0.private, &image);
+        // One that comes after the window has said that it did not is not copied after all.
+        if self.0.awaited_picture.arrived(Instant::now()) {
+            picture_clipboard::write(self.0.private, image);
+        }
     }
 }
 
@@ -874,6 +882,8 @@ impl WebViewDelegate for Delegate {
     fn notify_pending_load_changed(&self, _webview: WebView, url: Option<Url>) {
         if url.is_none() {
             self.0.load_over.set(true);
+            // The document has taken the place of the one shown, or none will.
+            self.0.arriving.set(false);
         }
         *self.0.pending.borrow_mut() = url.map(String::from);
         self.0.changed();
@@ -2724,11 +2734,36 @@ impl Engine {
             .push(url.to_string());
         self.ask_after_crash();
         self.forget_escape();
+        self.end_wait();
         self.view().webview.load(url);
+    }
+
+    /// Loads the address that the person sent from the address field. Until its document takes
+    /// the place of the one shown, or the load ends without one, what the person types is not
+    /// for the page that is still shown (issue #2607).
+    pub fn load_typed(&self, url: Url) {
+        // Also for a place within the page shown: a load makes a new document even then.
+        self.load(url);
+        self.view().shared.arriving.set(true);
+    }
+
+    /// Whether the shown tab still waits for the document of a typed address.
+    pub fn awaits_document(&self) -> bool {
+        self.views
+            .get(self.active)
+            .is_some_and(|view| view.shared.arriving.get())
+    }
+
+    /// The person has turned to the page that is shown, or has asked for something else.
+    pub fn end_wait(&self) {
+        if let Some(view) = self.views.get(self.active) {
+            view.shared.arriving.set(false);
+        }
     }
 
     pub fn go_back(&self) {
         if self.view().webview.can_go_back() {
+            self.end_wait();
             self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
@@ -2738,6 +2773,7 @@ impl Engine {
 
     pub fn go_forward(&self) {
         if self.view().webview.can_go_forward() {
+            self.end_wait();
             self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
@@ -2749,6 +2785,7 @@ impl Engine {
         self.view().shared.message.person_leaves(true);
         self.ask_after_crash();
         self.forget_escape();
+        self.end_wait();
         self.view().webview.reload();
     }
 

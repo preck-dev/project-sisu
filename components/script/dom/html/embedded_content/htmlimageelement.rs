@@ -120,6 +120,24 @@ struct ImageRequest {
     current_pixel_density: Option<f64>,
 }
 
+/// A copy of `picture`, one that [`HTMLImageElement::picture_for_the_clipboard`] gave, as the
+/// clipboard takes it; of an animation, the first frame. It comes from wherever the element's
+/// picture came from: no script sees it.
+pub(crate) fn clipboard_image(picture: &RasterImage) -> ClipboardImage {
+    let mut snapshot = picture.as_snapshot();
+    snapshot.transform(
+        SnapshotAlphaMode::Transparent {
+            premultiplied: false,
+        },
+        SnapshotPixelFormat::RGBA,
+    );
+    ClipboardImage::new(
+        snapshot.size().width,
+        snapshot.size().height,
+        snapshot.as_raw_bytes(),
+    )
+}
+
 #[dom_struct]
 pub(crate) struct HTMLImageElement {
     htmlelement: HTMLElement,
@@ -172,7 +190,7 @@ impl HTMLImageElement {
 
     /// The decoded picture that the element shows, if it is one that can go to the clipboard: a
     /// whole raster picture (not the sign of a broken one, and not an SVG) of a size that is taken.
-    fn picture_for_the_clipboard(&self) -> Option<Arc<RasterImage>> {
+    pub(crate) fn picture_for_the_clipboard(&self) -> Option<Arc<RasterImage>> {
         let request = self.current_request.borrow();
         if !matches!(request.state, State::CompletelyAvailable) {
             return None;
@@ -181,28 +199,6 @@ impl HTMLImageElement {
         let size = raster.metadata;
         ClipboardImage::byte_length(size.width, size.height)?;
         matches!(raster.format, PixelFormat::RGBA8 | PixelFormat::BGRA8).then_some(raster)
-    }
-
-    /// Whether [`Self::clipboard_image`] has a picture to give.
-    pub(crate) fn has_clipboard_image(&self) -> bool {
-        self.picture_for_the_clipboard().is_some()
-    }
-
-    /// A copy of the picture as the clipboard takes it; of an animation, the first frame. It
-    /// comes from wherever the element's picture came from: no script sees it.
-    pub(crate) fn clipboard_image(&self) -> Option<ClipboardImage> {
-        let mut snapshot = self.picture_for_the_clipboard()?.as_snapshot();
-        snapshot.transform(
-            SnapshotAlphaMode::Transparent {
-                premultiplied: false,
-            },
-            SnapshotPixelFormat::RGBA,
-        );
-        Some(ClipboardImage::new(
-            snapshot.size().width,
-            snapshot.size().height,
-            snapshot.as_raw_bytes(),
-        ))
     }
 
     /// Gets the copy of the raster image data.

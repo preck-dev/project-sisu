@@ -36,9 +36,9 @@ is there.
 
 Optional; the browser starts without them:
 
-- The button that chooses a bookmarks file uses the desktop's file portal, through libdbus-1.so.3
-  (libdbus-1-3 on Ubuntu and Debian, dbus-libs on Fedora), or else zenity. With neither, type the
-  place of the file.
+- The button that chooses a bookmarks file, and a page that asks for a file, use the desktop's file
+  portal, through libdbus-1.so.3 (libdbus-1-3 on Ubuntu and Debian, dbus-libs on Fedora), or else
+  zenity. With neither, type the place of the bookmarks file; a page cannot be given a file then.
 - Opening a download or its folder needs xdg-open (the package xdg-utils).
 
 preck-shell        looks for the libraries and starts the program

@@ -81,7 +81,7 @@ and colour pickers and the context menu are not built in any mode (#2492 has the
 | --- | --- | --- | --- |
 | The first process checks what a content process asks; the inventory of messages (#1402) | Done for what is on, but for the rows below | Same | — |
 | The lockdown itself | Built (#943, #945, #1566); open in #944 and #945: Windows 10, and "it is a boundary" | Built as an allow list (#935 to #939); what is left of #700 is to be read against it | lockdown |
-| Numbers that are not pages are held to their sender (#1600) | Partly done | Partly done | lockdown (see below) |
+| Numbers that are not pages are held to their sender (#1600, done; what service workers hand on, F21, is a condition of service workers only) | Done | Done | — |
 | Look at a shared memory region before using it (#1999) | Open | — | lockdown (see below) |
 | What a content process can leave waiting in the first process is bounded against one that was taken over (#719) | Partly done | Partly done | lockdown (see below) |
 | Bounds in the first process: descriptors written to a process (#2108), request bodies (#1530), cursors (#1783) | Open | Open | lockdown |
@@ -96,7 +96,8 @@ and colour pickers and the context menu are not built in any mode (#2492 has the
 
 **What comes before which default** ([decided on 1 January](https://github.com/preck-dev/project-sisu/issues/942#issuecomment-8269601615)).
 
-- **The split may become the default before #1600, #1999 and #719**, in the order of #942's fifth box. These three
+- **The split may become the default before #1999 and #719**, in the order of #942's fifth box. These two (and #1600,
+  which is done)
   concern a content process that has been taken over; without the lockdown it has the rights of the person's account,
   and one process is no better. They are conditions for the *lockdown* being the default. Until then no text promises
   protection (window, limitations, release notes).
@@ -114,9 +115,11 @@ the code:
 
 | When | Items |
 | --- | --- |
-| Before the lockdown is the default | #1600, #1999, #719, #2108, #1530, #1783, #771, #533, #684; F27, F28, F29, F33, F34, F39, F42 |
+| Before the lockdown is the default | #1999, #719, #2108, #1530, #1783, #771, #533, #684; F27, F28, F29, F33, F34, F39, F42 |
 | Before "boundary" | #737, #2001, F13, F26, F30, F37, F53, #1595, and the last box of #945 (#2127: by the decision above) |
-| Before the feature is switched on | F7, F11, F21, F35, F43, F54 |
+| Before the feature is switched on | F7, F11, F21 (service workers only), F35, F43, F54 |
+
+#1600 is done. F21 is a condition of service workers only, not of the split or of the lockdown.
 
 #1783 itself says "before the split"; what it bounds is kept in one process too, so this page does not hold the split
 for it. [#700](https://github.com/preck-dev/project-sisu/issues/700) names #945 before the lockdown default; this page
@@ -261,7 +264,7 @@ Sizes: small is one card or less, middle is two or three, large is more.
 | --- | --- | --- | --- |
 | 1 | Measure what an honest page can leave waiting in the first process (one fast sender, one heavy real page; the share of shared memory in a long session); a change only if it is not far below 1 GiB (#719) | A person with a heavy page or a tab open for long | middle |
 | 2 | **Split** on by default on Windows, with a way off, the checks in both modes (with #1197's last box, #1795 and #1084, and the texts, which promise no protection) | Everyone: one failing page can end the whole browser | middle |
-| 3 | What the first process takes from a content process is checked: numbers held to their sender, the shared region looked at, fonts checked before they are read (#1600, #1999, #684; F27, F28, F42) | Protection | large |
+| 3 | What the first process takes from a content process is checked: numbers held to their sender (done, #1600), the shared region looked at, fonts checked before they are read (#1999, #684; F27, F28, F42) | Protection | large |
 | 4 | Bounds and waits (#2108, #1530, #1783, #771, #533, the rest of #719; F29, F33, F34, F39) | Protection: one page can stop the browser | large |
 | 5 | **Lockdown** on by default on Windows: a page for a system where it cannot start, Windows 10 tried (#944), the texts say "not a boundary" | Everyone, as protection | middle |
 | 6 | A memory budget for each content process (#2127), before `WebAssembly` on Boa is in a download | A person with heavy pages; protection | middle |

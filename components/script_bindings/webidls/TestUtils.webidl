@@ -18,3 +18,8 @@ partial namespace TestUtils {
   // All that this process keeps.
   unsigned long long keptScriptBytes();
 };
+
+// Ours: a promise that stays pending. Another thread held it and has let go of it before this returns.
+partial namespace TestUtils {
+  [NewObject] Promise<undefined> promiseDroppedElsewhere();
+};
