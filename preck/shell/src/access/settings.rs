@@ -109,6 +109,13 @@ pub(super) fn settings_nodes(
                 node.add_action(Action::Click);
             }
         }
+        if let SettingsKind::Disclosure { open } = item.kind {
+            node.add_action(if open {
+                Action::Collapse
+            } else {
+                Action::Expand
+            });
+        }
         nodes.push((settings_node(index), node));
     }
 }

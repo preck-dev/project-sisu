@@ -198,7 +198,7 @@ pub const ENGINES: [Engine; 9] = [
         parameter: "q",
         answers: [false, false, true],
         why: "By its own privacy policy, it makes no advertising profile without your consent, but it keeps a scrambled form of your IP address and sends part of the address, and for security sometimes all of it, to Microsoft.",
-        short: "No profile unless you agree; your IP can go to Microsoft.",
+        short: "No ad profile unless you agree; your IP can go to Microsoft.",
         keeps: "a scrambled form of your IP address with details of your search, for statistics, for 25 months.",
         results: "its own, and Microsoft Bing where it has none.",
         country: "France",
