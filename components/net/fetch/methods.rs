@@ -60,6 +60,7 @@ use crate::fetch::fetch_params::{
     ConsumePreloadedResources, FetchParams, SharedPreloadedResources,
 };
 use crate::filemanager_thread::FileManager;
+use crate::hsts::is_host_preloaded;
 use crate::http_loader::{
     BackpressureGuard, HttpState, determine_requests_referrer, http_fetch, set_default_accept,
     wait_for_the_note,
@@ -1675,11 +1676,12 @@ fn should_upgrade_request_to_potentially_trustworthy(
         // request’s header list if any of the following criteria are met:
         // * request’s URL is not a potentially trustworthy URL
         // * request’s URL's host is not a preloadable HSTS host
+        // Only the preloaded list is asked, not the hosts learned from response headers.
         if !is_url_potentially_trustworthy(&context.protocols, &request.current_url()) ||
             request
                 .current_url()
-                .host_str()
-                .is_none_or(|host| context.state.hsts_list.read().is_host_secure(host))
+                .domain()
+                .is_none_or(|domain| !is_host_preloaded(domain))
         {
             debug!("Appending the Upgrade-Insecure-Requests header to request’s header list");
             request
