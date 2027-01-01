@@ -674,8 +674,16 @@ fn the_files_that_describe_the_machine_can_be_read_and_nothing_next_to_them() {
             .iter()
             .filter(|line| line.starts_with("time zone or allocator "))
         {
+            // The zone's files are refused unless the engine reads them (issue #1976).
+            let refused = !cfg!(feature = "engine-reads-the-time-zone") &&
+                !line.contains("/proc/sys/vm/overcommit_memory");
             assert!(
-                line.ends_with(": ok") || line.ends_with(": error NotFound (os error 2)"),
+                if refused {
+                    line.ends_with(not_listed(&run.log)) ||
+                        line.ends_with(": error NotFound (os error 2)")
+                } else {
+                    line.ends_with(": ok") || line.ends_with(": error NotFound (os error 2)")
+                },
                 "{line}\nthe log:\n{}",
                 run.log
             );

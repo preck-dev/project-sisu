@@ -121,7 +121,7 @@ Under Landlock it can also `stat` and `readlink` every path, so that the numbers
 
 ### 2.6 The files that describe the machine
 
-Added by #94 ([process-other-files.md, section 5](process-other-files.md#5-the-files-that-describe-the-machine)). The C library, the JavaScript engine and Rust's standard library read a few files of `/proc` and `/sys` in every content process, in code that Servo does not own: `MACHINE_INFORMATION` in `preck/process/src/linux.rs` is a list of exact paths, with the time zone database's directories and one pattern (a core's `cpu_capacity`). The rule over paths of [2.5](#25-the-rule-over-paths) leaves exactly these.
+Added by #94 ([process-other-files.md, section 5](process-other-files.md#5-the-files-that-describe-the-machine)). The C library, the JavaScript engine and Rust's standard library read a few files of `/proc` and `/sys` in every content process, in code that Servo does not own: `MACHINE_INFORMATION` in `preck/process/src/linux.rs` is a list of exact paths, with the time zone's files where the engine reads them ([#1976](https://github.com/preck-dev/project-sisu/issues/1976): SpiderMonkey does, Boa's build does not) and one pattern (a core's `cpu_capacity`). The rule over paths of [2.5](#25-the-rule-over-paths) leaves exactly these.
 
 **The `stat` file of a thread is refused.** `mozglue` reads `/proc/self/task/<id>/stat` and `/proc/self/stat` to work out when the process was started. The first cannot be listed without the directory, so the read fails and `mozglue` takes the time at which the program's start-up code ran, which is a little later. The log of the files says nothing about this one refusal.
 

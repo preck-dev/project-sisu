@@ -146,6 +146,12 @@ impl BlockedDays {
         (self.on && (blocks || total > 0)).then(|| strings::blocked_in_seven_days(total))
     }
 
+    /// The number of the new tab page's card, if the card has something to say.
+    pub fn card(&self, blocks: bool, today: u64) -> Option<u64> {
+        let total = self.total(today);
+        (self.on && blocks && total > 0).then_some(total)
+    }
+
     /// Writes the file if there is something new and the last write is not just now.
     pub fn save_soon(&mut self) {
         if self
@@ -301,6 +307,17 @@ mod tests {
             std::fs::read_to_string(&file).expect("still there"),
             "not the form"
         );
+    }
+
+    #[test]
+    fn the_card_is_there_only_with_something_to_say() {
+        let mut count = BlockedDays::open(None, true);
+        assert_eq!(count.card(true, 5), None);
+        count.see(&stop(), 5);
+        assert_eq!(count.card(true, 5), Some(1));
+        assert_eq!(count.card(false, 5), None);
+        count.switch(false);
+        assert_eq!(count.card(true, 5), None);
     }
 
     #[test]

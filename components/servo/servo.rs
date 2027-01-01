@@ -1249,6 +1249,7 @@ impl Servo {
         let mut opts = builder.opts.map(|opts| *opts).unwrap_or_default();
         // Found out here, before any content process: one that is locked down cannot (issue #1932).
         opts.time_zone = time_zone::checked(opts.time_zone.or_else(time_zone::of_the_system));
+        opts.system_locale = opts.system_locale.or_else(net_traits::system_locale);
         opts::initialize_options(opts);
         let opts = opts::get();
 
