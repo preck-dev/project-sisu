@@ -16,6 +16,8 @@ The releasing steps ([releasing.md](releasing.md), step 4) hold this page to a r
 - **Not covered:** the crates (the licence page and the `Dependencies` check, [checks/dependencies.md](checks/dependencies.md#dependencies)); Servo's own files and ours ([licences.md](licences.md)); what the build needs only while it is being made (the C and C++ compilers, `libclang` for `bindgen`, CMake, NASM, Python, the Windows SDK): none of it is in a package. macOS is not built; [section 3](#3-macos).
 - **Checked against:** the Windows files of two real downloads, the test build of commit `4d5f3b8` (a debug build, artefact `windows-test-build-4d5f3b8…`) and the published test release `v0.2.0-rc.1` (a release build): 91 DLLs, and the same 91 in both. After issue #269, two trial builds of the change, made as a push to a branch of the pull request (the run for a push to `dev` cannot be tried before the merge): the Windows check's download (run 48890847534, artefact `windows-test-build-5ac7e6c0…`, a debug build) and the release zip (run 48890847492, a release build). Both hold **five DLLs**, the ones of section 1.1 (`api-ms-win-crt-runtime-l1-1-0.dll`, `libEGL.dll`, `libGLESv2.dll`, `msvcp140.dll`, `vcruntime140.dll`), the files `LICENSE`, `README.txt`, `SOURCE.txt` and `resources`, and three files in `licences\` (`ANGLE-LICENSE.txt`, `index.txt`, `Microsoft-VC-Redist.txt`); no name in either starts with `gst`, `avcodec` or `glib`. The linked code against `Cargo.lock` of `dev` at `b5ce8a5` (`cargo tree` ran in the build container on a tree whose `Cargo.lock` is that of `dev` a few commits earlier, with one line of difference) (for both targets: which crates have a `links` key or a C or C++ build step), against the sources of those crates, and against the object files that a Linux debug build made from them. The Linux libraries against `readelf` and `ldd` of a debug build in the team's container (Debian 13). 11 December 2026.
 
+- **Checked again for 0.9.0** (1 January 2027), from the two published files: the Windows zip holds the same five DLLs, and the Linux archive no shared library. What that reading found is in [licences-review-0.9.0.md](licences-review-0.9.0.md).
+
 ## How a published build gives its notice
 
 | Where | What it holds | Which libraries |
@@ -25,7 +27,7 @@ The releasing steps ([releasing.md](releasing.md), step 4) hold this page to a r
 | `LICENSE`, `SOURCE.txt`, `README.txt` in the zip | The licence of the programs, the commit that was built with the address of its source, and a pointer to `licences\index.txt`. | The programs; source of the whole build |
 | This repository, at the commit named in `SOURCE.txt` | The source of the programs and of `Cargo.lock`, which names the exact version of each crate, so also of the C and C++ code that is inside the crates. | All code linked into the programs |
 
-Where a licence asks for more than a notice (the LGPL), no published build is under it any more: the Windows download carries no LGPL library ([section 4](#4-gstreamer-the-decision)).
+Where a licence asks for more than a notice (the LGPL): the Windows download carries nothing under it any more ([section 4](#4-gstreamer-the-decision)). The Linux download carries no LGPL library either, but its program holds code that is made from one file under the LGPL 2.1 or later: `blur.xml` of KDE's Plasma Wayland Protocols, through the crate `wayland-protocols-plasma`, which `winit` uses. Its notice is not on the licence page yet: fix H in [licences-review-0.9.0.md](licences-review-0.9.0.md#the-fixes).
 
 ## 1. Windows (x86-64)
 
