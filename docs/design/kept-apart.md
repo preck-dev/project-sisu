@@ -13,7 +13,7 @@
 - **Two keys, both made by the first process** from what it already notes of each page (`net_traits::third_party::Above`). No key is taken from what a content process says.
 - **The network is always kept apart,** whatever the setting for cookies says, in private windows too: cache, preflights, connections and TLS sessions. There is no exception for a site.
 - **Cookies and storage of an embedded site are kept apart when `cookies.third_party` is `partitioned`.** `blocked` stays as it is today. A private window always refuses, as today.
-- **HSTS gets no key.** A host's own wish is followed only where that host is not embedded. That needs no new file and tells nobody anything.
+- **HSTS gets no key.** A host's own wish is taken and followed only where that host is not embedded. That needs no new file and tells nobody anything.
 - **Workers are always apart,** also where the setting or an exception allows embedded sites their cookies (#2126).
 - **Nobody's profile has to be converted.** What a site keeps as a site of its own stays where it is, under the name it has.
 - **The cost in our recordings is small:** of the 14 sites, one would fetch scripts again that an earlier one had brought, 2.0 % of all script bytes. It is a count, not a time ([below](#what-it-costs)).
@@ -51,7 +51,7 @@ Ordinary and private pages have separate stores throughout (`HttpState`, `Storag
 | TLS of WebSockets | `http_loader.rs`, `http_network_fetch`: a new configuration for each | shared with nothing | no |
 | Places for connections | `connections.rs`, `State::sites`, `State::shares` | destination site; tab | no |
 | DNS answers | `door.rs`, `DirectConnector`: asks the system each time. We keep none | the system's | no |
-| HSTS | `hsts.rs`, `HstsList::is_host_secure`, `apply_hsts_rules`; taken from answers in `http_network_fetch` and `process_ws_response`, not for embedded sites | host | `hsts_list.json` |
+| HSTS | `hsts.rs`, `HstsList::is_host_secure`, `apply_hsts_rules`; taken from answers in `http_network_fetch` and `process_ws_response` where `may_use_cookies` says yes: from embedded sites only with `allowed` or an exception | host | `hsts_list.json` |
 | Cookies | `cookie_storage.rs`, `CookieStorage::cookies_map` | registered domain, then the cookie's own rules. Embedded sites are refused (`http_loader.rs`, `may_use_cookies`) | `cookie_jar.json` |
 | Passwords of HTTP sign-ins | `resource_thread.rs`, `AuthCache`; `http_loader.rs`, `auth_from_cache` | origin. Embedded sites are refused | deleted at each start and close |
 | Preloads | `fetch/preload_store.rs`, `PreloadStore` | the page | no |
@@ -111,6 +111,8 @@ pub struct NetworkPartition {
 - **The cache and the preflights use the whole key. Connections and TLS sessions use `top` and whether there is an `inner`.** Two embedded sites in one page cannot ask the cache about each other; a connection for each of them too would cost many handshakes. Chromium cuts at the same place.
 - **A page of the top site inside another site's frame counts as embedded** (`inner` is then the same site as `top`), as it does for cookies today.
 - It is worked out in `main_fetch`, which runs once for each address of a redirect, and is kept in `FetchParams`, **not in `Request`**: a content process writes the request. `main_fetch` first waits for the note of the page (`wait_for_the_note`), which today only requests with credentials do.
+- **Two places make new `FetchParams` after that and do not pass `main_fetch` again. Both take the partition over from the request they are made for:** step 8.2 of `http_network_or_cache_fetch`, whose new params serve the request that is repeated (`ask_again`) and the one after a sign-in; and `cors_preflight_fetch`, which is given only the request today.
+- **A missing partition is never the browser's own.** `FetchParams::new` asks for an `Option<NetworkPartition>`, without a default. `None` means "not worked out yet" and is right only for the two callers that go on to `main_fetch` (`fetch/methods.rs`, and the redirect in `resource_thread.rs`). If the cache, the preflights or the connections meet `None`, they take an opaque site, so the request shares with nobody. The browser's own partition is given only where the request names no page.
 - The document's origin is the one that `may_use_cookies` uses, so what checks 7 and 8 of the broker hold a process to holds here too.
 - `client.network_partition_key` stays for the standard's steps in script, and the network stops reading it.
 
@@ -150,9 +152,11 @@ pub enum Kept {
 
 **DNS.** Nothing to key: we keep no answers, and the system's own cache is not ours to divide. A page can go on asking by time whether the computer has looked up a name lately, as in the other browsers wherever the system keeps answers. This is the part of the first criterion that cannot be met without a resolver of our own.
 
-**HSTS.** The list that comes with the browser holds for every request, as now. What a host asked for itself is followed only if the request is a tab's navigation or is not embedded and goes to the site of its own page. Every place in `components/net` that asks the list goes through one function that is given the partition.
+**HSTS.** The list that comes with the browser holds for every request, as now. What a host asks for itself is **taken and followed by one rule**: the partition has no `inner`, and the address is of the site `top`. That is a tab's navigation, or a request of a page that is not embedded to its own site. Requests of the browser itself count too, as now. Every place in `components/net` that asks the list or writes to it goes through one function that is given the partition and the address.
 
-- Why not a key, as in Firefox: it would need a new file format, and an embedded site could then still write a mark below each site. Here it can neither write (today) nor read.
+- "No `inner`" alone is not enough: a picture of c in the page of a has none either, and could then leave a mark.
+- Today `may_use_cookies` decides what is taken, in `http_network_fetch` and for `process_ws_response` (`takes_cookies`). With `allowed` or an exception it says yes for embedded sites too, and `Kept::Below` must not become another yes. So both places stop asking it for HSTS, and neither the setting, an exception nor `Kept` has a say.
+- Why not a key, as in Firefox: it would need a new file format, and an embedded site could then still write a mark below each site. With this rule it can neither write nor read.
 - What is lost: a page that itself came without encryption, and embeds something by an `http:` address, no longer gets it over TLS because of an earlier visit. On an encrypted page such a request is upgraded or blocked as mixed content before that.
 
 **Cookies.** `CookieStorage` gets a second map beside `cookies_map`: by top site, then as now. A request, its answer, `document.cookie`, `cookieStore` and its listeners use the map that `Kept` names. The messages for cookies name the partition, and the broker passes one only if a page of the process has it. 150 cookies for a host hold in each partition; all partitions together keep at most 3,000, the longest unused go first. The attribute `Partitioned` needs nothing: here every cookie of an embedded site is apart. Passwords of HTTP sign-ins stay refused to embedded sites.
@@ -206,7 +210,7 @@ The window keeps three things of sites between runs ([data-folder.md](ux/data-fo
 
 **Going back to an older version** must not fail either:
 
-- Cookies kept apart are a new field of `cookie_jar.json`. An older version leaves it out when it reads and writes the file: those cookies are lost, and none becomes an ordinary one. They must not go into `cookies_map` under a made-up name.
+- Cookies kept apart are a new field of `cookie_jar.json`, **with `#[serde(default)]`**: without it the file of the version before does not parse, the jar begins empty (`create_public_http_state`), and everybody is signed out. An older version leaves it out when it reads and writes the file: those cookies are lost, and none becomes an ordinary one. They must not go into `cookies_map` under a made-up name.
 - The list of embedded `localStorage` is a file of its own, `localstorage-embedded.json`. An older version stops with an error at a name in `localstorage.json` that is no address (`SiteDataManager::site_data`). It leaves the folders of embedded sites lying until the data is deleted at close or the newer version is back.
 - An older version takes the value `partitioned` for `blocked`: only `allowed` allows (`settings/window.rs`, `embedded`).
 
@@ -218,12 +222,12 @@ Each step is a pull request with its tests, and `dev` is whole after each. **1 c
 
 | | What | Where | Done when |
 | --- | --- | --- | --- |
-| 1 | `NetworkPartition`, worked out in `main_fetch` and kept in `FetchParams`; `Partition` and `worker_partition`. An engine preference `network_apart_enabled`, on, only so that one build can be measured both ways; it is not in Settings | `shared/net/third_party.rs`, `net/fetch/methods.rs`, `fetch_params.rs` | Unit tests for each row of [the table](#for-the-network), with redirects, a page of the top site inside another one, a sandboxed page, a page never noted |
+| 1 | `NetworkPartition`, worked out in `main_fetch` and kept in `FetchParams`; `Partition` and `worker_partition`. An engine preference `network_apart_enabled`, on, only so that one build can be measured both ways; it is not in Settings | `shared/net/third_party.rs`, `net/fetch/methods.rs`, `fetch_params.rs` | Unit tests for each row of [the table](#for-the-network), with redirects, a page of the top site inside another one, a sandboxed page, a page never noted. Tests that the preflight, the request repeated by `ask_again` and the one after a sign-in have the partition of the request they belong to, and that `None` shares with nobody |
 | 2 | HTTP cache, in memory and on disk; preflights; texts of `<style>` elements | `http_cache.rs`, `disk_cache.rs`, `cors_cache.rs`, `http_loader.rs`; `stylesheetcontentscache.rs` | The tests below; `docs/http-cache.md` says it |
 | 3 | A client for each partition, with TLS sessions of its own; places by destination and top site | `connector.rs`, `http_loader.rs`, `connections.rs` | The tests below; a test that the 65th client ends the oldest and breaks off no request; `connections.md` says it |
-| 4 | HSTS: a host's own wish only where it is not embedded | `hsts.rs`, and every caller | The tests below |
+| 4 | HSTS: a host's own wish taken and followed only where it is not embedded, whatever the setting for cookies | `hsts.rs`, and every caller; for what is taken `http_network_fetch` and `process_ws_response` | The tests below, with `blocked`, `allowed` and an exception |
 | 5 | `StorageKey` with the partition through all storage threads and messages; the broker checks it as it checks `blob:` addresses (`has_blob_partition`); clearing. Nothing changes for pages yet: nobody gets `Below` | `shared/storage`, `storage`, `script/dom/storage`, `indexeddb`, `serviceworker/cachestorage.rs`, `preck/broker/src/storage.rs`, `site_data_manager.rs` | A folder written by the version before is read unchanged; a folder written by this one is read by the version before |
-| 6 | Cookies apart, with the broker's check | `cookie_storage.rs`, `http_loader.rs`, `websocket_loader.rs`, `resource_thread.rs`, `document.rs`, `cookiestore`, `preck/broker` | The same two for `cookie_jar.json` |
+| 6 | Cookies apart, with the broker's check | `cookie_storage.rs`, `http_loader.rs`, `websocket_loader.rs`, `resource_thread.rs`, `document.rs`, `cookiestore`, `preck/broker` | The same two for `cookie_jar.json`; the first with a file that lacks the new field, whose cookies are all still there |
 | 7 | Workers, channels and `storage` events (#2126) | `constellation.rs`, `sharedworker.rs`, `serviceworker_updates.rs`, `broadcastchannel.rs`, `sharedworker_manager.rs`, `preck/broker` | Closes #2126: with an exception for both of two top sites, the same shared worker address in a frame of each gives two workers; two tabs of one site share one |
 | 8 | The value `partitioned`: preference `network_cookies_third_party_partitioned` beside `.._blocked`, which stays true with it, so that code that does not know the new one refuses; the setting, its words, the panel of the site button, the usual value of "User-friendly" | `prefs.rs`, `third_party.rs`, `preck/shell/src/settings`, `first-run.md`, `ux/settings.md`, `third-party.md`, `limitations.md` | In the window: an embedded site signs in, is still signed in after a restart, and is not below another site |
 | 9 | The cost, before and after with one build and the preference of step 1, rounds in turns | a page in `docs/measurements` | Ten sites: 1, 7, 9, 10, 11, 19, 30, 42, 43, 50. One visit each in order, then all again. For each: time until loaded, requests, bytes, new connections and handshakes, memory of the cache. Recorded visits for the time, as live sites change |
@@ -239,10 +243,11 @@ Step 5 is the largest by the number of places, step 3 the one with the most risk
 | HTTP cache: a picture, a script, a frame's page, a preload | the request again below b |
 | HTTP cache: a frame of c and a frame of d below a | the same address asked by each |
 | Preflights, from a page and from a dedicated worker | `OPTIONS` again below b |
-| Connections, HTTP/1.1 and HTTP/2 | another connection below b, and another for c's own frame than for the page's picture from c |
+| Connections, HTTP/1.1 and HTTP/2 | another connection below b, and another for c's own frame than for the page's picture from c. The same for a preflight and for the request after a sign-in |
 | TLS sessions | a full handshake below b after the connection of a has closed |
 | Places for connections | with c's share below a filled, a request to c below b goes out at once |
-| HSTS | c visited in a tab and asked by `http:` in a page without encryption: the request comes without encryption; c typed into the address field: over TLS |
+| HSTS, taken | c below a sends the header, as a picture, as a frame and for a WebSocket, each with `allowed` too; then c is opened by `http:` in a tab: the request comes without encryption |
+| HSTS, followed | c visited in a tab and asked by `http:` in a page without encryption: the request comes without encryption; c typed into the address field: over TLS |
 | Cookies, each kind of storage, channels, workers | what was kept below a is not there below b, nor in c's own tab; it is there below a after a restart |
 
 **Web platform tests** to watch: `fetch/http-cache/split-cache.html`, `fetch/connection-pool/network-partition-key.html`, `cors/preflight-cache-partitioning.sub.window.js`, `IndexedDB/idb-partitioned-*`, `cookies/partitioned-cookies/`, `FileAPI/BlobURL/cross-partition*`.
