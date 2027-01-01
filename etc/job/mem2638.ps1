@@ -35,6 +35,18 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool MoveWindow(System.IntPtr h, int x, int y, int w, int t, bool repaint);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, int data, System.IntPtr extra);
+delegate bool EnumProc(System.IntPtr h, System.IntPtr l);
+[DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, System.IntPtr l);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(System.IntPtr h);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n);
+public static string Text(System.IntPtr h) { var s = new System.Text.StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
+// Every visible window of a process: .NET's MainWindowHandle may name another than the browser's.
+public static System.Collections.Generic.List<System.IntPtr> Windows(int id) {
+  var found = new System.Collections.Generic.List<System.IntPtr>();
+  EnumWindows((h, l) => { uint pid; GetWindowThreadProcessId(h, out pid); if (pid == id && IsWindowVisible(h)) found.Add(h); return true; }, System.IntPtr.Zero);
+  return found;
+}
 '@
 
 $probe = "$env:RUNNER_TEMP\probe"
@@ -42,8 +54,8 @@ $prof = "$env:RUNNER_TEMP\prof-mem"
 New-Item -ItemType Directory -Force $probe, $prof | Out-Null
 $env:PRECK_PROBE_DIR = $probe
 
-function Title { $p.Refresh(); $p.MainWindowTitle }
-function Front { [void][W.U]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep -Milliseconds 300 }
+function Title { [W.U]::Text($script:window) }
+function Front { [void][W.U]::SetForegroundWindow($script:window); Start-Sleep -Milliseconds 300 }
 function Keys($k) { Front; [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 300 }
 function Go($url) { Keys '^l'; Keys $url; Keys '{ENTER}' }
 function Wheel($n) { [void][W.U]::SetCursorPos(600, 500); foreach ($i in 1..$n) { [W.U]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); Start-Sleep -Milliseconds 100 } }
@@ -89,9 +101,15 @@ if ($part -eq 3) {
   $first = 'https://en.wikipedia.org/wiki/Web_browser'
 }
 $p = Start-Process $exe -ArgumentList '--profile', $prof, $first -PassThru
-foreach ($i in 1..200) { Start-Sleep -Milliseconds 100; $p.Refresh(); if ($p.MainWindowHandle -ne 0) { break } }
-if ($p.MainWindowHandle -eq 0) { throw 'no window' }
-[void][W.U]::MoveWindow($p.MainWindowHandle, 0, 0, 1200, 1000, $true)
+$window = [IntPtr]::Zero
+foreach ($i in 1..600) {
+  Start-Sleep -Milliseconds 100
+  foreach ($h in [W.U]::Windows($p.Id)) { if ([W.U]::Text($h) -like '*Preck') { $window = $h } }
+  if ($window -ne [IntPtr]::Zero) { break }
+}
+foreach ($h in [W.U]::Windows($p.Id)) { "window $h '$([W.U]::Text($h))'" }
+if ($window -eq [IntPtr]::Zero) { Screen 'no-window'; throw 'no window of the browser' }
+[void][W.U]::MoveWindow($window, 0, 0, 1200, 1000, $true)
 Start-Sleep 8
 
 if ($part -eq 3) {
@@ -114,7 +132,11 @@ if ($part -eq 3) {
     'www.yahoo.com/entertainment/', 'www.twitch.tv/p/en/about/', 'open.spotify.com/genre/section0JQ5DAqbMKFEC4WFtoNRpw', 'www.washingtonpost.com/technology/', 'duckduckgo.com/duckduckgo-help-pages/',
     'en.wikipedia.org/wiki/Internet', 'www.youtube.com/', 'www.amazon.com/', 'github.com/python/cpython', 'www.bbc.com/innovation',
     'www.yahoo.com/tech/', 'www.twitch.tv/jobs', 'open.spotify.com/', 'www.washingtonpost.com/sports/')
-  foreach ($u in $sites) { Keys '^t'; Go $u; Start-Sleep 8; "opened $u title $(Title)" }
+  # Stop at once if the keys do not arrive: half an hour with one tab says nothing.
+  foreach ($u in $sites) {
+    $before = Title; Keys '^t'; Go $u; Start-Sleep 8; $after = Title; "opened $u title $after"
+    if ($after -eq $before) { Screen 'not-opened'; throw "the tab for $u did not open" }
+  }
   $clock = [Diagnostics.Stopwatch]::StartNew()
   Mem 'minute-0'
   $failed = 0
