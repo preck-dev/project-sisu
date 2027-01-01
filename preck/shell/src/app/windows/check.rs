@@ -84,6 +84,8 @@ pub(super) struct Run {
     pictures: Option<PathBuf>,
     /// How often the server was asked for the page with the field.
     fields: Arc<AtomicUsize>,
+    /// How often the page was asked again whether it has the focus.
+    asked_again: u32,
 }
 
 impl Run {
@@ -96,6 +98,7 @@ impl Run {
             server: serve(fields.clone()),
             pictures,
             fields,
+            asked_again: 0,
         }
     }
 }
@@ -368,9 +371,12 @@ impl Windows {
             (Step::Still, [(id, a)]) if titled(a, "read:a=1") => {
                 ok("the first window loads a page after that");
                 let id = *id;
-                // The address was typed, so the field has the keyboard and the page has no
-                // focus. It gets the keyboard as from a click on it.
-                let page = self.one(id, Message::AddressFocused(false));
+                // The system may not have given the focus back to this window (a server with no
+                // window manager), and the address field may have the keyboard: both are said,
+                // as by a click on the page.
+                let window = self.one(id, Message::WindowFocused);
+                let keyboard = self.one(id, Message::AddressFocused(false));
+                let page = Task::batch([window, keyboard]);
                 if let [(_, a)] = &self.open[..] {
                     ask(a, HAS_FOCUS);
                 }
@@ -402,6 +408,23 @@ impl Windows {
                     Step::Field,
                     Task::batch([opened, self.check_opens(0, "field")]),
                 )
+            },
+            // The engine tells the page on another thread: it is asked until it answers as
+            // expected, or the time of the check is over.
+            (Step::Focused | Step::Unfocused | Step::Refocused, [(_, a)]) => {
+                ask(a, HAS_FOCUS);
+                let (focused, keyboard) = (a.focused, a.page_has_keyboard());
+                if let Some(run) = self.check.as_mut() {
+                    run.asked_again += 1;
+                    // Once, for whoever reads of a run that hung here.
+                    if run.asked_again == 100 {
+                        note!(
+                            "preck-shell: the page still answers otherwise: window focused \
+                             {focused}, page has the keyboard {keyboard}"
+                        );
+                    }
+                }
+                return Task::none();
             },
             (Step::Field, [(_, a)]) if a.tabs.len() == 2 && titled(a, "field") => {
                 ask(a, TYPE);
