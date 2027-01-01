@@ -337,7 +337,7 @@ fn test_the_ways_a_page_comes_into_being(multiprocess: bool) {
         opened: RefCell::default(),
     });
     let tab = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
-        .delegate(opens)
+        .delegate(opens.clone())
         .url(sites.at("a.localhost", "set"))
         .build();
     sites.cookies_of(&servo_test, "a.localhost", "/set");
@@ -359,6 +359,8 @@ fn test_the_ways_a_page_comes_into_being(multiprocess: bool) {
     }
     // A sandboxed page above is no site.
     assert_eq!(sites.cookies_of(&servo_test, "a.localhost", "/inner"), "");
+    // The window holds the delegate that holds it: Servo would never be shut down.
+    opens.opened.borrow_mut().clear();
 }
 
 fn test_the_ways_a_page_comes_into_being_in_one_process() {
