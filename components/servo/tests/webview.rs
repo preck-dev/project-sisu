@@ -3543,8 +3543,13 @@ fn large_page_in_a_tab_that_keeps_none(url: &Url) -> (ServoTest, WebView, usize,
         preferences.session_history_max_kept_pages = 0;
         builder.preferences(preferences)
     });
-    let webview = web_view_showing(&servo_test, url);
-    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview);
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(url.clone())
+        .build();
+    wait_for_page(&servo_test, &webview, url);
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
     let empty = script_heap_bytes(&servo_test);
     run_script(
         &servo_test,
