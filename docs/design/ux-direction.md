@@ -354,22 +354,25 @@ Assumption: nobody has been interviewed. These four sketches are working guesses
 +------------------------------------------------------------------------------+
 |  <   >   R  | Search or enter an address_                        |        =  |
 +------------------------------------------------------------------------------+
+|                                                           [Customise]        |
+|                    [ G ]  [ W ]  [ M ]  [ + ]                                |
 |                                                                              |
-|    Your sites                                                                |
-|    [ + ]   Nothing is here until you pin a site.                             |
+|              [ Search with <engine> or enter an address       ]              |
 |                                                                              |
-|    Blocked in the last 7 days: 214 requests on 37 sites.                     |
-|    Counted on this computer. Never sent anywhere.                            |
-|                                                                              |
+|         +- Blocked in the last 7 days -+  +- Recently closed ------+         |
+|         | 214                          |  | A page                 |         |
+|         +------------------------------+  +------------------------+         |
 +------------------------------------------------------------------------------+
 ```
 
 The numbers in this drawing, and in the drawing of section 5.6, are made up to show the layout.
 
 - **Opens at once, with the cursor in the address field.**
-- **Shows only the person's own pinned sites,** empty at first, with nothing preset; and one line counting what was blocked, which can be hidden.
-- **Makes no network request.** No icons fetched from a service, no weather, no feed, no "what's new".
-- **No search box in the page.** The address field is the search box; two are a duplicate.
+- **Shows only what is the person's own:** the sites they pinned and visit often, the pages they closed last (three at most) and the count of what was blocked. Nothing is preset, no advertising, no news. A card with nothing to say is not there.
+- **Makes no network request.** No icons fetched from a service, no weather, no feed, no "what's new". The three backgrounds (Night, Dusk, Forest) are drawn by the program, and text keeps a contrast of at least 4.5 to 1 on each.
+- **Has a search field**, by the owner's decision of 1 January 2027, which takes the place of "no search box in the page". It is the address field in another place: what is typed is the tab's address, with the same suggestions and the same Enter.
+- **Every part can be taken off:** "Customise this page" and Settings have the same switches (sites, sites visited often, search field, cards) and the choice of the background.
+- **A private window's page** is plain and dark and only says what the window keeps ([private windows](ux/windows.md), section 4). In high contrast there is no picture.
 
 ### 5.6 How protection is shown
 

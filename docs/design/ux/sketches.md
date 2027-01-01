@@ -102,12 +102,14 @@ The direction and the specifications say in words how the interface is meant to 
 
 *What a new tab shows. It follows [the direction](../ux-direction.md#55-the-new-tab-page), section 5.5.*
 
-1. The page opens with the cursor in the address field. There is no search box in the page: the field is the search box.
-2. The site button has its plain form, a page, because this is not a page from a site (rule SB5). The star is there and greyed, because this page cannot be kept ([bookmarks](bookmarks.md), rule BK4).
-3. Only the person's own pinned sites, and none to begin with. Nothing is preset.
-4. One line that counts what was blocked, which a switch in Settings hides ([settings](settings.md), rule EG5).
+The drawing is of the first page, before issue #2661. The page now has a drawn background, the tiles, a search field, two cards and "Customise this page" ([the direction](../ux-direction.md#55-the-new-tab-page), section 5.5).
 
-**Today:** the page is built with "Your sites" and its one line. Pinning a site does not exist yet, and no line that counts was found among the window's words.
+1. The page opens with the cursor in the address field.
+2. The site button has its plain form, a page, because this is not a page from a site (rule SB5). The star is there and greyed, because this page cannot be kept ([bookmarks](bookmarks.md), rule BK4).
+3. The person's own sites, and none to begin with. Nothing is preset.
+4. What was blocked in the last 7 days, which the switch "Cards" takes off the page.
+
+**Today:** built as section 5.5 of the direction says.
 
 ### 6. The menu
 

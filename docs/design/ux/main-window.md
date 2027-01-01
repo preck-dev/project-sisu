@@ -74,9 +74,9 @@ The label "Use your location?" in the field; the question with an icon of its ki
 
 ### 5. The new tab page
 
-![Sketch 5. A new tab: the address field has the keyboard, and the page has Your sites, a dashed tile with a plus sign, and the line that counts what was blocked.](main-window/05-new-tab.png)
+![Sketch 5. The first form of the new tab page: the address field has the keyboard, and the page has Your sites, a dashed tile with a plus sign, and the line that counts what was blocked.](main-window/05-new-tab.png)
 
-The tab's own icon (a plus sign); the field empty, with "Search or enter an address" and the ring; "Your sites", a dashed tile "Pin a site", "Nothing is here until you pin a site."; a dividing line; a shield, "Blocked in the last 7 days: 214 requests." and "Counted on this computer. Never sent anywhere." Built by #552. The picture also says "on 37 sites", which is left out: counting each site once over several days would need its name to be kept. The tile waits for pinning.
+The picture is of the page before issue #2661. What the page has now is in [the direction](../ux-direction.md#55-the-new-tab-page), section 5.5, and [the window as built](../../shell.md#the-new-tab-page-and-the-welcome-page).
 
 ### 6. The menu
 

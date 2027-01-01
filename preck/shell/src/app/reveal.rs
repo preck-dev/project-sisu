@@ -11,7 +11,6 @@ use iced::advanced::widget::operation::scrollable::{self, AbsoluteOffset};
 
 use super::*;
 use crate::scroll;
-use crate::start_page::{Shows, Stop};
 
 /// An operation that finds where the items `first` and `last` stand in the part `target`, and
 /// where the part is and how far it has scrolled, and then scrolls the part so that the two, and
