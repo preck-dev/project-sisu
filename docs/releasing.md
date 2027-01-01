@@ -190,7 +190,7 @@ unzip -Z1 "$zip" | grep -v -E '^(preck-shell\.exe|preck-wasm-compiler\.exe|LICEN
 git diff --name-only --diff-filter=A origin/servo-upstream "$tag" -- components/default-resources/resources
 ```
 
-The first command compares names, and not what the files hold. The files of `components/default-resources/resources` are inside the program, and most came with Servo. [licences.md](licences.md#files-from-other-projects-that-came-with-servo) says that such files keep the notices Servo left with them, and that it does not list them, so the commands do not settle them: whoever ticks reads the folder and writes down, for each file that is another project's work, where the licence page names it.
+The list of the package compares names, and not what the files hold. The files of `components/default-resources/resources` are inside the program, and most came with Servo. [licences.md](licences.md#files-from-other-projects-that-came-with-servo) says that such files keep the notices Servo left with them, and that it does not list them, so the commands do not settle them: whoever ticks reads the folder and writes down, for each file that is another project's work, where the licence page names it.
 
 Before the tag, for what the tag will hold: `git ls-tree -r --name-only "$release" components/default-resources/resources | grep -i -E '\.(ttf|otf|ttc|woff2?|pfb|bdf)$'` must print nothing, and the last command above, with `"$release"` in place of `"$tag"`, lists what the fork has added.
 
