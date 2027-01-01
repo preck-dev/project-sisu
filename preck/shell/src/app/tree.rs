@@ -464,8 +464,14 @@ impl App {
         if request.target_tree != TreeId::ROOT {
             return self.page_action(request);
         }
-        if matches!(request.action, AccessAction::Click | AccessAction::Focus) &&
-            self.settings.is_some() &&
+        // Expand and Collapse are for "Details" of a search engine.
+        if matches!(
+            request.action,
+            AccessAction::Click |
+                AccessAction::Focus |
+                AccessAction::Expand |
+                AccessAction::Collapse
+        ) && self.settings.is_some() &&
             access::settings_item_of(request.target_node).is_some()
         {
             return self.settings_node_action(&request);

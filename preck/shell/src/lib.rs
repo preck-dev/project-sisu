@@ -177,6 +177,8 @@ pub mod private_parts;
 pub mod report_page;
 pub mod resting;
 pub mod scroll;
+#[cfg(feature = "window")]
+pub mod search_engine_row;
 pub mod search_engines;
 pub mod select;
 #[cfg(feature = "window")]
