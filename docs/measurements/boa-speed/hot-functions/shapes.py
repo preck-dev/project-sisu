@@ -20,10 +20,11 @@ calls      the same with calls
 the rest   makes objects, functions or texts, goes through iterators, throws, ...
 
 Of each shape the second figure is the part in functions that run 1,000 opcodes or more for each call: a way in and out
-with the values copied costs as much as some hundred opcodes, so a shorter function gains nothing.
+with the values copied costs as much as some hundred opcodes, so a shorter function gains little by itself. Functions that
+call each other and are handed over together pay no way between them: groups.py counts that.
 
 The kinds of the values are not known: `a[i]` may be a name in an object and `+` may join texts. So each share is the
-most that a compiler could take, not what it would. Time: each opcode has the price below, in nanoseconds, from the
+most that lies in such functions, not what a compiler would save. Time: each opcode has the price below, in nanoseconds, from the
 replays of ../heat; calls with their frame, without what a built-in does.
 """
 

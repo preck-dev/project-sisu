@@ -15,9 +15,10 @@
 **In short.**
 
 - **It can be done, and at 89 it is large.** With the two functions of its hash handed over by hand, the script thread needs **53 % fewer cycles with WebAssembly's interpreter, Pulley,** in its faster form, **and 73 % fewer with machine code.** Both are upper limits.
-- **But 89 stands alone.** Long functions that only calculate hold 58 % of the opcodes' time there, and at most 10 % at the other 13 positions looked at, at most of them under 4 %.
-- **Recommendation: step 1 now, then step 2 as a trial with an end, and no machine code.** Step 1 is another loop for Pulley, which runs WebAssembly here already: it makes the hash twice as fast as Pulley's loop of today, and every page with WebAssembly has it. Step 2 finds out whether a program can do what was done here by hand. Neither changes what a page's process may do.
-- **Most of the gain at 89 needs no machine code.** What machine code adds there is 20 of the 73 points, for a change in what the lockdown can promise (section 3).
+- **Elsewhere it depends on functions that call each other.** Taken one by one, long functions that only calculate hold 58 % of the opcodes' time at 89 and little at the other 13 positions. But calls between functions that are handed over together stay in the module. Counted so, Pulley could save up to a third of the opcodes' time at 14, 15 % at 95 and 8 to 13 % at 57, **if their arrays and outer variables can live in the module; if not, nothing.** That is calculated, not tried.
+- **Machine code could save more, and at every position:** by the same calculation at most 33 to 78 % of the opcodes' time, and 13 to 44 % if arrays and outer variables stay with the engine. Both take the kinds of all values as known.
+- **Recommendation: step 1 now, then step 2 as a trial with an end, and no machine code.** Step 1 is another loop for Pulley, which runs WebAssembly here already: it makes the hash twice as fast as Pulley's loop of today. **It reaches builds of `dev` only, nobody who downloads:** downloads still run on SpiderMonkey, and the first release on Boa has `WebAssembly` off until content processes and their lockdown are on by default ([#2131](https://github.com/preck-dev/project-sisu/issues/2131), [download.md](download.md)). Step 2 finds out whether a program can do what was done here by hand, for the hash of 89 and for a group of functions of 14. Neither changes what a page's process may do.
+- **Most of the gain at 89 needs no machine code.** What machine code adds there is 20 of the 73 points (measured without the compiler's optimisations, which would add about one more), for a change in what the lockdown can promise (section 3).
 
 ## 1. Can it be done?
 
@@ -43,7 +44,7 @@ The page's process could not write that memory, could not make other memory exec
 | The stop for scripts | Wasmtime's epoch, as for WebAssembly today | in all figures here |
 | A value of another kind than expected | The module worked on copies: throw them away and run the function in the interpreter. Right only if it has asked the engine for nothing that can be seen from outside | the lost run |
 
-For comparison, a call from script to script costs about 300 cycles in Boa. So short functions gain nothing, and a function that calls others gains only between its calls.
+For comparison, a call from script to script costs about 300 cycles in Boa. A way into Pulley costs more than that, so there a short function gains little or nothing **by itself**; into machine code it costs about as much as the call. Between two functions that are handed over together there is no way in and out at all: the call stays in the module.
 
 ## 2. What it would win
 
@@ -55,19 +56,20 @@ A block of SHA-256, written as the script of 89 has it. Cycles, medians of five 
 | --- | ---: | ---: |
 | Boa today | 149,000 to 169,000 | 1 |
 | With the opcode for turned bits ([beside-calls.md](beside-calls.md)) | 126,000 to 137,000 | 1.1 to 1.3 |
-| Pulley as the browser has it | 121,000 to 127,000 | 1.2 to 1.4 |
-| Pulley, the compiler with its optimisations | 74,000 to 77,000 | 1.9 to 2.3 |
-| **Pulley with its tail loop** | **60,000 to 64,000** | **2.4 to 2.7** |
-| **Pulley with both** | **44,000 to 47,000** | **3.2 to 3.8** |
-| Machine code that checks the kind of every value | 54,000 to 59,000 | 2.6 to 3.1 |
-| **Machine code, kinds known** | **3,600 to 4,500** | **38 to 45** |
+| Pulley as the browser has it, without the compiler's optimisations | 121,000 to 127,000 | 1.2 to 1.4 |
+| Pulley, with the compiler's optimisations | 74,000 to 77,000 | 1.9 to 2.3 |
+| **Pulley with its tail loop, without optimisations** | **60,000 to 64,000** | **2.4 to 2.7** |
+| **Pulley with its tail loop and optimisations** | **44,000 to 47,000** | **3.2 to 3.8** |
+| Machine code that checks the kind of every value, without optimisations | 54,000 to 59,000 | 2.6 to 3.1 |
+| **Machine code, kinds known, without optimisations** | **3,600 to 4,500** | **38 to 45** |
+| Machine code, kinds known, with optimisations | 2,400 to 2,700 | 56 to 68 |
 | V8 without compilers | 95,000 to 106,000 | 1.5 to 1.8 |
 | V8 with its simple compiler only | 63,000 to 66,000 | 2.4 to 2.7 |
 | V8 with all compilers | 15,000 to 16,000 | 10 to 11 |
 
 - **Knowing the kinds is the gain, not machine code as such.** Without it machine code is about where V8's simple compiler is, and behind Pulley that has it.
 - **These are upper limits.** The module was written by hand, and the trial takes for granted what a compiler would have to prove: that only the low 32 bits of each number count, that the array is dense, that nobody has changed `hash`.
-- **Short texts gain less.** For texts of one or two blocks it is 4.3 to 4.7 times in machine code and 1.9 to 2.3 in Pulley with both; the rest is the script around the hash.
+- **Short texts gain less.** For texts of one or two blocks it is 4.3 to 4.7 times in machine code and 1.9 to 2.3 in Pulley with its tail loop and optimisations; the rest is the script around the hash.
 - Compiling takes 3 to 6 ms, and 22 to 36 for the form with checks.
 
 ### Position 89 in the browser
@@ -76,20 +78,20 @@ Replays of one recording, today and the trial in turns, with browsers built with
 
 | | First link | Second link | Seconds of the script thread |
 | --- | ---: | ---: | ---: |
-| Pulley, loop of today, compiler with its optimisations | -13.9 % ± 3.2 | -32.5 % ± 7.5 | 19.7 to 17.0, 19.8 to 13.5 |
-| **Pulley, tail loop, compiler with its optimisations** | **-53.0 % ± 2.7** | **-53.7 % ± 4.5** | 18.7 to 9.1, 19.2 to 9.1 |
-| Machine code for the block only | -46.3 % ± 3.4 | -46.4 % ± 9.0 | 19.7 to 10.8, 19.8 to 10.8 |
-| **Machine code for both functions** | **-73.3 % ± 4.0** | **-72.9 % ± 7.6** | 19.7 to 5.6, 19.8 to 5.7 |
+| Pulley, loop of today, with optimisations | -13.9 % ± 3.2 | -32.5 % ± 7.5 | 19.7 to 17.0, 19.8 to 13.5 |
+| **Pulley, tail loop, with optimisations** | **-53.0 % ± 2.7** | **-53.7 % ± 4.5** | 18.7 to 9.1, 19.2 to 9.1 |
+| Machine code for the block only, without optimisations | -46.3 % ± 3.4 | -46.4 % ± 9.0 | 19.7 to 10.8, 19.8 to 10.8 |
+| **Machine code for both functions, without optimisations** | **-73.3 % ± 4.0** | **-72.9 % ± 7.6** | 19.7 to 5.6, 19.8 to 5.7 |
 
+- **Machine code was replayed without the compiler's optimisations, Pulley with them.** With them machine code would save somewhat more: by the small loops a block then costs 1,200 to 1,800 cycles less, out of some 150,000 today, so about one point of the 73.
 - Today's thread needs 85 to 90 G cycles for it. The instructions fall by 58 % with the tail loop and by 81 % with machine code, the same in every round.
-- The loop of today depends much on how the program was linked; with the tail loop the two links are alike.
-- The browser with the tail loop was trained for its profile with a page that hashes; the other was not, and its training has no WebAssembly. So the two rows for Pulley differ in that too.
-- Three of the visits with the second link of the tail loop's browser asked for 1, 6 and 26 things that the recording does not hold. Their instructions are like the others'.
+- With the loop of today the two links differ much, with the tail loop they are alike. The loop need not be the reason: the browser with the tail loop was trained for its profile with a page that hashes, the other was not, and its training has no WebAssembly. So the two rows for Pulley differ in that too. In the small loops, built without a profile, the tail loop is about twice as fast.
+- Four visits asked for things that the recording does not hold: three with the second link of the tail loop's browser (1, 6 and 26 things), and the first with the second link of Pulley's loop of today (2). Their instructions are like the others'.
 - The hash is the work of a human check, so a person waits for it. How much sooner the page can be used was not measured.
 
-### The other positions
+### The other positions, function by function
 
-Two visits each with a browser that counts opcodes by function. Share of the opcodes' time, estimated with a fixed price for each opcode. "Long" means 1,000 opcodes or more for each call, so that the way in and out does not eat the gain.
+Two visits each with a browser that counts opcodes by function. Share of the opcodes' time, estimated with a fixed price for each opcode; what built-in functions, the collector and the page's own work take is not in it. "Long" means 1,000 opcodes or more for each call, so that the way in and out does not eat the gain.
 
 | Position | Long functions without calls | Long functions with calls | Of the latter, plain opcodes |
 | --- | ---: | ---: | ---: |
@@ -104,8 +106,28 @@ Two visits each with a browser that counts opcodes by function. Share of the opc
 | 63 | 1 % | 22 % | 6 % |
 | 28, 56, 84, 94, 99 | 0 to 5 % | 0 to 14 % | 0 to 3 % |
 
-- These shares are the most that could be taken: the kinds of the values are not counted, and `a[i]` may be a name in an object.
-- At 95 and 57, the best cases after 89, a compiler that made all plain opcodes in long functions free would save 13 and 10 % of the opcodes' time. The rest there is calls and properties, which would still go to the engine.
+A page does not always do the same work: in one of two later visits 56 had 23 % in long functions without calls.
+
+### The other positions, with functions that call each other
+
+The table above judges each function by itself and so leaves out short functions, which at 14 and 95 hold much of the time. Two more visits each therefore counted who calls whom. `groups.py` looks for the set of functions whose handing over saves most, with the prices of section 1: each way in from outside, each question to the engine, and nothing for a call inside the set.
+
+**Most that could be saved, % of the opcodes' time.** The columns for Pulley take the kinds as known. First figure: arrays and outer variables live in the module, and copying them is free. Second: they stay with the engine, and each use is a question.
+
+| Position | Pulley, each function alone | Pulley, together | Machine code, kinds checked, together | Machine code, kinds known, together |
+| --- | ---: | ---: | ---: | ---: |
+| 89 | 29 / 0 | 29 / 0 | 49 / 24 | 77 / 44 |
+| **14** | 1 / 0 | **31 to 34 / 0** | 48 to 50 / 4 | 75 to 78 / 17 |
+| 95 | 5 / 0 | 15 / 0 | 45 / 5 | 71 / 13 |
+| 57 | 0 to 3 / 0 | 8 to 13 / 0 | 43 to 45 / 16 to 20 | 67 to 70 / 32 to 37 |
+| 56, its two visits | 0 and 14 / 0 | 0 and 15 / 0 | 24 and 32 / 14 and 19 | 41 and 53 / 28 and 35 |
+| 22, 28, 63, 77, 80, 84, 94, 99, 100 | 0 to 2 / 0 to 1 | 0 to 3 / 0 to 1 | 18 to 29 / 5 to 17 | 33 to 49 / 16 to 33 |
+
+- **Calculated, not tried.** At 89 it can be held against the trial: 77 % for machine code, where the replays gave 73 % of the thread's cycles. For Pulley it gives 29 % where the replays gave 53: it asks for each character of a text, and the trial copied the text in at once.
+- **14 has a real group.** Some 500 functions that call each other hold 46 to 51 % of the opcodes' time behind about 100,000 ways in, with 19 to 20 million calls inside; the ten hottest hold 35 to 39 %. One of them is long and makes many of the calls; the others next to it are short, 13 to 35 opcodes for each call, and work on arrays and outer variables. So everything hangs on where those live.
+- **95 has a smaller one, and not the one that equal counts suggest.** Three functions there have the number 1,078,050 in common and hold 38 % of the time. They do not call each other: the first makes that many calls of a built-in, and the other two are each called that often *by* a built-in, as with `map` or `forEach`. So two of them pay a way in each time. What does belong together is one of the two with a function of 12 opcodes and its other callers: six functions, 35 % of the time. If the loops of such built-ins were handed over too, Pulley could save 30 % at 95 in place of 15; at 14 and 57 that changes at most one point.
+- **How much work that is:** by the same prices the opcodes take about 18 s at 89, 11 to 12 at 14, 8 to 9 at 57 and 3 at 95.
+- **Machine code gains at all positions because its ways and questions are cheap,** and because a call inside the module costs next to nothing. The step from "checked" to "known" kinds is again a large part of it, and nothing here shows that the kinds can be known in these functions.
 
 ## 3. What it means for security
 
@@ -120,8 +142,9 @@ Two visits each with a browser that counts opcodes by function. Share of the opc
 - **The ban means less.** The page's process still cannot make machine code, but new code reaches it, written by another process about scripts of the page. Who takes over the compiler runs code in the page's process.
 - **Experience elsewhere is mixed.** Microsoft Edge had its script compiler in a process of its own from 2017. Project Zero found several faults in that server and expected that "any other attempt to implement out-of-process JIT would encounter similar problems" [1]. Of the V8 faults with a CVE number since 2019, about 45 % were in its compilers [2]. Most of those compilers do far more than this one would.
 - **Wasmtime's own faults count directly.** Its December 2026 releases mended several, among them one of high severity in Winch, a compiler that we do not use [3]. In Pulley the same kind of mistake is serious too, since its bytecode is trusted, but it does not hand out new machine code.
+- **Faster and more exact loops for the page itself.** That helps measurements of time and speculative reads, in a process that may hold other sites.
 
-**What stays:** the lockdown itself, whichever way the code came: files, network and other processes stay out of reach. It is not yet on by default in the download, and with the process split off there is no separate compiler process either. So steps 3 and 4 should reach nobody before both are on.
+**What stays:** the lockdown itself, whichever way the code came: files, network and other processes stay out of reach. It is not on by default anywhere. Without the process split there is no separate compiler process either; the split is on by default in the window on Windows in `dev` since 1 January (#2584), not on Linux. So steps 3 and 4 should reach nobody before both are on.
 
 **A site can be without it.** The interpreter is always there and gives the same results, so a switch for a site, and "off" in private windows, is one question before a function is handed over. For machine code it has to be asked before the page's process starts, because the shared memory is mapped then.
 
@@ -130,13 +153,17 @@ Two visits each with a browser that counts opcodes by function. Share of the opc
 | Step | What | Done when |
 | --- | --- | --- |
 | **1** | **Pulley with its tail loop, for WebAssembly itself,** and a page with WebAssembly in the training for the profile, which has none today | WebAssembly test programs take fewer cycles beyond the spread and none takes more; a loop of 100 million rounds runs on a small stack in every release build for Linux and Windows; the fuzzing of the bridge has run again for a night |
-| 2 | The translator for functions of numbers, as a tool outside the browser | It translates the hash of 89 from Boa's bytecode without help, runs it at least twice as fast as Boa, and 200 processor hours of comparing results with the interpreter show no difference. **If it cannot prove the kinds in the hash, it ends here** |
+| 2 | The translator for functions of numbers, as a tool outside the browser | It translates the hash of 89 from Boa's bytecode without help, runs it at least twice as fast as Boa, and 200 processor hours of comparing results with the interpreter show no difference. Calls between translated functions stay in the module; the second case is the ten hottest functions of the group at 14, with a figure for how much of their arrays and outer variables can live in the module and what the copying costs. **If it cannot prove the kinds in the hash, it ends here.** If only the group fails, step 3 is for pages like 89 alone |
 | 3 | In the browser behind a setting, off by default, with Pulley | Cycles at 89 fall beyond the spread and rise nowhere; the switch for a site works; the Senior has read it |
 | 4 | Machine code | A decision of its own, when the three conditions of [after-switch.md](../boa-machine-code/after-switch.md#5-recommendation) hold. The first, the audited lockdown as the default in the download, does not |
 
+**Whom step 1 reaches:** every page with WebAssembly in a build of `dev`, and no download until a release on Boa has `WebAssembly` on (#2131). It can come first because it is small and the later steps are measured with it, not because anybody waits for it.
+
 **Step 1 has one catch.** Stable Rust does not promise tail calls; Wasmtime ships this loop switched off and asks whoever turns it on to check that the compiler really makes them [4]. That is the reason for the test with the small stack. Debug builds keep the loop of today. The compiler's optimisations stay off for WebAssembly, because large modules take over a second with them ([milestone-8.md](milestone-8.md)); for a single hot function they would be on.
 
-**Is it worth it? At 89 yes:** no other step found so far comes near half of the cycles there. **Against V8's and SpiderMonkey's compilers, as a general answer, no.** Their compilers win on calls, properties and objects, and at 12 slow sites SpiderMonkey with its compilers needs 8.6 s where Boa needs 54.2 ([loop-and-opcodes.md](../boa-machine-code/loop-and-opcodes.md)). This way reaches none of those three. It is an answer for pages that calculate: hashes, proofs of work, perhaps pictures. Among 14 positions that is one.
+**Is it worth it? At 89 yes:** no other step found so far comes near half of the cycles there. **Against V8's and SpiderMonkey's compilers, as a general answer, no.** Their compilers win on calls, properties and objects, and at 12 slow sites SpiderMonkey with its compilers needs 8.6 s where Boa needs 54.2 ([loop-and-opcodes.md](../boa-machine-code/loop-and-opcodes.md)). Of those three this way reaches only calls, and only between functions that are handed over together. It is an answer for pages that calculate: hashes, proofs of work, perhaps pictures. Among 14 positions 89 is the one that was shown; 14 may be a second, and 95 and 57 smaller ones, if step 2 finds that their arrays can live in the module.
+
+**Why no machine code, although it could save more:** its figures away from 89 are limits with every kind known, which nobody has shown for these functions, and its price in section 3 is certain. Step 2 gives the missing answer without that price, since the same translator would serve both.
 
 **Another engine in Rust shows the same line from the other side.** j8 [5] has an optimising compiler for scripts; this is what its own documents say, nothing was run here.
 
@@ -147,7 +174,7 @@ Two visits each with a browser that counts opcodes by function. Share of the opc
 
 Without its compiler j8 is no answer for the hash either: in a comparison under way (#2653) its interpreter needs 0.9 times Boa's instructions for SHA-256.
 
-**What would change this:** more sites of the kind of 89, which `shapes.py` finds, would speak for steps 2 and 3 sooner. If step 3 reaches what the trial shows, little is left at 89 for step 4.
+**What would change this:** more sites of the kind of 89, which `shapes.py` and `groups.py` find, would speak for steps 2 and 3 sooner. If step 3 reaches what the trial shows, little is left at 89 for step 4. If step 2 proves the kinds in the group of 14, the case for step 4 is stronger than the one at 89.
 
 ## Sources
 
