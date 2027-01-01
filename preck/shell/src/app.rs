@@ -125,6 +125,8 @@ mod group_menu;
 mod history_page;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(test)]
+mod keyboard_tests;
 mod location;
 mod menu;
 mod motion;
@@ -1002,6 +1004,9 @@ struct App {
     /// key press that it took last, which the page is not given.
     select: Option<select::Open>,
     select_took: Option<Shortcut>,
+    /// The keys of a Cancel that gave the page the keyboard: the page is given no press of them
+    /// until they are let go.
+    cancel_took: Option<String>,
     /// The request for a file whose system window is open.
     file_dialog: Option<u64>,
     /// Whether Shift is held down, wherever the keyboard is.
@@ -1026,6 +1031,8 @@ struct App {
     /// Whether the window has the keyboard. A tab of a window without it is behind, for what a
     /// page asks (rules WN4 and PG4).
     focused: bool,
+    /// Whether the system has said of this window that it has the keyboard, or has not.
+    focus_heard: bool,
     /// Set once the window is open and has been shown: the page test waits for it. A window on
     /// a start page has no `page_size`, which only the view of a web page reports.
     shown: bool,
@@ -1657,6 +1664,7 @@ impl App {
             Message::Minimised(minimised) => self.set_minimised(minimised),
             Message::WindowFocused => {
                 self.focused = true;
+                self.focus_heard = true;
                 // A page that comes back from minimised is visible before it has the focus.
                 let shown = self.set_minimised(false);
                 if let Some(engine) = &self.engine {
@@ -1672,6 +1680,7 @@ impl App {
             // tell a window, and the answer there is nothing.
             Message::WindowUnfocused => {
                 self.focused = false;
+                self.focus_heard = true;
                 if let Some(engine) = &self.engine {
                     engine.set_window_focused(false);
                 }
@@ -1718,6 +1727,15 @@ impl App {
             },
             Message::Opened(id) => {
                 self.access.window = Some(id);
+                // A window that the system opens without the keyboard is never told that it
+                // has lost it: until the system says that it has it, it has not.
+                if !self.focus_heard {
+                    self.focused = false;
+                    if let Some(engine) = &self.engine {
+                        engine.set_window_focused(false);
+                    }
+                    self.permissions.set_front(false);
+                }
                 let fit = self.fit_window();
                 limit::step("attaching the accessibility adapter");
                 let own_title_bar = self.chrome.is_some();

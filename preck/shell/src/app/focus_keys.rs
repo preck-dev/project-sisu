@@ -48,6 +48,13 @@ impl App {
         // The menu of a row of downloads closes when the keyboard goes past it.
         let focus = self.leave_downloads_menu(focus);
         self.focus = focus;
+        // Whoever has taken the keyboard elsewhere and brings it back means the page that is
+        // shown then, also while a typed address is still on its way.
+        if focus != Focus::Page &&
+            let Some(engine) = &self.engine
+        {
+            engine.end_wait();
+        }
         if let Focus::Select(Some(option)) = focus {
             self.select_moved_to(option);
         }
@@ -306,8 +313,20 @@ impl App {
                 Focus::Question(QuestionStop::Answer(answer)) => self.answer_question(answer),
                 _ => Task::none(),
             },
-            Some(command) => self.run(command),
+            Some(command) => self.run_from_keys(command, shortcut.describe()),
         }
+    }
+
+    /// Runs a command that keys asked for. A Cancel that gives the page the keyboard, by leaving
+    /// the address field or by stopping a typed address, is done with that press: the same press
+    /// comes to the page as well, maybe after this, and it is not the page's.
+    fn run_from_keys(&mut self, command: Command, keys: String) -> Task<Message> {
+        let had = self.page_has_keyboard();
+        let task = self.run(command);
+        if command == Command::Cancel && !had && self.page_has_keyboard() {
+            self.cancel_took = Some(keys);
+        }
+        task
     }
 
     /// Whether the window is being read, by an assistive tool (an adapter is attached) or by its
@@ -339,7 +358,7 @@ impl App {
                     .iter()
                     .any(|shortcut| shortcut.describe() == chord) =>
             {
-                self.run(command)
+                self.run_from_keys(command, chord)
             },
             _ => Task::none(),
         }
