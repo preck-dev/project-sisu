@@ -524,8 +524,11 @@ pub fn view<'a, M: Clone + 'a>(
             text_color: Some(words),
             ..container::Style::default()
         });
-    // A drag that ends anywhere but on a tile moves nothing.
-    mouse_area(whole).on_release(send(Said::Dropped)).into()
+    // A drag that ends anywhere but on a tile moves nothing, also one that leaves the page.
+    mouse_area(whole)
+        .on_release(send(Said::Dropped))
+        .on_exit(send(Said::Dropped))
+        .into()
 }
 
 /// All the words can be reached in a low window.

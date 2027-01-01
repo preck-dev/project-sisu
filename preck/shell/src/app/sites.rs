@@ -113,3 +113,113 @@ impl App {
         self.tiles_seen = Some(seen);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::profile::change;
+    use crate::sites::store::Store;
+    use crate::tab::Visited;
+
+    const SITE: &str = "https://example.org/";
+
+    fn system() -> look::System {
+        look::System {
+            dark: false,
+            contrast: None,
+        }
+    }
+
+    fn window(folder: &std::path::Path) -> App {
+        let options = Options {
+            profile: Some(folder.to_owned()),
+            ..Options::default()
+        };
+        App::without_engine(options, system()).0
+    }
+
+    /// The shown tab has visited a page of the site, and that page shows an icon.
+    fn visit_with_icon(app: &mut App, path: &str, loads: u64) {
+        let tab = app.tabs.active_mut();
+        tab.content = Content::Web;
+        tab.page.url = Some(format!("{SITE}{path}"));
+        tab.page.loaded = true;
+        tab.page.loads = loads;
+        tab.take_visited();
+        tab.page.icon = crate::site_icon::SiteIcon::new(1, 1, &[1, 2, 3, 4]);
+    }
+
+    fn icon_is_written(folder: &std::path::Path) -> bool {
+        !Store::new(folder).open().icons.is_empty()
+    }
+
+    fn visit_of_an_ordinary_window(app: &mut App) {
+        app.note_visits(vec![Visited::Visit {
+            url: SITE.to_owned(),
+            title: None,
+        }]);
+    }
+
+    #[test]
+    fn no_icon_of_a_private_window_or_without_history_is_written() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut ordinary = window(folder.path());
+        // The site is in the ordinary history, so only the kind of the window holds it back.
+        visit_of_an_ordinary_window(&mut ordinary);
+        let mut private = App::window_as(
+            ordinary.program.clone(),
+            Options::default(),
+            system(),
+            WindowKind::Private,
+        );
+        visit_with_icon(&mut private, "private", 1);
+        private.note_icons();
+        assert!(!icon_is_written(folder.path()), "a private window");
+
+        ordinary.history.keeping = false;
+        visit_with_icon(&mut ordinary, "off", 1);
+        ordinary.note_icons();
+        assert!(!icon_is_written(folder.path()), "the history is off");
+
+        // The next visit, with the history on, is written.
+        ordinary.history.keeping = true;
+        visit_with_icon(&mut ordinary, "on", 2);
+        ordinary.note_icons();
+        assert!(icon_is_written(folder.path()));
+    }
+
+    #[test]
+    fn with_the_history_or_the_switch_off_only_pinned_sites_are_shown() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut app = window(folder.path());
+        for _ in 0..3 {
+            visit_of_an_ordinary_window(&mut app);
+        }
+        let (pinned, _) = app
+            .sites
+            .borrow_mut()
+            .edit(|sites| sites.pin("Pinned", "https://pinned.example/"));
+        pinned.expect("pinned");
+        app.tabs.active_mut().content = Content::Start(StartPage::NewTab);
+        let shown = |app: &mut App| {
+            app.refresh_tiles();
+            app.tiles.iter().map(|tile| tile.pinned).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&mut app), [true, false]);
+
+        app.history.keeping = false;
+        assert_eq!(shown(&mut app), [true], "the history is off");
+        app.history.keeping = true;
+        assert_eq!(shown(&mut app), [true, false]);
+
+        let profile = change(
+            &app.context,
+            &app.loaded.borrow().profile,
+            "new_tab.sites_often",
+            "off",
+        )
+        .after;
+        app.apply_profile(&profile);
+        assert_eq!(shown(&mut app), [true], "the switch is off");
+    }
+}

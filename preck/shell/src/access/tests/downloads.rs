@@ -49,6 +49,35 @@ fn downloads_state(panel: bool, page: bool) -> State {
     }
 }
 
+/// A node that is there twice makes the whole update be left out.
+#[test]
+fn the_new_tab_page_and_the_panel_of_downloads_share_no_node() {
+    let state = State {
+        address: String::new(),
+        page_stops: 2,
+        start: Some(crate::access::StartTree {
+            stops: vec![
+                ("one.example".to_owned(), None),
+                ("Add a site".to_owned(), None),
+            ],
+            tiles: 1,
+            note: Some("Removed".to_owned()),
+            blocked: Some(3),
+            closed: Vec::new(),
+        }),
+        ..downloads_state(true, false)
+    };
+    let update = build(&state, &Layout::default());
+    let mut seen = std::collections::HashSet::new();
+    for (id, _) in &update.nodes {
+        assert!(seen.insert(*id), "{id:?} is there twice");
+    }
+    for name in ["one.example", "Add a site"] {
+        node_named(&update, Role::Button, name);
+    }
+    node_named(&update, Role::Dialog, "Downloads");
+}
+
 #[test]
 fn the_page_of_downloads_is_a_document_with_the_row_its_buttons_and_the_one_that_clears() {
     // What the Windows run compares with the window is

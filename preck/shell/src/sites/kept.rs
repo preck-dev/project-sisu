@@ -102,7 +102,9 @@ impl Kept {
     }
 
     /// "Clear browsing data" with the history, whatever the time range: every icon and the
-    /// removed list go; pinned sites stay. A file that could not be read goes too.
+    /// removed list go; pinned sites stay. A file of icons that could not be read is written
+    /// over. A file of sites that could not be read stays as it is, with the removed sites in it:
+    /// the pins are in it too.
     pub fn clear_browsing_data(&mut self) -> io::Result<()> {
         self.revision += 1;
         self.icons.clear();
