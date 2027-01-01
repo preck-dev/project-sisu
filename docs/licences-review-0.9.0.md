@@ -6,9 +6,9 @@
 
 # Licences: what the two downloads of 0.9.0 hold
 
-Issue #173, read again on 1 January 2027 for the two published files of [0.9.0](https://github.com/preck-dev/project-sisu/releases/tag/v0.9.0): `shell-0.9.0-windows-x64.zip` and `shell-0.9.0-linux-x86_64.tar.gz`. Each part is either "fine" or has a fix (A to G, [below](#the-fixes)). The fixes are proposed as issues; none is made here.
+Issue #173, read again on 1 January 2027 for the two published files of [0.9.0](https://github.com/preck-dev/project-sisu/releases/tag/v0.9.0): `shell-0.9.0-windows-x64.zip` and `shell-0.9.0-linux-x86_64.tar.gz`. Each part is either "fine" or has a fix (A to H, [below](#the-fixes)). The fixes are proposed as issues; none is made here.
 
-**How it was read.** Both files were downloaded, their checksums compared and unpacked. The licence page in them (`LICENCES.html`, the same in both) was compared with `Cargo.lock` of the tag, with the published source of the 896 packages from crates.io that it lists, and with our six forks at the commits that the tag pins. Both programs were searched for fonts and for the names of packages. Nothing was built.
+**How it was read.** Both files were downloaded, their checksums compared and unpacked. The licence page in them (`LICENCES.html`, the same in both) was compared with `Cargo.lock` of the tag, with the published source of the 896 packages from crates.io that it lists, and with our six forks at the commits that the tag pins. Both programs were searched for fonts and for the names of packages. The sources of the 896 packages and of the forks were searched for files that name a licence of the GPL family, and the Wayland protocol files among them were compared with the Linux program. Nothing was built.
 
 ## The parts
 
@@ -17,7 +17,10 @@ Issue #173, read again on 1 January 2027 for the two published files of [0.9.0](
 | `LICENSE`, `SOURCE.txt`, the tag on the licence page | Fine: both files have them, and they name v0.9.0 and its commit |
 | Crates since the review of December: 54 new names in `Cargo.lock`, 36 of them on the page | Fine: the 36 are under licences of the list in `deny.toml`. The other 18 are not on the page; the release build for Linux and the `Dependencies` check fail if a package of this program is missing there |
 | `mzstd`, which has a `NOTICE` | Fine: the `NOTICE` is about its encoder, and only the decoder is built |
-| Copyright notices of the crates | **Fix C:** eight packages stand under a standard text with `<year>` in place of their notice (four of them were seen in both programs), and a second notice of a ninth is missing |
+| Copyright notices of the crates | **Fix C:** about 30 packages stand under a standard text with `<year>` in place of their notice. Eight are left after the exceptions (built on macOS only, not built into the programs, no copyright line of their own, notice elsewhere on the page, or fix H); four of the eight were seen in both programs. A second notice of a ninth is missing |
+| `blur.xml` of KDE's Plasma Wayland Protocols (LGPL 2.1 or later), in the Linux program | **Fix H:** the crate `wayland-protocols-plasma`, which calls itself MIT, makes code from this file when it is built, and `winit` uses that code. The page names neither the file, its two authors nor its licence. The Windows program does not hold it |
+| 14 other Wayland protocol files that code is made from in the same way, in the Linux program | **Fix H:** they are under MIT or a similar short licence. Copyright lines that stand inside the files are not on the page |
+| Other files that name a licence of the GPL family | Fine: each offers another licence as well, has the exception for Bison's output (GLSL Optimizer, ANGLE), or is not built into the programs (tools, tests, other systems). `tree_magic_mini` is built without its GPL data |
 | Our forks of Stylo, WebRender and cssparser (MPL 2.0) | Their licence files and notices are in order, and the pinned commits are public. **Fix A:** the licence page links to the original projects and does not say that the build holds changed versions |
 | Our forks of ipc-channel (MIT or Apache 2.0) and mozangle (BSD) | Fine; ipc-channel's changed files say that they were changed. Fix A names them too |
 | Our fork of Boa | Not in these files: 0.9.0 is built with SpiderMonkey |
@@ -40,6 +43,7 @@ Issue #173, read again on 1 January 2027 for the two published files of [0.9.0](
 - **E. The notices of Rust's standard library.** The release builds and `docs/licences-native.md`. Rust publishes them for each version as `COPYRIGHT-library.html`.
 - **F. Microsoft's terms for its three DLLs.** `docs/licences-native.md`, section 5: the download holds a pointer to the terms and not the terms.
 - **G. Only the resources that the browser window uses.** `etc/ci/collect-windows-build.ps1`, `etc/ci/linux-release/build.sh`.
+- **H. The Wayland protocol files that code is made from.** `etc/about.hbs`, `etc/ci/licence_pages.py`, `etc/ci/linux-release/build.sh`, `docs/licences-native.md` and a decision record in `docs/decisions/`: for `blur.xml` a notice, the text of the LGPL 2.1 and the file itself in the Linux download; for the other files their copyright lines and licence texts on the page.
 
 ## Ideas from another engine
 
@@ -52,6 +56,6 @@ Issues #2653 and #2654 compare Boa with [j8](https://github.com/0x00-Community/j
 
 ## What was not checked
 
-- Whether each of the 896 packages is really its authors' own work. Their licence files were read by a program, not their code.
+- Whether each of the 896 packages is really its authors' own work. Their licence files were read by a program, not their code. The search for the GPL family finds only files that name such a licence.
 - The Windows program was not taken apart. That a package is in it was read from the names of source files in it, and from `Cargo.lock`.
 - macOS, `servoshell` and the builds with Boa. None is published.

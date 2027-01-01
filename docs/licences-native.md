@@ -27,7 +27,7 @@ The releasing steps ([releasing.md](releasing.md), step 4) hold this page to a r
 | `LICENSE`, `SOURCE.txt`, `README.txt` in the zip | The licence of the programs, the commit that was built with the address of its source, and a pointer to `licences\index.txt`. | The programs; source of the whole build |
 | This repository, at the commit named in `SOURCE.txt` | The source of the programs and of `Cargo.lock`, which names the exact version of each crate, so also of the C and C++ code that is inside the crates. | All code linked into the programs |
 
-Where a licence asks for more than a notice (the LGPL), no published build is under it any more: the Windows download carries no LGPL library ([section 4](#4-gstreamer-the-decision)).
+Where a licence asks for more than a notice (the LGPL): the Windows download carries nothing under it any more ([section 4](#4-gstreamer-the-decision)). The Linux download carries no LGPL library either, but its program holds code that is made from one file under the LGPL 2.1 or later: `blur.xml` of KDE's Plasma Wayland Protocols, through the crate `wayland-protocols-plasma`, which `winit` uses. Its notice is not on the licence page yet: fix H in [licences-review-0.9.0.md](licences-review-0.9.0.md#the-fixes).
 
 ## 1. Windows (x86-64)
 
