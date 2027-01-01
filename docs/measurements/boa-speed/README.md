@@ -48,6 +48,8 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `allocator-windows-lists.tsv` | A second run of the same program on another machine: `system`, `pool` (free lists only for the collector and the texts), `front` (for the whole program). The rows `peak MiB` are the largest working set so far, not times |
 | `allocator-windows-few.tsv` | A third run of the same program: `base` (the fork with `borrowed-keys`) and `few` (with `few-arguments`), each also with free lists for the whole program (`-lists`) |
 | `allocator-windows-bounded.tsv` | A fourth run on another machine: `few` (`few-arguments`), `fewer` (with `fewer-blocks`), and the latter with simple free lists for the whole program (`fewer-lists`) and with bounded ones of 256 (`fewer-cache`) and 4,096 blocks of a size (`fewer-cache-big`) |
+| `allocator-download.tsv`, `allocator_sums.py` | Replays of positions 57 and 89 with jemalloc and with glibc's allocator, ten rounds, both engines at 89 (issue 2561), and the program that makes the differences from them |
+| `allocator-download-windows.tsv`, `windows_times.py` | Our own test page on Windows' process heap, Boa and SpiderMonkey, ten runs in turns, and the program that runs it |
 | `step5-fewer-blocks-counted.tsv` | Instructions of a first visit to the 99 sites, one counted run: `borrowed` (`borrowed-keys`), `fewargs` (with `few-arguments`), `fewblocks` (with `fewer-blocks` too) |
 | `profile.py` | Adds up Callgrind's files: by phase, by kind of work, by function |
 | `overlap.py` | How much script is the same file on several sites, on another day, or in a public package |
