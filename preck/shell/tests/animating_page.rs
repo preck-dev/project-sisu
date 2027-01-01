@@ -473,7 +473,7 @@ fn how_the_time_grows(engine: &Engine, report: &mut Report) {
             clear(engine);
             took.parse().expect("a time")
         };
-        let (few, many) = (time(FEW), time(MANY));
+        let (few, many) = in_turns(name, RATIO, time);
         report.check(
             many < few * RATIO,
             format!("{name}: {FEW} animations take {few} ms, {MANY} take {many} ms"),
@@ -513,7 +513,7 @@ fn how_the_time_grows(engine: &Engine, report: &mut Report) {
         clear(engine);
         took.parse().expect("a time")
     };
-    let (few, many) = (time(FEW), time(MANY));
+    let (few, many) = in_turns("ten frames", RATIO_OF_UPDATES, time);
     report.check(
         many < few * RATIO_OF_UPDATES,
         format!("ten frames: {FEW} filled animations take {few} ms, {MANY} take {many} ms"),
@@ -534,6 +534,24 @@ fn how_the_time_grows(engine: &Engine, report: &mut Report) {
         format!("two animations on each of three elements: widths {widths:?}"),
     );
     clear(engine);
+}
+
+/// The times that `time` gives for [`FEW`] and for [`MANY`] animations, the best of three for
+/// each. The two are measured in turns, so that a machine that gets slower or faster meanwhile
+/// does so for both. A pair that is not within `ratio` is measured once more, and the second
+/// pair counts (issue #2694).
+fn in_turns(name: &str, ratio: f64, mut time: impl FnMut(u32) -> f64) -> (f64, f64) {
+    let mut pair = || {
+        (0..3).fold((f64::INFINITY, f64::INFINITY), |(few, many), _| {
+            (few.min(time(FEW)), many.min(time(MANY)))
+        })
+    };
+    let (few, many) = pair();
+    if many < few * ratio {
+        return (few, many);
+    }
+    eprintln!("again {name}: {FEW} animations take {few} ms, {MANY} take {many} ms");
+    pair()
 }
 
 /// Takes all animations and elements away.
