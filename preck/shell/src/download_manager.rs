@@ -236,7 +236,8 @@ impl Manager {
     }
 
     /// "Save picture" and "Save page" (issue #2492): the person asked for the file at
-    /// `address`, so it is fetched at once. `ending` is given to a name that has none. Answers
+    /// `address`. It is fetched at once, or waits for "Save" as every download does if the
+    /// person asked to be asked (rule DL3). `ending` is given to a name that has none. Answers
     /// the number of its row.
     pub fn save(
         &mut self,
@@ -266,7 +267,12 @@ impl Manager {
         } else {
             WindowKind::Ordinary
         };
-        let id = self.add_row(kind, &head, State::Running);
+        let state = if self.ask {
+            State::Waiting
+        } else {
+            State::Running
+        };
+        let id = self.add_row(kind, &head, state);
         if let Some(session) = private {
             self.sessions.insert(id, session);
         }

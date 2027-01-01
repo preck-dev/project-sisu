@@ -705,10 +705,12 @@ impl WebViewDelegate for Delegate {
     /// Told for every document, also for one after which the load status does not change.
     fn notify_new_document(&self, webview: WebView, document: PipelineId) {
         self.0.document.set(self.0.document.get() + 1);
-        // The field of the old document has gone with it, and so has its list.
+        // The field of the old document has gone with it, and so has its list, its menu and
+        // its request for a file, whose dialog may still be open.
         *self.0.input_method.borrow_mut() = None;
         self.0.select.drop_all();
         self.0.menu.drop_all();
+        self.0.files.drop_all();
         // A press on the page before was not for this one.
         self.0.pressed.set(None);
         self.0.message.new_document(document);

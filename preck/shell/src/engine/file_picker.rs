@@ -71,8 +71,8 @@ impl Engine {
     }
 
     /// Answers the request with this number, of whichever tab: with what the person chose, or
-    /// with `None` if they chose nothing.
-    pub fn answer_files(&self, asked: u64, chosen: Option<Vec<PathBuf>>) {
+    /// with `None` if they chose nothing. Says whether there was such a request to answer.
+    pub fn answer_files(&self, asked: u64, chosen: Option<Vec<PathBuf>>) -> bool {
         for view in &self.views {
             let mut open = view.shared.files.open.borrow_mut();
             if !open.as_ref().is_some_and(|(number, ..)| *number == asked) {
@@ -89,7 +89,8 @@ impl Engine {
                 },
                 _ => picker.dismiss(),
             }
-            return;
+            return true;
         }
+        false
     }
 }

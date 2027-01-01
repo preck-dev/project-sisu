@@ -32,11 +32,12 @@ A link with a picture has both groups, with a line between them.
 
 - **"Open link in private window"** opens one that loads the address and is told nothing of the page it came from.
 - **"Save picture" and "Save page"** are downloads of the person's: they are in the download list, in a private window in its private list. The file is asked for again, with the cookies the site has for it. Of a `data:` address the list keeps only the kind (`data:image/png`). "Save page" saves the page's HTML alone.
-- **"Copy picture" is not there yet.** A picture is the page's data, and the first process, which holds everything and is not locked in, is not to decode it. The page's process has the pixels already and would hand them over, which takes a message that does not exist yet (issue #2492).
+- **"Copy picture" is not there yet.** A picture is the page's data, and the first process, which holds everything and is not locked in, is not to decode it. The page's process has the pixels already and would hand them over, which takes a message that does not exist yet (issue #2575).
 
 ## A file field
 
 - **FF1.** A click or a key press of the person on the field opens the system's own file window: one file, several, or a folder, as the field asks, with the kinds of file that it names and "All files" beside them. A script cannot open it without such a press, and a press on the page before does not count for the new one.
 - **FF1a.** Of a folder the page is given the files in it, with their names. Their paths within the folder (`webkitRelativePath`) are not given: they belong to the entries API, which the engine leaves off.
-- **FF2.** One file window at a time, and only for the page on screen.
+- **FF2.** One file window at a time, and only for the page on screen. A new document in the tab ends the request: what is chosen in a window that is still open then is given to no page.
 - **FF3.** The page is given only what was chosen. With content processes the first process opens the files and passes them on; the check that it makes of the request is the broker's (check 25).
+- **FF4.** The file window of a private window leaves nothing behind on Windows: the chosen file does not go into the recent items, the window opens in the folder for downloads whatever was chosen before, and the folder chosen there is not where the next one opens. Windows does keep that a file window of this identity was used, and its size. On Linux the same file window is opened as for an ordinary window, and what the system keeps of it was not looked at.

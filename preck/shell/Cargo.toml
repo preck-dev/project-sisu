@@ -184,6 +184,9 @@ windows = { workspace = true, features = [
     "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
+    # The file window of a private window (`src/private_dialog.rs`, issue #2492).
+    "Win32_System_Com",
+    "Win32_UI_Shell_Common",
     "Win32_Graphics_Gdi",
     # Keeping the screen on while a page holds a wake lock (`src/keep_awake.rs`, issue #1152).
     "Win32_System_Power",

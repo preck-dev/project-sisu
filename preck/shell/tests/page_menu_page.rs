@@ -13,6 +13,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,13 +21,16 @@ use std::time::{Duration, Instant};
 mod processes;
 
 use dpi::PhysicalSize;
-use preck_shell::download::State;
+use preck_shell::download::{Action, State};
 use preck_shell::download_manager::Manager;
 use preck_shell::engine::{Engine, MenuAsk, PageButton};
 use preck_shell::file_request::FileRequest;
 use preck_shell::window_kind::WindowKind;
 use servo::{Code, ContextMenuAction, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey};
 use url::Url;
+
+/// How often the file of [`save_waits_when_asked`] was asked for.
+static WANTED: AtomicUsize = AtomicUsize::new(0);
 
 fn serve(listener: TcpListener) {
     for stream in listener.incoming().flatten() {
@@ -48,7 +52,10 @@ fn answer(mut stream: TcpStream) {
             break;
         }
     }
-    if path == "/dot.gif" {
+    if path == "/wanted" {
+        WANTED.fetch_add(1, Ordering::SeqCst);
+    }
+    if path == "/dot.gif" || path == "/wanted" {
         let _ = write!(
             stream,
             "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {}\r\n\
@@ -288,6 +295,46 @@ fn save_picture_and_page(engine: &Engine, address: &impl Fn(&str) -> Url) {
     );
 }
 
+/// A new document while the dialog is open: what is chosen there is for nobody, whichever
+/// page of whichever site is on screen by then.
+fn a_new_document_ends_the_file_request(
+    engine: &Engine,
+    address: &impl Fn(&str) -> Url,
+    one: &std::path::Path,
+) {
+    show(engine, address("file"), "file");
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    let mut other_host = address("child");
+    other_host.set_host(Some("localhost")).expect("a host");
+    show(engine, other_host, "child");
+    assert!(
+        !engine.answer_files(asked.number, Some(vec![one.to_owned()])),
+        "the request outlived its page"
+    );
+}
+
+/// With "Ask where to save each file" on, the menu's Save waits in the list, and nothing is
+/// asked of the server before the person's "Save" there (rule DL3).
+fn save_waits_when_asked(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    let downloads = tempfile::tempdir().expect("a folder");
+    let mut manager = Manager::new(
+        None,
+        Some(downloads.path().to_owned()),
+        true,
+        Arc::new(|| {}),
+    );
+    show(engine, address("picture"), "picture");
+    let id = manager.save(engine, &address("wanted"), None, None, None);
+    assert_eq!(manager.get(id).expect("the row").state, State::Waiting);
+    work(engine, Duration::from_secs(2));
+    manager.tick();
+    assert_eq!(WANTED.load(Ordering::SeqCst), 0, "asked before \"Save\"");
+    manager.press(engine, id, Action::Save);
+    assert_eq!(saved(engine, &mut manager, id).1, GIF);
+    assert_eq!(WANTED.load(Ordering::SeqCst), 1);
+}
+
 /// What the file field asks for: the kinds, one dialog for a double press, and none for a page
 /// that is not on screen.
 fn file_requests_and_tabs(
@@ -489,5 +536,7 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     titled(&engine, "500 true");
 
     file_requests_and_tabs(&mut engine, &address, &one);
+    a_new_document_ends_the_file_request(&engine, &address, &one);
+    save_waits_when_asked(&engine, &address);
     save_picture_and_page(&engine, &address);
 }

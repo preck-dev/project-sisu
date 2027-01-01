@@ -259,6 +259,8 @@ pub mod popup;
 pub mod press_watch;
 #[cfg(feature = "window")]
 pub mod private_clipboard;
+#[cfg(all(target_os = "windows", feature = "window"))]
+mod private_dialog;
 #[cfg(feature = "window")]
 pub mod question_view;
 #[cfg(feature = "window")]
