@@ -249,6 +249,10 @@ pub(crate) struct DisplayListBuilder<'a> {
     /// How much work the display list is for WebRender so far.
     scene_work: SceneWork,
 
+    /// Whether text is painted as the mask of a `background-clip: text` background: the
+    /// glyphs and decoration lines in white, and nothing else that goes with text.
+    painting_text_mask: bool,
+
     /// How many shadows were left out, because they would have been too much work.
     shadows_left_out: usize,
 
@@ -403,6 +407,7 @@ impl DisplayListBuilder<'_> {
             frame_focused,
             glyph_buffer: Vec::new(),
             scene_work: SceneWork::default(),
+            painting_text_mask: false,
             shadows_left_out: 0,
             embedded: Vec::new(),
         };
@@ -478,6 +483,30 @@ impl DisplayListBuilder<'_> {
         self.scene_work
             .define_clip_chain(parent.and_then(number_of_chain), N);
         self.wr().define_clip_chain(parent, clips)
+    }
+
+    /// Starts a stacking context that only groups what is painted in it.
+    fn push_group(
+        &mut self,
+        scroll_tree_node_id: ScrollTreeNodeId,
+        blend_mode: MixBlendMode,
+        flags: StackingContextFlags,
+    ) {
+        let spatial_id = self.spatial_id(scroll_tree_node_id);
+        self.scene_work
+            .push_stacking_context(None, blend_mode != MixBlendMode::Normal);
+        self.wr().push_stacking_context(
+            spatial_id,
+            PrimitiveFlags::default(),
+            None, // clip_chain_id
+            TransformStyle::Flat,
+            blend_mode,
+            &[], // filters
+            &[], // filter_datas
+            wr::RasterSpace::Screen,
+            flags,
+            None, // snapshot
+        );
     }
 
     fn pop_stacking_context(&mut self) {
@@ -1537,9 +1566,26 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             .union(&self.fragment_tree.scrollable_overflow())
             .to_webrender();
 
-        let background_color =
-            source_style.resolve_color(&source_style.get_background().background_color);
+        let fragment_builder = BuilderForBoxFragment::new(
+            &fragment,
+            self.fragment_tree.initial_containing_block.origin,
+        );
+        let painter = BackgroundPainter {
+            style: &source_style,
+            painting_area_override: Some(painting_area),
+            positioning_area_override: None,
+        };
+        let background = source_style.get_background();
+        let all_clip_to_text = painter.all_layers_clip_to_text();
+        let mask = fragment_builder.begin_text_mask(self, state, all_clip_to_text);
+
+        let background_color = source_style.resolve_color(&background.background_color);
         if background_color.alpha > 0.0 {
+            let color_mask = fragment_builder.begin_text_mask(
+                self,
+                state,
+                !all_clip_to_text && painter.clips_to_text(background.background_image.0.len() - 1),
+            );
             let common = self.common_properties(state, painting_area, &source_style);
             let color = rgba(background_color);
             self.wr_for(&common)
@@ -1551,18 +1597,11 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             if background_color != self.shell_background_color {
                 self.mark_is_paintable();
             }
+            fragment_builder.end_text_mask(self, state, &painter, color_mask);
         }
 
-        let fragment_builder = BuilderForBoxFragment::new(
-            &fragment,
-            self.fragment_tree.initial_containing_block.origin,
-        );
-        let painter = BackgroundPainter {
-            style: &source_style,
-            painting_area_override: Some(painting_area),
-            positioning_area_override: None,
-        };
         fragment_builder.build_background_image(self, state, &painter);
+        fragment_builder.end_text_mask(self, state, &painter, mask);
     }
 
     fn visit_box_for_outline(&mut self, state: &TraversalState, fragment: &Arc<BoxFragment>) {
@@ -1695,7 +1734,8 @@ impl Fragment {
         };
 
         let parent_style = fragment.style();
-        if parent_style.participates_in_hit_testing(fragment.base.flags) {
+        let painting_text_mask = builder.painting_text_mask;
+        if !painting_text_mask && parent_style.participates_in_hit_testing(fragment.base.flags) {
             builder.push_hit_test(
                 state,
                 &parent_style,
@@ -1738,7 +1778,9 @@ impl Fragment {
             })
             .unwrap_or_default();
 
-        Self::build_display_list_for_text_selection(fragment, builder, state, line_box_rect);
+        if !painting_text_mask {
+            Self::build_display_list_for_text_selection(fragment, builder, state, line_box_rect);
+        }
 
         let Some(shaped_text_slice) = shaped_text_slice else {
             return;
@@ -1771,7 +1813,11 @@ impl Fragment {
 
         // Shadows. According to CSS-BACKGROUNDS, text shadows render in *reverse* order (front to
         // back).
-        let shadows = &parent_style.get_inherited_text().text_shadow.0;
+        let shadows: &[_] = if painting_text_mask {
+            &[]
+        } else {
+            &parent_style.get_inherited_text().text_shadow.0[..]
+        };
         // Each shadow is a copy of all that is drawn until they are popped. If there is no room for
         // all of them, those at the front are kept.
         let glyphs = builder.glyph_buffer.len();
@@ -1815,8 +1861,12 @@ impl Fragment {
 
         // For glyphs, we use `-webkit-text-fill-color` resolved against `color`, rather than `color` directly.
         // See <https://compat.spec.whatwg.org/#the-webkit-text-fill-color>.
-        let glyph_fill_color =
-            parent_style.resolve_color(parent_style.get__webkit_text_fill_color());
+        // A mask is the shape of the text, whatever colour the text has.
+        let glyph_fill_color = if painting_text_mask {
+            ColorF::WHITE
+        } else {
+            rgba(parent_style.resolve_color(parent_style.get__webkit_text_fill_color()))
+        };
 
         for _ in 0..glyphs.div_ceil(MAX_TEXT_RUN_LENGTH) {
             builder
@@ -1828,13 +1878,14 @@ impl Fragment {
             glyph_bounds,
             &builder.glyph_buffer,
             fragment.font_key,
-            rgba(glyph_fill_color),
+            glyph_fill_color,
             None,
         );
 
-        if builder
-            .paint_timing_handler
-            .check_if_paintable(glyph_bounds, state.accumulated_opacity)
+        if !painting_text_mask &&
+            builder
+                .paint_timing_handler
+                .check_if_paintable(glyph_bounds, state.accumulated_opacity)
         {
             // From <https://www.w3.org/TR/paint-timing/#contentful>:
             // An element target is contentful when one or more of the following apply:
@@ -1952,6 +2003,52 @@ impl Fragment {
         } else {
             fragment.build_text_selection_caret(builder, state, selection_character_range.start)
         }
+    }
+}
+
+/// Paints the text in `fragment` as a part of a `background-clip: text` mask. All
+/// descendants count, also those that are positioned or have a stacking context. Their
+/// transforms are not applied.
+fn paint_text_mask(builder: &mut DisplayListBuilder, state: &TraversalState, fragment: &Fragment) {
+    if builder.scene_work.is_full() || fragment.is_hidden_from_painting() {
+        return;
+    }
+    match fragment {
+        Fragment::LayoutRoot(layout_root) => paint_text_mask(builder, state, &layout_root.inner()),
+        Fragment::Box(box_fragment) | Fragment::Float(box_fragment) => {
+            if box_fragment
+                .base
+                .flags
+                .contains(FragmentFlags::IS_COLLAPSED)
+            {
+                return;
+            }
+            let box_fragment = box_fragment.with_style();
+            let state = state.push_box_fragment(&box_fragment);
+            for child in &box_fragment.children {
+                paint_text_mask(builder, &state, child);
+            }
+        },
+        Fragment::Positioning(positioning) => {
+            let state = state.push_positioning_fragment(positioning);
+            for child in &positioning.children {
+                paint_text_mask(builder, &state, child);
+            }
+        },
+        Fragment::Text(text) => {
+            if text.style().get_inherited_box().visibility == Visibility::Visible {
+                // The line box is only needed for the selection, which is no part of a mask.
+                Fragment::build_display_list_for_text_fragment(
+                    text,
+                    builder,
+                    state,
+                    &PhysicalRect::zero(),
+                );
+            }
+        },
+        Fragment::AbsoluteOrFixedPositionedPlaceholder(..) |
+        Fragment::Image(..) |
+        Fragment::IFrame(..) => {},
     }
 }
 
@@ -2120,6 +2217,74 @@ impl<'a> BuilderForBoxFragment<'a> {
         }
     }
 
+    /// Starts what is painted only where the text of this box and of its descendants is, if
+    /// `clipped`. The result goes to [`Self::end_text_mask`].
+    ///
+    /// This is a blend container, so that the mask cuts what is painted in it and nothing
+    /// behind it.
+    fn begin_text_mask(
+        &self,
+        builder: &mut DisplayListBuilder,
+        state: &TraversalState,
+        clipped: bool,
+    ) -> Option<bool> {
+        if !clipped {
+            return None;
+        }
+        let pushed_flat_context =
+            builder.push_flat_webrender_stacking_context_if_necessary(state.spatial_id);
+        builder.push_group(
+            state.spatial_id,
+            MixBlendMode::Normal,
+            StackingContextFlags::IS_BLEND_CONTAINER,
+        );
+        Some(pushed_flat_context)
+    }
+
+    /// Paints the mask and ends what [`Self::begin_text_mask`] started. The mask is the text
+    /// itself, in a group that keeps only what it covers of what is below it. WebRender draws
+    /// the glyphs, so they are sharp at every zoom and follow scrolling.
+    fn end_text_mask(
+        &self,
+        builder: &mut DisplayListBuilder,
+        state: &TraversalState,
+        painter: &BackgroundPainter,
+        mask: Option<bool>,
+    ) {
+        let Some(pushed_flat_context) = mask else {
+            return;
+        };
+        builder.push_group(
+            state.spatial_id,
+            MixBlendMode::DestinationIn,
+            StackingContextFlags::empty(),
+        );
+
+        // The group changes nothing outside of its own bounds, so it has to reach over all
+        // of the background. WebRender drops a transparent rectangle, but not one whose
+        // colour is bound to a property. Nothing ever sets this one.
+        let cover = painter.painting_area_override.unwrap_or(self.border_rect);
+        let common = builder.common_properties(state, cover, painter.style);
+        builder.wr_for(&common).push_rect_with_animation(
+            &common,
+            cover,
+            PropertyBinding::Binding(PropertyBindingKey::new(u64::MAX), ColorF::TRANSPARENT),
+        );
+
+        let was_painting_text_mask = std::mem::replace(&mut builder.painting_text_mask, true);
+        let state = state.push_box_fragment(self.fragment);
+        for child in &self.fragment.children {
+            paint_text_mask(builder, &state, child);
+        }
+        builder.painting_text_mask = was_painting_text_mask;
+
+        builder.pop_stacking_context();
+        builder.pop_stacking_context();
+        if pushed_flat_context {
+            builder.pop_stacking_context();
+        }
+    }
+
     fn build_background_for_painter(
         &mut self,
         builder: &mut DisplayListBuilder,
@@ -2128,11 +2293,22 @@ impl<'a> BuilderForBoxFragment<'a> {
     ) {
         let b = painter.style.get_background();
         let background_color = painter.style.resolve_color(&b.background_color);
+        let all_clip_to_text = painter.all_layers_clip_to_text();
+        let mask = self.begin_text_mask(
+            builder,
+            state,
+            all_clip_to_text && !painter.style.background_is_transparent(),
+        );
         if background_color.alpha > 0.0 {
             // https://drafts.csswg.org/css-backgrounds/#background-color
             // “The background color is clipped according to the background-clip
             //  value associated with the bottom-most background image layer.”
             let layer_index = b.background_image.0.len() - 1;
+            let color_mask = self.begin_text_mask(
+                builder,
+                state,
+                !all_clip_to_text && painter.clips_to_text(layer_index),
+            );
             let bounds = painter.painting_area(self, builder, layer_index);
             let common = painter.common_properties(self, builder, state, layer_index, bounds);
             builder
@@ -2145,9 +2321,11 @@ impl<'a> BuilderForBoxFragment<'a> {
             if background_color != builder.shell_background_color {
                 builder.mark_is_paintable();
             }
+            self.end_text_mask(builder, state, painter, color_mask);
         }
 
         self.build_background_image(builder, state, painter);
+        self.end_text_mask(builder, state, painter, mask);
     }
 
     fn build_backdrop_filter(&mut self, builder: &mut DisplayListBuilder, state: &TraversalState) {
@@ -2280,6 +2458,9 @@ impl<'a> BuilderForBoxFragment<'a> {
         }
 
         let node = self.fragment.base.tag.map(|tag| tag.node);
+        // If all layers are cut to the text, the caller has one mask around all of them.
+        let all_clip_to_text = painter.all_layers_clip_to_text();
+        let clips_alone = |index| !all_clip_to_text && painter.clips_to_text(index);
         // Reverse because the property is top layer first, we want to paint bottom layer first.
         for (index, image) in b.background_image.0.iter().enumerate().rev() {
             if builder.scene_work.is_full() {
@@ -2297,6 +2478,7 @@ impl<'a> BuilderForBoxFragment<'a> {
                         continue;
                     };
 
+                    let mask = self.begin_text_mask(builder, state, clips_alone(index));
                     let needs_blending = layer.blend_mode != BackgroundBlendMode::Normal;
                     if needs_blending {
                         push_stacking_context(builder, layer.blend_mode, Default::default());
@@ -2350,6 +2532,7 @@ impl<'a> BuilderForBoxFragment<'a> {
                     if needs_blending {
                         builder.pop_stacking_context();
                     }
+                    self.end_text_mask(builder, state, painter, mask);
 
                     builder
                         .paint_timing_handler
@@ -2383,6 +2566,7 @@ impl<'a> BuilderForBoxFragment<'a> {
                     };
 
                     if let Some(layer) = layer {
+                        let mask = self.begin_text_mask(builder, state, clips_alone(index));
                         let needs_blending = layer.blend_mode != BackgroundBlendMode::Normal;
                         if needs_blending {
                             push_stacking_context(builder, layer.blend_mode, Default::default());
@@ -2413,6 +2597,7 @@ impl<'a> BuilderForBoxFragment<'a> {
                         if needs_blending {
                             builder.pop_stacking_context();
                         }
+                        self.end_text_mask(builder, state, painter, mask);
 
                         if builder
                             .paint_timing_handler
@@ -3377,6 +3562,12 @@ impl TextFragment {
             if text_decoration_style == ComputedTextDecorationStyle::None {
                 continue;
             }
+            // A mask is the shape of the line, whatever colour the line has.
+            let color = if builder.painting_text_mask {
+                AbsoluteColor::srgb_legacy(255, 255, 255, 1.0)
+            } else {
+                color
+            };
 
             let wavy_line_thickness = thickness.to_f32_px().ceil();
             let block_range = if text_decoration_style == ComputedTextDecorationStyle::Wavy {
