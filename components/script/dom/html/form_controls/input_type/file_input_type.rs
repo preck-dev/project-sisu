@@ -80,6 +80,12 @@ impl FileInputType {
         }
 
         let Some(response_files) = response else {
+            // <https://html.spec.whatwg.org/multipage/#show-the-picker,-if-applicable>
+            // "If the user dismissed the picker without changing selection", and also when the
+            // request was dropped without a dialog: the files stay, and the page is told.
+            input
+                .upcast::<EventTarget>()
+                .fire_bubbling_event(cx, atom!("cancel"));
             return;
         };
 
@@ -169,22 +175,27 @@ impl SpecificInputType for FileInputType {
         };
 
         let accept_current_paths_for_testing = test_paths.is_some();
-        input
-            .owner_document()
-            .embedder_controls()
-            .show_embedder_control(
-                cx,
-                ControlElement::FileInput(Dom::from_ref(input)),
-                EmbedderControlRequest::FilePicker(FilePickerRequest {
-                    origin: input.owner_window().origin().immutable().clone(),
-                    current_paths,
-                    filter_patterns: filter_from_accept(&input.Accept()),
-                    allow_select_multiple: input.Multiple(),
-                    accept_current_paths_for_testing,
-                    select_directory: input.Webkitdirectory(),
-                }),
-                None,
-            );
+        let document = input.owner_document();
+        // A second request while the field waits for the first would be dropped, and the page
+        // would hear `cancel` with the dialog still open.
+        if !accept_current_paths_for_testing &&
+            document.embedder_controls().waits_for_files(input.upcast())
+        {
+            return;
+        }
+        document.embedder_controls().show_embedder_control(
+            cx,
+            ControlElement::FileInput(Dom::from_ref(input)),
+            EmbedderControlRequest::FilePicker(FilePickerRequest {
+                origin: input.owner_window().origin().immutable().clone(),
+                current_paths,
+                filter_patterns: filter_from_accept(&input.Accept()),
+                allow_select_multiple: input.Multiple(),
+                accept_current_paths_for_testing,
+                select_directory: input.Webkitdirectory(),
+            }),
+            None,
+        );
     }
 
     fn get_files(&self) -> Option<DomRoot<FileList>> {
