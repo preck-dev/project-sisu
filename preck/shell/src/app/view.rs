@@ -197,7 +197,7 @@ impl App {
                 &tab.address,
                 text_input(strings::ADDRESS_PLACEHOLDER, &tab.address)
                     .on_input(Message::AddressEdited)
-                    .on_submit(Message::Command(Command::GoToAddress))
+                    .on_submit(Message::AddressSubmitted)
                     .size(look::TEXT)
                     .padding(padding)
                     .style(paint.address_text(resting)),

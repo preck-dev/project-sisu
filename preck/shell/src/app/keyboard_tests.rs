@@ -20,7 +20,6 @@ use super::*;
 use crate::start_page::StartPage;
 
 const RUN: &str = "PRECK_SHELL_KEYBOARD_RUN";
-const TEST: &str = "app::keyboard_tests::the_keyboard_follows_a_typed_address_into_the_page";
 
 /// What the page in front says of itself: its title, whether it has the focus, and what its
 /// field holds.
@@ -55,7 +54,8 @@ fn answer(mut stream: TcpStream, gate: Gate) {
     let page = format!(
         "<!doctype html><title>{name}</title><input id=\"f\"><p id=\"end\">end</p>\
          <script>document.getElementById('f').focus(); window.seen = ''; \
-         addEventListener('keydown', e => seen += e.key + ' ', true)</script>"
+         window.up = ''; addEventListener('keydown', e => seen += e.key + ' ', true); \
+         addEventListener('keyup', e => up += e.key + ' ', true)</script>"
     );
     let _ = write!(
         stream,
@@ -188,7 +188,8 @@ fn escape(app: &mut App) {
     escape_up(app);
 }
 
-fn one_run() {
+/// A window that shows the page `old`, with the server that serves it.
+fn start() -> (App, String, Gate, tempfile::TempDir) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port on the loopback address");
     let server = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let gate = Gate::default();
@@ -206,8 +207,13 @@ fn one_run() {
         address: Some(format!("{server}/old")),
         ..Options::default()
     };
-    let (mut app, _) = App::boot_as(options, WindowKind::Ordinary);
+    let (app, _) = App::boot_as(options, WindowKind::Ordinary);
     assert!(app.engine.is_some(), "{:?}", app.problem);
+    (app, server, gate, folder)
+}
+
+fn one_run() {
+    let (mut app, server, gate, _folder) = start();
 
     // A window that the system opens without the keyboard does not count as focused.
     loaded(&mut app, "old");
@@ -385,16 +391,143 @@ fn one_run() {
     assert_eq!(say(&mut app), "first true [c] INPUT");
 }
 
-/// The engine is one for each process, so the test runs in one of its own. What would leave this
-/// computer goes to a port where nothing listens.
-#[test]
-fn the_keyboard_follows_a_typed_address_into_the_page() {
+/// The keys that the page in front was given the release of.
+fn let_go(app: &mut App) -> String {
+    ask(
+        app,
+        "(() => { const s = window.up; window.up = ''; return s; })()",
+    )
+}
+
+/// Enter goes down, or repeats, as the window hears of it from each of its listeners.
+fn enter_down(app: &mut App, repeat: bool) {
+    let _ = app.update(Message::Key(crate::commands::Shortcut {
+        ctrl: false,
+        alt: false,
+        shift: false,
+        key: crate::commands::Key::Enter,
+    }));
+    let _ = app.update(Message::Chord("Enter".to_owned()));
+    let key = Key::Named(key::Named::Enter);
+    page_key(app, key, key::Code::Enter, true, repeat);
+}
+
+fn enter_up(app: &mut App) {
+    let key = Key::Named(key::Named::Enter);
+    page_key(app, key, key::Code::Enter, false, false);
+}
+
+/// Enter in the address field, as a person presses it: the field says so first, then the window
+/// hears of the press, which repeats while the key is held, and of the release.
+fn press_enter(app: &mut App) {
+    let _ = app.update(Message::AddressSubmitted);
+    enter_down(app, false);
+    enter_down(app, true);
+    enter_up(app);
+}
+
+fn a_switch_to_tab() {
+    let (mut app, _server, _gate, _folder) = start();
+    loaded(&mut app, "old");
+    let _ = app.update(Message::WindowFocused);
+    let old = app.tabs.active().id;
+    let _ = seen(&mut app);
+    let _ = let_go(&mut app);
+
+    let _ = app.run(Command::NewTab);
+    let _ = app.update(Message::AddressEdited("old".to_owned()));
+    for _ in 0..10 {
+        let chosen = app.suggestions.as_ref().and_then(|panel| panel.chosen());
+        if chosen.is_some_and(|row| row.tab == Some(old)) {
+            break;
+        }
+        let _ = app.move_suggestion(true);
+    }
+    press_enter(&mut app);
+    assert_eq!(app.tabs.active().id, old);
+    assert_eq!(app.focus, Focus::Page);
+    assert_eq!(seen(&mut app), "");
+    assert_eq!(let_go(&mut app), "");
+    // The next press is the page's.
+    tap(&mut app, Key::Named(key::Named::Enter), key::Code::Enter);
+    assert_eq!(seen(&mut app), "Enter ");
+    assert_eq!(let_go(&mut app), "Enter ");
+}
+
+fn settings_in_another_tab() {
+    let (mut app, _server, _gate, _folder) = start();
+    loaded(&mut app, "old");
+    let _ = app.update(Message::WindowFocused);
+    let old = app.tabs.active().id;
+    let _ = app.run(Command::NewTab);
+    enter(&mut app, strings::settings::ADDRESS);
+    let settings = app.tabs.active().id;
+    let place = app.tabs.place_of(old).expect("the first tab");
+    let _ = app.show_tab(place);
+    // A row that shows whether it was pressed has the keyboard of the page of settings.
+    let page = app.settings.as_mut().expect("the page of settings");
+    page.focus = SettingsStop::Filter;
+    assert!(!page.leaves);
+
+    let _ = app.run(Command::FocusAddress);
+    let _ = app.update(Message::AddressEdited(
+        strings::settings::ADDRESS.to_owned(),
+    ));
+    // Looked at after the press and after its repeat: two presses of this row undo each other.
+    let _ = app.update(Message::AddressSubmitted);
+    enter_down(&mut app, false);
+    assert_eq!(app.tabs.active().id, settings);
+    assert!(!app.settings.as_ref().expect("still there").leaves);
+    enter_down(&mut app, true);
+    assert!(!app.settings.as_ref().expect("still there").leaves);
+    enter_up(&mut app);
+    // The next press is the row's.
+    enter_down(&mut app, false);
+    enter_up(&mut app);
+    assert!(app.settings.as_ref().expect("still there").leaves);
+}
+
+fn a_release_that_never_comes() {
+    let (mut app, _server, _gate, _folder) = start();
+    loaded(&mut app, "old");
+    let _ = app.update(Message::WindowFocused);
+    let _ = seen(&mut app);
+
+    // Escape leaves the field for the page, and the window loses the focus while it is held.
+    let _ = app.run(Command::FocusAddress);
+    escape_down(&mut app, false);
+    assert_eq!(app.focus, Focus::Page);
+    let _ = app.update(Message::WindowUnfocused);
+    let _ = app.update(Message::WindowFocused);
+    escape(&mut app);
+    assert_eq!(seen(&mut app), "Escape ");
+
+    // The same after an Escape that closed a drop-down list.
+    app.select_took = Some(crate::commands::Shortcut {
+        ctrl: false,
+        alt: false,
+        shift: false,
+        key: crate::commands::Key::Escape,
+    });
+    let _ = app.update(Message::WindowUnfocused);
+    let _ = app.update(Message::WindowFocused);
+    escape(&mut app);
+    assert_eq!(seen(&mut app), "Escape ");
+}
+
+/// The engine is one for each process, so each test runs in one of its own. What would leave
+/// this computer goes to a port where nothing listens.
+fn alone(test: &str, run: fn()) {
     if std::env::var_os(RUN).is_some() {
-        one_run();
+        run();
         return;
     }
     let status = Process::new(std::env::current_exe().expect("this program"))
-        .args(["--exact", TEST, "--nocapture"])
+        .args([
+            "--exact",
+            &format!("app::keyboard_tests::{test}"),
+            "--nocapture",
+        ])
         .env(RUN, "1")
         .env("http_proxy", "http://127.0.0.1:9")
         .env("https_proxy", "http://127.0.0.1:9")
@@ -402,4 +535,36 @@ fn the_keyboard_follows_a_typed_address_into_the_page() {
         .status()
         .expect("started");
     assert!(status.success(), "the run failed");
+}
+
+#[test]
+fn the_keyboard_follows_a_typed_address_into_the_page() {
+    alone(
+        "the_keyboard_follows_a_typed_address_into_the_page",
+        one_run,
+    );
+}
+
+#[test]
+fn enter_that_switches_to_a_tab_is_not_given_to_its_page() {
+    alone(
+        "enter_that_switches_to_a_tab_is_not_given_to_its_page",
+        a_switch_to_tab,
+    );
+}
+
+#[test]
+fn enter_that_brings_settings_forward_presses_nothing_there() {
+    alone(
+        "enter_that_brings_settings_forward_presses_nothing_there",
+        settings_in_another_tab,
+    );
+}
+
+#[test]
+fn a_key_whose_release_never_comes_is_not_missed_the_next_time() {
+    alone(
+        "a_key_whose_release_never_comes_is_not_missed_the_next_time",
+        a_release_that_never_comes,
+    );
 }

@@ -561,6 +561,8 @@ enum Message {
     AddressEdited(String),
     /// A button, a key or the self-check asks for a command.
     Command(Command),
+    /// Enter was pressed in the address field.
+    AddressSubmitted,
     /// A button was clicked: the keyboard goes to it, and its command is run.
     Pressed(Command),
     /// The site button was pressed: the panel opens, or closes if it was open.
@@ -1004,9 +1006,10 @@ struct App {
     /// key press that it took last, which the page is not given.
     select: Option<select::Open>,
     select_took: Option<Shortcut>,
-    /// The keys of a Cancel that gave the page the keyboard: the page is given no press of them
-    /// until they are let go.
-    cancel_took: Option<String>,
+    /// The keys whose press has done its work and moved the keyboard: a Cancel that gave it to
+    /// the page, or Enter in the address field. Until the key is let go, that press goes to
+    /// nobody else.
+    key_used: Option<String>,
     /// The request for a file whose system window is open.
     file_dialog: Option<u64>,
     /// Whether Shift is held down, wherever the keyboard is.
@@ -1237,6 +1240,9 @@ impl App {
     /// Does what a message asks, and notes whether the keyboard or the pointer is leading, which
     /// says whether the ring is drawn (issue #730).
     fn handle(&mut self, message: Message) -> Task<Message> {
+        if self.used_press_takes(&message) {
+            return Task::none();
+        }
         if let Some(task) = self.close_question_takes(&message) {
             return task;
         }
@@ -1331,6 +1337,11 @@ impl App {
                 Task::none()
             },
             Message::Command(command) => self.run(command),
+            Message::AddressSubmitted => {
+                // The field says so before the window hears of the press itself.
+                self.key_used = Some("Enter".to_owned());
+                self.run(Command::GoToAddress)
+            },
             Message::StarPressed => {
                 self.site.close_panel();
                 self.leave_menu();
@@ -1681,6 +1692,10 @@ impl App {
             Message::WindowUnfocused => {
                 self.focused = false;
                 self.focus_heard = true;
+                // The release of a key that is held now may never come: the next press is a
+                // new one.
+                self.key_used = None;
+                self.select_took = None;
                 if let Some(engine) = &self.engine {
                     engine.set_window_focused(false);
                 }
