@@ -20,7 +20,8 @@ flight, and one message of 253 more (check 39, F37).
 
 Everything the first process writes into a channel that a content process reads goes through a
 queue of that process, and what is unread of it is counted (check 39,
-[what is in flight](532-answers-in-flight.md)):
+[what is in flight](532-answers-in-flight.md)). The one exception is the start message, which a
+new process is sent once (`preck/process/src/first_channel.rs`) and which goes through no queue:
 
 | Queue of one content process | Descriptors unread |
 |---|---|
@@ -42,6 +43,11 @@ the buffer was full the constellation waited for the manager to read.
 
 Windows has no such count (F36 bounds the handles there), but a pipe that is full makes a send wait
 too, so the managers' channels go through the queue there as well.
+
+## What it does not do
+
+A service worker manager whose queue has stopped is not taken out of the constellation's list:
+each later send to it only logs a warning.
 
 ## Tests
 
