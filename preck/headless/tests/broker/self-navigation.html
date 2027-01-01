@@ -92,6 +92,9 @@
       history.back();
       // Longer than the server takes to answer with `one`.
       await sleep(2000);
+      // On a busy machine the page gone back to can take longer than that (issue #2655), so wait
+      // for its message too, up to the limit of `until`. A load of `one` until then is listed.
+      await until(() => heard.some(one => one.kind === "loaded" && one.p === "loc"));
       const loaded = heard.filter(one => one.kind === "loaded").map(one => " " + one.p).join("");
       heard = [];
       frame.contentWindow.postMessage({ act: "ping" }, "*");
