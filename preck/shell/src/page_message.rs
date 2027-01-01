@@ -28,11 +28,65 @@ pub enum Kind {
     Alert,
     Confirm,
     Prompt,
+    /// The window's own dialog for `<input type=color>`, where the system has none.
+    Colour,
+}
+
+/// The colours that the box for a colour field offers, beside any that is typed.
+pub const SWATCHES: [(&str, [u8; 3]); 16] = [
+    (strings::COLOUR_BLACK, [0x00, 0x00, 0x00]),
+    (strings::COLOUR_GREY, [0x80, 0x80, 0x80]),
+    (strings::COLOUR_SILVER, [0xc0, 0xc0, 0xc0]),
+    (strings::COLOUR_WHITE, [0xff, 0xff, 0xff]),
+    (strings::COLOUR_RED, [0xff, 0x00, 0x00]),
+    (strings::COLOUR_ORANGE, [0xff, 0xa5, 0x00]),
+    (strings::COLOUR_YELLOW, [0xff, 0xff, 0x00]),
+    (strings::COLOUR_LIME, [0x00, 0xff, 0x00]),
+    (strings::COLOUR_GREEN, [0x00, 0x80, 0x00]),
+    (strings::COLOUR_TEAL, [0x00, 0x80, 0x80]),
+    (strings::COLOUR_CYAN, [0x00, 0xff, 0xff]),
+    (strings::COLOUR_BLUE, [0x00, 0x00, 0xff]),
+    (strings::COLOUR_NAVY, [0x00, 0x00, 0x80]),
+    (strings::COLOUR_PURPLE, [0x80, 0x00, 0x80]),
+    (strings::COLOUR_PINK, [0xff, 0xc0, 0xcb]),
+    (strings::COLOUR_BROWN, [0xa5, 0x2a, 0x2a]),
+];
+
+/// A colour as it is written in the box: `#rrggbb`.
+pub fn colour_text([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02x}{green:02x}{blue:02x}")
+}
+
+/// The colour that `#rrggbb` or `rrggbb` names.
+pub fn colour_of(text: &str) -> Option<[u8; 3]> {
+    let digits = text.trim();
+    let digits = digits.strip_prefix('#').unwrap_or(digits);
+    if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(digits, 16).ok()?;
+    let [_, red, green, blue] = value.to_be_bytes();
+    Some([red, green, blue])
+}
+
+/// The box for a colour field whose text field holds `value`.
+pub fn colour_box(number: u64, value: &str) -> Shown {
+    Shown {
+        number,
+        kind: Kind::Colour,
+        heading: strings::COLOUR_HEADING.to_owned(),
+        text: strings::COLOUR_TEXT.to_owned(),
+        value: value.to_owned(),
+        offer: false,
+        ticked: false,
+    }
 }
 
 /// A control of the box, in the order of Tab.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Stop {
+    /// A colour of [`SWATCHES`], by its place there.
+    Swatch(u8),
     Field,
     /// "Stop this page from showing more messages".
     Tick,
@@ -57,21 +111,40 @@ pub struct Shown {
 
 impl Shown {
     pub fn stops(&self) -> Vec<Stop> {
-        [
-            (self.kind == Kind::Prompt).then_some(Stop::Field),
-            self.offer.then_some(Stop::Tick),
-            (self.kind != Kind::Alert).then_some(Stop::Cancel),
-            Some(Stop::Accept),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        let swatches = if self.kind == Kind::Colour {
+            SWATCHES.len() as u8
+        } else {
+            0
+        };
+        (0..swatches)
+            .map(Stop::Swatch)
+            .chain(
+                [
+                    self.has_field().then_some(Stop::Field),
+                    self.offer.then_some(Stop::Tick),
+                    (self.kind != Kind::Alert).then_some(Stop::Cancel),
+                    Some(Stop::Accept),
+                ]
+                .into_iter()
+                .flatten(),
+            )
+            .collect()
+    }
+
+    /// Whether the box has a field that is typed in.
+    pub fn has_field(&self) -> bool {
+        matches!(self.kind, Kind::Prompt | Kind::Colour)
+    }
+
+    /// Whether OK can be pressed: a colour field is given a colour or nothing.
+    pub fn can_accept(&self) -> bool {
+        self.kind != Kind::Colour || colour_of(&self.value).is_some()
     }
 
     /// The control that has the keyboard when the box appears.
     pub fn first(&self) -> Stop {
         match self.kind {
-            Kind::Prompt => Stop::Field,
+            Kind::Prompt | Kind::Colour => Stop::Field,
             Kind::Alert | Kind::Confirm => Stop::Accept,
         }
     }
@@ -84,10 +157,12 @@ impl Shown {
             Key::Enter => Some(match stop {
                 Stop::Cancel => Pressed::Answer(false),
                 Stop::Tick => Pressed::Tick,
+                Stop::Swatch(at) => Pressed::Swatch(at),
                 Stop::Field | Stop::Accept => Pressed::Answer(true),
             }),
             Key::Space => match stop {
                 Stop::Field => None,
+                Stop::Swatch(at) => Some(Pressed::Swatch(at)),
                 Stop::Tick => Some(Pressed::Tick),
                 Stop::Cancel => Some(Pressed::Answer(false)),
                 Stop::Accept => Some(Pressed::Answer(true)),
@@ -103,6 +178,8 @@ pub enum Pressed {
     /// The box is answered: with OK, or with Cancel.
     Answer(bool),
     Tick,
+    /// A colour of [`SWATCHES`] is put in the field.
+    Swatch(u8),
 }
 
 /// The words over the message, which name the site by the origin of the document that asks. The

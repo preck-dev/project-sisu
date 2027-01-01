@@ -9,11 +9,12 @@
 //! with its field, its check box and its buttons.
 
 use super::*;
-use crate::page_message::{Kind, Shown, Stop};
+use crate::page_message::{Kind, SWATCHES, Shown, Stop, colour_of, colour_text};
 
 /// The node of a control of the box.
 pub fn page_message_node(stop: Stop) -> NodeId {
     match stop {
+        Stop::Swatch(at) => NodeId(MESSAGE_SWATCH + u64::from(at)),
         Stop::Field => MESSAGE_FIELD,
         Stop::Tick => MESSAGE_TICK,
         Stop::Cancel => MESSAGE_CANCEL,
@@ -23,8 +24,9 @@ pub fn page_message_node(stop: Stop) -> NodeId {
 
 /// The control that a node stands for, if it is one of the box's.
 pub fn page_message_stop_of(node: NodeId) -> Option<Stop> {
-    [Stop::Field, Stop::Tick, Stop::Cancel, Stop::Accept]
-        .into_iter()
+    (0..SWATCHES.len() as u8)
+        .map(Stop::Swatch)
+        .chain([Stop::Field, Stop::Tick, Stop::Cancel, Stop::Accept])
         .find(|stop| page_message_node(*stop) == node)
 }
 
@@ -35,9 +37,21 @@ pub(super) fn page_message_nodes(shown: &Shown, layout: &Layout, nodes: &mut Vec
     nodes.push((MESSAGE_TEXT, words));
     for stop in shown.stops() {
         let mut node = match stop {
+            Stop::Swatch(at) => {
+                let (name, colour) = SWATCHES[usize::from(at) % SWATCHES.len()];
+                let mut node = Node::new(Role::RadioButton);
+                node.set_label(format!("{name}, {}", colour_text(colour)));
+                node.set_toggled((colour_of(&shown.value) == Some(colour)).into());
+                node.add_action(Action::Click);
+                node
+            },
             Stop::Field => {
                 let mut node = Node::new(Role::TextInput);
-                node.set_label(strings::MESSAGE_FIELD);
+                node.set_label(if shown.kind == Kind::Colour {
+                    strings::COLOUR_FIELD
+                } else {
+                    strings::MESSAGE_FIELD
+                });
                 node.set_value(shown.value.clone());
                 node.add_action(Action::SetValue);
                 node
@@ -57,6 +71,9 @@ pub(super) fn page_message_nodes(shown: &Shown, layout: &Layout, nodes: &mut Vec
                     strings::MESSAGE_CANCEL
                 });
                 node.add_action(Action::Click);
+                if stop == Stop::Accept && !shown.can_accept() {
+                    node.set_disabled();
+                }
                 node
             },
         };

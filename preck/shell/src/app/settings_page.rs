@@ -783,7 +783,8 @@ mod tests {
                 .iter()
                 .position(|item| item.stop == Some(SettingsStop::Details("brave")))
                 .expect("Details of Brave");
-            let _ = app.settings_node_action(&ActionRequest {
+            // By the window's own way in, which lets only some actions through.
+            let _ = app.access_action(ActionRequest {
                 action,
                 target_tree: TreeId::ROOT,
                 target_node: access::settings_node(at),

@@ -131,7 +131,7 @@ Until 8-2 is in, `WebAssembly` is not defined on Boa, and a page that needs it d
 
 | | What | Depends on | Can start now? | Size |
 | --- | --- | --- | --- | --- |
-| 9-1 | A script runs in a world of its own on a real page: a global for it (`reflect_as_isolated_global` needs a DOM object that is not the `Window`), its `document` is the page's, the probe's checks as tests, nothing left at the end | nothing | **Yes**, but nobody waits for it | M |
+| 9-1 | A script runs in a world of its own on a real page: a global for it (a second wrapper of the page's own `Window`, see [extensions.md](../extensions.md#22-whose-global-object-is-it)), its `document` is the page's, the probe's checks as tests, nothing left at the end | nothing | **Yes**, but nobody waits for it | M |
 | 9-2 | What the second world sees of other windows, and a user script that runs in it | 9-1, 6e-2 | No | M |
 
 ## 6. Milestone 10: the switch
