@@ -14,11 +14,11 @@
 
 **In short.**
 
-- **The answer, from section 7: do not build the step.** No single part wins the 103 cycles of the short way: the frame written in place wins 36, the straight return 16, and 44 are left without any of the parts. Without new `unsafe` code about 74 of them can be had, by the number of calls 2.6 % at 57 at best and less elsewhere, under the 3 % that make a step worth it.
+- **The answer, from section 7: do not build the step.** No single part wins the 103 cycles of the short way: the frame and registers written in place win 26 to 36, the straight return about 15, and about 45 are left without any of the parts. The form that changes nothing about `unsafe` code wins about 2 % at 57 by the number of calls, under the 3 % that make a step worth it, and makes other calls dearer. Forms that come near 3 % there need the loop's `unsafe` code to promise more than today.
 - **Built afterwards, a safe form of part of the step did not win what is promised below** (section 6). The other parts were tried after that (section 7). Read the sections before section 6 as the study of a crude trial.
 - **A call of a one-line function costs 298 cycles, V8 without its compilers 52.** The gap is three decisions: V8 does not count what is on its stack, its frame holds only what the return needs, and what a function is stands in one word.
 - **A crude call that does only the needed steps costs about half of today's.** On the sites it takes **9.7 % ± 2.7 of the script thread's cycles off at position 57**; the number of calls explains about half of that. At 89 it is 4.1 % ± 3.2, but calls explain only 0.5 % there. At 100 (2.9 % ± 3.7) a gain is **not shown**.
-- **The gain is in a short way for plain functions, taken as a whole:** the call and the return stay in the machine's loop, one flag takes the place of the tests, the arguments move during the call, the result goes straight to the caller, and the frame is written in place. Of these only the frame was measured by itself: it is 16 of about 120 cycles. Borrowing the frame's pointers, making `this` later and an opcode that names registers each win nothing that stands out of the spread.
+- **The gain is in a short way for plain functions, taken as a whole:** the call and the return stay in the machine's loop, one flag takes the place of the tests, the arguments move during the call, the result goes straight to the caller, and the frame is written in place. Section 7 takes them apart. The frame is 16 of about 120 cycles in section 3 and 26 to 36 of 103 in section 7: the first is #2476 alone, in safe code, the second comes on top of it, written field by field and with the registers. Borrowing the frame's pointers, making `this` later and an opcode that names registers each win nothing that stands out of the spread.
 - **So one step looked worth building, not three,** and for sites like 57 (section 7 says no). By the number of calls it brings **3.6 % there on top of #2476**, which has landed since (section 6). That is not far above the 3 % below which it would not be worth it.
 - **At 100 a gain is not shown; calls explain up to 3.3 %. At 89 they explain 0.5 %.** For these two alone I would not build it.
 
@@ -105,7 +105,7 @@ The second column is the form that the browser of section 4 was built with (with
 
 The last four rows cannot be told apart in cycles: single runs of one form lie 40 and more apart. Borrowing and the later `this` take 100 instructions off, but no cycles that can be shown. That agrees with #2245, where borrowing alone won nothing. Borrowing is also the only part whose safety rests on what else the collector and the function object do. **It should not be built.** In the table of section 1 these two steps *can* go; it does not pay to make them go.
 
-**What is in the short way.** The bold row is more than "stay in the loop". It also has the frame written in place, the arguments moved without their opcodes, one flag in place of the tests, the result handed straight to the caller, and a return that has nothing to drop in the frame but the counted pointers. Leaving the loop is only 42 of the 298 cycles in the table of section 1, and one of its three times stays, so most of the gain must come from the other parts. They were not built one by one.
+**What is in the short way.** The bold row is more than "stay in the loop". It also has the frame written in place, the arguments moved without their opcodes, one flag in place of the tests, the result handed straight to the caller, and a return that has nothing to drop in the frame but the counted pointers. Leaving the loop is only 42 of the 298 cycles in the table of section 1, and one of its three times stays, so most of the gain must come from the other parts. They were not built one by one (until section 7).
 
 **The frame by itself.** One part, the frame written in place (#2476), was being built at the time and has landed since. So `dab28f42d` with only that change (fork commit `9c6f07792`) was measured beside today's and the short way: twelve rounds in two series, load 4 to 5. Cycles for one call, medians; the changes are means of the pairs with their 95 % range.
 
@@ -240,49 +240,57 @@ The code is in the fork and is not reviewed. The head of branch `topic/plain-cal
 
 **No single part does, and the step is not worth building.** The short way was put on the fork at `e173b4ea8` (with #2476) and measured whole, with one part left out at a time, and with all of them left out. It falls there as it did before: `one(i)` from 1,038 to 767 instructions and by 95 cycles.
 
-Change against today's call, as a mean over the five loops whose call makes a frame and does little else (no argument, `one(i)`, the same in strict code, three arguments, `o.m(i)`):
+Change against today's call, as a mean over the five loops whose call makes a frame and does little else (no argument, `one(i)`, the same in strict code, three arguments, `o.m(i)`). The cycles are there twice, with the empty loop of the same program taken off and without:
 
-| Form | Instructions | Cycles | Cycles of each of three links | So the part wins |
-| --- | ---: | ---: | --- | ---: |
-| **The whole short way** | −260 | **−103** | −111, −92, −105 | |
-| without frame and registers written after one check for room | −160 | −67 | −83, −54, −64 | **36** |
-| without the result straight into the caller's register | −224 | −86 | −106, −52, −101 | 16 |
-| without finding the function uncounted (no handle, no borrow) | −226 | −96 | −106, −94, −88 | 7, not shown |
-| without bodies of one operator | −261 | −113 | −117, −110, −112 | nothing for these calls |
-| **without all four** | −95 | −44 | −45, −37, −49 | |
+| Form | Instructions | Cycles, empty loop off | Each of three links | Cycles, not off | Each of three links | So the part wins |
+| --- | ---: | ---: | --- | ---: | --- | ---: |
+| **The whole short way** | −260 | **−103** | −111, −92, −105 | **−103** | −109, −96, −105 | |
+| without frame and registers written after one check for room | −160 | −67 | −83, −54, −64 | −77 | −81, −71, −80 | **26 to 36** |
+| without the result straight into the caller's register | −224 | −86 | −106, −52, −101 | −88 | −104, −57, −103 | 15 to 16 |
+| without finding the function uncounted (no handle, no borrow) | −226 | −96 | −106, −94, −88 | −97 | −104, −97, −89 | 7, not shown |
+| without bodies of one operator | −261 | −113 | −117, −110, −112 | −113 | −117, −110, −111 | nothing for these calls |
+| **without all four** | −95 | −44 | −45, −37, −49 | −45 | −43, −39, −54 | |
 
-- **The largest share, 44 cycles, is in none of the three parts that were asked about.** It is what is left without them: call and return stay in the loop, one flag takes the place of the tests, the arguments move during the call. These were not separated further.
-- **Writing the frame and the registers in place is the largest single part,** 36 cycles. The straight return is 16, and one link of that form is far off the other two.
+**Why twice.** The empty loop runs at one of two speeds, by the link and with the same instructions: about 76 cycles a round in most programs, 61 to 63 in five of the 33 (two links of the form without the frame in place, two of `safe`, one of `tuned`). The loops with a call do not show that difference clearly. Where the empty loop is fast, taking it off makes all five loops of that link look up to 17 cycles dearer at once, and three links do not even that out. Which of the two is nearer to the truth is not shown, so both are given. For the other forms they agree within about 2 cycles.
+
+- **The largest share, about 45 cycles, is in none of the three parts that were asked about.** It is what is left without them: call and return stay in the loop, one flag takes the place of the tests, the arguments move during the call. These were not separated further.
+- **Writing the frame and the registers in place is the largest single part,** 26 to 36 cycles. The straight return is about 15, and one link of that form is far off the other two.
 - **Differences of about 10 cycles mean nothing here.** Leaving the operator bodies out changes these five loops by one instruction and still moved them by 10 cycles.
-- **Bodies of one operator** matter only to their own loop: 23 cycles less than today with the part, 10 more without it.
+- **Bodies of one operator** matter only to their own loop: 23 cycles less than today with the part, 10 more without it, with either way of counting.
 
 **Without `unsafe`.** The same call was written twice without unsafe code of its own (`safe_call.rs`, which forbids it): `safe` in the plainest way, `tuned` with the frame made in one piece. Both answer operator bodies and return straight. Each was built in two places. In the loop, the loop's own unsafe code has to promise more than today: it holds a pointer to the code of the frame, and now the frame changes under it. Between the loop and the handlers nothing unsafe changes at all.
 
-| Form | Instructions | Cycles | By the number of calls: 57 | 100 | 89 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| The whole short way, `unsafe` | −260 | −103 | −3.5 % | −2.5 % | −0.4 % |
-| `safe`, in the loop | −131 | −74 | **−2.6 %** | −1.8 % | −0.3 % |
-| `tuned`, in the loop | −189 | −73 | **−2.5 %** | −1.7 % | −0.3 % |
-| `safe`, between loop and handlers | −110 | −58 | −2.0 % | −1.4 % | −0.2 % |
-| `tuned`, between loop and handlers | −168 | −51 | −1.8 % | −1.2 % | −0.2 % |
+Two figures in a cell are with the empty loop taken off and without. The percentages are by the number of calls; the single loops are the cheapest and the dearest of the five, if all calls at 57 were like that one:
 
-So about seven tenths of the gain can be had without new unsafe code, and about half without touching the promise of the old. The last three columns count only calls that make a frame. **At 57 as many calls again make none** (39.1 million calls, 19.0 million with a frame): built-ins and bodies of one operator. How many are of which kind was not counted. The safe forms make them dearer or leave them as they are:
+| Form | Instructions | Cycles | 57, mean of the loops | 57, single loops | 100 | 89 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| The whole short way, `unsafe` | −260 | −103 / −103 | −3.5 / −3.6 % | −3.0 to −4.0 % | −2.5 % | −0.4 % |
+| `safe`, in the loop | −131 | −74 / −85 | −2.6 / −2.9 % | −1.6 to −3.4 / −2.0 to −3.8 % | −1.8 / −2.0 % | −0.3 % |
+| `tuned`, in the loop | −189 | −73 / −80 | −2.5 / −2.8 % | −1.8 to −3.2 / −2.0 to −3.5 % | −1.7 / −1.9 % | −0.3 % |
+| `safe`, between loop and handlers | −110 | −58 / −60 | **−2.0 / −2.1 %** | −1.3 to −2.6 / −1.4 to −2.6 % | −1.4 % | −0.2 % |
+| `tuned`, between loop and handlers | −168 | −51 / −53 | **−1.8 / −1.8 %** | −1.1 to −2.5 / −1.2 to −2.5 % | −1.2 / −1.3 % | −0.2 % |
+
+So seven to eight tenths of the gain can be had without new unsafe code, and a little more than half without touching the promise of the old. **The means are not bounds:** they weigh the five loops alike, and which mix of calls 57 has was not counted.
+
+These columns count only calls that make a frame. **At 57 as many calls again make none:** 39.1 million calls, 19.0 million with a frame. (39.1 million is how often the opcode `Call` ran in one counted replay of 57: [`heat/figures/replay-57.txt`](../../measurements/boa-speed/heat/figures/replay-57.txt).) The others are built-ins and bodies of one operator; how many are of which kind was not counted. What the forms do to them:
 
 | Loop, change in cycles | Whole | `safe` | `tuned` | `safe`, between | `tuned`, between |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| a body of one operator | −23 | +9 | +14 | +8 | +6 |
-| a built-in | +11 | +11 | −3 | +35 | +17 |
-| no call (the empty loop) | −1 | −11 | −7 | −2 | −2 |
+| a body of one operator | −23 / −23 | +9 / −2 | +14 / +7 | +8 / +6 | +6 / +4 |
+| a built-in | +11 / +10 | +11 / 0 | −3 / −11 | +35 / +33 | +17 / +14 |
+| no call (the empty loop itself) | −1 | −11 | −7 | −2 | −2 |
 
-Ten cycles on each of these 20.1 million calls are 0.4 % at 57. That would leave the best safe form at about 2.2 %. Loops without a call run 5 instructions a round more in every form in the loop and 10 more between loop and handlers; in cycles that does not show.
+Ten cycles on each of these 20.1 million calls are 0.4 % at 57. **Between loop and handlers both kinds become dearer with either way of counting:** that takes 0.2 to 1.3 points off `safe` and 0.1 to 0.6 off `tuned`, by the mix. In the loop that is less clear: the loss of `safe` is there only with the empty loop taken off, and `tuned` loses on bodies of one operator but not on built-ins. With these calls counted, the two come to between 2.0 and 3.2 % at 57, by the mix and the way of counting. The unsafe form also gains on bodies of one operator: up to 0.8 points more at 57 if all 20.1 million were such bodies, and 0.4 less if all were built-ins. Loops without a call run 5 instructions a round more in every form in the loop and 10 more between loop and handlers; in cycles that does not show.
 
 **Recommendation: no, do not build the step.**
 
-- **The safe forms stay under 3 % at every one of the three sites,** the line below which this page does not call a step worth it. Replays could hardly show a gain of that size either: their spread was 2.7 to 3.7 %.
+- **The form that leaves all unsafe code as it is wins about 2 % at 57,** at most 2.6 % in any of the five loops, and then loses a part of it on calls without a frame. This page calls a step worth it from 3 %.
+- **The safe forms in the loop come to 2.5 to 2.9 % at 57 as a mean of the loops, and only by making the loop's unsafe code promise more:** that the code it points to stays right while the frame changes under it. At 100 they are 2 % or less, at 89 0.3 %.
+- **Replays could hardly show a gain of that size:** their spread was 2.7 to 3.7 %.
 - **The unsafe form reaches 3.5 % at 57 and nowhere else.** What it has over the safe one is mostly the frame and the registers written field by field, about fifty lines of `unsafe` whose safety rests on every later change of the frame. That is too much for one point at one site.
-- **What speaks against this "no":** all percentages are worked out from small loops. The crude call won more at 57 (−9.7 % ± 2.7) than its calls explain. That was one build of each program, and the same kind of surplus was gone with the next build of #2476 (section 4). If somebody shows it with two builds of each side, the question is open again.
+- **What speaks against this "no":** if most calls at 57 are like the one with three arguments, the safe forms in the loop win 3.2 to 3.8 % there. And all percentages are worked out from small loops. The crude call won more at 57 (−9.7 % ± 2.7) than its calls explain. That was one build of each program, and the same kind of surplus was gone with the next build of #2476 (section 4). If somebody shows it with two builds of each side, the question is open again.
 
-**How it was measured.** Small programs as in section 1, without a recorded profile. Each form was compiled once and linked three times, twice with its functions in another order (lld's `--shuffle-sections`). Twelve rounds, all programs in a new random order for each loop, medians, load 5 to 9, the empty loop of the same program taken off. The instructions are the same in all three links. All forms print the same as today's on the loops and on the script of 40 kinds of calls. The engine's tests pass with `safe` and with `tuned` in the loop, but for the one that limits the size of a code block: the trial adds two fields to it. The two forms between loop and handlers did not run the tests. **Not done:** Test262, sites, builds with a profile.
+**How it was measured.** Small programs as in section 1, without a recorded profile. Each form was compiled once and linked three times, twice with its functions in another order (lld's `--shuffle-sections`). Twelve rounds, all programs in a new random order for each loop, medians, load 5 to 9, with the empty loop of the same program taken off and without. The instructions are the same in all three links. All forms print the same as today's on the loops and on the script of 40 kinds of calls. The engine's tests pass with `safe` and with `tuned` in the loop, but for the one that limits the size of a code block: the trial adds two fields to it. The two forms between loop and handlers did not run the tests. **Not done:** Test262, sites, builds with a profile.
 
 **Against section 6:** without a profile the form of section 6 in the loop takes 51 instructions off `one(i)`, the form here without all four parts 110, from the same 1,038. So the parts that section 6 names as missing do not explain the whole distance to the trial. Where the other 59 lie was not looked for.
 

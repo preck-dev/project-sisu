@@ -13,7 +13,7 @@ The tools and figures of [call-steps.md](../../../design/boa-swap/call-steps.md)
 | `kernels.py` | Writes the small loops to `kernels/`: each a million rounds, so millions are figures for one round |
 | `counts.py` | Runs programs in turns on the loops and reads cycles, instructions, missed branches and failed store forwards. Boa and `node --jitless` alike |
 | `counts_rounds.py` | One round of `counts.py` over all loops, the programs in a new random order for each loop; for many programs and a lock that is given back between rounds |
-| `split_table.py` | Section 7: the table of `split.tsv`, by loop and as a mean over the calls with a frame |
+| `split_table.py` | Section 7: the table of `split.tsv`, by loop and as a mean over the calls with a frame; the mean with the empty loop taken off and without, because the empty loop runs at 61 or 76 cycles by the link |
 | `steps.py` | Runs one round of a loop instruction by instruction and lists the functions in their order |
 | `cycles_at.py` | Precise samples of a loop: which address the cycles belong to |
 | `steps_table.py` | Both together, by step of a call, the empty loop taken off |
