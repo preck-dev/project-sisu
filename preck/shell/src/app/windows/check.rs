@@ -411,9 +411,8 @@ impl Windows {
                 }
                 (Step::Refocused, back)
             },
-            (Step::Refocused, [(id, a)]) if answered(a, "true") => {
+            (Step::Refocused, [(_, a)]) if answered(a, "true") => {
                 ok("the page is told when its window loses the focus and gets it back");
-                let id = *id;
                 ask(a, NOTE);
                 (Step::Noting, Task::none())
             },
