@@ -5767,11 +5767,12 @@ impl ScriptThread {
             ));
             return;
         };
-        window.image_cache().restore_pictures_now();
         // With content processes "ready" does not take the way that the pictures took to painting,
         // and can overtake them. A new display list takes that way, and the screenshot waits for
-        // the epoch that it brings.
-        window.layout().set_needs_new_display_list();
+        // the epoch that it brings. Only then: a new list also changes what the screenshot shows.
+        if window.image_cache().restore_pictures_now() {
+            window.layout().set_needs_new_display_list();
+        }
         window.request_screenshot_readiness(cx);
     }
 
