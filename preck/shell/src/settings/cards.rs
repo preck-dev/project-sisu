@@ -123,9 +123,10 @@ pub fn blocks(items: &[Item]) -> Vec<Block> {
                 // mark, the lines after a switch of the mode) is not of the last one: it has a
                 // row of its own below them.
                 Some(row)
-                    if item.depth > 1 &&
-                        !matches!(item.kind, Kind::Mode { .. }) &&
-                        !matches!(items[row.start].kind, Kind::Mode { .. }) =>
+                    if matches!(item.stop, Some(Stop::Policy(_))) ||
+                        item.depth > 1 &&
+                            !matches!(item.kind, Kind::Mode { .. }) &&
+                            !matches!(items[row.start].kind, Kind::Mode { .. }) =>
                 {
                     row.end = index + 1
                 },

@@ -383,10 +383,19 @@ fn navigate_to_fragment(
     // Step 10. Let scriptHistoryLength be history's length.
     // Step 11. If historyHandling is "push", then:
     // Step 13. Set navigable's active session history entry to historyEntry.
+    // A new entry gets a name of its own, and the one left keeps where it is scrolled to:
+    // before step 15.
+    let history = window.History(cx);
+    let entry_key = if history_handling == NavigationHistoryBehavior::Push {
+        Some(history.leave_for_new_entry())
+    } else {
+        None
+    };
     window.send_to_constellation(ScriptToConstellationMessage::NavigatedToFragment(
         url.clone(),
         history_handling,
         doc.url(),
+        entry_key,
     ));
     // Step 12. Set navigable's active document's URL to url.
     let old_url = doc.url();
@@ -400,7 +409,7 @@ fn navigate_to_fragment(
     let Some(fragment) = url.fragment() else {
         unreachable!("Must always have a fragment");
     };
-    doc.scroll_to_the_fragment(cx, fragment);
+    doc.scroll_to_the_fragment(cx, fragment, true);
     // Step 16. Let traversable be navigable's traversable navigable.
     // TODO
     // Step 17. Append the following session history synchronous navigation steps involving navigable to traversable:

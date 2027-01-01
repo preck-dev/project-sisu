@@ -234,6 +234,23 @@ pub mod testing {
         boa_gc::force_collect();
     }
 
+    /// Whether the prototype object of the interface `proto_id` in the current world has the member `name` already.
+    /// The object is not asked for it, which would make its members (`js::dom::interface`).
+    ///
+    /// # Panics
+    /// If the current realm is not a world that has the interface.
+    pub fn member_is_made(
+        cx: &mut impl crate::boa::dom::ContextAccess,
+        proto_id: u16,
+        name: &str,
+    ) -> bool {
+        crate::boa::dom::world_prototype(cx, proto_id)
+            .expect("the world has the interface")
+            .borrow()
+            .properties()
+            .contains_key(&boa_engine::JsString::from(name).into())
+    }
+
     /// The `WeakMap` in which the window of `global` keeps what it made for realms of other origins.
     pub fn cross_origin_map(
         global: crate::boa::gc::HandleObject<'_>,

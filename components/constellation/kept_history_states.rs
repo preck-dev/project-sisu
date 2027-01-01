@@ -160,6 +160,8 @@ mod tests {
 
     fn pushed(reloader: NeedsToReload, id: HistoryStateId) -> SessionHistoryDiff {
         SessionHistoryDiff::Pipeline {
+            old_entry_key: None,
+            new_entry_key: None,
             pipeline_reloader: reloader,
             old_history_state_id: None,
             old_url: url(),

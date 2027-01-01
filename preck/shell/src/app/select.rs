@@ -97,7 +97,7 @@ impl App {
         let scale = self.pixel_scale();
         let (list, menu) = match ask.menu {
             Some(facts) => {
-                let entries = entries(&facts);
+                let entries = entries(&facts, self.search_engine().name);
                 let actions = entries.iter().map(|entry| entry.action).collect();
                 (List::of_menu(&entries), Some((facts, actions)))
             },

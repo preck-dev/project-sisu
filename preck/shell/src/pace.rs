@@ -121,8 +121,8 @@ impl Redraws {
 }
 
 /// The pictures of pages that were taken, of all windows, and what each window has shown of
-/// them. The program has one, [`PAGES`]; a test has its own, since other tests run the engine,
-/// which takes pictures of pages.
+/// them. The program has one, [`PAGES`], and its tests share it. A test that counts pictures or
+/// waits makes its own, since other tests run the engine, which takes pictures of pages.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 struct Pages {
     /// How many pictures were taken.
@@ -727,6 +727,31 @@ mod tests {
         assert!(pages.picture_wait(&mut due, window, ms(1000)).is_zero());
         assert!(!pages.picture_wait(&mut due, window, ms(1020)).is_zero());
         assert!(pages.picture_wait(&mut due, window, ms(1026)).is_zero());
+    }
+
+    #[cfg(feature = "window")]
+    #[test]
+    fn take_picture_uses_the_pictures_of_the_program() {
+        // `take_picture` also sets `DUE`, by which `would_leave_out` answers for the whole
+        // program for a while: the test runs in a program of its own.
+        const RUN: &str = "PRECK_SHELL_PICTURE_RUN";
+        const TEST: &str = "pace::tests::take_picture_uses_the_pictures_of_the_program";
+        if std::env::var_os(RUN).is_none() {
+            let program = std::env::current_exe().expect("this program");
+            let status = std::process::Command::new(program)
+                .args(["--exact", TEST, "--nocapture"])
+                .env(RUN, "1")
+                .status()
+                .expect("started");
+            assert!(status.success(), "the run failed");
+            return;
+        }
+        // A window that no other test uses, and that has shown no picture: after one of a page
+        // was taken, its first is new and due.
+        let window = 903;
+        page_picture_taken();
+        assert!(take_picture(&mut None, window));
+        assert!(pages().shown.iter().any(|(other, _)| *other == window));
     }
 
     #[test]

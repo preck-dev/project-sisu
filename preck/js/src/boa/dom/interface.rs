@@ -65,11 +65,13 @@ use boa_engine::property::{PropertyDescriptor, PropertyKey};
 use boa_engine::realm::Realm;
 pub use boa_engine::{Context, JsResult, JsString, JsValue};
 use boa_engine::{JsNativeError, JsSymbol};
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, Gc, Trace};
 
+use super::proxy::LengthAttribute;
 use super::reflector::DomObject;
 use super::world::{
-    ContextAccess, set_world_interface_object, set_world_prototype, set_world_unforgeable_holder,
+    ContextAccess, set_world_interface_object, set_world_length_attribute, set_world_prototype,
+    set_world_unforgeable_holder,
 };
 use super::wrap::wrap_object;
 use crate::boa::context::{JSContext, in_native_function, native_functions_running};
@@ -365,6 +367,8 @@ struct LateMembers {
     skipped: Box<[usize]>,
     /// The functions of the [`Function::ArrayMethod`] rows that are not skipped, in order.
     array_methods: Box<[JsValue]>,
+    /// The attribute `length`, if it is one of the members: it gets its getter when they are made.
+    length: Option<Gc<LengthAttribute>>,
 }
 
 impl LateMembers {
@@ -378,11 +382,14 @@ impl LateMembers {
         let realm = cx.boa_context().realm().clone();
         let mut skipped = Vec::new();
         let mut array_methods = Vec::new();
+        let mut length = None;
         for (row, member) in members.iter().enumerate() {
             if !condition_holds(cx, member.condition, object, global) {
                 skipped.push(row);
             } else if let Function::ArrayMethod(name) = member.function {
                 array_methods.push(array_method(cx.boa_context(), name));
+            } else if is_length_attribute(member) {
+                length = Some(LengthAttribute::not_made(object));
             }
         }
         LateMembers {
@@ -390,8 +397,13 @@ impl LateMembers {
             members,
             skipped: skipped.into(),
             array_methods: array_methods.into(),
+            length,
         }
     }
+}
+
+fn is_length_attribute(member: &Member) -> bool {
+    member.name == "length" && matches!(member.function, Function::Accessor { .. })
 }
 
 impl LateProperties for LateMembers {
@@ -409,6 +421,12 @@ impl LateProperties for LateMembers {
             let descriptor =
                 descriptor_of(&self.realm, member, array_method, |key| object.get(key));
             if let Some(descriptor) = descriptor {
+                if let Some(length) = &self.length &&
+                    is_length_attribute(member) &&
+                    let Some(getter) = descriptor.get().and_then(JsValue::as_object)
+                {
+                    length.made(getter);
+                }
                 object.add(member_key(member.name), descriptor);
             }
         }
@@ -825,7 +843,8 @@ pub fn link_constructor_and_prototype(
 pub enum PrototypeBase {
     /// `%Object.prototype%`: every interface that has no parent.
     Object,
-    /// `%Error.prototype%`: an interface with `[ExceptionClass]` (`DOMException`).
+    /// `%Error.prototype%`: an interface with `[ExceptionClass]` (`DOMException`). An interface that
+    /// inherits from one says so too: the objects of both are errors to `Error.isError`.
     Error,
     /// `%IteratorPrototype%`: the prototype object of an iterator interface (`Headers Iterator`), which has
     /// `Symbol.iterator` returning `this`, so that an iterator is itself iterable (SpiderMonkey's
@@ -906,6 +925,9 @@ pub fn create_interface(
     global: &JsObject,
     spec: &InterfaceSpec<'_>,
 ) -> InterfaceObjects {
+    if spec.base == PrototypeBase::Error {
+        super::wrap::note_error_interface(spec.prototype_id);
+    }
     let base = match spec.base {
         PrototypeBase::Object => None,
         PrototypeBase::Error => Some(
@@ -964,6 +986,9 @@ pub fn create_interface(
     });
     // Last: a property defined after this makes the members.
     if let Some(members) = members {
+        if let Some(length) = &members.length {
+            set_world_length_attribute(cx, spec.prototype_id, length);
+        }
         late::defer(&prototype, Box::new(members));
     }
     InterfaceObjects {
