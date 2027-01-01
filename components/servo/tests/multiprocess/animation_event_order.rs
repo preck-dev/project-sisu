@@ -112,10 +112,12 @@ impl Page {
 fn test_animation_events_come_by_the_time_at_which_they_were_due() {
     let page = Page::new();
     // The later an element is in the tree, the sooner its animation ends. The negative delay
-    // of `e0` does not put its start before it was made.
+    // of `e0`, and that of the transition of `u`, does not put a start before it was made.
     page.run(
-        "const [e1, e2, e3, t, e0, s] = ['e1', 'e2', 'e3', 't', 'e0', 's'].map(id => element(id));\
+        "const [e1, e2, e3, t, u, e0, s] =\
+            ['e1', 'e2', 'e3', 't', 'u', 'e0', 's'].map(id => element(id));\
         t.style.cssText = 'margin-left: 0px; transition: margin-left 0.25s';\
+        u.style.cssText = 'margin-left: 0px; transition: margin-left 1000s -500s';\
         t.offsetWidth;\
         script(s, 350, 'first');\
         script(s, 150, 'second');\
@@ -124,14 +126,17 @@ fn test_animation_events_come_by_the_time_at_which_they_were_due() {
         e3.style.animation = 'k 0.1s';\
         e0.style.animation = 'k 1000s -500s';\
         t.style.marginLeft = '10px';\
+        u.style.marginLeft = '10px';\
         t.offsetWidth;\
         late();",
     );
     assert_eq!(
-        page.log(12),
+        page.log(14),
         [
             "transitionrun t margin-left",
             "transitionstart t margin-left",
+            "transitionrun u margin-left",
+            "transitionstart u margin-left",
             "animationstart e1 k",
             "animationstart e2 k",
             "animationstart e3 k",
@@ -157,7 +162,7 @@ fn test_animation_events_of_one_time_come_in_tree_order() {
         root.innerHTML = '<style>@keyframes k { from { opacity: 0.5 } to { opacity: 0.5 } }\
             </style><div id=s></div><slot></slot>';\
         const s = root.getElementById('s');\
-        note(root);\
+        note(s);\
         const style = document.head.appendChild(document.createElement('style'));\
         style.textContent = '#p::before, #p::after { content: \"\" }\
             #p.go::after, #p.go::before { animation: k 0.1s }';\
@@ -231,7 +236,10 @@ fn test_animation_cancel_events_come_in_composite_order() {
     page.run(&format!(
         "{} note_on('cancel');\
         Promise.all(animations.map(animation => animation.ready)).then(() => {{\
+            let rejected = 0;\
+            for (const animation of animations) animation.finished.catch(() => rejected++);\
             for (const animation of [...animations].reverse()) animation.cancel();\
+            Promise.resolve().then(() => window.rejected = rejected);\
             requestAnimationFrame(() => window.seen = log.filter(e => e.includes('cancel')));\
         }});",
         three_kinds("100")
@@ -240,6 +248,8 @@ fn test_animation_cancel_events_come_in_composite_order() {
         || "the frame after the cancel".to_owned(),
         || page.run("return window.seen !== undefined") != "true",
     );
+    // The promises are rejected by the calls, not by the next rendering update.
+    assert_eq!(page.run("return rejected"), "3");
     assert_eq!(
         page.run("return seen.join(';')"),
         "cancel transition;cancel animation;cancel script;\
