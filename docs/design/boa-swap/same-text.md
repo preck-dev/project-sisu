@@ -55,6 +55,7 @@ A script can find out by time whether the engine has read a text before. So sinc
 - **Workers and worklets share with nobody.** Private windows and other processes have threads of their own, and nothing of this leaves its thread.
 - **The function's own document counts,** not that of the caller who calls it first.
 - **At most 32 MiB for each process,** in bytes: code, scopes, tables and texts. One context keeps no more than it leaves free, so one alone gets 16 MiB and the next one always finds room. Over that, what was not used for the longest time goes, one entry at a time. A new entry takes the place of an old one only if the old one was not used since the new one was wanted the time before.
+- **The page in front may keep more:** [the section after this one](#more-room-for-the-page-in-front).
 - **The first reading copies nothing.** It leaves a note, counted as 128 bytes, by which the second one finds the code in the page that has it. That goes for functions and for the top level of whole scripts and modules, which are then neither parsed nor compiled.
 - **When a page leaves for good,** its scripts and functions are kept while there is room for them and their texts, those first that it needed first (`Context::keep_code_of`, called by `ScriptThread::handle_exit_pipeline_msg`). Not if no later page can have its number: a page of an opaque origin, or one that was open when the browsing data was cleared. They go before anything that was read twice.
 - **A text counts from when no page holds it any more:** until then the page has it anyway.
@@ -63,6 +64,37 @@ A script can find out by time whether the engine has read a text before. So sinc
 What stays visible: a page can see by time that its own entries were dropped, and so roughly how much others have loaded, but not what.
 
 The code is in `components/script/boa/runtime/kept_scripts.rs` and in the fork's `read_before.rs`; the tests are `components/servo/tests/multiprocess/read_scripts.rs`.
+
+## More room for the page in front
+
+Some pages have more scripts than fit into the 16 MiB of one thread, and then nothing of them is found again. So one script thread in the whole browser has room beside the 32 MiB (issue [#2478](https://github.com/preck-dev/project-sisu/issues/2478)): `js_kept_scripts_front_mib`.
+
+- **Who has it:** the thread of the top-level page of the tab in front. With several windows that is the tab that has the focus or had it last. The address line or another program may have the focus meanwhile; that moves nothing. A tab that is shown in a window without the focus takes nothing from it. If the tab in front is hidden or closed, nobody has the room until a tab gets the focus or is shown anew; that one takes its place, with or without the focus. So a new tab has the room at once in the window that was in use, also while the keyboard is still in the address line. A tab of another window that was shown all the time does not get the room by that, only with the focus. Our window gives a page the focus only when the page has the keyboard too. So if a page in another window has the room, a page whose address was just typed gets it at the first click into it. The same is so when the window in front is minimised or closed: the page of another window gets the room once it has the keyboard. Workers never have it, nor do frames that have a thread of their own.
+- **What it changes for the others:** nothing. The thread counts among the 32 MiB with its share, like any other, and the room comes on top: only what has no place in the share fills it. If the others come to need more, some of the share moves into the room, and it never moves back by itself. All threads together stay within the 32 MiB beside the room.
+- **When the room is taken back,** what filled it is dropped first and the room goes after that, so none of it ever counts among the 32 MiB, and no other thread has to drop anything. The share stays, as for any tab in the back, but for the rest of the last entry that goes. If the others came to need more since the tab last looked, the share goes down to its bound of that moment, as it would at its next look. A page that keeps little loses nothing. The texts that an open page holds count when it leaves, as before.
+- **It is taken back with all that filled it:**
+  - at once when another tab is in front, or the tab is hidden;
+  - after five minutes in which the thread read no script and called no function for the first time (`js_kept_scripts_idle_seconds`). The thread sees that when the browser looks the next time, so up to 30 seconds later. Its next page has the room again;
+  - when less than a tenth of the system's memory is available (`js_kept_scripts_short_memory_percent`). It comes back when a fifth is. The browser asks every 30 seconds (`js_kept_scripts_look_seconds`), and only while a page could have the room.
+- **Where the system cannot be asked, there is no such room.** That is so on macOS today.
+- **Who shares with whom is the same as before.** The room has no say in it.
+- **The size is 96 MiB,** chosen at position 78 among 32, 64, 96 and 128: the smallest with which the second visit took fewer cycles beyond the spread of five rounds. What the two visits keep there is 86 MiB, so it all fits. 64 is too little: the parts that are dropped are read again. At 57, 14 and 26 no change of the second visit's cycles was shown, in wide ranges (at 14 ± 20 %). It costs memory: at 26 the peak of the second visit rises by 3.9 % (± 1.1) and the private memory at rest by 30 MiB (± 8). At 14, where 94 MiB are kept, the range is too wide to say anything: 63 MiB (± 102).
+- **On a computer with less than 8 GiB of memory it is half,** 48 MiB. The bound in the code is 7 GiB, because a computer that is sold with 8 tells a little less. What half the room gains or costs was not measured.
+
+The constellation decides (`components/constellation/room_for_scripts.rs`) and tells the thread with `ScriptThreadMessage::SetRoomForReadScripts`. No message goes the other way, so a content process cannot ask for the room. The tests are `components/servo/tests/multiprocess/read_scripts_front.rs`.
+
+### What a page can learn by time from it
+
+A page that keeps more than 16 MiB of its own scripts, is left and comes again can see by time whether they are still there. It could see before that they were dropped. New are the reasons for it:
+
+- **Its tab was hidden, or nobody used it for five minutes.** A page knows both already, from `visibilitychange` and a clock.
+- **Its tab was shown, but a tab in another window got the focus.** `visibilitychange` does not tell that. `blur` and `document.hasFocus()` tell the page that it lost the focus, but not to whom. So this is new: the page can tell that the focus went to a page in another window of this browser, also a private one, and not to the address line or another program. It does not learn which page or site that is, nor whether the window is private.
+- **Its tab was shown without the focus, and it got the room or not.** This is new too: at the moment when its tab is shown, the page can tell whether the tab in front, of any window of this browser, also a private one, is shown or not. It learns nothing about that tab later, as long as it stays shown itself without the focus: it does not get the room when that tab is hidden or closed.
+- **Memory was short.** This is new: one bit about the computer, for each time that the page is left and comes again, and not more often than every 30 seconds. It does not say which program or tab uses the memory.
+- **About how much memory is available.** A page that takes more and more memory itself can see at which amount its scripts are gone. It learns that amount only roughly, since the browser looks every 30 seconds and other programs change it too, and only by using up nine tenths of the memory.
+- **A sign from one tab to another:** a page in the back that takes and frees that much memory can give the page in front one bit in each such step. Pages of two sites that work together have easier ways while both are open.
+
+Not visible beyond what is said above: that another tab got or lost the room, but for the rest of one entry, and for a share that is over its bound since the others came to need more: they then get what is over at this moment instead of at the tab's next look. When a page leaves, the others in its process can have less room, as before. Not visible either: what other sites have loaded. A page of another site in the same thread can push out entries as before, and with more room it does so later.
 
 ## Memory
 

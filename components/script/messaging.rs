@@ -133,6 +133,7 @@ impl MixedMessage {
                 ScriptThreadMessage::ForwardAccessibilityAction(id, _) => Some(*id),
                 ScriptThreadMessage::TriggerGarbageCollection => None,
                 ScriptThreadMessage::ForgetReadScripts => None,
+                ScriptThreadMessage::SetRoomForReadScripts(..) => None,
                 ScriptThreadMessage::SetNetworkOnlineState(_) => None,
                 ScriptThreadMessage::ResetPermission(id, _) => Some(*id),
             },
