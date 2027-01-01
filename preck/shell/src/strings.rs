@@ -234,8 +234,6 @@ pub const BLOCKED_CARD: &str = "Blocked in the last 7 days";
 pub const BLOCKED_CARD_NOTE: &str =
     "ads and trackers. Counted on this computer, never sent anywhere.";
 pub const RECENTLY_CLOSED: &str = "Recently closed";
-/// The second line under the count of what was blocked.
-
 /// The line of the new tab page that counts what was blocked (`blocked_days.rs`).
 pub fn blocked_in_seven_days(count: u64) -> String {
     let requests = requests(u32::try_from(count).unwrap_or(u32::MAX));
@@ -264,7 +262,7 @@ pub const WELCOME_KEYS: &str = "Tab moves between the choices and Continue. Spac
 pub const DEFAULT_NOT_YET: &str = "Making this the default browser is not possible yet.";
 
 /// Every sentence of the two pages, so that a test can look at all of them at once.
-pub const START_PAGE_TEXT: [&str; 16] = [
+pub const START_PAGE_TEXT: [&str; 17] = [
     NEW_TAB_SITES,
     BLOCKED_CARD,
     BLOCKED_CARD_NOTE,
