@@ -284,10 +284,9 @@ fn test_a_tab_that_was_shown_already_does_not_get_the_room(multiprocess: bool) {
     let two = browser.tab();
     two.set_focused(false);
 
-    // Without the room a tab keeps the text of the long script, and with it the code too. In one process the text
-    // that the first tab keeps is counted as well.
-    let texts = if multiprocess { 1. } else { 2. };
-    let without_room = (texts + 0.5) * LONG as f64;
+    // Without the room a tab keeps the text of the long script, and with it the code too. A tab that loses the room
+    // keeps neither, so in one process the first tab adds nothing.
+    let without_room = 1.5 * LONG as f64;
     one.hide();
     browser.wait_for_kept(&two, "no tab in front", |bytes| bytes < without_room);
     browser.visit(&two);
@@ -304,7 +303,6 @@ fn test_a_tab_that_was_shown_already_does_not_get_the_room(multiprocess: bool) {
     one.show();
     browser.wait_for_kept(&two, "the other tab in front", |bytes| bytes < without_room);
     drop(one);
-    let without_room = 1.5 * LONG as f64;
     browser.wait_for_kept(&two, "the only tab", |bytes| bytes < without_room);
     browser.visit(&two);
     let most = browser.most_kept(&two);
