@@ -2438,7 +2438,11 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "    );\n"
             )
             parent_prototype = "Some(named_properties.handle())"
-        base = "Error" if interface.getExtendedAttribute("ExceptionClass") else "Object"
+        # An interface that inherits from an `[ExceptionClass]` one says `Error` too: its objects are errors.
+        ancestor = interface
+        while ancestor and not ancestor.getExtendedAttribute("ExceptionClass"):
+            ancestor = ancestor.parent
+        base = "Error" if ancestor else "Object"
         if interface.isIteratorInterface():
             # The prototype object of an iterator interface inherits from the realm's `%IteratorPrototype%`
             # (`InitType::RealmIteratorPrototype` of SpiderMonkey), which has `Symbol.iterator`, and its class

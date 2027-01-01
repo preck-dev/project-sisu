@@ -496,6 +496,12 @@ impl HostHooks for Hooks {
             .map_or(0, |zone| zone.offset_seconds(unix_time_seconds))
     }
 
+    /// A `DOMException` is an error (Web IDL), for `Error.isError`.
+    #[cfg(target_pointer_width = "64")]
+    fn has_error_data(&self, object: &JsObject) -> bool {
+        super::dom::is_error_wrapper(object)
+    }
+
     /// A window proxy and a `Location` are given no private element (HTML's `HostEnsureCanAddPrivateElement`):
     /// their internal methods, and so the check between origins, would not see it.
     fn ensure_can_add_private_element(
