@@ -18,7 +18,7 @@
 - **Elsewhere it depends on functions that call each other.** Taken one by one, long functions that only calculate hold 58 % of the opcodes' time at 89 and little at the other 13 positions. But calls between functions that are handed over together stay in the module. Counted so, Pulley could save up to a third of the opcodes' time at 14, 15 % at 95 and 8 to 13 % at 57, **if their arrays and outer variables can live in the module; if not, nothing.** That is calculated, not tried.
 - **Machine code could save more, and at every position:** by the same calculation at most 33 to 78 % of the opcodes' time, and 13 to 44 % if arrays and outer variables stay with the engine. Both take the kinds of all values as known.
 - **Recommendation: step 1 now, then step 2 as a trial with an end, and no machine code.** Step 1 is another loop for Pulley, which runs WebAssembly here already: it makes the hash twice as fast as Pulley's loop of today. **It reaches builds of `dev` only, nobody who downloads:** downloads still run on SpiderMonkey, and the first release on Boa has `WebAssembly` off until content processes and their lockdown are on by default ([#2131](https://github.com/preck-dev/project-sisu/issues/2131), [download.md](download.md)). Step 2 finds out whether a program can do what was done here by hand, for the hash of 89 and for a group of functions of 14. Neither changes what a page's process may do.
-- **Most of the gain at 89 needs no machine code.** What machine code adds there is 20 of the 73 points (measured without the compiler's optimisations, which would add about one more), for a change in what the lockdown can promise (section 3).
+- **Most of the gain at 89 needs no machine code.** Against the Pulley of steps 2 and 3, which leaves the compiler's optimisations off, machine code adds about 28 of the 73 points (73 less the calculated 45); against Pulley with them, as replayed, it adds 20. The 73 itself was measured without them; they would add about one more. That is the gain for a change in what the lockdown can promise (section 3).
 
 ## 1. Can it be done?
 
@@ -188,7 +188,7 @@ The table above judges each function by itself and so leaves out short functions
 
 Without its compiler j8 is no answer for the hash either: in a comparison under way (#2653) its interpreter needs 0.9 times Boa's instructions for SHA-256.
 
-**What would change this:** more sites of the kind of 89, which `shapes.py` and `groups.py` find, would speak for steps 2 and 3 sooner. If step 3 reaches what the trial shows, little is left at 89 for step 4. If step 2 proves the kinds in the group of 14, the case for step 4 is stronger than the one at 89.
+**What would change this:** more sites of the kind of 89, which `shapes.py` and `groups.py` find, would speak for steps 2 and 3 sooner. If step 3 reaches the 45 % calculated for it, step 4 could add at most about 28 points at 89. If step 2 proves the kinds in the group of 14, the case for step 4 is stronger than the one at 89.
 
 ## Sources
 
