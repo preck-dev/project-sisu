@@ -14,7 +14,7 @@
 **In short.**
 
 - **The expensive part is built.** A DOM object on Boa can have a wrapper for each JavaScript world, and the probe's 16 checks still pass. What is missing is not the table but the places that go past it.
-- **Those places are holes in the wall, not gaps in comfort.** In the trial, an event made the way a content script's `new Event()` makes it gave the page the content script's global object, and with it everything the script keeps there. For a password manager that is the vault. Section 2.3 lists eight kinds of such places.
+- **Those places are holes in the wall, not gaps in comfort.** In the trial, an event made the way a content script's `new Event()` makes it gave the page the content script's global object, and with it everything the script keeps there. For a password manager that is the vault. Section 2.3 lists nine kinds of such places.
 - **Build four small things soon after the switch to Boa, and none before it** ([section 5](#5-what-to-build-now-and-what-can-wait)): the content script's global as a second wrapper of the page's own `Window`, the right prototype for what a content script constructs, one type for script values that a DOM object keeps, and a check that catches new holes. The rest waits for phase 4 at little extra cost: the fields concerned grew from 50 to 67 in 14 months.
 - **154 functions are named by the four extensions that were counted; 20 by all four, 50 by three or more.** KeePassXC-Browser needs 50, Bitwarden 65 more, Proton Pass another 15, uBlock Origin another 24.
 - **First password manager: KeePassXC-Browser as the one we build against, Bitwarden as the first we offer.** The first is small, needs no account and no WebAssembly; the second has the long list and needs both.
@@ -51,11 +51,26 @@ Two objects of different worlds must never meet: from any object, `x.constructor
 | 1 | `new Event()`, and every constructor, in a content script | The object is first given its **page** wrapper, with the prototype of `new.target`, which is the content script's (`reflect_in_realm_with_proto`). `dispatchEvent` would then hand the page the content script's global. **Tested** with the function that the constructors call; the test itself put the event into the page | The wrapper is made in the world that asks | S |
 | 2 | Script values that a DOM object keeps: `CustomEvent.detail`, `MessageEvent.data`, `ErrorEvent.error`, `history.state`, frozen arrays | Every world gets the same object. **Tested** only that a plain object of one world gives the other its global; that these attributes hand it over is from reading. 67 fields in 43 files are of this kind | A type that knows the value's world and gives another world a structured clone;[2] for an error, `null`[3] | M |
 | 3 | `window`, `self`, `parent`, `top`, `contentWindow`, `event.source` | There is one window proxy for each browsing context, in the page's slot. In a second world `wrap` finds no prototype for it and **panics**, so the word `window` ends the content process | One proxy per world | M |
-| 4 | Promises: `fetch()`, `document.fonts.ready`, `animation.finished` | Made in the page's realm (`Promise::new(global)`, 106 calls) and the same one for each world; 68 fields keep one. `await` reads the page's patched `then` | One promise per world for a kept one[4] | M |
+| 4 | Promises: `fetch()`, `document.fonts.ready`, `animation.finished` | Made in the page's realm (`Promise::new(global)`, 106 calls) and the same one for each world; 68 fields keep one. `await` reads the page's patched `then`. **The value has the same fault:** `response.json()`, `arrayBuffer()` and `bytes()` enter the realm of the response, the page's, and build the object there (`consume_body` and `run_json_data_algorithm` in `fetch/body.rs`); the error for bad JSON too. So a promise of the right world would still bring the content script an object of the page | One promise per world for a kept one[4] | M |
 | 5 | `element.onclick` and the other handler attributes, 275 in all | Reading it gives the other world's function | One handler per world[5] | S |
 | 6 | An exception or a rejected promise in a content script | The page's `error` or `unhandledrejection` event gets the error object | The event reaches its own world only[3] | S |
 | 7 | `this` in a listener or an observer's callback; `window.event` | The page's wrapper, because the code takes `get_jsobject()`, the page's slot. 81 lines in `components/script` (without the debugger) and `callback.rs` use it; each has to be read | The wrapper of the callback's world | S |
 | 8 | Who the second realm is | It has no principals, so the check for other windows refuses it everything; its `eval` and inline scripts would follow the page's security policy | The extension's own policy for the world | S |
+| 9 | Functions that a DOM object keeps and gives back. **Custom elements:** `customElements.get()` and `whenDefined()` give the constructor itself, a function of the world that defined it, so one world reaches the other's global. `define()` in a content script would also make the page's elements with the content script's class. **`size` of `CountQueuingStrategy` and `ByteLengthQueuingStrategy`:** one function for the whole `Window`, made in the world that asks first | `customElements` is `null` outside the page's world.[8] `size` was not looked up | S |
+
+**How the fields of rows 2 and 4 were counted.** With GNU grep, in the root of the repository. The three commands give 67, 43 and 68; the first gives 50 in Servo 0.0.1 (`721214fbe4`).
+
+```sh
+field='^ *(pub(\([a-z]+\))? )?[a-z_]+: '
+kept="$field(Box<|RefCell<|DomRefCell<|Option<)*(Heap<JSVal>|Heap<\*mut JSObject>|CachedFrozenArray)"
+# Row 2: the fields, then the files they are in
+grep -rnE "$kept" components/script/dom | grep -vE '/debugger|testbinding|/testing' | wc -l
+grep -rlE "$kept" components/script/dom | grep -vE '/debugger|testbinding|/testing' | wc -l
+# Row 4: the fields that keep a promise
+grep -rnE "$field.*(Rc<Promise>|TracedPromise)" components/script/dom | grep -vE 'fn |let ' | wc -l
+```
+
+For row 2 a field counts when its type begins with the value, also inside `Box`, `Option` or a cell; values in maps and tuples are left out. The numbers show the size and the trend. They are not a full list, and another pattern gives others.
 
 `document`, `document.defaultView`, lists, and the records given to observers come out right by themselves, because they pass through `wrap`.
 
@@ -149,17 +164,17 @@ Sizes as in [milestone-6.md](boa-swap/milestone-6.md): S, M, L.
 | A1 | Milestone 9-1 as corrected here: a global that is a second wrapper of the page's `Window`, with principals and a policy of its own (row 8); a script runs in it on a real page, for tests | M |
 | A2 | What a constructor makes gets the world's prototype in the world that asked, and the ordinary one in the page's (row 1) | S |
 | A3 | One type for kept script values, which remembers its world and gives another one a clone or `null`. Used for `CustomEvent`, `MessageEvent` and `ErrorEvent` first (row 2) | M |
-| A4 | **The check:** in a debug build the glue stops when a wrapper of one world is handed to another; and a step of Style that refuses a new bare `Heap<JSVal>` field in a DOM struct, with a list of the old ones that only shrinks | S |
+| A4 | **The check:** in a debug build the glue stops when a wrapper or a function of one world is handed to another; and a step of Style that refuses a new bare `Heap<JSVal>` field in a DOM struct, with a list of the old ones that only shrinks | S |
 
-A4 sees wrappers, which carry their world. A plain object carries none on Boa; A3 is the answer for those.
+A4 sees wrappers, which carry their world, and functions, which carry their realm (`GetFunctionRealm`). The functions matter for row 9: its fields are callbacks and not `Heap<JSVal>`, so neither A3 nor the step of Style sees them. A plain object carries no world on Boa; `realm_of` (`preck/js/src/boa/object.rs`) infers one from its prototypes, which script can change, so that may help the debug check but is no wall. A3 is the answer for those that a field keeps, B2 for those that a promise brings.
 
 ### Phase 4: the wall is closed, then the first extension
 
 | | Step | Size | Needs |
 | --- | --- | --- | --- |
 | B1 | Window proxies for each world (row 3) | M | A1 |
-| B2 | Promises for each world (row 4) | M | A1 |
-| B3 | Handlers, errors, `this`, `window.event` (rows 5 to 7), and the old fields of A3's list | M | A3 |
+| B2 | Promises for each world, and what they bring is built in the realm of the promise, not in that of the object (row 4) | M | A1 |
+| B3 | Handlers, errors, `this`, `window.event` (rows 5 to 7), `customElements` as `null` in a content script and one `size` function for each world (row 9), and the old fields of A3's list | M | A3 |
 | B4 | A test page that reaches from each world for everything it can and finds nothing of the other. **No extension is offered before it passes** and a second person has reviewed it | M | B1 to B3 |
 | C1 | A scheme with an origin, and a process for each extension | M | the split as the default |
 | C2 | Loading an extension from a folder: manifest versions 2 and 3, permissions, a page in Settings. Background as a page or scripts, **no service worker** | L | C1 |
@@ -188,7 +203,7 @@ It names 50 functions in 42 script files, where Bitwarden names 105 and its brow
 - What a world costs in time and memory on a real page.
 - Whether the desktop programs of KeePassXC, Bitwarden and Proton accept a browser they do not know. Each has a list of extensions or addresses that may call it.
 - What 1Password needs.
-- Rows 3 to 8 of section 2.3 are from reading, and so is the last step of rows 1 and 2, from a real `dispatchEvent` to the page's listener. A1 should begin by turning each into a test that fails.
+- Rows 3 to 9 of section 2.3 are from reading, and so is the last step of rows 1 and 2, from a real `dispatchEvent` to the page's listener. A1 should begin by turning each into a test that fails.
 
 ## Sources
 
@@ -201,3 +216,4 @@ Chromium at commit `9882d0f35e`, Mozilla's and Chrome's documentation, all read 
 - [5] https://chromium.googlesource.com/chromium/src/+/9882d0f35ea6cc76994a4356544e96d6700e78cd/third_party/blink/renderer/core/dom/events/event_target.cc — `GetAttributeRegisteredEventListener` compares the listener's world
 - [6] https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Sharing_objects_with_page_scripts — "only available in Firefox"
 - [7] https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito — "By default, extensions do not run in private browsing windows"; "Firefox doesn't support "split" mode"; "take care not to leak state from private to non-private browsing sessions"
+- [8] https://chromium.googlesource.com/chromium/src/+/9882d0f35ea6cc76994a4356544e96d6700e78cd/third_party/blink/renderer/core/frame/local_dom_window.cc — `LocalDOMWindow::customElements` returns `nullptr` if the world is not the main one
