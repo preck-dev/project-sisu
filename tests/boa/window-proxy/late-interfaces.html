@@ -42,6 +42,9 @@ tried("delete", () =>
   !Object.getOwnPropertyNames(window).includes("CloseEvent"));
 tried("delete, then an object of it", () =>
   delete window.Comment && document.createComment("x").nodeType === 8 && !("Comment" in window));
+tried("an error whose interface was not named", () => {
+  try { document.createElement("1"); } catch (e) { return Error.isError(e) && e.name === "InvalidCharacterError"; }
+});
 tried("a write", () => {
   window.DOMPoint = 5;
   return DOMPoint === 5 && attributes(own(window, "DOMPoint")) === "number true false true";

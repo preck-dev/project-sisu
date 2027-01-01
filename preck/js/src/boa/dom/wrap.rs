@@ -641,6 +641,29 @@ pub(crate) fn global_object(intrinsics: &Intrinsics, pending: PendingGlobal) -> 
 }
 
 thread_local! {
+    /// The prototype ids of the interfaces of this thread whose objects are errors: those with
+    /// `[ExceptionClass]` (`DOMException`) and those that inherit from one.
+    static ERROR_INTERFACES: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Says that the objects of the interface `prototype_id` are errors.
+pub(super) fn note_error_interface(prototype_id: u16) {
+    ERROR_INTERFACES.with_borrow_mut(|ids| {
+        if !ids.contains(&prototype_id) {
+            ids.push(prototype_id);
+        }
+    });
+}
+
+/// Whether `object` is the wrapper of a DOM object that has an `[[ErrorData]]` internal slot, as Web
+/// IDL gives it to a `DOMException`. A script cannot change the answer: the prototype chain is not asked.
+pub(crate) fn is_error_wrapper(object: &JsObject) -> bool {
+    object
+        .downcast_ref::<WrapperData>()
+        .is_some_and(|data| ERROR_INTERFACES.with_borrow(|ids| ids.contains(&data.base.proto_id())))
+}
+
+thread_local! {
     /// How many isolated worlds this thread has made with `reflect_as_isolated_global`.
     static ISOLATED_WORLDS_MADE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }

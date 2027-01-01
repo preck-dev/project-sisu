@@ -196,4 +196,4 @@ pub use self::wrap::{
     wrap_with_proto, wrapper_realm, wrapper_world,
 };
 #[cfg(target_pointer_width = "64")]
-pub(crate) use self::wrap::{PendingGlobal, global_object};
+pub(crate) use self::wrap::{PendingGlobal, global_object, is_error_wrapper};

@@ -237,7 +237,7 @@ A window that a page opened counts towards its opener's share of the compilers (
 | Off: JavaScript promise integration (`jsapi/jspi/`) | 40 |
 | Off: the legacy instructions for exceptions | 9 |
 | Missing: the JavaScript string built-ins (`jsapi/js-string/`) | 86 |
-| `Error.isError`, which Boa has behind its `experimental` feature | 12 |
+| `Error.isError`, which Boa had behind its `experimental` feature (on since pin 4045f18a; not run again) | 12 |
 | Wasm as an ES module (source phase, under a content security policy) | 2 |
 
 Without the 125 that are off it is 3,463 of 3,563 (97.2%). `wasm/core/` is not in the figure: its harness first makes a `memory64` table, and checks results with modules that use garbage collection types. With a harness that needs neither ([#2092](https://github.com/preck-dev/project-sisu/issues/2092)), Boa passes 99.89% of what SpiderMonkey's build passes in `wasm/core/` with the features that are on, and none of those that are off has to come before the switch: [the features that are off](wasm-features.md).
