@@ -10136,11 +10136,15 @@ where
         replaced: PipelineId,
         new_pipeline_id: PipelineId,
     ) {
+        let of_pipeline = self
+            .pipelines
+            .get(&replaced)
+            .map(|pipeline| pipeline.history_entry_key);
         let manual = self.webviews.get(&webview_id).is_some_and(|webview| {
             let entry_key = webview
                 .session_history
                 .entry_key_of(replaced)
-                .unwrap_or_default();
+                .unwrap_or_else(|| webview.kept_entry_scrolls.left_on(replaced, of_pipeline));
             webview.kept_entry_scrolls.is_manual(replaced, entry_key)
         });
         self.new_page_with_manual_scroll = manual.then_some(new_pipeline_id);
@@ -11584,11 +11588,19 @@ where
                         let (NeedsToReload::No(replaced) | NeedsToReload::Yes(replaced, _)) =
                             replace_reloader;
                         let kept = &mut webview.kept_entry_scrolls;
-                        kept.move_to_new_document(replaced, change.new_pipeline_id, names);
+                        let of_pipeline = self
+                            .pipelines
+                            .get(&replaced)
+                            .map(|pipeline| pipeline.history_entry_key);
+                        let left_on = kept.left_on(replaced, of_pipeline);
+                        kept.move_to_new_document(replaced, change.new_pipeline_id, names, left_on);
                         if let Some(pipeline) = self.pipelines.get_mut(&change.new_pipeline_id) {
                             // A page that history loads again may be for another entry than
-                            // the one that the page before was left at.
+                            // the one that the page before was left at. Only the tab's page
+                            // says where it was when it was left; a frame's place may be old.
                             if matches!(replace_reloader, NeedsToReload::Yes(..)) &&
+                                change.browsing_context_id ==
+                                    BrowsingContextId::from(change.webview_id) &&
                                 let Some(place) = kept.place(change.new_pipeline_id, None)
                             {
                                 pipeline.scroll_to_restore = Some(place);
@@ -12506,14 +12518,18 @@ where
     }
 
     /// History may load the page `pipeline_id`, which is let go, again: with the state that
-    /// it has now.
+    /// it has now, and on the entry that it is on now.
     fn keep_state_of_let_go(&mut self, webview_id: WebViewId, pipeline_id: PipelineId) {
-        if let Some(state) = self
-            .pipelines
-            .get(&pipeline_id)
-            .and_then(|pipeline| pipeline.history_state_id) &&
-            let Some(webview) = self.webviews.get_mut(&webview_id)
-        {
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
+            return;
+        };
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
+        webview
+            .kept_entry_scrolls
+            .let_go(pipeline_id, pipeline.history_entry_key);
+        if let Some(state) = pipeline.history_state_id {
             webview.kept_history_states.let_go(pipeline_id, state);
         }
     }
