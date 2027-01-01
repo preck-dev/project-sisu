@@ -99,9 +99,7 @@ pub(crate) struct MouseEvent {
 
     /// What `offsetX` and `offsetY` last said during a dispatch. A script that keeps the
     /// event reads the same afterwards, as in Edge.
-    #[no_trace]
     offset_x_read: Cell<Option<i32>>,
-    #[no_trace]
     offset_y_read: Cell<Option<i32>>,
 }
 
