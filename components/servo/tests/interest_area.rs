@@ -416,8 +416,8 @@ fn test_lists_are_cut_again_after_a_smooth_scroll() {
     let (test, webview) = open(ROWS, "burst");
     // Whole before the glide starts, and while it goes on.
     let script = format!(
-        "{BURST}; scrollTo({{ top: 2000, behavior: 'smooth' }}); \\
-         const first = ServoTestUtils.leftOutOfLastList(); first + {BURST}"
+        "{BURST}; scrollTo({{ top: 2000, behavior: 'smooth' }}); \
+         const first = ServoTestUtils.leftOutOfLastList(); change(); first + change()"
     );
     assert_eq!(number(&test, &webview, &script), 0.0);
     wait_for(&test, &webview, "scrollY", |y| y == 2000.0);
@@ -458,10 +458,16 @@ fn test_the_late_end_of_a_glide_does_not_end_the_next_one() {
     run("box.scrollTo({ top: 200, behavior: 'smooth' }); \
          const until = performance.now() + 600; while (performance.now() < until) {} \
          box.scrollTo({ top: 0, behavior: 'smooth' })");
-    run("box.scrollTop = 250");
+    // A jump to where script knows the box to be: nothing tells painting of it but the stop.
+    let at = number(
+        &test,
+        &webview,
+        "const at = box.scrollTop; box.scrollTop = at; at",
+    );
+    assert!(at > 0.0, "The second glide has already arrived");
     let until = Instant::now() + Duration::from_millis(800);
     while Instant::now() < until {
         run("0");
     }
-    assert_eq!(number(&test, &webview, "box.scrollTop"), 250.0);
+    assert_eq!(number(&test, &webview, "box.scrollTop"), at);
 }
