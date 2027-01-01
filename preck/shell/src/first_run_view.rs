@@ -440,7 +440,10 @@ pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool) -> Element<'a, 
                 list = list.push(engine(paint, screen, at, one));
             }
             body = body
-                .push(plain(words_of(words::SEARCH_NOTE, look::TEXT)))
+                .push(plain(words_of(
+                    format!("{} {}", first_run::default_note(), words::SEARCH_NOTE),
+                    look::TEXT,
+                )))
                 .push(plain(words_of(
                     search_engines::SHORT_SOURCE,
                     look::SMALL_TEXT,

@@ -122,6 +122,12 @@ pub fn due(options: &Options, folder: Option<&Path>, engine_fixed: bool) -> Opti
     (legal || search).then_some(Due { legal, search })
 }
 
+/// The sentence that names the engine that is set when nothing else is chosen.
+pub fn default_note() -> String {
+    let name = search_engines::engine(search_engines::DEFAULT).name;
+    crate::strings::settings::fill(words::SEARCH_DEFAULT, &[("engine", name)])
+}
+
 /// The exit code of a screen that asked for the search engine alone and is done with it.
 pub const SEARCH_ONLY_CODE: u8 = 12;
 
@@ -688,6 +694,7 @@ pub fn tree(screen: &Screen, https_only: bool) -> TreeUpdate {
             push(&mut into, Stop::Start, screen.start_words(), None);
         },
         View::Search => {
+            into.words(41, Role::Label, &default_note());
             into.words(30, Role::Label, words::SEARCH_NOTE);
             into.words(40, Role::Label, search_engines::SHORT_SOURCE);
             let mut group = Node::new(Role::RadioGroup);

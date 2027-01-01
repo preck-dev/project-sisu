@@ -454,6 +454,15 @@ fn a_screen_reader_is_given_the_engines_as_in_the_settings() {
         let details = node(&format!("Details of {}", engine.name), Role::Button);
         assert_eq!(details.is_expanded(), Some(at == 1), "{}", engine.name);
     }
+    // Why one is marked, in words that recommend none.
+    let default = search_engines::engine(search_engines::DEFAULT).name;
+    let why = format!("{default} is set unless you choose another.");
+    assert!(
+        update
+            .nodes
+            .iter()
+            .any(|(_, node)| node.value() == Some(why.as_str()))
+    );
     // The nine "Details" and the one button that goes on: none to a policy.
     let buttons = named(&update, Role::Button);
     assert_eq!(buttons.len(), ENGINES.len() + 1);
