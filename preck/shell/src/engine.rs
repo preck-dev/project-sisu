@@ -911,9 +911,15 @@ impl WebViewDelegate for Delegate {
             // One dialog for each press (issue #2492), and only for a page that the press
             // reaches, as for a new tab (rule NT5): the engine says which input does, and it
             // must be the very press that the window recorded (issue #2582). A request that
-            // it does not reach leaves the press to the page that was pressed.
+            // it does not reach leaves the press to the page that was pressed. The press is
+            // one dialog or one tab, not both (rule FF1).
             let reached = picker.activation_reaching_asker().map(u64::from);
-            if pressed_lately && reached == self.0.pressed.get().map(|(_, input)| input) {
+            let mut leave = self.0.leave.get();
+            if pressed_lately &&
+                reached == self.0.pressed.get().map(|(_, input)| input) &&
+                new_tab::take_for_dialog(&mut leave, reached)
+            {
+                self.0.leave.set(leave);
                 self.0.pressed.set(None);
                 self.0.files.show(picker);
                 self.0.changed();

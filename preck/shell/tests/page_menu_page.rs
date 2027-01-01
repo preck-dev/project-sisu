@@ -100,6 +100,13 @@ fn answer(mut stream: TcpStream) {
             "document.querySelector('select').onchange = () =>\
              document.querySelector('input').click();",
         ),
+        "/both" => page(
+            "both",
+            "<a href='#'>go</a><input type=file style='display:none'>",
+            "document.querySelector('a').onclick = e => { e.preventDefault(); \
+             document.querySelector('input').click(); window.open('/child'); \
+             document.title = 'asked'; };",
+        ),
         "/kinds" => page("kinds", "<input type=file accept='image/*,.pdf'>", ""),
         "/any" => page("any", "<input type=file accept='*/*'>", ""),
         // Where the event of a menu from the keyboard says it is, on a scrolled page.
@@ -401,6 +408,26 @@ fn a_press_counts_for_the_frames_that_it_reaches(
     engine.answer_files(asked.number, None);
 }
 
+/// A press is one file dialog or one tab, not both (rule FF1): here one click asks for both.
+/// Which of the two requests reaches the window first is not fixed.
+fn a_press_is_a_dialog_or_a_tab(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    show(engine, address("both"), "both");
+    press(engine, PageButton::Left);
+    titled(engine, "asked");
+    work(engine, Duration::from_secs(2));
+    let dialog = engine.take_file_request();
+    let tabs = engine.take_new_tabs().len();
+    assert_eq!(
+        usize::from(dialog.is_some()) + tabs,
+        1,
+        "a dialog: {}, tabs: {tabs}",
+        dialog.is_some()
+    );
+    if let Some(asked) = dialog {
+        engine.answer_files(asked.number, None);
+    }
+}
+
 /// A new document while the dialog is open: what is chosen there is for nobody, whichever
 /// page of whichever site is on screen by then.
 fn a_new_document_ends_the_file_request(
@@ -643,6 +670,7 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
 
     file_requests_and_tabs(&mut engine, &address, &one);
     a_press_counts_for_the_frames_that_it_reaches(&engine, &address, &one);
+    a_press_is_a_dialog_or_a_tab(&engine, &address);
     a_new_document_ends_the_file_request(&engine, &address, &one);
     save_waits_when_asked(&engine, &address);
     save_picture_and_page(&engine, &address);
