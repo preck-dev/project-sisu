@@ -8126,6 +8126,11 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
             // which is a process that does more than just abort
             self.abort(cx, AbortReason::DocumentOpen);
         }
+        // The navigation is the constellation's to stop: it holds the page that is on its way.
+        if self.is_fully_active() {
+            self.window()
+                .send_to_constellation(ScriptToConstellationMessage::StopNavigationForDocumentOpen);
+        }
 
         // Step 9. For each shadow-including inclusive descendant node of document,
         // erase all event listeners and handlers given node.

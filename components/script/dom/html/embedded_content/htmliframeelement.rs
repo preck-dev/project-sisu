@@ -925,6 +925,15 @@ impl HTMLIFrameElement {
         if reason == UpdatePipelineIdReason::NotLoaded {
             return self.asked_load_is_not_made(cx, new_pipeline_id);
         }
+        if let UpdatePipelineIdReason::StoppedByDocumentOpen(stopped) = reason {
+            // Unless this element has started another load since.
+            if self.pending_pipeline_id.get() == Some(stopped) {
+                self.pending_pipeline_id.set(Some(new_pipeline_id));
+                self.reloaded_pipeline_id.set(None);
+                self.pending_navigation.set(false);
+            }
+            return false;
+        }
         self.adopt_asked_load(cx, new_pipeline_id);
         // A page that the frame asked for is shown, and a newer question replaced its number
         // before this element heard of the page (issue #1564).
