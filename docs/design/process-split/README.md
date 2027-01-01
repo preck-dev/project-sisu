@@ -21,8 +21,8 @@ lockdown can do what the user can.
   it (shared memory once); the limit is twice.
 - **Before the split is the default:** measure what an honest page can leave waiting in the first process, have a way to
   turn the split off, and have checks that are reliable in both modes; on Linux also #1882 and #2040 (sections 2 and 6).
-- **The lockdown follows as a second default**, after what the first process takes from a content process is checked and
-  bounded (#1600, #1999, #719, #684 and the other bounds and waits). It is then called a test measure, not a boundary.
+- **The lockdown follows as a second default**, when a content process that was taken over is kept from the person's
+  files, other sites' data and the first process (section 2). It is then called a test measure, not a boundary.
 - **WebAssembly does not come with the split alone.** A release on Boa offers it only with content processes *and*
   the lockdown (issue #2131), and only after the audit of the lockdown (#1595). So a switch to Boa that is not to
   lose WebAssembly waits for both defaults and the audit. It is a decision and not a limit of the program: a
@@ -84,10 +84,13 @@ and colour pickers and the context menu are not built in any mode (#2492 has the
 | Numbers that are not pages are held to their sender (#1600) | Partly done | Partly done | lockdown (see below) |
 | Look at a shared memory region before using it (#1999) | Open | — | lockdown (see below) |
 | What a content process can leave waiting in the first process is bounded against one that was taken over (#719) | Partly done | Partly done | lockdown (see below) |
-| Bounds: descriptors written to a process (#2108), request bodies (#1530), cursors (#1783), memory of a process (#2127) | Open | Open | lockdown; #2127: before `WebAssembly` on Boa is in a download |
+| Bounds in the first process: descriptors written to a process (#2108), request bodies (#1530), cursors (#1783) | Open | Open | lockdown |
+| A memory budget for each content process (#2127) | Open | Open | boundary |
 | The first process does not wait without end for a process (#771, #533) | Open | Open | lockdown |
 | Fonts are checked before the first process reads them (#684) | Open | Open | lockdown |
-| Narrower answers about other pages (#737, #2001, #513) | Open | Open | boundary |
+| Rows F28, F29, F33 and F39 of the checks (in #513) | Open | Open | lockdown |
+| Rows F26 and F30 of the checks (in #513) | Open | Open | boundary |
+| Narrower answers about other pages: #2001, and what is left of #737 (its narrower rule is built) | Open | Open | boundary |
 | Gates for WebGPU, service workers and WebXR (#509, #512) | Off | Off | neither, until switched on |
 | **The audit by somebody who wrote none of it (#1595)** | Open | Open | **boundary** (section 5) |
 
@@ -103,17 +106,21 @@ and colour pickers and the context menu are not built in any mode (#2492 has the
 - **The memory budget (#2127)** is not needed before the split. It comes before `WebAssembly` on Boa is in a download;
   the fixed counts stay until then.
 
-The decision does not name the other rows. This page puts them as follows.
+**The other rows**, by one rule: what keeps a content process that was taken over from reaching the person's files,
+other sites' data or the first process comes **before the lockdown is the default**; what only makes the lockdown
+stronger, and the audit (#1595), before it is **called a boundary**. The lockdown may be on earlier in our own checks,
+not for people. The open rows of section 5 are sorted by the same rule, from their text in that page and not against
+the code:
 
-- **Before the lockdown is the default**, beside #1600, #1999 and #719: the other bounds and waits (#2108, #1530,
-  #1783, #771, #533) and the fonts (#684). Like the three named, they concern what a content process can do to the
-  first process, and [#700](https://github.com/preck-dev/project-sisu/issues/700) has the lockdown follow when the
-  hardening is done. #1783 itself says "before the split"; what it bounds is kept in one process too, so this page
-  does not hold the split for it.
-- **Before "boundary":** the narrower answers (#737 and #513, which #700 says may follow, and #2001, of the same kind),
-  the open rows of section 5 and the audit (#1595, whose title says that it lets the lockdown be called a boundary).
-  #700 also names #945 before the lockdown default; the last box of #945 is that the lockdown is a boundary, which
-  this page does not ask of the default.
+| When | Items |
+| --- | --- |
+| Before the lockdown is the default | #1600, #1999, #719, #2108, #1530, #1783, #771, #533, #684; F27, F28, F29, F33, F34, F39, F42 |
+| Before "boundary" | #737, #2001, F26, F30, F37, F53, #1595, and the last box of #945 (#2127: by the decision above) |
+| Before the feature is switched on | F7, F11, F20, F35, F43, F54 |
+
+#1783 itself says "before the split"; what it bounds is kept in one process too, so this page does not hold the split
+for it. [#700](https://github.com/preck-dev/project-sisu/issues/700) names #945 before the lockdown default; this page
+does not ask its last box, "a boundary", of the default.
 
 ## 3. The trial on Windows
 
@@ -212,9 +219,9 @@ for Linux come from the issues and the earlier measurements, not from a new run)
 that fails takes its own process). It does **not** bring WebAssembly.
 
 **Recommended first step: the split on by default on Windows** (pieces 1 and 2 of section 6). The lockdown follows as
-a second default when #1600, #1999, the rest of #719, the other bounds and waits and the fonts are done (pieces 3 and
-4, then 5), and is called a test measure and not a boundary. In the trial the lockdown took nothing from a page that
-the split alone keeps. WebAssembly on Boa stays off in a release until the audit (#2131).
+a second default when the first row of the table in section 2 is done (pieces 3 and 4, then 5), and is called a test
+measure and not a boundary. Until then it is on only in our own checks. In the trial the lockdown took nothing from a
+page that the split alone keeps. WebAssembly on Boa stays off in a release until the audit (#2131).
 
 **What a release on Boa without WebAssembly costs.** The scripts of the front pages of the 200 target sites were
 recorded and searched on 23 December ([WebAssembly's features](../boa-swap/wasm-features.md)): on **46** sites, **19**
@@ -254,11 +261,11 @@ Sizes: small is one card or less, middle is two or three, large is more.
 | --- | --- | --- | --- |
 | 1 | Measure what an honest page can leave waiting in the first process (one fast sender, one heavy real page; the share of shared memory in a long session); a change only if it is not far below 1 GiB (#719) | A person with a heavy page or a tab open for long | middle |
 | 2 | **Split** on by default on Windows, with a way off, the checks in both modes (with #1197's last box, #1795 and #1084, and the texts, which promise no protection) | Everyone: one failing page can end the whole browser | middle |
-| 3 | What the first process takes from a content process is checked: numbers held to their sender, the shared region looked at, fonts checked before they are read (#1600, #1999, #684) | Protection | large |
-| 4 | Bounds and waits (#2108, #1530, #1783, #771, #533, the rest of #719) | Protection: one page can stop the browser | large |
+| 3 | What the first process takes from a content process is checked: numbers held to their sender, the shared region looked at, fonts checked before they are read (#1600, #1999, #684; F27, F28, F42) | Protection | large |
+| 4 | Bounds and waits (#2108, #1530, #1783, #771, #533, the rest of #719; F29, F33, F34, F39) | Protection: one page can stop the browser | large |
 | 5 | **Lockdown** on by default on Windows: a page for a system where it cannot start, Windows 10 tried (#944), the texts say "not a boundary" | Everyone, as protection | middle |
 | 6 | A memory budget for each content process (#2127), before `WebAssembly` on Boa is in a download | A person with heavy pages; protection | middle |
-| 7 | Narrower answers (#737, #2001, #513) and the open rows of section 5 | Protection and privacy | large |
+| 7 | What makes the lockdown stronger: #737, #2001; F26, F30, F37, F53 | Protection and privacy | middle |
 | 8 | **Audit** (#1595) and its findings; the rest of what [download.md](../boa-swap/download.md) asks before `WebAssembly`: the bridge fuzzed (#2122, starts beside the others), compile waits measured (#2125), the compiler tried on a desktop Windows 10 and 11 (#2119); the policy's tests (#2128); then `WebAssembly` on in a release, and #945 closed | Sites that need WebAssembly on Boa | large |
 
 The split needs pieces 1 and 2; the lockdown as a default also 3 to 5; the word "boundary", and WebAssembly on Boa,
