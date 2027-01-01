@@ -4064,6 +4064,14 @@ impl ProcessRecord {
     // What the process made or was given by a number: requests, listeners, history states, file
     // tokens (checks 19 to 21 and 24 of `docs/design/process-broker.md`).
 
+    /// The bytes that the record holds to know the process's requests, for the memory report.
+    /// Both lists stop growing at [`MOST_REQUESTS`].
+    pub fn noted_requests_size(&self) -> usize {
+        let held = self.held();
+        held.requests.capacity() * size_of::<RequestId>() +
+            held.request_set.capacity() * (size_of::<RequestId>() + 1)
+    }
+
     /// The process made the request `id`, and the first process passed it on (`Fetch`,
     /// `FetchRedirect`). It may cancel it, and set its backpressure, and no other request.
     pub fn note_request(&self, id: RequestId) {

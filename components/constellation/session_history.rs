@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use embedder_traits::ViewportDetails;
 use log::debug;
+use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use rustc_hash::FxHashSet;
 use servo_base::id::{BrowsingContextId, HistoryStateId, PipelineId, WebViewId};
 use servo_constellation_traits::LoadData;
@@ -40,6 +41,53 @@ impl JointSessionHistory {
 
     pub fn history_length(&self) -> usize {
         self.past.len() + 1 + self.future.len()
+    }
+
+    /// The bytes of the entries, for the memory report: the lists, and what each discarded
+    /// document is loaded again from. It is not the whole of a `LoadData`: its addresses, body,
+    /// headers and source, which are what can be large.
+    pub(crate) fn size(&self, ops: &mut MallocSizeOfOps) -> usize {
+        let lists =
+            (self.past.capacity() + self.future.capacity()) * size_of::<SessionHistoryDiff>();
+        let mut load = |reloader: &NeedsToReload| match reloader {
+            NeedsToReload::No(_) => 0,
+            NeedsToReload::Yes(_, load_data) => {
+                load_data.url.size_of(ops) +
+                    load_data.about_base_url.size_of(ops) +
+                    load_data.srcdoc.capacity() +
+                    load_data
+                        .policy_container
+                        .as_ref()
+                        .map_or(0, |policy| policy.conditional_size_of(ops)) +
+                    load_data
+                        .headers
+                        .iter()
+                        .map(|(name, value)| name.as_str().len() + value.len())
+                        .sum::<usize>() +
+                    load_data
+                        .form_post
+                        .as_ref()
+                        .map_or(0, |form| form.body.len())
+            },
+        };
+        lists +
+            self.past
+                .iter()
+                .chain(&self.future)
+                .map(|diff| match diff {
+                    SessionHistoryDiff::BrowsingContext {
+                        old_reloader,
+                        new_reloader,
+                        ..
+                    } => load(old_reloader) + load(new_reloader),
+                    SessionHistoryDiff::Pipeline {
+                        pipeline_reloader, ..
+                    } |
+                    SessionHistoryDiff::Hash {
+                        pipeline_reloader, ..
+                    } => load(pipeline_reloader),
+                })
+                .sum::<usize>()
     }
 
     pub fn push_diff(&mut self, diff: SessionHistoryDiff) -> Vec<SessionHistoryDiff> {
