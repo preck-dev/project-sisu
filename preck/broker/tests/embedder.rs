@@ -40,7 +40,7 @@ use preck_broker::{
 use servo_base::Epoch;
 use servo_base::generic_channel::{GenericCallback, GenericSender, GenericSharedMemory, channel};
 use servo_base::id::{
-    Index, PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId, WebViewId,
+    CursorId, Index, PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId, WebViewId,
 };
 use servo_constellation_traits::{LoadData, LoadOrigin};
 // The list of public suffixes is read through the resource reader, as in the engine.
@@ -792,6 +792,38 @@ fn check_26_a_message_may_speak_only_for_a_window_the_process_holds_a_page_of() 
     let last = refusals.last().expect("a refusal");
     assert_eq!(last.channel, "embedder");
     assert_eq!(last.message, "SetCursor");
+}
+
+/// The window keeps the pictures of cursors by their numbers: a process names only those that it
+/// numbered, also in a window that it holds a page of (#1600).
+#[test]
+fn a_process_names_only_the_cursors_that_it_numbered() {
+    let world = world();
+    let webview = world.webview;
+    let own = CursorId::new();
+    let anothers = CursorId {
+        namespace_id: PipelineNamespaceId(OWN_NAMESPACE + 1),
+        index: own.index,
+    };
+    let messages = |id| {
+        let metadata = CursorMetadata {
+            url: url("http://www.own.example/cursor.png").into_url(),
+            hotspot: (0, 0),
+        };
+        [
+            EmbedderMsg::RegisterCursor(webview, id, image(), metadata),
+            EmbedderMsg::SetCursor(webview, Cursor::Image(id)),
+            EmbedderMsg::ClearCursors(webview, vec![own, id]),
+        ]
+    };
+    for message in messages(own) {
+        assert!(embedder::rule(&world.record, message).is_some());
+    }
+    assert_eq!(world.record.refused(), 0);
+    for (count, message) in messages(anothers).into_iter().enumerate() {
+        assert!(embedder::rule(&world.record, message).is_none());
+        assert_eq!(world.record.refused(), count + 1);
+    }
 }
 
 /// A command of the window is no click on the page, and a link to a file is only said by a

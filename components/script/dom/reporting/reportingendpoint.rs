@@ -11,7 +11,7 @@ use hyper_serde::Serde;
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::request::{
     CredentialsMode, Destination, RequestBody, RequestId, RequestMode,
-    create_request_body_with_content,
+    request_body_on_demand_with_content,
 };
 use net_traits::{FetchMetadata, NetworkError, ResourceFetchTiming};
 use script_bindings::str::DOMString;
@@ -251,7 +251,9 @@ impl SendReportsToEndpoints for GlobalScope {
             .collect();
         // Step 3. Return the byte sequence resulting from executing serialize an
         // Infra value to JSON bytes on collection.
-        create_request_body_with_content(serde_json::to_string(&report_body).unwrap_or_default())
+        Some(request_body_on_demand_with_content(
+            serde_json::to_string(&report_body).unwrap_or_default(),
+        ))
     }
 }
 

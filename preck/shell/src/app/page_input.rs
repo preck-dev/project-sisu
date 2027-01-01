@@ -30,8 +30,13 @@ impl App {
     /// The open drop-down list of a `<select>` is the page's: the page is not told that the
     /// keyboard left it, and it is given no key.
     pub(super) fn page_has_keyboard(&self) -> bool {
+        self.page_has_keyboard_at(self.focus)
+    }
+
+    /// [`App::page_has_keyboard`], with the keyboard of the window at `focus`.
+    fn page_has_keyboard_at(&self, focus: Focus) -> bool {
         self.engine.is_some() &&
-            matches!(self.focus, Focus::Page | Focus::Select(_)) &&
+            matches!(focus, Focus::Page | Focus::Select(_)) &&
             self.tabs.active().content == Content::Web &&
             self.ours().is_none() &&
             !self.site.is_open()
@@ -107,8 +112,16 @@ impl App {
     }
 
     /// Tells the engine that the page has the keyboard, or has not, when that changed.
+    ///
+    /// The menu of a tab takes the keys, but leaves the page its focus, as menus of other
+    /// browsers do (issue #2581): while it is open, the page is judged by where the keyboard
+    /// goes back to.
     pub(super) fn tell_page_about_the_keyboard(&mut self) {
-        let has = self.page_has_keyboard();
+        let focus = match (self.focus, self.tab_menu) {
+            (Focus::TabMenu(_), Some(open)) => self.before_tab_menu(open),
+            (focus, _) => focus,
+        };
+        let has = self.page_has_keyboard_at(focus);
         if has != self.page_told {
             self.page_told = has;
             if let Some(engine) = &self.engine {

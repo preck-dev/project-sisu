@@ -61,6 +61,15 @@ impl BaseRefreshDriver {
         }
     }
 
+    /// As [`Self::add_observer`], for what begins with a change that is ready to be shown, as
+    /// a step of a wheel on a page at rest. Where nothing is observed, no frame is waited for:
+    /// the paint that shows the change is the first frame, and the observer is notified by it.
+    /// Waiting for the clock would hold that change back for up to a whole picture of the
+    /// screen (issue #2540).
+    pub(crate) fn add_observer_starting_now(&self, observer: Rc<dyn RefreshDriverObserver>) {
+        self.observers.borrow_mut().push(observer);
+    }
+
     /// Notify the observers that a frame is about to be painted. Returns whether they were
     /// notified, which they are not while waiting for the next frame to start. When they
     /// are not notified, it is the caller's responsibility to ensure that a paint happens

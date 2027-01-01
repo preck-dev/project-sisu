@@ -25,14 +25,14 @@ use std::sync::Arc;
 
 use embedder_traits::{
     AlertResponse, AllowOrDeny, ClipboardAction, ClipboardReader, ConfirmResponse,
-    ContextMenuAction, EmbedderControlId, EmbedderControlResponse, EmbedderMsg, GeolocationError,
-    GeolocationWatchId, InputEvent, MouseButtonAction, PermissionAnswer, PermissionFeature,
-    PermissionSource, PromptResponse, SimpleDialogRequest, TouchEventType,
+    ContextMenuAction, Cursor, EmbedderControlId, EmbedderControlResponse, EmbedderMsg,
+    GeolocationError, GeolocationWatchId, InputEvent, MouseButtonAction, PermissionAnswer,
+    PermissionFeature, PermissionSource, PromptResponse, SimpleDialogRequest, TouchEventType,
 };
 use keyboard_types::{Key, KeyState, Modifiers, NamedKey};
 use servo_base::Epoch;
 use servo_base::generic_channel::GenericCallback;
-use servo_base::id::{PipelineId, WebViewId};
+use servo_base::id::{CursorId, PipelineId, WebViewId};
 use servo_url::ServoUrl;
 
 use crate::Refused;
@@ -195,6 +195,22 @@ fn shown_now(
         ),
     )
     .asked_by_a_page_if(record.late_for_the_window(webview)))
+}
+
+/// The number of a cursor says in which namespace it was made, and that is one that the first
+/// process gave to the sender (#1600).
+fn its_own_cursor(
+    record: &ProcessRecord,
+    name: &'static str,
+    cursor: &CursorId,
+) -> Result<(), Refused> {
+    if record.was_given_namespace(cursor.namespace_id) {
+        return Ok(());
+    }
+    Err(Refused::new(
+        name,
+        format!("it named the cursor {cursor:?}, of a namespace that is not its own"),
+    ))
 }
 
 /// As [`window_held`], and the window shows a page of the process now ([`shown_now`]).
@@ -603,7 +619,6 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
         EmbedderMsg::ResizeTo(webview, _) |
         EmbedderMsg::AllowProtocolHandlerRequest(webview, ..) |
         EmbedderMsg::AllowUnload(webview, _) |
-        EmbedderMsg::SetCursor(webview, _) |
         EmbedderMsg::UnusedMiddlePress(webview, _) |
         EmbedderMsg::NotifyFullscreenStateChanged(webview, true) => {
             return window_shows_it(record, name, *webview);
@@ -665,11 +680,26 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
         EmbedderMsg::NotifyFullscreenStateChanged(webview, false) => {
             return window_shows_it_or_did(record, name, *webview);
         },
+        // The window keeps the pictures of cursors by their numbers, and several processes may
+        // have a frame in one window: a process names only cursors that it numbered (#1600).
+        EmbedderMsg::SetCursor(webview, cursor) => {
+            if let Cursor::Image(id) = cursor {
+                its_own_cursor(record, name, id)?;
+            }
+            return window_shows_it(record, name, *webview);
+        },
+        EmbedderMsg::RegisterCursor(webview, id, ..) => {
+            its_own_cursor(record, name, id)?;
+            window_held(record, name, *webview)?;
+        },
+        EmbedderMsg::ClearCursors(webview, ids) => {
+            for id in ids {
+                its_own_cursor(record, name, id)?;
+            }
+            window_held(record, name, *webview)?;
+        },
         // The window is the process's own, and may show another page by now: these show nothing and
-        // ask nobody. The pictures of cursors are kept for when the page is shown again; the
-        // events that a page did not get to are given back when it is left.
-        EmbedderMsg::RegisterCursor(webview, ..) |
-        EmbedderMsg::ClearCursors(webview, _) |
+        // ask nobody. The events that a page did not get to are given back when it is left.
         EmbedderMsg::GetWindowRect(webview, _) |
         EmbedderMsg::GetScreenMetrics(webview, _) |
         EmbedderMsg::InputEventsHandled(webview, _) => window_held(record, name, *webview)?,

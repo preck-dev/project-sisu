@@ -13,7 +13,7 @@
 **In short.**
 
 - **The benchmark is frozen:** the scripts of the 99 heaviest of the 190 sites that were recorded on 23 December 2026. One command runs it (section 1). A first visit to all of them takes 306.4 s of processor time, so the goal is 3.1 s. (Steps 1 and 2 were measured on a first recording, which is lost; section 2.)
-- **Now: 5.2 times on a first visit, 5.1 on a later one and 2.7 on hot loops, all measured on 24 December 2026.** So 19, 20 and 38 times are missing. That is the fork with everything that was finished that day, built with the settings of the release. **The browser has all of it since that evening:** its pinned Boa parses functions at their first call and has `lean-calls` (pull request 1228), `plain-get` and `plain-add` (pull request 1299). Each of the last two saves about 1% of the instructions of nine of the 99 sites. The browser itself was not measured. **The figures are with the allocator jemalloc, which the published browser does not have** (section 1, "The allocator").
+- **Now: 5.2 times on a first visit, 5.1 on a later one and 2.7 on hot loops, all measured on 24 December 2026.** So 19, 20 and 38 times are missing. That is the fork with everything that was finished that day, built with the settings of the release. **The browser has all of it since that evening:** its pinned Boa parses functions at their first call and has `lean-calls` (pull request 1228), `plain-get` and `plain-add` (pull request 1299). Each of the last two saves about 1% of the instructions of nine of the 99 sites. The browser itself was not measured. **The figures are with the allocator jemalloc, which the published browser does not have.** On Linux, for a download add about 12% to the processor times of this benchmark (older measurement, no recorded profile) and 3 to 4% to a time of Boa from a replay. For Windows there is no correction: the only hint at the size is that the system's heap costs a small program with Boa about a quarter of its time, and that is not a correction for a page (section 1, "The allocator").
 - **Step 3, a function is checked and parsed only when it is called, brought 1.85 times** on top of the first two (section 8). The check of all scripts of the recording takes a tenth of the time that the parser needs for them.
 - **Parsing a script, with its check, is 27% of a first visit in that build**, and was 56% in the baseline of the same run. The rest is compiling and running, with what is parsed at a first call in it. So the next steps were the build settings and the interpreter (steps 4 and 5 of the plan). Both are begun: section 5 has what the build settings, the collector and cheaper calls gave, and a newer profile in which running is a little over half.
 - **The graphics card does not help** (section 9): about 4% of the work of the scripts, by our count, could be made to suit it, and the way there and back takes about as long as such a loop does as compiled code on the processor.
@@ -65,7 +65,9 @@ These rules were settled before the first baseline was taken.
 
 ### The allocator: not the one of the published browser
 
-**`preck-js-measure` allocates with jemalloc, and the published browser does not.** Of our programs only `servoshell` and `preck-js-measure` switch jemalloc on. `preck-shell`, the program that people get, has the system's allocator ([`licences-native.md`](../licences-native.md), section 2.2), and it is published for Windows only, where jemalloc is not built. The next paragraph, from 22 December, took `servoshell` for the browser.
+**The newest figures are at the end of this part, under "A download's allocator".**
+
+**`preck-js-measure` allocates with jemalloc, and the published browser does not.** Of our programs only `servoshell` and `preck-js-measure` switch jemalloc on. `preck-shell`, the program that people get, has the system's allocator ([`licences-native.md`](../licences-native.md), section 2.2), and it is published for Windows, where jemalloc is not built, and since release 0.8.3 also for Linux. The next paragraph, from 22 December, took `servoshell` for the browser.
 
 What that means for the figures: two builds are compared fairly, because both have the same allocator. The times are not those of `preck-shell`, and a change that allocates less may bring more there than here. Measured on 24 December 2026 on Linux, the same program with jemalloc and with the C library's allocator in turns, first visit, all 99 sites, three runs, on a machine that did other work:
 
@@ -162,6 +164,38 @@ A fourth run on 25 December 2026, on another of these machines, in the same way.
 The file is `allocator-windows-bounded.tsv`. The program is not in the repository.
 
 **What is left for Windows:** asking for fewer blocks where a profile shows many of them. That needs no unsafe code, but the two topics so far brought only 1 to 2% each on the packages and the loop together.
+
+### A download's allocator: add 3 to 4% to the replayed times on Linux (issue 2561, 1 January 2027)
+
+The downloads use the system's allocator: glibc's on Linux, the process heap on Windows. Boa allocates each object by itself, so figures taken with jemalloc could flatter it.
+
+**On Linux: a replayed figure of Boa taken with jemalloc is to be raised by 3 to 4% for a download,** in cycles and in time of the script thread. SpiderMonkey's rose by 2%, within the spread, so a comparison of the two engines hardly moves. The figures of `preck-js-measure` (the benchmark of section 1) are another matter: there the older measurement above found 12% more processor time with the C library's allocator, without a recorded profile and on other scripts.
+
+Replays of the recorded visits to positions 57 and 89, `servoshell` built with a recorded profile, once with jemalloc and once without (a stand-in for the download, which is the window and not `servoshell`), ten rounds, the order alternating. The source is `0737b8c9d2`; an AMD Ryzen 7 5800X that did other work (no visit began at a load above 10). Each side is one build, so the 95% ranges hold the spread of the visits, not that between two builds. glibc beside jemalloc, the mean of the differences within a round and its 95% range:
+
+| Engine, position | Script thread: cycles | time | instructions | All threads: cycles | time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Boa, 57 | +4.0% ± 2.4 | +3.4% ± 2.6 | +1.9% ± 0.0 | +4.2% ± 3.4 | +3.9% ± 3.4 |
+| Boa, 89 | +3.3% ± 2.7 | +3.4% ± 2.8 | +1.1% ± 0.1 | +4.7% ± 2.8 | +6.4% ± 3.5 |
+| SpiderMonkey, 89 | +2.0% ± 3.4 | +2.1% ± 3.1 | +0.7% ± 0.9 | -0.6% ± 5.5 | -3.8% ± 10.9 |
+
+With jemalloc the script thread took 53.9 G cycles and 11.6 s at 57 and 85.7 G and 18.7 s at 89 on Boa, and 12.1 G and 3.0 s at 89 on SpiderMonkey. Every visit is in [`allocator-download.tsv`](../measurements/boa-speed/allocator-download.tsv); [`allocator_sums.py`](../measurements/boa-speed/allocator_sums.py) makes the table's figures from it. The recordings are not in the repository. The source is from before glibc was told to give freed memory back after a load (pull request 2558), so what that costs is not in here.
+
+**On Windows there is no correction to give:** jemalloc is not built there, so no pair with and without it is possible. The only hint at the size is the finding above that the system's heap costs Boa about a quarter of its time: in a small program, free lists for the whole program made it 1.19 to 1.30 times as fast, and mimalloc 1.38. That is not a correction for a page. What was measured is our own test page on the process heap: 60,000 small records with texts, arrays and closures are built, then 90,000 of them replaced at random, in each of six tabs. One of GitHub's machines, the release profile without a recorded profile, the media stack left out, ten runs in turns, seconds, median (smallest to largest):
+
+| | Boa | SpiderMonkey |
+| --- | ---: | ---: |
+| Build the objects | 1.44 (1.43 to 1.58) | 0.24 (0.24 to 0.28) |
+| Replace them | 2.49 (2.47 to 2.64) | 0.36 (0.35 to 0.41) |
+| Both | 3.93 (3.91 to 4.18) | 0.61 (0.60 to 0.69) |
+
+Boa takes 6.4 times as long on this page. **The run does not say how much of that is the heap:** the collector, the making of the objects and the rest of the engine are all in it. The runs are in [`allocator-download-windows.tsv`](../measurements/boa-speed/allocator-download-windows.tsv), the program is [`windows_times.py`](../measurements/boa-speed/windows_times.py).
+
+**A heap of its own for collected objects, in Rust, in the fork: the figures speak for leaving it.**
+
+- On Linux, jemalloc in place of glibc's, for every block of the whole program, is worth 3 to 4% of Boa's script thread. We expect less from a heap for collected objects alone, as they are only a part of the blocks.
+- On Windows, free lists for the collector and the texts alone made a small program 1.08 times as fast, with lists too simple to be safe. Such simple lists for the whole program did make it 1.19 to 1.30 times as fast, and were dropped because they are not safe enough for the browser. Bounded lists for the whole program brought nothing (all above).
+- Not measured: a heap that also made the collector's marking and freeing cheaper, and the heap's share of the time on the test page above. A profile of that page on Windows would be the reason to look again.
 
 ## 2. The baseline
 

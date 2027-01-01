@@ -1382,6 +1382,9 @@ impl Home {
         }
         // A page that is not shown is not in what the engine paints.
         webview.hide();
+        // Nor has it the focus until it is shown: `document.hasFocus()` answers `false` in a tab
+        // that was never in front too.
+        webview.set_focused(false);
         View {
             webview,
             shared,
@@ -1540,6 +1543,9 @@ pub struct Engine {
     /// What the pages of this window are made from.
     home: Rc<Home>,
     keyboard: Cell<bool>,
+    /// Whether the window has the system's focus (issue #2581). The shown page has the focus only
+    /// while this and `keyboard` are both set.
+    window_focused: Cell<bool>,
     /// Whether the window is minimised: no page is shown then ([`Engine::set_minimised`]).
     minimised: Cell<bool>,
     /// The kind of the pages that are made from now on.
@@ -2063,6 +2069,7 @@ impl Engine {
             zoom: home.zoom.clone(),
             home,
             keyboard: Cell::new(true),
+            window_focused: Cell::new(true),
             minimised: Cell::new(false),
             kind: WindowKind::Ordinary,
             forget_private: Cell::new(false),
@@ -2080,6 +2087,7 @@ impl Engine {
         let first = self.make_view(url, None);
         first.webview.show();
         self.views.push(first);
+        self.tell_focus();
         self
     }
 
@@ -2361,7 +2369,7 @@ impl Engine {
         if !self.minimised.get() {
             view.webview.show();
         }
-        view.webview.set_focused(self.keyboard.get());
+        self.tell_focus();
         view.shared.frame_ready.set(true);
         view.shared.changed();
         // A page that watches and was told nothing while it was behind is told now (LP3).
@@ -2770,7 +2778,13 @@ impl Engine {
     /// An input that the page need not be given more often than once a picture.
     fn arrived(&self, input: Input) {
         let now = self.gather.borrow_mut().arrived(input, self.clock.ticks());
+        let given = !now.is_empty();
         self.give(now);
+        // The engine acts on what it was given when it next runs, and it may have no other
+        // reason to run before the clock's next picture (issue #2540).
+        if given {
+            (self.wake)();
+        }
         self.ask_for_the_gathered();
     }
 
@@ -2992,7 +3006,24 @@ impl Engine {
     /// the person types an address. The engine starts with the keyboard on.
     pub fn set_has_keyboard(&self, has: bool) {
         self.keyboard.set(has);
-        self.view().webview.set_focused(has);
+        self.tell_focus();
+    }
+
+    /// Says whether the window has the system's focus: another window or program may be in
+    /// front (issue #2581). The shown page, and no other, then gets `blur` or `focus`, and
+    /// `document.hasFocus()` answers accordingly. A page that did not have the keyboard, because
+    /// the address line had it, is told nothing when the window comes back.
+    pub fn set_window_focused(&self, focused: bool) {
+        self.window_focused.set(focused);
+        self.tell_focus();
+    }
+
+    /// The shown page has the focus if its window has it and the page has the keyboard.
+    fn tell_focus(&self) {
+        if let Some(view) = self.views.get(self.active) {
+            view.webview
+                .set_focused(self.keyboard.get() && self.window_focused.get());
+        }
     }
 
     /// The name that OpenGL gives of what the pages are drawn with, for `--check-smooth`.
@@ -3193,6 +3224,7 @@ impl Engine {
         self.frames_taken
             .set(self.frames_taken.get().saturating_add(1));
         self.lose_or_find_pages_card();
+        crate::pace::page_picture_taken();
 
         Some(Frame {
             width,

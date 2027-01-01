@@ -7,11 +7,13 @@
 //! The page test of a second window, `preck-shell --check-windows` (rules WN1, WN2, WN7 and
 //! WN9 of `docs/design/ux/windows.md`), in real windows: a page of the first sets a cookie and
 //! is bookmarked, Ctrl+N opens a second window with one tab, whose page reads the cookie,
-//! Ctrl+Shift+W closes it, the first goes on. Then rule WN5: a new tab's field is typed into, the
-//! tab's menu moves it to a new window and back, its page still holds what was typed, and the
-//! server counts one request. Ctrl+Shift+W ends the program. With `--screenshot FILE` it saves a
-//! picture of the second window (`…-second.png`), of the menu of the tab (`…-tab-menu.png`), of
-//! the window the tab moved to (`…-moved.png`) and of the menu of the first (`…-menu.png`).
+//! Ctrl+Shift+W closes it, the first goes on, and its page is told when its window loses the
+//! focus and gets it back, and not when the menu of a tab opens and closes. Then rule WN5: a
+//! new tab's field is typed into, the tab's menu moves it to a new window and back, its page
+//! still holds what was typed, and the server counts one request. Ctrl+Shift+W ends the
+//! program. With `--screenshot FILE` it saves a picture of the second window (`…-second.png`),
+//! of the menu of the tab (`…-tab-menu.png`), of the window the tab moved to (`…-moved.png`)
+//! and of the menu of the first (`…-menu.png`).
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -43,6 +45,16 @@ enum Step {
     Closed,
     /// The first window loads a page after that.
     Still,
+    /// The page of the first window is given the keyboard, and is asked.
+    Focused,
+    /// The first window is told that it lost the focus, and its page is asked.
+    Unfocused,
+    /// It is told that it has the focus again, and its page is asked.
+    Refocused,
+    /// The page notes every `focus` and `blur` from now on.
+    Noting,
+    /// The menu of its tab was opened and closed, and the page is asked what it noted.
+    Noted,
     /// A new tab of the first window loads a page with a field.
     Field,
     /// Something is typed into the field.
@@ -77,6 +89,8 @@ pub(super) struct Run {
     pictures: Option<PathBuf>,
     /// How often the server was asked for the page with the field.
     fields: Arc<AtomicUsize>,
+    /// How often the page was asked again whether it has the focus.
+    asked_again: u32,
 }
 
 impl Run {
@@ -89,6 +103,7 @@ impl Run {
             server: serve(fields.clone()),
             pictures,
             fields,
+            asked_again: 0,
         }
     }
 }
@@ -169,6 +184,14 @@ pub(super) fn picture_of(id: window::Id) -> Task<Routed> {
 
 /// Types into the field of `/field` and leaves a mark that a page loaded again would not have.
 const TYPE: &str = "window.kept = 'same'; document.querySelector('input').value = 'typed'; 'set'";
+/// Whether the page has the focus, as text.
+const HAS_FOCUS: &str = "String(document.hasFocus())";
+/// Makes the page note every `focus` and `blur` of its window.
+const NOTE: &str = "window.heard = []; \
+    for (const kind of ['focus', 'blur']) addEventListener(kind, () => heard.push(kind)); \
+    'noting'";
+/// What the page noted.
+const NOTED: &str = "'noted:' + heard.join()";
 /// What the field and the mark hold.
 const HELD: &str = "document.querySelector('input').value + ':' + window.kept";
 
@@ -359,11 +382,89 @@ impl Windows {
             (Step::Still, [(id, a)]) if titled(a, "read:a=1") => {
                 ok("the first window loads a page after that");
                 let id = *id;
+                // The system may not have given the focus back to this window (a server with no
+                // window manager), and the address field may have the keyboard: both are said,
+                // as by a click on the page.
+                let window = self.one(id, Message::WindowFocused);
+                let keyboard = self.one(id, Message::AddressFocused(false));
+                let page = Task::batch([window, keyboard]);
+                if let [(_, a)] = &self.open[..] {
+                    ask(a, HAS_FOCUS);
+                }
+                (Step::Focused, page)
+            },
+            (Step::Focused, [(id, a)]) if answered(a, "true") => {
+                ok("the page in front has the focus");
+                let id = *id;
+                let lost = self.one(id, Message::WindowUnfocused);
+                if let [(_, a)] = &self.open[..] {
+                    ask(a, HAS_FOCUS);
+                }
+                (Step::Unfocused, lost)
+            },
+            (Step::Unfocused, [(id, a)]) if answered(a, "false") => {
+                ok("the page has no focus when its window has none");
+                let id = *id;
+                let back = self.one(id, Message::WindowFocused);
+                if let [(_, a)] = &self.open[..] {
+                    ask(a, HAS_FOCUS);
+                }
+                (Step::Refocused, back)
+            },
+            (Step::Refocused, [(_, a)]) if answered(a, "true") => {
+                ok("the page is told when its window loses the focus and gets it back");
+                ask(a, NOTE);
+                (Step::Noting, Task::none())
+            },
+            (Step::Noting, [(id, a)]) if answered(a, "noting") => {
+                let id = *id;
+                let menu = self.check_opens_tab_menu(0, 0);
+                if !matches!(&self.open[..], [(_, a)] if a.tab_menu_data().is_some()) {
+                    return self.check_fails("the menu of the tab did not open");
+                }
+                let closed = self.one(id, Message::CloseTabMenu);
+                if let [(_, a)] = &self.open[..] {
+                    ask(a, NOTED);
+                }
+                (Step::Noted, Task::batch([menu, closed]))
+            },
+            (Step::Noted, [(id, a)]) => {
+                let noted = a.engine.as_ref().and_then(|engine| {
+                    let read = engine.take_read();
+                    read.into_iter().find(|read| read.starts_with("noted:"))
+                });
+                let Some(noted) = noted else {
+                    return Task::none();
+                };
+                if noted != "noted:" {
+                    return self.check_fails(&format!(
+                        "the menu of a tab told the page of the focus ({noted})"
+                    ));
+                }
+                ok("the page keeps the focus while the menu of a tab is open");
+                let id = *id;
                 let opened = self.one(id, Message::Command(Command::NewTab));
                 (
                     Step::Field,
                     Task::batch([opened, self.check_opens(0, "field")]),
                 )
+            },
+            // The engine tells the page on another thread: it is asked until it answers as
+            // expected, or the time of the check is over.
+            (Step::Focused | Step::Unfocused | Step::Refocused, [(_, a)]) => {
+                ask(a, HAS_FOCUS);
+                let (focused, keyboard) = (a.focused, a.page_has_keyboard());
+                if let Some(run) = self.check.as_mut() {
+                    run.asked_again += 1;
+                    // Once, for whoever reads of a run that hung here.
+                    if run.asked_again == 100 {
+                        note!(
+                            "preck-shell: the page still answers otherwise: window focused \
+                             {focused}, page has the keyboard {keyboard}"
+                        );
+                    }
+                }
+                return Task::none();
             },
             (Step::Field, [(_, a)]) if a.tabs.len() == 2 && titled(a, "field") => {
                 ask(a, TYPE);
