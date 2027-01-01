@@ -1296,6 +1296,11 @@ fn a_navigation_says_what_its_page_is(
 /// ([`ProcessRecord::webview_for_a_navigation`]). A process could otherwise hold a redirect back
 /// until the tab shows another site, and have its server's question for a password asked there. It
 /// is not refused, because a frame that a page makes while it is unloaded honestly loads.
+///
+/// Any **other request with no client** goes on for no tab (check 45, #2001). It has no place for
+/// the address of a page, so the window would judge it by the tab's, which may be another site's
+/// for [`RELEASED_GRACE`](crate::RELEASED_GRACE) after the process's page has left the tab. Of the
+/// engine's requests only that of a service worker's script has none, and it names no tab.
 fn for_a_tab_of_the_process(record: &ProcessRecord, message: &mut CoreResourceMsg) {
     let (CoreResourceMsg::Fetch(builder, _) | CoreResourceMsg::FetchRedirect(builder, ..)) =
         message
@@ -1309,6 +1314,8 @@ fn for_a_tab_of_the_process(record: &ProcessRecord, message: &mut CoreResourceMs
         builder
             .pipeline_id
             .and_then(|page| record.webview_for_a_navigation(page, named))
+    } else if builder.client.is_none() {
+        None
     } else {
         record.webview_for_a_request(named)
     };

@@ -602,6 +602,25 @@ fn check_45_a_request_of_no_known_page_is_not_given_another_page() {
     }
 }
 
+/// A request with no client has no place for the page, and the window would go by the address of
+/// the tab that it names, which may show another site a moment after the process's page has left
+/// it. It goes on for no tab (#2001). A request with a client, which carries its page, keeps it.
+#[test]
+fn check_45_a_request_with_no_client_is_not_judged_by_the_tabs_page() {
+    let world = world();
+    world
+        .record
+        .set_page_of(world.page, PageAddress::new(&url(TAB)));
+    world.record.release_pipeline(world.page);
+    let with = passed(&world, fetch(request(&world, RequestMode::NoCors))).expect("passes");
+    assert_eq!(with.target_webview_id, Some(world.webview));
+
+    let mut builder = request(&world, RequestMode::NoCors);
+    builder.client = None;
+    let without = passed(&world, fetch(builder)).expect("passes");
+    assert_eq!(without.target_webview_id, None);
+}
+
 /// A page that the constellation put into the process and said no address for is not known
 /// either, even next to one that it did.
 #[test]
