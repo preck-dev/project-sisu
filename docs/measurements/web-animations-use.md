@@ -54,7 +54,7 @@ All five failed before this change too, for reasons that are not the order of th
 
 | Subtest | Cause | Use on the sites |
 | --- | --- | --- |
-| Queues a cancel event in `transitionstart` event callback | After `cancel()` of a CSS transition the style starts it again, with a new `transitionrun` and `transitionstart` | 15 and 26 cancel or finish transitions; not looked up which of the two |
+| Queues a cancel event in `transitionstart` event callback | After `cancel()` of a CSS transition whose `transition` property stays, the next restyle starts it again, with a new `transitionrun` and `transitionstart` | 15 and 26 cancel or finish transitions; not looked up which of the two |
 | Sorts events for the same transition | By reading: it begins inside the event that fails the subtest before it, so it does not get its own events in time. Alone, the same steps send `cancel` before `transitioncancel` | As above |
 | Sorts finish events by composite order | A script cannot set `currentTime` of a CSS animation or transition | Not looked up |
 | Sorts cancel events by composite order | `ready` of a CSS animation or transition resolves at once, not in the next rendering update | Not looked up |

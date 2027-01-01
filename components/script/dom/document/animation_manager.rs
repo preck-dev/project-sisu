@@ -507,6 +507,17 @@ impl AnimationManager {
         }
     }
 
+    /// Queues the events of what a script has canceled on one element, or pseudo-element,
+    /// and drops it from the set. The set stays, marked for a restyle.
+    pub(crate) fn queue_canceled_events(&self, window: &Window, key: &AnimationSetKey) {
+        let now = window.Document().current_animation_timeline_value();
+        let mut sets = self.sets.sets.write();
+        if let Some(set) = sets.get_mut(key) {
+            self.tell_script_of_canceled(window, key, set, now);
+            self.handle_canceled_animations(key, set, now, window.pipeline_id());
+        }
+    }
+
     /// Send events for canceled animations. Currently this only handles canceled
     /// transitions, but eventually this should handle canceled CSS animations as
     /// well.
