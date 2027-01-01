@@ -2535,12 +2535,18 @@ impl HTMLInputElement {
 
     fn handle_focus_event(&self, cx: &mut JSContext, event: &FocusEvent) {
         // This hides the control if the input element has lost focus, but doesn't do this for
-        // file selection dialogs, which are often modal dialogs that may be represented as
-        // separate windows.
+        // file selection and colour dialogs, which are often modal dialogs that may be
+        // represented as separate windows, or boxes of the embedder that take the keyboard
+        // from the page: the field loses focus as they open, before the person has answered.
         let event_type = event.upcast::<Event>().type_();
         let document = self.owner_document();
 
-        if *event_type == *"blur" && !matches!(&*self.input_type(), InputType::File(..)) {
+        if *event_type == *"blur" &&
+            !matches!(
+                &*self.input_type(),
+                InputType::File(..) | InputType::Color(..)
+            )
+        {
             document
                 .embedder_controls()
                 .hide_embedder_control_for_element(self.upcast());

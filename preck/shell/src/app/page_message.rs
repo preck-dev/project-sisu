@@ -125,7 +125,8 @@ impl App {
         let Some(engine) = &self.engine else {
             return;
         };
-        // A colour's number is counted apart from a message's.
+        // The box of a colour field is answered by its own way. Its number comes from the same
+        // count as a message's, so that the next box is always seen as new.
         if shown.kind == Kind::Colour {
             let chosen = accept.then(|| colour_of(&shown.value)).flatten();
             engine.answer_colour(shown.number, chosen);

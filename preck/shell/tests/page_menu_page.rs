@@ -501,8 +501,18 @@ fn a_colour_field_asks_the_window(engine: &mut Engine, address: &impl Fn(&str) -
     press(engine, PageButton::Left);
     let (asked, current) = colour_request(engine);
     assert_eq!(current, [0x33, 0x66, 0x99]);
-    assert!(engine.answer_colour(asked, Some([255, 0, 0])));
+    // As in the real window: the window's box takes the keyboard from the page, the system's
+    // dialog takes the focus from the window, and the field gets `blur`. The request stays.
+    engine.set_has_keyboard(false);
+    engine.set_window_focused(false);
+    work(engine, Duration::from_secs(1));
+    assert!(
+        engine.answer_colour(asked, Some([255, 0, 0])),
+        "the request went with the field's focus"
+    );
     titled(engine, "input #ff0000 change #ff0000");
+    engine.set_has_keyboard(true);
+    engine.set_window_focused(true);
     assert!(!engine.answer_colour(asked, None), "answered once");
 
     // Closed with nothing chosen: nothing. The next choice shows that nothing came between.

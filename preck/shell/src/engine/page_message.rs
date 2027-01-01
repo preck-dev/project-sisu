@@ -9,15 +9,13 @@
 //! `Drop` with "cancel", so every way of showing nothing is: let it go.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 
 use servo::{PipelineId, SimpleDialog};
 
 use super::Engine;
+use super::select::ASKED;
 use crate::page_message::{self, Kind, LONGEST_TEXT, Shown};
-
-/// Counts the requests of all tabs of all windows, so that a number names one of them.
-static ASKED: AtomicU64 = AtomicU64::new(0);
 
 /// The messages of one tab. What waits and when it is shown is [`page_message::Tab`]'s to say.
 #[derive(Default)]
