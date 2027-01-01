@@ -70,7 +70,7 @@ pub fn remove_at_the_end_of_the_session(file: PathBuf) {
                 None,
                 None,
             ) {
-                eprintln!("preck-shell: the end of the session is not heard: {error}");
+                note!("preck-shell: the end of the session is not heard: {error}");
                 return;
             }
             let mut message = MSG::default();

@@ -263,7 +263,7 @@ fn run() -> ExitCode {
             }
         }
     };
-    let start = card_start::start(take, marks, look, driver, |seen, before_asking| {
+    let start = card_start::start(take, marks, look, driver, |seen, there, before_asking| {
         let asks = card_list::Asks {
             ended_early: seen.ended_early,
             ended_often: seen.ended_often,
@@ -285,7 +285,9 @@ fn run() -> ExitCode {
                     drawing::draw_pages_beside_the_window();
                     drawing::ask_driver(fast)
                 } else {
-                    card_list::Asked::Not
+                    there.map_or(card_list::Asked::Not, |there| {
+                        card_list::Asked::Driver(there.clone())
+                    })
                 };
                 let way = card_list::decide(card_list::TRIED, system, asks, &asked);
                 eprintln!("preck-shell: {way}");

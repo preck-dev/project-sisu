@@ -258,12 +258,12 @@ pub struct Asks {
 }
 
 impl Asks {
-    /// Why the card is not taken by itself, if something says so. `listed`: the list has a line
-    /// for this system.
-    fn holds_back(self, listed: bool) -> Option<&'static str> {
+    /// Why the card is not taken by itself, if something says so. `switch_helps`: without the
+    /// count of ends the list could give the card to this driver.
+    fn holds_back(self, switch_helps: bool) -> Option<&'static str> {
         if self.turned_off {
             Some("the graphics card is turned off in Settings")
-        } else if self.ended_often && listed && !self.multiprocess {
+        } else if self.ended_often && switch_helps && !self.multiprocess {
             // The switch is advised only where it can bring the card back.
             Some(
                 "the browser ended more than once while the card drew them; turn \"Draw pages \
@@ -326,7 +326,12 @@ pub fn decide(list: &[Entry], system: Option<System>, asks: Asks, asked: &Asked)
     if asks.software {
         return way(false, "--software was given");
     }
-    if let Some(why) = asks.holds_back(has_a_line(list, system)) &&
+    // A driver that the list does not take stays without the card, whatever the switch does.
+    let switch_helps = match asked {
+        Asked::Driver(driver) => compare(list, system, driver).is_ok(),
+        Asked::Not | Asked::Failed => has_a_line(list, system),
+    };
+    if let Some(why) = asks.holds_back(switch_helps) &&
         !asks.card_for_pages
     {
         return way(false, why);
@@ -592,6 +597,12 @@ mod tests {
             (LIST, multiprocess, false),
         ] {
             let why = decide(list, system, asks, &Asked::Not).why;
+            assert!(why.contains("more than once"), "{why}");
+            assert_eq!(why.contains("Settings"), advised, "{why}");
+        }
+        // A listed maker, but a version that the list does not take: the switch changes nothing.
+        for (version, advised) in [([31, 0, 101, 2110], false), ([31, 0, 101, 2111], true)] {
+            let why = decide(LIST, system, often, &Asked::Driver(intel(version))).why;
             assert!(why.contains("more than once"), "{why}");
             assert_eq!(why.contains("Settings"), advised, "{why}");
         }
