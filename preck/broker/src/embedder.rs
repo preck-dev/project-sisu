@@ -734,6 +734,23 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
             window_held(record, name, *webview)?;
             written(record, name, *webview)?;
         },
+        // A picture is written as text is (check 28), and only if its sizes are those of its
+        // pixels and no more than the clipboard takes: the window is given nothing else.
+        EmbedderMsg::SetClipboardImage(webview, image) => {
+            window_held(record, name, *webview)?;
+            if !image.fits() {
+                return Err(Refused::new(
+                    name,
+                    format!(
+                        "it said that a picture of {} bytes is {} by {} pixels",
+                        image.pixels().len(),
+                        image.width,
+                        image.height
+                    ),
+                ));
+            }
+            written(record, name, *webview)?;
+        },
         EmbedderMsg::GetClipboardText(webview, reader, _) => {
             let held = window_held(record, name, *webview);
             match reader {

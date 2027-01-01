@@ -799,6 +799,11 @@ impl ServoInner {
                     webview.clipboard_delegate().set_text(webview, string);
                 }
             },
+            EmbedderMsg::SetClipboardImage(webview_id, image) => {
+                if let Some(webview) = self.get_webview_handle(webview_id) {
+                    webview.clipboard_delegate().set_image(webview, image);
+                }
+            },
             EmbedderMsg::RegisterCursor(webview_id, cursor_id, image, metadata) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
                     webview.register_cursor(cursor_id, image, metadata);

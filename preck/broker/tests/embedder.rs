@@ -21,9 +21,9 @@ use std::time::{Duration, Instant};
 
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use embedder_traits::{
-    AlertResponse, AllowOrDeny, ClipboardAction, ClipboardReader, ConfirmResponse, ConsoleLogLevel,
-    Cursor, CursorMetadata, EmbedderControlId, EmbedderControlRequest, EmbedderMsg,
-    GeolocationRequestOptions, GeolocationWatchId, Image, InputEvent, InputEventAndId,
+    AlertResponse, AllowOrDeny, ClipboardAction, ClipboardImage, ClipboardReader, ConfirmResponse,
+    ConsoleLogLevel, Cursor, CursorMetadata, EmbedderControlId, EmbedderControlRequest,
+    EmbedderMsg, GeolocationRequestOptions, GeolocationWatchId, Image, InputEvent, InputEventAndId,
     InputEventId, KeyboardEvent, LinkLoad, LoadStatus, MouseButton, MouseButtonAction,
     MouseButtonEvent, MouseMoveEvent, Notification, PermissionAnswer, PermissionFeature,
     PermissionSource, PipelineRect, PromptResponse, ProtocolHandlerUpdateRegistration,
@@ -361,6 +361,10 @@ fn every(webview: WebViewId, page: PipelineId) -> Vec<(&'static str, EmbedderMsg
             EmbedderMsg::SetClipboardText(webview, "text".to_owned()),
         ),
         (
+            "SetClipboardImage",
+            EmbedderMsg::SetClipboardImage(webview, ClipboardImage::new(1, 1, &[0; 4])),
+        ),
+        (
             "RegisterCursor",
             EmbedderMsg::RegisterCursor(
                 webview,
@@ -614,6 +618,7 @@ const MORE_THAN_A_WINDOW: &[&str] = &[
     "ClearClipboard",
     "GetClipboardText",
     "SetClipboardText",
+    "SetClipboardImage",
     "RequestPermission",
     "RequestGeolocationPosition",
     "StartGeolocationWatch",
@@ -622,7 +627,7 @@ const MORE_THAN_A_WINDOW: &[&str] = &[
     "MiddleClickedLink",
 ];
 
-/// The list is of every kind of message that the engine builds without the gamepad (35 of the 37
+/// The list is of every kind of message that the engine builds without the gamepad (36 of the 38
 /// of section 5.6), and each kind is in one class of the three above and in no other.
 #[test]
 fn every_message_is_built_here_once_and_is_in_one_class() {
@@ -630,8 +635,8 @@ fn every_message_is_built_here_once_and_is_in_one_class() {
     let all = every(world.webview, world.page);
     let names: Vec<&str> = all.iter().map(|(name, _)| *name).collect();
     let unique: BTreeSet<&str> = names.iter().copied().collect();
-    assert_eq!(names.len(), 35);
-    assert_eq!(unique.len(), 35, "{names:?}");
+    assert_eq!(names.len(), 36);
+    assert_eq!(unique.len(), 36, "{names:?}");
     // Each name is the variant's own name (the one that a refusal carries).
     for (name, message) in &all {
         let variant: &'static str = message.into();
@@ -649,8 +654,8 @@ fn every_message_is_built_here_once_and_is_in_one_class() {
 
 /// Section 5.6 of the design note, on its own page, has a row for each message: the 29 that F3
 /// listed, the two that were checked, the two that the list left out (the cursors), the two of the
-/// middle button, the news of a refused read (issue #1061) and the one for a new document, 37 in
-/// all, and 35 of them built here (the other two, the gamepad's, only with its feature).
+/// middle button, the news of a refused read (issue #1061), the one for a new document and the
+/// copied picture (issue #2575), 38 in all, and 36 of them built here (the other two, the gamepad's, only with its feature).
 #[test]
 fn section_5_6_of_the_design_note_has_a_row_for_every_message() {
     let section = include_str!("../../../docs/design/process-broker/398-embedder-messages.md");
@@ -675,9 +680,9 @@ fn section_5_6_of_the_design_note_has_a_row_for_every_message() {
     );
     assert_eq!(
         row_names.len(),
-        37,
+        38,
         "29 listed by F3, 2 checked, 2 cursors, 2 of the middle button, the refused read, 1 for a \
-         new document: {row_names:?}"
+         new document, 1 for a picture: {row_names:?}"
     );
     let world = world();
     for (name, _) in every(world.webview, world.page) {
@@ -926,11 +931,33 @@ fn check_27_what_only_the_first_process_sends_is_refused_and_answered() {
     assert_eq!(world.record.refused(), 3);
 }
 
+/// Check 28 for a picture (issue #2575): its sizes are those of its pixels and within the
+/// limit, or the window is given nothing.
+#[test]
+fn check_28_a_picture_is_passed_on_only_with_sizes_that_fit_its_pixels() {
+    let world = world();
+    world.record.note_input(world.page, click());
+    let picture = |width, height, bytes| {
+        EmbedderMsg::SetClipboardImage(
+            world.webview,
+            ClipboardImage::new(width, height, &vec![0; bytes]),
+        )
+    };
+    says(&world.record, &picture(2, 3, 24)).unwrap_or_else(|reason| panic!("{reason}"));
+    for (width, height, bytes) in [(2, 3, 23), (2, 3, 25), (0, 3, 0), (u32::MAX, u32::MAX, 4)] {
+        let reason = says(&world.record, &picture(width, height, bytes))
+            .expect_err(&format!("{width} by {height} of {bytes} bytes"));
+        assert!(reason.contains("pixels"), "{reason}");
+    }
+    assert_eq!(ClipboardImage::byte_length(8192, 8192), Some(256 << 20));
+    assert_eq!(ClipboardImage::byte_length(8192, 8193), None);
+}
+
 /// Check 28, writing to the clipboard: `written` in `src/embedder.rs`.
 #[test]
 fn check_28_the_clipboard_is_written_only_after_the_user_acted_on_the_window() {
     let world = world();
-    for name in ["SetClipboardText", "ClearClipboard"] {
+    for name in ["SetClipboardText", "ClearClipboard", "SetClipboardImage"] {
         let write = || message(name, world.webview, world.page);
         let reason = says(&world.record, &write()).expect_err(&format!("{name}, no act yet"));
         assert!(reason.contains("done nothing"), "{name}: {reason}");

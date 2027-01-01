@@ -58,6 +58,12 @@ Section 5.6 of [The first process checks what a content process asks for](../pro
 | `RegisterCursor` | **Yes** | window (26) |
 | `ClearCursors` | **Yes** | window (26) |
 
+**The copied picture** (issue #2575)
+
+| Message | Checked | By |
+| --- | --- | --- |
+| `SetClipboardImage` | **Yes** | window (26); as `ClearClipboard` (28); its width and height are those of its pixels, four bytes for each, and no more than 256 MiB (28) |
+
 **The two of the middle button ([#1227](https://github.com/preck-dev/project-sisu/issues/1227))**
 
 | Message | Checked | By |
