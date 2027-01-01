@@ -376,6 +376,13 @@ fn a_navigation_has_the_headers_of_its_load(
     }
 }
 
+/// The page that the first process writes into a request for which it knows none: an address of
+/// no site, the window's own word for an unknown page (`preck_blocker::request::UNKNOWN_PAGE`).
+/// No site's switch is off for it, and a rule `$third-party` sees a request without a referrer
+/// as another site's. An empty place would not do: the window would fill it with the tab's
+/// address.
+const UNKNOWN_PAGE: &str = "https://unknown-page.invalid/";
+
 /// **Checks 45 and 46, what the first process writes into a request.** The page that the content
 /// blocker judges the request by (the address of the tab, `top_level_url`) and whether the
 /// person's act led to a navigation (`user_activation`, the header `Sec-Fetch-User`). What the
@@ -386,7 +393,12 @@ fn say_what_the_first_process_knows(record: &ProcessRecord, message: &mut CoreRe
     else {
         return;
     };
-    let page = record.page_of_request(builder.pipeline_id, builder.target_webview_id);
+    let page = record.page_of_request(builder.pipeline_id).or_else(|| {
+        if let Some(line) = record.note_request_of_no_known_page() {
+            record.write_to_log(&line);
+        }
+        ServoUrl::parse(UNKNOWN_PAGE).ok()
+    });
     if let Some(client) = &mut builder.client {
         client.top_level_url = page;
     }

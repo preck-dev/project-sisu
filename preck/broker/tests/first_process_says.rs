@@ -20,6 +20,7 @@ use net_traits::request::{
 };
 use net_traits::response::ResponseInit;
 use net_traits::{CoreResourceMsg, FetchChannels, FetchMetadata, FetchResponseMsg, Metadata};
+use preck_blocker::request::{UNKNOWN_PAGE, page_for, tab_page_for};
 use preck_broker::{
     PageAddress, ProcessRecord, RELEASED_GRACE, UserInput, WRITE_WINDOW, constellation, resource,
 };
@@ -568,12 +569,50 @@ fn check_45_the_first_process_writes_the_page_of_a_request() {
         judged_by(request(&world, RequestMode::CorsMode)),
         Some(url(NEXT))
     );
-    // A frame that the process has only just made a number for: the page that the tab shows.
-    let unknown =
-        request(&world, RequestMode::NoCors).pipeline_id(Some(pipeline(OWN_NAMESPACE, 3)));
-    assert_eq!(judged_by(unknown), Some(url(NEXT)));
-    let none = request(&world, RequestMode::NoCors).pipeline_id(None);
-    assert_eq!(judged_by(none), Some(url(NEXT)));
+    assert_eq!(world.record.requests_of_no_known_page(), 0);
+}
+
+/// A request with no page, and one of a page that the first process does not know yet (a frame
+/// that the process has only just made a number for), is judged by itself (#2001): not by the
+/// page that the tab shows, whose switch is off here.
+#[test]
+fn check_45_a_request_of_no_known_page_is_not_given_another_page() {
+    let world = world();
+    world
+        .record
+        .set_page_of(world.page, PageAddress::new(&url(TAB)));
+    let off = |page: &str| page == TAB;
+    for (number, named) in [None, Some(pipeline(OWN_NAMESPACE, 3))]
+        .into_iter()
+        .enumerate()
+    {
+        let builder = request(&world, RequestMode::NoCors).pipeline_id(named);
+        let page = passed(&world, fetch(builder))
+            .expect("passes")
+            .client
+            .expect("a client")
+            .top_level_url
+            .expect("a page, so that the window does not go by the tab's address");
+        assert_eq!(page.as_str(), UNKNOWN_PAGE, "{named:?}");
+        // The window: the switch is on, and the third-party test sees another site.
+        assert_eq!(tab_page_for(Some(page.as_str()), Some(TAB)), UNKNOWN_PAGE);
+        assert!(!off(tab_page_for(Some(page.as_str()), Some(TAB))));
+        assert_eq!(page_for(None, Some(page.as_str()), Some(TAB)), UNKNOWN_PAGE);
+        assert_eq!(world.record.requests_of_no_known_page(), number as u64 + 1);
+    }
+}
+
+/// A page that the constellation put into the process and said no address for is not known
+/// either, even next to one that it did.
+#[test]
+fn check_45_a_page_without_an_address_does_not_borrow_one() {
+    let world = world();
+    world
+        .record
+        .set_page_of(world.page, PageAddress::new(&url(TAB)));
+    let other = pipeline(1, 2);
+    world.record.hold_pipeline(other, world.webview, &url(OWN));
+    assert_eq!(world.record.page_of_request(Some(other)), None);
 }
 
 #[test]
@@ -589,22 +628,11 @@ fn check_45_a_request_is_judged_by_the_tab_of_its_own_page() {
     world
         .record
         .set_page_of(other, PageAddress::new(&url(NEXT)));
-    assert_eq!(
-        world
-            .record
-            .page_of_request(Some(other), Some(world.webview)),
-        Some(url(NEXT))
-    );
-    assert_eq!(
-        world.record.page_of_request(None, Some(second)),
-        Some(url(NEXT))
-    );
+    assert_eq!(world.record.page_of_request(Some(other)), Some(url(NEXT)));
+    assert_eq!(world.record.page_of_request(None), None);
     // A page that was closed a moment ago is still judged by its own tab; later, by none.
     world.record.release_pipeline(other);
-    assert_eq!(
-        world.record.page_of_request(Some(other), Some(second)),
-        Some(url(NEXT))
-    );
+    assert_eq!(world.record.page_of_request(Some(other)), Some(url(NEXT)));
     let third = pipeline(1, 3);
     world.record.hold_pipeline(third, second, &url(OWN));
     world.record.set_page_of(third, PageAddress::new(&url(TAB)));
@@ -612,23 +640,17 @@ fn check_45_a_request_is_judged_by_the_tab_of_its_own_page() {
         third,
         Instant::now() - RELEASED_GRACE - Duration::from_secs(1),
     );
-    assert_eq!(
-        world.record.page_of_request(Some(third), Some(second)),
-        None
-    );
-    // A page that was left does not say what the tab shows.
-    world.record.leave_tab(world.page);
-    assert_eq!(
-        world.record.page_of_request(None, Some(world.webview)),
-        None
-    );
+    assert_eq!(world.record.page_of_request(Some(third)), None);
 }
 
 #[test]
 fn check_45_a_page_that_the_first_process_does_not_know_is_not_the_processs_to_say() {
     let world = world();
     let builder = passed(&world, fetch(request(&world, RequestMode::NoCors))).expect("passes");
-    assert_eq!(builder.client.expect("a client").top_level_url, None);
+    assert_eq!(
+        builder.client.expect("a client").top_level_url,
+        Some(url(UNKNOWN_PAGE))
+    );
 }
 
 /// The network answers the navigation that `world`'s page sent, with `to` as the address that a
@@ -667,7 +689,7 @@ fn answer(world: &World, is_frame: bool, to: Option<&str>) -> Option<ServoUrl> {
     reached
         .recv_timeout(Duration::from_secs(10))
         .expect("the answer goes on");
-    world.record.page_of_request(Some(world.page), None)
+    world.record.page_of_request(Some(world.page))
 }
 
 /// The page's first requests may arrive before the constellation hears where the page is.
