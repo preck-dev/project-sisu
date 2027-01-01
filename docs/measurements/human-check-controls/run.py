@@ -1,4 +1,9 @@
 # Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 """Answers a page of our own, with the kinds of controls a robot check uses, by the system's mouse (#2680).
 
 Windows only, and it moves the mouse: run it on a machine that nobody is using, such as a job by hand
