@@ -31,15 +31,134 @@ tests![
     test_back_and_forward_over_pushed_states_restore_the_scroll_position,
     test_a_page_that_restores_its_own_scroll_position_is_left_alone,
     test_a_page_loaded_again_restores_the_scroll_positions_of_its_entries,
+    test_the_scroll_positions_of_entries_outlive_a_reload,
+    test_the_scroll_restoration_modes_of_entries_outlive_a_reload,
+    test_the_scroll_positions_of_entries_outlive_a_left_page,
+    test_a_left_page_loaded_at_an_earlier_entry_is_put_where_that_one_was,
 ];
+
+/// Three entries of one page, left at 100, 700 and 900: the second one by a link within the
+/// page, the third by `pushState`.
+const THREE_ENTRIES: &str = "scrollTo(0, 100); location.hash = 'r'; scrollTo(0, 700); \
+     history.pushState(2, '', '?two'); scrollTo(0, 900)";
+
+/// Reloads the tab, and waits for the new document.
+fn reload(servo_test: &ServoTest, tab: &WebView) {
+    run(servo_test, tab, "window.before = true");
+    tab.reload();
+    assert!(comes_true(
+        servo_test,
+        tab,
+        "!window.before && document.readyState === 'complete'"
+    ));
+}
+
+/// Leaves for two other pages, so that the one shown is not kept.
+fn leave(servo_test: &ServoTest, tab: &WebView, url: &Url) {
+    for path in ["/second", "/third"] {
+        let mut next = url.clone();
+        next.set_path(path);
+        tab.load(next);
+        assert!(wait_for_title(servo_test, tab, &path[1..]));
+    }
+}
+
+fn test_the_scroll_positions_of_entries_outlive_a_reload() {
+    with_page("/plain", |servo_test, tab, _| {
+        run(servo_test, tab, THREE_ENTRIES);
+        reload(servo_test, tab);
+        tab.go_back(1);
+        wait_for_place(servo_test, tab, "#r", 700.);
+        tab.go_back(1);
+        wait_for_place(servo_test, tab, "", 100.);
+
+        // A second document after the first, made for another entry than that one was.
+        reload(servo_test, tab);
+        run(servo_test, tab, "scrollTo(0, 300)");
+        tab.go_forward(1);
+        wait_for_place(servo_test, tab, "#r", 700.);
+        tab.go_back(1);
+        wait_for_place(servo_test, tab, "", 300.);
+    });
+}
+
+fn test_the_scroll_restoration_modes_of_entries_outlive_a_reload() {
+    with_page("/reads", |servo_test, tab, _| {
+        // The second entry and the third, which has the mode of the one before, are `manual`.
+        run(
+            servo_test,
+            tab,
+            "location.hash = 'r'; history.scrollRestoration = 'manual'; \
+             history.pushState(2, '', '?two')",
+        );
+        reload(servo_test, tab);
+        // There for the first script of the new document.
+        assert_eq!(
+            run(servo_test, tab, "window.atStart"),
+            JSValue::String("manual".into())
+        );
+        run(
+            servo_test,
+            tab,
+            "history.scrollRestoration = 'auto'; scrollTo(0, 50)",
+        );
+        tab.go_back(1);
+        wait_for_place(servo_test, tab, "#r", 50.);
+        assert_eq!(
+            run(servo_test, tab, "history.scrollRestoration"),
+            JSValue::String("manual".into())
+        );
+        tab.go_back(1);
+        assert!(comes_true(
+            servo_test,
+            tab,
+            "location.hash === '' && history.scrollRestoration === 'auto'"
+        ));
+    });
+}
+
+fn test_the_scroll_positions_of_entries_outlive_a_left_page() {
+    with_page("/plain", |servo_test, tab, url| {
+        run(servo_test, tab, THREE_ENTRIES);
+        leave(servo_test, tab, url);
+        tab.go_back(2);
+        assert!(wait_for_title(servo_test, tab, "plain"));
+        assert!(comes_true(
+            servo_test,
+            tab,
+            "history.state === 2 && scrollY === 900"
+        ));
+        tab.go_back(1);
+        wait_for_place(servo_test, tab, "#r", 700.);
+        tab.go_back(1);
+        wait_for_place(servo_test, tab, "", 100.);
+    });
+}
+
+fn test_a_left_page_loaded_at_an_earlier_entry_is_put_where_that_one_was() {
+    with_page("/plain", |servo_test, tab, url| {
+        run(servo_test, tab, THREE_ENTRIES);
+        leave(servo_test, tab, url);
+        tab.go_back(4);
+        assert!(wait_for_title(servo_test, tab, "plain"));
+        wait_for_place(servo_test, tab, "", 100.);
+        // The entry that the page was left at.
+        tab.go_forward(2);
+        assert!(comes_true(
+            servo_test,
+            tab,
+            "history.state === 2 && scrollY === 900"
+        ));
+    });
+}
 
 /// A long page with a place in it, at 2,000 pixels. `/manual` says that it restores its scroll
 /// position itself.
 fn page(path: &str) -> String {
-    let script = if path == "/manual" {
-        "<script>history.scrollRestoration = 'manual';</script>"
-    } else {
-        ""
+    let script = match path {
+        "/manual" => "<script>history.scrollRestoration = 'manual';</script>",
+        "/reads" => "<script>window.atStart = history.scrollRestoration;</script>",
+        _ => "",
     };
     let title = path.trim_start_matches('/');
     format!(
