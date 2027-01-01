@@ -24,10 +24,12 @@
 //! without `gc-stress`.
 
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use js::context::JSContext;
 use js::dom::{
-    PAGE_WORLD, existing_wrapper, world_number, wrap_object, wrapper_realm, wrapper_world,
+    PAGE_WORLD, existing_wrapper, set_world_policy, unwrap_dom, world_number, world_policy,
+    wrap_object, wrapper_realm, wrapper_world,
 };
 use js::interop::object_to_pointer;
 use js::jsapi::GetScriptedCallerGlobal;
@@ -41,6 +43,7 @@ use script_bindings::root::MaybeUnreflectedDom;
 use servo_url::{Host, ImmutableOrigin, MutableOrigin};
 
 use crate::DomTypeHolder;
+use crate::dom::bindings::codegen::GenericBindings::WindowBinding::Window_Binding::WrapInIsolatedWorld;
 use crate::dom::types::{Document, Element, Node, TestNoInterfaceObject, Window};
 use crate::harness::{Page, new_window, new_window_in, with_window_page, with_window_page_in};
 
@@ -357,6 +360,36 @@ fn only_an_isolated_world_has_a_number_of_its_own() {
             existing_wrapper(&*first, PAGE_WORLD).map(NonNull::as_ptr)
         );
         drop((first, second));
+    });
+}
+
+#[test]
+fn an_isolated_world_beside_a_page_has_the_same_window() {
+    with_window_page(|page, window| {
+        let page_global = global_of(window);
+        {
+            let cx = page.cx();
+            rooted!(&in(cx) let mut global = std::ptr::null_mut::<js::jsapi::JSObject>());
+            WrapInIsolatedWorld::<DomTypeHolder>(cx, window, global.handle_mut());
+            assert_ne!(global.get(), page_global.as_ptr());
+            let mut content = Page::in_global(cx, global.handle());
+            assert_eq!(content.world_number(), Some(1));
+            let same = unwrap_dom::<Window>(&content.global_object()).expect("a window");
+            assert!(std::ptr::eq(&*same, window), "the same `Window`");
+            content.check("return globalThis instanceof Window && typeof Node === 'function';");
+
+            // It has no principals and no policy until it is given them.
+            content.in_the_realm(|realm| {
+                assert!(realm_principals(realm).is_none());
+                assert!(world_policy::<u32>(realm).is_none());
+                set_world_policy(realm, Rc::new(7u32));
+                assert_eq!(world_policy::<u32>(realm).as_deref(), Some(&7));
+            });
+        }
+        // The page's own world has not changed.
+        assert_eq!(global_of(window), page_global);
+        assert_eq!(page.world_number(), Some(PAGE_WORLD));
+        page.in_the_realm(|realm| assert!(world_policy::<u32>(realm).is_none()));
     });
 }
 

@@ -43,7 +43,7 @@ use js::dom::proxy::{ProxyOperations, create_proxy_handler as create_proxy_handl
 use js::dom::{
     DomObject, DomRoot, HasPrototype, LateInterfaces, MaybeUnreflectedDom, PrototypeInitializer,
     create_window_checked_handler as create_window_checked_handler_object, defer_interfaces,
-    world_exposure, world_interface_object, world_prototype,
+    isolated_global_of, world_exposure, world_interface_object, world_prototype,
 };
 use js::interop::{object_to_pointer, pointer_to_object};
 use js::realm::AutoRealm;
@@ -402,6 +402,22 @@ where
     };
     global.set(object_to_pointer(cx, &global_object));
     root
+}
+
+/// Makes the realm of a new isolated world beside the page of `window`, and gives `global` its global object, another
+/// wrapper of the same `window` (`js::dom::isolated_global_of`, issue 2752). It leaves to the generated
+/// `WrapInIsolatedWorld` what [`create_global_object`] leaves to `Wrap`.
+///
+/// # Panics
+/// As [`create_global_object`], or if `window` is not the global of a page.
+pub fn create_isolated_global_object<T: DomObject>(
+    cx: &mut JSContext,
+    window: &T,
+    exposure: Globals,
+    mut global: MutableHandleObject,
+) {
+    let object = isolated_global_of(window, cx, u32::from(exposure.bits()));
+    global.set(object_to_pointer(cx, &object));
 }
 
 /// Makes `prototype` the prototype of the global object, which is its interface's prototype object: SpiderMonkey's

@@ -2651,6 +2651,24 @@ class CGBoaWrapGlobal(CGThing):
             if descriptor.name == "Window"
             else ""
         )
+        # The second world of a page (issue 2752), which only a window has. It gets no cross-origin properties: they
+        # are for the window proxy, which is the page's.
+        isolated = (
+            "\n"
+            "/// Makes the realm of a new isolated world beside the page of `window`, and gives `global` its global\n"
+            "/// object, another wrapper of `window`. It has no principals and no policy: the caller sets them.\n"
+            "pub fn WrapInIsolatedWorld<D: DomTypes>(\n"
+            "    cx: &mut JSContext,\n"
+            f"    window: &{descriptor.concreteType},\n"
+            "    mut global: MutableHandleObject,\n"
+            ") {\n"
+            f"    create_isolated_global_object(cx, window, {globals}, global.reborrow());\n"
+            "    let mut cx = AutoRealm::new_from_handle(cx, global.handle());\n"
+            "    FillGlobal::<D>(&mut cx, global.handle());\n"
+            "}\n"
+            if descriptor.name == "Window"
+            else ""
+        )
         # In the new realm: what it keeps the functions in has that realm's prototypes, not the creator's, which
         # would keep the creator alive as long as the window.
         cross_origin = (
@@ -2678,22 +2696,27 @@ class CGBoaWrapGlobal(CGThing):
             "    let mut cx = AutoRealm::new_from_handle(cx, obj.handle());\n"
             "    let cx = &mut cx;\n"
             f"{cross_origin}"
+            "    FillGlobal::<D>(cx, obj.handle());\n"
             "\n"
-            "    defer_all_exposed_interfaces::<D>(cx, obj.handle());\n"
+            "    root\n"
+            "}\n"
+            f"{isolated}"
+            "\n"
+            "/// Gives `global`, the global object of the current realm, its interfaces, prototype and own properties.\n"
+            "fn FillGlobal<D: DomTypes>(cx: &mut JSContext, global: HandleObject) {\n"
+            "    defer_all_exposed_interfaces::<D>(cx, global);\n"
             "\n"
             "    rooted!(&in(cx) let mut canonical_proto = ptr::null_mut::<JSObject>());\n"
-            "    GetProtoObject::<D>(cx, obj.handle(), canonical_proto.handle_mut());\n"
-            "    set_global_prototype(cx, obj.handle(), canonical_proto.handle());\n"
+            "    GetProtoObject::<D>(cx, global, canonical_proto.handle_mut());\n"
+            "    set_global_prototype(cx, global, canonical_proto.handle());\n"
             "\n"
             "    define_global_properties(\n"
             "        cx,\n"
-            "        obj.handle(),\n"
+            "        global,\n"
             f"        {members},\n"
             f"        {constants},\n"
             f"        {unforgeable},\n"
             "    );\n"
-            "\n"
-            "    root\n"
             "}\n"
         )
 

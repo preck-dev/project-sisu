@@ -160,6 +160,27 @@ impl WrapperData {
     }
 }
 
+/// Makes the realm of a new isolated world of a page whose global object is another wrapper of `window`, the DOM object
+/// that the page's own global object is the wrapper of (issue 2752, `docs/design/extensions.md`, section 2.2). The
+/// page's wrapper does not change. The realm has no interfaces, principals or policy yet.
+///
+/// # Panics
+/// If `window` has no wrapper in the page's world, or as [`MaybeUnreflectedDom::reflect_as_global`].
+pub fn isolated_global_of<T: DomObject>(
+    window: &T,
+    cx: &mut impl ContextAccess,
+    exposure: u32,
+) -> JsObject {
+    assert!(
+        existing_wrapper(window, PAGE_WORLD).is_some(),
+        "an isolated world is made beside the page's"
+    );
+    let same = MaybeUnreflectedDom {
+        dom: Dom::from_ref(window),
+    };
+    same.reflect_as_isolated_global(cx, exposure).1
+}
+
 /// The pointer to the wrapper that `dom` has in the world of the current realm, made if it has
 /// none. `given` is the prototype of the wrapper if it is made: the `prototype` of the `new.target` of a
 /// constructor (`class A extends Foo {}` makes `A.prototype`, which has `Foo.prototype` in its chain); `None` is

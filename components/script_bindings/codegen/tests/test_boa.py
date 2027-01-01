@@ -1221,8 +1221,9 @@ class GlobalTests(unittest.TestCase):
         text = self.small["Bindings/WindowBinding.rs"]
         order = [
             "create_global_object(cx, object, Globals::WINDOW, obj.handle_mut())",
-            "defer_all_exposed_interfaces::<D>(cx, obj.handle())",
-            "set_global_prototype(cx, obj.handle(), canonical_proto.handle())",
+            "FillGlobal::<D>(cx, obj.handle())",
+            "defer_all_exposed_interfaces::<D>(cx, global)",
+            "set_global_prototype(cx, global, canonical_proto.handle())",
             "define_global_properties(",
             "BindingTables::<D>::MEMBERS,",
             "BindingTables::<D>::CONSTANTS,",
@@ -1233,6 +1234,10 @@ class GlobalTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertNotIn("boa_stub!", text)
         self.assertNotIn("issue 22", text)
+
+    def test_only_a_window_can_have_an_isolated_world(self) -> None:
+        name = "pub fn WrapInIsolatedWorld<D: DomTypes>"
+        self.assertEqual([path for path, text in self.real.items() if name in text], ["Bindings/WindowBinding.rs"])
 
     def test_a_global_has_its_members_in_tables_and_not_on_its_prototype_object(self) -> None:
         text = self.small["Bindings/WindowBinding.rs"]
