@@ -61,6 +61,7 @@ Release checklist (docs/releasing.md) for <tag>
 - [ ] 17. Windows: a packet capture shows that with a proxy set nothing goes past it
 - [ ] 18. Every shape of WebAssembly module ends within the compiler's limits, on Linux and Windows
 - [ ] 19. Windows: with a graphics card, every menu and panel is drawn
+- [ ] 20. No privacy policy of a search engine was read more than six months ago
 ```
 
 ## The licence steps
@@ -370,6 +371,18 @@ powershell -ExecutionPolicy Bypass -File etc\ci\check-menus-and-panels.ps1 -Shel
 
 Write the name of the card and the last line down with the tick. A virtual machine with a card counts; say that its screen is virtual.
 
+## The search engines
+
+### 20. No privacy policy of a search engine was read more than six months ago
+
+**Rule** (1 January 2027, issue #2666). The window says of each search engine what its privacy policy says, and the day on which it was read. Before a release, every policy read more than six months earlier is read again: the answers, the sentences and the day are corrected in [search-engines.md](design/ux/search-engines.md) and in `preck/shell/src/search_engines.rs`.
+
+**Shown by.** This prints the day, which is not more than six months before the release:
+
+```sh
+git show "$release":preck/shell/src/search_engines.rs | grep 'pub const READ_ON'
+```
+
 ## What cannot be ticked today
 
 As of 11 December 2026; step 6 as of 25 December 2026.
@@ -380,7 +393,7 @@ As of 11 December 2026; step 6 as of 25 December 2026.
 | 7 | The files that came with Servo and travel in the package have not been gone through one by one | A person's reading |
 | 10 to 13 | The browser window has the blocker, and there is no list that may be shipped, no lists file, no job that builds one, no release check, no store and no component list | The follow-ups of the lists' specification, and the component list that the roadmap asks for |
 
-Steps 1 to 5, 8, 9, 14, 15, 16, 17, 18 and 19 can be ticked today (step 3 for `preck-shell`, the only program in a package; step 2 once the release build has filled in the tag, which it does by itself).
+Steps 1 to 5, 8, 9, 14, 15, 16, 17, 18, 19 and 20 can be ticked today (step 3 for `preck-shell`, the only program in a package; step 2 once the release build has filled in the tag, which it does by itself).
 
 ## Tried
 

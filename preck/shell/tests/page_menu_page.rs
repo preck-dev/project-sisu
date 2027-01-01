@@ -493,7 +493,7 @@ fn colour_request(engine: &Engine) -> (u64, [u8; 3]) {
 
 /// A colour field opens its dialog for the frame that the press reaches, and the page hears of a
 /// colour that was chosen and of nothing else.
-fn a_colour_field_asks_the_window(engine: &Engine, address: &impl Fn(&str) -> Url) {
+fn a_colour_field_asks_the_window(engine: &mut Engine, address: &impl Fn(&str) -> Url) {
     show(engine, address("colour"), "colour");
     press(engine, PageButton::Left);
     let (asked, current) = colour_request(engine);
@@ -535,11 +535,14 @@ fn a_colour_field_asks_the_window(engine: &Engine, address: &impl Fn(&str) -> Ur
     show(engine, address("colour"), "colour");
     press(engine, PageButton::Left);
     let (asked, _) = colour_request(engine);
+    // The system's dialog, once open, stays; only the window's own box goes.
     if !cfg!(windows) {
-        engine.select_tab(1);
+        let other = engine.open_tab(address("colour"));
+        engine.select_tab(other);
+        assert!(!engine.answer_colour(asked, None), "it waited behind");
         engine.select_tab(0);
-        assert!(engine.page_message().is_none(), "it waited");
-        assert!(!engine.answer_colour(asked, None));
+        assert!(engine.page_message().is_none(), "it came back");
+        engine.close_tab(other, 0);
     }
 }
 
@@ -887,7 +890,7 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     titled(&engine, "500 true");
 
     file_requests_and_tabs(&mut engine, &address, &one);
-    a_colour_field_asks_the_window(&engine, &address);
+    a_colour_field_asks_the_window(&mut engine, &address);
     a_press_counts_for_the_frames_that_it_reaches(&engine, &address, &one);
     a_press_is_a_dialog_or_a_tab(&engine, &address);
     no_tab_after_the_dialog_of_a_click(&engine, &address);

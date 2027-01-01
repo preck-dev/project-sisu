@@ -55,7 +55,7 @@ impl App {
             },
             Action::Search => match &facts.selected {
                 Some(selected) => {
-                    let url = crate::address::search_address(&search_words(selected));
+                    let url = self.search_engine().search_address(&search_words(selected));
                     self.open_tab(Some(url), true)
                 },
                 None => Task::none(),

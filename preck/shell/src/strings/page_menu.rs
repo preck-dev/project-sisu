@@ -28,8 +28,8 @@ pub const RELOAD: &str = "Reload";
 pub const SAVE_PAGE: &str = "Save page";
 
 /// The entry that searches for the marked text.
-pub fn search(words: &str) -> String {
-    format!("Search Qwant for “{words}”")
+pub fn search(engine: &str, words: &str) -> String {
+    format!("Search {engine} for “{words}”")
 }
 
 /// The titles of the system's file window: a page asked for one file, several, or a folder.

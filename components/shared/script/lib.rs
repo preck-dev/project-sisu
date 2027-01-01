@@ -52,9 +52,9 @@ use servo_bluetooth_traits::BluetoothRequest;
 use servo_canvas_traits::webgl::WebGLPipeline;
 use servo_config::prefs::PrefValue;
 use servo_constellation_traits::{
-    KeyboardScroll, LoadData, NavigationHistoryBehavior, PaintMetricEvent, RemoteFocusOperation,
-    ScriptToConstellationSender, ScrollStateUpdate, ServiceWorkerState, StructuredSerializedData,
-    TargetSnapshotParams, WindowSizeType,
+    HistoryEntryKey, KeyboardScroll, LoadData, NavigationHistoryBehavior, PaintMetricEvent,
+    RemoteFocusOperation, ScriptToConstellationSender, ScrollStateUpdate, ServiceWorkerState,
+    StructuredSerializedData, TargetSnapshotParams, WindowSizeType,
 };
 use servo_url::{ImmutableOrigin, ServoUrl};
 use storage_traits::StorageThreads;
@@ -332,11 +332,13 @@ pub enum ScriptThreadMessage {
         UpdatePipelineIdReason,
     ),
     /// Updates the history state and url of a given pipeline.
+    /// The key names the entry that the document is on now.
     /// The last field is the state, for a document that cannot read it itself: one that history
     /// loaded again did not store it.
     UpdateHistoryState(
         PipelineId,
         Option<HistoryStateId>,
+        Option<HistoryEntryKey>,
         ServoUrl,
         Option<RestoredHistoryState>,
     ),

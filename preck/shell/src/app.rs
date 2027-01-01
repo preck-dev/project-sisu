@@ -763,6 +763,10 @@ enum Message {
     /// The system's file window for the request with this number was closed.
     FilesChosen(u64, Option<Vec<std::path::PathBuf>>),
     /// The system's colour dialog for the request with this number was closed.
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "only Windows has the dialog")
+    )]
     ColourChosen(u64, Option<[u8; 3]>),
     /// A colour of the window's own box for a colour field was pressed.
     PageMessageSwatch(u8),

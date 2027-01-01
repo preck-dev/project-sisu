@@ -100,13 +100,10 @@ fn a_page_hears_what_its_colour_dialog_chose(multiprocess: bool) {
     let (webview, delegate) = load(&servo_test, PAGE, "!!window.heard");
 
     let picker = open(&servo_test, &webview, &delegate);
+    let current = picker.current_color();
     assert_eq!(
-        picker.current_color(),
-        Some(RgbColor {
-            red: 0x33,
-            green: 0x66,
-            blue: 0x99
-        })
+        current.map(|color| [color.red, color.green, color.blue]),
+        Some([0x33, 0x66, 0x99])
     );
     choose(picker, Some(RED));
     heard(
