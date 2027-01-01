@@ -173,7 +173,7 @@ A picture costs more processor time here than at full speed. Why `vp9dec` goes f
 
 ### The recommendation
 
-**Patents.** Which formats a published build may hold is open ([#173](https://github.com/preck-dev/project-sisu/issues/173)); until it is answered the downloads have no video. We ship no H.264 or AAC decoder of our own. AV1's makers license their patents on it without a fee to decoders that conform ([AOMedia Patent License 1.0](https://aomedia.org/license/patent-license/)); its text goes with the program.
+**Patents.** Which formats a published build may hold is open; until it is answered the downloads have no video. We ship no H.264 or AAC decoder of our own. AV1's makers license their patents on it without a fee to decoders that conform ([AOMedia Patent License 1.0](https://aomedia.org/license/patent-license/)); its text goes with the program.
 
 | Format | Take | Why |
 | --- | --- | --- |
@@ -201,7 +201,7 @@ A picture costs more processor time here than at full speed. Why `vp9dec` goes f
 - **How a published build is told apart:** when it is built. A Cargo feature, `media-video-in-page-process`, off by default, lets the process of a page (with one process, the only one) make a video decoder, for development and tests. The release never names it, so every build without it counts as published.
 - **Where it holds:** at the making of the decoder, the only way to one. Without the feature it takes a value that only the start of a media process makes, after its lockdown is on. So it also holds for a file without a type, for a type that was sniffed, and later for Media Source Extensions. `canPlayType`, `isTypeSupported` and `addSourceBuffer` answer by the same rule: no video where there is no media process to decode it.
 - **The test:** a page with a `<video>` whose source is an AV1 file with no `type`, in a build without the feature and with no media process: the element fires `error`, no `loadedmetadata`, and the count of decoders made stays zero.
-- **The release check:** the release runs the same page with the program from the download and fails on anything but that result. Its mutant: with the gate taken out, the element loads and the release check fails. The check and its mutant come with the change that first puts this media stack into a release; with `dummy` it could not fail.
+- **The release check:** the release runs the same page with the program from the download, with one process (so that a download that has a media process does not play it there), and fails on anything but that result. Its mutant: with the gate taken out, the element loads and the release check fails. The check and its mutant come with the change that first puts this media stack into a release; with `dummy` it could not fail.
 
 #### Why a build without assembly changes nothing
 
@@ -223,16 +223,17 @@ Without assembly `rav1d` is still not fit for a process without a lockdown.
 
 #### Windows' decoders
 
-**A media process from the start** ([#2764](https://github.com/preck-dev/project-sisu/issues/2764)), with no try in the process of the page. The lockdown of content processes ([process-lockdown-windows.md, section 3.3](process-lockdown-windows.md#33-the-pieces)) is made of the pieces that Media Foundation is expected to need holes in (none of this is tried):
+**A media process from the start** ([#2764](https://github.com/preck-dev/project-sisu/issues/2764)), with no try in the process of the page. The lockdown that `--sandbox` puts on a content process ([process-lockdown-windows.md, section 5.15](process-lockdown-windows.md#515-the-switch-945)) is `lockdown`, `untrusted`, `job`, `job-ui`, `policies`, `no-win32k`, `system-fonts`, `no-child`, `strict-handles` and `desktop`, and `no-new-code` when the engine makes no machine code at run time. Media Foundation is expected to need holes in it (none of this is tried):
 
 - `no-win32k`: the path through the graphics card makes Win32k calls.
 - The lockdown token opens nothing by name, and Media Foundation finds and makes a decoder by name, for each new one.
-- `microsoft-only`: the card makers' decoders are not Microsoft's, and whether those from the Store load is not known.
-- `no-new-code`: not known whether every decoder keeps to it.
+- `no-new-code`, where it is on: not known whether every decoder keeps to it.
 
-It would not bring video sooner either: that lockdown is not yet a boundary. The media process on Windows can decode AV1 first, on the processor, under the pieces of that list (it is expected to need no hole in them; not tried), and Windows' decoders later under a lockdown of their own. With one process they do not play, as AV1 does not.
+`microsoft-only` is not on today: given when the process is made, it stops our own unsigned program ([section 6.5](process-lockdown-windows.md#65-the-policies)). Turned on from inside, it would be a further obstacle: the card makers' decoders are not Microsoft's, and whether those from the Store load is not known.
 
-**The probe, before that lockdown is designed:** the probe of [process-lockdown-windows.md, section 4](process-lockdown-windows.md#4-the-probe) with Media Foundation added. Each piece of section 3.3 alone, and all together (the columns), against these rows:
+It would not bring video sooner either: that lockdown is not yet a boundary. The media process on Windows can decode AV1 first, on the processor, under the pieces that `--sandbox` has (it is expected to need no hole in them; not tried), and Windows' decoders later under a lockdown of their own. With one process they do not play, as AV1 does not.
+
+**The probe, before that lockdown is designed:** the probe of [process-lockdown-windows.md, section 4](process-lockdown-windows.md#4-the-probe) with Media Foundation added. Each piece of section 3.3 alone (`microsoft-only` turned on from inside), and the pieces of `--sandbox` all together (the columns), against these rows:
 
 | Row | GitHub's Windows | Windows 11 with a graphics card |
 | --- | --- | --- |
