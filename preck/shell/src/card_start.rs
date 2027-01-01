@@ -131,11 +131,7 @@ pub fn say(
     asks: Asks,
     start: &Start,
 ) -> Option<&'static str> {
-    if !start.seen.ended_early ||
-        start.way.card ||
-        asks.software ||
-        asks.turned_off ||
-        asks.multiprocess
+    if !start.seen.ended_early || start.way.card || asks.software || asks.turned_off || asks.sandbox
     {
         return None;
     }
@@ -301,8 +297,8 @@ mod tests {
         drop(held(&folder));
         let system = Some(System::Windows);
         let none = Asks::default();
-        let multiprocess = Asks {
-            multiprocess: true,
+        let sandbox = Asks {
+            sandbox: true,
             ..none
         };
         let turned_off = Asks {
@@ -320,7 +316,7 @@ mod tests {
         };
         for (list, asks, expected) in [
             (card_list::TRIED, none, 0),
-            (LIST, multiprocess, 0),
+            (LIST, sandbox, 0),
             (LIST, turned_off, 0),
             (LIST, software, 0),
             (LIST, none, 1),

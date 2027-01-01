@@ -368,6 +368,8 @@ pub const CLOSED_KEPT: usize = 10;
 pub struct Closed {
     pub content: Content,
     pub address: String,
+    /// The page's own name, or the address where it gave none.
+    pub title: String,
     pub place: usize,
     /// The group it was in (rule GR10).
     pub group: Option<GroupId>,
@@ -530,6 +532,8 @@ impl Tabs {
         if let Some(address) = tab.closed_address() {
             self.closed.push(Closed {
                 content: tab.content,
+                // The name of the tab, which never holds a password of the address.
+                title: tab.label(crate::strings::NO_TITLE),
                 address,
                 place: index,
                 group: tab.group,
@@ -567,6 +571,29 @@ impl Tabs {
     /// The tab that was closed last, no longer kept (rule TB8).
     pub fn take_closed(&mut self) -> Option<Closed> {
         self.closed.pop()
+    }
+
+    /// Up to `most` pages of the web that were closed, the last one first: what the new tab
+    /// page offers.
+    pub fn closed_pages(&self, most: usize) -> impl Iterator<Item = &Closed> {
+        self.closed
+            .iter()
+            .rev()
+            .filter(|closed| closed.content == Content::Web)
+            .take(most)
+    }
+
+    /// The page with this number in [`Tabs::closed_pages`], no longer kept.
+    pub fn take_closed_page(&mut self, number: usize) -> Option<Closed> {
+        let at = self
+            .closed
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, closed)| closed.content == Content::Web)
+            .nth(number)?
+            .0;
+        Some(self.closed.remove(at))
     }
 
     /// Forgets the closed tabs whose address is `gone`: their pages were taken out of the history
@@ -928,6 +955,48 @@ mod tests {
             tabs.take_closed().map(|closed| closed.address),
             Some("about:settings".to_string())
         );
+    }
+
+    #[test]
+    fn the_new_tab_page_offers_closed_pages_of_the_web_and_takes_the_one_that_is_asked_for() {
+        let mut tabs = three();
+        let settings = tabs.open(Tab {
+            content: Content::Settings,
+            ..Tab::default()
+        });
+        tabs.close(settings);
+        tabs.close(1);
+        tabs.close(0);
+        let names = |tabs: &Tabs, most| {
+            tabs.closed_pages(most)
+                .map(|closed| closed.address.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(&tabs, 3),
+            ["https://one.example/", "https://two.example/"]
+        );
+        assert_eq!(names(&tabs, 1), ["https://one.example/"]);
+        assert!(tabs.take_closed_page(2).is_none());
+        let second = tabs.take_closed_page(1).expect("the second");
+        assert_eq!(second.address, "https://two.example/");
+        assert_eq!(names(&tabs, 3), ["https://one.example/"]);
+        // The page of settings is still kept for the keys that open a closed tab.
+        assert_eq!(tabs.closed_count(), 2);
+    }
+
+    #[test]
+    fn the_name_of_a_closed_page_never_holds_a_password() {
+        let mut tabs = Tabs::default();
+        let index = tabs.open(Tab {
+            content: Content::Web,
+            address: "https://ana:secret@example.org/a".to_owned(),
+            unloaded: Some("https://ana:secret@example.org/a".to_owned()),
+            ..Tab::default()
+        });
+        tabs.close(index);
+        let closed = tabs.closed_pages(3).next().expect("kept");
+        assert_eq!(closed.title, "example.org/a");
     }
 
     #[test]
