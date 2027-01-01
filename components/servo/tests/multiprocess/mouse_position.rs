@@ -113,7 +113,11 @@ impl Page {
             builder.opts(opts)
         });
         let delegate = std::rc::Rc::new(WebViewDelegateImpl::default());
-        let address = PAGE.replace('%', "%25").replace('#', "%23");
+        // A URL drops line ends, and a `//` comment would then take the rest of the script.
+        let address = PAGE
+            .replace('%', "%25")
+            .replace('#', "%23")
+            .replace('\n', "%0A");
         let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
             .delegate(delegate)
             .hidpi_scale_factor(Scale::new(scale))
@@ -199,15 +203,16 @@ impl Page {
 fn mouse_position_and_movement(scale: f32) {
     let page = Page::new(scale);
 
-    assert_eq!(
-        page.script("synthetic()"),
-        "box 71 173 3.5 -2, tr 45 25 3.5 -2, scl -105 15 3.5 -2, \
-         rect -145 -195 3.5 -2, BODY 100 200 3.5 -2"
-    );
-    assert_eq!(page.script("kept()"), "71 173 100 200 0 0");
-
     // All of them, then one comparison: a failure names every place that is wrong.
-    let (got, expected): (Vec<_>, Vec<_>) = [
+    let mut results = vec![
+        (
+            page.script("synthetic()"),
+            "box 71 173 3.5 -2, tr 45 25 3.5 -2, scl -105 15 3.5 -2, \
+             rect -145 -195 3.5 -2, BODY 100 200 3.5 -2",
+        ),
+        (page.script("kept()"), "71 173 100 200 0 0"),
+    ];
+    for (x, y, expected) in [
         (70., 60., "box 41 33"),
         // On the border: left of and above the padding edge.
         (23., 50., "box -6 23"),
@@ -222,51 +227,50 @@ fn mouse_position_and_movement(scale: f32) {
         // A shape in an `svg` is measured from the `svg`.
         (290., 420., "svg 45 25"),
         (600., 10., "HTML 600 10"),
-    ]
-    .into_iter()
-    .map(|(x, y, expected)| {
-        (
-            format!("({x}, {y}) {}", page.offset_at(x, y, "")),
-            format!("({x}, {y}) {expected}"),
-        )
-    })
-    .unzip();
-    assert_eq!(got, expected);
+    ] {
+        results.push((page.offset_at(x, y, ""), expected));
+    }
     // An inline box: from its own padding edge, as CSSOM View says. Edge measures from the
     // block around it. The height of the line depends on the font.
-    assert!(page.move_to(90., 352., "").starts_with("span 10 "));
+    let span = page.offset_at(90., 352., "");
+    let span = span.rsplit_once(' ').map_or("", |(start, _)| start);
+    results.push((span.to_owned(), "span 10"));
 
     // How far the pointer came, in CSS pixels.
     page.move_to(100., 100., "");
-    assert_eq!(page.move_to(110., 105., ""), "box 81 78 10 5");
-    assert_eq!(page.move_to(117., 99., ""), "box 88 72 7 -6");
-    assert_eq!(page.move_to(125., 101., ""), "box 96 74 8 2");
+    results.push((page.move_to(110., 105., ""), "box 81 78 10 5"));
+    results.push((page.move_to(117., 99., ""), "box 88 72 7 -6"));
+    results.push((page.move_to(125., 101., ""), "box 96 74 8 2"));
     // Only a move says how far.
-    assert_eq!(
-        page.lines_after(
-            page.button_event(MouseButtonAction::Down, 125., 101.),
-            "mousedown"
-        ),
-        ["pointerdown box 96 74 0 0", "mousedown box 96 74 0 0"]
+    let down = page.lines_after(
+        page.button_event(MouseButtonAction::Down, 125., 101.),
+        "mousedown",
     );
-    assert_eq!(page.move_to(130., 111., ""), "HTML 130 111 5 10");
+    results.push((
+        down.join(", "),
+        "pointerdown box 96 74 0 0, mousedown box 96 74 0 0",
+    ));
+    results.push((page.move_to(130., 111., ""), "HTML 130 111 5 10"));
     page.webview
         .notify_input_event(page.button_event(MouseButtonAction::Up, 130., 111.));
 
     // A frame is told nothing of where the pointer was outside it, and neither is the page of
     // where it was in the frame.
     page.move_to(345., 450., "");
-    assert_eq!(page.move_to(390., 450., "frame:"), "f 2 32 0 0");
-    assert_eq!(page.move_to(400., 447., "frame:"), "f 12 29 10 -3");
-    assert_eq!(page.move_to(345., 450., ""), "HTML 345 450 0 0");
-    assert_eq!(page.move_to(355., 450., ""), "HTML 355 450 10 0");
+    results.push((page.move_to(390., 450., "frame:"), "f 2 32 0 0"));
+    results.push((page.move_to(400., 447., "frame:"), "f 12 29 10 -3"));
+    results.push((page.move_to(345., 450., ""), "HTML 345 450 0 0"));
+    results.push((page.move_to(355., 450., ""), "HTML 355 450 10 0"));
 
     // With the page scrolled.
     page.script("scrollTo(0, 7), ''");
     wait_for_webview_scene_to_be_up_to_date(&page.servo_test, &page.webview);
-    assert_eq!(page.offset_at(70., 60., ""), "box 41 40");
-    assert_eq!(page.offset_at(350., 210., ""), "scl 20 24");
-    assert_eq!(page.offset_at(404., 429., "frame:"), "f 16 18");
+    results.push((page.offset_at(70., 60., ""), "box 41 40"));
+    results.push((page.offset_at(350., 210., ""), "scl 20 24"));
+    results.push((page.offset_at(404., 429., "frame:"), "f 16 18"));
+
+    let (got, expected): (Vec<_>, Vec<_>) = results.into_iter().unzip();
+    assert_eq!(got, expected);
 }
 
 fn test_mouse_position_and_movement_at_100_percent() {
