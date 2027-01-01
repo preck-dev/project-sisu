@@ -30,7 +30,7 @@ Section 5.6 of [The first process checks what a content process asks for](../pro
 | `AllowUnload` | **Yes** | window (26); a refused request is answered "allow", so that a page cannot hold a tab open |
 | `ClearClipboard` | **Yes** | window (26); an activation of a page of the window, or a copy or cut command, in the last 5 seconds (28) |
 | `SetClipboardText` | **Yes** | window (26); as `ClearClipboard` (28) |
-| `SetCursor` | **Yes** | window (26) |
+| `SetCursor` | **Yes** | window (26); a picture of its own is named by a number of the sender's namespace (#1600) |
 | `SetFavicon` | **Yes** | window (26); a page at the top that is the window's page now or is loading, as `ChangePageTitle` (26); the icon's address is one that the page may give a history entry (15, [its page](1627-address-of-an-icon.md)) |
 | `GetWindowRect` | **Yes** | window (26); a refused request is answered with the empty rectangle |
 | `GetScreenMetrics` | **Yes** | window (26); a refused request is answered with the default metrics |
@@ -55,8 +55,14 @@ Section 5.6 of [The first process checks what a content process asks for](../pro
 
 | Message | Checked | By |
 | --- | --- | --- |
-| `RegisterCursor` | **Yes** | window (26) |
-| `ClearCursors` | **Yes** | window (26) |
+| `RegisterCursor` | **Yes** | window (26); the cursor's number is of the sender's namespace (#1600) |
+| `ClearCursors` | **Yes** | window (26); each number is of the sender's namespace (#1600) |
+
+**The copied picture** (issue #2575)
+
+| Message | Checked | By |
+| --- | --- | --- |
+| `SetClipboardImage` | **Yes** | window (26); its width and height are those of its pixels, four bytes for each, and no more than 256 MiB; "Copy picture" was chosen in a menu of the window in the last 5 s, and one choice lets one picture by (28) |
 
 **The two of the middle button ([#1227](https://github.com/preck-dev/project-sisu/issues/1227))**
 

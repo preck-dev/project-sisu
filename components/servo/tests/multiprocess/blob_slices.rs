@@ -20,7 +20,7 @@ use servo_config::opts;
 
 use crate::common::{ServoTest, WebViewDelegateImpl};
 use crate::multiprocess::webdriver_file_upload::{element, name_file};
-use crate::wait_for_title;
+use crate::{BUSY_MACHINE_LIMIT, wait_for_title_within};
 
 tests![
     test_slices_of_blobs_are_right_in_one_process,
@@ -152,11 +152,19 @@ fn slices_of_blobs_are_right(multiprocess: bool) {
         .delegate(Rc::new(WebViewDelegateImpl::default()))
         .build();
     if multiprocess {
-        assert!(wait_for_title(&servo_test, &webview, "reading"));
+        assert!(wait_for_title_within(
+            &servo_test,
+            &webview,
+            "reading",
+            BUSY_MACHINE_LIMIT
+        ));
         let input = element(&servo_test, &webview, "input").expect("the input");
         name_file(&servo_test, &webview, input, &file);
     }
-    let read = wait_for_title(&servo_test, &webview, "read");
+    // The page reads every case: in several processes that can be over 60 seconds on a busy
+    // Windows machine (issue #1795). Elsewhere the test runner ends the test after 20 seconds.
+    let limit = BUSY_MACHINE_LIMIT * if cfg!(windows) { 3 } else { 1 };
+    let read = wait_for_title_within(&servo_test, &webview, "read", limit);
     let title = webview.page_title();
     let _ = server.close();
 

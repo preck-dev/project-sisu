@@ -163,7 +163,7 @@ const REFUSALS_ARE_READ_VARIABLE: &str = "SERVO_TEST_FONT_REFUSALS_ARE_READ";
 
 /// Run `test`, whose name is `name`, in a program of its own, and fail if the first process
 /// refused anything in it. It writes a refusal to standard error.
-fn nothing_is_refused(name: &str, test: fn()) {
+pub(crate) fn nothing_is_refused(name: &str, test: fn()) {
     if std::env::var_os(REFUSALS_ARE_READ_VARIABLE).is_some() {
         return test();
     }

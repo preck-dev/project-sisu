@@ -77,7 +77,7 @@ inventory! {
     Checked("26") => [Status, ChangePageTitle, SetCursor, GetWindowRect, GetScreenMetrics, RegisterCursor, ClearCursors, UnusedMiddlePress, StopGeolocationWatch, ShowConsoleApiMessage, HideEmbedderControl, InputEventsHandled, AllowUnload, #[cfg(feature = "gamepad")] PlayGamepadHapticEffect, #[cfg(feature = "gamepad")] StopGamepadHapticEffect],
     Partly("26", "F29") => [MoveTo, ResizeTo, ShowSimpleDialog, AllowProtocolHandlerRequest, NotifyFullscreenStateChanged, ShowEmbedderControl],
     Checked("26, and an act of the person") => [MiddleClickedLink],
-    Checked("26, 28") => [ClearClipboard, SetClipboardText],
+    Checked("26, 28") => [ClearClipboard, SetClipboardText, SetClipboardImage],
     Checked("26, 5, 11") => [GetClipboardText],
     Checked("26, 15") => [SetFavicon],
     Partly("11, 26", "F28") => [RequestPermission],
@@ -92,12 +92,12 @@ inventory! {
     Checked("10, 65") => [ConnectSharedWorker],
     Checked("13, 14") => [ServiceWorkerStateUpdateDone, TitleChanged],
     Checked("13, 14, 44") => [MediaSessionEvent],
-    Partly("13, 62", "F20") => [ServiceWorkerAlgorithm],
+    Partly("13, 62", "F21") => [ServiceWorkerAlgorithm],
     Checked("13, 64, 65") => [CompleteMessagePortTransfer, NewMessagePort],
     Checked("13, 64") => [NewMessagePortRouter, RemoveMessagePortRouter],
     Checked("13, 64, 65, the router that was sent the port") => [MessagePortTransferResult],
     Checked("13, 65") => [RerouteMessagePort, MessagePortShipped, EntanglePorts, DisentanglePorts],
-    Partly("13, the page that registered the worker", "F20") => [RegisterWorkerAnimationFrameProvider, UnregisterWorkerAnimationFrameProvider, ChangeWorkerAnimationFrameProviderState],
+    Checked("13, the process that registered the worker") => [RegisterWorkerAnimationFrameProvider, UnregisterWorkerAnimationFrameProvider, ChangeWorkerAnimationFrameProviderState],
     Checked("13, 15, 64") => [NewBroadcastChannelRouter, RemoveBroadcastChannelRouter, NewBroadcastChannelNameInRouter, RemoveBroadcastChannelNameInRouter, ScheduleBroadcast],
     Checked("13, 15") => [BroadcastStorageEvent, NavigatedToFragment, PushHistoryState, ReplaceHistoryState, SetDocumentOriginDetails],
     Checked("13, 16") => [SetFinalUrl],
@@ -121,7 +121,7 @@ inventory! {
 // A service worker's manager to the constellation.
 inventory! {
     service_worker_manager: servo_constellation_traits::ServiceWorkerManagerMsg;
-    Partly("the manager's own gate, #1307", "F20") => [UpdateWorkerState, UpdateFound],
+    Checked("the manager's own gate, #1307") => [UpdateWorkerState, UpdateFound],
 }
 
 // What a worker's manager sends to a page's process, over a channel that the page made.
@@ -406,6 +406,7 @@ const INVENTORY: &[(&str, &[(&str, Stands)])] = &[
 
 const DESIGN: &str = include_str!("../../../docs/design/process-broker.md");
 const WINDOW: &str = include_str!("../../shell/Cargo.toml");
+const SPLIT: &str = include_str!("../../../docs/design/process-split/README.md");
 
 /// The rows that the list names, each with the message that names it.
 fn rows_named() -> Vec<(String, &'static str)> {
@@ -446,7 +447,7 @@ fn every_row_that_the_inventory_names_is_open_in_the_design() {
 #[test]
 fn the_open_rows_about_other_sites_stand_at_a_message() {
     let named = rows_named();
-    for row in ["F20", "F27", "F28", "F30"] {
+    for row in ["F27", "F28", "F30"] {
         assert!(
             named.iter().any(|(_, other)| *other == row),
             "no message of the inventory names {row}"
@@ -495,6 +496,25 @@ fn the_row_of_the_service_worker_manager_stands_at_what_it_holds() {
     );
 }
 
+/// What a job of a service worker carries is open under F21, which comes before the feature is
+/// switched on (#1600).
+#[test]
+fn the_numbers_of_a_service_worker_job_stay_on_an_open_row() {
+    let (_, text) = DESIGN
+        .split_once("\n- **F21.** ")
+        .expect("the design has no row F21");
+    let text = text.lines().next().unwrap_or_default();
+    assert!(text.contains("`ScopeThings`"), "F21: {text}");
+    let row = SPLIT
+        .lines()
+        .find(|line| line.starts_with("| Before the feature is switched on |"))
+        .expect("no row of what comes before a feature is switched on");
+    assert!(
+        row.split([' ', ',', '|']).any(|item| item == "F21"),
+        "{row}"
+    );
+}
+
 /// The design may not call the developer tools absent while the window builds them in.
 #[test]
 fn the_design_says_that_the_window_builds_the_developer_tools() {
@@ -537,10 +557,10 @@ fn the_design_says_that_routers_and_ports_are_held() {
     }
 }
 
-/// An animation frame provider is held to its page, but a refusal is not counted: the design
-/// says so and keeps it on the open row (#1600).
+/// An animation frame provider is held to the process that registered it, and a refusal is
+/// counted: the design says so and no longer keeps it on the open row (#1600).
 #[test]
-fn the_design_says_that_a_refused_animation_provider_message_is_not_counted() {
+fn the_design_says_that_a_refused_animation_provider_message_is_counted() {
     for message in [
         "RegisterWorkerAnimationFrameProvider",
         "UnregisterWorkerAnimationFrameProvider",
@@ -548,7 +568,7 @@ fn the_design_says_that_a_refused_animation_provider_message_is_not_counted() {
     ] {
         for row in design_rows(message) {
             assert!(
-                row.contains("**not counted**") && row.contains("F20"),
+                row.contains("**counted**") && !row.contains("F20"),
                 "{message}: {row}"
             );
         }

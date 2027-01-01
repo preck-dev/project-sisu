@@ -36,7 +36,7 @@ use servo_base::Epoch;
 use servo_base::generic_channel::{GenericSender, RouterGroup};
 use servo_base::id::{
     BrowsingContextId, CookieStoreId, HistoryStateId, Index, MessagePortId, PainterId, PipelineId,
-    PipelineNamespaceId, ScriptEventLoopId, WebViewId,
+    PipelineNamespaceId, ScriptEventLoopId, WebViewId, WorkerId,
 };
 use servo_constellation_traits::{LoadData, LoadOrigin};
 use servo_url::origin::Scheme;
@@ -45,11 +45,14 @@ use storage_traits::client_storage::ClientStorageThreadMessage;
 use uuid::Uuid;
 use webrender_api::{FontInstanceKey, FontKey};
 
+use crate::animation_providers::Providers;
 use crate::answers::{AnswerBounds, Answers};
 use crate::budget::{DescriptorBudget, Slot};
 use crate::compiler::MOST_COMPILES;
 use crate::handed_ports::HandedPorts;
-use crate::ids::{COOKIE_LISTENERS, HISTORY_STATES, Owner, SERVICE_WORKER_NAMESPACES};
+use crate::ids::{
+    ANIMATION_PROVIDERS, COOKIE_LISTENERS, HISTORY_STATES, Owner, SERVICE_WORKER_NAMESPACES,
+};
 use crate::media::{MEDIA_START_WINDOW, MOST_MEDIA_PROCESSES, MOST_MEDIA_STARTS};
 use crate::orb::SniffedMedia;
 use crate::page::PageAddress;
@@ -653,6 +656,8 @@ struct Inputs {
     activation: Option<Stamp>,
     paste: Option<Stamp>,
     command: Option<Instant>,
+    /// The last choice of "Copy picture" in the page's menu, and whether a picture has used it up.
+    picture: Option<Stamp>,
     /// When the window was last told that a read of the clipboard by the page was refused.
     refused_read_told: Option<Instant>,
     /// The activations that no middle-clicked link has used, oldest first. Kept apart from
@@ -679,6 +684,8 @@ pub struct UserInput {
     /// Another command of the user that writes to the clipboard: copy and cut from the window, a
     /// choice in a context menu.
     pub command: bool,
+    /// The choice of "Copy picture" in a context menu, which lets one picture be written.
+    pub picture: bool,
 }
 
 impl UserInput {
@@ -1079,6 +1086,8 @@ struct Held {
     /// page of this process opened, the opener's web view, the new web view and the first page of
     /// the new one, once, and only while the process still holds that page (check 22).
     session_copies: VecDeque<(WebViewId, WebViewId, PipelineId)>,
+    /// The animation frame providers of workers that the process registered (#1600).
+    animation_providers: Providers,
 }
 
 impl Held {
@@ -1946,6 +1955,9 @@ impl ProcessRecord {
             .map(|info| Self::own_origins(&held, pipeline, info))
             .unwrap_or_default();
         held.inputs.remove(&pipeline);
+        for worker in held.animation_providers.remove_page(pipeline) {
+            ANIMATION_PROVIDERS.release(&worker, self.owner);
+        }
         held.frames.forget_those_of(pipeline.into());
         self.frames_changed.notify_all();
         // The bodies kept for the page, and for its iframes, hold streams of their writers.
@@ -3421,6 +3433,9 @@ impl ProcessRecord {
         if input.command {
             inputs.command = Some(when);
         }
+        if input.picture {
+            inputs.picture = Some(Stamp::new(when));
+        }
     }
 
     /// Whether the user did something to a page of `webview` that lets a page write to the
@@ -3557,6 +3572,33 @@ impl ProcessRecord {
         }
         held.passed_after_close += 1;
         true
+    }
+
+    /// A copied picture: whether "Copy picture" was chosen in the menu of a page of `webview`
+    /// within `window` before now and no picture has used the choice yet, and then uses it up
+    /// (check 28).
+    pub fn use_picture_choice(&self, webview: WebViewId, window: Duration) -> bool {
+        let mut held = self.held();
+        let now = Instant::now();
+        let Held {
+            pipelines, inputs, ..
+        } = &mut *held;
+        for (id, inputs) in inputs.iter_mut() {
+            if pipelines
+                .get(id)
+                .is_none_or(|info| info.webview_id != webview)
+            {
+                continue;
+            }
+            if let Some(stamp) = &mut inputs.picture &&
+                !stamp.used &&
+                stamp.is_within(window, now)
+            {
+                stamp.used = true;
+                return true;
+            }
+        }
+        false
     }
 
     /// The person's read of the clipboard: whether a page of `webview` was given a paste command
@@ -4054,6 +4096,10 @@ impl ProcessRecord {
         self.frames_changed.notify_all();
         self.answers.close();
         COOKIE_LISTENERS.release_all(self.owner);
+        // The record keeps its own list: messages of the process may still be read.
+        for worker in self.held().animation_providers.workers() {
+            ANIMATION_PROVIDERS.release(worker, self.owner);
+        }
         self.cancel_requests();
         // The gates of the canvas and WebGL threads end with the process, and let go
         // of what the process still held (checks 33 and 34).
@@ -4277,6 +4323,57 @@ impl ProcessRecord {
             .order
             .len()
             .max(held.kept_answers.in_the_network.len())
+    }
+
+    /// Whether the process may register an animation frame provider of `worker` for `page`
+    /// (#1600): no other process has one for that number, and the process's own list allows it
+    /// (`Providers::may_register`). `Err` says why not.
+    pub(crate) fn may_register_animation_provider(
+        &self,
+        worker: WorkerId,
+        page: PipelineId,
+    ) -> Result<(), &'static str> {
+        if ANIMATION_PROVIDERS.taken_by_another(&worker, self.owner) {
+            return Err("another process has registered that worker");
+        }
+        self.held().animation_providers.may_register(worker, page)
+    }
+
+    /// The registration was passed on. One of a process that has ended, or for a page that has
+    /// just gone, is not noted: nothing would take it away again.
+    pub(crate) fn note_animation_provider(&self, worker: WorkerId, page: PipelineId) {
+        let mut held = self.held();
+        if held.closed || Self::recently_released(&held).any(|(id, _)| id == page) {
+            return;
+        }
+        if ANIMATION_PROVIDERS.claim(worker, self.owner) {
+            held.animation_providers.note(worker, page);
+        }
+    }
+
+    /// Whether a message about the provider of `worker` for `page` is about one that the process
+    /// registered for that page. A closed record, and a page that has just gone, have let go of
+    /// their numbers and may still have messages to be read: these may name any that no process
+    /// holds for another page.
+    pub(crate) fn may_name_animation_provider(&self, worker: WorkerId, page: PipelineId) -> bool {
+        let held = self.held();
+        match held.animation_providers.page_of(worker) {
+            Some(noted) => noted == page,
+            None => {
+                (held.closed || Self::recently_released(&held).any(|(id, _)| id == page)) &&
+                    !ANIMATION_PROVIDERS.taken_by_another(&worker, self.owner)
+            },
+        }
+    }
+
+    /// The process has taken its provider of `worker` for `page` away. The constellation keeps
+    /// one that another page registered, and so does the record.
+    pub(crate) fn release_animation_provider(&self, worker: WorkerId, page: PipelineId) {
+        let mut held = self.held();
+        if held.animation_providers.page_of(worker) == Some(page) {
+            held.animation_providers.remove(worker);
+            ANIMATION_PROVIDERS.release(&worker, self.owner);
+        }
     }
 
     /// The process sets the history state `id`. Says whether it is the process's: it is not if

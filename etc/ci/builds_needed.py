@@ -47,6 +47,8 @@ READ_BY_TESTS = (
     "docs/design/process-broker.md",
     # preck/broker/tests/embedder.rs
     "docs/design/process-broker/398-embedder-messages.md",
+    # preck/broker/tests/inventory.rs
+    "docs/design/process-split/README.md",
     # components/config/prefs.rs
     "docs/design/process-other-files.md",
     # preck/shell/src/strings/broken/tests.rs

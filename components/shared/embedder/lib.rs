@@ -511,6 +511,47 @@ pub struct PipelineRect {
     pub pipeline_id: PipelineId,
 }
 
+/// The most bytes that a picture for the clipboard may have: 8192 by 8192 pixels.
+pub const MOST_CLIPBOARD_IMAGE_BYTES: usize = 256 << 20;
+
+/// A picture for the clipboard, decoded: 8 bits of red, green, blue and alpha for each pixel, the
+/// colours not multiplied with alpha, the rows from the top and with nothing between them. It is
+/// made by the page's process, so nothing here holds until [`ClipboardImage::fits`] has said so.
+#[derive(Deserialize, Serialize)]
+pub struct ClipboardImage {
+    pub width: u32,
+    pub height: u32,
+    pixels: GenericSharedMemory,
+}
+
+impl ClipboardImage {
+    /// A copy of `pixels`, said to be `width` by `height`.
+    pub fn new(width: u32, height: u32, pixels: &[u8]) -> Self {
+        Self {
+            width,
+            height,
+            pixels: GenericSharedMemory::from_bytes(pixels),
+        }
+    }
+
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    /// The bytes that a picture of this size has, if it is a size that the clipboard takes.
+    pub fn byte_length(width: u32, height: u32) -> Option<usize> {
+        (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)
+            .filter(|bytes| (1..=MOST_CLIPBOARD_IMAGE_BYTES).contains(bytes))
+    }
+
+    /// Whether the sizes fit the pixels that came with them, and the limit.
+    pub fn fits(&self) -> bool {
+        Self::byte_length(self.width, self.height) == Some(self.pixels.len())
+    }
+}
+
 /// Messages towards the embedder.
 #[derive(Deserialize, IntoStaticStr, Serialize)]
 pub enum EmbedderMsg {
@@ -548,6 +589,8 @@ pub enum EmbedderMsg {
     ClipboardReadRefused(WebViewId, PermissionSource),
     /// Sets system clipboard contents
     SetClipboardText(WebViewId, String),
+    /// Sets the system clipboard to a picture that the person chose to copy in a menu.
+    SetClipboardImage(WebViewId, ClipboardImage),
     /// Register a new cursor image in the embedder
     RegisterCursor(WebViewId, CursorId, Image, CursorMetadata),
     /// Changes the cursor.

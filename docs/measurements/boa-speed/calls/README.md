@@ -24,6 +24,10 @@ The tools and figures of [call-steps.md](../../../design/boa-swap/call-steps.md)
 | `parts.tsv` | The crude call taken apart, two series of five rounds. `bare` borrows the frame's pointers and makes `this` when it is read; `counted` counts the pointers, `this` makes `this` at each call, `counted-this` does both: the short way through the loop (frame in place, moved arguments, one flag, the result handed straight over) without these two |
 | `frame.tsv` | Today's call (`base`), the same with only the frame written in place (`frame`, fork commit `9c6f07792`, issue 2476) and `counted-this`: two series of six rounds, 1 January 2027, rounds 0 to 5 and 6 to 11 |
 | `replays.tsv` | The ten rounds at positions 57, 89 and 100, 31 December 2026 to 1 January 2027. Good pairs only: a pair with a visit that began or ended above load 9 was repeated and is not in the file |
+| `short-way-counts.tsv` | Section 6, 1 January 2027: instructions (callgrind) of a whole run of each loop. Columns: form (`base`: today's; `loop`, `run`, `handler`: the short way in the loop of simple opcodes, between it and the handlers, in the handler of `Call`; `args`: only the arguments, copied by `function_call`), `yes` for a build with a profile recorded on these loops, fork commit, loop, instructions, what the loop printed. `handler` is there twice, once for each commit |
+| `short-way-cycles.tsv` | Section 6: user cycles of a whole run, nine rounds in turns, programs with a profile, no header. Columns: round, loop, form (`base` of `e173b4ea8`; `handler` and `run` of `99eedf0a4`), cycles, load |
+
+The loops of the two `short-way` files have the same frame as those of `kernels.py`. `empty`, `nothing`, `one`, `strict`, `three`, `method`, `operator` and `kept` are the same; the other four run `s = (s + a[i & 3]) & 65535` with `var a = [1, 2, 3, 4]` (`array`), `s = (s + Math.abs(i)) & 65535` (`builtin`), `{ o.k = i; s = (s + o.k) & 65535; }` with `var o = { k: 1 }` (`property`) and `{ var t = i / 2; s = (s + (t % 7 | 0) + (typeof t).length) & 65535; }` (`handlers`).
 
 ```sh
 cd docs/measurements/boa-speed/calls

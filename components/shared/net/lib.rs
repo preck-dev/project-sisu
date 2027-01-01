@@ -1370,6 +1370,15 @@ impl FetchThread {
                     forget,
                     core_resource_thread,
                 }) => {
+                    // The network is told only of those that were sent to it and have not
+                    // ended: the first process refuses a list whole if it does not know one of
+                    // its numbers (issue #2611). Asked before the callbacks are forgotten.
+                    let sent: Vec<RequestId> = request_ids
+                        .iter()
+                        .copied()
+                        .filter(|request_id| self.active_fetches.contains_key(request_id))
+                        .collect();
+
                     if forget {
                         for request_id in &request_ids {
                             self.active_fetches.remove(request_id);
@@ -1401,7 +1410,9 @@ impl FetchThread {
                     // Errors are ignored here, because Servo sends many cancellation requests when shutting down.
                     // At this point the networking task might be shut down completely, so just ignore errors
                     // during this time.
-                    let _ = core_resource_thread.send(CoreResourceMsg::Cancel(request_ids.clone()));
+                    if !sent.is_empty() {
+                        let _ = core_resource_thread.send(CoreResourceMsg::Cancel(sent));
+                    }
                     self.end_turns(&request_ids);
                 },
                 Ok(ToFetchThreadMessage::Exit) | Err(RecvTimeoutError::Disconnected) => {
