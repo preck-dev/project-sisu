@@ -992,7 +992,8 @@ jobs:
           # program draws itself, opened by its address with a profile folder of its own. Its tree
           # is below the group `Page` and is compared with the file, as the window's controls are
           # (the file holds the first category, General); then the seven categories are read, and
-          # a category is chosen through UI Automation, as a screen reader's user does, to read
+          # a category is chosen through UI Automation, as a screen reader's user does, to open and
+          # close the details of a search engine under Search (issue #2689) and to read
           # the controls of three more: the two modes and the switches of Privacy and protection,
           # the list of the text size, and the zoom.
           $settingsProfile = Join-Path $env:RUNNER_TEMP 'uia-settings-profile'
@@ -1017,6 +1018,13 @@ jobs:
             'expect', 'ListItem', 'About',
             'expect', 'Button', 'Put all settings back',
             'expect', 'ComboBox', 'When the browser starts, open',
+            'select', 'Search',
+            'expect', 'Button', 'Details of Brave Search',
+            'forbid', 'Privacy policy of Brave Search',
+            'expand', 'Details of Brave Search', 'sleep', '1500',
+            'expect', 'Button', 'Privacy policy of Brave Search',
+            'collapse', 'Details of Brave Search', 'sleep', '1500',
+            'forbid', 'Privacy policy of Brave Search',
             'select', 'Privacy and protection',
             'expect', 'RadioButton', 'User-friendly',
             'expect', 'RadioButton', 'Privacy first',

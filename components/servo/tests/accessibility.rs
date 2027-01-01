@@ -325,6 +325,29 @@ fn test_accessibility_basic_mapping() {
 }
 
 #[test]
+fn test_accessibility_roles_of_colour_date_and_time_fields() {
+    let fields = [
+        ("color", Role::ColorWell),
+        ("date", Role::DateInput),
+        ("DATE", Role::DateInput),
+        ("datetime-local", Role::DateTimeInput),
+        ("month", Role::MonthInput),
+        ("time", Role::TimeInput),
+        ("week", Role::WeekInput),
+        ("text", Role::GenericContainer),
+    ];
+    let mut url: String = "data:text/html,<!DOCTYPE html>".to_owned();
+    for (kind, _) in fields {
+        write!(url, "<input type={kind}>").unwrap();
+    }
+
+    let (_servo_test, _delegate, _webview, tree) = build_webview_and_tree(url.as_str());
+    let body = assert_tree_structure_and_get_body_node(&tree);
+    let found: Vec<Role> = body.children().map(|child| child.role()).collect();
+    assert_eq!(found, fields.map(|(_, role)| role));
+}
+
+#[test]
 fn test_accessibility_basic_role_from_attribute() {
     let url = "data:text/html,<!DOCTYPE html><div role='blockquote'></div>";
     let (_servo_test, _delegate, _webview, tree) = build_webview_and_tree(url);

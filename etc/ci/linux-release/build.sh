@@ -106,8 +106,6 @@ strip "${stage}/preck-shell.bin"
 cp /tools/launcher "${stage}/preck-shell"
 chmod 755 "${stage}/preck-shell" "${stage}/preck-shell.bin"
 cp preck/shell/LICENCES.html LICENSE "${stage}/"
-cp -r resources "${stage}/resources"
-cp -r components/default-resources/resources "${stage}/resources/named_resources"
 
 # The notices of Rust's standard library, which is compiled into the program: it fails without the
 # file of the version in rust-toolchain.toml.

@@ -109,6 +109,13 @@ pub(super) fn settings_nodes(
                 node.add_action(Action::Click);
             }
         }
+        if let SettingsKind::Disclosure { open } = item.kind {
+            node.add_action(if open {
+                Action::Collapse
+            } else {
+                Action::Expand
+            });
+        }
         nodes.push((settings_node(index), node));
     }
 }
@@ -148,6 +155,11 @@ fn settings_item_node(item: &SettingsItem) -> Node {
             node
         },
         SettingsKind::Button => named(Role::Button),
+        SettingsKind::Disclosure { open } => {
+            let mut node = named(Role::Button);
+            node.set_expanded(open);
+            node
+        },
         SettingsKind::Categories => named(Role::List),
         SettingsKind::Category { selected } => {
             let mut node = named(Role::ListItem);

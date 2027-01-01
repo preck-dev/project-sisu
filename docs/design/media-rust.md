@@ -103,3 +103,67 @@ Each is a pull request; the numbers of the web platform tests for media and Web 
 4. The sound of content processes.
 5. Web Audio: output and `decodeAudioData`.
 6. The fuzz target and the figures.
+
+## Media Source Extensions (step 3)
+
+[#2699](https://github.com/preck-dev/project-sisu/issues/2699). Large video sites hand the video over in pieces: their script fetches segments and appends them through [Media Source Extensions](https://w3c.github.io/media-source/) (MSE). Nothing below is built except as the issue says. It all stays behind `dom_mediasource_enabled`, which is off until sound and pictures work together.
+
+### What is needed first
+
+This list comes from the standard and from how adaptive players are generally written. It has not been measured on sites.
+
+| First | Later |
+| --- | --- |
+| `isTypeSupported`, object URLs, `sourceopen` | `ManagedMediaSource` |
+| One buffer for sound and one for pictures; `appendBuffer` with its events and `updating` | MSE in workers |
+| `buffered`, seeking in what is there, `duration`, `endOfStream` | `sequence` mode |
+| `remove`, `timestampOffset`, `QuotaExceededError` | The append window |
+| A new initialization segment with another quality of the same codec | `changeType` (another codec) |
+
+**Containers and codecs.** Fragmented MP4 and WebM. Both need readers that step 1 leaves out: Symphonia's `isomp4` and `mkv` features. Sound comes first: Opus in WebM needs only step 1. AAC in MP4 waits for [AAC on Windows](#aac-on-windows-step-2), and pictures for [#2698](https://github.com/preck-dev/project-sisu/issues/2698). `isTypeSupported` answers `true` only for what this build can play, so `false` for everything with another media stack.
+
+### What the player trait lacks
+
+Today a player takes the bytes of one file (`push_data`). It gets a third `StreamType`, fed with coded frames that are already out of their container:
+
+| New | Meaning |
+| --- | --- |
+| `add_track(track, config)` | Codec and its initial data. Called again for a new quality: it holds for the frames appended after it. |
+| `append_frames(track, frames)` | For each frame: presentation and decode time, duration, whether it is a key frame, its bytes. |
+| `remove(track, range)` | Drops what is held in that range. |
+| `set_duration(duration)` | The trait has no such call. |
+
+`end_of_stream`, `seek`, `play` and `pause` stay. A seek starts at the last key frame before the target. Where nothing is held the player waits, says `NeedData`, and goes on when the frames arrive.
+
+The player holds the bytes. Script holds a list of each frame's times, size and key flag, from which it makes `buffered`, decides what to drop and counts the quota. Which frames an append replaces is decided by that list and sent as `remove`.
+
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| Bytes held by one sound buffer | 12 MiB |
+| Bytes held by one picture buffer, or one with both | 150 MiB |
+| Bytes held by all buffers of one process | 512 MiB |
+| Frames listed for one buffer | 500,000 |
+| Initialization segment | 1 MiB |
+| Buffers of one `MediaSource` | 4 |
+| Tracks in one buffer | 2 |
+
+These take the place of the 32 MiB of one player's file. A segment that has not yet arrived whole counts. An append that would pass a limit first drops frames that have been played, oldest first and up to a key frame, never the ones around the current position. If that is not enough it throws `QuotaExceededError`, and the page removes or waits. Each limit gets a test, and the segment readers go into the fuzz target.
+
+### Under the process split
+
+- The page's script fetches the segments as it fetches anything. MSE adds no way to the network and no broker message.
+- An object URL of a `MediaSource` is looked up in the content process that made it. It is not a blob, the first process never hears of it, and no other process can open it.
+- The containers are read, and sound is decoded, in the content process, for the reason given [above](#where-each-part-runs). Sound reaches the device through the same pipe.
+- Where pictures are decoded is #2698's decision. A decoder that needs another process takes coded frames, not the file, so the reader stays where it is.
+
+### The steps of step 3
+
+Each is a pull request, with the results of the `media-source` web platform tests before the first and after the last.
+
+1. The interfaces, behind the preference.
+2. Object URLs, attaching to a media element, `sourceopen`, `duration`, `endOfStream`.
+3. The segment readers for WebM and MP4, as a part of their own with its fuzz target. To be shown first: that Symphonia's readers, which ask for bytes themselves, work piece by piece on a thread over a source that waits. If they do not, we write the two segment readers ourselves.
+4. Buffers: `appendBuffer`, `remove`, the quota, and the frame source in the player. Sound plays.
+5. Pictures, after #2698, and the change of quality.

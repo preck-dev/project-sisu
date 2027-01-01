@@ -78,6 +78,8 @@ impl App {
                 paint,
                 private,
                 tiles: &self.tiles,
+                edit: &self.tile_edit,
+                controls: self.tile_controls(),
                 blocked: self.blocked_card(),
                 closed: self.closed_names(),
                 backdrop: (!private && !high_contrast)
@@ -85,7 +87,7 @@ impl App {
                     .flatten(),
                 focus,
             },
-            Message::OpenSite,
+            Message::Tiles,
             Message::ReopenClosed,
         )
     }

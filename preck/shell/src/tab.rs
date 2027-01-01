@@ -122,6 +122,8 @@ pub struct Recorded {
     loads: u64,
     url: Option<String>,
     title: Option<String>,
+    /// Whether the icon of the visit has been taken.
+    icon_taken: bool,
 }
 
 /// What a tab's page gives the history (rule HI1).
@@ -320,6 +322,8 @@ impl Tab {
             self.recorded.loads = self.page.loads;
             let reload = self.recorded.url.as_deref() == Some(url.as_str());
             self.recorded.url = Some(url.clone());
+            // A reload is no visit, so it gives no further icon.
+            self.recorded.icon_taken &= reload;
             self.recorded.title.clone_from(&self.page.title);
             return (!reload).then(|| Visited::Visit {
                 url,
@@ -338,6 +342,22 @@ impl Tab {
             return Some(Visited::Retitled { url, title });
         }
         None
+    }
+
+    /// The icon of the page of the last visit, once for that visit, with the address: the first
+    /// that the page shows, which may be after it was counted as visited. A page can change its
+    /// icon as often as it likes, and what is taken here is written to the disk.
+    pub fn take_icon(&mut self) -> Option<(String, crate::site_icon::SiteIcon)> {
+        let url = self.recorded.url.as_ref()?;
+        if self.recorded.icon_taken ||
+            self.content != Content::Web ||
+            self.page.url.as_ref() != Some(url)
+        {
+            return None;
+        }
+        let icon = self.page.icon.clone()?;
+        self.recorded.icon_taken = true;
+        Some((url.clone(), icon))
     }
 
     /// Puts the page's own address back in the field.
@@ -1211,6 +1231,39 @@ mod tests {
         page.loaded = false;
         loading.adopt(page);
         assert_eq!(loading.take_visited(), None);
+    }
+
+    #[test]
+    fn the_icon_of_a_visit_is_given_once() {
+        let icon = |shade| crate::site_icon::SiteIcon::new(1, 1, &[shade; 4]);
+        let address = "https://one.example/";
+        let mut tab = on_the_web();
+        let mut page = loaded(address, "One", 1);
+        page.icon = icon(1);
+        tab.adopt(page);
+        assert_eq!(tab.take_icon(), None, "not visited yet");
+        tab.take_visited();
+        assert_eq!(
+            tab.take_icon().map(|(url, _)| url).as_deref(),
+            Some(address)
+        );
+        // However often the page changes it, and also after a reload.
+        for shade in 0..100 {
+            tab.page.icon = icon(shade);
+            assert_eq!(tab.take_icon(), None);
+        }
+        tab.adopt(loaded(address, "One", 2));
+        tab.take_visited();
+        tab.page.icon = icon(2);
+        assert_eq!(tab.take_icon(), None, "a reload is no visit");
+        // The next visit gives the icon again, and only of the page that was visited.
+        tab.adopt(loaded("https://two.example/", "Two", 3));
+        tab.take_visited();
+        tab.page.url = Some("https://three.example/".to_owned());
+        tab.page.icon = icon(3);
+        assert_eq!(tab.take_icon(), None, "not the page that was visited");
+        tab.page.url = Some("https://two.example/".to_owned());
+        assert_eq!(tab.take_icon().map(|(_, new)| new), icon(3));
     }
 
     #[test]

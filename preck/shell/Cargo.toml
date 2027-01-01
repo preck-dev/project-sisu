@@ -186,6 +186,8 @@ windows = { workspace = true, features = [
     # answers where its parts are, and the pointer on its buttons.
     "Win32_Graphics_Dwm",
     "Win32_UI_Controls",
+    # The colour dialog of a page's colour field (`src/colour_dialog.rs`, issue #2684).
+    "Win32_UI_Controls_Dialogs",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     # The file window of a private window (`src/private_dialog.rs`, issue #2492).
