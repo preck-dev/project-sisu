@@ -46,7 +46,7 @@ use servo_url::{ImmutableOrigin, ServoUrl};
 use uuid::Uuid;
 
 use crate::response::RedirectTaint;
-use crate::third_party::BlobPartition;
+use crate::third_party::Partition;
 pub use crate::turns::{MOST_FETCHES_AHEAD, MOST_FETCHES_AT_ONCE};
 use crate::turns::{Turns, goes_ahead};
 
@@ -733,7 +733,7 @@ impl ResourceThreads {
         rel_pos: RelativePos,
         type_string: String,
         origin: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
         time_profiler: ProfilerChan,
     ) -> Option<Uuid> {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
@@ -758,7 +758,7 @@ impl ResourceThreads {
         &self,
         id: Uuid,
         origin: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
         time_profiler: ProfilerChan,
     ) -> bool {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
@@ -775,7 +775,7 @@ impl ResourceThreads {
         &self,
         id: Uuid,
         origin: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
         time_profiler: ProfilerChan,
     ) {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
