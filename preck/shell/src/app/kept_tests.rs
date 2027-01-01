@@ -59,7 +59,10 @@ fn one_run(run: &str, folder: &Path) {
             let asked: Vec<String> = (0..app.tabs.len())
                 .flat_map(|index| engine.requested_of(index))
                 .collect();
-            assert!(!asked.iter().any(|url| url.contains("qwant")), "{asked:?}");
+            assert!(
+                !asked.iter().any(|url| url.contains("search.brave.com")),
+                "{asked:?}"
+            );
         },
         // Issue #2666: the page menu searches with the chosen engine, and only the link of an
         // engine opens its policy. The run has a proxy that nobody answers, so that nothing

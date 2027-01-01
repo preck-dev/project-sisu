@@ -62,7 +62,7 @@ The direction and the specifications say in words how the interface is meant to 
 *The field while a person types. It follows [the address field](address-field.md), section 4, and [the direction](../ux-direction.md#54-the-address-field), section 5.4.*
 
 1. The field has the keyboard, shown by the ring, and holds what was typed. The site button goes on describing the page that is on screen (rule SB8).
-2. The Enter line says what Enter will do with the text, and names the engine. Qwant is the default (decision 2).
+2. The Enter line says what Enter will do with the text, and names the engine. The drawing names Qwant, the default when it was made; since 1 January 2027 the default is Brave Search (decision 2).
 3. Up to seven rows from the computer: open tabs, bookmarks, then history (rules G1, G5 and G6). Building the list sends nothing (G2).
 4. Every row says its kind in words at its right-hand end (G9).
 

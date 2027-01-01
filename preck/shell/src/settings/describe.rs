@@ -1371,7 +1371,7 @@ mod tests {
             );
             assert_eq!(
                 matches!(row[0].kind, Kind::Mode { chosen: true, .. }),
-                engine.id == "qwant"
+                engine.id == "brave"
             );
             assert_eq!(row[1].kind, Kind::Disclosure { open: false });
             assert_eq!(row[1].name, format!("Details of {}", engine.name));
@@ -1419,7 +1419,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(page.value("search.engine"), "qwant", "nothing is chosen");
+        assert_eq!(page.value("search.engine"), "brave", "nothing is chosen");
         page.click(Stop::Details("mojeek"));
         assert_eq!(page.details, None);
         // A closed row has no button to the policy.
@@ -1431,19 +1431,19 @@ mod tests {
     fn an_engine_is_chosen_by_keyboard_and_the_rows_follow_the_list_in_the_tab_order() {
         let mut page = engines(usual());
         page.focus_stop(Stop::Thing("search.engine"));
-        // Qwant is the sixth; the next is Bing.
+        // Brave Search is the first; the next is DuckDuckGo.
         page.press(Key::Down);
         assert_eq!(
             page.value("search.engine"),
-            "qwant",
+            "brave",
             "looking chooses nothing"
         );
         page.press(Key::Space);
-        assert_eq!(page.value("search.engine"), "bing");
-        page.press(Key::Up);
-        page.press(Key::Up);
+        assert_eq!(page.value("search.engine"), "duckduckgo");
+        page.press(Key::Down);
+        page.press(Key::Down);
         page.press(Key::Enter);
-        assert_eq!(page.value("search.engine"), "ecosia");
+        assert_eq!(page.value("search.engine"), "startpage");
         let stops = page.stops();
         let at = stops
             .iter()
@@ -1477,9 +1477,9 @@ mod tests {
         let both = |first: &str, last: &str| Some((first.to_owned(), last.to_owned()));
         assert_eq!(shown(&page), None);
         page.focus_stop(Stop::Thing("search.engine"));
-        assert_eq!(shown(&page), both("Qwant", "Qwant"));
+        assert_eq!(shown(&page), both("Brave Search", "Brave Search"));
         page.press(Key::Down);
-        assert_eq!(shown(&page), both("Bing", "Bing"));
+        assert_eq!(shown(&page), both("DuckDuckGo", "DuckDuckGo"));
         page.click(Stop::Details("yahoo"));
         assert_eq!(shown(&page), both("Yahoo", "Privacy policy of Yahoo"));
         page.focus_stop(Stop::Policy("yahoo"));
@@ -1493,7 +1493,7 @@ mod tests {
         let mut page = engines(usual());
         let items = describe(&page);
         let at = engine_in_use(&items, &page).expect("the category has just opened");
-        assert_eq!(items[at].name, "Qwant");
+        assert_eq!(items[at].name, "Brave Search");
         page.focus_stop(Stop::Thing("search.engine"));
         assert_eq!(engine_in_use(&describe(&page), &page), None);
     }

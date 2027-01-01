@@ -122,7 +122,7 @@ impl Engine {
 }
 
 /// The engine that a profile starts with, and that an unknown value gives.
-pub const DEFAULT: &str = "qwant";
+pub const DEFAULT: &str = "brave";
 
 /// The list, sorted by level and then by name.
 pub const ENGINES: [Engine; 9] = [
@@ -250,7 +250,7 @@ pub fn find(id: &str) -> Option<&'static Engine> {
     ENGINES.iter().find(|engine| engine.id == id)
 }
 
-/// The engine to search with for this value of the setting: Qwant for a value that names none.
+/// The engine to search with for this value of the setting: Brave Search for a value that names none.
 pub fn engine(id: &str) -> &'static Engine {
     find(id)
         .or_else(|| find(DEFAULT))
@@ -301,14 +301,14 @@ mod tests {
 
     /// The default is named in one place, [`DEFAULT`].
     #[test]
-    fn the_default_engine_is_qwant() {
-        assert_eq!(DEFAULT, "qwant");
+    fn the_default_engine_is_brave_search() {
+        assert_eq!(DEFAULT, "brave");
     }
 
     #[test]
-    fn an_unknown_value_gives_qwant() {
-        for value in ["", "x", "Qwant", "GOOGLE"] {
-            assert_eq!(engine(value).id, "qwant", "{value:?}");
+    fn an_unknown_value_gives_brave_search() {
+        for value in ["", "x", "Brave", "GOOGLE"] {
+            assert_eq!(engine(value).id, "brave", "{value:?}");
         }
         assert_eq!(engine("mojeek").name, "Mojeek");
     }

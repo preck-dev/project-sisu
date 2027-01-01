@@ -34,7 +34,7 @@ A company that hosts an engine or keeps attacks off it sees the IP address of ev
 | Google | no | not stated | no | Low |
 | Yahoo | not stated | no | no | Low |
 
-Qwant stays the default ([decision 2](../ux-direction.md#7-decisions-for-the-owner)). It has the level that the questions give, like every other.
+Brave Search is the default ([decision 2](../ux-direction.md#7-decisions-for-the-owner), changed on 1 January 2027, issue #2711; Qwant until then). It has the level that the questions give, like every other.
 
 ## Result pages
 
