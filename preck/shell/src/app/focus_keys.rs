@@ -370,7 +370,7 @@ impl App {
     /// The stops of the page the window is showing itself, if it is.
     pub(super) fn page_stops(&self) -> Vec<Stop> {
         match self.tabs.active().content {
-            Content::Start(page) => start_page::stops(page, self.pinned.len()),
+            Content::Start(page) => start_page::stops(page, self.tiles.len()),
             Content::Web |
             Content::Settings |
             Content::Bookmarks |

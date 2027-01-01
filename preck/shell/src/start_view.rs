@@ -19,7 +19,8 @@ use iced::{Center, Element, Fill, Padding};
 use crate::check_box::check_box;
 use crate::icons::{Icon, Picture};
 use crate::paint::Paint;
-use crate::start_page::{Choice, Choices, PinnedSite, blocking_sentence};
+use crate::sites::Tile;
+use crate::start_page::{Choice, Choices, blocking_sentence};
 use crate::{fonts, look, strings};
 
 /// The page: a column of at most 640 pixels, at the left, with room round it. No sidebar.
@@ -55,7 +56,7 @@ fn stop<'a, M: 'a>(paint: Paint, body: impl Into<Element<'a, M>>, focused: bool)
 pub fn new_tab<'a, M: Clone + 'a>(
     paint: Paint,
     private: bool,
-    sites: &'a [PinnedSite],
+    sites: &'a [Tile],
     blocked: Option<String>,
     scale: f32,
     focus: Option<usize>,
@@ -89,7 +90,7 @@ pub fn new_tab<'a, M: Clone + 'a>(
             paint,
             crate::animate::button(
                 paint,
-                button(text(site.title.clone()).size(look::TEXT))
+                button(text(site.name.clone()).size(look::TEXT))
                     .height(look::TARGET)
                     .padding([look::BUTTON_PADDING, look::BUTTON_SIDE])
                     .on_press(open(index)),

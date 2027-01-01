@@ -312,7 +312,7 @@ impl App {
             engine: None,
             problem: None,
             tabs: Tabs::default(),
-            pinned: start_page::default_sites(),
+            tiles: start_page::default_sites(),
             choices: Choices::default(),
             demo_panel: false,
             frame: None,

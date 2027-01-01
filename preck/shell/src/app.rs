@@ -90,7 +90,8 @@ use crate::settings::window::{self as settings_window, Loaded};
 use crate::sidebar::{Scrolls, Stands, scrolled_by};
 use crate::site::site_key;
 use crate::site_state::{PageSite, Pressed, Seen, SiteState};
-use crate::start_page::{self, Choice, Choices, PinnedSite, StartPage, Stop};
+use crate::sites::Tile;
+use crate::start_page::{self, Choice, Choices, StartPage, Stop};
 use crate::stats::Stats;
 use crate::suggest::{self as address_suggest, OpenTab, Panel as Suggestions};
 use crate::surfaces::Surfaces;
@@ -828,8 +829,8 @@ struct App {
     /// The tabs of the window: one, for now. The page, its address and the message about the
     /// address belong to the tab.
     tabs: Tabs,
-    /// The sites on the new tab page. None are made by the browser.
-    pinned: Vec<PinnedSite>,
+    /// The tiles of the new tab page. None are made by the browser.
+    tiles: Vec<Tile>,
     /// What is chosen on the welcome page. Neither is, in advance.
     choices: Choices,
     /// Whether the self-check wants the panel over the page to be shown.

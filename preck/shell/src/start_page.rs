@@ -20,6 +20,7 @@
 
 use url::Url;
 
+use crate::sites::Tile;
 use crate::strings;
 
 /// One of the two pages.
@@ -65,16 +66,8 @@ pub fn open(page: StartPage) -> Opened {
     }
 }
 
-/// A site the person pinned to the new tab page. Nothing here is ever made by the browser.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PinnedSite {
-    pub title: String,
-    pub address: String,
-}
-
-/// The sites on the new tab page when a window opens: none. Pinning needs a profile, which does
-/// not exist yet, and nothing is preset in its place (section 5.5).
-pub fn default_sites() -> Vec<PinnedSite> {
+/// The tiles of the new tab page when a window opens: none. Nothing is preset (section 5.5).
+pub fn default_sites() -> Vec<Tile> {
     Vec::new()
 }
 

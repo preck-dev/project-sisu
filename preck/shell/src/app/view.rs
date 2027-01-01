@@ -345,7 +345,7 @@ impl App {
             Content::Start(StartPage::NewTab) => start_view::new_tab(
                 paint,
                 self.kind.is_private(),
-                &self.pinned,
+                &self.tiles,
                 // Nothing of a private window is counted, and its page says no number.
                 (!self.kind.is_private())
                     .then(|| {
