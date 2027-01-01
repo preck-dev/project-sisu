@@ -933,9 +933,10 @@ impl WebViewDelegate for Delegate {
                 self.0.changed();
             }
         } else if let EmbedderControl::ContextMenu(menu) = control {
-            if self.0.press_reaches(menu.activation_reaching_asker()) {
-                self.0.pressed.set(None);
-                self.0.menu.show(menu);
+            if self.0.press_reaches(menu.activation_reaching_asker()) &&
+                let Some(press) = self.0.pressed.take()
+            {
+                self.0.menu.show(menu, press);
                 self.0.changed();
             }
         } else if let EmbedderControl::SimpleDialog(dialog) = control {
@@ -957,7 +958,13 @@ impl WebViewDelegate for Delegate {
 
     fn hide_embedder_control(&self, _webview: WebView, control: EmbedderControlId) {
         self.0.select.hide(control);
-        self.0.menu.hide(control);
+        // A page that gets a second press before it has handled the first takes the first
+        // menu away for the second one, which then needs the press (issue #2613).
+        if let Some(press) = self.0.menu.hide(control) &&
+            self.0.pressed.get().is_none()
+        {
+            self.0.pressed.set(Some(press));
+        }
         let mut shown = self.0.input_method.borrow_mut();
         if shown.is_some_and(|(id, _)| id == control) {
             *shown = None;

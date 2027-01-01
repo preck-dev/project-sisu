@@ -13,7 +13,7 @@
 
 - **PG1.** A press of the right button on a page, the Menu key or Shift+F10. From the keyboard it is the menu of what has the focus.
 - **PG2.** A page that has a menu of its own keeps it: it cancels `contextmenu` and the window shows nothing. With Shift held the right button opens the window's menu, and the page is not asked.
-- **PG3.** Only after the person has pressed a button or a key on the page, within five seconds. The page's process cannot bring a menu up by itself. The press opens one menu or one file window, and only for the frames that it counts for, as in FF1: a frame of another site gets its menu for a press in it, or for the Menu key or Shift+F10 while it has the keyboard, and not for a press beside it.
+- **PG3.** Only after the person has pressed a button or a key on the page, within five seconds. The page's process cannot bring a menu up by itself. The press opens one menu or one file window, and only for the frames that it counts for, as in FF1: a frame of another site gets its menu for a press in it, or for the Menu key or Shift+F10 while it has the keyboard, and not for a press beside it. A menu that the page takes away again itself gives its press back, so that of two quick presses on a busy page the second has its menu.
 - **PG4.** It lies in the page area only, where the press was, and closes as the list of a `<select>` does: Escape, Tab, a press beside it, another tab, a new document.
 
 ## What is in it

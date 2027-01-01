@@ -96,6 +96,13 @@ fn answer(mut stream: TcpStream) {
         // A frame of another site whose page is slow to let its menu come.
         "/beside" => beside_page(&format!("http://localhost:{port}/slow")),
         "/slow" => slow_page(),
+        // A page that is slow to let its menu come, and counts the presses it was asked for.
+        "/busy" => page(
+            "busy",
+            "words",
+            "let asked = 0; oncontextmenu = () => { const until = Date.now() + 500; \
+             while (Date.now() < until) {} document.title = String(++asked); };",
+        ),
         "/chooses" => page(
             "chooses",
             "<select style='position:fixed;inset:0;width:100%;height:100%'>\
@@ -520,6 +527,18 @@ fn a_menu_is_for_the_frames_that_the_press_reaches(
     );
 }
 
+/// Two presses of the right button before the page has handled the first: the page takes the
+/// first menu away for the second, which is there then (rule PG3).
+fn the_second_of_two_quick_presses_has_the_menu(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    show(engine, address("busy"), "busy");
+    press(engine, PageButton::Right);
+    press(engine, PageButton::Right);
+    titled(engine, "2");
+    work(engine, Duration::from_secs(1));
+    let asked = engine.menu_ask().expect("the menu of the second press");
+    engine.dismiss_menu(asked.number);
+}
+
 /// A new document while the dialog is open: what is chosen there is for nobody, whichever
 /// page of whichever site is on screen by then.
 fn a_new_document_ends_the_file_request(
@@ -765,6 +784,7 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     a_press_is_a_dialog_or_a_tab(&engine, &address);
     no_tab_after_the_dialog_of_a_click(&engine, &address);
     a_menu_is_for_the_frames_that_the_press_reaches(&engine, &address);
+    the_second_of_two_quick_presses_has_the_menu(&engine, &address);
     a_new_document_ends_the_file_request(&engine, &address, &one);
     save_waits_when_asked(&engine, &address);
     save_picture_and_page(&engine, &address);
