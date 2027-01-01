@@ -1,0 +1,28 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+diff --git a/components/script/dom/document/script_animations.rs b/components/script/dom/document/script_animations.rs
+index 2aa8a0c979..758964b9f7 100644
+--- a/components/script/dom/document/script_animations.rs
++++ b/components/script/dom/document/script_animations.rs
+@@ -124,16 +124,7 @@ impl ScriptAnimations {
+             }
+         }
+         self.stale.set(true);
+-        // A document that has lost its window has no layout to ask.
+-        if !document.window_detached() &&
+-            (!self.events.borrow().is_empty() ||
+-                !self.canceled.borrow().is_empty() ||
+-                animation.needs_ticks())
+-        {
+-            document
+-                .animation_manager()
+-                .set_script_animations_present(document.window(), true);
+-        }
++        self.update_presence(document);
+     }
+ 
+     /// The timing or the keyframes of an effect have changed.
