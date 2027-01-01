@@ -30,7 +30,7 @@ use malloc_size_of_derive::MallocSizeOf;
 use paint_api::PinchZoomInfos;
 use paint_api::display_list::PaintTimingInfo;
 pub use port_completions::*;
-use profile_traits::mem::MemoryReportResult;
+use profile_traits::mem::{MemoryReportResult, ReportsChan};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use servo_base::cross_process_instant::CrossProcessInstant;
@@ -99,6 +99,8 @@ pub enum EmbedderToConstellationMessage {
     /// recently hovered cursor position and resetting the cursor. This happens after a
     /// display list update is rendered.
     RefreshCursor(PipelineId),
+    /// The memory reporter of the constellation is asked for what it holds.
+    CollectMemoryReport(ReportsChan),
     /// Request to exit from fullscreen mode
     ExitFullScreen(WebViewId),
     /// Media session action.

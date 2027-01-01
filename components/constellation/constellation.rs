@@ -1186,6 +1186,31 @@ where
         self.online
     }
 
+    /// What the constellation holds that grows with the pages that a session has seen.
+    fn collect_memory_report(&self, sender: mem::ReportsChan) {
+        mem::perform_memory_report(|ops| {
+            let mut reports = vec![mem::Report {
+                path: profile_traits::path!["constellation", "session-history"],
+                kind: mem::ReportKind::ExplicitJemallocHeapSize,
+                size: self
+                    .webviews
+                    .values()
+                    .map(|webview| webview.session_history.size(ops))
+                    .sum(),
+            }];
+            #[cfg(feature = "multiprocess")]
+            reports.push(mem::Report {
+                path: profile_traits::path!["preck-broker", "noted-requests"],
+                kind: mem::ReportKind::ExplicitJemallocHeapSize,
+                size: self
+                    .process_records()
+                    .map(|record| record.noted_requests_size())
+                    .sum(),
+            });
+            sender.send(mem::ProcessReports::new(reports));
+        });
+    }
+
     fn event_loops(&self) -> Vec<Rc<EventLoop>> {
         self.event_loops
             .iter()
@@ -2308,6 +2333,9 @@ where
             },
             EmbedderToConstellationMessage::RefreshCursor(pipeline_id) => {
                 self.handle_refresh_cursor(pipeline_id)
+            },
+            EmbedderToConstellationMessage::CollectMemoryReport(sender) => {
+                self.collect_memory_report(sender);
             },
             EmbedderToConstellationMessage::ExitFullScreen(webview_id) => {
                 self.handle_exit_fullscreen_msg(webview_id);
