@@ -360,8 +360,9 @@ pub trait ImageCache: Sync + Send {
     fn release_pictures(&self, hidden_since: u64);
 
     /// Put every picture back into painting before this returns, if the page is shown: for a
-    /// screenshot, which must not catch a stand-in.
-    fn restore_pictures_now(&self);
+    /// screenshot, which must not catch a stand-in. Returns whether a picture was put back since
+    /// the last call, by this one or before it.
+    fn restore_pictures_now(&self) -> bool;
 
     /// The number of pictures that painting has only a stand-in for.
     #[cfg(feature = "test-util")]
