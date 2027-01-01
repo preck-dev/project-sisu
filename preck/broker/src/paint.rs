@@ -28,13 +28,16 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use embedder_traits::EventLoopWaker;
-use paint_api::display_list::{DisplayListDepth, MOST_PROPERTY_UPDATES, PaintDisplayListInfo};
+use paint_api::display_list::{
+    DisplayListDepth, MOST_PROPERTY_UPDATES, Nesting, PaintDisplayListInfo, ScrollTreeNode,
+};
 use paint_api::{
     CrossProcessPaintApi, ImageUpdate, PaintMessage, SerializableDisplayListPayload,
     SerializableImageData, UNUSED_KEY_NUMBER, check_image_descriptor,
 };
 use servo_base::generic_channel::{SendError, TryReceiveError, measure_answer};
-use servo_base::id::{PainterId, WebViewId};
+use servo_base::id::{ContainerTimingID, PainterId, PipelineId, ScrollTreeNodeId, WebViewId};
+use webrender_api::units::LayoutRect;
 use webrender_api::{
     BuiltDisplayList, BuiltDisplayListDescriptor, DisplayItem, DisplayItemRef, DisplayListBuilder,
     DisplayListPayload, ExternalScrollId, FontInstanceKey, FontKey, IdNamespace, ImageDescriptor,
@@ -612,6 +615,8 @@ pub const MOST_MESSAGES_WAITING_FOR_PAINTING: usize = 65_536;
 
 /// The messages that may wait over a full bound because something waits for their answer, or
 /// because painting would keep something for ever without them ([`is_awaited`]). Each is small.
+/// They are bounded in number: when the bound is full by its bytes, as many may wait as
+/// [`MOST_MESSAGES_WAITING_FOR_PAINTING`] and this together.
 const MOST_AWAITED_BEYOND_THE_BOUND: usize = 4096;
 
 /// The most of it that `Gate:paint` has passed on and painting has not taken, before it waits:
@@ -907,7 +912,8 @@ fn serve(
         let size = sizes.try_recv().unwrap_or(0);
         let passed = pass_on(record, message, held, waiting, &mut unreadable);
         if let Some(message) = passed {
-            // The data of a display list came after the message, and was not in its size.
+            // The information and the data of a display list came after the message, and were
+            // not in its size.
             bytes = bytes
                 .saturating_add(size)
                 .saturating_add(data_length(&message));
@@ -972,10 +978,32 @@ fn pass_on(
 fn data_length(message: &PaintMessage) -> usize {
     match message {
         PaintMessage::DisplayListReceived {
-            display_list_data, ..
-        } => display_list_data.items_data.len() + display_list_data.spatial_tree.len(),
+            display_list_info,
+            display_list_data,
+            ..
+        } => {
+            information_in_memory(display_list_info) +
+                display_list_data.items_data.len() +
+                display_list_data.spatial_tree.len()
+        },
         _ => 0,
     }
+}
+
+/// The bytes of memory that the information of a display list holds: the process sends it, and
+/// painting is given it.
+fn information_in_memory(information: &PaintDisplayListInfo) -> usize {
+    let nodes = &information.scroll_tree.nodes;
+    let children: usize = nodes
+        .iter()
+        .map(|node| node.children.capacity() * size_of::<ScrollTreeNodeId>())
+        .sum();
+    size_of::<PaintDisplayListInfo>() +
+        nodes.capacity() * size_of::<ScrollTreeNode>() +
+        children +
+        information.iframes.capacity() * size_of::<(PipelineId, (ScrollTreeNodeId, LayoutRect))>() +
+        information.container_timing_candidates.capacity() * size_of::<ContainerTimingID>() +
+        information.depth.embedded.capacity() * size_of::<(PipelineId, Nesting)>()
 }
 
 /// What of `message` gives something back: the deletion of fonts and of images, which the rule

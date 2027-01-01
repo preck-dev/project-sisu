@@ -14,14 +14,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, unbounded};
-use embedder_traits::EventLoopWaker;
+use embedder_traits::{EventLoopWaker, ViewportDetails};
 use ipc_channel::ipc;
+use paint_api::display_list::{
+    AxesScrollSensitivity, PaintDisplayListInfo, ScrollTreeNode, ScrollType,
+};
 use paint_api::{
-    CrossProcessPaintApi, ImageUpdate, PaintMessage, PipelineExitSource, SerializableImageData,
+    CrossProcessPaintApi, ImageUpdate, PaintMessage, PipelineExitSource,
+    SerializableDisplayListPayload, SerializableImageData,
 };
 use preck_broker::ProcessRecord;
 use servo_base::Epoch;
-use servo_base::generic_channel::{GenericCallback, GenericSharedMemory, SendError, channel};
+use servo_base::generic_channel::{self, GenericCallback, GenericSharedMemory, SendError, channel};
 use servo_base::id::{
     Index, PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId, WebViewId,
 };
@@ -29,10 +33,10 @@ use servo_config::opts::{self, Opts};
 // The list of public suffixes is read through the resource reader, as in the engine.
 use servo_default_resources as _;
 use servo_url::ServoUrl;
-use webrender_api::units::{DeviceIntSize, LayoutVector2D};
+use webrender_api::units::{DeviceIntSize, LayoutRect, LayoutVector2D};
 use webrender_api::{
-    ExternalScrollId, FontInstanceKey, FontKey, IdNamespace, ImageDescriptor, ImageDescriptorFlags,
-    ImageFormat, ImageKey,
+    DisplayListBuilder, ExternalScrollId, FontInstanceKey, FontKey, IdNamespace, ImageDescriptor,
+    ImageDescriptorFlags, ImageFormat, ImageKey,
 };
 
 /// The bytes of one picture.
@@ -258,6 +262,97 @@ fn small_messages_that_painting_does_not_take_are_bounded_in_number() {
     }
     process.settled(SENT - BOUND_OF_MESSAGES - PASSED_ON);
     assert!(process.painting.len() <= PASSED_ON + 2);
+}
+
+#[test]
+fn display_lists_count_by_what_their_information_holds() {
+    const LISTS: usize = 40;
+    const NODES: usize = 10_000;
+    /// The bytes that the gate passes on before it puts a marker.
+    const HALF: usize = 8 << 20;
+    let process = process(1 << 30, 1 << 20);
+    let (view, page) = (process.webview, process.page);
+    let way = process.sender.clone();
+    // Sending waits for the gate, which waits for painting.
+    let sending = thread::spawn(move || {
+        for epoch in 0..LISTS {
+            send_display_list(&way, view, page, epoch as u32, NODES);
+        }
+    });
+    let mut passed_on = 0;
+    loop {
+        thread::sleep(Duration::from_secs(2));
+        let now = process.painting.len();
+        if now != 0 && now == passed_on {
+            break;
+        }
+        passed_on = now;
+    }
+    // Two halves, each of which may be one list over, and the markers.
+    let each_half = HALF / (NODES * size_of::<ScrollTreeNode>()) + 1;
+    assert!(
+        passed_on <= 2 * each_half + 2,
+        "{passed_on} messages are with painting"
+    );
+    // Painting takes them: none was dropped.
+    for epoch in 0..LISTS {
+        match process.next() {
+            PaintMessage::DisplayListReceived {
+                display_list_info, ..
+            } => assert_eq!(display_list_info.epoch.0, epoch as u32),
+            arrived => panic!("{}", <&str>::from(&arrived)),
+        }
+    }
+    sending.join().expect("all lists were sent");
+    assert_eq!(process.record.refused(), 0);
+}
+
+/// A display list with no items, whose information has so many more scroll frames.
+fn send_display_list(
+    way: &GenericCallback<PaintMessage>,
+    webview: WebViewId,
+    page: PipelineId,
+    epoch: u32,
+    nodes: usize,
+) {
+    let mut builder = DisplayListBuilder::new(page.into());
+    builder.begin();
+    let (data, descriptor) = builder.end().1.into_data();
+    let mut information = PaintDisplayListInfo::new(
+        ViewportDetails::default(),
+        LayoutRect::zero(),
+        page.into(),
+        Epoch(epoch),
+        AxesScrollSensitivity {
+            x: ScrollType::InputEvents,
+            y: ScrollType::InputEvents,
+        },
+        false,
+    );
+    let parent = information.root_scroll_node_id;
+    let node = information.scroll_tree.nodes[parent.index].info.clone();
+    for _ in 0..nodes {
+        information
+            .scroll_tree
+            .add_scroll_tree_node(Some(parent), node.clone());
+    }
+    let (information_sender, display_list_info_receiver) =
+        generic_channel::channel().expect("a channel");
+    let (data_sender, data_receiver) = generic_channel::channel().expect("a channel");
+    way.send(PaintMessage::SendDisplayList {
+        webview_id: webview,
+        display_list_descriptor: descriptor,
+        display_list_info_receiver,
+        display_list_data_receiver: data_receiver.into(),
+    })
+    .expect("the channel is open");
+    information_sender.send(information).expect("sending");
+    data_sender
+        .send(SerializableDisplayListPayload {
+            items_data: data.items_data,
+            spatial_tree: data.spatial_tree,
+        })
+        .expect("sending");
 }
 
 #[test]

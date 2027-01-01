@@ -31,7 +31,9 @@ router's thread, which all processes share and which cannot wait. So it is count
 process until its `Gate:paint` has passed it on, by what it holds in memory: its serialized size,
 its shared memory, and the size of the values that reading it made; and `Gate:paint` waits when
 painting has not taken 16 MiB or 8,192 messages of it (a marker, as for the window; twice that and
-one message can be there). At most 1 GiB or 65,536 messages wait for `Gate:paint`
+one message can be there). A display list counts with its items and with what its information
+holds: scroll frames, embedded pages and container timing candidates. At most 1 GiB or 65,536
+messages wait for `Gate:paint`
 (`MOST_BYTES_WAITING_FOR_PAINTING`, `MOST_MESSAGES_WAITING_FOR_PAINTING`); one larger message is
 taken when nothing waits. The process is not ended: a drop bounds the memory, and an honest page
 that is ahead of a busy window loses a picture and not the tab. The most that honest pages were
@@ -42,7 +44,7 @@ Over the bound, each kind of message that a process may send is one of three:
 | Over the bound | Kinds |
 |---|---|
 | **Gives back**, goes on | `RemoveFonts` that names something the process added; the deletions in an `UpdateImages` (the rest of that message is dropped) |
-| **Awaited**, goes on, at most 4,096 of them over the bound | `GenerateImageKeysForPipeline` (the image cache waits for the batch and asks for no other), `DelayNewFrameForCanvas` (the document is not rendered until painting answers; its keys are taken out, so painting waits for no picture), `GenerateFrame` (which brings that answer), `StopScrollGlide` (the page takes no offset of the node until the answer), `PipelineExited` |
+| **Awaited**, goes on while fewer than 69,632 messages wait in all (the bound in number and 4,096 more) | `GenerateImageKeysForPipeline` (the image cache waits for the batch and asks for no other), `DelayNewFrameForCanvas` (the document is not rendered until painting answers; its keys are taken out, so painting waits for no picture), `GenerateFrame` (which brings that answer), `StopScrollGlide` (the page takes no offset of the node until the answer), `PipelineExited` |
 | **May be dropped** | `SendDisplayList`, `UpdateEpoch`, `UpdateProperties`, `SendInitialTransaction`, `ScrollNodeByDelta`, `ScrollNodeByKey`, `SmoothScrollNode`, `ScrollViewportByKey`, `Viewport`, `GenerateImageKey` (the closed reply is the answer), images that are added or changed, `AddFont`, `AddFontInstance` |
 
 A message that is dropped goes with what it holds, as one does for which the process has no
@@ -112,5 +114,6 @@ window. `paint_waiting.rs`: with painting taking nothing, of 100 pictures of 1 M
 only some wait, the deletion of one still arrives, and later pictures are taken again; small
 messages are bounded in number; a page whose pictures are taken loses none; every kind that a
 process may send arrives as itself, and over a full bound only what is awaited does; what is
-awaited has its own bound; and 100 deletions count by their size in memory. These tests run on
+awaited has its own bound; 100 deletions count by their size in memory; and of display lists with
+many scroll frames and no items only a few are passed on while painting takes none. These tests run on
 Linux only.
