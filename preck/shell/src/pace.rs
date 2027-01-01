@@ -683,8 +683,8 @@ mod tests {
         drop(older);
         // Its clock has gone, and with it the screen: nothing keeps it here.
         drop(gone);
-        assert_eq!(held_to_rate(4), Some(60.0), false);
-        assert_eq!(held_to_rate(5), Some(60.0), false);
+        assert_eq!(held_to_rate(4), Some(60.0));
+        assert_eq!(held_to_rate(5), Some(60.0));
     }
 
     #[test]
