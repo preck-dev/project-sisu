@@ -36,6 +36,10 @@ A company that hosts an engine or keeps attacks off it sees the IP address of ev
 
 Qwant stays the default ([decision 2](../ux-direction.md#7-decisions-for-the-owner)). It has the level that the questions give, like every other.
 
+## Result pages
+
+Qwant, Ecosia and Mojeek: results not seen by us: asked for a check against robots, in Edge too (Qwant). No check was solved. For Ecosia and Mojeek no other browser was tried.
+
 ## Brave Search
 
 By its own privacy policy, it keeps nothing that links a search to you, does not share your IP address and builds no profile of you.

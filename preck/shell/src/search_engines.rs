@@ -285,6 +285,12 @@ mod tests {
         }
     }
 
+    /// The default is named in one place, [`DEFAULT`].
+    #[test]
+    fn the_default_engine_is_qwant() {
+        assert_eq!(DEFAULT, "qwant");
+    }
+
     #[test]
     fn an_unknown_value_gives_qwant() {
         for value in ["", "x", "Qwant", "GOOGLE"] {

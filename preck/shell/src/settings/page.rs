@@ -740,6 +740,11 @@ impl Page {
         self.open = false;
         self.inside = 0;
         self.on = match self.focus {
+            // The ring of the engines is drawn on one of their circles, so a value that names
+            // no engine lands on the one that is searched with.
+            Stop::Thing(id @ "search.engine") => {
+                Some(search_engines::engine(&self.value(id)).id.to_owned())
+            },
             Stop::Thing(id) if self.is_choice(id) => Some(self.value(id)),
             _ => None,
         };
