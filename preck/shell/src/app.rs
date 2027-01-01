@@ -44,6 +44,7 @@ use url::Url;
 
 use crate::access::{self, Layout, Part};
 use crate::address::{AddressError, parse_address, refused_line};
+use crate::backdrop::Backdrop;
 use crate::blocked_days::{self, BlockedDays};
 use crate::bookmarks::describe::{self as bookmarks_describe, Item as BookmarkItem};
 use crate::bookmarks::page::{
@@ -90,7 +91,8 @@ use crate::settings::window::{self as settings_window, Loaded};
 use crate::sidebar::{Scrolls, Stands, scrolled_by};
 use crate::site::site_key;
 use crate::site_state::{PageSite, Pressed, Seen, SiteState};
-use crate::start_page::{self, Choice, Choices, PinnedSite, StartPage, Stop};
+use crate::sites::Tile;
+use crate::start_page::{self, Choice, Choices, StartPage, Stop};
 use crate::stats::Stats;
 use crate::suggest::{self as address_suggest, OpenTab, Panel as Suggestions};
 use crate::surfaces::Surfaces;
@@ -102,7 +104,7 @@ use crate::tab_row::Hand;
 use crate::watch::watched;
 use crate::{
     appearance, bookmarks, bookmarks_view, check_tabs, check_typing, download_view, fonts,
-    group_view, history, history_view, licences, limit, look, menu_view, notice_view,
+    group_view, history, history_view, licences, limit, look, menu_view, new_tab_view, notice_view,
     notification_view, private_mark, question_view, report_view, settings_view, sidebar_view,
     site_view, start_view, strings, suggest_view, tab_view,
 };
@@ -602,6 +604,8 @@ enum Message {
     Proceed,
     /// A pinned site of the new tab page was opened.
     OpenSite(usize),
+    /// A page of "Recently closed" on the new tab page, by its number there.
+    ReopenClosed(usize),
     /// A button of a page of ours (a failed load, a warning) was pressed, by its number.
     NoticePressed(usize),
     /// The field for the proxy's password was written in.
@@ -828,8 +832,11 @@ struct App {
     /// The tabs of the window: one, for now. The page, its address and the message about the
     /// address belong to the tab.
     tabs: Tabs,
-    /// The sites on the new tab page. None are made by the browser.
-    pinned: Vec<PinnedSite>,
+    /// The tiles of the new tab page. None are made by the browser.
+    tiles: Vec<Tile>,
+    /// The background of the new tab page as it was last drawn, with the size it was drawn
+    /// for: drawn once for each size, and kept.
+    backdrop: RefCell<Option<((u32, u32), iced::widget::image::Handle)>>,
     /// What is chosen on the welcome page. Neither is, in advance.
     choices: Choices,
     /// Whether the self-check wants the panel over the page to be shown.
@@ -1574,6 +1581,7 @@ impl App {
             },
             Message::Proceed => self.proceed(),
             Message::OpenSite(index) => self.open_site(index),
+            Message::ReopenClosed(number) => self.reopen_page(number),
             Message::NoticePressed(index) => {
                 // A click on a button of a page of ours puts the keyboard on it and presses it.
                 self.site.close_panel();

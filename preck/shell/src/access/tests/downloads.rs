@@ -98,6 +98,25 @@ fn the_page_of_downloads_is_a_document_with_the_row_its_buttons_and_the_one_that
     assert_eq!(ours_button_of(ours_button_node(3)), Some(3));
 }
 
+/// The panel hangs over whatever page the tab shows. A node id that is there twice makes the
+/// whole update be dropped.
+#[test]
+fn the_downloads_panel_over_the_new_tab_page_has_no_node_id_twice() {
+    let state = State {
+        start: Some(StartTree {
+            tiles: vec!["Example".to_owned()],
+            blocked: Some(1),
+            closed: vec!["Closed".to_owned()],
+        }),
+        ..downloads_state(true, false)
+    };
+    let update = build(&state, &Layout::default());
+    let mut seen = std::collections::HashSet::new();
+    for (id, _) in &update.nodes {
+        assert!(seen.insert(*id), "{id:?} is there twice");
+    }
+}
+
 #[test]
 fn the_menu_of_a_row_puts_remove_under_its_three_dots() {
     let mut state = downloads_state(false, true);

@@ -8,6 +8,7 @@
 
 The main documents of this folder. A document says what is proposed or specified; what is built is in [docs/shell.md](../shell.md), [docs/headless.md](../headless.md) and the [README](../../README.md#what-works-today).
 
+- [kept-apart.md](kept-apart.md): the HTTP cache, connections, cookies, storage and workers kept apart by the site in the address field: what the others do, every store with its key today, the cost, and the steps. Nothing of it is built. What is built, the refusal, is in [third-party.md](third-party.md).
 - [device-loss.md](device-loss.md): how the engine would go on when the graphics device that draws the pages is lost, in parts. Nothing of it is built.
 - [wheel-without-script.md](wheel-without-script.md): when a wheel or a finger scrolls a page without waiting for its script, and the time limit where it waits.
 - [printing.md](printing.md): the plan for printing a page and for saving it as a PDF: what the engine has, where a page is cut into sheets, the crate that writes the PDF, what Windows' print window needs, and the steps. Nothing of it is built.

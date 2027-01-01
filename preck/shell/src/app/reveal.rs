@@ -114,7 +114,7 @@ mod tests {
     use crate::history::model::History;
     use crate::history::page::{Page, Stop};
     use crate::tab::Tabs;
-    use crate::{group_menu, group_menu_view, history_view, look};
+    use crate::{group_menu, group_menu_view, history_view, look, new_tab_view};
 
     const WINDOW: Size = Size::new(1000.0, 700.0);
 
@@ -289,6 +289,40 @@ mod tests {
         ) {
             self.0 = translation.y;
         }
+    }
+
+    #[test]
+    fn a_stop_of_the_new_tab_page_in_a_low_window_is_scrolled_into_view() {
+        const LOW: Size = Size::new(1000.0, 200.0);
+        let mut element = new_tab_view::view(
+            new_tab_view::NewTab {
+                paint: crate::paint::Paint::new(look::Colours::new(
+                    look::Scheme::Fjord,
+                    look::Variant::Dark,
+                    &look::System::default(),
+                )),
+                private: false,
+                tiles: &[],
+                blocked: Some(3),
+                closed: vec!["One".to_owned(), "Two".to_owned()],
+                backdrop: None,
+                focus: Some(1),
+            },
+            |_| (),
+            |_| (),
+        );
+        let mut tree = Tree::new(&element);
+        let last = new_tab_view::stop_id(1);
+        let page = widget::Id::new(new_tab_view::SCROLL_ID);
+        let mut reveal = Reveal::new(last.clone(), last, page);
+        walk_in(LOW, &mut element, &mut tree, &mut reveal);
+        let Outcome::Chain(mut there) = Operation::<()>::finish(&reveal) else {
+            panic!("the closed page is not scrolled to");
+        };
+        walk_in(LOW, &mut element, &mut tree, there.as_mut());
+        let mut shown = Shown(0.0);
+        walk_in(LOW, &mut element, &mut tree, &mut shown);
+        assert!(shown.0 > 0.0);
     }
 
     #[test]

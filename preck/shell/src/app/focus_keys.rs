@@ -90,8 +90,14 @@ impl App {
             .or_else(|| self.side_focus_task(focus))
             .unwrap_or_else(|| focus_task(focus));
         let moved = scrolled.chain(moved);
-        // A message box in a low window scrolls to its field or check box.
+        // A message box in a low window scrolls to its field or check box, and the new tab page
+        // to the tile or closed page.
         let moved = match focus {
+            Focus::Stop(index) => {
+                let stop = crate::new_tab_view::stop_id(index);
+                let page = widget::Id::new(crate::new_tab_view::SCROLL_ID);
+                moved.chain(widget::operate(Reveal::new(stop.clone(), stop, page)))
+            },
             Focus::Message(stop) => match page_message::reveal(stop) {
                 Some(reveal) => moved.chain(widget::operate(reveal)),
                 None => moved,
@@ -370,7 +376,9 @@ impl App {
     /// The stops of the page the window is showing itself, if it is.
     pub(super) fn page_stops(&self) -> Vec<Stop> {
         match self.tabs.active().content {
-            Content::Start(page) => start_page::stops(page, self.pinned.len()),
+            Content::Start(page) => {
+                start_page::stops(page, self.tiles.len(), self.closed_names().len())
+            },
             Content::Web |
             Content::Settings |
             Content::Bookmarks |
@@ -393,6 +401,7 @@ impl App {
         }
         match self.page_stops().get(index) {
             Some(Stop::Site(site)) => self.open_site(*site),
+            Some(Stop::Closed(number)) => self.reopen_page(*number),
             Some(Stop::Choice(choice)) => {
                 self.choices.toggle(*choice);
                 Task::none()
