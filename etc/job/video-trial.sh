@@ -6,7 +6,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# The trial of video decoders (issue #2698, docs/design/media-rust-video.md): builds one
+# The trial of video decoders (issue #2698, docs/design/media-rust.md): builds one
 # program for each decoder, makes the clips and checks that each program decodes them. The
 # results hold a folder `bundle` with the programs, the clips and `run.cmd`, which measures
 # them on a Windows computer. Run on Windows, by hand: `gh workflow run job.yml ... -f

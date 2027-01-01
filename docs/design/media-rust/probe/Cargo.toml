@@ -4,7 +4,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# The trial of video decoders (issue #2698, docs/design/media-rust-video.md). It is not
+# The trial of video decoders (issue #2698, docs/design/media-rust.md). It is not
 # part of the browser: a workspace of its own, built by hand (etc/job/video-trial.sh),
 # one decoder for each build, because two of them export the same C names.
 

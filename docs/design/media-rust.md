@@ -103,3 +103,88 @@ Each is a pull request; the numbers of the web platform tests for media and Web 
 4. The sound of content processes.
 5. Web Audio: output and `decodeAudioData`.
 6. The fuzz target and the figures.
+
+## Video (step 2): the trial
+
+Measured on 1 January 2027 for [#2698](https://github.com/preck-dev/project-sisu/issues/2698), outside the browser. Nothing of the video playback is built. The programs are in [media-rust/probe](media-rust/probe); [video-trial.sh](../../etc/job/video-trial.sh) builds them on GitHub (Rust 1.99.1, NASM 3.02), makes the clips and checks that the decoders of one format give the same pictures (a checksum of the first 120; they do).
+
+**The computer:** a virtual machine with Windows 11, 4 processors, 6 GB and a GTX 1070. Its screen is virtual (60 Hz), and no picture was shown: these are the costs of decoding alone. **The clips:** 30 s of Big Buck Bunny (c) Blender Foundation, CC BY 3.0, 1920x1080, 8 bit. AV1 3.0 / 4.5 Mbit/s (libaom), VP9 4 / 6, H.264 6 / 9, at 30 / 60 pictures a second.
+
+### As fast as possible
+
+Means of four runs of each, in the order A B B A. Processor time is of all threads together, for one picture. "Memory" is the peak of private memory at 60; it holds the whole clip for the decoders in Rust (33 MB AV1, 51 MB VP9), not for the system's.
+
+| Format | Decoder | ms of processor, 30 / 60 | pictures a second, 30 / 60 | Memory, MB |
+| --- | --- | --- | --- | --- |
+| AV1 | `rav1d` with assembly | 6.3 / 6.4 | 560 / 651 | 84 |
+| AV1 | `rusty_av1d` with assembly | 6.4 / 6.2 | 572 / 647 | 84 |
+| AV1 | `rav1d` without | 34 / 34 | 100 / 105 | 84 |
+| AV1 | `rusty_av1d` without | 27 / 26 | 131 / 141 | 84 |
+| AV1 | Windows, processor | 8.6 / 6.7 | 454 / 523 | 89 |
+| AV1 | Windows, with the card's device | 9.5 / 7.3 | 115 / **68** | 154 |
+| VP9 | `rusty_vp9` (one thread) | 10 / 10 | 94 / 104 | 69 |
+| VP9 | `vp9dec` | 14 / 12 | 197 / 217 | 51 |
+| VP9 | `vp9-mt` | 23 / 21 | 91 / 98 | 81 |
+| VP9 | `filmcraft-vp9` | 26 / 24 | 103 / 114 | 229 |
+| VP9 | Windows, processor | 11 / 7.0 | 279 / 367 | 36 |
+| VP9 | Windows, card | 1.0 / 0.5 | 564 / 764 | 218 |
+| H.264 | Windows, processor | 12 / 12 | 273 / 289 | 102 |
+| H.264 | Windows, card | 0.8 / 0.6 | 510 / 622 | 204 |
+
+The machine is virtual and single runs spread widely (VP9 by Windows at 30: 100 to 388 pictures a second), so differences of some tens of percent say little. With the card's device the pictures stay textures on the card. This card has no AV1 decoder of its own. Windows' AV1 and VP9 decoders are on this Windows 11 and **not** on GitHub's Windows Server, so a computer may lack them.
+
+### At the pace of playing
+
+One picture was asked for each 1/30 or 1/60 s, with 200 ms decoded ahead. A picture that is ready after its time is **late** (a player would drop it). Two runs of each, one in each order. The time to open the file and the decoder counts.
+
+| Format | Decoder | ms of processor, 30 / 60 | Late at 30, of 902 | Late at 60, of 1800 |
+| --- | --- | --- | --- | --- |
+| AV1 | `rav1d` with assembly | 14 / 10 | 0, 0 | 0, 0 |
+| AV1 | `rusty_av1d` with assembly | 14 / 11 | 0, 0 | 0, 0 |
+| AV1 | `rav1d` without | 65 / 46 | 9, 0 | 662, 821 |
+| AV1 | `rusty_av1d` without | 51 / 36 | 0, 0 | 0, 49 |
+| AV1 | Windows, processor | 14 / 13 | 0, 2 | 0, 0 |
+| AV1 | Windows, with the card's device | 14 / 13 | 14, 13 | 60, 841 |
+| VP9 | `rusty_vp9` | 15 / 13 | 0, 0 | 0, 0 |
+| VP9 | `vp9dec` | 58 / 42 | 1, 0 | 643, 1070 |
+| VP9 | `vp9-mt` | 58 / 39 | 8, 0 | 1283, 1442 |
+| VP9 | `filmcraft-vp9` | 43 / 40 | 0, 0 | 1770, 1444 |
+| VP9 | Windows, processor | 20 / 14 | 0, 0 | 0, 0 |
+| VP9 | Windows, card | 1.8 / 1.3 | 11, 13 | 5, 30 |
+| H.264 | Windows, processor | 23 / 21 | 4, 1 | 5, 5 |
+| H.264 | Windows, card | 1.9 / 1.9 | 14, 10 | 19, 19 |
+
+A picture costs more processor time here than at full speed. The few late pictures with the card are probably the first ones, while the device is set up (not checked).
+
+### The decoders
+
+`unsafe` counts the word in the crate's sources.
+
+| Crate | Licence | `unsafe` | Assembly files | Upkeep, as seen on 1 January 2027 |
+| --- | --- | --- | --- | --- |
+| `rav1d` 1.1.0 | BSD 2-clause | 511 | 91 | First released 2019 under this name, last release May 2025; [memorysafety/rav1d](https://github.com/memorysafety/rav1d) |
+| `rusty_av1d` 1.3.0 | BSD 2-clause | 519 | 91 | A fork of it, first released July 2026 |
+| `rusty_vp9` 0.4.0 | Apache 2.0 | 216 | 0 | First released July 2026 |
+| `vp9dec` 0.2.0 | MIT | 167 | 0 | First released July 2026, small use |
+| `vp9-mt` 0.1.1 | Apache 2.0 | 76 | 0 | Two releases, October 2026 |
+| `filmcraft-vp9` 0.9.0 | MIT or Apache 2.0 | 0 | 0 | One release, October 2026, no repository named |
+| Media Foundation | Part of Windows | Our COM calls are all `unsafe` | Not ours | Microsoft |
+
+`rav1d-safe` was not built: its licence (AGPL 3.0 or a paid one) does not fit ours.
+
+### The recommendation
+
+**Patents.** Which formats a published build may hold is open ([#173](https://github.com/preck-dev/project-sisu/issues/173)); until it is answered the downloads have no video. We ship no H.264 or AAC decoder of our own. AV1's makers license their patents on it without a fee to decoders that conform ([AOMedia Patent License 1.0](https://aomedia.org/license/patent-license/)); its text goes with the program, and others claim patents on AV1 too.
+
+| Format | Take | Why |
+| --- | --- | --- |
+| AV1 | `rav1d` with assembly, 8 and 16 bit, on both systems | Five times cheaper than without assembly. With it the fork is no faster, and `rav1d` is the older one. Needs NASM to build, and two exceptions to the ban on duplicate crates in `deny.toml` (`zerocopy`, `strum`). |
+| H.264 | Windows' decoder only. Linux: does not play | No decoder of our own. |
+| VP9 | Windows: the system's decoder. Linux: does not play yet | The system's is far cheaper with a card. The decoders in Rust are young; `rusty_vp9` is the first to try (no late picture, and the least processor time, but one thread: little room above 1080p at 60), after the VP9 test vectors and a fuzz run. |
+
+**Linux, plainly:** with nothing shipped or installed beyond the program, AV1 would play; H.264, AAC and VP9 would not.
+
+### Where the decoders run (a proposal, to be read by the Senior before it is built)
+
+- **`rav1d`: in the content process.** It opens nothing. The reason given above for sound (no `unsafe`) does not hold for it: it is assembly that reads hostile bytes, and the content process's lockdown is what holds a fault in it.
+- **Windows' decoders: never in the first process of a published build.** First try: in the content process, loaded before the lockdown, on the processor. **Not tried:** whether Media Foundation works there, with or without the card. If it does not, it needs a media process on Windows with a design of its own. The lockdown is not loosened for it.
