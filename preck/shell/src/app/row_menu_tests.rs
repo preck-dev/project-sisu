@@ -107,16 +107,29 @@ fn the_window_finds_the_entries_of_a_row_menu() {
     };
     let room = Size::new(900.0, 650.0);
     let address = "https://example.org/guide";
-    let open = || {
+    // The window's own typeface, loaded here: otherwise the widths of the texts depend on
+    // whether another test of this process has loaded it, also while this one runs.
+    for bytes in [crate::fonts::REGULAR_BYTES, crate::fonts::BOLD_BYTES] {
+        iced::advanced::graphics::text::font_system()
+            .write()
+            .expect("the fonts")
+            .load_font(std::borrow::Cow::Borrowed(bytes));
+    }
+    // One time for both windows (issue #2571): the text of a time is not as wide for every
+    // minute, and the places in the two windows are compared.
+    let now = 1_800_000_000;
+    let open = |visited: u64| {
         let mut app = App::without_engine(Options::default(), system).0;
         app.history.keeping = true;
-        app.history
-            .visit(address, Some("Guide"), crate::history::now() - 60);
+        app.history.visit(address, Some("Guide"), visited);
         app.show_history();
         let _ = app.update(Message::HistoryAct(HistoryStop::More(address.to_owned())));
+        // The window read the clock for its list: make the list again for the time of the test.
+        app.history.now = now;
+        app.history_items = describe(&app.history);
         app
     };
-    let apps = [open(), open()];
+    let apps = [open(now - 60), open(now - 60)];
     let ids = [window::Id::unique(), window::Id::unique()];
     let items = &apps[0].history_items;
     let entries: Vec<usize> = (0..items.len())
