@@ -512,7 +512,7 @@ pub fn view<'a, M: Clone + 'a>(
         Some(picture) => image(picture)
             .width(Fill)
             .height(Fill)
-            .content_fit(ContentFit::Cover)
+            .content_fit(ContentFit::Fill)
             .into(),
         None => container(iced::widget::Space::new())
             .width(Fill)
