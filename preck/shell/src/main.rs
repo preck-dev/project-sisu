@@ -43,8 +43,8 @@ fn card_turned_off(folder: &Path) -> bool {
     !window::draws_on_card(&loaded.profile, &window::context())
 }
 
-/// Whether the person turned content processes off in Settings, or the file beside the program
-/// did. Read at the start, from the folder that this run is asked to use.
+/// Whether the person turned content processes off in Settings. Read at the start, from the
+/// folder that this run is asked to use.
 fn content_processes_turned_off(options: &Options) -> bool {
     use preck_shell::settings::window;
     let Ok(folder) = folder_of(options) else {

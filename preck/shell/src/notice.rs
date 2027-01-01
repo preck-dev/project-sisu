@@ -105,6 +105,8 @@ pub enum Which {
     Ask,
     /// The page for a system that cannot lock a content process down (`--sandbox`).
     NoLockdown,
+    /// The page for a content process that could not be started.
+    NoProcess,
     /// The page for a private window that could not be opened.
     NoPrivateSession,
     /// A load that the proxy made fail (`docs/design/proxy.md`, section 6).
@@ -295,6 +297,22 @@ fn no_lockdown_screen() -> Screen {
         sentences: vec![
             words::NO_LOCKDOWN_B.to_owned(),
             words::NO_LOCKDOWN_T.to_owned(),
+        ],
+        buttons: Vec::new(),
+        under: Vec::new(),
+        open: false,
+    }
+}
+
+/// The page of ours for a content process that could not be started. It has no button: trying
+/// again is likely to fail in the same way, and the site is not to be reported.
+fn no_process_screen() -> Screen {
+    Screen {
+        which: Which::NoProcess,
+        heading: words::NO_PROCESS_H.to_owned(),
+        sentences: vec![
+            words::NO_PROCESS_B.to_owned(),
+            words::NO_PROCESS_T.to_owned(),
         ],
         buttons: Vec::new(),
         under: Vec::new(),
@@ -638,6 +656,9 @@ impl State {
         }
         if page.no_private_session {
             return Some(no_private_session_screen());
+        }
+        if page.no_process {
+            return Some(no_process_screen());
         }
         if page.crashed.is_some() {
             return Some(crash_screen(page.url.as_deref().unwrap_or_default()));

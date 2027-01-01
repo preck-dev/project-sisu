@@ -301,6 +301,12 @@ required-features = ["window"]
 name = "no_lockdown_page"
 required-features = ["window"]
 
+# The page test of a content process that cannot be started (issue #2584): the window's page says
+# so and what can be done.
+[[test]]
+name = "no_process_page"
+required-features = ["window"]
+
 # The page test of the site button (issue #278): the count of what was stopped, the switch that
 # turns blocking off for the site and reloads the page, the list of such sites, and the switch
 # again.

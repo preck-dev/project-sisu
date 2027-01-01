@@ -19,8 +19,9 @@ lockdown can do what the user can.
 - **In a trial on Windows nothing failed under the split, with or without the lockdown, that works in one process**
   (section 3). Ten small tabs of ten sites take 1.8 times the memory of one process, counted as the decided limit counts
   it (shared memory once); the limit is twice.
-- **Before the split is the default:** measure what an honest page can leave waiting in the first process, have a way to
-  turn the split off, and have checks that are reliable in both modes; on Linux also #1882 and #2040 (sections 2 and 6).
+- **The split is the default on Windows (#2584).** What had to come first is done there: what an honest page can leave
+  waiting in the first process was measured (#719), Settings and `--one-process` turn the split off, and the checks run
+  in both modes. On Linux it is not the default yet: #1882 and #2040 are open (sections 2 and 6).
 - **The lockdown follows as a second default**, when a content process that was taken over is kept from the person's
   files, other sites' data and the first process (section 2). It is then called a test measure, not a boundary.
 - **WebAssembly does not come with the split alone.** A release on Boa offers it only with content processes *and*
@@ -59,13 +60,13 @@ closed, and so are #935 to #939, #941, #943, #1601 and #1656. #944 and #945 are 
 | The window's option, frames and redirects of other sites, shared workers, the descriptor budget, `document.open()` | Done | Done | — |
 | Large answers, many IndexedDB requests, Back in a window a page opened, painting's share, WebGL translation (#1617, #1628, #1618, #1647, #1579) | Done | Done | — |
 | A failed channel no longer ends the first process or a gate (#1804, #2399, #2444) | Done | Done | — |
-| What an honest page can leave waiting in the first process stays small (#719). One point is open: a long-lived process may use up its share of shared memory through messages that nobody read | A bound is built; a fast sender and a heavy real page are still to be measured | Same questions not looked at | split |
-| A way to turn the split off again, and the checks run with the split as the default | Missing | Missing | split |
+| What an honest page can leave waiting in the first process stays small (#719) | Done: measured, it stays far below 1 GiB, and in a long session of 30 minutes no shared memory stayed unread. No limit was built for it | The long sessions of 30 and 45 minutes had nothing refused for shared memory; unread messages are not counted there | split |
+| A way to turn the split off again, and the checks run with the split as the default | Done (#2584): the switch in Settings and `--one-process`; the checks run in both modes | Open: one process is still the default | split |
 | A script of another site served with a general type is emptied (#949) | Open; 1 of 1,001 scripts counted | Same | neither |
 | About once in 5,000 runs a window is gone while videos are taken back (#1882). `no such window` was also reported twice on 29 December on pages without video; whether the cause is the same is not known | Not seen: no `no such window` in the logs of 700 failed Windows jobs, 2 December to 1 January (the checks and the one-off jobs; not runs that ended green, nor throwaway workflows) | Open: which process ends and why | split, on Linux |
 | Once in 3,000 runs a `blob:` video is refused (#2040) | Releases play no video; not looked for | Open | split, on Linux |
 | Web fonts in a worker and in two tabs, and no panic without descriptors (#1197) | Done (tests, and pull request #713); the issue's last box asks only that this comes before the default | Done | — |
-| The checks pass with several processes: some engine tests fail on a busy Windows machine, or now and then when repeated (#1795, #1084) | Open; whether the tests or the engine are at fault is not settled | Open (#1084) | split (piece 2) |
+| The checks pass with several processes: some engine tests fail on a busy Windows machine, or now and then when repeated (#1795, #1084) | Done: the tests' own limits and order were at fault, not the engine. Each test of #1795's list passed 20 of 20 rounds under load; one test outside the list still fails now and then (#2645) | #1084 done (200 of 200 rounds) | split (piece 2) |
 | Audio and video under the lockdown (#460) | Releases play none in any mode. A build that plays would lose it under `--sandbox`: there is no media process for Windows | A media process exists behind a preference; releases have no media library; on Ubuntu it needs a profile (#610) | lockdown, once there is media |
 | The content security policy tests of `WebAssembly` do not run on Windows or with content processes (#2128); [download.md](../boa-swap/download.md) has them as later work | Open | Open with content processes | `WebAssembly` on (piece 8) |
 | The trace of a crash under the lockdown has no names (#2005) | Open; hinders us, not a page | Same | lockdown |

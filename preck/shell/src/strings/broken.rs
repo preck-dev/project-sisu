@@ -104,9 +104,27 @@ pub const NO_PRIVATE_B: &str = "The system has no file left to open, so nothing 
 pub const NO_PRIVATE_T: &str =
     "Close other programs or windows, close this private window, then open a new one.";
 
-/// The strings of the pages for a system that cannot lock a content process down and for a
-/// private window that could not be opened, which section 14 does not have.
-pub const OWN: [(&str, &str, Kind); 6] = [
+/// Heading of the page for a content process that could not be started.
+pub const NO_PROCESS_H: &str = "The browser could not start the processes for pages";
+
+/// What happened.
+pub const NO_PROCESS_B: &str = "Pages are set to run in processes of their own, and one could not be started, so this page was not loaded. The fault is not the site's.";
+
+/// What to do. The switch is in Settings on Windows only.
+#[cfg(windows)]
+pub const NO_PROCESS_T: &str = "In Settings, turn off \"Run pages in processes of their own\", or start the browser with --one-process. Close all of the browser's windows first: a window that is open keeps its mode.";
+
+/// What to do. Elsewhere pages run in processes of their own only when an option asks for it.
+#[cfg(not(windows))]
+pub const NO_PROCESS_T: &str = "Close all of the browser's windows, then start it again without --multiprocess and --sandbox: a window that is open keeps its mode.";
+
+/// The strings of the pages for a system that cannot lock a content process down, for a content
+/// process that could not be started and for a private window that could not be opened, which
+/// section 14 does not have.
+pub const OWN: [(&str, &str, Kind); 9] = [
+    ("no_process_h", NO_PROCESS_H, Kind::Heading),
+    ("no_process_b", NO_PROCESS_B, Kind::Text),
+    ("no_process_t", NO_PROCESS_T, Kind::Text),
     ("no_lockdown_h", NO_LOCKDOWN_H, Kind::Heading),
     ("no_lockdown_b", NO_LOCKDOWN_B, Kind::Text),
     ("no_lockdown_t", NO_LOCKDOWN_T, Kind::Text),

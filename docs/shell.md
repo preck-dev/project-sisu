@@ -249,6 +249,7 @@ A published build has to carry the licences of its parts and say where its sourc
 
 On Windows the window runs pages in content processes of their own, apart from the window's process. A page whose process ends says so in its tab, which has a button that loads it again; the window and the tabs of other processes go on. It uses more memory than one process. **It is no protection against a harmful page:** without [the lockdown](#the-lockdown-of-content-processes---sandbox-issue-1171) a content process that a page has taken over can do what you can.
 
+- **Where a content process cannot be started,** no page is run in the window's process instead. The tab says that the browser could not start the processes for pages, and how to start it without them.
 - **To turn it off,** switch off "Run pages in processes of their own" in Settings (General), which takes effect at the next start, or start with `--one-process`. `--multiprocess` turns it on whatever Settings say. Like other options, neither reaches a window that is open already.
 - **On Linux** it is off unless `--multiprocess` or `--sandbox` is given, until [#1882](https://github.com/preck-dev/project-sisu/issues/1882) and [#2040](https://github.com/preck-dev/project-sisu/issues/2040) are settled.
 - **Profiles and private windows** are the same both ways. Each folder given with `--profile` has its own setting.
