@@ -54,7 +54,8 @@ fn answer(mut stream: TcpStream, gate: Gate) {
     let name = path.trim_start_matches('/');
     let page = format!(
         "<!doctype html><title>{name}</title><input id=\"f\"><p id=\"end\">end</p>\
-         <script>document.getElementById('f').focus()</script>"
+         <script>document.getElementById('f').focus(); window.seen = ''; \
+         addEventListener('keydown', e => seen += e.key + ' ', true)</script>"
     );
     let _ = write!(
         stream,
@@ -93,9 +94,21 @@ fn loaded(app: &mut App, title: &str) {
 }
 
 fn say(app: &mut App) -> String {
+    ask(app, SAY)
+}
+
+/// The keys that the page in front was given the press of since the last time of asking.
+fn seen(app: &mut App) -> String {
+    ask(
+        app,
+        "(() => { const s = window.seen; window.seen = ''; return s; })()",
+    )
+}
+
+fn ask(app: &mut App, script: &str) -> String {
     spin(app, Duration::from_millis(300));
     let _ = engine(app).take_read();
-    engine(app).read(SAY);
+    engine(app).read(script);
     let started = Instant::now();
     loop {
         if let Some(text) = engine(app).take_read().into_iter().next() {
@@ -106,37 +119,73 @@ fn say(app: &mut App) -> String {
     }
 }
 
-/// A letter is pressed and let go, as the window hears of it.
-fn type_letter(app: &mut App, letter: &str) {
-    let key = Key::Character(letter.into());
-    let physical_key = key::Physical::Code(key::Code::KeyA);
-    let _ = app.update(Message::PageKey(Event::KeyPressed {
-        key: key.clone(),
-        modified_key: key.clone(),
-        physical_key,
-        location: Location::Standard,
-        modifiers: Modifiers::empty(),
-        text: Some(letter.into()),
-        repeat: false,
-    }));
-    let _ = app.update(Message::PageKey(Event::KeyReleased {
-        key: key.clone(),
-        modified_key: key,
-        physical_key,
-        location: Location::Standard,
-        modifiers: Modifiers::empty(),
-    }));
+/// A key is pressed or let go, as the window hears of it for the page.
+fn page_key(app: &mut App, key: Key, code: key::Code, pressed: bool, repeat: bool) {
+    let physical_key = key::Physical::Code(code);
+    let text = match &key {
+        Key::Character(text) if pressed => Some(text.clone()),
+        _ => None,
+    };
+    let event = if pressed {
+        Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key,
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text,
+            repeat,
+        }
+    } else {
+        Event::KeyReleased {
+            key: key.clone(),
+            modified_key: key,
+            physical_key,
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+        }
+    };
+    let _ = app.update(Message::PageKey(event));
 }
 
-/// The address is typed in the field and sent with Enter.
+/// A key is pressed and let go.
+fn tap(app: &mut App, key: Key, code: key::Code) {
+    page_key(app, key.clone(), code, true, false);
+    page_key(app, key, code, false, false);
+}
+
+fn type_letter(app: &mut App, letter: &str) {
+    tap(app, Key::Character(letter.into()), key::Code::KeyA);
+}
+
+/// The address is typed in the field and sent with Enter, which the page hears of too.
 fn enter(app: &mut App, address: &str) {
     let _ = app.run(Command::FocusAddress);
     let _ = app.update(Message::AddressEdited(address.to_owned()));
     let _ = app.update(Message::Command(Command::GoToAddress));
+    tap(app, Key::Named(key::Named::Enter), key::Code::Enter);
+}
+
+/// Escape is pressed as the window reads it; the page hears of the same press afterwards.
+fn escape_down(app: &mut App, repeat: bool) {
+    let _ = app.update(Message::Key(crate::commands::Shortcut {
+        ctrl: false,
+        alt: false,
+        shift: false,
+        key: crate::commands::Key::Escape,
+    }));
+    let key = Key::Named(key::Named::Escape);
+    page_key(app, key, key::Code::Escape, true, repeat);
+}
+
+fn escape_up(app: &mut App) {
+    let key = Key::Named(key::Named::Escape);
+    page_key(app, key, key::Code::Escape, false, false);
 }
 
 fn escape(app: &mut App) {
-    let _ = app.run(Command::Cancel);
+    escape_down(app, false);
+    escape_up(app);
 }
 
 fn one_run() {
@@ -177,12 +226,14 @@ fn one_run() {
 
     // Enter: the keyboard is in the page, and what is typed while the next one is on its way
     // does not go into a field of the old one.
+    let _ = seen(&mut app);
     enter(&mut app, &format!("{server}/slow"));
     assert_eq!(app.focus, Focus::Page);
     assert_eq!(app.access_state().focus, Focus::Page);
     spin(&mut app, Duration::from_millis(300));
     type_letter(&mut app, "a");
     assert_eq!(say(&mut app), "old false [x] INPUT");
+    assert_eq!(seen(&mut app), "");
     *gate.lock().unwrap() = true;
     loaded(&mut app, "slow");
     type_letter(&mut app, "b");
@@ -195,17 +246,46 @@ fn one_run() {
     escape(&mut app);
     escape(&mut app);
     assert_eq!(app.focus, Focus::Address);
-    escape(&mut app);
+    // That press, held down and repeated, is not the page's; the next one is.
+    let _ = seen(&mut app);
+    escape_down(&mut app, false);
     assert_eq!(app.focus, Focus::Page);
+    escape_down(&mut app, true);
+    escape_up(&mut app);
+    assert_eq!(seen(&mut app), "");
+    escape(&mut app);
+    assert_eq!(seen(&mut app), "Escape ");
+
+    // The same with another key that the person gave Cancel.
+    app.loaded
+        .borrow_mut()
+        .profile
+        .keys
+        .insert(Command::Cancel.name().to_owned(), vec!["F9".to_owned()]);
+    let _ = app.run(Command::FocusAddress);
+    let f9 = Key::Named(key::Named::F9);
+    let _ = app.update(Message::Chord("F9".to_owned()));
+    assert_eq!(app.focus, Focus::Page);
+    tap(&mut app, f9.clone(), key::Code::F9);
+    assert_eq!(seen(&mut app), "");
+    tap(&mut app, f9, key::Code::F9);
+    assert_eq!(seen(&mut app), "F9 ");
+    app.loaded
+        .borrow_mut()
+        .profile
+        .keys
+        .remove(Command::Cancel.name());
 
     // Escape while the next page is on its way stops it, and the old one has the keyboard.
     *gate.lock().unwrap() = false;
     enter(&mut app, &format!("{server}/slower"));
     spin(&mut app, Duration::from_millis(300));
     assert!(engine(&app).awaits_document());
+    let _ = seen(&mut app);
     escape(&mut app);
     assert!(!engine(&app).awaits_document());
     assert!(say(&mut app).starts_with("slow true "));
+    assert_eq!(seen(&mut app), "");
     *gate.lock().unwrap() = true;
 
     // A click on the old page means that page.
@@ -230,9 +310,21 @@ fn one_run() {
     enter(&mut app, &format!("{server}/slowest"));
     loaded(&mut app, "slowest");
 
-    // Addresses that bring no new document do not keep the keyboard from the page.
+    // A typed place within the page shown is loaded anew: the old page waits like any other.
+    *gate.lock().unwrap() = false;
+    let _ = seen(&mut app);
     enter(&mut app, &format!("{server}/slowest#end"));
-    assert!(!engine(&app).awaits_document());
+    spin(&mut app, Duration::from_millis(300));
+    assert!(engine(&app).awaits_document());
+    type_letter(&mut app, "q");
+    assert_eq!(say(&mut app), "slowest false [] INPUT");
+    assert_eq!(seen(&mut app), "");
+    *gate.lock().unwrap() = true;
+    loaded(&mut app, "slowest");
+    // Where in the page it is, is the page's affair: a place named in the address can take it.
+    assert!(say(&mut app).starts_with("slowest true "));
+
+    // Addresses that bring no new document do not keep the keyboard from the page.
     enter(&mut app, &format!("{server}/nothing"));
     wait_for(&mut app, "no content", |app| !engine(app).awaits_document());
     assert!(say(&mut app).starts_with("slowest true "));

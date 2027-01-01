@@ -43,7 +43,7 @@ use servo::{
     SoftwareRenderingContext, StringRequest, TraversalId, WebResourceLoad, WebResourceRequest,
     WebView, WebViewBuilder, WebViewDelegate, WebViewId, WheelDelta, WheelEvent, WheelMode,
 };
-use url::{Position, Url};
+use url::Url;
 
 use crate::closed_tabs::ClosedTabs;
 use crate::counter::Document;
@@ -2708,18 +2708,9 @@ impl Engine {
     /// the place of the one shown, or the load ends without one, what the person types is not
     /// for the page that is still shown (issue #2607).
     pub fn load_typed(&self, url: Url) {
-        // A place within the page shown brings no new document.
-        let within = url.fragment().is_some() &&
-            self.view()
-                .shared
-                .url
-                .borrow()
-                .as_ref()
-                .is_some_and(|shown| {
-                    shown[..Position::AfterQuery] == url[..Position::AfterQuery]
-                });
+        // Also for a place within the page shown: a load makes a new document even then.
         self.load(url);
-        self.view().shared.arriving.set(!within);
+        self.view().shared.arriving.set(true);
     }
 
     /// Whether the shown tab still waits for the document of a typed address.

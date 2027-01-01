@@ -393,6 +393,7 @@ impl App {
             select: None,
             page_message: None,
             select_took: None,
+            cancel_took: None,
             file_dialog: None,
             shift_held: false,
             wants_address: None,

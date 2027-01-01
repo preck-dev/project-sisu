@@ -1004,6 +1004,9 @@ struct App {
     /// key press that it took last, which the page is not given.
     select: Option<select::Open>,
     select_took: Option<Shortcut>,
+    /// The keys of a Cancel that gave the page the keyboard: the page is given no press of them
+    /// until they are let go.
+    cancel_took: Option<String>,
     /// The request for a file whose system window is open.
     file_dialog: Option<u64>,
     /// Whether Shift is held down, wherever the keyboard is.

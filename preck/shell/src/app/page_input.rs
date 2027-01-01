@@ -47,13 +47,36 @@ impl App {
             !self.site.is_open()
     }
 
+    /// Whether this key event is a press that a Cancel has used (`cancel_took`), or a repeat of
+    /// it. The release ends that; the page, which was not given the press, is not given it.
+    fn cancel_keeps(&mut self, event: &keyboard::Event) -> bool {
+        let Some(taken) = &self.cancel_took else {
+            return false;
+        };
+        match event {
+            keyboard::Event::KeyPressed { key, modifiers, .. } => {
+                keys::chord(key, *modifiers).as_ref() == Some(taken)
+            },
+            // The keys held with it may have been let go first.
+            keyboard::Event::KeyReleased { key, .. } => {
+                if keys::chord(key, keyboard::Modifiers::empty())
+                    .is_some_and(|name| taken.rsplit('+').next() == Some(name.as_str()))
+                {
+                    self.cancel_took = None;
+                }
+                false
+            },
+            _ => false,
+        }
+    }
+
     /// A key was pressed or released. If the keyboard is on the page, and the key is not one that
     /// the window keeps (the table of commands, and the keys that the person gave a command), the
     /// page gets it. A press that counts for the permission questions is a click on the page for
     /// them (rule PG1).
     pub(super) fn page_key(&mut self, event: &keyboard::Event) {
         // A key that the drop-down list took, or takes, is not the page's.
-        if self.select_keeps(event) {
+        if self.select_keeps(event) || self.cancel_keeps(event) {
             return;
         }
         let on_page = self.page_has_keyboard();
