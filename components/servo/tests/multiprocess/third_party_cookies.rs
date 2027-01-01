@@ -201,6 +201,10 @@ fn start(multiprocess: bool, allowed_sites: &str, blocked: bool) -> (ServoTest, 
                 "/embedded" => EMBEDDED,
                 "/ways" => WAYS,
                 "/sandboxed" => "<!DOCTYPE html><iframe src=\"/inner\"></iframe>",
+                // The frame around `/header` does not sandbox it: its own header does, below.
+                "/framed" => "<!DOCTYPE html><iframe src=\"/header\"></iframe>",
+                "/header" => "<!DOCTYPE html><iframe src=\"/below-a-frame\"></iframe>",
+                "/header-tab" => "<!DOCTYPE html><iframe src=\"/below-the-tab\"></iframe>",
                 "/worker.js" => {
                     content_type = "text/javascript";
                     "fetch('/from-worker').then(() => postMessage(0));"
@@ -209,6 +213,12 @@ fn start(multiprocess: bool, allowed_sites: &str, blocked: bool) -> (ServoTest, 
             };
             let headers = response.headers_mut();
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+            if path.starts_with("/header") {
+                headers.insert(
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static("sandbox allow-scripts"),
+                );
+            }
             let set = match path {
                 "/first" => Some("b=1; Path=/"),
                 "/set" => Some("top=1; Path=/"),
@@ -359,6 +369,17 @@ fn test_the_ways_a_page_comes_into_being(multiprocess: bool) {
     }
     // A sandboxed page above is no site.
     assert_eq!(sites.cookies_of(&servo_test, "a.localhost", "/inner"), "");
+
+    // Nor is one that its own header sandboxes, as a frame or as the page of the tab.
+    for (page, below) in [
+        ("framed", "/below-a-frame"),
+        ("header-tab", "/below-the-tab"),
+    ] {
+        wait_for_the_load(&servo_test, &tab);
+        tab.load(sites.at("a.localhost", page));
+        let cookies = sites.cookies_of(&servo_test, "a.localhost", below);
+        assert_eq!(cookies, "", "{below}");
+    }
 }
 
 fn test_the_ways_a_page_comes_into_being_in_one_process() {

@@ -10,7 +10,7 @@ A site that is embedded in others could follow a person from one to the next wit
 
 ## The rule
 
-A site is a scheme and a registered domain. Each page has what is **above** it: nothing (the page of a tab), one site, or several (`net_traits::third_party::Above`). The first process writes it, from its own tree, before it sends the page to its process, and it does not change: a page keeps its answer after the tab has moved on. An `about:` page counts by the origin it was given, and a page that is sandboxed without `allow-same-origin` counts as no site (a `sandbox` in a `Content-Security-Policy` header is not counted for the pages below it). A window that a page opens is the page of a tab. A shared worker asks in the name of the page that started it, so what is above a page that connected to one is kept until the worker's manager ends.
+A site is a scheme and a registered domain. Each page has what is **above** it: nothing (the page of a tab), one site, or several (`net_traits::third_party::Above`). The first process writes it, from its own tree, before it sends the page to its process, and it does not change: a page keeps its answer after the tab has moved on. An `about:` page counts by the origin it was given, and a page that is sandboxed without `allow-same-origin` counts as no site, whether the frame around it or its own `Content-Security-Policy` header sandboxes it ([below](#a-page-that-its-header-sandboxes-2593)). A window that a page opens is the page of a tab. A shared worker asks in the name of the page that started it, so what is above a page that connected to one is kept until the worker's manager ends.
 
 Cookies go with a request, and are taken from its answer, if what is above the page, together with the origin that asks, is one site and that of the address. A navigation is judged by what is above the page it loads. Each address of a redirect is asked for itself. So a frame of another site gets none, nor does anything below it, also a frame of the top site again; nor does a picture or a `fetch` that a page takes from another site. A page of an opaque origin (`data:`, a sandboxed one) is no site.
 
@@ -71,6 +71,16 @@ A private session always refuses, whatever the two preferences say (`net_traits:
 - `network_cookies_third_party_blocked` (on): off, and nothing is refused.
 - `network_cookies_third_party_allowed_sites`: a list of host names, each the registered domain of a site in the address field. In its pages embedded sites have their cookies and storage. The window adds a site from the panel of its site button and lists them in Settings.
 
+## A page that its header sandboxes (#2593)
+
+The first process learns of a `sandbox` in a `Content-Security-Policy` header only from the document's process, which says what origin its document has. `Pipeline::origin` (`components/constellation/pipeline.rs`) is the one place that gives a document's origin: if the process says that it is opaque, it is, whatever the address. What the process says can only take a site away, never give one. A new place that compares sites asks there.
+
+What is below such a document counts it by one opaque origin, which the first process makes for the document and keeps. So two frames of one site below a tab page with an opaque origin, such as one of a `data:` address, read each other's `blob:` addresses, and a frame below another such page does not. The frames of a page that its header sandboxes are sandboxed too, and have no origin to share.
+
+So such a document is a site of its own for the keyboard, for what is above the pages below it, for a site's saved leave to open tabs, for whether a click around it counts for it, for service workers and for storage events.
+
+**Not covered:** with content processes, the document shares the process of the site of its address, as the choice of process goes by the address.
+
 ## Who may move the keyboard into a frame (#2521)
 
 **The standard.** `focus()` on an element or a window first runs the [allow focus steps](https://html.spec.whatwg.org/multipage/#allow-focus-steps): yes if the document may use the policy `focus-without-user-activation`, else yes if its window has transient activation (a click or key press just now), else no. In the standard the policy's default is `'self'`: the page and frames of its origin have it, another frame only if the page gives it with `allow="focus-without-user-activation"`.
@@ -91,7 +101,7 @@ A private session always refuses, whatever the two preferences say (`net_traits:
 - when the frame that has the keyboard hands it to a frame inside it, or back to one around it, and when a frame takes it back from a frame inside it;
 - when an assistive tool puts the focus on a field in it.
 
-The Tab key moves the keyboard one step at a time, into a frame or to the page around it, and only on from the page that has it or one around that. A frame that inherited an opaque origin (a blank frame in a `data:` page) is of the site of the page it has it from. A document that a `sandbox` in its own `Content-Security-Policy` header gives an opaque origin is a site of its own, like one that the frame around it sandboxes: the first process takes this from what the document's process says of it, which can only make the rule stricter. Any other frame of the page's own site is as before. So is a frame that asks to give the keyboard to the page (`parent.focus()`). Sign-in, payment and video frames are clicked by the person or handed the keyboard by the page.
+The Tab key moves the keyboard one step at a time, into a frame or to the page around it, and only on from the page that has it or one around that. A frame that inherited an opaque origin (a blank frame in a `data:` page) is of the site of the page it has it from. A document that a `sandbox` in its own `Content-Security-Policy` header gives an opaque origin is a site of its own, like one that the frame around it sandboxes ([below](#a-page-that-its-header-sandboxes-2593)). Any other frame of the page's own site is as before. So is a frame that asks to give the keyboard to the page (`parent.focus()`). Sign-in, payment and video frames are clicked by the person or handed the keyboard by the page.
 
 **How it differs.** It is stricter than Chrome and Firefox. A frame of another site that the person has not used, and that moves the keyboard to itself when the page sends it a message, does not get it: the page has to call `focus()` on the frame. We do not read the policy, so `allow="focus-without-user-activation"` gives a frame nothing. Use is kept for as long as the document lives, not only for the moment of transient activation. A refused frame's own script sees its `focus` event and then `blur`, as its process moves first and asks then.
 
