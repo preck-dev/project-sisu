@@ -6,7 +6,7 @@
 
 # What a call costs, and which of its steps could go
 
-- **Status:** measured with a trial; the step of section 5 was built on 1 January 2027 and is **not** landed (section 6)
+- **Status:** measured with a trial; a safe form of part of the step of section 5 was built on 1 January 2027 and is **not** landed (section 6)
 - **Date:** 31 December 2026; the sites (section 4) in the night to 1 January 2027
 - **Issue:** [#561](https://github.com/preck-dev/project-sisu/issues/561). It follows [#2245](https://github.com/preck-dev/project-sisu/issues/2245) (a trial of frames that borrow) and goes beside [#2476](https://github.com/preck-dev/project-sisu/issues/2476) (the frame written in place, landed). The step proposed here is [#2585](https://github.com/preck-dev/project-sisu/issues/2585).
 - **Code of the trial:** branch `spike/bare-call-561` of the fork, on `dab28f42d`. **Not for merging.**
@@ -14,11 +14,11 @@
 
 **In short.**
 
-- **Built afterwards, the step did not win what is promised below** (section 6). Read the sections before it as the study of a crude trial.
+- **Built afterwards, a safe form of part of the step did not win what is promised below** (section 6). The other parts were not tried. Read the sections before it as the study of a crude trial.
 - **A call of a one-line function costs 298 cycles, V8 without its compilers 52.** The gap is three decisions: V8 does not count what is on its stack, its frame holds only what the return needs, and what a function is stands in one word.
 - **A crude call that does only the needed steps costs about half of today's.** On the sites it takes **9.7 % ± 2.7 of the script thread's cycles off at position 57**; the number of calls explains about half of that. At 89 it is 4.1 % ± 3.2, but calls explain only 0.5 % there. At 100 (2.9 % ± 3.7) a gain is **not shown**.
 - **The gain is in a short way for plain functions, taken as a whole:** the call and the return stay in the machine's loop, one flag takes the place of the tests, the arguments move during the call, the result goes straight to the caller, and the frame is written in place. Of these only the frame was measured by itself: it is 16 of about 120 cycles. Borrowing the frame's pointers, making `this` later and an opcode that names registers each win nothing that stands out of the spread.
-- **So one step is worth building, not three,** and for sites like 57. By the number of calls it brings **3.6 % there on top of #2476**, or 4.2 % if #2476 does not land. That is not far above the 3 % below which it would not be worth it.
+- **So one step is worth building, not three,** and for sites like 57. By the number of calls it brings **3.6 % there on top of #2476**, which has landed since (section 6). That is not far above the 3 % below which it would not be worth it.
 - **At 100 a gain is not shown; calls explain up to 3.3 %. At 89 they explain 0.5 %.** For these two alone I would not build it.
 
 ## 1. Today: 298 cycles for a call, V8 without compilers 52
@@ -61,7 +61,7 @@ That trial changed only the counts: the frame borrowed its four pointers. **It s
 | One opcode that returns a register; the result written into the caller's register; an argument read straight into its variable; the realm no longer counted for a body of one operator | In the fork, topic `call-bytecode` |
 | `this` and reads that the cache answers stay in the loop | In the fork, topic `cheap-reads` |
 | Frames that borrow | Not taken up; tried again here, this time written in place |
-| The frame written in place | #2476, in work: written in place with safe code only; failed store forwards at 57 fell from about 1.44 to 1.15 G (three visits each). Cycles in ten rounds: −5.4 % ± 5.6 at 57, −3.0 % ± 4.0 at 89, neither beyond the spread. Before it landed, twenty rounds at 57 gave −5.0 % ± 1.7; with the next build, the one in the browser's pin, five rounds gave −0.03 % ± 2.4 |
+| The frame written in place | #2476, landed since: written in place with safe code only; failed store forwards at 57 fell from about 1.44 to 1.15 G (three visits each). Cycles in ten rounds: −5.4 % ± 5.6 at 57, −3.0 % ± 4.0 at 89, neither beyond the spread. Before it landed, twenty rounds at 57 gave −5.0 % ± 1.7; with the next build, the one in the browser's pin, five rounds gave −0.03 % ± 2.4 |
 | A call and a return that stay in the loop | Not begun before this trial |
 
 ## 3. The crude call
@@ -106,7 +106,7 @@ The last four rows cannot be told apart in cycles: single runs of one form lie 4
 
 **What is in the short way.** The bold row is more than "stay in the loop". It also has the frame written in place, the arguments moved without their opcodes, one flag in place of the tests, the result handed straight to the caller, and a return that has nothing to drop in the frame but the counted pointers. Leaving the loop is only 42 of the 298 cycles in the table of section 1, and one of its three times stays, so most of the gain must come from the other parts. They were not built one by one.
 
-**The frame by itself.** One part is being built already, the frame written in place (#2476). So `dab28f42d` with only that change (fork commit `9c6f07792`) was measured beside today's and the short way: twelve rounds in two series, load 4 to 5. Cycles for one call, medians; the changes are means of the pairs with their 95 % range.
+**The frame by itself.** One part, the frame written in place (#2476), was being built at the time and has landed since. So `dab28f42d` with only that change (fork commit `9c6f07792`) was measured beside today's and the short way: twelve rounds in two series, load 4 to 5. Cycles for one call, medians; the changes are means of the pairs with their 95 % range.
 
 | Loop | Today | Frame in place | The short way | The frame alone | What the short way adds to it |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -184,7 +184,13 @@ It is done when `one(i)` costs 200 cycles or less in the small program (`dab28f4
 
 ## 6. Built and measured: what came of it (1 January 2027)
 
-The step was built on the fork at `e173b4ea8`, which has #2476, with safe code only. **Nothing of it is landed.** Its target, `one(i)` in 200 cycles or less, was not reached.
+A safe form of **part** of the step was built on the fork at `e173b4ea8`, which has #2476. **Nothing of it is landed.** The target, `one(i)` in 200 cycles or less, was not reached: without the empty loop it costs about 255 cycles today, 243 with the short way in the handler of `Call` and 240 with it between the loop and the handlers (medians of nine rounds, programs built with a profile).
+
+It differs from the crude trial (`bare_call.rs`) in three ways:
+
+1. **The return is today's:** the result still goes through `set_return_value` and `handle_return`, not straight into the caller's register. So half of point 3 of section 5 is missing.
+2. **Bodies of one operator are refused.** The trial answers them itself (`bare_operator`); here they go on to the handler and pay for the refusal, hence the plus in their rows.
+3. **The frame and the registers are written by `enter_function`,** which the handler uses too. The trial writes them with `unsafe` code after one check for room.
 
 **#2476 first.** On the sites it gave −5.0 % ± 1.7 of the cycles at 57 in twenty rounds, and −0.03 % ± 2.4 in five rounds with the next build of the same change. Each program had its own recorded profile. So one pair of builds does not show a gain of this size, however many rounds it runs.
 
@@ -202,6 +208,8 @@ The step was built on the fork at `e173b4ea8`, which has #2476, with safe code o
 | a built-in | 1,261 | +81 | +53 | +27 | 0 |
 | no call | 249 | +11 | +2 | 0 | 0 |
 
+The column of the loop of simple opcodes is an **older form** (fork commit `8306c14a3`), from before the check for a plain function was inlined; the next two are `99eedf0a4`. The handler form of the older commit cost 78 instructions more for a body of one operator and 53 for a built-in, where it now costs 40 and 27. So part of that column's +109 and +81 is the form, not the place.
+
 **Cycles** of the two forms that were timed against today's, the median of nine rounds in turns (lowest and highest round), load 5 to 6:
 
 | Loop | Between the loop and the handlers | In the handler of `Call` |
@@ -209,17 +217,18 @@ The step was built on the fork at `e173b4ea8`, which has #2476, with safe code o
 | call, no argument | −1.5 % (−2.9 to +2.9) | −4.3 % (−10.0 to −1.8) |
 | `one(i)` | −4.2 % (−5.9 to +2.8) | −5.7 % (−7.6 to +11.1) |
 | three arguments | −5.8 % (−7.3 to +14.0) | −9.6 % (−12.3 to +3.0) |
+| `o.m(i)` | +1.1 % (−5.8 to +7.9) | −0.0 % (−7.5 to +3.9) |
 | a body of one operator | +13.6 % (+4.8 to +18.7) | +4.0 % (−9.3 to +17.4) |
 | a built-in | +9.4 % (+4.1 to +13.6) | +0.1 % (−2.8 to +5.0) |
 | no call | +6.6 % (+5.8 to +16.8) | −4.8 % (−7.6 to +0.9) |
 
 - **Between the loop and the handlers** is the form in which call and return both stay in the machine's loop. It makes loops without a call dearer in cycles.
-- **In the handler of `Call`** the return goes as today. Small calls are a few percent cheaper; every other call runs more instructions for being refused.
+- **In the handler of `Call`** the return goes as today. Small calls are a few percent cheaper, but not `o.m(i)`; every other call runs more instructions for being refused.
 - **Only the arguments** (no second way for a call at all) was counted in instructions but **not timed**. With no gain in instructions for calls of up to one argument, no gain is claimed for it.
-- **The crude trial's figures were not reproduced.** It took `one(i)` from 1,014 instructions to 660, and the form without borrowed pointers to 773. The forms here take off 25 to 46. They are not the trial's code: among other things the result is not handed straight to the caller. Which difference holds the missing instructions was not looked for.
+- **The crude trial's figures were not reproduced.** It took `one(i)` from 1,014 instructions to 660, and the form without borrowed pointers to 773. For `one(i)` the forms here take off 25 to 46. Which of the three differences above, or what else, holds the missing instructions was not looked for.
 
 **Why there are no replays.** The best fall here is some tens of cycles a call, not 105. With 19.0 million calls at 57 that is about 1 % of the script thread's cycles, well inside the spread of the replays in section 4, which is 2.7 to 3.7 %. This is worked out from the loops, not measured on a site.
 
-**Recommendation:** do not build this step as it stands. Whoever takes it up again should first find, in the small loops, where the trial's other instructions went.
+**Recommendation:** do not build the step **in this safe, partial form**. This says nothing about the whole step: the trial's figures are neither reached nor refuted. Whoever takes it up again should first try the three missing parts in the small loops.
 
-The code is in the fork, branches `topic/plain-call` (the three places) and `topic/moved-arguments` (the arguments alone). Neither is reviewed. Test262 with `-O` gave the same counts before and after for `topic/moved-arguments` (43,967 passed, 8,134 failed); its own tests have not run.
+The code is in the fork and is not reviewed. The head of branch `topic/plain-call` (`99eedf0a4`) holds two places, between the loops and in the handler; the third, in the loop of simple opcodes, is only in `8306c14a3`. Branch `topic/moved-arguments` is the arguments alone. Test262 with `-O` gave the same counts before and after for it (43,967 passed, 8,134 failed). **The tests written for either branch have not run:** they did not compile (on `topic/moved-arguments` that is mended in `b2b056ded`, which was not run). The figures are in [`measurements/boa-speed/calls/`](../../measurements/boa-speed/calls/README.md).
