@@ -30,13 +30,11 @@ pub(super) fn subscription(windows: &Windows) -> Subscription<Routed> {
         // a private one must not: it may have to ask first (rule PV5).
         window::close_requests().map(|window| Routed::One(window, Message::CloseRequested)),
     ];
-    subscriptions.push(listen!(shortcut_of));
-    subscriptions.push(listen!(chord_of));
+    subscriptions.push(listen!(keyboard_of));
     subscriptions.push(listen!(settings_input_of));
     subscriptions.push(listen!(left_press));
     subscriptions.push(listen!(pointer_down));
     subscriptions.push(listen!(input_seen));
-    subscriptions.push(listen!(page_key_of));
     subscriptions.push(listen!(page_ime_of));
     subscriptions.push(listen!(ctrl_of));
     // The button may be let go anywhere: the drag of a tab ends where it is. This is listened
@@ -110,36 +108,40 @@ fn window_message(event: window::Event) -> Option<Message> {
     }
 }
 
-/// Reads a key press as a shortcut, if it is one the window knows. It is given every key press,
-/// whether a widget used it or not: Ctrl+L must work while the cursor is in the field, and
-/// Escape is what ends editing it.
-fn shortcut_of(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
-    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
-        return None;
-    };
-    keys::shortcut(&key, modifiers).map(Message::Key)
-}
-
-/// Reads a key press as the table of commands writes keys (`Ctrl+,`, `Alt+Left`, `F9`), whatever
-/// the key is: the keys that a person gave a command, and the keys that the row of the settings
-/// page that waits for new keys takes (rule EK2).
-fn chord_of(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
-    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
-        return None;
-    };
-    keys::chord(&key, modifiers).map(Message::Chord)
-}
-
-/// Reads every press and release of a key, so that the window can give them to the page when the
-/// keyboard is on it (issue #331). Whether the page has the keyboard, and whether the key is the
-/// window's, is decided where the message is taken (`keys.rs`).
-fn page_key_of(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+/// Reads every press and release of a key, whether a widget used it or not: Ctrl+L must work
+/// while the cursor is in the field, and Escape is what ends editing it. One listener for all
+/// that a key says to the window: each listener is a stream of its own, and with more than one
+/// the release could be heard before what the press did.
+fn keyboard_of(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     match event {
         iced::Event::Keyboard(
             event @ (keyboard::Event::KeyPressed { .. } | keyboard::Event::KeyReleased { .. }),
-        ) => Some(Message::PageKey(event)),
+        ) => Some(Message::Keyboard(event)),
         _ => None,
     }
+}
+
+/// What a press or a release says, in the order the window takes it in:
+///
+/// - the shortcut, if the press is one the window knows;
+/// - the press as the table of commands writes keys (`Ctrl+,`, `Alt+Left`, `F9`), whatever the
+///   key is: the keys that a person gave a command, and the keys that the row of the settings
+///   page that waits for new keys takes (rule EK2);
+/// - the press or release for the page, which is given it when the keyboard is on it (issue
+///   #331). Whether it is, and whether the key is the window's, is decided where the message is
+///   taken (`keys.rs`).
+pub(super) fn key_messages(event: keyboard::Event) -> impl Iterator<Item = Message> {
+    let (shortcut, chord) = match &event {
+        keyboard::Event::KeyPressed { key, modifiers, .. } => (
+            keys::shortcut(key, *modifiers).map(Message::Key),
+            keys::chord(key, *modifiers).map(Message::Chord),
+        ),
+        _ => (None, None),
+    };
+    shortcut
+        .into_iter()
+        .chain(chord)
+        .chain([Message::PageKey(event)])
 }
 
 /// Reads what the system's input method says, which is for the page when the keyboard is on it
@@ -357,6 +359,44 @@ mod tests {
             window_message(window::Event::Resized(none)),
             Some(Message::Width(0.0, 0.0))
         ));
+    }
+
+    #[test]
+    fn a_key_is_heard_once_and_taken_as_a_shortcut_as_keys_and_by_the_page_in_turn() {
+        use keyboard::key::{Code, Named, Physical};
+        let key = keyboard::Key::Named(Named::Escape);
+        let physical_key = Physical::Code(Code::Escape);
+        let pressed = keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key.clone(),
+            physical_key,
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        };
+        let released = keyboard::Event::KeyReleased {
+            key: key.clone(),
+            modified_key: key,
+            physical_key,
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+        };
+        for event in [&pressed, &released] {
+            let heard = keyboard_of(
+                iced::Event::Keyboard(event.clone()),
+                event::Status::Captured,
+                window::Id::unique(),
+            );
+            assert!(matches!(heard, Some(Message::Keyboard(_))));
+        }
+        let taken: Vec<_> = key_messages(pressed).collect();
+        assert!(matches!(
+            taken.as_slice(),
+            [Message::Key(_), Message::Chord(_), Message::PageKey(_)]
+        ));
+        let taken: Vec<_> = key_messages(released).collect();
+        assert!(matches!(taken.as_slice(), [Message::PageKey(_)]));
     }
 
     #[test]

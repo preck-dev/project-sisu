@@ -83,6 +83,7 @@ impl App {
             Message::Chord(_) |
             // What a field of Iced's says, and what Enter in one asks for.
             Message::AddressEdited(_) |
+            Message::AddressSubmitted |
             Message::FindEdited(_) |
             Message::GroupNamed(_) |
             Message::ProxyPassword(_) |
