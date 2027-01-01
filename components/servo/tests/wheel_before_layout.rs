@@ -45,7 +45,7 @@ fn boxed(content: &str) -> String {
 }
 
 /// The picture as content of the box: it is what there is to scroll.
-const CONTENT: &str = "#box p::before { display: block; content: url(PICTURE); }";
+const CONTENT: &str = "body.full #box p::before { display: block; content: url(PICTURE); }";
 
 /// A server with one picture of 100 by 900, which it keeps back until it is told.
 struct Pictures {
@@ -112,7 +112,7 @@ impl Page {
             preferences.input_wheel_layout_wait_ms = limit;
             builder.preferences(preferences)
         });
-        servo_test.set_deadline(Duration::from_secs(60));
+        servo_test.set_deadline(Duration::from_secs(15));
         let delegate = Rc::new(WebViewDelegateImpl::default());
         let url = format!(
             "data:text/html,{}",
@@ -130,6 +130,9 @@ impl Page {
             webview,
             pictures,
         };
+        // Only now is the picture asked for: one that is asked for before the load holds the
+        // load back for as long as it is kept.
+        page.run("document.body.className = 'full'; 0");
         page.servo_test
             .spin(|| page.pictures.asked.try_recv().is_err());
         page.settle();
@@ -214,12 +217,7 @@ fn a_box_keeps_a_gliding_step_until_its_picture_is_there() {
 #[test]
 fn the_first_list_that_asks_for_the_picture_says_that_it_waits() {
     // The picture is asked for by the only layout before the wheel.
-    let page = Page::open(
-        &boxed("#box.full p::before { display: block; content: url(PICTURE); }"),
-        NEVER,
-    );
-    page.run("box.className = 'full'; 0");
-    page.settle();
+    let page = Page::open(&boxed(CONTENT), NEVER);
     page.send_wheel(false);
     page.wait(Duration::from_millis(500));
     assert_eq!(page.number("scrollY"), 0.);
@@ -237,7 +235,13 @@ fn the_page_behind_moves_when_the_picture_takes_too_long() {
 
 #[test]
 fn a_background_that_is_on_its_way_holds_nothing_back() {
-    let page = Page::open(&boxed("#box { background-image: url(PICTURE); }"), NEVER);
+    let page = Page::open(
+        &boxed("body.full #box { background-image: url(PICTURE); }"),
+        NEVER,
+    );
+    // A later list, of a layout that found the background already asked for.
+    page.run("other.style.color = 'red'; 0");
+    page.settle();
     page.send_wheel(false);
     page.wait_until_moved("scrollY");
 }
@@ -245,8 +249,8 @@ fn a_background_that_is_on_its_way_holds_nothing_back() {
 #[test]
 fn a_page_with_nothing_to_scroll_yet_moves_when_its_picture_is_there() {
     let page = Page::open(
-        "<style>body { margin: 0; } div { height: 200px; } p::before { display: block; \
-         content: url(PICTURE); }</style><div></div><p></p>",
+        "<style>body { margin: 0; } div { height: 200px; } body.full p::before { \
+         display: block; content: url(PICTURE); }</style><div></div><p></p>",
         NEVER,
     );
     page.send_wheel(false);
@@ -261,8 +265,8 @@ fn a_box_at_the_end_of_what_it_has_keeps_the_step_for_what_comes() {
     let page = Page::open(
         &boxed(
             "body { height: auto !important; } #box p { height: 400px; } \
-             #box p::after { display: block; content: url(PICTURE); position: absolute; \
-             top: 400px; }",
+             body.full #box p::after { display: block; content: url(PICTURE); \
+             position: absolute; top: 400px; }",
         ),
         NEVER,
     );
