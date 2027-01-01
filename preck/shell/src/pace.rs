@@ -729,6 +729,17 @@ mod tests {
         assert!(pages.picture_wait(&mut due, window, ms(1026)).is_zero());
     }
 
+    #[cfg(feature = "window")]
+    #[test]
+    fn take_picture_uses_the_pictures_of_the_program() {
+        // A window that no other test uses, and that has shown no picture: after one of a page
+        // was taken, its first is new and due.
+        let window = 903;
+        page_picture_taken();
+        assert!(take_picture(&mut None, window));
+        assert!(pages().shown.iter().any(|(other, _)| *other == window));
+    }
+
     #[test]
     fn a_taken_page_picture_is_counted_for_the_program() {
         // Other tests may take pictures too: the count only grows.

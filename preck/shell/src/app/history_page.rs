@@ -362,8 +362,13 @@ fn node_action_line(action: AccessAction, stop: &HistoryStop) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command as Process;
+
     use super::*;
     use crate::cli;
+
+    const RUN: &str = "PRECK_SHELL_HISTORY_RUN";
+    const TEST: &str = "app::history_page::tests::what_leaves_the_history_leaves_the_closed_tabs";
 
     #[test]
     fn the_line_of_an_assistive_tool_names_no_address_and_no_site() {
@@ -429,8 +434,7 @@ mod tests {
     }
 
     // One test, because the engine starts once in a process.
-    #[test]
-    fn what_leaves_the_history_leaves_the_closed_tabs() {
+    fn one_run() {
         let folder = tempfile::tempdir().expect("a folder");
         let file = |name: &str| {
             let path = folder.path().join(name);
@@ -482,5 +486,21 @@ mod tests {
         clear(&mut app, Data::History);
         assert_closed(&app, &[]);
         assert_eq!(app.tabs.len(), open_tabs, "open tabs stay open");
+    }
+
+    /// The engine starts once in a process, and the pictures it takes of its pages count for the
+    /// whole program (`pace.rs`), so the test runs in a program of its own.
+    #[test]
+    fn what_leaves_the_history_leaves_the_closed_tabs() {
+        if std::env::var_os(RUN).is_some() {
+            one_run();
+            return;
+        }
+        let status = Process::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", TEST, "--nocapture"])
+            .env(RUN, "1")
+            .status()
+            .expect("started");
+        assert!(status.success(), "the run failed");
     }
 }
